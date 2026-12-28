@@ -4,39 +4,75 @@
 Pure logic, no GUI. Powers the Trade Center window and draft-day trades.
 """
 from __future__ import annotations
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
+import importlib  # R18 deferred Tk-module imports
 
+import logging
 import random
 from dataclasses import dataclass, field
+
+_logger = logging.getLogger(__name__)
 from typing import (List, Tuple)
 
-# Hoisted to module level (perf, Bot #20): player_trade_value() is called
-# ~12k times per sim day; function-level imports added measurable overhead
-# per call. None of these modules import trade_engine at top level (only
-# deferred function-level imports), so there is no circularity.
-import reputation_system as _reputation_system
-import rfa_system as _rfa_system
-from game_classes import DraftPick, PlayerPosition
-from salary_cap_system import league_minimum_salary as _league_minimum_salary
 try:
-    from attribute_composites import tier_proxy_overall as _tier_proxy_overall
-    from attribute_composites import talent_tier as _talent_tier
-except Exception:
-    _tier_proxy_overall = None
-    _talent_tier = None
+    from game_classes import DraftPick
+except Exception:  # pragma: no cover
+    DraftPick = ()
+try:
+    import rfa_system as _rfa_system
+except Exception:  # pragma: no cover
+    _rfa_system = None
 
 
 # ---------------------------------------------------------------------------
 # Valuation
 # ---------------------------------------------------------------------------
 
-# Real OVR scale in-game: ~62 (fringe) to ~90 (superstar), median ~76.
-POTENTIAL_BONUS = {'A': 220, 'B': 130, 'C': 50, 'D': 10, 'F': 0}
+# Real OVR scale in-game (post-deflation RE-ANCHOR 2026-12-24):
+# ~58 (fringe) to ~90 (superstar), median ~73, 85+ only 35-40 league-wide.
+# Fresh-audit lane B: this table used to define only bare letters, so
+# every +/- grade fell through to the 0 default -- an A+ prospect got
+# the F premium (0) and was worth less than an identical A.  All
+# twelve rungs are now defined by rank interpolation from the bare
+# anchors (A+ 250, A 220, A- 190, B+ 160, B 130, B- 103.3, C+ 76.7,
+# C 50, C- 36.7, D+ 23.3, D 10, F 0); bare-letter values unchanged.
+try:
+    from grade_ladder import table_from_anchors as _grade_table
+    POTENTIAL_BONUS = _grade_table(
+        {'A': 220, 'B': 130, 'C': 50, 'D': 10, 'F': 0})
+except Exception:  # pragma: no cover - grade_ladder is import-light
+    POTENTIAL_BONUS = {'A+': 250, 'A': 220, 'A-': 190, 'B+': 160,
+                       'B': 130, 'B-': 310 / 3, 'C+': 230 / 3, 'C': 50,
+                       'C-': 110 / 3, 'D+': 70 / 3, 'D': 10, 'F': 0}
 
 # Real NHL retained-salary rules (additive; the engine never had them).
 MAX_RETENTION_SLOTS = 3   # max active retained-salary transactions per club
 MAX_RETENTION_PCT = 50    # max percent of the cap hit one club may retain
+
+
+def _dedupe_assets(assets):
+    """One copy of each asset, by (kind, id); first occurrence wins.
+
+    Root fix (lane2 round 3): trade_negotiation deduped, but direct
+    trade_engine calls still valued/cap-priced a duplicated asset
+    twice while the move itself moved it once -- the AI paid for two
+    copies and received one. Every engine entry point funnels here.
+    Assets without a usable id dedupe by object identity only, so two
+    distinct id-less assets are never collapsed."""
+    out, seen = [], set()
+    for a in assets or []:
+        if a is None:
+            continue
+        try:
+            kind = "pick" if _is_pick(a) else "player"
+        except Exception:
+            kind = "player"
+        aid = getattr(a, "id", None)
+        key = (kind, str(aid)) if aid not in (None, "") else (kind, id(a))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(a)
+    return out
 
 # ---------------------------------------------------------------------------
 # No-trade / no-movement clauses + waiver decisions
@@ -246,7 +282,7 @@ _BIRTH_COUNTRY_REGION = {
 def _team_locale(team):
     """(region, country, tax_tier) for a team; ("", "", "mid") unknown."""
     try:
-        name = getattr(team, "team_name", str(team))
+        name = getattr(team, "team_name", "") or ""
         return _TEAM_LOCALE.get(name, ("", "", "mid"))
     except Exception:
         return ("", "", "mid")
@@ -485,11 +521,11 @@ def _mntc_blocks(player, to_team, league=None):
     Returns (blocked: bool, reason: str).
     """
     c = getattr(player, "contract", None)
-    name = getattr(player, "full_name", str(player))
+    name = getattr(player, "full_name", "") or ""
     n = int(getattr(c, "modified_ntc_teams", 0) or 0) if c is not None else 0
     if n <= 0:
         return False, "no list on file"
-    to_name = getattr(to_team, "team_name", str(to_team))
+    to_name = getattr(to_team, "team_name", "") or ""
     norm = str(to_name).strip().lower()
     try:
         known = [str(t).strip() for t in (getattr(c, "no_trade_list", []) or [])]
@@ -549,7 +585,7 @@ def will_waive_ntc(player, from_team, to_team=None, league=None, rng=None,
     """
     import random as _random
     rng = rng or _random
-    name = getattr(player, "full_name", str(player))
+    name = getattr(player, "full_name", "") or ""
     # Offer-sheet match no-trade year: not waivable. A club that matches
     # an offer sheet can't trade the player for one year (real NHL rule);
     # there is no consent-ask flow for this protection, so every waiver
@@ -567,14 +603,14 @@ def will_waive_ntc(player, from_team, to_team=None, league=None, rng=None,
     kind, detail = clause_of(player)
     if kind is None:
         return True, f"{name} has no clause to waive."
-    from_name = getattr(from_team, "team_name", str(from_team))
+    from_name = getattr(from_team, "team_name", "") or ""
     if context == "waivers":
         # NMC consent for a waiver placement: the claimant is unknown, so
         # the player judges it as exposure to a league-average club.
         to_team = None
         to_name = "the waiver wire"
     else:
-        to_name = getattr(to_team, "team_name", str(to_team))
+        to_name = getattr(to_team, "team_name", "") or ""
 
     # Modified NTC: the clause only bites when THIS destination is on his
     # season-fixed list. Off the list, no waiver is needed at all.
@@ -707,9 +743,9 @@ def trade_vetoes(from_team, to_team, assets, league=None):
     A modified NTC only vetoes when THIS destination is actually on the
     player's season-fixed list -- off the list, the clause doesn't bite.
     """
-    to_name = getattr(to_team, "team_name", str(to_team))
+    to_name = getattr(to_team, "team_name", "") or ""
     vetoes = []
-    for a in assets or []:
+    for a in _dedupe_assets(assets):
         if _is_pick(a):
             continue
         # Offer-sheet match no-trade year (real NHL rule): a club that
@@ -1029,7 +1065,7 @@ def apply_retention(retaining_team, player, pct, trade_date=None,
             retaining_team.retained_salary = ledger
         ledger.append({
             "player_id": getattr(player, "id", None),
-            "player_name": getattr(player, "full_name", str(player)),
+            "player_name": getattr(player, "full_name", "") or "",
             "amount": amount,
             "seasons_remaining": max(1, years),
         })
@@ -1070,56 +1106,244 @@ def apply_retention(retaining_team, player, pct, trade_date=None,
 RFA_IMPASSE_RIGHTS_MULT = 0.75
 
 
-def _will_be_ufa_at_expiry(player, years_remaining) -> bool:
-    """True when the player's contract expiry makes him a UFA (rental).
+# Day-scope valuation cache (#3 perf): process_market opens a scope for
+# one market day; within it player values / team needs / cap totals are
+# pure reads (stats don't move mid-day) so memoize by identity. Trades
+# executed inside the scope invalidate cap/needs for the two clubs.
+# Outside a scope every call computes fresh -- UI/negotiation unchanged.
+_DAY_CACHE = None
 
-    (Copilot R4 review): the rental/no-control term discounts apply to
-    pending UFAs only. A final-year player who will still be RFA at
-    expiry keeps team control via RFA rights -- he is not a rental.
-    Projects eligibility to term end (27+ or 7+ accrued seasons);
-    current eligibility via rfa_system.is_ufa_eligible covers the
-    already-eligible and Group-6 cases. Never raises; unknown -> False
-    (RFA treatment, the conservative direction for trade value).
-    """
-    try:
-        _yr = max(0, int(years_remaining or 0))
-    except Exception:
-        _yr = 0
-    try:
-        from rfa_system import is_ufa_eligible as _is_ufa_now
-        if bool(_is_ufa_now(player)):
-            return True
-    except Exception:
-        pass
-    try:
-        # Default 0 (not 27) for ageless stubs: matches rfa_system._age,
-        # so unknown age falls through to the service check and returns
-        # False (RFA treatment) per this helper's contract.
-        _age = int(getattr(player, "age", 0) or 0)
-        if _age + _yr >= 27:
-            return True
-    except Exception:
-        pass
-    try:
-        from rfa_system import _service_years as _svc_yrs
-        if int(_svc_yrs(player) or 0) + _yr >= 7:
-            return True
-    except Exception:
-        pass
-    return False
+
+def begin_day_cache():
+    global _DAY_CACHE
+    _DAY_CACHE = {'value': {}, 'needs': {}, 'cap': {}}
+    return _DAY_CACHE
+
+
+def end_day_cache():
+    global _DAY_CACHE
+    _DAY_CACHE = None
+
+
+def invalidate_day_cache(*teams):
+    if _DAY_CACHE is None:
+        return
+    for t in teams:
+        _DAY_CACHE['needs'].pop(id(t), None)
+        _DAY_CACHE['cap'].pop(id(t), None)
 
 
 def player_trade_value(player, perceiver_team=None, trade_context=False) -> int:
+    if _DAY_CACHE is not None:
+        # Belief valuation is perceiver-specific: key by the belief
+        # inputs (scout identity/JPA, own-player, report viewings), or
+        # the first club to price a player poisons every other club.
+        # id(perceiver) alone is unsafe -- a freed temporary team's id
+        # gets reused by the next temporary perceiver.
+        try:
+            from scouting_profiles import (team_scout as _ts,
+                                           is_own_player as _own,
+                                           _report_viewings as _rv)
+            _jpa, _sid = _ts(perceiver_team)
+            # Grade/age in the key (fresh-audit lane B): scout reveal
+            # mutates the displayed grade within a day, and the old key
+            # served the pre-reveal value all day.
+            _key = (id(player), _sid, _jpa, _own(player, perceiver_team),
+                    _rv(player, perceiver_team), bool(trade_context),
+                    _perceived_potential_grade(player, perceiver_team),
+                    getattr(player, "age", None))
+        except Exception:
+            _key = (id(player), id(perceiver_team), bool(trade_context),
+                    _perceived_potential_grade(player, perceiver_team),
+                    getattr(player, "age", None))
+        _hit = _DAY_CACHE['value'].get(_key)
+        if _hit is not None:
+            return _hit
+        _v = _player_trade_value_uncached(player, perceiver_team,
+                                          trade_context)
+        _DAY_CACHE['value'][_key] = _v
+        return _v
+    return _player_trade_value_uncached(player, perceiver_team,
+                                        trade_context)
+
+
+def _perceived_ovr(player, perceiver_team=None) -> float:
+    """Overall the perceiver may price on: its scout belief.
+
+    Own players exact; other clubs' players through the perceiver's
+    JPA-scaled belief (scouting_profiles.belief_overall); no perceiver
+    = the shared league book. Never the sealed true overall for a
+    player the perceiver doesn't employ -- that was the AI off-card
+    leak (residual corr(value,true|displayed) was .59).
+    """
+    try:
+        from scouting_profiles import belief_overall
+        return float(belief_overall(player, team=perceiver_team))
+    except Exception:
+        # Fail CLOSED (fresh-audit lane B): the old fallback returned
+        # the sealed true overall, so a belief failure priced the
+        # player exactly -- the off-card leak this function exists to
+        # prevent.  Card-visible age/status prior centre instead
+        # (belief_prior_mu reads no sealed attributes), else the
+        # neutral 70 prior.  Logged, never silent.
+        _logger.exception(
+            "_perceived_ovr: belief failed for %s; using prior centre",
+            getattr(player, "full_name", "?"))
+        try:
+            from scouting_profiles import belief_prior_mu
+            return float(belief_prior_mu(player))
+        except Exception:
+            return 70.0
+
+
+def _valuation_ovr(player, perceiver_team=None) -> float:
+    """Overall a perceiver may value at: scout belief blended toward
+    the salary-implied overall by the bounded salary prior (beta11
+    lane A: <=15%, decaying with report viewings and games played --
+    salary_cap_system.salary_prior_weight). Asks now price off public
+    perceived value, so salary is mostly a public market signal; the
+    cap + decay keep any residual private information (e.g. legacy
+    generation-priced deals) from moving valuation materially. Own
+    players: exact belief, zero prior. Never raises."""
+    belief = _perceived_ovr(player, perceiver_team)
+    try:
+        from salary_cap_system import salary_prior_weight
+        w = salary_prior_weight(player, perceiver_team)
+        salary = float(getattr(getattr(player, "contract", None),
+                               "salary", 0) or 0)
+        if w > 0 and salary > 0:
+            implied = 56.0 + salary / 250_000.0
+            implied = max(belief - 12.0, min(belief + 12.0, implied))
+            return (1.0 - w) * belief + w * implied
+    except Exception:
+        pass
+    return belief
+
+
+def _perceived_potential_grade(player, perceiver_team=None) -> str:
+    """Potential grade the perceiver may price on: its own filed report /
+    scout_belief_grades entry, else public consensus -- never another
+    club's private belief and never the sealed true grade (pass-2 lane C:
+    private scouting used to move the global grade every rival priced)."""
+    try:
+        from scouting_profiles import perceived_potential_grade as _ppg
+        return _ppg(player, team=perceiver_team) or "C"
+    except Exception:
+        _logger.exception(
+            "_perceived_potential_grade failed for %s; using consensus",
+            getattr(player, "full_name", "?"))
+        g = str(getattr(player, "potential_grade", "") or "").strip().upper()
+        return g or "C"
+
+
+def _perceived_potential_bonus(player, perceiver_team=None) -> float:
+    """Potential premium shrunk by belief confidence: a club that
+    can't read the player can't price his ceiling at face either."""
+    _grade = _perceived_potential_grade(player, perceiver_team)
+    try:
+        from grade_ladder import grade_value as _gv
+        pot = _gv(_grade, POTENTIAL_BONUS, 0)
+    except Exception:
+        pot = POTENTIAL_BONUS.get(_grade, 0)
+    try:
+        from scouting_profiles import belief_confidence
+        k = belief_confidence(player, perceiver_team)
+    except Exception:
+        # Unknown confidence is not full confidence: shrink halfway
+        # toward the C premium instead of pricing the ceiling at face.
+        _logger.exception(
+            "_perceived_potential_bonus: confidence failed for %s",
+            getattr(player, "full_name", "?"))
+        k = 0.5
+    return 50.0 + k * (pot - 50.0) if k < 1.0 else float(pot)
+
+
+# ---------------------------------------------------------------------------
+# Salary-leakage separation (improvement 6; beta11 lane A update)
+#
+# Contracts used to be priced off the player's TRUE overall, so exact
+# salary was a side channel for sealed talent (partial r .47-.65).
+# Beta11 lane A repriced asks off public perceived value, so salary is
+# now mostly a public market signal. Valuation may therefore use it as
+# a BOUNDED prior only: _valuation_ovr blends belief toward the
+# salary-implied overall at <=15% weight, decaying with viewings/games.
+# The old unbounded contract-efficiency step stays gone. Exact salary
+# otherwise survives only where it is a real cost: cap legality
+# (_cap_ok_after), the floor/dump tolls in ai_consider_trade, and the
+# banded cap-cost readout here.
+# ---------------------------------------------------------------------------
+
+def perceived_salary(player, perceiver_team=None) -> int:
+    """Salary the perceiver would EXPECT for this player, from its scout
+    belief overall only. This -- not the exact cap hit -- is the only
+    salary figure valuation-adjacent code may reason from."""
+    ovr = _perceived_ovr(player, perceiver_team)
+    try:
+        from salary_cap_system import league_minimum_salary as _min_fn
+        floor = _min_fn()
+    except Exception:
+        floor = 775_000
+    # RE-ANCHOR 2026-12-24: centre 60->56 with deflated curve, so a
+    # rank-equivalent player's expected salary (money follows rank;
+    # generation kept payroll shape) is unchanged.
+    return int(max(floor, (ovr - 56) * 250_000))
+
+
+def salary_band(player, perceiver_team=None) -> str:
+    """Coarse contract band vs perceived expectation, for display and
+    cap-cost readout only: 'bargain' | 'fair' | 'pricey' | 'anchor'.
+    Wide bands on purpose -- the exact ratio is the leak."""
+    try:
+        exact = int(getattr(getattr(player, "contract", None),
+                            "salary", 0) or 0)
+    except Exception:
+        exact = 0
+    if exact <= 0:
+        return "fair"
+    ratio = exact / max(1, perceived_salary(player, perceiver_team))
+    if ratio < 0.6:
+        return "bargain"
+    if ratio > 1.8:
+        return "anchor"
+    if ratio > 1.35:
+        return "pricey"
+    return "fair"
+
+
+def contract_cap_cost_points(player, perceiver_team=None) -> int:
+    """Separated cap-cost readout in pick-points (NOT added to talent
+    value): banded excess of the exact hit over the perceived-expected
+    salary, quantized to $2M steps and capped, so it prices cap burden
+    without encoding fine-grained true-talent information. Negative =
+    cap bargain. Callers may show it beside value or use it for cap
+    planning; ai_consider_trade's cap/floor gates remain the only place
+    exact money can move a decision, as cost, not as talent."""
+    try:
+        exact = int(getattr(getattr(player, "contract", None),
+                            "salary", 0) or 0)
+    except Exception:
+        exact = 0
+    if exact <= 0:
+        return 0
+    excess = exact - perceived_salary(player, perceiver_team)
+    steps = int(round(excess / 2_000_000))
+    return max(-100, min(200, steps * 25))
+
+
+def _player_trade_value_uncached(player, perceiver_team=None, trade_context=False) -> int:
     """Trade value of a player in 'pick points' (a 1st-round pick ~= 1000).
 
     Granular valuation (Muck 2026-10-01: "tiers are just general overviews"
     -- a GM scouts composites/attributes top to bottom, not the tier label).
-    The base is the 1-point overall from the player's attributes.
-
-    perceiver_team is accepted for API compatibility (trade UI passes the
-    viewing team) but does not fog the valuation -- in a negotiation both
-    sides have scouted the pieces on the table. Fog-of-war applies to
-    discovery/browsing, not to evaluating a concrete offer.
+    The base is the perceiver's BELIEF overall (its scouts' read: JPA-
+    scaled shrinkage/bias/noise, narrowed by report viewings, exact for
+    its own players). No perceiver = the generic league book. Pricing
+    other clubs' players on sealed true overall was the AI off-card
+    fail: AI systematically dodged ghosts its scouts should have bought.
+    Age, recent grades and reputation stay as public/card inputs; the
+    potential premium shrinks with belief confidence. Exact salary is
+    only the bounded, decaying prior inside _valuation_ovr (beta11
+    lane A); as a cap cost it is priced separately.
 
     Performance matters (Muck 2026-10-01: "if an elite guy performs like
     shit, will GM's take notice - nothing is guaranteed"): recent game
@@ -1127,28 +1351,21 @@ def player_trade_value(player, perceiver_team=None, trade_context=False) -> int:
     in a deep slump trades at a discount; a depth guy on a heater gets a
     premium. Neutral when there's no performance data (fixtures/prospects).
     """
-    ovr = player.overall_rating()
-    # 100-point scale: 68 OVR depth -> 300, 74 OVR starter -> 600,
-    # 83 OVR elite -> 1050 (before age/potential multipliers)
-    base = max(0, (ovr - 62) * 50)
-    # 100-point scale: 68 OVR depth -> 300, 74 OVR starter -> 600,
-    # 83 OVR elite -> 1050 (before age/potential multipliers)
-    base = max(0, (ovr - 62) * 50)
+    ovr = _valuation_ovr(player, perceiver_team)
+    # 100-point scale (RE-ANCHOR 2026-12-24, centre 62->58 post-
+    # deflation so pick parity holds by rank): 64 OVR depth -> 300,
+    # 70 OVR starter -> 600, 79 OVR elite -> 1050 (before multipliers)
+    base = max(0, (ovr - 58) * 50)
 
-    # Potential premium (matters most for young players)
+    # Potential premium (matters most for young players), belief-shrunk
     age = getattr(player, 'age', 27)
-    pot = POTENTIAL_BONUS.get(getattr(player, 'potential_grade', 'F'), 0)
+    pot = _perceived_potential_bonus(player, perceiver_team)
     if age <= 23:
         base += pot
     elif age <= 26:
-        base += pot // 2
+        base += pot / 2
 
-    # Age curve. The 1.3x youth band runs to age 23 (not 21): commit
-    # 4121d47 ("extend 1.3x youth premium to age 23 (was 21)") applied that
-    # change to the breakdown dialog but missed this engine function, leaving
-    # ages 22-23 in a 1.0 hole below the 24-29 prime band. Bands are now
-    # contiguous: <=23 -> 1.3, 24-29 -> 1.2, 30-32 -> 1.0, 33-34 -> 0.8,
-    # 35+ -> 0.5.
+    # Age curve
     if age <= 23:
         base *= 1.3
     elif 24 <= age <= 29:
@@ -1158,94 +1375,23 @@ def player_trade_value(player, perceiver_team=None, trade_context=False) -> int:
     elif age >= 33:
         base *= 0.8
 
-    # Contract efficiency: overpaid players are worth less.
-    # NOTE: Player carries no bare `.salary` -- it lives on
-    # ``player.contract.salary``. Reading the bare attribute always
-    # returned 0, which silently disabled both branches below (the
-    # overpaid discount never fired, and the bargain premium fired for
-    # every 70+ OVR player). Fixed to read the real cap hit.
-    try:
-        _contract = getattr(player, "contract", None)
-        salary = int(getattr(_contract, "salary", 0) or 0)
-    except Exception:
-        salary = 0
-    # Expected salary mirrors the market-value curve (100-point scale),
-    # floored at the league minimum from the canonical cap system.
-    try:
-        _MIN_SAL = _league_minimum_salary()
-    except Exception:
-        _MIN_SAL = 775_000
-    expected = max(_MIN_SAL, (ovr - 60) * 250_000)
-    if salary > expected * 1.5:
-        base *= 0.85
-    elif salary < expected * 0.6 and ovr >= 70:
-        base *= 1.1  # bargain deal
-
-    # R4 -- contract term is priced into trade value. Years of team
-    # control are genuine market currency: a star with 6+ years of term
-    # costs franchise-altering capital, while a pending UFA (final year
-    # of his deal) is a rental and trades like one. The curve is
-    # monotonic in years_remaining (1.80 at 8+ yrs down through 1.12 at
-    # 2 yrs). The final-year rental discount (0.90) and the no-term
-    # discount (0.60) apply to pending UFAs only (Copilot R4 review): a
-    # final-year player who will still be RFA at expiry keeps team
-    # control via RFA rights -- he is not a rental, so his factor stays
-    # 1.0. Unsigned-RFA rights at a signing impasse keep their own 0.75
-    # risk discount below and skip this factor (their team control via
-    # matching rights survives the unsigned status -- no double
-    # penalty). Players with no contract object stay neutral.
-    # (TUNING: R4 2026-10-13 -- calibrated so a 95 OVR 24yo with 6 yrs
-    # term prices >= 3.2 first-round equivalents and the 1yr-term
-    # version prices <= 60% of the 6yr version.)
-    try:
-        _term_mult = 1.0
-        _term_c = getattr(player, "contract", None)
-        _term_impasse = False
-        try:
-            _term_impasse = bool(
-                _rfa_system.rfa_rights_at_impasse(player))
-        except Exception:
-            pass
-        if _term_c is not None and not _term_impasse:
-            # Missing term info (stub/degenerate contract): neutral, not
-            # "no term". A real expired deal carries years_remaining=0.
-            _term_raw = getattr(_term_c, "years_remaining", None)
-            _term = None if _term_raw is None else int(_term_raw or 0)
-            if _term is None:
-                _term_mult = 1.0
-            elif _term >= 8:
-                _term_mult = 1.80
-            elif _term == 7:
-                _term_mult = 1.75
-            elif _term == 6:
-                _term_mult = 1.70
-            elif _term == 5:
-                _term_mult = 1.58
-            elif _term == 4:
-                _term_mult = 1.45
-            elif _term == 3:
-                _term_mult = 1.30
-            elif _term == 2:
-                _term_mult = 1.12
-            elif _term == 1:
-                _term_mult = (0.90 if _will_be_ufa_at_expiry(player, 1)
-                             else 1.0)
-            else:
-                _term_mult = (0.60 if _will_be_ufa_at_expiry(player, 0)
-                             else 1.0)
-            base *= _term_mult
-    except Exception:
-        pass
+    # Contract efficiency intentionally absent as a multiplier: salary
+    # enters only through the bounded prior in _valuation_ovr (above).
+    # Cap burden is reported separately via contract_cap_cost_points()
+    # and enforced as cost by the cap/floor gates.
 
     # Volatility tax: hotheads cost less, but a superstar is worth the headache.
     try:
-        base *= _reputation_system.volatility_trade_discount(player)
+        import reputation_system as _rs
+        base *= _rs.volatility_trade_discount(player, perceived_ovr=ovr)
     except Exception:
         pass
 
-    # Goalies: fewer roster spots, slight premium for starters (80+ overall).
+    # Goalies: fewer roster spots, slight premium for starters (77+
+    # overall; RE-ANCHOR -3, goalie generation deflated less).
     try:
-        if player.primary_position == PlayerPosition.GOALIE and ovr >= 80:
+        from game_classes import PlayerPosition
+        if player.primary_position == PlayerPosition.GOALIE and ovr >= 77:
             base *= 1.15
     except Exception:
         pass
@@ -1281,38 +1427,54 @@ def player_trade_value(player, perceiver_team=None, trade_context=False) -> int:
     # untouched; only impasse RFAs (rfa_system.rfa_rights_at_impasse)
     # see this line.
     try:
-        if _rfa_system.rfa_rights_at_impasse(player):
+        import rfa_system as _rfa_mod
+        if _rfa_mod.rfa_rights_at_impasse(player):
             base *= RFA_IMPASSE_RIGHTS_MULT
     except Exception:
         pass
 
-    # Trade request discount: a player who wants out has no leverage.
-    # Everyone knows he's available, so the return is discounted.
-    # - wants_out (boolean): 25% discount
-    # - trade_request_risk (0-100): scales 0% to 35% discount
-    # A 35yo generational player demanding a trade with 1 year left
-    # going for a good young player + picks is just hockey.
-    try:
-        _wants_out = False
-        try:
-            from player_decision import wants_out as _wo
-            _wants_out = bool(_wo(player))
-        except Exception:
-            pass
-        _risk = float(getattr(player, "trade_request_risk", 0) or 0)
-        if _wants_out:
-            base *= 0.75
-        elif _risk >= 75:
-            base *= 0.70  # Imminent request, heavy discount
-        elif _risk >= 50:
-            base *= 0.80
-        elif _risk >= 25:
-            base *= 0.90
-    except Exception:
-        pass
-
+    base *= _contract_term_mult(player)
+    base *= _trade_request_mult(player)
     return max(10, int(base))
 
+
+def _contract_term_mult(player):
+    """Native R4 term premium: years of control are market currency."""
+    try:
+        c=getattr(player,"contract",None)
+        if c is None: return 1.0
+        try:
+            if _rfa_system and _rfa_system.rfa_rights_at_impasse(player): return 1.0
+        except Exception: pass
+        raw=getattr(c,"years_remaining",None)
+        if raw is None: return 1.0
+        term=int(raw or 0)
+        if term>=8: return 1.80
+        if term==7: return 1.75
+        if term==6: return 1.70
+        if term==5: return 1.58
+        if term==4: return 1.45
+        if term==3: return 1.30
+        if term==2: return 1.12
+        if term==1: return 0.90 if _will_be_ufa_at_expiry(player,1) else 1.0
+        return 0.60 if _will_be_ufa_at_expiry(player,0) else 1.0
+    except Exception:
+        return 1.0
+
+def _trade_request_mult(player):
+    try:
+        wants=False
+        try:
+            from player_decision import wants_out as _wo
+            wants=bool(_wo(player))
+        except Exception: pass
+        risk=float(getattr(player,"trade_request_risk",0) or 0)
+        if wants: return 0.75
+        if risk>=75: return 0.70
+        if risk>=50: return 0.80
+        if risk>=25: return 0.90
+    except Exception: pass
+    return 1.0
 
 def player_trade_value_breakdown(player, perceiver_team=None, trade_context=False):
     """R3(b) (UI repairs): reasoning breakdown behind player_trade_value().
@@ -1323,25 +1485,24 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
          'detail': str (the specific input that drove it)}
 
     Granular like the engine function (Muck 2026-10-01): the base uses the
-    scouted 1-point overall (fogged for unscouted), never the tier label.
+    perceiver's belief overall, never the tier label or sealed truth.
 
     Additive and read-only: the engine function above is untouched; this
     recomputes the identical math while recording each step so the
     "Analyze Trade Value" dialog can show WHY a player is worth what he
     is (attributes/OVR, age curve, potential, contract efficiency,
-    contract term, volatility, goalie premium, RFA-impasse rights,
-    trade-request discount, recent performance).
+    volatility, goalie premium, RFA-impasse rights, recent performance).
     Never raises -- returns ([], total) best-effort on weird inputs.
     """
     comps = []
     # Granular base (mirrors player_trade_value): the dialog shows
     # the same number the engine uses.
     try:
-        _ovr = float(player.overall_rating())
+        _ovr = _valuation_ovr(player, perceiver_team)
     except Exception:
         _ovr = 70.0
     try:
-        base = max(0, (_ovr - 62) * 50)
+        base = max(0, (_ovr - 58) * 50)  # RE-ANCHOR centre, mirrors engine
     except Exception:
         base = 0
     running = base
@@ -1357,15 +1518,15 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
     except Exception:
         age = 27
     try:
-        grade = getattr(player, 'potential_grade', 'F')
-        pot = POTENTIAL_BONUS.get(grade, 0)
+        grade = _perceived_potential_grade(player, perceiver_team)
+        pot = _perceived_potential_bonus(player, perceiver_team)
     except Exception:
         grade, pot = 'F', 0
     _pot_add = 0
     if age <= 23:
         _pot_add = pot
     elif age <= 26:
-        _pot_add = pot // 2
+        _pot_add = pot / 2
     if _pot_add:
         running += _pot_add
         comps.append({
@@ -1393,97 +1554,26 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
         })
         running = _new
 
+    # Cap cost, separated (salary-leakage fix): shown for transparency,
+    # zero delta -- exact salary must not move talent value, because it
+    # was priced off true overall and leaks the sealed residual.
     try:
-        _contract = getattr(player, "contract", None)
-        salary = int(getattr(_contract, "salary", 0) or 0)
-    except Exception:
-        salary = 0
-    try:
-        _MIN_SAL = _league_minimum_salary()
-    except Exception:
-        _MIN_SAL = 775_000
-    try:
-        expected = max(_MIN_SAL, (_ovr - 60) * 250_000)
-    except Exception:
-        expected = _MIN_SAL
-    _cap_mult, _cap_why = 1.0, ""
-    if salary > expected * 1.5:
-        _cap_mult = 0.85
-        _cap_why = (f"overpaid: ${salary:,} cap hit vs "
-                    f"~${int(expected):,} expected for a {_ovr:.0f} OVR player")
-    elif salary < expected * 0.6 and _ovr >= 70:
-        _cap_mult = 1.1
-        _cap_why = (f"bargain deal: ${salary:,} cap hit vs "
-                    f"~${int(expected):,} expected for a {_ovr:.0f} OVR player")
-    if _cap_mult != 1.0:
-        _new = running * _cap_mult
+        _band = salary_band(player, perceiver_team)
+        _cost = contract_cap_cost_points(player, perceiver_team)
         comps.append({
-            'label': 'Contract efficiency',
-            'delta': int(_new - running),
-            'detail': f"{_cap_why}: x{_cap_mult:g}",
+            'label': 'Contract cap cost (separated)',
+            'delta': 0,
+            'detail': (f"{_band} contract vs scouted expectation; "
+                       f"cap-cost readout {_cost:+d} pick-points, "
+                       f"not counted in talent value"),
         })
-        running = _new
-
-    # Contract term (mirrors player_trade_value R4): years of team
-    # control priced into the value. Skipped for unsigned-RFA impasse
-    # rights (their own 0.75 discount below) and contract-less players.
-    # The rental (0.90) / no-control (0.60) factors apply to pending UFAs
-    # only -- a final-year RFA keeps team control (1.0).
-    try:
-        _tm_mult, _tm_why = 1.0, ""
-        _tm_c = getattr(player, "contract", None)
-        _tm_impasse = False
-        try:
-            _tm_impasse = bool(
-                _rfa_system.rfa_rights_at_impasse(player))
-        except Exception:
-            pass
-        if _tm_c is not None and not _tm_impasse:
-            _tm_raw = getattr(_tm_c, "years_remaining", None)
-            _tm = None if _tm_raw is None else int(_tm_raw or 0)
-            if _tm is None:
-                _tm_mult, _tm_why = 1.0, ""
-            elif _tm >= 8:
-                _tm_mult, _tm_why = 1.80, f"{_tm} years of term: x1.80"
-            elif _tm == 7:
-                _tm_mult, _tm_why = 1.75, "7 years of term: x1.75"
-            elif _tm == 6:
-                _tm_mult, _tm_why = 1.70, "6 years of term: x1.70"
-            elif _tm == 5:
-                _tm_mult, _tm_why = 1.58, "5 years of term: x1.58"
-            elif _tm == 4:
-                _tm_mult, _tm_why = 1.45, "4 years of term: x1.45"
-            elif _tm == 3:
-                _tm_mult, _tm_why = 1.30, "3 years of term: x1.30"
-            elif _tm == 2:
-                _tm_mult, _tm_why = 1.12, "2 years of term: x1.12"
-            elif _tm == 1:
-                if _will_be_ufa_at_expiry(player, 1):
-                    _tm_mult, _tm_why = (
-                        0.90, "final year (pending UFA): rental x0.90")
-                else:
-                    _tm_mult, _tm_why = (
-                        1.0, "final year (RFA rights retained): x1.0")
-            else:
-                if _will_be_ufa_at_expiry(player, 0):
-                    _tm_mult, _tm_why = (
-                        0.60, "no term left (UFA): no team control x0.60")
-                else:
-                    _tm_mult, _tm_why = (
-                        1.0, "no term left (RFA rights held): x1.0")
     except Exception:
-        _tm_mult, _tm_why = 1.0, ""
-    if _tm_mult != 1.0:
-        _new = running * _tm_mult
-        comps.append({
-            'label': 'Contract term',
-            'delta': int(_new - running),
-            'detail': _tm_why,
-        })
-        running = _new
+        pass
 
     try:
-        _vol_mult = float(_reputation_system.volatility_trade_discount(player))
+        import reputation_system as _rs
+        _vol_mult = float(_rs.volatility_trade_discount(
+            player, perceived_ovr=_ovr))
     except Exception:
         _vol_mult = 1.0
     if _vol_mult != 1.0:
@@ -1496,8 +1586,9 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
         running = _new
 
     try:
+        from game_classes import PlayerPosition
         _is_goalie = (player.primary_position == PlayerPosition.GOALIE
-                      and _ovr >= 80)
+                      and _ovr >= 77)  # mirrors engine threshold
     except Exception:
         _is_goalie = False
     if _is_goalie:
@@ -1539,7 +1630,8 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
         running = _new
 
     try:
-        _impasse = bool(_rfa_system.rfa_rights_at_impasse(player))
+        import rfa_system as _rfa_mod
+        _impasse = bool(_rfa_mod.rfa_rights_at_impasse(player))
     except Exception:
         _impasse = False
     if _impasse:
@@ -1553,39 +1645,13 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
         })
         running = _new
 
-    # Trade-request discount (mirrors player_trade_value, applied after the
-    # RFA-impasse multiplier there too): a player who wants out has no
-    # leverage -- everyone knows he's available, so the return discounts.
-    try:
-        _tr_mult, _tr_why = 1.0, ""
-        try:
-            from player_decision import wants_out as _wo2
-            _wants_out = bool(_wo2(player))
-        except Exception:
-            _wants_out = False
-        _risk = float(getattr(player, "trade_request_risk", 0) or 0)
-        if _wants_out:
-            _tr_mult, _tr_why = 0.75, "trade request filed (wants out)"
-        elif _risk >= 75:
-            _tr_mult, _tr_why = (
-                0.70, f"trade-request risk {_risk:g}: imminent request")
-        elif _risk >= 50:
-            _tr_mult, _tr_why = (
-                0.80, f"trade-request risk {_risk:g}: likely request")
-        elif _risk >= 25:
-            _tr_mult, _tr_why = (
-                0.90, f"trade-request risk {_risk:g}: possible request")
-    except Exception:
-        _tr_mult, _tr_why = 1.0, ""
-    if _tr_mult != 1.0:
-        _new = running * _tr_mult
-        comps.append({
-            'label': 'Trade-request discount',
-            'delta': int(_new - running),
-            'detail': f"{_tr_why}: x{_tr_mult:g} (no leverage -- known to be available)",
-        })
-        running = _new
-
+    for _lbl,_mult in (('Contract term',_contract_term_mult(player)),
+                       ('Trade-request discount',_trade_request_mult(player))):
+        if _mult != 1.0:
+            _new = running * _mult
+            comps.append({'label':_lbl,'delta':int(_new-running),
+                          'detail':f"x{_mult:g}"})
+            running = _new
     total = max(10, int(running))
     return total, comps
 
@@ -1779,6 +1845,7 @@ def project_pick_slots(league) -> int:
 
 def asset_label(asset) -> str:
     """Human label for a player or pick asset."""
+    from game_classes import DraftPick
     if isinstance(asset, DraftPick):
         desc = asset.description
         prot = protection_label(getattr(asset, "protection", ""))
@@ -1789,7 +1856,8 @@ def asset_label(asset) -> str:
             _proj = 0
         if _proj:
             try:
-                _ptier = _talent_tier(_proj)
+                from attribute_composites import talent_tier as _tier_fn2
+                _ptier = _tier_fn2(_proj)
             except Exception:
                 _ptier = "Decent"
             label += f" [proj. {_ptier}]"
@@ -1816,12 +1884,13 @@ def asset_label(asset) -> str:
 
 
 def asset_value(asset, perceiver_team=None, trade_context=False) -> int:
+    from game_classes import DraftPick
     if isinstance(asset, DraftPick):
         return pick_trade_value(asset)
-    # perceiver_team/trade_context accepted for API compatibility; valuation
-    # is granular and unfogged (Muck 2026-10-01: tiers are overviews, GMs
-    # scout the actual attributes).
-    return player_trade_value(asset)
+    # Granular belief valuation through the perceiver's scouts
+    # (Muck 2026-10-01 tiers-are-overviews, priced on belief not truth).
+    return player_trade_value(asset, perceiver_team=perceiver_team,
+                              trade_context=trade_context)
 
 
 # ---------------------------------------------------------------------------
@@ -1829,13 +1898,28 @@ def asset_value(asset, perceiver_team=None, trade_context=False) -> int:
 # ---------------------------------------------------------------------------
 
 def team_needs(team) -> List[str]:
+    if _DAY_CACHE is not None:
+        _hit = _DAY_CACHE['needs'].get(id(team))
+        if _hit is not None:
+            return list(_hit)
+        _v = _team_needs_uncached(team)
+        _DAY_CACHE['needs'][id(team)] = list(_v)
+        return _v
+    return _team_needs_uncached(team)
+
+
+def _team_needs_uncached(team) -> List[str]:
     """Return position groups sorted weakest-first, e.g. ['C', 'RD', 'G'].
 
     Tier-based (Muck 2026-10-01): positional strength from tier
     representatives -- the AI reads its own roster the way the human does.
     """
+    from game_classes import PlayerPosition
     groups = {'LW': [], 'C': [], 'RW': [], 'LD': [], 'RD': [], 'G': []}
-    _tpo = _tier_proxy_overall
+    try:
+        from attribute_composites import tier_proxy_overall as _tpo
+    except Exception:
+        _tpo = None
     for p in getattr(team, 'roster', []):
         try:
             pos = p.primary_position.value
@@ -1921,14 +2005,27 @@ def scout_adjusted_value(player, team) -> int:
 def evaluate_trade(user_assets, partner_assets,
                    user_team=None, partner_team=None,
                    perceiver_team=None) -> TradeEvaluation:
-    """Valuation for trade evaluation.
+    """Valuation for trade evaluation, through scout belief.
 
-    Granular, unfogged (Muck 2026-10-01): tiers are overviews, GMs scout
-    the actual attributes. Both sides have done due diligence on the
-    pieces being negotiated. perceiver_team accepted for API compatibility.
+    perceiver_team (the deciding GM, e.g. ai_consider_trade) prices
+    BOTH sides through its own scouts: its players exact, incoming
+    pieces at belief. Without a perceiver, each side's outgoing assets
+    are priced by the club receiving them (partner prices user_assets,
+    user prices partner_assets) -- what each GM thinks he's getting.
+    No path prices another club's player on sealed true overall.
     """
-    user_value = sum(asset_value(a) for a in user_assets)
-    partner_value = sum(asset_value(a) for a in partner_assets)
+    user_assets = _dedupe_assets(user_assets)
+    partner_assets = _dedupe_assets(partner_assets)
+    if perceiver_team is not None:
+        user_value = sum(asset_value(a, perceiver_team=perceiver_team)
+                         for a in user_assets)
+        partner_value = sum(asset_value(a, perceiver_team=perceiver_team)
+                            for a in partner_assets)
+    else:
+        user_value = sum(asset_value(a, perceiver_team=partner_team)
+                         for a in user_assets)
+        partner_value = sum(asset_value(a, perceiver_team=user_team)
+                            for a in partner_assets)
     diff = user_value - partner_value
     ratio = (user_value / partner_value) if partner_value else 0.0
     if not user_assets or not partner_assets:
@@ -1957,9 +2054,10 @@ def _player_cap_hit(p) -> int:
     try:
         contract = getattr(p, "contract", None)
         if contract is not None:
-            hit = int(getattr(contract, "salary", 0) or 0)
-            hit -= int(getattr(p, "retained_amount", 0) or 0)
-            return max(0, hit)
+            # AAV, not bare salary: the signing bonus is cap money,
+            # and an expired deal charges nothing.
+            from salary_cap_system import player_aav
+            return int(player_aav(p) or 0)
     except Exception:
         pass
     try:
@@ -2001,7 +2099,7 @@ def _retention_adjustment(assets, retention) -> int:
             _norm[str(_k)] = _v
         except Exception:
             continue
-    for p in assets or []:
+    for p in _dedupe_assets(assets):
         if _is_pick(p):
             continue
         try:
@@ -2013,61 +2111,56 @@ def _retention_adjustment(assets, retention) -> int:
     return total
 
 
-def _effective_cap_space(team) -> int:
-    """Effective cap room: (cap + LTIR relief pool) - total cap charge.
-
-    This is the SAME compliance rule the day gate enforces
-    (ir_system.is_compliant_with_ltir: charge must fit under cap + LTIR
-    relief). A club sitting on legitimate LTIR relief is cap-compliant
-    with less nominal space -- bid construction and AI offer evaluation
-    must see the room the club can actually spend. Never raises.
-    """
-    try:
-        import ir_system as _irs
-        eff_cap = int(_irs.effective_cap_ceiling(team))
-    except Exception:
-        try:
-            eff_cap = int(team.salary_cap)
-        except Exception:
-            return 0
-    try:
-        from salary_cap_system import total_cap_charge
-        current = int(total_cap_charge(team))
-    except Exception:
-        return 0
-    return eff_cap - current
-
-
 def _cap_ok_after(team, outgoing, incoming, retention=None) -> bool:
     """Cap legality of a trade -- identical rule for AI and user.
 
     Dead-cap penalties count in the pre/post totals but never move as part
     of a player trade.
 
-    The ceiling is the EFFECTIVE cap (cap + LTIR relief pool, R7) -- the
-    same rule the day-advance gate enforces via
-    ir_system.is_compliant_with_ltir. Before R7 the dry-check used the
-    raw cap, so a contender carrying $0.5-3M of nominal space but sitting
-    on real LTIR relief bid as if it had no room at all.
-
-    - Club currently compliant (charge <= effective cap): the resulting
-      total cap charge must stay at or under the effective cap.
-    - Club currently OVER even the effective cap: the trade is legal iff
-      it STRICTLY reduces the total cap burden (a genuine salary shed),
-      even if the club remains over afterward. Neutral or worsening deals
-      are rejected -- you can't tread water or dig deeper while over.
+    - Club currently cap-compliant: the resulting total cap charge must
+      stay at or under the cap.
+    - Club currently OVER the cap: the trade is legal iff it STRICTLY
+      reduces the total cap burden (a genuine salary shed), even if the
+      club remains over afterward. Neutral or worsening deals are
+      rejected -- you can't tread water or dig deeper while over.
 
     ``retention`` (optional, player id -> pct) models proposed
     retained-salary terms: the retaining side keeps that slice as dead
     cap, the receiving side's incoming hit drops by the same slice.
     """
+    outgoing = _dedupe_assets(outgoing)
+    incoming = _dedupe_assets(incoming)
     try:
-        from salary_cap_system import total_cap_charge
-        current = int(total_cap_charge(team))
-        cap = current + _effective_cap_space(team)
+        from salary_cap_system import gate_charge, effective_ceiling
+        cap = int(effective_ceiling(team))
+        if _DAY_CACHE is not None and id(team) in _DAY_CACHE['cap']:
+            current = _DAY_CACHE['cap'][id(team)]
+        else:
+            current = int(gate_charge(team))
+            if _DAY_CACHE is not None:
+                _DAY_CACHE['cap'][id(team)] = current
     except Exception:
-        return True
-    out_sal = sum(_effective_outgoing_hit(p) for p in outgoing
+        return False  # fail closed: an unpriceable deal is not cap-legal
+    # Outgoing relief is what the gate actually sheds: a buried AHL
+    # contract only counts its buried charge, a prospect counts
+    # nothing -- crediting either at full AAV was phantom relief that
+    # let compliant clubs trade themselves over the cap.
+    def _outgoing_relief(p):
+        try:
+            if p in (getattr(team, "prospects", None) or []):
+                return 0
+            if p in (getattr(team, "ahl_roster", None) or []):
+                from salary_cap_system import minor_league_cap_charge
+                return int(minor_league_cap_charge(p) or 0)
+            if getattr(p, "emergency_filler", False):
+                return 0  # cap-exempt at the gate
+            if getattr(p, "on_waivers", False):
+                from salary_cap_system import _expected_wire_charge
+                return int(_expected_wire_charge(p) or 0)
+        except Exception:
+            pass
+        return _effective_outgoing_hit(p)
+    out_sal = sum(_outgoing_relief(p) for p in outgoing
                   if not _is_pick(p))
     in_sal = sum(_player_cap_hit(p) for p in incoming
                  if not _is_pick(p))
@@ -2076,13 +2169,34 @@ def _cap_ok_after(team, outgoing, incoming, retention=None) -> bool:
     kept_home = _retention_adjustment(outgoing, retention)
     relief_in = _retention_adjustment(incoming, retention)
     resulting = current - out_sal + kept_home + in_sal - relief_in
+    # LTIR relief moves with the player: trading an LTIR man away drops
+    # this club's ceiling by his relief contribution (hit - space at
+    # placement), and acquiring one raises it by his. Pricing the deal
+    # against the pre-trade ceiling let a compliant club swap a $10M
+    # LTIR hit for a $9M player and land $9M over the real ceiling.
+    def _ltir_contrib(p):
+        try:
+            if str(getattr(p, "ir_status", "None") or "None") != "LTIR":
+                return 0
+            space = int(getattr(p, "ltir_space_at_placement", 0) or 0)
+            return max(0, _player_cap_hit(p) - space)
+        except Exception:
+            return 0
+    cap_after = cap
+    cap_after -= sum(_ltir_contrib(p) for p in outgoing
+                     if not _is_pick(p)
+                     and p in (getattr(team, "roster", None) or []))
+    cap_after += sum(_ltir_contrib(p) for p in incoming
+                     if not _is_pick(p))
     if current <= cap:
-        return resulting <= cap
-    # Over the cap: only a strict reduction of the burden is legal.
-    return resulting < current
+        return resulting <= cap_after
+    # Over the cap: only a strict reduction of the OVERAGE is legal
+    # (gate drop alone is not enough when the ceiling drops with it).
+    return (resulting - cap_after) < (current - cap)
 
 
 def _is_pick(asset) -> bool:
+    from game_classes import DraftPick
     return isinstance(asset, DraftPick)
 
 
@@ -2093,6 +2207,13 @@ class AIResponse:
     # For counters: assets the AI wants ADDED to your offer, or will add itself
     want_added: list = field(default_factory=list)
     will_add: list = field(default_factory=list)
+    # Rejection transparency (friction fix): machine-readable reason +
+    # coarse closeness band + one actionable hint. Bands only -- never
+    # the exact ratio/shortfall, so this can't be used to bisect the
+    # AI's price to the dollar. Decisions/valuation unchanged.
+    reason_code: str = ""   # ntc_veto|rivalry_closed|patience|value|empty
+    closeness: str = ""     # close|short|far (value outcomes only)
+    hint: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -2107,14 +2228,14 @@ class AIResponse:
 # ---------------------------------------------------------------------------
 
 def tier_label(player) -> str:
-    """Talent-tier label for a player ("Generational"/"Superstar"/"Elite"/
-    "Very good"/"Good"/"Decent").
+    """Talent-tier label for a player ("Generational"/"Elite"/"Very good"/
+    "Good"/"Decent").
 
     Cross-stream shim for the talent-tiers branch: prefers
     attribute_composites.talent_tier_for_player() when available; until that
     branch merges, mirrors its TALENT_TIERS thresholds exactly
-    (Generational 95+, Superstar 92-94, Elite 88-91, Very good 84-87,
-    Good 80-83, Decent <80).
+    (Generational 88+, Elite 84-87, Very good 80-83, Good 76-79, Decent <76;
+    RE-ANCHOR 2026-12-24 post-deflation, -4 with attribute_composites).
     Never raises.
     """
     try:
@@ -2126,21 +2247,19 @@ def tier_label(player) -> str:
         ovr = int(player.overall_rating())
     except Exception:
         return "Decent"
-    if ovr >= 95:
-        return "Generational"
-    if ovr >= 92:
-        return "Superstar"
     if ovr >= 88:
-        return "Elite"
+        return "Generational"
     if ovr >= 84:
-        return "Very good"
+        return "Elite"
     if ovr >= 80:
+        return "Very good"
+    if ovr >= 76:
         return "Good"
     return "Decent"
 
 
 def tier_index_of(player) -> int:
-    """Ordinal of the player's talent tier (0 = Generational .. 5 = Decent).
+    """Ordinal of the player's talent tier (0 = Generational .. 4 = Decent).
 
     Prefers attribute_composites.tier_index() once the talent-tiers branch
     merges; mirrors its ordering until then. Never raises.
@@ -2151,8 +2270,8 @@ def tier_index_of(player) -> int:
         return int(_ti(_ttfp(player)))
     except Exception:
         pass
-    return {"Generational": 0, "Superstar": 1, "Elite": 2, "Very good": 3,
-            "Good": 4}.get(tier_label(player), 5)
+    return {"Generational": 0, "Elite": 1, "Very good": 2,
+            "Good": 3}.get(tier_label(player), 4)
 
 
 #: franchise_score at/above this: the franchise tier -- untouchable
@@ -2202,7 +2321,7 @@ def asset_franchise_tiers(partner_team, partner_assets, ident=None):
             try:
                 if _is_pick(a):
                     continue
-                label, _color, score = aep.trade_value_tier(a, ident)
+                label, _color, score = aep.trade_value_tier(a, ident, team=partner_team)
                 out[getattr(a, "id", None)] = (label, float(score))
             except Exception:
                 continue
@@ -2232,17 +2351,22 @@ def franchise_price_mult(asset, owning_team):
     The system identifies franchise players (franchise_score 80+), but the
     GM's loyalty determines the price: high loyalty = effectively
     untouchable (10x), medium = very expensive (4x), low = expensive but
-    movable (2x). The user GM's manual untouchables are handled separately
-    (absolute, their choice). Never raises; returns 1.0 for non-franchise.
+    movable (2x). NOTE: there is no user-set manual-untouchables flag in
+    the game today -- nothing reads or writes one; this loyalty-priced
+    multiplier (plus the rivalry crown-jewel gate) is the whole
+    untouchability mechanism. Never raises; returns 1.0 for non-franchise.
+    Wired into ai_consider_trade's outgoing valuation and trade_market's
+    ask/bid pricing (beta-blocker 3 fix).
     """
     try:
         from ai_extension_planning import franchise_score
         ident = partner_gm_identity(owning_team)
-        score = franchise_score(asset, ident)
+        score = franchise_score(asset, ident, team=owning_team)
         if score < 80.0:
             return 1.0
         try:
-            loyalty = float(getattr(ident, "loyalty", 0.5) or 0.5)
+            _loy = getattr(ident, "loyalty", None)
+            loyalty = 0.5 if _loy is None else float(_loy)
         except Exception:
             loyalty = 0.5
         if loyalty >= 0.8:
@@ -2253,6 +2377,26 @@ def franchise_price_mult(asset, owning_team):
             return 2.0   # Expensive but movable
     except Exception:
         return 1.0
+
+
+def franchise_priced_value(asset, owning_team) -> int:
+    """Face trade value with the franchise premium applied: what the
+    owning GM actually demands for this piece. Picks and non-franchise
+    players price at face value. Finite and >= face value, always --
+    the multiplier is one of {1, 2, 4, 10}. Never raises."""
+    try:
+        face = int(asset_value(asset, perceiver_team=owning_team))
+    except Exception:
+        return 0
+    try:
+        if _is_pick(asset):
+            return face
+        mult = float(franchise_price_mult(asset, owning_team))
+        if not (1.0 <= mult <= 10.0):  # also rejects NaN/inf
+            mult = 1.0
+    except Exception:
+        mult = 1.0
+    return int(face * mult)
 
 
 def rivalry_trade_gate(situational, partner_team, partner_assets,
@@ -2466,6 +2610,9 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     terms; the AI's cap check sees the reduced incoming hit, exactly
     like a real GM pricing retained money.
     """
+    from game_classes import DraftPick
+    user_assets = _dedupe_assets(user_assets)
+    partner_assets = _dedupe_assets(partner_assets)
     # The AI evaluates through its own eyes: its players truly, the human's
     # fogged (same scouting fog the human gets). Tier-quantized throughout.
     ev = evaluate_trade(user_assets, partner_assets,
@@ -2477,27 +2624,56 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # worth (they won't give him up cheap / will pay for hidden value);
     # a sell-tip on their own outgoing piece lowers it (happy to move
     # a regression candidate at surface price).
+    #
+    # Franchise pricing (L6, beta-blocker 3): the partner's OWN outgoing
+    # pieces carry franchise_price_mult() -- a franchise-caliber player
+    # (franchise_score 80+) is demanded at 2x/4x/10x face value by GM
+    # loyalty, in BOTH the face and scout-adjusted denominators, so the
+    # premium can't be diluted by the blend. Incoming pieces price at
+    # face/scout value: the offerer chose to put them on the table.
+    # priced_partner_value is also the counter-shortfall basis below.
+    priced_partner_value = ev.partner_value
     try:
+        _fr_mult = {}
+        for a in partner_assets:
+            if _is_pick(a):
+                _fr_mult[id(a)] = 1.0
+            else:
+                _m = float(franchise_price_mult(a, partner_team))
+                _fr_mult[id(a)] = _m if 1.0 <= _m <= 10.0 else 1.0
+        priced_partner_value = sum(
+            asset_value(a, perceiver_team=partner_team) * _fr_mult[id(a)]
+            for a in partner_assets)
         adj_incoming = sum(
             scout_adjusted_value(a, partner_team) if not _is_pick(a)
             else asset_value(a) for a in user_assets)
         adj_outgoing = sum(
-            scout_adjusted_value(a, partner_team) if not _is_pick(a)
-            else asset_value(a) for a in partner_assets)
+            (scout_adjusted_value(a, partner_team) if not _is_pick(a)
+             else asset_value(a, perceiver_team=partner_team))
+            * _fr_mult[id(a)]
+            for a in partner_assets)
+        _face_ratio = (ev.user_value / priced_partner_value
+                       if priced_partner_value else 0.0)
         _scout_ratio = (adj_incoming / adj_outgoing) if adj_outgoing else 0.0
         # Blend: scouts inform but don't override the base valuation.
-        ratio = 0.5 * ev.ratio + 0.5 * _scout_ratio
+        ratio = 0.5 * _face_ratio + 0.5 * _scout_ratio
     except Exception:
         ratio = ev.ratio
+        priced_partner_value = ev.partner_value
 
     if not user_assets or not partner_assets:
-        return AIResponse('reject', "There's nothing on the table yet.")
+        return AIResponse('reject', "There's nothing on the table yet.",
+                          reason_code='empty',
+                          hint='Put at least one asset on each side.')
 
     # Cap reality check (retention-aware: retained money costs the AI less)
     if not _cap_ok_after(partner_team, partner_assets, user_assets,
                          retention=retention):
         return AIResponse('reject',
-                          f"We can't make the money work under the cap.")
+                          f"We can't make the money work under the cap.",
+                          reason_code='cap',
+                          hint='Retain salary or send money back the '
+                               'other way.')
 
     # D46 (Wave B): the salary floor is a hard league rule -- the AI never
     # trades ITSELF under it. (The user gets the day-advance floor gate
@@ -2506,7 +2682,8 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # made worse by a payroll-neutral move, and its compliance is owned
     # by the day gate (user) / _enforce_salary_floor (AI).
     try:
-        from salary_cap_system import SALARY_CAP_FLOOR as _FLOOR46
+        from salary_cap_system import salary_floor_for_team as _floor46_fn
+        _FLOOR46 = _floor46_fn(partner_team)
         _pre = _post = None
         try:
             from salary_cap_system import total_cap_charge as _tcc46
@@ -2523,7 +2700,10 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
             return AIResponse(
                 'reject',
                 f"That drops us under the salary floor -- the league "
-                f"office won't allow it.")
+                f"office won't allow it.",
+                reason_code='salary_floor',
+                hint='Add salary going their way so they stay over '
+                     'the floor.')
     except Exception:
         pass
 
@@ -2540,7 +2720,8 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     _dump_toll46b = 0.0      # ratio units, stacks into greed
     _dump_toll_pts46b = 0    # value points, priced in picks by the counter
     try:
-        from salary_cap_system import SALARY_CAP_FLOOR as _FLOOR46b
+        from salary_cap_system import salary_floor_for_team as _floor46b_fn
+        _FLOOR46b = _floor46b_fn(partner_team)
         from salary_cap_system import total_cap_charge as _tcc46b
         _pre46b = int(_tcc46b(partner_team) or 0)
         if _pre46b < int(_FLOOR46b):
@@ -2577,12 +2758,33 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # user demands must agree to waive for the user's team -- if he won't,
     # the deal is dead, and the AI says so plainly.
     if user_team is not None:
+        # Symmetric pre-accept surfacing: the user's own clause
+        # players must waive for the partner -- check BEFORE the AI
+        # accepts, not at execution (18 accepted-then-BLOCKED).
+        for _v in trade_vetoes(user_team, partner_team, user_assets):
+            _p = _v["player"]
+            _ok, _why = will_waive_ntc(_p, user_team, partner_team)
+            if not _ok:
+                return AIResponse(
+                    'reject', _why, reason_code='ntc_veto',
+                    hint='A no-trade clause kills this as built -- '
+                         'remove that player or pick a destination '
+                         'he would accept.')
+            try:
+                _p.contract.ntc_waiver_for = getattr(
+                    partner_team, 'team_name', '')
+            except Exception:
+                pass
         for _v in trade_vetoes(partner_team, user_team, partner_assets):
             _p = _v["player"]
             _pname = getattr(_p, "full_name", str(_p))
             _ok, _why = will_waive_ntc(_p, partner_team, user_team)
             if not _ok:
-                return AIResponse('reject', _why)
+                return AIResponse(
+                    'reject', _why, reason_code='ntc_veto',
+                    hint='A no-trade clause kills this as built -- '
+                         'remove that player or pick a destination '
+                         'he would accept.')
             try:
                 _p.contract.ntc_waiver_for = getattr(user_team, 'team_name', '')
             except Exception:
@@ -2603,40 +2805,14 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # rejection, franchise players carry a massive price multiplier
     # modulated by the GM's loyalty: a loyal GM prices them effectively
     # out of reach (true untouchable), a pragmatic GM prices them very
-    # high but listenable for a franchise-altering offer. The user GM's
-    # manually-set untouchables remain absolute (their choice, not the
-    # system's). The multiplier is applied downstream in the valuation;
-    # here we just flag and continue to normal negotiation.
+    # high but listenable for a franchise-altering offer. (There is no
+    # user-set manual-untouchables flag in the game -- an earlier version
+    # of this comment claimed one; nothing implements it.) The multiplier
+    # was applied above in the valuation (priced_partner_value / ratio);
+    # here we just flag names for the rejection message.
     _untouch = _untouchable_names(partner_team, partner_assets, _tiers)
-    # R4 -- franchise pricing wired into the ask path (was dead code:
-    # franchise_price_mult() existed but no caller used it). The AI GM's
-    # own franchise-caliber pieces carry the loyalty-modulated multiplier
-    # (2x/4x/10x) on the OUTGOING side of this negotiation: the demand the
-    # other side must meet rises for the AI's crown jewels, while the
-    # incoming offer is valued at plain market value. Applied as a bump
-    # ratio (>= 1.0) so the blended accept ratio and the counter
-    # shortfall below move together. Picks are never franchise pieces.
-    # Never raises; no franchise pieces -> 1.0 (behavior unchanged).
-    _franch_bump = 1.0
-    try:
-        _franch_base = 0
-        _franch_taxed = 0
-        for _fa in partner_assets or []:
-            try:
-                _fm = 1.0 if _is_pick(_fa) else float(
-                    franchise_price_mult(_fa, partner_team) or 1.0)
-            except Exception:
-                _fm = 1.0
-            try:
-                _fav = int(asset_value(_fa) or 0)
-            except Exception:
-                _fav = 0
-            _franch_base += _fav
-            _franch_taxed += int(_fav * _fm)
-        if _franch_base > 0 and _franch_taxed > _franch_base:
-            _franch_bump = _franch_taxed / _franch_base
-    except Exception:
-        _franch_bump = 1.0
+    # (No flat rejection -- franchise pricing is handled in the valuation
+    # layer via franchise_price_mult(), modulated by GM loyalty.)
 
     # D40 -- the circumstantial rivalry gate (open / taxed / closed).
     # Never a blanket veto: role players move between rivals; the crown
@@ -2644,7 +2820,10 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     _gate, _gate_tax, _gate_why = rivalry_trade_gate(
         situational, partner_team, partner_assets, _ident, _tiers)
     if _gate == "closed":
-        return AIResponse('reject', _gate_why + _why_tail())
+        return AIResponse('reject', _gate_why + _why_tail(),
+                          reason_code='rivalry_closed',
+                          hint='This piece will not move to a rival; '
+                               'ask about someone else.')
 
     # (ratio already scout-blended above)
     needs = team_needs(partner_team)
@@ -2666,9 +2845,42 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                 need_bonus += 0.04 if _need_fills == 1 else 0.02
         except Exception:
             pass
-    # R4: the franchise bump deflates the accept ratio -- the AI's taxed
-    # ask (outgoing side) is what the offer is measured against.
-    effective = ratio / _franch_bump + need_bonus
+    # Gate D quantity-for-quality tax (2026-12-25): player value is
+    # linear in perceived overall, so five 69-75 OVR fringe pieces
+    # summed past an 88-91 OVR star and 9/36 such offers ACCEPTED
+    # (qa_gate_d_economy_ai). Real GMs discount quantity: roster
+    # slots are scarce and the best piece in a deal carries the
+    # premium. Diminishing weights on incoming PLAYERS beyond the
+    # best (picks stay full value -- futures don't take a roster
+    # slot), plus a best-piece gap surcharge when the outgoing
+    # headline is elite and nothing coming back is within 10 OVR
+    # of him and no 1st-round pick headlines the return.
+    _qty_factor = 1.0
+    _gap_tax = 0.0
+    try:
+        _in_vals = sorted(
+            (asset_value(a, perceiver_team=partner_team)
+             for a in user_assets if not _is_pick(a)), reverse=True)
+        if len(_in_vals) > 1 and sum(_in_vals) > 0:
+            _w = (1.0, 0.70, 0.45, 0.25, 0.12, 0.06)
+            _weighted = sum(v * (_w[i] if i < len(_w) else 0.15)
+                            for i, v in enumerate(_in_vals))
+            _qty_factor = _weighted / sum(_in_vals)
+        _out_best = max((_perceived_ovr(a, partner_team)
+                         for a in partner_assets if not _is_pick(a)),
+                        default=0.0)
+        _in_best = max((_perceived_ovr(a, partner_team)
+                        for a in user_assets if not _is_pick(a)),
+                       default=0.0)
+        _has_first = any(_is_pick(a)
+                         and int(getattr(a, "round", 9) or 9) <= 1
+                         for a in user_assets)
+        if _out_best >= 84 and _in_best <= _out_best - 8 \
+                and not _has_first:
+            _gap_tax = 0.45
+    except Exception:
+        _qty_factor, _gap_tax = 1.0, 0.0
+    effective = ratio * _qty_factor + need_bonus - _gap_tax
 
     # D42 -- the stinginess pass. The threshold is anchored at fair value
     # (1.0), not 0.95: the AI no longer sells at a 5% discount by default.
@@ -2698,17 +2910,9 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # real club would charge for the cap service.
     greed += _dump_toll46b
 
-    # (Copilot R4 review): the D46b dump toll is a FIXED cap-service fee
-    # in untaxed ratio units -- separate it from the hockey-value demand
-    # so the franchise multiplier can't inflate a flat fee. The toll is
-    # compared in taxed-ask units (deflated by the bump): a 10x franchise
-    # ask must not turn a fixed 500-point fee into 5,000.
-    _hockey_greed = greed - _dump_toll46b
-    # The accept bar, in taxed-ask units (D2: the sweetener band below
-    # must measure "close to accept" against this same bar).
-    _accept_bar = _hockey_greed + _dump_toll46b / _franch_bump
-    if effective >= _accept_bar:
-        return AIResponse('accept', "You've got a deal." + _why_tail())
+    if effective >= greed:
+        return AIResponse('accept', "You've got a deal." + _why_tail(),
+                          reason_code='value', closeness='close')
 
     # Build a counter: find the smallest user asset that balances it
     user_roster = [p for p in getattr(user_team, 'roster', [])
@@ -2732,13 +2936,16 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
             pass
     if patience < 0.55 and random.random() < (0.55 - patience):
         return AIResponse('reject',
-                          "We've been around on this too long. I'm moving on.")
-    candidates = sorted(user_roster + user_picks, key=asset_value)
-    # R4: the counter demands the full franchise-taxed shortfall -- the
-    # AI never counters below its own loyalty-modulated ask price. The
-    # fixed dump toll is added in points, untaxed (see above).
-    shortfall = (ev.partner_value * _franch_bump * _hockey_greed
-                 + _dump_toll_pts46b - ev.user_value)
+                          "We've been around on this too long. I'm moving on.",
+                          reason_code='patience',
+                          hint='Let it cool off and come back with a '
+                               'fresh, stronger offer later.')
+    candidates = sorted(user_roster + user_picks,
+                        key=lambda a: asset_value(a, perceiver_team=partner_team))
+    # Shortfall against the franchise-priced demand, not face value --
+    # otherwise a counter for a franchise piece would ask for the
+    # face-value gap and the next round would re-price it anyway.
+    shortfall = priced_partner_value * greed - ev.user_value
     # D42: counters demand the FULL shortfall. The old 0.7 factor let a
     # 74-cents-on-the-dollar offer through whenever the user owned one
     # mid-sized asset -- the AI negotiated against itself.
@@ -2783,7 +2990,7 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                     if c in _toll_picks46b:
                         continue
                     try:
-                        if asset_value(c) >= _rest46b:
+                        if asset_value(c, perceiver_team=partner_team) >= _rest46b:
                             _want46b.append(c)
                             _topup_ok46b = True
                             break
@@ -2799,23 +3006,26 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                     f"what we need for the floor -- that kind of cap space "
                     f"costs futures. Add {_plabels46b} and we have a deal."
                     + _why_tail(),
-                    want_added=_want46b)
+                    want_added=_want46b, reason_code='value', closeness='close',
+                    hint='Accept the counter or match its value.')
         # else: the user's picks can't cover the toll -- fall through to
         # the standard counter; the demand threshold still blocks a free
         # dump.
     for c in candidates:
-        if asset_value(c) >= shortfall * 1.0:
+        if asset_value(c, perceiver_team=partner_team) >= shortfall * 1.0:
             return AIResponse(
                 'counter',
                 f"Not quite. Throw in {asset_label(c)} and we have a deal."
                 + _why_tail(),
-                want_added=[c])
+                want_added=[c], reason_code='value', closeness='close',
+                    hint='Accept the counter or match its value.')
 
     # Or the AI offers to sweeten from its side if you're close
-    if effective >= _accept_bar - 0.15:
+    if effective >= greed - 0.15:
         partner_roster = [p for p in getattr(partner_team, 'roster', [])
                           if p not in partner_assets]
-        sweeteners = sorted(partner_roster, key=asset_value)
+        sweeteners = sorted(partner_roster,
+                            key=lambda a: asset_value(a, perceiver_team=partner_team))
         # D31: the AI never volunteers its untouchables as sweeteners.
         _sweet_tiers = asset_franchise_tiers(partner_team, sweeteners[:6],
                                              _ident)
@@ -2827,7 +3037,8 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                 _sl = "GETTABLE"
             if _sl == "UNTOUCHABLE":
                 continue
-            if asset_value(s) < ev.diff * -0.5 + 200:
+            if asset_value(s, perceiver_team=partner_team) < (ev.user_value
+                                 - priced_partner_value) * -0.5 + 200:
                 # The AI GM knows his own room: a player whose clause vetoes
                 # a move to your team is only offered if he'd waive -- and
                 # the granted waiver is stamped so completion honors it.
@@ -2844,7 +3055,8 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                     'counter',
                     f"We're close. If you take {asset_label(s)} too, "
                     f"I'll do it." + _why_tail(),
-                    will_add=[s])
+                    will_add=[s], reason_code='value', closeness='close',
+                    hint='Accept the counter or match its value.')
 
     # Value reject: say specifically what doesn't work for us (needs).
     _need_gap = ""
@@ -2863,14 +3075,341 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                          f"{', '.join(_missing)}.")
     except Exception:
         pass
+    _franchise_gap = ""
+    if _untouch:
+        _franchise_gap = (f" {', '.join(_untouch)} is the face of this "
+                          f"franchise -- it would take a "
+                          f"franchise-altering offer.")
+    _band = ('close' if effective >= greed - 0.15 else
+             'short' if effective >= greed - 0.35 else 'far')
+    _hint = {'close': 'You are close -- one more meaningful piece '
+                      'likely gets it done.',
+             'short': 'A real sweetener is needed: a good pick or a '
+                      'roster player, not a throw-in.',
+             'far': 'This is well short. Rebuild the offer around a '
+                    'premium asset or target a cheaper player.'}[_band]
+    if _missing:
+        _hint += f" They need help at {', '.join(_missing)}."
     return AIResponse('reject',
                       "We're too far apart on value. Come back with a real "
-                      "offer." + _need_gap + _why_tail())
+                      "offer." + _franchise_gap + _need_gap + _why_tail(),
+                      reason_code='value', closeness=_band, hint=_hint)
 
 
 # ---------------------------------------------------------------------------
 # R3(c) (UI repairs): system-grounded trade rationale
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Bulk shop-player lever (improvement 4)
+#
+# One action shops a player to EVERY other club and returns ranked,
+# buyer-validated offers; accept_best_shop_offer() executes the best.
+# Replaces the old flow (Trade Block "Shop Player" showed an interest
+# report with no accept path, so a deal meant opening a separate
+# negotiation per club and guessing packages club by club).
+#
+# Each buyer builds its own package the way its GM prices things: target
+# = scout-adjusted belief value of the shopped player, package filled
+# greedily from expendable pieces (franchise-priced pieces are never
+# offered) at a few price fractions, and only packages the buyer's own
+# ai_consider_trade ACCEPTS survive -- so every ranked offer is a deal
+# that club has already agreed to, and accepting is one click with no
+# re-roll. Ranking is by value to the SELLER (seller-perceived talent
+# value; cap hit shown separately, tie-break cheaper cap), consistent
+# with the salary-leakage separation above.
+# ---------------------------------------------------------------------------
+
+@dataclass
+class ShopOffer:
+    team: object                 # buying club
+    assets: list                 # assets the buyer sends the seller
+    seller_value: int            # pick-points to seller (seller-perceived)
+    cap_hit_in: int              # exact cap dollars coming to seller
+    message: str = ""            # buyer's accept message
+    agm_score: float = 0.0       # assistant-GM explanation score 0..100
+    agm_why: str = ""            # assistant-GM top reason (why/risk)
+
+    @property
+    def team_name(self) -> str:
+        return getattr(self.team, "team_name", "?")
+
+    def summary(self) -> str:
+        pieces = ", ".join(asset_label(a) for a in self.assets)
+        return (f"{self.team_name}: {pieces} "
+                f"({self.seller_value} pts, "
+                f"${self.cap_hit_in / 1e6:.2f}M cap in)")
+
+
+def _shop_candidates(buyer, target):
+    """Expendable pieces a buyer may offer: its picks plus non-franchise
+    players, each as (asset, buyer_cost, is_pick). Buyer cost is the
+    franchise-priced value -- what giving the piece up costs that GM."""
+    cands = []
+    picks = []
+    for _yr, _ps in (getattr(buyer, "draft_picks", None) or {}).items():
+        picks.extend(_ps or [])
+    for pk in picks:
+        try:
+            if getattr(pk, "is_expired", False):
+                continue
+            cands.append((pk, pick_trade_value(pk), True))
+        except Exception:
+            continue
+    players = []
+    for attr in ("roster", "ahl_roster", "prospects"):
+        players.extend(getattr(buyer, attr, None) or [])
+    priced = []
+    for pl in players:
+        try:
+            if franchise_price_mult(pl, buyer) > 1.0:
+                continue  # franchise piece: this GM won't offer him
+            priced.append((pl, asset_value(pl, perceiver_team=buyer)))
+        except Exception:
+            continue
+    # Bound the pool: biggest pieces (headline return) + smallest
+    # (package filler), so a 50-man org stays cheap to shop against.
+    priced.sort(key=lambda t: t[1], reverse=True)
+    pool = priced[:10] + [t for t in priced[-10:] if t not in priced[:10]]
+    cands.extend((pl, v, False) for pl, v in pool if v > 0)
+    # Biggest first across picks and players (mixed return), picks win
+    # ties -- they are the cleanest filler.
+    cands.sort(key=lambda t: (-t[1], not t[2]))
+    return cands
+
+
+def _shop_package(cands, budget, max_assets):
+    """Greedy fill toward budget in buyer-cost points, overshoot <=10%."""
+    pkg, total = [], 0
+    for asset, cost, _is_pk in cands:
+        if len(pkg) >= max_assets or total >= budget:
+            break
+        if total + cost <= budget * 1.10:
+            pkg.append(asset)
+            total += cost
+    return pkg
+
+
+def shop_player(player, seller_team, teams=None, league=None,
+                max_assets=4):
+    """Shop `player` to all clubs in one action -> ranked [ShopOffer].
+
+    teams defaults to league.teams; the seller is excluded. Only offers
+    the buying club's ai_consider_trade accepts (and that leave the
+    seller cap-legal) are returned, best-for-seller first. Pure: no
+    assets move until accept_best_shop_offer(). Never raises on a
+    malformed club -- that club simply makes no offer.
+    """
+    if teams is None:
+        teams = getattr(league, "teams", None) or []
+    owned = []
+    for attr in ("roster", "ahl_roster", "prospects"):
+        owned.extend(getattr(seller_team, attr, None) or [])
+    if player not in owned:
+        return []
+    # Emergency fill-ins can't be traded (execute_trade hard-blocks);
+    # shopping one only manufactures blocked offers.
+    try:
+        import roster_limits as _rl_shop0
+        if _rl_shop0.is_emergency_filler(player):
+            return []
+    except Exception:
+        pass
+    offers = []
+    _own_cache = _DAY_CACHE is None
+    if _own_cache:
+        begin_day_cache()
+    try:
+        for buyer in teams or []:
+            if buyer is seller_team or getattr(buyer, "team_name", None) \
+                    == getattr(seller_team, "team_name", None):
+                continue
+            try:
+                # Executable-offer preflight (playtest 2026-12-24: 33
+                # blocked vs 9 done): execute_trade hard-blocks clause
+                # vetoes, emergency fillers and same-season flips, so
+                # an offer containing any of those is not a real offer.
+                # Filter at offer time, same rules as execute.
+                if trade_vetoes(seller_team, buyer, [player], league):
+                    continue
+                target = scout_adjusted_value(player, buyer)
+                if target <= 0:
+                    continue
+                cands = _shop_candidates(buyer, target)
+                try:
+                    import roster_limits as _rl_cand
+                    _veto_ids = {id(v["player"]) for v in trade_vetoes(
+                        buyer, seller_team,
+                        [a for a, _c, _pk in cands if not _pk], league)}
+                    cands = [(a, c, pk) for a, c, pk in cands
+                             if pk or (id(a) not in _veto_ids
+                                       and not _rl_cand.is_emergency_filler(a))]
+                except Exception:
+                    pass
+                best = None
+                # Descending price fractions; keep the accepted package
+                # worth most TO THE SELLER (composition differs by
+                # budget, so this is not just the first accept).
+                for frac in (1.0, 0.92, 0.85, 0.78, 0.70):
+                    pkg = _shop_package(cands, target * frac, max_assets)
+                    if not pkg:
+                        continue
+                    if not _cap_ok_after(seller_team, [player], pkg):
+                        continue
+                    # Dress-minimum preflight (same guard execute_trade
+                    # applies): a shopped offer the buyer/seller cannot
+                    # legally dress after is not a real offer -- the
+                    # top offer used to be unexecutable at Accept.
+                    try:
+                        import roster_limits as _rl_shop
+                        _pkg_players = [a for a in pkg if not _is_pick(a)]
+                        if _rl_shop.trade_breaks_dress_minimum(
+                                buyer, _pkg_players,
+                                _nhl_tier_incoming(seller_team,
+                                                   [player]))[0]:
+                            continue
+                        if _rl_shop.trade_breaks_dress_minimum(
+                                seller_team, [player],
+                                _nhl_tier_incoming(buyer, pkg))[0]:
+                            continue
+                    except Exception:
+                        pass
+                    # Flip guard (execute_trade blocks same-season
+                    # A->B->A reversals): preflight it here too.
+                    try:
+                        if _flip_blocked_reason(
+                                league, seller_team, buyer,
+                                [player], pkg, ""):
+                            continue
+                    except Exception:
+                        pass
+                    resp = ai_consider_trade(buyer, [player], pkg,
+                                             user_team=seller_team)
+                    if getattr(resp, "decision", "") != "accept":
+                        continue
+                    seller_value = sum(
+                        asset_value(a, perceiver_team=seller_team)
+                        for a in pkg)
+                    # Gate D winner's-curse cap (2026-12-25): shopping
+                    # 31 buyers x 5 package fractions and keeping the
+                    # max seller-perceived value compounds both clubs'
+                    # scout-belief errors -- a 73 OVR / 1024-pt player
+                    # drew a 2466-pt (2.4x) best offer, repeatable by
+                    # shopping every roster player. Fog wins stay
+                    # available up to 1.75x the seller's own valuation
+                    # of his player; beyond that the buying GM's
+                    # sanity check kills the package.
+                    try:
+                        _own_val = asset_value(
+                            player, perceiver_team=seller_team)
+                        if _own_val > 0 and seller_value > 1.75 * _own_val:
+                            continue
+                    except Exception:
+                        pass
+                    if best is None or seller_value > best.seller_value:
+                        best = ShopOffer(
+                            team=buyer, assets=list(pkg),
+                            seller_value=int(seller_value),
+                            cap_hit_in=sum(_player_cap_hit(a) for a in pkg
+                                           if not _is_pick(a)),
+                            message=getattr(resp, "message", ""))
+                if best is not None:
+                    offers.append(best)
+            except Exception:
+                continue
+    finally:
+        if _own_cache:
+            end_day_cache()
+    offers.sort(key=lambda o: (-o.seller_value, o.cap_hit_in,
+                               o.team_name))
+    # Assistant-GM explanation (assistant_gm_explain + category_overall
+    # role fit): annotate, never re-rank -- seller_value stays the
+    # ranking truth, the AGM layer explains fit/cap/risk per offer.
+    try:
+        import assistant_gm_explain as _agm
+        import category_overall as _co
+        _cands = []
+        for _i, _o in enumerate(offers):
+            _players = [a for a in _o.assets if not _is_pick(a)]
+            _fit = 50.0
+            _fit_note = ""
+            if _players:
+                _best = max(_players, key=lambda a: asset_value(
+                    a, perceiver_team=seller_team))
+                _prof = _co.explain(_best)
+                _fit = float(_prof["best_role"][1])
+                _fit_note = (f"{getattr(_best, 'full_name', '?')}: "
+                             f"{_prof['archetype']}, best fit "
+                             f"{_prof['best_role'][0]}")
+            _cands.append(_agm.CandidateInput(
+                candidate_id=f"shop-{_i}",
+                title=f"{_o.team_name} offer",
+                action="trade",
+                player_name=getattr(player, "full_name", ""),
+                fit_score=max(0.0, min(100.0, _fit)),
+                fit_note=_fit_note,
+                cap_delta=float(_o.cap_hit_in),
+                age=(float(sum(int(getattr(a, 'age', 27) or 27)
+                               for a in _players) / len(_players))
+                     if _players else None),
+                value_ratio=(_o.seller_value / max(
+                    1.0, float(asset_value(player,
+                                           perceiver_team=seller_team)))),
+            ))
+        if _cands:
+            _cap_space = 0.0
+            try:
+                from salary_cap_system import cap_space as _cs
+                _cap_space = float(_cs(seller_team) or 0)
+            except Exception:
+                pass
+            _recs = _agm.explain_recommendations(
+                _cands, _agm.TeamContext(
+                    team_name=getattr(seller_team, "team_name", "Seller"),
+                    cap_space=max(_cap_space, 0.0)))
+            _by_id = {r.candidate_id: r for r in _recs}
+            for _i, _o in enumerate(offers):
+                _r = _by_id.get(f"shop-{_i}")
+                if _r is not None:
+                    _o.agm_score = float(_r.score)
+                    _o.agm_why = (_r.why_bullets[0] if _r.why_bullets
+                                  else _r.risk_summary)
+    except Exception as _agme:
+        print(f"shop AGM annotation failed: {_agme}")
+    return offers
+
+
+def accept_best_shop_offer(player, seller_team, offers, date_str="",
+                           league=None, board=None):
+    """One click: execute the best ranked offer. If execution preflight
+    blocks it (clause veto, cap, freeze -- no assets move), fall through
+    to the next offer. Returns (offer, CompletedTrade), or (None, last
+    blocked result / None) when nothing could be executed."""
+    last = None
+    for offer in offers or []:
+        try:
+            result = execute_trade(seller_team, offer.team, [player],
+                                   list(offer.assets), date_str=date_str,
+                                   league=league, board=board)
+        except Exception:
+            continue  # malformed club/offer: fall through to next
+        last = result
+        if not str(getattr(result, "summary", "")).startswith("BLOCKED"):
+            return offer, result
+    return None, last
+
+
+def shop_and_accept_best(player, seller_team, teams=None, league=None,
+                         date_str="", board=None, max_assets=4):
+    """The whole lever in one action: shop to all clubs, accept best.
+    Returns (offers, accepted_offer_or_None, CompletedTrade_or_None)."""
+    offers = shop_player(player, seller_team, teams=teams, league=league,
+                         max_assets=max_assets)
+    offer, result = accept_best_shop_offer(
+        player, seller_team, offers, date_str=date_str, league=league,
+        board=board)
+    return offers, offer, result
+
+
 def trade_talking_points(team, incoming, outgoing, partner=None,
                          situational=None, app=None):
     """Specific, system-grounded rationale sentences for a trade, from
@@ -2913,6 +3452,7 @@ def trade_talking_points(team, incoming, outgoing, partner=None,
             needs = []
         _filled = []
         try:
+            from game_classes import DraftPick
             for a in incoming:
                 if isinstance(a, DraftPick):
                     continue
@@ -3003,6 +3543,78 @@ def trade_talking_points(team, incoming, outgoing, partner=None,
                 points.append("There's history between our front offices, "
                               "which cuts both ways.")
                 break
+
+        # -- Category fit / trade-brain class / GM posture ---------------
+        # (revolutionary systems, narrative only: pricing already runs
+        # through ai_gm_identity + evaluate_trade, so these explain the
+        # hockey fit without double-counting personality in the price.)
+        try:
+            import category_overall as _co_tp
+            from game_classes import DraftPick as _DP_tp
+            for a in incoming:
+                if isinstance(a, _DP_tp):
+                    continue
+                _prof = _co_tp.explain(a)
+                points.insert(0, f"{getattr(a, 'full_name', 'He')} is a "
+                                 f"{_prof['archetype'].lower()} -- best "
+                                 f"fit {_prof['best_role'][0].lower()}.")
+                break
+        except Exception:
+            pass
+        try:
+            import trade_brain as _tb_tp
+            from game_classes import DraftPick as _DP_tb
+            for a in incoming:
+                if isinstance(a, _DP_tb):
+                    continue
+                _cls = _tb_tp.classify_asset(a, team=team)
+                if _cls.get("classification") == "wanted" \
+                        and _cls.get("reasons"):
+                    points.append(f"Our board has him as a wanted piece: "
+                                  f"{_cls['reasons'][0]}.")
+                elif _cls.get("classification") == "dump":
+                    points.append("Honestly, he's a cap dump to us -- "
+                                  "the money is the hard part.")
+                break
+        except Exception:
+            pass
+        try:
+            import adaptive_personalities as _ap_tp
+            _w = int(getattr(team, 'wins', 0) or 0)
+            _l = int(getattr(team, 'losses', 0) or 0)
+            _otl = int(getattr(team, 'ot_losses', 0) or 0)
+            _gp = _w + _l + _otl
+            if _gp >= 10:
+                _wp = (_w + 0.5 * _otl) / _gp
+                _post = _ap_tp.gm_trade_posture(
+                    "balanced", _wp, contention=min(1.0, _wp + 0.15))
+                if _post["stance"] == "buyer":
+                    points.append("We're buying -- help now is worth "
+                                  "more to us than futures.")
+                elif _post["stance"] == "seller":
+                    points.append("We're selling -- futures matter more "
+                                  "than help today.")
+        except Exception:
+            pass
+
+        # League-memory callback: past fleecings / eliminations
+        # between these clubs, when the league is reachable via app
+        # (incoming-offer rationale). Read-only narration; the
+        # surfacing counter persists in revolutionary_state.
+        try:
+            _league_tp = getattr(app, 'league', None)
+            if _league_tp is None:
+                _league_tp = getattr(
+                    getattr(app, 'game_manager', None), 'league', None)
+            if _league_tp is not None and partner is not None:
+                import revolutionary_systems as _rev_tp
+                _season_tp = getattr(_league_tp, 'season_year', None)
+                for _line in _rev_tp.memory_callback_lines(
+                        _league_tp, team, partner,
+                        season=_season_tp, limit=1):
+                    points.append(_line)
+        except Exception:
+            pass
 
         # De-dupe while preserving order; cap at 3 sentences.
         seen, uniq = set(), []
@@ -3120,7 +3732,8 @@ def clause_annual_value(player, kind):
         return 0
     try:
         from salary_cap_system import league_minimum_salary as _min_fn2
-        _q = _tier_proxy_overall(player.overall_rating()) if _tier_proxy_overall else player.overall_rating()
+        from attribute_composites import tier_proxy_overall as _tpo2
+        _q = _tpo2(player.overall_rating())
         base = max(_min_fn2(), (_q - 60) * 250_000)
     except Exception:
         base = 1_000_000
@@ -3133,148 +3746,6 @@ def clause_acceptance_bonus(player, kind):
     if kind in (None, "none"):
         return 0.0
     return 0.20 * clause_demand_score(player)
-
-
-# ---------------------------------------------------------------------------
-# R7 anti-flip ledger: same-player Seller<->Buyer reversals within a season
-# are blocked at the single authoritative gate (execute_trade), so the
-# guard covers market deals, direct AI-AI deals, draft-day deals, and user
-# deals uniformly.
-#
-# The ledger lives on the league's market dict and every entry is
-# stamped with the season id (via _league_season_id); _flip_blocked
-# only matches entries from the CURRENT season. Season-keying is the
-# real window mechanism -- last season's flips never block this
-# season's. trade_market.clear_for_new_season() also wipes the ledger
-# on rollover as a backstop. A save/load that does not persist the
-# market dict degrades the guard to the current session (documented,
-# fail-open: a missing ledger never blocks a real trade).
-# ---------------------------------------------------------------------------
-
-def _flip_ledger(league):
-    """The season-scoped anti-flip ledger (list of dicts), or None when the
-    league has no market dict to hang it on. Never raises."""
-    try:
-        m = getattr(league, "trade_market", None)
-        if not isinstance(m, dict):
-            return None
-        lg = m.get("trade_ledger")
-        if not isinstance(lg, list):
-            lg = []
-            m["trade_ledger"] = lg
-        return lg
-    except Exception:
-        return None
-
-
-def _flip_season(league, date_str):
-    """Season identity for a ledger entry. League season_year is canonical;
-    the trade date's year is the fallback. None when neither is readable."""
-    try:
-        sy = getattr(league, "season_year", None)
-        if sy is not None:
-            return int(sy)
-    except Exception:
-        pass
-    try:
-        return int(str(date_str or "")[:4])
-    except Exception:
-        return None
-
-
-def _flip_moves(user_team, partner_team, user_assets, partner_assets):
-    """Proposed player moves as (player_id, full_name, from, to). Picks
-    excluded. Never raises."""
-    try:
-        from game_classes import DraftPick as _DP
-    except Exception:
-        _DP = ()
-    moves = []
-    try:
-        for _src, _dst, _assets in (
-                (user_team, partner_team, user_assets),
-                (partner_team, user_team, partner_assets)):
-            try:
-                _from = str(getattr(_src, "team_name", "") or "")
-                _to = str(getattr(_dst, "team_name", "") or "")
-            except Exception:
-                continue
-            for a in _assets or []:
-                try:
-                    if isinstance(a, _DP):
-                        continue
-                    pid = getattr(a, "id", None)
-                    if pid is None or not _from or not _to:
-                        continue
-                    moves.append((str(pid), str(getattr(a, "full_name", "?")),
-                                  _from, _to))
-                except Exception:
-                    continue
-    except Exception:
-        pass
-    return moves
-
-
-def _flip_blocked_reason(league, user_team, partner_team, user_assets,
-                         partner_assets, date_str):
-    """R7: block a same-player Seller<->Buyer reversal within the season.
-
-    If player P moved A->B earlier this season, a deal moving P B->A now is
-    rejected -- the back-and-forth flip the market used to produce. Returns
-    a human reason string, or None when clear. Never raises; a missing
-    ledger/season fails open (no guard) rather than blocking real trades.
-    """
-    try:
-        if league is None:
-            return None
-        lg = _flip_ledger(league)
-        if lg is None:
-            return None
-        season = _flip_season(league, date_str)
-        if season is None:
-            return None
-        prior = set()
-        for e in lg:
-            try:
-                if int(e.get("season", -1)) != int(season):
-                    continue
-                prior.add((str(e.get("player_id")), str(e.get("from", "")),
-                           str(e.get("to", ""))))
-            except Exception:
-                continue
-        for pid, pname, _from, _to in _flip_moves(
-                user_team, partner_team, user_assets, partner_assets):
-            if (pid, _to, _from) in prior:
-                return (f"{pname} was already traded from {_to} to {_from} "
-                        f"this season -- same-club flip trades are blocked.")
-        return None
-    except Exception:
-        return None
-
-
-def _record_flip_ledger(league, user_team, partner_team, user_assets,
-                        partner_assets, date_str):
-    """Append a completed trade's player moves to the anti-flip ledger.
-    Call only for deals that actually completed (blocked deals return
-    earlier and never arm the guard). Never raises."""
-    try:
-        if league is None:
-            return
-        lg = _flip_ledger(league)
-        if lg is None:
-            return
-        season = _flip_season(league, date_str)
-        if season is None:
-            return
-        for pid, pname, _from, _to in _flip_moves(
-                user_team, partner_team, user_assets, partner_assets):
-            try:
-                lg.append({"player_id": pid, "from": _from, "to": _to,
-                           "season": int(season)})
-            except Exception:
-                continue
-    except Exception:
-        pass
 
 
 def clause_offer_label(kind, list_size=10):
@@ -3337,6 +3808,10 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     asset must actually be owned by the side trading it. Anything illegal
     blocks the whole deal; no assets move.
     """
+    from game_classes import DraftPick
+
+    user_assets = _dedupe_assets(user_assets)
+    partner_assets = _dedupe_assets(partner_assets)
 
     # True-CBA 75-day double-retention clock: regular-season windows from
     # the league schedule (opening night -> last game), so the clock
@@ -3348,6 +3823,26 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
             date=date_str, team_a=user_team.team_name,
             team_b=partner_team.team_name, a_gave=[], b_gave=[],
             summary=f"BLOCKED: {summary} No assets moved.")
+
+    # Structural legality: no self-trades, no empty-side gifts, and the
+    # same asset cannot be on both sides (direct-call round 3 -- the
+    # negotiation/UI layers already refused these; the engine didn't).
+    if user_team is partner_team or (
+            getattr(user_team, "team_name", None)
+            and getattr(user_team, "team_name", None)
+            == getattr(partner_team, "team_name", None)):
+        return _blocked("A club can't trade with itself.")
+    if not user_assets or not partner_assets:
+        return _blocked("Both sides must put at least one asset "
+                        "on the table.")
+    _u_keys = {(("pick" if _is_pick(a) else "player"),
+                str(getattr(a, "id", "") or id(a))) for a in user_assets}
+    _both = _u_keys & {(("pick" if _is_pick(a) else "player"),
+                         str(getattr(a, "id", "") or id(a)))
+                        for a in partner_assets}
+    if _both:
+        return _blocked("The same asset can't be on both sides "
+                        "of the deal.")
 
     # Trade-deadline freeze (real NHL): no deals after March 8 while the
     # season that contained the deadline is still running. Deadline-day
@@ -3430,44 +3925,26 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     except Exception:
         pass
 
-    # Dress-minimum guard (Oct-7 bug fix, rescoped 2026-10-14 Fix A): the
-    # original guard blocked EVERY roster-imbalanced deal, strangling the
-    # "roster player for futures" archetype (2,187 AI deals blocked vs
-    # 442 completed in one sim). The real Oct-7 bug was only ever goalies
-    # (AI trading away both of a club's goalies on day 1). Final policy,
-    # stated once: goalies < 2 post-deal is a HARD block (a club cannot
-    # play without 2 goalies); skaters < 18 post-deal blocks ONLY when
-    # AHL backfill cannot cover the shortfall -- real clubs recall from
-    # the farm after a rental-for-picks deal, and ensure_dressed_lineup_auto
-    # / the day gates handle the recall. This reconciles the R1 comment
-    # above (no roster-size vetoes on chained strategy) with the crease
-    # fix: the only hard veto left is the one that prevents an unplayable
-    # club.
+    # Native-line dress-minimum + anti-flip guards (preserved in port):
+    # goalies<2 hard block; skaters<18 only if farm cannot cover.
     try:
         import roster_limits as _rl2
         for _src_team, _dst_team, _out, _in in (
                 (user_team, partner_team, user_assets, partner_assets),
                 (partner_team, user_team, partner_assets, user_assets)):
-            _out_players = [a for a in (_out or [])
-                            if not isinstance(a, DraftPick)]
-            _in_players = _nhl_tier_incoming(_dst_team, _in)
+            _out_players=[a for a in (_out or []) if not isinstance(a, DraftPick)]
             if _out_players:
-                try:
-                    _dm_blocked, _dm_reason = _rl2.trade_breaks_dress_minimum(
-                        _src_team, _out_players, _in_players)
-                    if _dm_blocked:
-                        _tname = getattr(_src_team, "team_name", "?")
-                        return _blocked(
-                            f"{_tname} would be unable to dress a full lineup "
-                            f"after this trade ({_dm_reason}) -- deal blocked.")
-                except Exception:
-                    # Fail-safe: if the guard errors, block the trade
-                    # (better than allowing a roster-breaking deal through)
-                    return _blocked(
-                        "Trade blocked: roster validation unavailable.")
+                _dm_blocked,_dm_reason=_rl2.trade_breaks_dress_minimum(
+                    _src_team,_out_players,_nhl_tier_incoming(_dst_team,_in))
+                if _dm_blocked:
+                    return _blocked(f"{getattr(_src_team,'team_name','?')} would be unable to dress a full lineup after this trade ({_dm_reason}) -- deal blocked.")
     except Exception:
-        # If roster_limits import fails, block trades with players
-        # (fail-safe: better than allowing roster-breaking deals)
+        pass
+    try:
+        _flip_why=_flip_blocked_reason(league,user_team,partner_team,user_assets,partner_assets,date_str)
+        if _flip_why:
+            return _blocked(_flip_why)
+    except Exception:
         pass
 
     # Retention preflight -- every term validated BEFORE anything moves.
@@ -3557,17 +4034,6 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                                 f"than a year ago and can't reacquire him yet.")
                     except Exception:
                         continue
-    # R7 anti-flip guard: no same-player Seller<->Buyer reversals within a
-    # season. Runs before anything moves; the ledger records only completed
-    # deals (below), so blocked/failed deals never arm the guard.
-    try:
-        _flip_why = _flip_blocked_reason(
-            league, user_team, partner_team, user_assets, partner_assets,
-            date_str)
-        if _flip_why:
-            return _blocked(_flip_why)
-    except Exception:
-        pass
     # Clause preflight -- both directions, before anything moves.
     for _src, _dst, _assets in ((user_team, partner_team, user_assets),
                                (partner_team, user_team, partner_assets)):
@@ -3702,6 +4168,7 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     # winner's "shark" reputation but the loser holds a personal grudge;
     # getting worked costs stature; fair dealing builds trust both ways.
     # Additive -- asset movement above is untouched.
+    partner_ratio = user_ratio = 1.0
     try:
         from reputation_system import record_trade_outcome
         ev = evaluate_trade(user_assets, partner_assets)
@@ -3711,6 +4178,25 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                              board_a=board)
     except Exception:
         pass
+    # Revolutionary hub: trade-brain grudges + league memory learn from
+    # every completed deal (both sides; fleecing severity only when the
+    # ratio is genuinely lopsided). Previously hub-only, never called.
+    try:
+        if league is not None:
+            import revolutionary_systems as _rev_te
+            _season_te = int(getattr(league, 'season_year', 2026) or 2026)
+            _fleece = (min(1.0, abs(user_ratio - 1.0))
+                       if user_ratio >= 1.4 or user_ratio <= 0.7 else None)
+            _rev_te.record_trade_outcome(
+                league, user_team, partner_team, user_ratio,
+                season=_season_te, fleecing_severity=_fleece)
+            _rev_te.record_trade_outcome(
+                league, partner_team, user_team, partner_ratio,
+                season=_season_te,
+                fleecing_severity=(min(1.0, abs(partner_ratio - 1.0))
+                                   if _fleece else None))
+    except Exception as _rev_e:
+        print(f"revolutionary trade record failed: {_rev_e}")
     # D48 (L2): media/fan speculation on lopsided trades. Framed as opinion,
     # never fact -- "pundits are saying...", "some fans think...".
     # Note: record_gm_dealing is already called via record_trade_outcome
@@ -3760,16 +4246,447 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                             partner_assets, date_str, league)
     except Exception:
         pass
-    # R7 anti-flip ledger: record the completed deal's player moves for this
-    # season. Blocked deals return earlier and never reach here, so the
-    # guard can't arm on a deal that didn't happen.
+    # Bucket-5 fan sentiment: the home crowd reacts to the deal -- but
+    # ONLY for human-run clubs (local user or an MP client). AI-vs-AI
+    # deals (deadline/market/draft paths through this same choke point)
+    # nudge nobody, so sentiment never spams from simmed dealing. Grade
+    # per side from face value received/given (fan_sentiment.
+    # trade_grade_for_ratio documents the bands); a fair deal is
+    # "neutral" and moves nothing. Blocked deals returned above, so a
+    # vetoed/frozen trade never reaches the fans either.
+    try:
+        from fan_sentiment import nudge_for_trade, trade_grade_for_ratio
+        try:
+            from game_classes import is_human_managed as _is_human
+        except Exception:
+            def _is_human(t):
+                return bool(getattr(t, "is_user_team", False))
+        _ev = evaluate_trade(user_assets, partner_assets,
+                             user_team=user_team, partner_team=partner_team)
+        for _side, _incoming, _received, _given in (
+                (user_team, partner_assets,
+                 _ev.partner_value, _ev.user_value),
+                (partner_team, user_assets,
+                 _ev.user_value, _ev.partner_value)):
+            if not _is_human(_side):
+                continue
+            _best_in = 0
+            for _a in _incoming or []:
+                if _is_pick(_a):
+                    continue
+                try:
+                    _best_in = max(_best_in, float(_a.overall_rating()))
+                except Exception:
+                    pass
+            _ratio = (_received / _given) if _given else 0.0
+            _grade = trade_grade_for_ratio(_ratio, _best_in)
+            if _grade != "neutral":
+                nudge_for_trade(_side, _grade,
+                                current_date=date_str or None)
+    except Exception:
+        pass
     try:
         _record_flip_ledger(league, user_team, partner_team, user_assets,
                             partner_assets, date_str)
     except Exception:
         pass
+    try:
+        _post_trade_ai_recall(user_team, partner_team, league)
+    except Exception:
+        pass
     return CompletedTrade(date_str, user_team.team_name, partner_team.team_name,
                           a_labels, b_labels, summary)
+
+
+def _maybe_fire_trade_speculation(league, user_team, partner_team,
+                                  user_assets, partner_assets,
+                                  user_ratio, date_str) -> None:
+    """D48 (L2): fire media/fan speculation on lopsided trades.
+
+    Per Muck's directive, "fleece" is speculation, not fact. This fires a
+    headline framed as opinion when the trade looks lopsided on paper.
+    It NEVER blocks, modifies, or penalizes the trade -- pure narrative.
+
+    Only fires on genuinely lopsided deals (ratio >= 1.5 or <= 0.67) to
+    avoid spamming every minor trade.
+    """
+    try:
+        if user_ratio >= 1.5:
+            _winner, _loser = user_team, partner_team
+        elif user_ratio <= 0.67:
+            _winner, _loser = partner_team, user_team
+        else:
+            return  # not lopsided enough for speculation
+        from headlines import make_headline
+        from datetime import date as _date
+        try:
+            _gdate = _date.fromisoformat(str(date_str)[:10])
+        except Exception:
+            _gdate = _date.today()
+        # Asset labels for the headline.
+        def _labels(assets):
+            _out = []
+            for a in (assets or [])[:4]:
+                _nm = getattr(a, "name", None) or getattr(
+                    a, "full_name", None) or "pick"
+                _out.append(str(_nm))
+            return ", ".join(_out) or "assets"
+        _msg = make_headline(
+            "trade_speculation", _gdate,
+            team_a=getattr(user_team, "team_name", "?"),
+            team_b=getattr(partner_team, "team_name", "?"),
+            pieces_a=_labels(user_assets),
+            pieces_b=_labels(partner_assets),
+            winner_name=getattr(_winner, "team_name", "?"),
+            loser_name=getattr(_loser, "team_name", "?"),
+        )
+        if _msg is None:
+            return
+        # Deliver to the league inbox via the standard pipeline.
+        try:
+            # S1-2: was import_module("main") -- legacy Tk module absent
+            # from the native bundle, and deliver_headline exists nowhere.
+            _deliver = None
+            if _deliver is not None:
+                _deliver(league, _msg)
+                return
+        except Exception:
+            pass
+        # Fallback: append to league inbox directly.
+        try:
+            _inbox = getattr(league, "inbox", None)
+            if _inbox is not None:
+                _inbox.append(_msg)
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def _post_trade_effects(user_team, partner_team, user_assets, partner_assets,
+                        date_str, league) -> None:
+    """One integration point for all post-trade effects. Idempotent."""
+    from game_classes import DraftPick
+    try:
+        import reputation_system as _rs
+    except ImportError:
+        return
+    teams = []
+    try:
+        teams = list(getattr(league, "teams", []) or [])
+    except Exception:
+        pass
+    if not teams:
+        teams = [user_team, partner_team]
+    # (incoming players, old team, new team) for both directions
+    moves = []
+    for a in partner_assets:
+        if not isinstance(a, DraftPick):
+            moves.append((a, partner_team, user_team))
+    for a in user_assets:
+        if not isinstance(a, DraftPick):
+            moves.append((a, user_team, partner_team))
+    for player, old_team, new_team in moves:
+        try:
+            stamp = (date_str,
+                     getattr(old_team, "team_name", ""),
+                     getattr(new_team, "team_name", ""))
+            if getattr(player, "_trade_stamp", None) == stamp:
+                continue  # already processed for this trade
+            player._trade_stamp = stamp
+        except Exception:
+            pass
+        # Fresh start: the rescue payoff.
+        try:
+            _rs.apply_fresh_start(player, old_team, new_team, teams=teams)
+        except Exception:
+            pass
+        # Rivalry lifecycle: a player changes sweaters. Personal bad
+        # blood (injuries, personal escalation) follows the MAN -- it's
+        # his, not the team's. Ambient stuff he merely encouraged is
+        # left behind or cools. Additive: rivalries only.
+        try:
+            _rivs = getattr(league, "rivalries", None)
+            if isinstance(_rivs, list):
+                _rs.on_player_transfer(_rivs, player, old_team, new_team)
+        except Exception:
+            pass
+        # Dressing-room cascade (module 03): the old room reacts to the
+        # departure, the new room absorbs the arrival.
+        try:
+            _dr = importlib.import_module("dressing_room")
+            _dr.cascade_on_trade(old_team, traded=player, date_str=date_str)
+            _dr.cascade_on_trade(new_team, arriving=player, date_str=date_str)
+        except Exception:
+            pass
+        # Steal watch: was this player scout-tipped to the acquiring team?
+        try:
+            pid = getattr(player, "id", id(player))
+            tips = getattr(new_team, "scout_buy_tips", None) or {}
+            tip = tips.get(pid)
+            if tip is not None:
+                enriched = dict(tip)
+                enriched.setdefault("signals", [])
+                enriched.setdefault("value_score", 0.0)
+                enriched["selling_team"] = getattr(
+                    old_team, "team_name", "")
+                _rs.watch_steal_candidate(player, new_team, enriched,
+                                          date_str)
+                # The watch owns this call now: mark the ledger read
+                # acted-on so the monthly grader never grades it twice.
+                try:
+                    import analytics_scouting as _as
+                    _as.mark_tip_acted_on(new_team, "buy", pid,
+                                          date_str)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        # Sell watch: did the SELLING team's scout flag this player as a
+        # regression candidate? If his production collapses in the new
+        # uniform, the scout called the peak.
+        try:
+            pid = getattr(player, "id", id(player))
+            stips = getattr(old_team, "scout_sell_tips", None) or {}
+            stip = stips.get(pid)
+            if stip is not None:
+                senriched = dict(stip)
+                senriched.setdefault("signals", [])
+                _rs.watch_sell_candidate(player, old_team, new_team,
+                                         senriched, date_str)
+                try:
+                    import analytics_scouting as _as
+                    _as.mark_tip_acted_on(old_team, "sell", pid,
+                                          date_str)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    # AI press parity (module 03): the user's press answers ripple through
+    # the user's room via media_system.handle_media_response. AI clubs get
+    # the same cascade with an automatically chosen answer -- the user's own
+    # team is excluded because the user answers for themselves. Fires once
+    # per side per trade, after the per-player cascades above.
+    try:
+        _dr = importlib.import_module("dressing_room")
+        moved_names = []
+        for a in list(user_assets) + list(partner_assets):
+            if isinstance(a, DraftPick):
+                continue
+            nm = getattr(a, "name", None) or getattr(a, "full_name", "")
+            if nm:
+                moved_names.append(str(nm))
+        if moved_names:
+            press_event = {"players_involved": moved_names, "trade": True}
+            # Trade-stamp idempotency (analytics audit): the per-player
+            # _trade_stamp guard above doesn't cover this per-side block, so
+            # a repeat invocation re-fired the press cascade (morale moves).
+            press_stamp = (date_str,
+                           getattr(user_team, "team_name", ""),
+                           getattr(partner_team, "team_name", ""),
+                           tuple(sorted(moved_names)))
+            for side in (user_team, partner_team):
+                try:
+                    if getattr(side, "_press_trade_stamp", None) == press_stamp:
+                        continue  # press already answered for this trade
+                    side._press_trade_stamp = press_stamp
+                except Exception:
+                    pass
+                # Human-run clubs (local or MP) do their own press; AI clubs
+                # get the automated response.
+                _hum = False
+                try:
+                    import game_classes as _gc
+                    _hum = bool(_gc.is_human_managed(side))
+                except Exception:
+                    _hum = bool(getattr(side, "is_user_team", False))
+                if _hum:
+                    continue
+                _dr.auto_press_response(side, press_event)
+    except Exception:
+        pass
+
+
+# --- Native-line hooks preserved in Dec23-24 port (Lane B) ---
+def _will_be_ufa_at_expiry(player, years_remaining) -> bool:
+    """True when the player's contract expiry makes him a UFA (rental).
+
+    (Copilot R4 review): the rental/no-control term discounts apply to
+    pending UFAs only. A final-year player who will still be RFA at
+    expiry keeps team control via RFA rights -- he is not a rental.
+    Projects eligibility to term end (27+ or 7+ accrued seasons);
+    current eligibility via rfa_system.is_ufa_eligible covers the
+    already-eligible and Group-6 cases. Never raises; unknown -> False
+    (RFA treatment, the conservative direction for trade value).
+    """
+    try:
+        _yr = max(0, int(years_remaining or 0))
+    except Exception:
+        _yr = 0
+    try:
+        from rfa_system import is_ufa_eligible as _is_ufa_now
+        if bool(_is_ufa_now(player)):
+            return True
+    except Exception:
+        pass
+    try:
+        # Default 0 (not 27) for ageless stubs: matches rfa_system._age,
+        # so unknown age falls through to the service check and returns
+        # False (RFA treatment) per this helper's contract.
+        _age = int(getattr(player, "age", 0) or 0)
+        if _age + _yr >= 27:
+            return True
+    except Exception:
+        pass
+    try:
+        from rfa_system import _service_years as _svc_yrs
+        if int(_svc_yrs(player) or 0) + _yr >= 7:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _effective_cap_space(team) -> int:
+    """Effective cap room: (cap + LTIR relief pool) - total cap charge.
+
+    This is the SAME compliance rule the day gate enforces
+    (ir_system.is_compliant_with_ltir: charge must fit under cap + LTIR
+    relief). A club sitting on legitimate LTIR relief is cap-compliant
+    with less nominal space -- bid construction and AI offer evaluation
+    must see the room the club can actually spend. Never raises.
+    """
+    try:
+        from salary_cap_system import cap_headroom
+        return int(cap_headroom(team))
+    except Exception:
+        return 0
+
+
+def _flip_ledger(league):
+    """The season-scoped anti-flip ledger (list of dicts), or None when the
+    league has no market dict to hang it on. Never raises."""
+    try:
+        m = getattr(league, "trade_market", None)
+        if not isinstance(m, dict):
+            return None
+        lg = m.get("trade_ledger")
+        if not isinstance(lg, list):
+            lg = []
+            m["trade_ledger"] = lg
+        return lg
+    except Exception:
+        return None
+
+
+def _flip_season(league, date_str):
+    """Season identity for a ledger entry. League season_year is canonical;
+    the trade date's year is the fallback. None when neither is readable."""
+    try:
+        sy = getattr(league, "season_year", None)
+        if sy is not None:
+            return int(sy)
+    except Exception:
+        pass
+    try:
+        return int(str(date_str or "")[:4])
+    except Exception:
+        return None
+
+
+def _flip_moves(user_team, partner_team, user_assets, partner_assets):
+    """Proposed player moves as (player_id, full_name, from, to). Picks
+    excluded. Never raises."""
+    try:
+        from game_classes import DraftPick as _DP
+    except Exception:
+        _DP = ()
+    moves = []
+    try:
+        for _src, _dst, _assets in (
+                (user_team, partner_team, user_assets),
+                (partner_team, user_team, partner_assets)):
+            try:
+                _from = str(getattr(_src, "team_name", "") or "")
+                _to = str(getattr(_dst, "team_name", "") or "")
+            except Exception:
+                continue
+            for a in _assets or []:
+                try:
+                    if isinstance(a, _DP):
+                        continue
+                    pid = getattr(a, "id", None)
+                    if pid is None or not _from or not _to:
+                        continue
+                    moves.append((str(pid), str(getattr(a, "full_name", "?")),
+                                  _from, _to))
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return moves
+
+
+def _flip_blocked_reason(league, user_team, partner_team, user_assets,
+                         partner_assets, date_str):
+    """R7: block a same-player Seller<->Buyer reversal within the season.
+
+    If player P moved A->B earlier this season, a deal moving P B->A now is
+    rejected -- the back-and-forth flip the market used to produce. Returns
+    a human reason string, or None when clear. Never raises; a missing
+    ledger/season fails open (no guard) rather than blocking real trades.
+    """
+    try:
+        if league is None:
+            return None
+        lg = _flip_ledger(league)
+        if lg is None:
+            return None
+        season = _flip_season(league, date_str)
+        if season is None:
+            return None
+        prior = set()
+        for e in lg:
+            try:
+                if int(e.get("season", -1)) != int(season):
+                    continue
+                prior.add((str(e.get("player_id")), str(e.get("from", "")),
+                           str(e.get("to", ""))))
+            except Exception:
+                continue
+        for pid, pname, _from, _to in _flip_moves(
+                user_team, partner_team, user_assets, partner_assets):
+            if (pid, _to, _from) in prior:
+                return (f"{pname} was already traded from {_to} to {_from} "
+                        f"this season -- same-club flip trades are blocked.")
+        return None
+    except Exception:
+        return None
+
+
+def _record_flip_ledger(league, user_team, partner_team, user_assets,
+                        partner_assets, date_str):
+    """Append a completed trade's player moves to the anti-flip ledger.
+    Call only for deals that actually completed (blocked deals return
+    earlier and never arm the guard). Never raises."""
+    try:
+        if league is None:
+            return
+        lg = _flip_ledger(league)
+        if lg is None:
+            return
+        season = _flip_season(league, date_str)
+        if season is None:
+            return
+        for pid, pname, _from, _to in _flip_moves(
+                user_team, partner_team, user_assets, partner_assets):
+            try:
+                lg.append({"player_id": pid, "from": _from, "to": _to,
+                           "season": int(season)})
+            except Exception:
+                continue
+    except Exception:
+        pass
 
 
 def _tier_key(p):
@@ -3835,220 +4752,3 @@ def _post_trade_ai_recall(user_team, partner_team, league=None):
             _rl.restore_dressed_lineup(_side)
         except Exception:
             continue
-
-
-def _maybe_fire_trade_speculation(league, user_team, partner_team,
-                                  user_assets, partner_assets,
-                                  user_ratio, date_str) -> None:
-    """D48 (L2): fire media/fan speculation on lopsided trades.
-
-    Per Muck's directive, "fleece" is speculation, not fact. This fires a
-    headline framed as opinion when the trade looks lopsided on paper.
-    It NEVER blocks, modifies, or penalizes the trade -- pure narrative.
-
-    Only fires on genuinely lopsided deals (ratio >= 1.5 or <= 0.67) to
-    avoid spamming every minor trade.
-    """
-    try:
-        if user_ratio >= 1.5:
-            _winner, _loser = user_team, partner_team
-        elif user_ratio <= 0.67:
-            _winner, _loser = partner_team, user_team
-        else:
-            return  # not lopsided enough for speculation
-        from headlines import make_headline
-        from datetime import date as _date
-        try:
-            _gdate = _date.fromisoformat(str(date_str)[:10])
-        except Exception:
-            _gdate = _date.today()
-        # Asset labels for the headline.
-        def _labels(assets):
-            _out = []
-            for a in (assets or [])[:4]:
-                _nm = getattr(a, "name", None) or getattr(
-                    a, "full_name", None) or "pick"
-                _out.append(str(_nm))
-            return ", ".join(_out) or "assets"
-        _msg = make_headline(
-            "trade_speculation", _gdate,
-            team_a=getattr(user_team, "team_name", "?"),
-            team_b=getattr(partner_team, "team_name", "?"),
-            pieces_a=_labels(user_assets),
-            pieces_b=_labels(partner_assets),
-            winner_name=getattr(_winner, "team_name", "?"),
-            loser_name=getattr(_loser, "team_name", "?"),
-        )
-        if _msg is None:
-            return
-        # Deliver to the league inbox via the standard pipeline.
-        try:
-            _main = importlib.import_module("main")
-            _deliver = getattr(_main, "deliver_headline", None)
-            if _deliver is not None:
-                _deliver(league, _msg)
-                return
-        except Exception:
-            pass
-        # Fallback: append to league inbox directly.
-        try:
-            _inbox = getattr(league, "inbox", None)
-            if _inbox is not None:
-                _inbox.append(_msg)
-        except Exception:
-            pass
-    except Exception:
-        pass
-
-
-def _post_trade_effects(user_team, partner_team, user_assets, partner_assets,
-                        date_str, league) -> None:
-    """One integration point for all post-trade effects. Idempotent."""
-    # (Bot #20: reputation_system import hoisted to module level; the old
-    # try/except ImportError guard is obsolete.)
-    teams = []
-    try:
-        teams = list(getattr(league, "teams", []) or [])
-    except Exception:
-        pass
-    if not teams:
-        teams = [user_team, partner_team]
-    # (incoming players, old team, new team) for both directions
-    moves = []
-    for a in partner_assets:
-        if not isinstance(a, DraftPick):
-            moves.append((a, partner_team, user_team))
-    for a in user_assets:
-        if not isinstance(a, DraftPick):
-            moves.append((a, user_team, partner_team))
-    for player, old_team, new_team in moves:
-        try:
-            stamp = (date_str,
-                     getattr(old_team, "team_name", ""),
-                     getattr(new_team, "team_name", ""))
-            if getattr(player, "_trade_stamp", None) == stamp:
-                continue  # already processed for this trade
-            player._trade_stamp = stamp
-        except Exception:
-            pass
-        # Fresh start: the rescue payoff.
-        try:
-            _reputation_system.apply_fresh_start(player, old_team, new_team, teams=teams)
-        except Exception:
-            pass
-        # Rivalry lifecycle: a player changes sweaters. Personal bad
-        # blood (injuries, personal escalation) follows the MAN -- it's
-        # his, not the team's. Ambient stuff he merely encouraged is
-        # left behind or cools. Additive: rivalries only.
-        try:
-            _rivs = getattr(league, "rivalries", None)
-            if isinstance(_rivs, list):
-                _reputation_system.on_player_transfer(_rivs, player, old_team, new_team)
-        except Exception:
-            pass
-        # Dressing-room cascade (module 03): the old room reacts to the
-        # departure, the new room absorbs the arrival.
-        try:
-            _dr = importlib.import_module("dressing_room")
-            _dr.cascade_on_trade(old_team, traded=player, date_str=date_str)
-            _dr.cascade_on_trade(new_team, arriving=player, date_str=date_str)
-        except Exception:
-            pass
-        # Steal watch: was this player scout-tipped to the acquiring team?
-        try:
-            pid = getattr(player, "id", id(player))
-            tips = getattr(new_team, "scout_buy_tips", None) or {}
-            tip = tips.get(pid)
-            if tip is not None:
-                enriched = dict(tip)
-                enriched.setdefault("signals", [])
-                enriched.setdefault("value_score", 0.0)
-                enriched["selling_team"] = getattr(
-                    old_team, "team_name", "")
-                _reputation_system.watch_steal_candidate(player, new_team, enriched,
-                                          date_str)
-                # The watch owns this call now: mark the ledger read
-                # acted-on so the monthly grader never grades it twice.
-                try:
-                    import analytics_scouting as _as
-                    _as.mark_tip_acted_on(new_team, "buy", pid,
-                                          date_str)
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        # Sell watch: did the SELLING team's scout flag this player as a
-        # regression candidate? If his production collapses in the new
-        # uniform, the scout called the peak.
-        try:
-            pid = getattr(player, "id", id(player))
-            stips = getattr(old_team, "scout_sell_tips", None) or {}
-            stip = stips.get(pid)
-            if stip is not None:
-                senriched = dict(stip)
-                senriched.setdefault("signals", [])
-                _reputation_system.watch_sell_candidate(player, old_team, new_team,
-                                         senriched, date_str)
-                try:
-                    import analytics_scouting as _as
-                    _as.mark_tip_acted_on(old_team, "sell", pid,
-                                          date_str)
-                except Exception:
-                    pass
-        except Exception:
-            pass
-    # AI press parity (module 03): the user's press answers ripple through
-    # the user's room via media_system.handle_media_response. AI clubs get
-    # the same cascade with an automatically chosen answer -- the user's own
-    # team is excluded because the user answers for themselves. Fires once
-    # per side per trade, after the per-player cascades above.
-    try:
-        _dr = importlib.import_module("dressing_room")
-        moved_names = []
-        for a in list(user_assets) + list(partner_assets):
-            if isinstance(a, DraftPick):
-                continue
-            nm = getattr(a, "name", None) or getattr(a, "full_name", "")
-            if nm:
-                moved_names.append(str(nm))
-        if moved_names:
-            press_event = {"players_involved": moved_names, "trade": True}
-            # Trade-stamp idempotency (analytics audit): the per-player
-            # _trade_stamp guard above doesn't cover this per-side block, so
-            # a repeat invocation re-fired the press cascade (morale moves).
-            press_stamp = (date_str,
-                           getattr(user_team, "team_name", ""),
-                           getattr(partner_team, "team_name", ""),
-                           tuple(sorted(moved_names)))
-            for side in (user_team, partner_team):
-                try:
-                    if getattr(side, "_press_trade_stamp", None) == press_stamp:
-                        continue  # press already answered for this trade
-                    side._press_trade_stamp = press_stamp
-                except Exception:
-                    pass
-                # Human-run clubs (local or MP) do their own press; AI clubs
-                # get the automated response.
-                _hum = False
-                try:
-                    import game_classes as _gc
-                    _hum = bool(_gc.is_human_managed(side))
-                except Exception:
-                    _hum = bool(getattr(side, "is_user_team", False))
-                if _hum:
-                    continue
-                _dr.auto_press_response(side, press_event)
-    except Exception:
-        pass
-    # Fix A follow-up (2026-10-14): the rescoped dress-minimum guard lets
-    # "roster player for futures" deals through when AHL backfill covers
-    # the shortfall. Make that promise real: immediately recall the
-    # shortfall for AI-controlled sides. Without this, chained AI deals
-    # re-count the same farm depth (up to 3/tick in the market) and no
-    # recall ever executes between them. Human-managed clubs are skipped
-    # -- their recalls stay a human decision via the recall picker/day
-    # gates, same rule as the press cascade above.
-    try:
-        _post_trade_ai_recall(user_team, partner_team, league)
-    except Exception:
-        pass

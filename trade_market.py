@@ -42,9 +42,10 @@ Asset refs inside bids are stored as ("player", id) / ("pick", id) tuples and
 resolved at evaluation time, so save/load never pickles live objects.
 """
 
+import importlib  # R18 deferred Tk-module imports
 from datetime import date, timedelta
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
+import os as _os
+import time as _time
 
 # ---------------------------------------------------------------------------
 # Tuning knobs (all module-level; Chris approves changes)
@@ -63,10 +64,9 @@ RUMOR_CAP_PER_DAY = 3
 ESCALATION_BASE = 0.55             # x boldness x desperation
 ASK_DECAY_PER_DAY = 0.02           # final 5 days of ramp only
 RELIST_COOLDOWN_DAYS = 14
-ACQUIRED_COOLDOWN_DAYS = 60        # recently-traded player can't be relisted
 SHORTLIST_NUDGE_COOLDOWN_DAYS = 14
 SHORTLIST_MAX = 25
-MAX_AI_BLOCK_SIZE = 3  # Oct 2026: was 5; 92 trades/season vs NHL ~60
+MAX_AI_BLOCK_SIZE = 5
 MAX_BID_ASSETS = 3                 # sanity cap on offer size
 TRADE_REQUEST_MONTHLY_CAP = 2      # mirrors headlines.py cap for agitators
 
@@ -101,6 +101,81 @@ INJURY_LONG_TERM_GAMES = 20
 USER_OFFER_THROTTLE_DAYS = 7
 
 NHL = "National Hockey League"
+
+
+# ---------------------------------------------------------------------------
+# Belief pricing boundary (structural pass 3, lane B)
+# ---------------------------------------------------------------------------
+# Every market decision prices the DECIDING club's belief: bidder eye for
+# need-fit/marquee chase and bid sizing, seller eye for headliner package
+# gates and return scoring, league-book belief for public narrative
+# (labels, marquee attention, perception).  Own-organization players are
+# exact by design through belief_overall.  No sealed overall_rating() /
+# consensus potential_grade reads remain in this module -- the audit2
+# registry named trade_market a known belief violation for exactly that.
+# Pro belief production is bounded: clubs file on listed pieces and on
+# offer assets they are actually evaluating, never the whole league.
+import logging as _logging_tm
+_logger_tm = _logging_tm.getLogger(__name__)
+
+
+def _belief_grade(player, team):
+    """Perceiving club's potential-grade belief ('' if unknown)."""
+    try:
+        from scouting_profiles import perceived_potential_grade
+        return perceived_potential_grade(player, team=team)
+    except Exception:
+        _logger_tm.exception("belief grade lookup failed for %s",
+                             getattr(player, "full_name", "?"))
+        return ""
+
+
+def _belief_tier(player, team=None):
+    """Talent tier of the perceiver's belief overall (league book when
+    team is None -- public narrative, never sealed truth)."""
+    try:
+        from attribute_composites import talent_tier
+        from scouting_profiles import belief_overall_fail_closed
+        return talent_tier(belief_overall_fail_closed(player, team=team))
+    except Exception:
+        _logger_tm.exception("belief tier lookup failed for %s",
+                             getattr(player, "full_name", "?"))
+        return "Decent"
+
+
+def _belief_tier_index(player, team=None):
+    try:
+        from attribute_composites import tier_index
+        return tier_index(_belief_tier(player, team))
+    except Exception:
+        return 99
+
+
+def _ensure_pro_beliefs(league, teams, players, app=None):
+    """File bounded pro-scouting beliefs before a market decision.
+
+    Players are the listed piece / offer assets being evaluated;
+    teams are the deciding clubs.  User club excluded inside
+    ensure_ai_beliefs (and by name here when app knows it).  Returns
+    newly-filed count; failure logs and pricing falls back to the
+    public consensus through the adapter -- visible, not silent."""
+    try:
+        from scouting_profiles import ensure_ai_beliefs
+        season = (getattr(league, "season_year", None)
+                  or _today(app).year)
+        user_name = getattr(getattr(app, "user_team", None),
+                            "team_name", "")
+        stats = ensure_ai_beliefs(
+            [t for t in (teams or []) if t is not None],
+            [p for p in (players or []) if p is not None],
+            kind="pro", season=season,
+            exclude_team_names=(user_name,) if user_name else ())
+        return stats.get("_total", 0)
+    except Exception:
+        _logger_tm.exception(
+            "pro belief production failed; market pricing will use "
+            "public consensus for uncovered clubs")
+        return 0
 
 
 # ---------------------------------------------------------------------------
@@ -163,18 +238,18 @@ def get_market(league):
         if not isinstance(m, dict):
             m = {"listings": [], "seq": 0, "deal_cooldown": {},
                  "relist_cooldown": {}, "rumor_log": [],
-                 "shortlist_nudges": {}, "trade_ledger": []}
+                 "shortlist_nudges": {}}
             league.trade_market = m
         for k, v in (("listings", []), ("seq", 0), ("deal_cooldown", {}),
                      ("relist_cooldown", {}), ("rumor_log", []),
-                     ("shortlist_nudges", {}), ("trade_ledger", [])):
+                     ("shortlist_nudges", {})):
             if k not in m:
                 m[k] = v
         return m
     except Exception:
         return {"listings": [], "seq": 0, "deal_cooldown": {},
                 "relist_cooldown": {}, "rumor_log": [],
-                "shortlist_nudges": {}, "trade_ledger": []}
+                "shortlist_nudges": {}}
 
 
 def get_trade_blocks(league):
@@ -194,7 +269,7 @@ def clear_for_new_season(league):
     try:
         league.trade_market = {"listings": [], "seq": 0, "deal_cooldown": {},
                                "relist_cooldown": {}, "rumor_log": [],
-                               "shortlist_nudges": {}, "trade_ledger": []}
+                               "shortlist_nudges": {}}
         league.trade_blocks = {}
     except Exception:
         pass
@@ -221,8 +296,37 @@ def _team_by_name(league, name):
     return None
 
 
+# Day-scope cache (#3): process_market opens it; index/needs/values are
+# pure reads within a market day. Executed deals invalidate the index.
+_DAY = None
+
+
+def _begin_day(league, today):
+    global _DAY
+    _DAY = {"league": id(league), "today": _iso(today), "index": None,
+            "offers": 0, "trades": 0}
+    try:
+        import trade_engine as _te
+        _te.begin_day_cache()
+    except Exception:
+        pass
+
+
+def _end_day():
+    global _DAY
+    _DAY = None
+    try:
+        import trade_engine as _te
+        _te.end_day_cache()
+    except Exception:
+        pass
+
+
 def _player_index(league):
-    """{player.id: (player, team)} across NHL rosters. Rebuilt per call."""
+    """{player.id: (player, team)} across NHL rosters (day-cached)."""
+    if _DAY is not None and _DAY.get("index") is not None \
+            and _DAY.get("league") == id(league):
+        return _DAY["index"]
     idx = {}
     try:
         for t in _nhl_teams(league):
@@ -233,6 +337,8 @@ def _player_index(league):
                     continue
     except Exception:
         pass
+    if _DAY is not None and _DAY.get("league") == id(league):
+        _DAY["index"] = idx
     return idx
 
 
@@ -414,11 +520,8 @@ def _player_label(player):
         name = "?"
     # Talent tier (Muck's directive 2026-10-01: the numeric overall is
     # never shown to the user -- this label appears in trade news).
-    try:
-        from attribute_composites import talent_tier_for_player as _ttfp5
-        _tier = _ttfp5(player)
-    except Exception:
-        _tier = "Decent"
+    # League-book belief tier, not the sealed true tier (pass 3 lane B).
+    _tier = _belief_tier(player)
     try:
         pos = str(player.primary_position).split(".")[-1]
     except Exception:
@@ -464,6 +567,8 @@ def list_piece(app, league, seller, player, source="seller_list", today=None,
         import trade_engine as te
         market = get_market(league)
         today = today or _today(app)
+        if getattr(player, "emergency_filler", False):
+            return None  # fill-ins are never trade assets (#4)
         sname = getattr(seller, "team_name", "")
         pid = player.id
         heat = deadline_heat(app, league, today)
@@ -488,22 +593,19 @@ def list_piece(app, league, seller, player, source="seller_list", today=None,
         league_cap = params.get("league_cap", MAX_OPEN_LISTINGS_LEAGUE_RAMP)
         if len(_active_listings(market)) >= league_cap:
             return None
-        # Ask = read-only valuation at listing time.
+        # Ask = read-only valuation at listing time. Franchise pricing
+        # (L6): an AI seller demands franchise_price_mult() x face for a
+        # franchise-caliber piece, so the market can't move him at face
+        # value around the direct-negotiation premium. A user_block
+        # listing is the human's own choice to shop the player -- face
+        # ask, no system premium imposed on their sale.
         try:
-            ask = int(te.player_trade_value(player))
+            if source == "user_block":
+                ask = int(te.player_trade_value(player, perceiver_team=seller))
+            else:
+                ask = int(te.franchise_priced_value(player, seller))
         except Exception:
             return None
-        # R4: the seller's franchise premium is part of the ask. A loyal
-        # GM's franchise piece lists at 2x/4x/10x (not plain market value)
-        # -- the same ask the direct-negotiation path demands via the
-        # franchise bump in ai_consider_trade. Never raises; non-franchise
-        # pieces list at 1.0x (unchanged).
-        try:
-            _fmult = float(te.franchise_price_mult(player, seller) or 1.0)
-            if _fmult > 1.0:
-                ask = int(ask * _fmult)
-        except Exception:
-            pass
         # Panic/urgency discount (Muck 2026-10-04): a pressured seller
         # accepts less than full value. Applied once at listing time;
         # the normal deadline decay still applies on top.
@@ -561,7 +663,7 @@ def list_piece(app, league, seller, player, source="seller_list", today=None,
         # Marquee attention: a star on the block pulls every team's eyes --
         # longer window (more bidding rounds) + headline news, not a rumor.
         try:
-            if is_marquee(listing, player):
+            if is_marquee(listing, player, seller):
                 listing["marquee"] = True
                 close = _parse(listing.get("bidding_close", ""))
                 if close is not None:
@@ -607,45 +709,14 @@ def _seller_eligible(app, team, stance, ramp):
 
 
 def _pick_pieces(team, count):
-    """Expiring contracts first, then 29+ vets, by value desc. Never raises.
-
-    Franchise protection (Oct 2026): Generational/Superstar talent-tier
-    players and UNTOUCHABLE franchise-tier pieces are never auto-listed
-    by sellers. Mirrors the buyer's untouchable check. A star on an
-    expiring deal stays unless he requested a trade (trade requests are
-    shopped separately in _auto_list and bypass this filter).
-    """
+    """Expiring contracts first, then 29+ vets, by value desc. Never raises."""
     try:
         import trade_engine as te
-        roster = list(getattr(team, "roster", None) or [])
-        # Franchise-tier map for the untouchable check (GM-relative).
-        try:
-            _ident = te.partner_gm_identity(team)
-            _tiers = te.asset_franchise_tiers(team, roster, _ident)
-        except Exception:
-            _tiers = {}
-        def _is_protected(p):
-            # Talent-tier protection: Generational (95+) and Superstar
-            # (92-94) are franchise cornerstones -- never auto-listed.
-            try:
-                if te.tier_label(p) in ("Generational", "Superstar"):
-                    return True
-            except Exception:
-                pass
-            # Franchise-tier protection: mirrors the buyer's UNTOUCHABLE
-            # check (franchise_score 80+).
-            try:
-                _bl = _tiers.get(getattr(p, "id", None), ("GETTABLE", 0.0))[0]
-                if _bl == "UNTOUCHABLE":
-                    return True
-            except Exception:
-                pass
-            return False
+        roster = [p for p in (getattr(team, "roster", None) or [])
+                  if not getattr(p, "emergency_filler", False)]
         expiring, vets, rest = [], [], []
         for p in roster:
             try:
-                if _is_protected(p):
-                    continue
                 yrs = getattr(getattr(p, "contract", None), "years_remaining", 99)
                 age = getattr(p, "age", 0)
                 if yrs == 1:
@@ -658,7 +729,7 @@ def _pick_pieces(team, count):
                 rest.append(p)
         def _val(p):
             try:
-                return te.player_trade_value(p)
+                return te.player_trade_value(p, perceiver_team=team)
             except Exception:
                 return 0
         expiring.sort(key=_val, reverse=True)
@@ -763,15 +834,37 @@ def _find_bidders(app, league, listing, today, ramp):
             needs_cache = {}
         except Exception:
             needs_cache = {}
+        # Perf (Dec24): player-static reads hoisted out of the bidder
+        # loop -- pos/marquee/perception/contract.  Tier is NOT static
+        # (pass 3 lane B): the old hoist priced the sealed true tier
+        # for every club; need-fit BPA override now reads each
+        # bidder's own belief tier inside the loop.  Pro beliefs on
+        # the listed piece are filed first (bounded: this piece only).
+        _pos_static = _pos_code(player)
+        _ensure_pro_beliefs(league, _nhl_teams(league), [player], app=app)
+        _marquee_static = bool(listing.get("marquee")) or \
+            is_marquee(listing, player, seller)
+        _pf_static, _wr_static = None, None
+        def _perception_static():
+            nonlocal _pf_static, _wr_static
+            if _pf_static is None:
+                _pf_static, _pn = perception_discount(app, league, player)
+                _wr_static, _wn = contract_worth(player)
+            return _pf_static, _wr_static
+        _stance_cache = {}
         bidders = []
         for team in _nhl_teams(league):
             tname = getattr(team, "team_name", "")
             if tname in (sname, user_name):
                 continue
-            try:
-                stance = tsl.stance(app, tname)
-            except Exception:
-                stance = "neutral"
+            if tname in _stance_cache:
+                stance = _stance_cache[tname]
+            else:
+                try:
+                    stance = tsl.stance(app, tname)
+                except Exception:
+                    stance = "neutral"
+                _stance_cache[tname] = stance
             # D43 (Wave B): no early stance gate -- sellers and neutrals
             # participate too. Participation is decided after need-fit is
             # computed below (stance shapes WHAT they bid on).
@@ -795,44 +888,23 @@ def _find_bidders(app, league, listing, today, ramp):
             # Need-fit: team_needs() returns all groups weakest-first; the
             # three weakest are genuine needs (plus a star BPA override --
             # tier-based for talent-tiers coherence: Very good and above,
-            # i.e. the old ovr >= 84).
+            # i.e. ovr >= 80 post-deflation).
             try:
                 if tname not in needs_cache:
                     needs_cache[tname] = te.team_needs(team)[:3]
                 needs = needs_cache[tname]
             except Exception:
                 needs = []
-            try:
-                pos = _pos_code(player)
-            except Exception:
-                pos = ""
-            try:
-                _need_tidx = None
-                try:
-                    from attribute_composites import talent_tier as _tt_nf
-                    from attribute_composites import tier_index as _tix_nf
-                    _need_tidx = _tix_nf(_tt_nf(player.overall_rating()))
-                except Exception:
-                    pass
-                if _need_tidx is None:
-                    try:
-                        ovr = player.overall_rating()
-                    except Exception:
-                        ovr = 0
-                    _need_tidx = 2 if ovr >= 84 else 4
-            except Exception:
-                _need_tidx = 4
+            pos = _pos_static
+            # BPA override on THIS bidder's belief tier (Very good+).
+            _need_tidx = _belief_tier_index(player, team)
             need_fit = (pos in needs) or \
                 (pos == "D" and any(n in ("LD", "RD") for n in needs)) or \
                 (_need_tidx <= 2)
             # Marquee attention: contenders kick the tires on a star even
             # without a glaring hole; bold bubble GMs opportunistically join
             # the fray. Non-stars keep strict need-fit matching only.
-            try:
-                marquee = bool(listing.get("marquee")) or \
-                    is_marquee(listing, player)
-            except Exception:
-                marquee = False
+            marquee = _marquee_static
             if marquee and not need_fit:
                 try:
                     if stance == "buyer":
@@ -847,8 +919,7 @@ def _find_bidders(app, league, listing, today, ramp):
             # need) -- unless he's marquee, which pulls eyes regardless.
             try:
                 if not marquee and need_fit:
-                    _pf, _pn = perception_discount(app, league, player)
-                    _wr, _wn = contract_worth(player)
+                    _pf, _wr = _perception_static()
                     if _pf < 0.85 or _wr < 0.65:
                         _top_need = (needs or [None])[0]
                         _pos_hit = (pos == _top_need) or \
@@ -883,8 +954,7 @@ def _find_bidders(app, league, listing, today, ramp):
                     _top1 = (needs or [None])[0]
                     _pos_hit = (pos == _top1) or \
                         (pos == "D" and _top1 in ("LD", "RD"))
-                    _pf, _pn = perception_discount(app, league, player)
-                    _wr, _wn = contract_worth(player)
+                    _pf, _wr = _perception_static()
                     if not (_pos_hit and (_pf < 0.90 or _wr < 0.80)):
                         continue
                 except Exception:
@@ -942,6 +1012,35 @@ def _find_bidders(app, league, listing, today, ramp):
                            if getattr(b, "team_name", "") not in _declined]
             except Exception:
                 pass
+        # Prune (#3): a 20-club field mostly burns build_bid/evaluate
+        # CPU; the winner is near-always a need-fit buyer/bubble. Keep
+        # the best-fit K, deterministically ordered (score, name) --
+        # also removes league-order/hash dependence from round order.
+        try:
+            _pos = _pos_static
+            def _score(b):
+                _bn = getattr(b, "team_name", "")
+                _st = _stance_cache.get(_bn, "neutral")
+                _sc = {"buyer": 3.0, "bubble": 2.0,
+                       "neutral": 1.0, "seller": 0.0}.get(_st, 1.0)
+                try:
+                    _needs = needs_cache.get(_bn) or te.team_needs(b)[:3]
+                    if _pos in _needs:
+                        _sc += 3 - _needs.index(_pos)
+                    elif _pos == "D" and any(n in ("LD", "RD")
+                                             for n in _needs):
+                        _sc += 1.5
+                except Exception:
+                    pass
+                return _sc + _gm_boldness(app, b)
+            bidders.sort(key=lambda b: (-_score(b),
+                                        getattr(b, "team_name", "")))
+            _marquee = bool(listing.get("marquee"))
+            _k = 14 if _marquee else (12 if ramp else 10)
+            if not _os.environ.get("PUCK_TRADE_NO_PRUNE"):
+                bidders = bidders[:_k]
+        except Exception:
+            pass
         return bidders
     except Exception:
         return []
@@ -952,20 +1051,21 @@ def _find_bidders(app, league, listing, today, ramp):
 # trade_engine.py / player_trade_value() are NEVER touched -- this is a
 # market-layer overlay only.
 # ---------------------------------------------------------------------------
-def _is_headliner(player):
+def _is_headliner(player, team=None):
     """A Quinn Hughes-caliber piece: Generational/Elite at any age, or a
     Very good piece at age <= 26.
 
-    Tier-based via the canonical attribute_composites API (talent-tiers).
-    Thresholds from Wave B D43 (verified): Very good at 30 is not a
-    headliner; Good never is, even young. The package overlay demands a
-    real star, not just a good player.
+    Tier-based (talent-tiers), priced on the perceiving club's belief
+    tier (pass 3 lane B: was the sealed true tier for everyone).
+    Callers pass the seller -- the package demand is the seller's eye,
+    and for his own player that belief is exact by design.  No team ->
+    league-book belief.  Thresholds from Wave B D43 (verified): Very
+    good at 30 is not a headliner; Good never is, even young.
     """
     try:
-        from attribute_composites import talent_tier_for_player as _ttf_h
-        tl = _ttf_h(player)
+        tl = _belief_tier(player, team)
         age = getattr(player, "age", 99)
-        return tl in ("Generational", "Superstar", "Elite") or \
+        return tl in ("Generational", "Elite") or \
             (tl == "Very good" and age <= HEADLINER_YOUNG_AGE)
     except Exception:
         return False
@@ -996,16 +1096,20 @@ def _headliner_package_ok(app, league, player, seller, bidder, assets):
     try:
         import trade_engine as te
         from game_classes import DraftPick
-        if not _is_headliner(player):
+        # Seller-eye gate: file the seller's pro beliefs on the return
+        # assets he is evaluating, then price tiers/grades on his
+        # belief (was consensus grade + sealed tier for everyone).
+        _ensure_pro_beliefs(league, [seller],
+                            [a for a in (assets or [])
+                             if a is not None
+                             and not isinstance(a, DraftPick)], app=app)
+        if not _is_headliner(player, seller):
             return True, "not a headliner"
         live = [a for a in assets if a is not None]
         # Tier-based (Muck 2026-10-01): the 1-for-1 "hockey trade"
-        # exception needs same-tier pieces (the old <=6 overall gap).
-        try:
-            from attribute_composites import talent_tier_for_player as _ttf_p
-            piece_tier = _ttf_p(player)
-        except Exception:
-            piece_tier = None
+        # exception needs same-tier pieces (the old <=6 overall gap),
+        # tiers as the seller perceives them.
+        piece_tier = _belief_tier(player, seller)
         try:
             piece_yrs = getattr(getattr(player, "contract", None),
                                 "years_remaining", 99) or 99
@@ -1016,19 +1120,15 @@ def _headliner_package_ok(app, league, player, seller, bidder, assets):
             return isinstance(a, DraftPick)
 
         def _grade(a):
-            return str(getattr(a, "potential_grade", "") or "").upper()
+            # Seller's belief grade on the return piece, not consensus.
+            return _belief_grade(a, seller)
 
         # --- 1-for-1 exception: young + controllable + at the seller's #1
         # --- positional need (Hall 24 for Larsson 23, Edmonton's RHD hole).
         if len(live) == 1 and not _is_pick(live[0]):
             a = live[0]
-            try:
-                from attribute_composites import talent_tier_for_player \
-                    as _ttf_a
-                _same_tier = (_ttf_a(a) == piece_tier
-                              if piece_tier else False)
-            except Exception:
-                _same_tier = False
+            _same_tier = (_belief_tier(a, seller) == piece_tier
+                          if piece_tier else False)
             try:
                 yrs = getattr(getattr(a, "contract", None),
                               "years_remaining", 0) or 0
@@ -1068,16 +1168,11 @@ def _headliner_package_ok(app, league, player, seller, bidder, assets):
 
 
 def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
-                         target, retention=None):
+                         target):
     """Shape a headliner bid into a real package: a young roster player and
     a 1st (or blue-chip prospect) lead the offer. Swaps in from the
     candidate pool when needed; respects MAX_BID_ASSETS and the cap; never
-    raises; returns the (possibly unchanged) chosen list.
-
-    retention: optional {player_id: pct} from an R7 retention bid -- the
-    cap checks stay under the bid's own terms so the overlay can't break
-    the retention math the bid was sized on.
-    """
+    raises; returns the (possibly unchanged) chosen list."""
     try:
         import trade_engine as te
         from game_classes import DraftPick
@@ -1090,8 +1185,7 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
                 if len(chosen) < MAX_BID_ASSETS:
                     try:
                         if not te._cap_ok_after(bidder, chosen + [asset],
-                                                [player],
-                                                retention=retention):
+                                                [player]):
                             return
                     except Exception:
                         pass
@@ -1105,7 +1199,7 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
                             and getattr(a, "round", 99) == 1):
                         continue
                     try:
-                        v = te.asset_value(a)
+                        v = te.asset_value(a, perceiver_team=bidder)
                     except Exception:
                         v = 0
                     if drop_v is None or v < drop_v:
@@ -1115,8 +1209,7 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
                 trial = [a for i, a in enumerate(chosen) if i != drop_i]
                 trial.append(asset)
                 try:
-                    if not te._cap_ok_after(bidder, trial, [player],
-                                            retention=retention):
+                    if not te._cap_ok_after(bidder, trial, [player]):
                         return
                 except Exception:
                     pass
@@ -1139,7 +1232,14 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
                 except Exception:
                     pass
                 try:
-                    v = te.player_trade_value(a)
+                    # asset_value, not player_trade_value (pass 4 lane C):
+                    # cands include DraftPicks (the 1st-round headliner
+                    # search below); pricing a pick as a player sent it
+                    # into belief_overall, which ERROR-logged per call
+                    # (1,043 in one Jul-Oct window) and priced the pick
+                    # at a player prior centre.  asset_value routes picks
+                    # to pick value and players to the same belief value.
+                    v = te.asset_value(a, perceiver_team=bidder)
                 except Exception:
                     v = 0
                 if v > bestv:
@@ -1156,10 +1256,16 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
             first = _best(lambda a: isinstance(a, DraftPick)
                           and getattr(a, "round", 99) == 1)
             if first is None:
+                # Blue-chip as the SELLER perceives him (matches the
+                # package gate's eye), not the consensus grade.
+                _ensure_pro_beliefs(
+                    league, [seller],
+                    [a for _k, a in cands
+                     if not isinstance(a, DraftPick)], app=app)
                 first = _best(lambda a: (not isinstance(a, DraftPick))
                               and getattr(a, "age", 99) <= 22
-                              and str(getattr(a, "potential_grade", "")
-                                      ).upper() in ("A+", "A", "A-", "B+", "B"))
+                              and _belief_grade(a, seller)
+                              in ("A+", "A", "A-", "B+", "B"))
             _add(first)
         return chosen
     except Exception:
@@ -1180,23 +1286,17 @@ MARQUEE_WINDOW_BONUS_DAYS = 3  # marquee listings stay open longer (more rounds)
 MIN_BIDDERS_FOR_MARQUEE_WAR = 2  # war rumor bar is lower for stars
 
 
-def is_marquee(listing, player):
+def is_marquee(listing, player, team=None):
     """True when a listing deserves league-wide attention: a Very good+
     tier star, an elite-reputation name, or a Good+ player who asked out.
     Tier-based (Muck 2026-10-01): the old 86+/82+ bars become tier reads.
-    Never raises."""
+    Public attention prices the perceiving club's belief tier -- the
+    seller's eye at production callers (exact for his own player, so
+    a shopped star still pulls eyes), league-book belief otherwise;
+    never sealed truth directly (pass 3 lane B).  Reputation is
+    public by definition. Never raises."""
     try:
-        tidx = 99
-        try:
-            from attribute_composites import talent_tier_for_player as _ttf_m
-            from attribute_composites import tier_index as _tix_m
-            tidx = _tix_m(_ttf_m(player))
-        except Exception:
-            try:
-                ovr = player.overall_rating()
-            except Exception:
-                ovr = 0
-            tidx = 2 if ovr >= MARQUEE_OVR else 4
+        tidx = _belief_tier_index(player, team)
         if tidx <= 2:
             return True
         try:
@@ -1366,6 +1466,17 @@ def score_offer_for_seller(app, league, seller, player, bidder, assets,
     Falls back to raw value. Never raises."""
     try:
         import trade_engine as te
+        # Seller prices the return on HIS filed beliefs (bounded to
+        # the assets in this offer).
+        try:
+            from game_classes import DraftPick as _DP_score
+            _ensure_pro_beliefs(
+                league, [seller],
+                [a for a in (assets or [])
+                 if a is not None and not isinstance(a, _DP_score)],
+                app=app)
+        except Exception:
+            pass
         w = _seller_vision_weights(app, seller)
         try:
             needs = te.team_needs(seller) or []
@@ -1374,9 +1485,9 @@ def score_offer_for_seller(app, league, seller, player, bidder, assets,
             need0 = None
         eye = _seller_scout_eye(seller)
         total = 0.0
-        for a in assets or []:
+        for a in te._dedupe_assets(assets):
             try:
-                base = te.asset_value(a)
+                base = te.asset_value(a, perceiver_team=seller)
             except Exception:
                 base = 0
             cls = _classify_asset(a)
@@ -1397,7 +1508,8 @@ def score_offer_for_seller(app, league, seller, player, bidder, assets,
         pass
     try:
         import trade_engine as te
-        return sum(te.asset_value(a) for a in assets or [])
+        return sum(te.asset_value(a, perceiver_team=seller)
+                   for a in te._dedupe_assets(assets))
     except Exception:
         return 0.0
 
@@ -1570,13 +1682,11 @@ def _expected_ppg(player):
     """Points/game the league expects from this name: tier-based, with a
     reputation floor (a big name is expected to produce). Tier-quantized
     (Muck 2026-10-01) before the table interpolation -- no 1-point reads.
-    Never raises."""
+    Expectation is set by the league-book belief overall, not sealed
+    truth (pass 3 lane B). Never raises."""
     try:
-        ovr = 0
-        try:
-            ovr = player.overall_rating()
-        except Exception:
-            pass
+        from scouting_profiles import belief_overall_fail_closed
+        ovr = belief_overall_fail_closed(player)
         try:
             from attribute_composites import tier_proxy_overall as _tpo_ep
             ovr = _tpo_ep(ovr)
@@ -1649,7 +1759,7 @@ def perception_discount(app, league, player):
 
 def contract_worth(player):
     """Is he worth the cap hit? Compares the hit to the 2026 market salary
-    for his quality (base_ask_dollars smooth curve). Returns
+    for his quality (base_ask_dollars band midpoint). Returns
     (ratio, scout_note): ratio < 1 = overpaid, > 1 = team-friendly.
     Never raises; neutral (1.0, '') when unjudgeable."""
     try:
@@ -1658,12 +1768,14 @@ def contract_worth(player):
         if hit <= 0:
             return 1.0, ""
         try:
-            ovr = player.overall_rating()
+            # Beta11 lane A: worth judged against the market's
+            # perceived value (tier-quantized), not sealed truth --
+            # a truth-priced "fair" figure leaked the residual.
+            from salary_cap_system import perceived_value_overall as _pvo
+            ovr = _pvo(player)
         except Exception:
             ovr = 75
         try:
-            # Tier-based (Muck 2026-10-01): worth judged against the tier's
-            # market band, not the 1-point overall.
             from attribute_composites import tier_proxy_overall as _tpo_cw
             ovr = _tpo_cw(ovr)
         except Exception:
@@ -1727,7 +1839,7 @@ def _attach_cap_dump_sweetener(app, league, seller, player, listing, ask):
                                 and getattr(pk, "current_team", "") == sname
                                 and getattr(pk, "round", 99) in (2, 3, 4)
                                 and pk.can_be_traded()):
-                            v = te.asset_value(pk)
+                            v = te.asset_value(pk, perceiver_team=seller)
                             if v > best_v:
                                 best, best_v = pk, v
                     except Exception:
@@ -1748,60 +1860,21 @@ def _attach_cap_dump_sweetener(app, league, seller, player, listing, ask):
         return ask
 
 
-class Bid(list):
-    """A build_bid result: the offered asset list plus optional
-    retained-salary terms.
-
-    A plain list subclass so every existing call site keeps working
-    unchanged (truthiness, iteration, list(...), sum(...), `in`). The
-    ``retention`` attribute maps player id -> pct (1-50): proposed
-    retained-salary terms on the piece being acquired (the SELLER retains).
-    Empty when the bid needs no retention. Callers that execute the bid
-    must thread ``bid.retention`` into ai_consider_trade / execute_trade --
-    list(assets) alone drops it, by design (e.g. user-sale offers, where
-    the current negotiation path has no retention affordance).
-    """
-    def __init__(self, assets=(), retention=None):
-        super().__init__(assets)
-        try:
-            self.retention = dict(retention or {})
-        except Exception:
-            self.retention = {}
-
-
-# R7: cap for the salary-matching bundle inside a bid (the remaining slot
-# goes to picks for value top-up; MAX_BID_ASSETS bounds the whole offer).
-_MAX_SALARY_MATCH_PLAYERS = 2
-# R7: small buffer so the salary-matching bundle clears the dry-check with
-# margin against integer rounding between the cap-hit helpers.
-_SALARY_MATCH_MARGIN = 100_000
-
-
-def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
-              allow_retention=True):
-    """Build one opening offer sized to ask x eagerness. Returns a Bid (a
-    list of live asset objects owned by bidder, possibly empty) carrying
-    optional ``.retention`` terms ({player_id: pct} the seller is asked to
-    retain). Never raises. Read-only until the caller executes.
+def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allow_retention=True):
+    """Build one opening offer sized to ask x eagerness. Returns a list of
+    live asset objects (owned by bidder) or []. Never raises. Read-only
+    until the caller executes, except filing the bidder's bounded pro
+    belief on the target piece (pass 3 lane B) so bid sizing prices
+    his eye, not consensus.
 
     n_bidders: how many clubs are in on this listing (1 = uncontested).
     Feeds the D44 overpay-to-close premium.
-
-    allow_retention: False on user-sale listings -- the AI bidder may not
-    ask the human seller to retain salary through a negotiation path that
-    has no retention affordance.
-
-    Three passes: (1) picks-first greedy fill (unchanged -- ample-cap
-    bidders resolve here exactly as before); (2) R7 salary matching when
-    the cap blocks picks-only (movable contracts cover the shortfall,
-    picks top up value); (3) R7 seller retention when no salary package
-    exists (minimal pct that makes a picks package fit, seller slot
-    preflighted).
     """
     try:
         import trade_engine as te
         import trade_storylines as tsl
         from game_classes import DraftPick
+        _ensure_pro_beliefs(league, [bidder], [player], app=app)
         try:
             sit = tsl.situational_context(app, bidder, seller)
             greed = float(sit.get("greed_mult", 1.0))
@@ -1842,6 +1915,20 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
                     target *= 1.05
             except Exception:
                 pass
+        # Franchise pricing floor (L6): whatever ask the caller passed
+        # (some callers still pass face value), a bid for an AI seller's
+        # franchise piece is sized to the seller's priced demand, never
+        # face. The human's own sale (seller is the user team) is exempt
+        # -- they chose to shop him. Non-franchise pieces: priced == face
+        # and the floor is inert.
+        try:
+            _user_team = getattr(app, "user_team", None)
+            if (seller is not _user_team
+                    and float(te.franchise_price_mult(player, seller)) > 1.0):
+                target = max(target,
+                             float(te.franchise_priced_value(player, seller)))
+        except Exception:
+            pass
         # Rivalry gate (Wave B D40, Muck's never-blocked doctrine 2026-09-29):
         # the SAME circumstantial gate as the direct-negotiation path --
         # open / taxed / closed -- so both paths agree about what rivalry
@@ -1868,6 +1955,12 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         target *= _g_tax
         # Candidate assets: own tradeable picks (round 1-4), prospects,
         # then roster depth. Never the untouchable core (top-3 by value).
+        # Beta9: asset values for this bidder are read repeatedly
+        # below (sort key, chosen total, salary-match/retention
+        # helpers). build_bid is read-only until the caller executes,
+        # so a within-call memo keyed by asset identity is exact;
+        # failures are not cached (retried as before).
+        _av_cache = {}
         cands = []
         try:
             bname = getattr(bidder, "team_name", "")
@@ -1884,11 +1977,15 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         except Exception:
             pass
         try:
-            roster = list(getattr(bidder, "roster", None) or [])
+            roster = [p for p in (getattr(bidder, "roster", None) or [])
+                      if not getattr(p, "emergency_filler", False)]
             vals = []
             for p in roster:
                 try:
-                    vals.append((te.player_trade_value(p), p))
+                    _pv = te.player_trade_value(p, perceiver_team=bidder)
+                    vals.append((_pv, p))
+                    # asset_value(player) is this same valuation.
+                    _av_cache[id(p)] = _pv
                 except Exception:
                     continue
             vals.sort(key=lambda t: t[0], reverse=True)
@@ -1931,10 +2028,15 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
         # the SELLER's needs sort first -- packages are shaped to what the
         # seller actually wants, not just cheapest-first.
         def _av(c):
+            _hit = _av_cache.get(id(c[1]))
+            if _hit is not None:
+                return _hit
             try:
-                return te.asset_value(c[1])
+                _v = te.asset_value(c[1], perceiver_team=bidder)
             except Exception:
                 return 0
+            _av_cache[id(c[1])] = _v
+            return _v
         try:
             _sneeds = te.team_needs(seller)[:2]
         except Exception:
@@ -1953,237 +2055,67 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1,
             return 1
         order = {"pick": 0, "prospect": 1, "depth": 2}
         cands.sort(key=lambda c: (order.get(c[0], 9), _need_rank(c), _av(c)))
-
-        def _whole_ok(out_list, retention=None):
-            try:
-                return bool(te._cap_ok_after(bidder, list(out_list), [player],
-                                             retention=retention))
-            except Exception:
-                return True
-
-        # Pass 1 (unchanged): cheapest-first fill until target reached
-        # (picks before prospects before roster players -- GMs spend
-        # futures first), with a cap dry-check as we build: bidder must
-        # stay legal.
         chosen, total = [], 0
         for _kind, asset in cands:
             if len(chosen) >= MAX_BID_ASSETS:
                 break
-            if not _whole_ok(chosen + [asset]):
-                continue
+            # Cap dry-check as we build: bidder must stay legal.
+            try:
+                if not te._cap_ok_after(bidder, chosen + [asset], [player]):
+                    continue
+            except Exception:
+                pass
             chosen.append(asset)
             total += _av((_kind, asset))
             if total >= target:
                 break
+        # Native R7 passes preserved: salary matching, then seller retention.
         retention = {}
+        def _whole_ok(assets, ret=None):
+            try:
+                return bool(te._cap_ok_after(bidder, list(assets), [player],
+                                             retention=ret or None))
+            except TypeError:
+                try:
+                    return bool(te._cap_ok_after(bidder, list(assets), [player]))
+                except Exception:
+                    return True
+            except Exception:
+                return True
         if total < target:
-            # Pass 2 (R7): salary matching. Pass 1 stalls when no single
-            # asset clears the cap dry-check -- the greedy per-asset check
-            # can never assemble multi-player salary matching. Build the
-            # money out of movable contracts, then top up with picks.
-            # Dominance guard (reviewer B round 1): only replace pass 1's
-            # bid when the salary package is actually worth more -- pass 1
-            # can already assemble a legal multi-player package below ask.
-            sm_assets, sm_total = _salary_matched_bid(
-                te, bidder, player, cands, target, _av)
-            if sm_assets and _whole_ok(sm_assets) and \
-                    (not chosen or sm_total > total):
-                chosen, total = sm_assets, sm_total
+            try:
+                _sm_assets, _sm_total = _salary_matched_bid(
+                    te, bidder, player, cands, target, _av)
+                if _sm_assets and _whole_ok(_sm_assets) and \
+                        (not chosen or _sm_total > total):
+                    chosen, total = _sm_assets, _sm_total
+            except Exception:
+                pass
         if not chosen and allow_retention:
-            # Pass 3 (R7): seller retention. No salary package exists, so
-            # ask the seller to retain the minimal pct that makes a picks
-            # package fit (slot preflighted; never on user-sale listings).
-            _ret = _retention_bid(te, bidder, seller, player, cands,
-                                  target, _av)
-            if _ret is not None:
-                _r_assets, retention = _ret
-                if _r_assets and _whole_ok(_r_assets, retention):
-                    chosen = _r_assets
-                    total = sum(_av(("pick", a)) for a in chosen)
-        # Headliner pieces get package-shaped offers (see overlay above).
-        if _is_headliner(player):
-            chosen = _shape_headliner_bid(app, league, bidder, player, seller,
-                                          chosen, cands, target,
-                                          retention=retention or None)
+            try:
+                _ret = _retention_bid(te, bidder, seller, player, cands,
+                                      target, _av)
+                if _ret is not None:
+                    _r_assets, retention = _ret
+                    if _r_assets and _whole_ok(_r_assets, retention):
+                        chosen = _r_assets
+                        total = sum(_av(("pick", a)) for a in chosen)
+            except Exception:
+                retention = {}
+        # Headliner pieces get package-shaped offers (see overlay
+        # above); headliner status is the seller's eye.
+        if _is_headliner(player, seller):
+            try:
+                chosen = _shape_headliner_bid(
+                    app, league, bidder, player, seller, chosen, cands,
+                    target, retention=retention or None)
+            except TypeError:
+                chosen = _shape_headliner_bid(app, league, bidder, player,
+                                              seller, chosen, cands, target)
             chosen = list(chosen)
         return Bid(chosen, retention)
     except Exception:
         return Bid()
-
-
-def _salary_matched_bid(te, bidder, player, cands, target, _av):
-    """R7 pass 2: build a cap-legal bid out of movable salary.
-
-    When the bidder's effective space can't absorb the incoming hit,
-    select the smallest set of movable roster contracts (biggest hit
-    first -- the classic one-contract framework deal; cheapest value on
-    ties, so overpaid money moves first) covering
-    ``incoming_hit - effective_space + margin``, then top up with picks
-    (zero cap) toward the value target. The candidate pool carries the
-    same eligibility as the main fill (not core, not UNTOUCHABLE-tier,
-    veto-clean). Returns (assets, total_value) or ([], 0). Never raises.
-    """
-    try:
-        try:
-            in_hit = int(te._player_cap_hit(player))
-        except Exception:
-            in_hit = 0
-        if in_hit <= 0:
-            return [], 0
-        try:
-            space = int(te._effective_cap_space(bidder))
-        except Exception:
-            space = 0
-        need_out = in_hit - space + _SALARY_MATCH_MARGIN
-        if need_out <= 0:
-            return [], 0
-        salaried = []
-        for kind, a in cands:
-            if kind == "pick":
-                continue
-            try:
-                hit = int(te._player_cap_hit(a))
-            except Exception:
-                hit = 0
-            if hit <= 0:
-                continue
-            try:
-                v = _av((kind, a))
-            except Exception:
-                v = 0
-            salaried.append((hit, v, kind, a))
-        if not salaried:
-            return [], 0
-        salaried.sort(key=lambda t: (-t[0], t[1]))
-        bundle, shed = [], 0
-        for hit, _v, kind, a in salaried:
-            if len(bundle) >= _MAX_SALARY_MATCH_PLAYERS:
-                break
-            bundle.append((kind, a))
-            shed += hit
-            if shed >= need_out:
-                break
-        if shed < need_out:
-            return [], 0
-        out = [a for _k, a in bundle]
-        try:
-            if not te._cap_ok_after(bidder, out, [player]):
-                return [], 0
-        except Exception:
-            pass
-        total = sum(_av(c) for c in bundle)
-        _out_ids = {id(a) for a in out}
-        for kind, a in cands:
-            if len(out) >= MAX_BID_ASSETS or total >= target:
-                break
-            if kind != "pick" or id(a) in _out_ids:
-                continue
-            try:
-                if not te._cap_ok_after(bidder, out + [a], [player]):
-                    continue
-            except Exception:
-                pass
-            out.append(a)
-            _out_ids.add(id(a))
-            total += _av((kind, a))
-        return out, total
-    except Exception:
-        return [], 0
-
-
-def _retention_bid(te, bidder, seller, player, cands, target, _av):
-    """R7 pass 3: propose seller retention when no salary package exists.
-
-    Computes the minimal retention pct (1-50) that makes a picks-only
-    package cap-legal for the bidder, and preflights the seller side
-    (free retention slot + full CBA term validation). The bidder still
-    meets the full ask in asset value -- retention is a cap mechanism,
-    not a discount. Returns (assets, {player_id: pct}) or None.
-    Never raises.
-    """
-    try:
-        import math
-        try:
-            pid = getattr(player, "id", None)
-            in_hit = int(te._player_cap_hit(player))
-        except Exception:
-            return None
-        if pid is None or in_hit <= 0:
-            return None
-        try:
-            space = int(te._effective_cap_space(bidder))
-        except Exception:
-            space = 0
-        shortfall = in_hit - space
-        if shortfall <= 0:
-            return None
-        pct = int(math.ceil(shortfall * 100.0 / in_hit))
-        if pct > int(te.MAX_RETENTION_PCT):
-            return None
-        try:
-            if int(te.retention_slots_used(seller)) >= \
-                    int(te.MAX_RETENTION_SLOTS):
-                return None
-        except Exception:
-            pass
-        try:
-            ok, _why = te.apply_retention_dry_run(seller, player, pct)
-        except Exception:
-            ok = False
-        if not ok:
-            return None
-        retention = {pid: pct}
-        # R7 seller compensation (reviewers B/C round 1): retention is not
-        # free -- the seller keeps pct% of the hit as dead cap and burns
-        # one of 3 scarce retention slots. Price it at HALF the game's
-        # cap-dump rate (D46b charges 200 pts per $1M of dead money; a
-        # seller who listed the player is a willing participant, not a
-        # dump victim, so the consent price is a modest sweetener, not a
-        # full dump toll), applied to the ANNUAL retained hit. The bidder
-        # must meet target + premium: that premium IS the seller's consent
-        # price. If the bidder can't pay it, there is no retention deal.
-        try:
-            _rate = float(te._DUMP_TOLL_PER_M46B) / 2.0
-        except Exception:
-            _rate = 100.0
-        try:
-            _premium = int(round(_rate * (in_hit * pct / 100.0) / 1_000_000))
-        except Exception:
-            _premium = 0
-        goal = target + _premium
-        # Pick the BEST assets first (not cheapest-first): the bidder must
-        # actually reach the consent price. Picks and prospects both work
-        # (prospects are low-salary, so they fit the retention-created
-        # room); roster veterans don't (pass 2 already failed on salary).
-        # If the package can't reach the consent price, there is no
-        # retention deal -- the seller is never asked to retain for free.
-        _pay = sorted(
-            (c for c in cands if c[0] in ("pick", "prospect")),
-            key=lambda c: _av(c), reverse=True)
-        out, total = [], 0
-        for kind, a in _pay:
-            if len(out) >= MAX_BID_ASSETS or total >= goal:
-                break
-            # Prospects add salary: verify the retention still covers it.
-            try:
-                if kind != "pick" and not te._cap_ok_after(
-                        bidder, out + [a], [player], retention=retention):
-                    continue
-            except Exception:
-                pass
-            out.append(a)
-            total += _av((kind, a))
-        if not out or total < goal:
-            return None
-        try:
-            if not te._cap_ok_after(bidder, out, [player],
-                                    retention=retention):
-                return None
-        except Exception:
-            pass
-        return out, retention
-    except Exception:
-        return None
 
 
 # ---------------------------------------------------------------------------
@@ -2254,7 +2186,7 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
         # Ordinary players resolve quietly: no bidding-war narrative.
         try:
             marquee = bool(listing.get("marquee")) or \
-                is_marquee(listing, player)
+                is_marquee(listing, player, seller)
         except Exception:
             marquee = False
         if listing.get("rounds", 0) == 0:
@@ -2282,19 +2214,16 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                 if listing.get("rounds", 0) > 0:
                     assets = _escalate_bid(app, league, listing, bidder,
                                            player, seller, ask,
-                                           esc_mult=params.get("esc_mult", 1.0),
-                                           allow_retention=not user_sale)
+                                           esc_mult=params.get("esc_mult", 1.0))
                 if assets is None:
                     assets = build_bid(app, league, bidder, player, seller,
-                                       ask, n_bidders=len(bidders),
-                                       allow_retention=not user_sale)
+                                       ask, n_bidders=len(bidders))
+                if assets and _DAY is not None:
+                    _DAY["offers"] += 1
                 if not assets:
                     continue
                 # User sale: no engine evaluation here -- the best bid goes
-                # to the user as a real negotiation offer. list() drops the
-                # Bid's retention terms: the negotiation path has no
-                # retention affordance, so AI bidders never ask the human
-                # seller to retain (R7 scope note).
+                # to the user as a real negotiation offer.
                 if user_sale:
                     user_bids.append((bidder, list(assets)))
                     continue
@@ -2323,20 +2252,43 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                                 continue
                 except Exception:
                     pass
-                # R7: thread the bid's retention terms into the AI's
-                # evaluation -- the cap check prices the retained money.
-                # (User-sale bids never carry retention; see above.)
-                _bid_retention = getattr(assets, "retention", None) or None
+                # Franchise pricing (L6): for a franchise-caliber piece
+                # the SELLER judges the bid -- ai_consider_trade prices
+                # the partner's outgoing piece, and only seller-side
+                # evaluation applies the premium to the player being
+                # sold. (Bidder-side evaluation would reject its own
+                # premium-sized bid as an overpay at face value; the
+                # bidder already sized the package to the priced ask in
+                # build_bid.) Its counter want_added names bidder assets
+                # to add, which is exactly what _escalate_bid consumes.
+                # Non-franchise listings keep the classic bidder-side
+                # evaluation untouched.
                 try:
-                    resp = te.ai_consider_trade(
-                        bidder, [player], list(assets),
-                        user_team=seller, patience=patience,
-                        situational=tsl.situational_context(app, bidder, seller),
-                        retention=_bid_retention)
+                    _fr_mult = float(te.franchise_price_mult(player, seller))
+                except Exception:
+                    _fr_mult = 1.0
+                try:
+                    if _fr_mult > 1.0:
+                        resp = te.ai_consider_trade(
+                            seller, list(assets), [player],
+                            user_team=bidder, patience=patience,
+                            situational=tsl.situational_context(
+                                app, seller, bidder))
+                    else:
+                        resp = te.ai_consider_trade(
+                            bidder, [player], list(assets),
+                            user_team=seller, patience=patience,
+                            situational=tsl.situational_context(
+                                app, bidder, seller))
                 except TypeError:
-                    resp = te.ai_consider_trade(
-                        bidder, [player], list(assets),
-                        user_team=seller, patience=patience)
+                    if _fr_mult > 1.0:
+                        resp = te.ai_consider_trade(
+                            seller, list(assets), [player],
+                            user_team=bidder, patience=patience)
+                    else:
+                        resp = te.ai_consider_trade(
+                            bidder, [player], list(assets),
+                            user_team=seller, patience=patience)
                 decision = getattr(resp, "decision", "reject")
                 if decision == "accept":
                     # Headliner overlay: the seller holds out for a package
@@ -2344,21 +2296,14 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                     ok, why = _headliner_package_ok(app, league, player,
                                                     seller, bidder,
                                                     list(assets))
-                    # R7: keep the Bid (not a plain list) -- list() would
-                    # strip .retention, and a retention-sized bid would then
-                    # execute at the full cap hit it was never priced for
-                    # (reviewers A/B/C round 1). The copy is defensive: later
-                    # mutation of `assets` must not rewrite the stored bid.
-                    _stored = Bid(list(assets), _bid_retention)
                     if ok:
-                        accepted.append((bidder, _stored, resp))
+                        accepted.append((bidder, assets, resp))
                     else:
-                        counters.append((bidder, _stored, resp))
+                        counters.append((bidder, list(assets), resp))
                         _stash_counter(listing, bname, resp, today)
                         listing["note"] = f"holding out for a package ({why})"
                 elif decision == "counter":
-                    counters.append(
-                        (bidder, Bid(list(assets), _bid_retention), resp))
+                    counters.append((bidder, list(assets), resp))
                     # Stash the counter terms for next round's escalation.
                     _stash_counter(listing, bname, resp, today)
                 else:
@@ -2375,7 +2320,7 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
             if user_bids:
                 def _uv(t):
                     try:
-                        return sum(te.asset_value(a) for a in t[1])
+                        return sum(te.asset_value(a, perceiver_team=seller) for a in t[1])
                     except Exception:
                         return 0
                 user_bids.sort(key=_uv, reverse=True)
@@ -2393,7 +2338,7 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
             scored = []
             for _b, _assets, _resp in accepted:
                 try:
-                    _raw = sum(te.asset_value(a) for a in _assets)
+                    _raw = sum(te.asset_value(a, perceiver_team=seller) for a in _assets)
                 except Exception:
                     _raw = 0
                 _vision = score_offer_for_seller(app, league, seller, player,
@@ -2549,7 +2494,7 @@ def _has_consolation(market, seller_name, bidder_name, today):
 
 
 def _escalate_bid(app, league, listing, bidder, player, seller, ask,
-                  esc_mult=1.0, allow_retention=True):
+                  esc_mult=1.0):
     """Answer the seller's last counter: add the wanted asset if owned and
     cap-clean, else sweeten with the next-best asset. Gated by
     ESCALATION_BASE x esc_mult (heat) x boldness x desperation.
@@ -2585,8 +2530,7 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
             (1.0 + 0.6 * _risk)
         if random.random() > gate:
             return None  # GM walks from the counter
-        base = build_bid(app, league, bidder, player, seller, ask,
-                         allow_retention=allow_retention)
+        base = build_bid(app, league, bidder, player, seller, ask)
         if not base:
             return None
         base_ids = set()
@@ -2612,9 +2556,7 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
             try:
                 if te.trade_vetoes(bidder, seller, [live]):
                     continue
-                if not te._cap_ok_after(bidder, base + [live], [player],
-                                         retention=getattr(base, "retention",
-                                                           None) or None):
+                if not te._cap_ok_after(bidder, base + [live], [player]):
                     continue
             except Exception:
                 pass
@@ -2673,9 +2615,6 @@ def _execute_market_deal(app, league, listing, player, seller, bidder, assets, t
         trade = te.execute_trade(
             seller, bidder, seller_assets, list(assets),
             date_str=_iso(today), league=getattr(app, "league", None),
-            # R7: the bid's retention terms travel to execution -- the
-            # engine preflights them (slots, 50% max, 75-day clock) and
-            # records them against the retaining (selling) club.
             retention=getattr(assets, "retention", None) or None)
         _clear_waiver(player)
         summary = getattr(trade, "summary", "") or ""
@@ -2683,6 +2622,13 @@ def _execute_market_deal(app, league, listing, player, seller, bidder, assets, t
             print(f"market deal blocked: {summary}")
             return False
         # Deal done.
+        if _DAY is not None:
+            _DAY["index"] = None
+            _DAY["trades"] += 1
+        try:
+            te.invalidate_day_cache(seller, bidder)
+        except Exception:
+            pass
         listing["status"] = "traded"
         listing["note"] = f"{bname} won"
         try:
@@ -2702,23 +2648,6 @@ def _execute_market_deal(app, league, listing, player, seller, bidder, assets, t
             until = _iso(today + timedelta(days=cd))
             market["deal_cooldown"][sname] = until
             market["deal_cooldown"][bname] = until
-        except Exception:
-            pass
-        # Recently-acquired protection (Oct 2026): a player who just changed
-        # teams can't be relisted for 60 days. Stops the hot-potato effect
-        # where a player bounces 4-6x in a season. Reuses the relist_cooldown
-        # mechanism already checked in list_piece().
-        try:
-            _acq_until = _iso(today + timedelta(days=ACQUIRED_COOLDOWN_DAYS))
-            _rc = market.setdefault("relist_cooldown", {})
-            for _asset in list(seller_assets) + list(assets or []):
-                try:
-                    _pid = getattr(_asset, "id", None)
-                    # Only players get the cooldown, not picks.
-                    if _pid is not None and hasattr(_asset, "overall_rating"):
-                        _rc[_pid] = _acq_until
-                except Exception:
-                    continue
         except Exception:
             pass
         # News: winner + price.
@@ -2752,15 +2681,6 @@ def _close_expired(app, league, market, listing, today):
             listing["status"] = "expired"
             return
         sname = listing.get("seller", "")
-        # R7: retention is never proposed on user-sale listings (the
-        # negotiation path has no retention affordance). Counters can't
-        # exist on user sales today (they `continue` before _stash_counter),
-        # but gate explicitly for defense in depth (reviewer B round 1).
-        try:
-            _user_sale = (sname == getattr(getattr(app, "user_team", None),
-                                          "team_name", ""))
-        except Exception:
-            _user_sale = False
         # Best counter-able bid: re-run the last counter terms at 90% ask.
         best = None
         best_val = 0
@@ -2780,17 +2700,13 @@ def _close_expired(app, league, market, listing, today):
                           for ref in (b.get("want_added", []) or [])]
                 assets = [a for a in assets if a is not None]
                 base = build_bid(app, league, bidder, player, seller,
-                                 float(listing.get("ask_points", 0) or 0) * 0.9,
-                                 allow_retention=not _user_sale)
+                                 float(listing.get("ask_points", 0) or 0) * 0.9)
                 for a in base:
                     if a not in assets and len(assets) < MAX_BID_ASSETS:
                         assets.append(a)
                 if not assets:
                     continue
-                # R7: keep the rebuilt bid's retention terms (the merged
-                # list is plain -- re-wrap so execution prices them).
-                assets = Bid(assets, getattr(base, "retention", None))
-                val = sum(te.asset_value(a) for a in assets)
+                val = sum(te.asset_value(a, perceiver_team=seller) for a in assets)
                 if val > best_val:
                     best_val = val
                     best = (bidder, assets)
@@ -2875,18 +2791,10 @@ def _resolve_trade_requests(app, league, market, today, ramp):
                                f"{tname} after a quiet deadline.", rumor=True)
                     continue
                 # Path 4 -- PULLED: seller pulls a core piece pre-deadline.
-                # Tier-based (Muck 2026-10-01): Very good+ reads "core".
+                # Tier-based (Muck 2026-10-01): Very good+ reads "core",
+                # through the seller's own eye (exact for own players).
                 if not deadline_gone and not ramp:
-                    try:
-                        from attribute_composites import \
-                            talent_tier_for_player as _ttf_pl
-                        from attribute_composites import tier_index as _tix_pl
-                        _is_core = _tix_pl(_ttf_pl(player)) <= 2
-                    except Exception:
-                        try:
-                            _is_core = player.overall_rating() >= 85
-                        except Exception:
-                            _is_core = False
+                    _is_core = _belief_tier_index(player, team) <= 2
                     if _is_core and random.random() < 0.02:
                         listing["status"] = "pulled"
                         listing["note"] = "seller pulled"
@@ -2936,20 +2844,10 @@ def ambition_agitation_tick(app):
                     if amb not in ("cup", "stanley_cup"):
                         continue
                     # Tier-based (Muck 2026-10-01): Good+ (80+) reads
-                    # "cup-chasing star".
-                    try:
-                        from attribute_composites import \
-                            talent_tier_for_player as _ttf_cc
-                        from attribute_composites import tier_index as _tix_cc
-                        if _tix_cc(_ttf_cc(p)) > 3:
-                            continue
-                    except Exception:
-                        try:
-                            ovr = p.overall_rating()
-                        except Exception:
-                            ovr = 0
-                        if ovr < 82:
-                            continue
+                    # "cup-chasing star", through his own club's eye
+                    # (exact for own players).
+                    if _belief_tier_index(p, team) > 3:
+                        continue
                     # Cup-chasing star, losing team: monthly agitation roll.
                     if random.random() < 0.25:
                         p.transfer_requested = True
@@ -3099,7 +2997,7 @@ def _key_players(team):
                 skaters.append(p)
         def _val(p):
             try:
-                return te.player_trade_value(p)
+                return te.player_trade_value(p, perceiver_team=team)
             except Exception:
                 return 0
         skaters.sort(key=_val, reverse=True)
@@ -3181,7 +3079,21 @@ def note_situation_change(app, league, market, today):
 
 def refresh_trade_blocks(app, league):
     """Regenerate AI trade blocks from listings + stance. Mirrors the user's
-    manual block. Never raises."""
+    manual block. Never raises.
+
+    Perf (Dec24): at most once per market day. process_market already
+    refreshes at day end; note_situation_change re-triggered it on
+    every stance flip/request/injury the same day, each time valuing
+    every seller/bubble roster via _pick_pieces. Blocks are a daily
+    signal -- intra-day repeats with unchanged listings changed
+    nothing material; a listings change re-arms it. Callers
+    outside a market day (UI open, _DAY None) always run."""
+    if _DAY is not None:
+        _mkt = get_market(league)
+        _sig = (len(_mkt.get("listings") or []), _mkt.get("seq"))
+        if _DAY.get("blocks_sig") == _sig:
+            return
+        _DAY["blocks_sig"] = _sig
     try:
         import trade_engine as te
         import trade_storylines as tsl
@@ -3553,7 +3465,7 @@ def refresh_scout_suggestions(app, league):
         except Exception:
             pass
         import random
-        rng = random.Random()
+        rng = random  # career stream (rng_state.py)
         added = 0
         for scout in scouts[:4]:  # cap: 4 scouts contribute
             try:
@@ -3648,6 +3560,55 @@ def check_shortlist_nudges(app, league, market=None, today=None):
 # Daily driver + deadline tick
 # ---------------------------------------------------------------------------
 def process_market(app, league, today=None):
+    """Wrapper: day-cache scope + per-day perf row (#3). Never raises."""
+    _t0 = _time.process_time()
+    _today0 = today or _today(app)
+    _begin_day(league, _today0)
+    try:
+        return _process_market_inner(app, league, today)
+    finally:
+        _trade_s = _time.process_time() - _t0
+        try:
+            _write_perf_row(app, league, _today0, _trade_s)
+        except Exception:
+            pass
+        _end_day()
+
+
+def _write_perf_row(app, league, today, trade_s):
+    """Chris template row: date,total,trade,sim,other,ai_trades,offers,
+    teams,players,notes. Written when PUCK_PERF_CSV env or
+    app.perf_csv_path is set; always stashed on league._last_perf_row."""
+    sim_s = float(getattr(app, "_perf_sim_seconds", 0.0) or 0.0)
+    teams = _nhl_teams(league)
+    row = {"date": _iso(today), "total": round(trade_s + sim_s, 3),
+           "trade": round(trade_s, 3), "sim": round(sim_s, 3),
+           "other": 0.0,
+           "ai_trades": (_DAY or {}).get("trades", 0),
+           "offers": (_DAY or {}).get("offers", 0),
+           "teams": len(teams),
+           "players": sum(len(getattr(t, "roster", []) or [])
+                          for t in teams),
+           "notes": "cpu_s;total=trade+sim"}
+    try:
+        league._last_perf_row = row
+    except Exception:
+        pass
+    path = getattr(app, "perf_csv_path", None) or _os.environ.get(
+        "PUCK_PERF_CSV")
+    if not path:
+        return row
+    import csv as _csv
+    new = not _os.path.exists(path)
+    with open(path, "a", newline="") as fh:
+        w = _csv.DictWriter(fh, fieldnames=list(row.keys()))
+        if new:
+            w.writeheader()
+        w.writerow(row)
+    return row
+
+
+def _process_market_inner(app, league, today=None):
     """Daily market driver. Year-round: trading runs the whole regular
     season until the deadline; a continuous heat curve (not a flat ramp)
     accelerates listing volume, escalation, ask decay, and rumor intensity
@@ -3691,6 +3652,18 @@ def process_market(app, league, today=None):
                 close = _parse(listing.get("bidding_close", ""))
                 if close is not None and today > close:
                     _close_expired(app, league, market, listing, today)
+                    continue
+                # Incremental (#3): quiet listings (low heat, already
+                # had 2 rounds, not closing, not a request/user sale)
+                # bid every other day, parity by listing id -- halves
+                # steady-state round CPU inside the 7-day window.
+                if (not _os.environ.get("PUCK_TRADE_NO_STAGGER")
+                        and heat < 0.5 and int(listing.get("rounds", 0) or 0) >= 2
+                        and listing.get("source") not in
+                        ("trade_request", "user_block")
+                        and (close is None or (close - today).days > 1)
+                        and (sum(str(listing.get("id", "")).encode())
+                             + today.toordinal()) % 2 == 0):
                     continue
                 _evaluate_round(app, league, market, listing, today, ramp,
                                 params=params, heat=heat)
@@ -3786,3 +3759,210 @@ def process_deadline_tick(app, league, mgr=None):
         refresh_trade_blocks(app, league)
     except Exception as e:
         print(f"trade_market.process_deadline_tick error (non-fatal): {e}")
+
+
+# --- Native-line hooks preserved in Dec23-24 port (Lane B) ---
+_MAX_SALARY_MATCH_PLAYERS = 2
+_SALARY_MATCH_MARGIN = 100_000
+class Bid(list):
+    """A build_bid result: the offered asset list plus optional
+    retained-salary terms.
+
+    A plain list subclass so every existing call site keeps working
+    unchanged (truthiness, iteration, list(...), sum(...), `in`). The
+    ``retention`` attribute maps player id -> pct (1-50): proposed
+    retained-salary terms on the piece being acquired (the SELLER retains).
+    Empty when the bid needs no retention. Callers that execute the bid
+    must thread ``bid.retention`` into ai_consider_trade / execute_trade --
+    list(assets) alone drops it, by design (e.g. user-sale offers, where
+    the current negotiation path has no retention affordance).
+    """
+    def __init__(self, assets=(), retention=None):
+        super().__init__(assets)
+        try:
+            self.retention = dict(retention or {})
+        except Exception:
+            self.retention = {}
+
+
+def _salary_matched_bid(te, bidder, player, cands, target, _av):
+    """R7 pass 2: build a cap-legal bid out of movable salary.
+
+    When the bidder's effective space can't absorb the incoming hit,
+    select the smallest set of movable roster contracts (biggest hit
+    first -- the classic one-contract framework deal; cheapest value on
+    ties, so overpaid money moves first) covering
+    ``incoming_hit - effective_space + margin``, then top up with picks
+    (zero cap) toward the value target. The candidate pool carries the
+    same eligibility as the main fill (not core, not UNTOUCHABLE-tier,
+    veto-clean). Returns (assets, total_value) or ([], 0). Never raises.
+    """
+    try:
+        try:
+            in_hit = int(te._player_cap_hit(player))
+        except Exception:
+            in_hit = 0
+        if in_hit <= 0:
+            return [], 0
+        try:
+            space = int(te._effective_cap_space(bidder))
+        except Exception:
+            space = 0
+        need_out = in_hit - space + _SALARY_MATCH_MARGIN
+        if need_out <= 0:
+            return [], 0
+        salaried = []
+        for kind, a in cands:
+            if kind == "pick":
+                continue
+            try:
+                # Shed = gate relief by bucket: buried AHL money only
+                # counts its buried charge, prospects count nothing.
+                if a in (getattr(bidder, "prospects", None) or []):
+                    hit = 0
+                elif a in (getattr(bidder, "ahl_roster", None) or []):
+                    from salary_cap_system import minor_league_cap_charge
+                    hit = int(minor_league_cap_charge(a) or 0)
+                else:
+                    hit = int(te._player_cap_hit(a))
+            except Exception:
+                hit = 0
+            if hit <= 0:
+                continue
+            try:
+                v = _av((kind, a))
+            except Exception:
+                v = 0
+            salaried.append((hit, v, kind, a))
+        if not salaried:
+            return [], 0
+        salaried.sort(key=lambda t: (-t[0], t[1]))
+        bundle, shed = [], 0
+        for hit, _v, kind, a in salaried:
+            if len(bundle) >= _MAX_SALARY_MATCH_PLAYERS:
+                break
+            bundle.append((kind, a))
+            shed += hit
+            if shed >= need_out:
+                break
+        if shed < need_out:
+            return [], 0
+        out = [a for _k, a in bundle]
+        try:
+            if not te._cap_ok_after(bidder, out, [player]):
+                return [], 0
+        except Exception:
+            pass
+        total = sum(_av(c) for c in bundle)
+        _out_ids = {id(a) for a in out}
+        for kind, a in cands:
+            if len(out) >= MAX_BID_ASSETS or total >= target:
+                break
+            if kind != "pick" or id(a) in _out_ids:
+                continue
+            try:
+                if not te._cap_ok_after(bidder, out + [a], [player]):
+                    continue
+            except Exception:
+                pass
+            out.append(a)
+            _out_ids.add(id(a))
+            total += _av((kind, a))
+        return out, total
+    except Exception:
+        return [], 0
+
+
+def _retention_bid(te, bidder, seller, player, cands, target, _av):
+    """R7 pass 3: propose seller retention when no salary package exists.
+
+    Computes the minimal retention pct (1-50) that makes a picks-only
+    package cap-legal for the bidder, and preflights the seller side
+    (free retention slot + full CBA term validation). The bidder still
+    meets the full ask in asset value -- retention is a cap mechanism,
+    not a discount. Returns (assets, {player_id: pct}) or None.
+    Never raises.
+    """
+    try:
+        import math
+        try:
+            pid = getattr(player, "id", None)
+            in_hit = int(te._player_cap_hit(player))
+        except Exception:
+            return None
+        if pid is None or in_hit <= 0:
+            return None
+        try:
+            space = int(te._effective_cap_space(bidder))
+        except Exception:
+            space = 0
+        shortfall = in_hit - space
+        if shortfall <= 0:
+            return None
+        pct = int(math.ceil(shortfall * 100.0 / in_hit))
+        if pct > int(te.MAX_RETENTION_PCT):
+            return None
+        try:
+            if int(te.retention_slots_used(seller)) >= \
+                    int(te.MAX_RETENTION_SLOTS):
+                return None
+        except Exception:
+            pass
+        try:
+            ok, _why = te.apply_retention_dry_run(seller, player, pct)
+        except Exception:
+            ok = False
+        if not ok:
+            return None
+        retention = {pid: pct}
+        # R7 seller compensation (reviewers B/C round 1): retention is not
+        # free -- the seller keeps pct% of the hit as dead cap and burns
+        # one of 3 scarce retention slots. Price it at HALF the game's
+        # cap-dump rate (D46b charges 200 pts per $1M of dead money; a
+        # seller who listed the player is a willing participant, not a
+        # dump victim, so the consent price is a modest sweetener, not a
+        # full dump toll), applied to the ANNUAL retained hit. The bidder
+        # must meet target + premium: that premium IS the seller's consent
+        # price. If the bidder can't pay it, there is no retention deal.
+        try:
+            _rate = float(te._DUMP_TOLL_PER_M46B) / 2.0
+        except Exception:
+            _rate = 100.0
+        try:
+            _premium = int(round(_rate * (in_hit * pct / 100.0) / 1_000_000))
+        except Exception:
+            _premium = 0
+        goal = target + _premium
+        # Pick the BEST assets first (not cheapest-first): the bidder must
+        # actually reach the consent price. Picks and prospects both work
+        # (prospects are low-salary, so they fit the retention-created
+        # room); roster veterans don't (pass 2 already failed on salary).
+        # If the package can't reach the consent price, there is no
+        # retention deal -- the seller is never asked to retain for free.
+        _pay = sorted(
+            (c for c in cands if c[0] in ("pick", "prospect")),
+            key=lambda c: _av(c), reverse=True)
+        out, total = [], 0
+        for kind, a in _pay:
+            if len(out) >= MAX_BID_ASSETS or total >= goal:
+                break
+            # Prospects add salary: verify the retention still covers it.
+            try:
+                if kind != "pick" and not te._cap_ok_after(
+                        bidder, out + [a], [player], retention=retention):
+                    continue
+            except Exception:
+                pass
+            out.append(a)
+            total += _av((kind, a))
+        if not out or total < goal:
+            return None
+        try:
+            if not te._cap_ok_after(bidder, out, [player],
+                                    retention=retention):
+                return None
+        except Exception:
+            pass
+        return out, retention
+    except Exception:
+        return None

@@ -71,16 +71,6 @@ class TradeNegotiation:
             v = kw.get(k)
             kw[k] = {str(_k): _v for _k, _v in (v or {}).items()} \
                 if isinstance(v, dict) else {}
-        # default_factory fields have no class attribute, so the getattr
-        # fallback below would leave them None for saves missing the keys
-        # (old saves predate some of them) -- None then crashes downstream
-        # (history.append, asset_summary iteration, counter stamping).
-        # Normalize to real empties instead.
-        for k in ("user_assets", "partner_assets", "history"):
-            v = kw.get(k)
-            kw[k] = list(v) if isinstance(v, list) else []
-        if not kw.get("id"):
-            kw["id"] = str(uuid.uuid4())
         return cls(**{f: kw.get(f, getattr(cls, f, None))
                       for f in ("id", "partner_team_name", "direction", "status",
                                 "rounds", "patience", "user_assets", "partner_assets",
@@ -184,8 +174,33 @@ def asset_to_dict(asset, owner_team_name: str = "") -> dict:
     }
 
 
+def _dedupe_assets(assets):
+    """One copy of each asset, by (kind, id); first occurrence wins.
+
+    A duplicated asset in a package was valued twice by the trade
+    engine while the move itself deduped -- the AI paid for two
+    copies and received one (lane C round 2). Every negotiation
+    entry point funnels through here / assets_to_dicts."""
+    out, seen = [], set()
+    for a in assets or []:
+        if a is None:
+            continue
+        try:
+            from game_classes import DraftPick
+            kind = "pick" if isinstance(a, DraftPick) else "player"
+        except Exception:
+            kind = "player"
+        key = (kind, str(getattr(a, "id", "") or id(a)))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(a)
+    return out
+
+
 def assets_to_dicts(assets, owner_team_name: str = "") -> List[dict]:
-    return [asset_to_dict(a, owner_team_name) for a in (assets or [])]
+    return [asset_to_dict(a, owner_team_name)
+            for a in _dedupe_assets(assets)]
 
 
 def resolve_assets(app, asset_dicts: List[dict]) -> Tuple[List, List[str]]:
@@ -212,9 +227,14 @@ def resolve_assets(app, asset_dicts: List[dict]) -> Tuple[List, List[str]]:
                 for pk in lst or []:
                     if isinstance(pk, DraftPick):
                         picks[str(getattr(pk, "id", ""))] = pk
+    _seen_resolved = set()
     for ad in asset_dicts:
         if not isinstance(ad, dict):
             continue
+        _rkey = (str(ad.get("kind", "player")), str(ad.get("id", "")))
+        if _rkey[1] and _rkey in _seen_resolved:
+            continue
+        _seen_resolved.add(_rkey)
         if ad.get("kind") == "pick":
             pk = picks.get(str(ad.get("id", "")))
             if pk is not None:
@@ -352,22 +372,162 @@ def _pct_ok(v) -> bool:
         return False
 
 
+def precheck_offer(app, partner_team, user_assets, partner_assets):
+    """Pre-send hard-blocker check: [(reason_code, message), ...].
+
+    Catches the offers that can NEVER complete -- empty side, or a
+    no-trade/no-move player on either side who won't waive for the
+    destination -- BEFORE they cost 1-3 days and a round of clicks
+    (deep playtest: 18 accepted-then-BLOCKED, ~95 offer clicks per
+    completed deal). Value/cap judgement stays with the AI GM; this
+    only surfaces legal impossibility. UI may call it before sending;
+    send_offer fast-fails on it either way. Never raises."""
+    problems = []
+    try:
+        user_team = getattr(app, "user_team", None)
+        if not user_assets or not partner_assets:
+            problems.append(("empty",
+                             "There's nothing on the table yet -- put "
+                             "at least one asset on each side."))
+            return problems
+        _u_ids = {str(getattr(a, "id", "") or id(a))
+                  for a in user_assets}
+        _both = _u_ids & {str(getattr(a, "id", "") or id(a))
+                          for a in partner_assets}
+        if _both:
+            problems.append(("duplicate",
+                             "The same asset can't be on both sides "
+                             "of the deal."))
+            return problems
+        import trade_engine as te
+        for from_team, to_team, assets in (
+                (user_team, partner_team, user_assets),
+                (partner_team, user_team, partner_assets)):
+            if from_team is None or to_team is None:
+                continue
+            for veto in te.trade_vetoes(from_team, to_team, assets):
+                ok, why = te.will_waive_ntc(veto["player"], from_team,
+                                            to_team)
+                if not ok:
+                    problems.append(("ntc_veto", why))
+    except Exception:
+        pass
+    return problems
+
+
+def _asset_id_set(asset_dicts):
+    return frozenset(str(d.get("id")) for d in (asset_dicts or [])
+                     if isinstance(d, dict))
+
+
+def _offer_value(assets):
+    assets = _dedupe_assets(assets)
+    try:
+        import trade_engine as _te
+        return sum(float(_te.asset_value(a) or 0) for a in (assets or []))
+    except Exception:
+        # Proxy so a valuation failure never blocks a genuinely
+        # improved offer: cap-hit sum (picks count as a mid pick).
+        try:
+            total = 0.0
+            for a in (assets or []):
+                c = getattr(a, "contract", None)
+                total += float(getattr(c, "salary", 0) or
+                               getattr(a, "salary", 0) or 1_000_000)
+            return total
+        except Exception:
+            return None
+
+
+def _spam_guard(app, partner_team, user_assets, partner_assets, retention):
+    """Anti-reroll guard (blind/exploit lane 2026-12-25).
+
+    ai_consider_trade rerolls its greed noise on every resolution and
+    each send_offer used to start a fresh patience=1.0 negotiation, so
+    sending the same borderline package 20x turned a ~12% accept into
+    ~93%. Returns (existing_neg, None) for an identical open offer,
+    (None, reason) for a recently-declined same-target offer that is
+    not materially improved, else (None, None). Never raises."""
+    try:
+        today = _today(app)
+        pname = getattr(partner_team, "team_name", str(partner_team))
+        u_ids = frozenset(str(getattr(a, "id", "")) for a in user_assets)
+        p_ids = frozenset(str(getattr(a, "id", "")) for a in partner_assets)
+        ret = frozenset((str(k), float(v)) for k, v in (retention or {}).items())
+        for neg in _store(app):
+            if not isinstance(neg, TradeNegotiation):
+                continue
+            if neg.partner_team_name != pname or neg.direction != "outgoing":
+                continue
+            if not (_asset_id_set(neg.partner_assets) & p_ids):
+                continue
+            if neg.status in ("awaiting_ai", "awaiting_user") and \
+                    _asset_id_set(neg.partner_assets) == p_ids and \
+                    _asset_id_set(neg.user_assets) == u_ids and \
+                    frozenset((str(k), float(v)) for k, v in
+                              (neg.retention or {}).items()) == ret:
+                return neg, None
+            if neg.status == "declined" and neg.created is not None and \
+                    (today - neg.created).days <= 14:
+                old_objs, _missing = resolve_assets(app, neg.user_assets)
+                old_p_objs, _mp = resolve_assets(app, neg.partner_assets)
+                new_val, old_val = _offer_value(user_assets), _offer_value(old_objs)
+                new_p, old_p = _offer_value(partner_assets), _offer_value(old_p_objs)
+                # Materially better for them: give >2% more, or ask
+                # for >2% less back. Anything else is a reroll attempt.
+                improved = ((new_val is not None and old_val
+                             and new_val > old_val * 1.02)
+                            or (new_p is not None and old_p
+                                and new_p < old_p * 0.98))
+                if not improved:
+                    return None, (
+                        f"{pname} already turned down this package for "
+                        f"the same target(s) within the last two weeks. "
+                        f"Improve the offer materially or wait -- "
+                        f"re-sending it unchanged won't change their mind.")
+    except Exception:
+        pass
+    return None, None
+
+
 def send_offer(app, partner_team, user_assets, partner_assets,
                retention=None, pick_protection=None) -> TradeNegotiation:
     """User sends an offer. The AI GM replies in 1-3 days via the inbox --
     instantly on trade deadline day.
 
-    retention: {player id: pct} retained-salary terms, BOTH sides:
-      terms on user-outgoing players = salary our club keeps;
-      terms on partner-outgoing players = salary we ask the partner
-      to keep (opponent retention). The engine routes each term to
-      the retaining club at execution.
+    retention: {player id: pct} salary the user keeps on outgoing players.
     pick_protection: {pick id: "top-3"|"top-10"|"lottery"} on outgoing picks.
     """
+    user_assets = _dedupe_assets(user_assets)
+    partner_assets = _dedupe_assets(partner_assets)
     today = _today(app)
     rush = is_deadline_rush(app) or is_cap_crunch_rush(app)
     retention = {str(k): float(v) for k, v in (retention or {}).items()
                  if _pct_ok(v)}
+    _existing, _spam_why = _spam_guard(app, partner_team, user_assets,
+                                       partner_assets, retention)
+    if _existing is not None:
+        return _existing
+    if _spam_why:
+        _blocked = TradeNegotiation(
+            partner_team_name=getattr(partner_team, "team_name",
+                                      str(partner_team)),
+            direction="outgoing", status="declined", rounds=1,
+            patience=1.0,
+            user_assets=assets_to_dicts(
+                user_assets, getattr(app.user_team, "team_name", "")),
+            partner_assets=assets_to_dicts(
+                partner_assets,
+                getattr(partner_team, "team_name", "")),
+            retention=retention, created=today, last_message=_spam_why,
+            history=[{"date": today.isoformat(), "by": "ai",
+                      "summary": f"Blocked re-send: {_spam_why}"}])
+        _store(app).append(_blocked)
+        _blocked.inbox_message_id = _deliver(
+            app, subject=f"{_blocked.partner_team_name} won't re-hear that offer",
+            content=_spam_why, sender=f"{_blocked.partner_team_name} GM",
+            priority=3)
+        return _blocked
     pick_protection = {str(k): v for k, v in (pick_protection or {}).items()
                        if v}
     neg = TradeNegotiation(
@@ -388,6 +548,26 @@ def send_offer(app, partner_team, user_assets, partner_assets,
                              f"for {asset_summary(assets_to_dicts(partner_assets))}"}],
     )
     _store(app).append(neg)
+    _problems = precheck_offer(app, partner_team, user_assets,
+                               partner_assets)
+    if _problems:
+        # Fast-fail: legally impossible as built. Answer NOW with the
+        # reason instead of parking it 1-3 days to die at execution.
+        neg.status = "declined"
+        neg.last_message = _problems[0][1]
+        neg.history.append({"date": today.isoformat(), "by": "ai",
+                            "summary": f"Blocked pre-send "
+                                       f"({_problems[0][0]}): "
+                                       f"{_problems[0][1]}"})
+        neg.inbox_message_id = _deliver(
+            app,
+            subject=f"{neg.partner_team_name} can't do that deal",
+            content=(f"This offer can't be completed as built:\n\n"
+                     + "\n".join(f"- {m}" for _c, m in _problems)
+                     + "\n\nRemove the blocked player or pick a "
+                       "destination he would accept, then re-send."),
+            sender=f"{neg.partner_team_name} GM", priority=3)
+        return neg
     wait_note = ("Their GM is on the line -- expect an answer right away."
                  if rush else
                  "Expect an answer within a few days. You can keep working -- "
@@ -414,6 +594,7 @@ def send_offer(app, partner_team, user_assets, partner_assets,
 
 def incoming_offer(app, partner_team, package, player_wanted=None) -> TradeNegotiation:
     """AI GM opens talks: lands in the inbox, never a popup."""
+    package = _dedupe_assets(package)
     today = _today(app)
     pname = getattr(partner_team, "team_name", str(partner_team))
     # R3(c): purposeful proposals -- the AI's rationale is grounded in
@@ -485,6 +666,8 @@ def send_counter(app, neg: TradeNegotiation,
 
     retention / pick_protection are the user's CURRENT deal terms from the
     trade screen (the screen is the source of truth each round)."""
+    user_assets = _dedupe_assets(user_assets)
+    partner_assets = _dedupe_assets(partner_assets)
     today = _today(app)
     neg.rounds += 1
     neg.patience = max(0.35, neg.patience - 0.15)
@@ -552,10 +735,7 @@ def _neg_terms(neg: TradeNegotiation, user_objs, partner_objs, stamp=True):
     """Resolve a negotiation's deal terms against live objects.
 
     Returns (retention, protected_picks):
-      retention: {player id: pct} for players still in the deal, BOTH
-      sides (user-outgoing and partner-outgoing/acquired). The engine's
-      execute_trade routes each term to the retaining club (whichever
-      side traded the player away).
+      retention: {player id: pct} for user-outgoing players still in the deal
       protected_picks: list of live DraftPick objects with protection stamped
     Stale terms (assets that left the deal during counters) are dropped.
     stamp=False resolves retention without touching the live picks (used
@@ -564,14 +744,13 @@ def _neg_terms(neg: TradeNegotiation, user_objs, partner_objs, stamp=True):
     from game_classes import DraftPick
     retention = {}
     try:
-        live_ids = ({getattr(p, "id", None) for p in (user_objs or [])}
-                    | {getattr(p, "id", None) for p in (partner_objs or [])})
+        user_ids = {getattr(p, "id", None) for p in (user_objs or [])}
         for k, v in (getattr(neg, "retention", None) or {}).items():
             if not _pct_ok(v):
                 continue
-            for p in list(user_objs or []) + list(partner_objs or []):
+            for p in (user_objs or []):
                 if str(getattr(p, "id", "")) == str(k) \
-                        and getattr(p, "id", None) in live_ids \
+                        and getattr(p, "id", None) in user_ids \
                         and not isinstance(p, DraftPick):
                     retention[getattr(p, "id", None)] = float(v)
                     break
@@ -846,9 +1025,15 @@ def _resolve_one(app, neg: TradeNegotiation, te, today: date):
         neg.history.append({"date": today.isoformat(), "by": "ai",
                             "summary": f"Rejected: {resp.message}"})
         _mark_action_done(app, neg)
+        _extra = ""
+        if getattr(resp, "closeness", ""):
+            _extra += f"\nHow close: {resp.closeness}."
+        if getattr(resp, "hint", ""):
+            _extra += f"\nWhat would move it: {resp.hint}"
         _deliver(app,
                  subject=f"{neg.partner_team_name} rejected your offer",
-                 content=f"Their answer:\n\n\"{resp.message}\"\n\n"
+                 content=f"Their answer:\n\n\"{resp.message}\"\n"
+                         f"{_extra}\n\n"
                          f"You can open the Trade Center and try a new "
                          f"proposal whenever you like.",
                  sender=f"{neg.partner_team_name} GM", priority=3)
@@ -869,7 +1054,9 @@ def _resolve_one(app, neg: TradeNegotiation, te, today: date):
             app,
             subject=f"Counter-offer from {neg.partner_team_name}",
             content=(f"{neg.partner_team_name} answered your proposal with "
-                     f"a counter. Open this message to review the new terms."),
+                     f"a counter. Open this message to review the new terms."
+                     + (f"\n\n\"{resp.message}\""
+                        if getattr(resp, "message", "") else "")),
             sender=f"{neg.partner_team_name} GM",
             action_type="trade_counter",
             action_data={"negotiation_id": neg.id},

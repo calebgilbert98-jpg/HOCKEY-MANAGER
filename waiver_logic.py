@@ -111,6 +111,8 @@ def _is_nhl_team(team):
 
 def _is_user_team(league, team):
     try:
+        if bool(getattr(team, "_bulk_ai_run", False)):
+            return False  # bulk/auto: AI runs the user club end-to-end
         if team is getattr(league, "user_team", None):
             return True
     except Exception:
@@ -171,17 +173,25 @@ def _cap_hit(p):
         return 0
 
 
-def _ovr(p):
-    """Tier representative (Muck 2026-10-01): waiver decisions read the
-    same gauge as the human -- never the 1-point overall."""
+def _ovr(p, team=None):
+    """Tier representative of the deciding club's belief (Muck
+    2026-10-01 tier gauge + pass-2 lane C fog): exact for the club's
+    own roster (waiver placement), scout belief for others, and
+    fail-closed to the prior centre -- never sealed truth."""
+    try:
+        from scouting_profiles import belief_overall_fail_closed
+        belief = belief_overall_fail_closed(p, team=team)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "waiver _ovr belief failed for %s",
+            getattr(p, "full_name", "?"))
+        belief = 70.0
     try:
         from attribute_composites import tier_proxy_overall as _tpo_w
-        return int(_tpo_w(p.overall_rating()))
+        return int(_tpo_w(belief))
     except Exception:
-        try:
-            return int(p.overall_rating())
-        except Exception:
-            return 70
+        return int(round(belief))
 
 
 def _candidate_rows(team):
@@ -200,7 +210,7 @@ def _candidate_rows(team):
             # The AI doesn't ask; it moves on.
             if _nmc(p):
                 continue
-            ovr = _ovr(p)
+            ovr = _ovr(p, team)
             if ovr >= FRANCHISE_OVR:
                 continue  # franchise pieces don't hit the wire
             out.append((p, ovr, _cap_hit(p)))
@@ -314,7 +324,7 @@ def process_ai_waivers(league, app=None, rng=None, camp_cuts=False):
     every AI roster to 23 (early October): exempt kids go straight to the
     AHL, eligible veterans go through the wire.
     """
-    r = rng or random
+    r = rng or random  # career stream (rng_state.py)
     summary = {"waived": [], "assigned": [], "camp_cuts": bool(camp_cuts)}
 
     # The wire is closed in the June dead month -- one rulebook.
@@ -449,28 +459,16 @@ def process_ai_waivers(league, app=None, rng=None, camp_cuts=False):
                                     continue
                                 if bool(getattr(p, "on_waivers", False)):
                                     continue
+                                if bool(getattr(p, "emergency_filler",
+                                                False)):
+                                    continue  # fillers never go to farm
                                 if _nmc(p):
                                     continue
-                                # Never strand the crease: don't assign a
-                                # goalie straight down if it would leave
-                                # fewer than 2 on the NHL roster (mirrors
-                                # the wire path's "never waive into one
-                                # goalie" guard).
-                                if _position_group(p) == "G":
-                                    _g_left = sum(
-                                        1 for pl in list(
-                                            getattr(team, "roster", [])
-                                            or [])
-                                        if _position_group(pl) == "G"
-                                        and not bool(getattr(
-                                            pl, "on_waivers", False)))
-                                    if _g_left <= 2:
-                                        continue
                             except Exception:
                                 continue
                             try:
-                                team.roster.remove(p)
-                                ahl.append(p)
+                                if p in team.roster: team.roster.remove(p)
+                                if p not in ahl: ahl.append(p)
                                 try:
                                     import ahl_system as _ahl
                                     _ahl.stamp_ahl_assignment(p)

@@ -42,58 +42,84 @@ def _standings_rows(app):
     return rows
 
 
-def _conference_map(app):
-    """team_name -> conference for the whole league, built in one O(n) pass.
-
-    Perf (Bot #20): _conference_of() used to linear-scan all teams per call;
-    stance() called it once per standings row (O(n^2) per stance, ~37k
-    calls/day in the trade market). Build the map once, O(1) lookups.
-    """
+def _conference_of(app, team_name):
     league = _league(app)
-    conf_of = {}
     try:
         for t in getattr(league, 'teams', []):
-            conf_of[getattr(t, 'team_name', None)] = getattr(t, 'conference', None)
+            if getattr(t, 'team_name', None) == team_name:
+                return getattr(t, 'conference', None)
     except Exception:
         pass
-    return conf_of
+    return None
 
 
-def _conference_of(app, team_name):
-    return _conference_map(app).get(team_name)
+_STANCE_CACHE = {}
+
+
+def _all_stances(app):
+    """All stances in one O(teams) pass, cached on the standings
+    fingerprint. stance() was O(teams^2) (conference scan per row)
+    and called ~10k times per market day -- a top process_market cost."""
+    league = _league(app)
+    rows = _standings_rows(app)
+    if not rows:
+        return {}
+    conf = {}
+    try:
+        for t in getattr(league, 'teams', []) or []:
+            conf[getattr(t, 'team_name', None)] = getattr(t, 'conference', None)
+    except Exception:
+        pass
+    key = (id(league), tuple(rows),
+           tuple(sorted((str(k), str(v)) for k, v in conf.items())))
+    hit = _STANCE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    pts = dict(rows)
+    out = {}
+    by_conf = {}
+    for n, _p in rows:
+        by_conf.setdefault(conf.get(n), []).append(n)
+    for names in by_conf.values():
+        line_pts = pts.get(names[7], 0) if len(names) >= 8 else 0
+        for rank, n in enumerate(names):
+            if rank < 4:
+                out[n] = 'buyer'
+            elif len(names) - rank <= 5:
+                out[n] = 'seller'
+            elif abs(pts.get(n, 0) - line_pts) <= 6:
+                out[n] = 'bubble'
+            else:
+                out[n] = 'neutral'
+    if len(_STANCE_CACHE) > 8:
+        _STANCE_CACHE.clear()
+    _STANCE_CACHE[key] = out
+    return out
 
 
 def stance(app, team_name):
     """'buyer' | 'seller' | 'bubble' | 'neutral' from conference rank."""
-    rows = _standings_rows(app)
-    if not rows:
-        return 'neutral'
-    conf_of = _conference_map(app)
-    conf = conf_of.get(team_name)
-    if conf:
-        names = [n for n, _ in rows
-                 if conf_of.get(n) == conf]
-    else:
-        names = [n for n, _ in rows]
-    if team_name not in names:
-        return 'neutral'
-    rank = names.index(team_name)  # 0-based
-    pts = dict(rows).get(team_name, 0)
-    # playoff line: 8th in conference (~16 teams)
-    line_pts = 0
-    if len(names) >= 8:
-        line_pts = dict(rows).get(names[7], 0)
-    if rank < 4:
-        return 'buyer'
-    if len(names) - rank <= 5:
-        return 'seller'
-    if abs(pts - line_pts) <= 6:
-        return 'bubble'
-    return 'neutral'
+    return _all_stances(app).get(team_name, 'neutral')
+
+
+_STREAK_CACHE = {}
 
 
 def _streak(app, team_name):
     """Signed streak: +N wins / -N losses, 0 if unknown."""
+    league = _league(app)
+    _ck = (id(league), len(getattr(league, 'game_results', []) or []),
+           team_name)
+    if _ck in _STREAK_CACHE:
+        return _STREAK_CACHE[_ck]
+    _val = _streak_uncached(app, team_name)
+    if len(_STREAK_CACHE) > 512:
+        _STREAK_CACHE.clear()
+    _STREAK_CACHE[_ck] = _val
+    return _val
+
+
+def _streak_uncached(app, team_name):
     league = _league(app)
     try:
         results = getattr(league, 'game_results', []) or []
@@ -124,26 +150,61 @@ def _streak(app, team_name):
 
 
 def _rivalry_intensity(app, team_a, team_b):
-    """0-100 team-vs-team rivalry intensity, 0 if none."""
+    """0-100 team-vs-team rivalry intensity, 0 if none.
+
+    Indexed on the league (qa_beta8_perf): the linear scan ran
+    676 calls x ~950 rivalries / 3 advance days. The index maps
+    each unordered name pair to max intensity and is validated by
+    (len, total intensity) so appends and intensity bumps rebuild
+    it; semantics identical to the scan (both names among the
+    entry's four name fields, kind containing 'team')."""
     league = _league(app)
     try:
         rivalries = getattr(league, 'rivalries', []) or []
     except Exception:
         return 0
-    best = 0
-    for r in rivalries:
-        try:
-            kind = str(r.get('kind', ''))
-            if 'team' not in kind:
+    try:
+        total = 0
+        for r in rivalries:
+            try:
+                total += int(r.get('intensity', 0) or 0)
+            except Exception:
                 continue
-            names = {str(r.get('a_name', '')), str(r.get('b_name', '')),
-                     str(r.get('a', '')), str(r.get('b', ''))}
-            if team_a in names and team_b in names:
-                best = max(best, int(r.get('intensity', 0)))
-        except Exception:
-            continue
-    return best
-
+        cached = getattr(league, '_rivalry_index_cache', None)
+        if cached is not None and cached[0] == len(rivalries) \
+                and cached[1] == total:
+            index = cached[2]
+        else:
+            index = {}
+            for r in rivalries:
+                try:
+                    if 'team' not in str(r.get('kind', '')):
+                        continue
+                    names = {str(r.get('a_name', '')),
+                             str(r.get('b_name', '')),
+                             str(r.get('a', '')), str(r.get('b', ''))}
+                    inten = int(r.get('intensity', 0) or 0)
+                    for x in names:
+                        for y in names:
+                            if x < y:
+                                key = (x, y)
+                                if inten > index.get(key, 0):
+                                    index[key] = inten
+                except Exception:
+                    continue
+            try:
+                league._rivalry_index_cache = (len(rivalries), total,
+                                               index)
+            except Exception:
+                pass
+        if team_a == team_b:
+            # Scan semantics: both names in the set == name present.
+            return max((v for (x, y), v in index.items()
+                        if x == team_a or y == team_a), default=0)
+        key = (team_a, team_b) if team_a < team_b else (team_b, team_a)
+        return index.get(key, 0)
+    except Exception:
+        return 0
 
 def _deadline_progress(app):
     try:

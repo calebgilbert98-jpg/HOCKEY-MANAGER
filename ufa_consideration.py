@@ -312,16 +312,14 @@ def _ai_wants_player(app, league, team, player):
             pos = getattr(player, "primary_position", None)
             if needs and pos is not None and pos not in needs:
                 return False
-        # Rough cap room: payroll + a star ask must fit under the cap.
+        # Cap room at the day gate: buried + dead-cap money is already
+        # spent. The old roster-payroll read let a club with $26M of
+        # buyout dead cap bid until its roster salaries hit the cap,
+        # landing $10M+ over at the gate (native soak, VAN 2033).
         try:
-            cap = float(getattr(app, "get_live_cap", lambda: 0)() or 0)
-            if cap > 0:
-                roster = getattr(team, "roster", None) or []
-                payroll = sum(int(getattr(x, "salary", 0) or 0)
-                              for x in roster)
-                ask = _estimate_ask(league, player)
-                if payroll + ask > cap:
-                    return False
+            from salary_cap_system import cap_headroom as _headroom
+            if _estimate_ask(league, player) > _headroom(team):
+                return False
         except Exception:
             pass
         return True
@@ -332,22 +330,18 @@ def _ai_wants_player(app, league, team, player):
 def _estimate_ask(league, player):
     """Player's ask in dollars. Uses the shared base-ask machinery."""
     try:
-        from salary_cap_system import base_ask_dollars as _bad
-        from game_classes import to_100_scale as _t100
-        try:
-            ovr = float(player.overall_rating())
-        except Exception:
-            ovr = 75.0
-        try:
-            ovr100 = int(_t100(ovr))
-        except Exception:
-            ovr100 = int(ovr * 2)
+        # Beta11 lane A: perceived-value pricing (see _player_ask).
+        from salary_cap_system import market_pricing_overall as _mpo
+        ovr100 = int(_mpo(player))
         pos = getattr(player, "primary_position", "")
         pos_name = getattr(pos, "value", str(pos))
         age = int(getattr(player, "age", 27) or 27)
         contract = getattr(player, "contract", None)
         on_elc = bool(getattr(contract, "entry_level", False))
-        ask = int(_bad(ovr100, age, on_elc, pos_name))
+        from salary_cap_system import base_ask_cap_pct as _bacp
+        _cap = int(getattr(getattr(league, "salary_cap_system", None),
+                           "current_cap", 0) or 104_000_000)
+        ask = int(_bacp(ovr100, age, on_elc, pos_name, _cap) * _cap)
         try:
             from salary_cap_system import league_minimum_salary as _min_fn
             floor = int(_min_fn(getattr(league, "season_year", None)))
@@ -523,6 +517,12 @@ def _sign_user_winner(app, league, player, aav, years, signing_bonus=0):
             except Exception:
                 pass
             return
+        # Pool check (parity with _sign_ai_winner, lane2 round 3):
+        # if he already signed elsewhere mid-window, the user path
+        # still finalized him onto the user roster -- duplicate.
+        _pool = getattr(league, "free_agents", None)
+        if isinstance(_pool, list) and player not in _pool:
+            return
         # Owner cash budget: charge the signing bonus (if any).
         try:
             _sb = int(signing_bonus or 0)
@@ -570,19 +570,14 @@ def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
         if isinstance(pool, list) and player not in pool:
             return False  # someone got him first
         # Affordability re-check: cap room may have vanished mid-window.
+        # Gate headroom (buried + dead cap already spent), and the
+        # signing bonus is cap money on top of the salary.
         try:
-            cap = 0.0
-            gcap = getattr(app, "get_live_cap", None)
-            if callable(gcap):
-                cap = float(gcap() or 0)
-            if cap > 0:
-                roster = getattr(team, "roster", None) or []
-                payroll = sum(int(getattr(x, "salary", 0) or 0)
-                              for x in roster)
-                if payroll + int(aav or 0) > cap:
-                    return False
+            from salary_cap_system import cap_headroom as _headroom
+            if int(aav or 0) + int(signing_bonus or 0) > _headroom(team):
+                return False
         except Exception:
-            pass
+            return False  # fail closed: unpriceable = unaffordable
         player.salary = aav
         player.contract_years = years
         try:
@@ -595,6 +590,10 @@ def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
             try:
                 contract.salary = aav
                 contract.years_remaining = years
+                contract.signing_bonus = 0  # no stale bonus rides along
+                contract.pending_extension_salary = 0
+                contract.pending_extension_years = 0
+                contract.pending_extension_base_salary = 0
                 # Signing bonus: charged against the owner's cash budget.
                 _sb = int(signing_bonus or 0)
                 if _sb > 0:
@@ -826,3 +825,100 @@ def ufa_decision_headline(game_date, player_name="A free agent",
         priority=2,
         is_important=(stage == "signed"),
     )
+
+
+# ---------------------------------------------------------------------------
+# Save/load (plain dicts; live refs rebound by id/name on restore)
+# ---------------------------------------------------------------------------
+
+def serialize_considerations(league):
+    """Plain-data snapshot of open considerations. Was never serialized:
+    every save/load silently dropped pending UFA offers (and with them
+    the tick's RNG draws, breaking save/load trajectory parity)."""
+    out = []
+    try:
+        for pid, cons in (get_considerations(league) or {}).items():
+            if not isinstance(cons, dict) or cons.get("stage") != "open":
+                continue
+            offers = []
+            for o in cons.get("offers", []) or []:
+                if not isinstance(o, dict):
+                    continue
+                offers.append({
+                    "team_id": o.get("team_id"),
+                    "team_name": o.get("team_name"),
+                    "aav": int(o.get("aav", 0) or 0),
+                    "years": int(o.get("years", 1) or 1),
+                    "is_user": bool(o.get("is_user")),
+                    "clause_kind": str(o.get("clause_kind") or "none"),
+                    "clause_size": int(o.get("clause_size", 10) or 10),
+                    "signing_bonus": int(o.get("signing_bonus", 0) or 0),
+                })
+            out.append({
+                "player_id": cons.get("player_id", pid),
+                "player_name": cons.get("player_name"),
+                "days_left": int(cons.get("days_left", 1) or 1),
+                "total_days": int(cons.get("total_days", 4) or 4),
+                "offers": offers,
+                "stage": "open",
+                "headline_open_fired": bool(
+                    cons.get("headline_open_fired")),
+                "headline_frontrunner_fired": bool(
+                    cons.get("headline_frontrunner_fired")),
+            })
+    except Exception:
+        return out
+    return out
+
+
+def restore_considerations(league, rows) -> int:
+    """Rebind serialized considerations to live player/team objects.
+    Rows whose player is no longer a free agent are dropped."""
+    restored = 0
+    try:
+        cons_map = get_considerations(league)
+        cons_map.clear()
+        pool = {getattr(p, "id", None): p
+                for p in (getattr(league, "free_agents", None) or [])}
+        teams = {getattr(t, "team_name", None): t
+                 for t in (getattr(league, "teams", None) or [])}
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            pid = row.get("player_id")
+            player = pool.get(pid)
+            if player is None:
+                continue
+            offers = []
+            for o in row.get("offers", []) or []:
+                if not isinstance(o, dict):
+                    continue
+                team = teams.get(o.get("team_name"))
+                offers.append({
+                    "team": team,
+                    "team_id": o.get("team_id") or o.get("team_name"),
+                    "team_name": o.get("team_name"),
+                    "aav": int(o.get("aav", 0) or 0),
+                    "years": int(o.get("years", 1) or 1),
+                    "is_user": bool(o.get("is_user")),
+                    "clause_kind": str(o.get("clause_kind") or "none"),
+                    "clause_size": int(o.get("clause_size", 10) or 10),
+                    "signing_bonus": int(o.get("signing_bonus", 0) or 0),
+                })
+            cons_map[pid] = {
+                "player": player,
+                "player_id": pid,
+                "player_name": row.get("player_name") or _pname(player),
+                "days_left": int(row.get("days_left", 1) or 1),
+                "total_days": int(row.get("total_days", 4) or 4),
+                "offers": offers,
+                "stage": "open",
+                "headline_open_fired": bool(
+                    row.get("headline_open_fired")),
+                "headline_frontrunner_fired": bool(
+                    row.get("headline_frontrunner_fired")),
+            }
+            restored += 1
+    except Exception:
+        return restored
+    return restored
