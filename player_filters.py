@@ -12,9 +12,26 @@ removable chips, and a Clear button. Everything lives inline in the bar --
 no popup dialogs. Screens call :meth:`FilterBar.get_filter` and run
 :meth:`PlayerFilter.matches`.
 """
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
-import tkinter as tk
-from tkinter import ttk
 from dataclasses import dataclass, field
 
 

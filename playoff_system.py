@@ -3,16 +3,26 @@
 NHL Playoff System Implementation
 Complete Stanley Cup playoff bracket generation and management
 """
-
-import tkinter as tk
-from tkinter import ttk
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
 try:
     import customtkinter as ctk
-except ImportError:
-    # Headless environments (sim bots, servers) don't have customtkinter.
-    # The bracket game logic (PlayoffSeries/PlayoffBracket) doesn't need it;
-    # only the PlayoffView UI does. Import must not fail headless.
-    ctk = None
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
+
 from popup_system import messagebox, InGamePopup
 from datetime import date, timedelta
 import random
@@ -457,17 +467,21 @@ class PlayoffBracket:
             pass
 
     def _standings_sort_key(self, team):
-        """Points, then wins, then goal differential (best-first)."""
+        """NHL tiebreak, best-first: points -> RW -> ROW -> W ->
+        goal differential -> goals for (engine_contract).  Rows
+        predating RW/ROW read them as 0 until backfilled/booked."""
         standings = getattr(self.league, 'standings', None) or {}
-        st = standings.get(getattr(team, 'team_name', ''), None) or {}
-        points = st.get('Points', 0)
-        wins = st.get('W', st.get('Wins', 0))
+        st = dict(standings.get(getattr(team, 'team_name', ''), None)
+                  or {})
+        st.setdefault('GF', getattr(team, 'goals_for', 0) or 0)
+        st.setdefault('GA', getattr(team, 'goals_against', 0) or 0)
         try:
-            goal_diff = (getattr(team, 'goals_for', 0) or 0) - \
-                (getattr(team, 'goals_against', 0) or 0)
+            import engine_contract as _ec
+            return tuple(-v for v in _ec.standings_sort_key(st))
         except Exception:
-            goal_diff = 0
-        return (-points, -wins, -goal_diff)
+            return (-(st.get('Points', 0) or 0),
+                    -(st.get('W', st.get('Wins', 0)) or 0),
+                    -((st.get('GF', 0) or 0) - (st.get('GA', 0) or 0)))
 
     def _conference_of(self, team):
         """Conference for qualification; division-mapped fallback."""
@@ -500,18 +514,8 @@ class PlayoffBracket:
         No division auto-berths -- straight points ranking with no
         protected seeds for division winners.
         """
-        standings = getattr(self.league, 'standings', None) or {}
-
         def sort_key(team):
-            st = standings.get(getattr(team, 'team_name', ''), {}) or {}
-            points = st.get('Points', 0)
-            wins = st.get('W', st.get('Wins', 0))
-            try:
-                goal_diff = (getattr(team, 'goals_for', 0) or 0) - \
-                    (getattr(team, 'goals_against', 0) or 0)
-            except Exception:
-                goal_diff = 0
-            return (-points, -wins, -goal_diff)
+            return self._standings_sort_key(team)
 
         eastern, western = [], []
         for team in getattr(self.league, 'teams', None) or []:
@@ -772,6 +776,31 @@ class PlayoffBracket:
                         _rps(_rivs, _w, _l, games=_games,
                              upset=bool(_wp > _lp))
                     _s._rivalry_recorded = True
+        except Exception:
+            pass
+        # League memory: same completed series, recorded once, so
+        # revenge/callback lines have material to surface (it was
+        # write-only: only trade fleecings were recorded, and those
+        # were lost to a kwarg bug). Additive, never fatal.
+        try:
+            import revolutionary_systems as _rev_mem
+            _league_mem = getattr(self, "league", None)
+            if _league_mem is not None:
+                for _s in current_series:
+                    if not getattr(_s, "is_complete", False) or \
+                            getattr(_s, "_league_memory_recorded", False):
+                        continue
+                    _w = getattr(_s, "winner", None)
+                    _t1, _t2 = getattr(_s, "team1", None), \
+                        getattr(_s, "team2", None)
+                    _l = _t2 if _w is _t1 else (_t1 if _w is _t2 else None)
+                    if _w is not None and _l is not None:
+                        _rev_mem.record_playoff_series_memory(
+                            _league_mem, _w, _l,
+                            season=getattr(_league_mem, "season_year", None),
+                            games=int(getattr(_s, "games_played", 7) or 7),
+                            round_name=round_name)
+                    _s._league_memory_recorded = True
         except Exception:
             pass
         winners = [series.winner for series in current_series if series.is_complete and series.winner]
@@ -1111,6 +1140,53 @@ class PlayoffBracket:
         self.simulate_playoff_game(series)
         return True
 
+    def _recovery_manager(self):
+        """GameManager that owns injury/suspension ticking, or None.
+
+        Resolution order: the league's bound manager (set_game_manager,
+        always this league), then app.game_manager, then app itself
+        (headless paths point bracket.app at the manager). Headless /
+        projection brackets with no manager simply do not tick.
+        """
+        league = getattr(self, "league", None)
+        app = getattr(self, "app", None)
+        for cand in (getattr(league, "_game_manager", None),
+                     getattr(league, "game_manager", None),
+                     getattr(app, "game_manager", None),
+                     app):
+            if cand is not None and callable(
+                    getattr(cand, "_process_injury_recovery", None)) \
+                    and callable(
+                        getattr(cand, "_process_suspension_service", None)):
+                return cand
+        return None
+
+    def tick_recovery_for_game(self, team1, team2) -> bool:
+        """Tick injury recovery + suspension service for one played game.
+
+        Bracket-control sims (Sim Round / Sim All / headless) call
+        simulate_playoff_game directly and never pass through the
+        scheduled-day loop, so recovery froze for the whole tournament
+        on that path (ledger remaining gate, 2026-12-24). Ticking here,
+        once per game for the two teams that played, makes every path
+        equivalent; _simulate_playoff_day no longer ticks played teams
+        (it keeps only the true off-day, all-teams tick), so the
+        scheduled path cannot double-tick. Players hurt/suspended in
+        this game carry injured_today/suspended_today and start
+        counting down with their next missed game, as in the regular
+        season. Never raises; returns True when a manager ticked.
+        """
+        mgr = self._recovery_manager()
+        if mgr is None:
+            return False
+        try:
+            played = {t for t in (team1, team2) if t is not None}
+            mgr._process_injury_recovery(played)
+            mgr._process_suspension_service(played)
+            return True
+        except Exception:
+            return False
+
     def simulate_playoff_game(self, series: PlayoffSeries) -> Tuple[int, int]:
         """Simulate a single playoff game and return scores"""
         # Use the existing game simulation but with playoff modifiers
@@ -1270,6 +1346,11 @@ class PlayoffBracket:
         except Exception:
             pass
 
+        # Recovery/suspension tick for the two teams that just played
+        # (see tick_recovery_for_game: bracket-control and scheduled
+        # paths both land here exactly once per game).
+        self.tick_recovery_for_game(series.team1, series.team2)
+
         # Live bracket: tell observers (the tree view) a game just finished.
         self._notify_game_listeners(series)
 
@@ -1295,8 +1376,17 @@ class PlayoffBracket:
             pass
         wid = getattr(wgoalie, "id", None)
         lid = getattr(lgoalie, "id", None)
+        # beta13 laneB: fold only GP-credited (dressed) players.
+        # game_stats registers the full roster, so the old fold gave
+        # scratches/injured/backup goalies a playoff GP every game;
+        # the reg-season stint snapshot subtracts playoff GP, so
+        # their recorded reg GP shrank by their team's playoff run.
+        _credited = getattr(game_sim, "_gp_credited_ids", None)
         for pid, gs in stats.items():
             if not isinstance(gs, dict):
+                continue
+            if isinstance(_credited, set) and _credited \
+                    and pid not in _credited:
                 continue
             p = gs.get("player")
             if p is None:
@@ -1483,14 +1573,7 @@ class PlayoffBracket:
         }
 
 
-# PlayoffView base: needs ctk.CTkFrame when the UI is available; falls back
-# to object headless (the view is never instantiated without a GUI -- the
-# bracket sim logic above doesn't touch it). Without this, importing
-# playoff_system headless fails and the season soft-locks at the playoffs.
-_PlayoffViewBase = ctk.CTkFrame if ctk is not None else object
-
-
-class PlayoffView(_PlayoffViewBase):
+class PlayoffView(ctk.CTkFrame):
     """NHL Playoff bracket viewer and management window"""
     
     def __init__(self, parent, app=None):
@@ -1806,35 +1889,78 @@ class PlayoffView(_PlayoffViewBase):
             on_yes=self._simulate_round_confirmed)
 
     def _simulate_round_confirmed(self):
-        """Heavy-sim continuation: fallback save, then the synchronous
-        round sim behind a live progress dialog. Incomplete series are
-        re-read at confirm time (live state, not click-time state)."""
+        """Heavy-sim continuation: fallback save, then the round sim in
+        a worker thread behind a cancelable progress dialog (the Sim
+        All pattern, sim_progress.run_threaded). Cancel finishes the
+        current game, then stops -- every game already played stays in
+        the bracket and the round simply remains incomplete, so Sim
+        Round again resumes it. Incomplete series are re-read at
+        confirm time (live state, not click-time state). Headless/bulk
+        callers keep the synchronous path, exactly like Sim All."""
         if not self.playoff_bracket:
             return
-        current_series = self.playoff_bracket.playoff_series[self.playoff_bracket.current_round]
+        bracket = self.playoff_bracket
+        round_name = bracket.current_round
+        current_series = bracket.playoff_series[round_name]
         incomplete_series = [s for s in current_series if not s.is_complete]
         if not incomplete_series:
             messagebox.showinfo("Round Complete", "Current round is already complete!")
             return
         import sim_progress
         sim_progress.create_fallback_save(self.app, "playoffs_round")
-        dlg = sim_progress.SimProgressDialog(
-            self, title="Simulating Playoff Round")
-        try:
+
+        def _run_games(cancel_event, progress):
+            """Worker body: pure sim, no widgets. Runs off the UI
+            thread; the bracket's game listeners coalesce tree
+            refreshes back onto it (_on_bracket_game)."""
             games_done = 0
             est_total = max(1, len(incomplete_series) * 7)
             for si, series in enumerate(incomplete_series):
-                while not series.is_complete:
-                    home_score, away_score = self.playoff_bracket.simulate_playoff_game(series)
+                _attempts = 0
+                while not series.is_complete and _attempts < 14:
+                    _attempts += 1
+                    if cancel_event is not None and cancel_event.is_set():
+                        return
+                    bracket.simulate_playoff_game(series)
                     games_done += 1
-                    dlg.update(games_done / est_total,
-                               f"Series {si + 1}/{len(incomplete_series)} "
-                               f"-- game {games_done} simulated")
-                    # The tree shows every game as it lands.
-                    self._display_bracket()
-        finally:
-            dlg.close()
+                    if progress is not None:
+                        progress(games_done / est_total,
+                                 f"Series {si + 1}/{len(incomplete_series)} "
+                                 f"-- game {games_done} simulated")
 
+        try:
+            _headless = bool(getattr(self.app, '_bulk_simming', False))
+        except Exception:
+            _headless = False
+        if _headless:
+            _run_games(None, None)
+            self._finish_round_sim(round_name, cancelled=False)
+            return
+
+        def _on_done(cancelled, error):
+            if error is not None:
+                try:
+                    from popup_system import messagebox as _mb
+                    _mb.showerror("Playoff sim failed",
+                                  f"The round sim hit an error and stopped:\n{error}\n\n"
+                                  "Games already played are kept. Your "
+                                  "fallback save was created before the "
+                                  "sim started.",
+                                  parent=self)
+                except Exception:
+                    pass
+            self._finish_round_sim(round_name,
+                                   cancelled=cancelled or error is not None)
+
+        sim_progress.run_threaded(
+            self, "Simulating Playoff Round", _run_games, _on_done)
+
+    def _finish_round_sim(self, round_name, cancelled=False):
+        """UI-thread wrap-up after a round sim (threaded or headless).
+
+        Only a COMPLETED round advances the bracket: a cancelled or
+        failed sim leaves the round incomplete and resumable, with
+        every game already played kept."""
         # Lore: deliver any headlines stashed during the round (brawls, ...).
         try:
             import headlines
@@ -1842,18 +1968,29 @@ class PlayoffView(_PlayoffViewBase):
         except Exception:
             pass
 
-        # Advance to next round (bracket updates its own current_round)
-        self.playoff_bracket.advance_to_next_round(self.playoff_bracket.current_round)
+        bracket = self.playoff_bracket
+        series = (getattr(bracket, "playoff_series", {}) or {}).get(
+            round_name) or []
+        round_complete = bool(series) and all(
+            getattr(s, "is_complete", False) for s in series)
+        if round_complete:
+            # Advance to next round (bracket updates its own current_round)
+            bracket.advance_to_next_round(round_name)
 
         self._update_status_display()
         self._display_bracket()
 
         # Check if playoffs are complete
-        if self.playoff_bracket.stanley_cup_champion:
+        if bracket.stanley_cup_champion:
             messagebox.showinfo("Stanley Cup Champion!",
-                              f"🏆 {self.playoff_bracket.stanley_cup_champion.team_name} "
+                              f"\U0001f3c6 {bracket.stanley_cup_champion.team_name} "
                               f"wins the Stanley Cup!")
-    
+        elif cancelled and not round_complete:
+            messagebox.showinfo("Round sim cancelled",
+                                "The sim was cancelled. The bracket keeps "
+                                "every game already played -- Sim Round "
+                                "again to finish the round.")
+
     def _simulate_all_playoffs(self):
         """Simulate the entire playoff tournament.
 

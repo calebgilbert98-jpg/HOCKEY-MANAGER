@@ -13,15 +13,15 @@ from draft_generator import (get_random_nationality, get_random_name, get_random
 
 # League and skill tiers for different player categories
 LEAGUE_TIERS = {
-    "NHL_ELITE": {"min_overall": 80, "max_overall": 92, "description": "Elite NHL superstars"},
-    "NHL_STARTER": {"min_overall": 70, "max_overall": 82, "description": "NHL starters and core players"},
-    "NHL_DEPTH": {"min_overall": 60, "max_overall": 72, "description": "NHL depth players and role players"},
-    "AHL_VETERAN": {"min_overall": 55, "max_overall": 67, "description": "AHL veterans with NHL experience"},
-    "AHL_PROSPECT": {"min_overall": 52, "max_overall": 66, "description": "AHL prospects developing"},
-    "JUNIOR_ELITE": {"min_overall": 48, "max_overall": 62, "description": "Elite junior players"},
-    "JUNIOR_PROSPECT": {"min_overall": 38, "max_overall": 56, "description": "Junior prospects"},
-    "INTERNATIONAL": {"min_overall": 52, "max_overall": 78, "description": "International league players"},
-    "COLLEGE": {"min_overall": 42, "max_overall": 64, "description": "College hockey players"}
+    "NHL_ELITE": {"min_overall": 70, "max_overall": 80, "description": "Elite NHL superstars"},
+    "NHL_STARTER": {"min_overall": 60, "max_overall": 71, "description": "NHL starters and core players"},
+    "NHL_DEPTH": {"min_overall": 50, "max_overall": 62, "description": "NHL depth players and role players"},
+    "AHL_VETERAN": {"min_overall": 47, "max_overall": 59, "description": "AHL veterans with NHL experience"},
+    "AHL_PROSPECT": {"min_overall": 44, "max_overall": 56, "description": "AHL prospects developing"},
+    "JUNIOR_ELITE": {"min_overall": 40, "max_overall": 54, "description": "Elite junior players"},
+    "JUNIOR_PROSPECT": {"min_overall": 30, "max_overall": 48, "description": "Junior prospects"},
+    "INTERNATIONAL": {"min_overall": 44, "max_overall": 68, "description": "International league players"},
+    "COLLEGE": {"min_overall": 34, "max_overall": 56, "description": "College hockey players"}
 }
 
 # Age distributions for different player categories
@@ -49,17 +49,10 @@ AGE_DISTRIBUTIONS = {
 CONTRACT_VALUES = {
     "ENTRY_LEVEL": {"min": 850000, "max": 1025000, "years": [3]},
     "BRIDGE": {"min": 1200000, "max": 5000000, "years": [2, 3]},
-    # STANDARD max raised 6.5M -> 9.0M (2026-10-13): the OVR normalization
-    # fix (217f329) capped generated OVRs at ~89, leaving the old 95/90
-    # superstar/premium gates unreachable and the pool unable to reach the
-    # $78M salary floor (top-736 salaries summed $1674M vs $2496M needed).
-    # The middle class must carry more of the payroll.
-    "STANDARD": {"min": 1000000, "max": 9000000, "years": [3, 4, 5, 6]},
+    "STANDARD": {"min": 1000000, "max": 6500000, "years": [3, 4, 5, 6]},
     "PREMIUM": {"min": 9000000, "max": 13500000, "years": [5, 6, 7, 8]},
     "SUPERSTAR": {"min": 14000000, "max": 19000000, "years": [6, 7, 8]},
-    # VETERAN max $3.75M -> $5.5M (2026-10-13): softens the cliff for aging
-    # 76-81 OVR players (real comps: Tavares $4.38M, Marchand $5.25M).
-    "VETERAN": {"min": 775000, "max": 5500000, "years": [1, 2]},
+    "VETERAN": {"min": 775000, "max": 3750000, "years": [1, 2]},
     "AHL": {"min": 85000, "max": 200000, "years": [1, 2]}
 }
 
@@ -115,18 +108,47 @@ COLLEGE_CONFERENCES = [
 
 # Potential grades with development curves
 POTENTIAL_GRADES = {
-    "A+": {"development_speed": 1.5, "ceiling_modifier": 1.3, "probability": 0.005},
-    "A": {"development_speed": 1.4, "ceiling_modifier": 1.25, "probability": 0.015},
-    "A-": {"development_speed": 1.3, "ceiling_modifier": 1.2, "probability": 0.03},
-    "B+": {"development_speed": 1.2, "ceiling_modifier": 1.15, "probability": 0.05},
-    "B": {"development_speed": 1.1, "ceiling_modifier": 1.1, "probability": 0.10},
-    "B-": {"development_speed": 1.0, "ceiling_modifier": 1.05, "probability": 0.15},
-    "C+": {"development_speed": 0.9, "ceiling_modifier": 1.0, "probability": 0.15},
-    "C": {"development_speed": 0.8, "ceiling_modifier": 0.95, "probability": 0.20},
-    "C-": {"development_speed": 0.7, "ceiling_modifier": 0.9, "probability": 0.15},
-    "D": {"development_speed": 0.6, "ceiling_modifier": 0.85, "probability": 0.10},
-    "F": {"development_speed": 0.5, "ceiling_modifier": 0.8, "probability": 0.05}
+    "A+": {"development_speed": 1.5, "ceiling_modifier": 1.3, "probability": 0.002},
+    "A": {"development_speed": 1.4, "ceiling_modifier": 1.25, "probability": 0.005},
+    "A-": {"development_speed": 1.3, "ceiling_modifier": 1.2, "probability": 0.013},
+    "B+": {"development_speed": 1.2, "ceiling_modifier": 1.15, "probability": 0.01},
+    "B": {"development_speed": 1.1, "ceiling_modifier": 1.1, "probability": 0.032},
+    "B-": {"development_speed": 1.0, "ceiling_modifier": 1.05, "probability": 0.075},
+    "C+": {"development_speed": 0.9, "ceiling_modifier": 1.0, "probability": 0.165},
+    "C": {"development_speed": 0.8, "ceiling_modifier": 0.95, "probability": 0.265},
+    "C-": {"development_speed": 0.7, "ceiling_modifier": 0.9, "probability": 0.205},
+    "D": {"development_speed": 0.6, "ceiling_modifier": 0.85, "probability": 0.145},
+    "F": {"development_speed": 0.5, "ceiling_modifier": 0.8, "probability": 0.083}
 }
+
+def aged_years_remaining(term: int, age: int, salary: int = 0, rng=None) -> int:
+    """Years remaining on a deal that was signed in a past summer.
+
+    Initial-roster generation used to hand every player a fresh
+    full-term contract, so only 2-3% of the league expired in year 1
+    and the first free-agent market was empty (beta10 census FAIL).
+    Real rosters are a stack of deals signed in different summers:
+    elapsed years are ~uniform over the term, which puts ~25-30% of
+    contracts in their final year. Elapsed is capped so the signing
+    age stays plausible (ELC kids signed at 18+, standard deals 21+).
+    Only for day-one generation -- a new signing keeps its full term.
+    """
+    term = max(1, int(term or 1))
+    if term == 1:
+        return 1
+    if age <= 24 and salary <= 1_100_000:      # entry-level scale
+        max_elapsed = max(0, age - 18)
+    else:
+        max_elapsed = max(0, age - 21)
+    _max_e = min(term - 1, max_elapsed)
+    # Mild decay: deals signed longer ago have had more chances to
+    # be bought out / traded / retired off the roster, so elapsed
+    # years skew recent (uniform elapsed put 34% in a contract year).
+    elapsed = (rng or random).choices(
+        range(_max_e + 1),
+        weights=[1.0 / (1.0 + 0.35 * e) for e in range(_max_e + 1)])[0]
+    return term - elapsed
+
 
 class PlayerGenerator:
     """Comprehensive player generation system for Hockey Manager."""
@@ -274,7 +296,8 @@ class PlayerGenerator:
                     setattr(player, attr, new_value)
     
     def determine_contract_info(self, player: Player, skill_tier: str,
-                                season_year=None) -> Tuple[int, int, bool, int]:
+                                season_year=None, pricing_overall=None,
+                                rng=None) -> Tuple[int, int, bool, int]:
         """Determine appropriate contract salary and length for a player.
 
         season_year: the signing season for CBA money (league minimum /
@@ -283,32 +306,51 @@ class PlayerGenerator:
         CBA minimum escalates by season, so a default-year floor can come
         in under the signing season's floor and fail validation.
 
+        pricing_overall: fog-integrity pricing input (prompt-pack
+        lane C second + third pass). Category/factor/AHL money price
+        off this PERCEIVED overall only -- player.overall_rating()
+        (sealed truth) is never read on any path. When omitted (the
+        ELC auto-sign / AHL-signing / legacy generation callers in
+        game_classes, draft_night, database_manager), it defaults to
+        salary_cap_system.generation_pricing_overall (market-consensus
+        belief + public pedigree/performance + seeded agent noise;
+        prior-centre fallback, never truth), and rng defaults to the
+        same seeded per-player Random generation uses, so repeat
+        auto-sign calls are label-swap-stable. Callers may still pass
+        an explicit perceived overall.
+
         Returns (nhl_salary, years, two_way, ahl_salary). Category logic is
         Caleb's original: ELC / bridge for the kids, superstar/premium by
         overall, veteran deals for the 33+ crowd, AHL money for minor
         leaguers, standard for everyone else.
         """
-        overall = player.overall_rating()
         age = player.age
+        if pricing_overall is None:
+            try:
+                from salary_cap_system import (
+                    generation_pricing_overall as _gpo)
+                pricing_overall = _gpo(player)
+            except Exception:
+                pricing_overall = 75.0
+        overall = float(pricing_overall)
+        if rng is None:
+            _pid = getattr(player, "id", None) or getattr(
+                player, "full_name", "?")
+            rng = random.Random(f"gen-perceived|{_pid}|{age}")
+        _rng = rng
 
         # Determine contract category (overall on the native 100-point scale).
-        # Caleb's tier structure, with star thresholds calibrated to the
-        # 2026 summer market: 95+ is a franchise player (the
-        # McDavid/Celebrini/Makar tier -- ~6 in the league), 90+ a
-        # first-line star (the Draisaitl/Matthews/MacKinnon/Eichel tier,
-        # ~30 in the league). Kids sign entry-level deals regardless
+        # GEN-INFLATION TUNE (2026-12-24): thresholds shifted -5 with the
+        # deflated generation curve (qa_generation_distribution.py: fresh
+        # NHL median was 78 with 85+ = 216-228 league-wide; target 85+
+        # ~30-60, 90+ a handful). 90+ is now the franchise tier, 85+ the
+        # premium/star tier, so the same money follows the same talent
+        # rank at the lower ratings. Kids sign entry-level deals regardless
         # of rating -- a 21-year-old stud is still on his ELC in real life.
         # The gate is the real 3/2/1 signing-age table (CBA 9.1(b)):
         # 24-and-under first-SPC signers are Group 1; 25+ is not
         # ELC-eligible at all (the new CBA removed the old European
         # 25-27 exception).
-        #
-        # R3 (2026-10-13): gates restored to 95/90. The 2026-10-13
-        # recalibration (86+/82+) was a bandaid for the broken quality
-        # dial, which capped generated overalls at ~89 and made 95/90
-        # unreachable -- collapsing the salary pool below the $78M floor.
-        # With the R3 dial fix the original 2026-market gates are reachable
-        # again, so the compensation is reverted (root cause, not bandaid).
         try:
             from salary_cap_system import elc_years_for_age as _elc_yrs
             _entry_years = _elc_yrs(age)
@@ -316,16 +358,19 @@ class PlayerGenerator:
             _entry_years = 3 if age <= 21 else (2 if age <= 23 else 0)
         if _entry_years > 0:
             contract_type = "ENTRY_LEVEL"
-        elif overall >= 95:
-            contract_type = "SUPERSTAR"
+        elif "AHL" in skill_tier:
+            # Minor-league deal is minor-league money whatever the
+            # pricing overall says (lane-C second pass: perceived
+            # noise pushed AHL players into PREMIUM one-way deals
+            # and buried cap charges; truth rarely crossed 85 here).
+            contract_type = "AHL"
         elif overall >= 90:
+            contract_type = "SUPERSTAR"
+        elif overall >= 85:
             contract_type = "PREMIUM"
-        elif age <= 25 and overall < 80:
+        elif age <= 25 and overall < 75:
             contract_type = "BRIDGE"
-        # VETERAN: age 33+ below the PREMIUM gate (82). At 82+ OVR a 33yo
-        # is a star (routes to PREMIUM above), not a bargain veteran.
-        # Max raised $3.75M -> $5.5M (2026-10-13) to soften the 81/82 cliff.
-        elif age >= 33 and overall < 82:
+        elif age >= 33 and overall < 79:
             contract_type = "VETERAN"
         elif "AHL" in skill_tier:
             contract_type = "AHL"
@@ -359,34 +404,27 @@ class PlayerGenerator:
         # Calculate salary based on overall rating. Star tiers normalize
         # within their own overall band so franchise players spread across
         # the gate instead of all pinning at the max.
-        # R3 (2026-10-13): factors restored to the 95/90 design (2026 summer
-        # market): superstar 95+ spreads $14-19M, premium 90+ spreads
-        # $9-13.5M. STANDARD keeps the generous 2026-10-13 curve
-        # ((ovr-58)/24, max $9M) so the 80s middle class carries payrolls
-        # to the $78M floor.
         if contract_type == "SUPERSTAR":
-            salary_factor = (overall - 94) / 6
-        elif contract_type == "PREMIUM":
             salary_factor = (overall - 89) / 6
-        elif contract_type == "STANDARD":
-            salary_factor = (overall - 58) / 24
+        elif contract_type == "PREMIUM":
+            salary_factor = (overall - 84) / 6
         else:
-            salary_factor = (overall - 62) / 28  # Normalize to 0-1 range
+            salary_factor = (overall - 57) / 28  # Normalize to 0-1 range
         salary_factor = max(0, min(1, salary_factor))
 
         salary_range = contract_info["max"] - contract_info["min"]
         base_salary = contract_info["min"] + (salary_range * salary_factor)
 
         # Add some randomness
-        variation = random.uniform(0.85, 1.15)
+        variation = _rng.uniform(0.85, 1.15)
         final_salary = int(base_salary * variation)
 
         # Above-market inflation: bidding wars push a share of star deals
         # past the gate, the way real mega-deals inflate the whole market.
-        if contract_type in ("PREMIUM", "SUPERSTAR") and random.random() < ABOVE_MARKET_SHARE:
+        if contract_type in ("PREMIUM", "SUPERSTAR") and _rng.random() < ABOVE_MARKET_SHARE:
             bump_range = (ABOVE_MARKET_BUMP_STAR if contract_type == "SUPERSTAR"
                           else ABOVE_MARKET_BUMP)
-            bump = random.uniform(*bump_range)
+            bump = _rng.uniform(*bump_range)
             final_salary = int(final_salary * bump)
 
         # Ensure within bounds
@@ -397,7 +435,7 @@ class PlayerGenerator:
         final_salary = round(final_salary / 25000) * 25000
 
         # Contract length
-        contract_length = random.choice(contract_info["years"])
+        contract_length = _rng.choice(contract_info["years"])
 
         # Two-way structure: kids and minor-leaguers sign two-way deals.
         # Everyone else is one-way.
@@ -476,6 +514,13 @@ class PlayerGenerator:
         # Set additional properties
         player.birthplace = birthplace
         player.nationality = nationality
+        # NHL-shaped shooting hand by position (was the Player()
+        # 50/50 default -- fresh leagues came out right-shot heavy).
+        try:
+            from draft_generator import roll_handedness as _rh
+            player.handedness = _rh(position, nationality)
+        except Exception:
+            pass
         
         # Get potential grade
         potential_grade = self.get_random_potential()
@@ -513,6 +558,60 @@ class PlayerGenerator:
 
         # Apply potential modifiers
         self.apply_potential_modifiers(player, potential_grade)
+
+        # Positioning split (beta-blocker 9): every skater on this live
+        # create_player path (database_manager classic population, FA /
+        # rookie / NHL batches) gets offensive_positioning +
+        # defensive_positioning, not just draft_generator prospects and
+        # database_generator's enhanced players. Previously both stayed
+        # None here, so mesh_system fell back to the single legacy
+        # `positioning` for both ends -- no split, no position tilt, no
+        # ~1.5% Bergeron/Coffey unicorns on the live database. Ranges
+        # mirror database_generator._set_enhanced_attributes, anchored
+        # to this tier/age base range; forwards lean offensive,
+        # defensemen lean defensive. Goalies keep single `positioning`.
+        # Rolled before archetype classification / signature floors so
+        # those downstream steps see (and can bump) the real values.
+        try:
+            if position != PlayerPosition.GOALIE:
+                _tier = LEAGUE_TIERS[skill_tier]
+                if age <= 22:
+                    _age_factor = 0.9
+                elif age <= 28:
+                    _age_factor = 1.0
+                elif age <= 33:
+                    _age_factor = 0.95
+                else:
+                    _age_factor = 0.85
+                _base_min = max(10, int(_tier["min_overall"] * _age_factor))
+                _base_max = min(99, int(_tier["max_overall"] * _age_factor))
+                _is_dman = position in (
+                    PlayerPosition.DEFENSE, PlayerPosition.LEFT_DEFENSE,
+                    PlayerPosition.RIGHT_DEFENSE)
+                if _is_dman:
+                    _off_range = (max(1, _base_min - 12),
+                                  max(1, _base_max - 4))
+                    _def_range = (_base_min + 2, min(100, _base_max + 8))
+                else:
+                    _off_range = (_base_min + 2, min(100, _base_max + 8))
+                    _def_range = (max(1, _base_min - 12),
+                                  max(1, _base_max - 4))
+                try:
+                    import mesh_system as _mesh
+                    _off, _dfn = _mesh.roll_positioning_split(
+                        _off_range[0], _off_range[1],
+                        _def_range[0], _def_range[1])
+                except Exception:
+                    _off = random.randint(*_off_range)
+                    _dfn = random.randint(*_def_range)
+                player.offensive_positioning = max(
+                    GameBalance.MIN_ATTRIBUTE,
+                    min(GameBalance.MAX_ATTRIBUTE, int(_off)))
+                player.defensive_positioning = max(
+                    GameBalance.MIN_ATTRIBUTE,
+                    min(GameBalance.MAX_ATTRIBUTE, int(_dfn)))
+        except Exception:
+            pass
 
         # Classify the true archetype from final attributes: a player IS what
         # his attributes say, so scouting/chemistry/sim all see the real thing
@@ -554,9 +653,17 @@ class PlayerGenerator:
         except Exception:
             pass
         
-        # Set contract info if not free agent
+        # Set contract info if not free agent. Lane-C second pass:
+        # priced from perceived/public inputs only, never sealed
+        # overall (salary_cap_system.generation_pricing_overall).
         if team_name != "Free Agent":
-            salary, contract_length, two_way, ahl_salary = self.determine_contract_info(player, skill_tier)
+            from salary_cap_system import (
+                generation_pricing_overall as _gpo)
+            salary, contract_length, two_way, ahl_salary = \
+                self.determine_contract_info(
+                    player, skill_tier, pricing_overall=_gpo(player),
+                    rng=random.Random(
+                        f"gen-perceived|{player.id}|{player.age}"))
             player.contract.salary = salary
             player.contract.years_remaining = contract_length
             player.contract.two_way = two_way

@@ -27,8 +27,12 @@ from datetime import date, timedelta
 # Real-life NHL structural rules.
 # ---------------------------------------------------------------------------
 
-GAMES_PER_TEAM = 82
-LEAGUE_TEAMS = 32
+# Live slate is the 2026-27 CBA 84 games (was 82). Callers with a
+# different slate (old save, commissioner expansion) pass
+# games_per_team explicitly; the default must match the generator
+# or every generated schedule reports 32 unfixable violations.
+GAMES_PER_TEAM = 84
+LEAGUE_TEAMS = 32  # pre-expansion shape; not a hard limit
 
 # A team never plays 3 days in a row in the real NHL. This is the hardest
 # immersion rule in the scheduler: a 3-in-3 on the calendar reads as broken.
@@ -43,15 +47,17 @@ BACK_TO_BACK_REPORT_BAND = (8, 20)
 # No team plays twice on the same day. Ever.
 MAX_GAMES_PER_TEAM_PER_DAY = 1
 
-# Sanity: the league never schedules more than 16 games (32 teams) a day.
+# Sanity: the league never schedules more games a day than half the
+# clubs (16 at 32 teams, 17 at 34 after expansion).
 MAX_GAMES_PER_DAY = 16
 
 # Regular season window (month, day). Games outside this are flagged.
 SEASON_START = (10, 1)
 SEASON_END = (4, 30)
 
-# Home/away balance: 41/41 is perfect; this band is "fine, don't flag".
-HOME_GAME_BAND = (39, 43)
+# Home/away balance: half the slate at home is perfect; +/-2 is
+# "fine, don't flag" (band derived from games_per_team at validate).
+HOME_GAME_BAND = (40, 44)
 
 HARD = "hard"
 SOFT = "soft"
@@ -113,29 +119,34 @@ def _max_streak(dates):
 # Validation (pure: no side effects, never raises).
 # ---------------------------------------------------------------------------
 
-def validate_schedule(games, season_year=None):
+def validate_schedule(games, season_year=None, games_per_team=None,
+                      max_games_per_day=None):
     """Check a schedule against every NHL structural rule.
 
     Returns a list of Violation. Empty list == clean.
     """
     violations = []
     try:
-        return _validate_inner(games, season_year, violations)
+        return _validate_inner(games, season_year, violations,
+                               games_per_team or GAMES_PER_TEAM,
+                               max_games_per_day or MAX_GAMES_PER_DAY)
     except Exception as exc:  # never break the game on a validator bug
         violations.append(Violation("validator_error", HARD, "-",
                                     f"validator crashed: {exc}"))
         return violations
 
 
-def _validate_inner(games, season_year, violations):
+def _validate_inner(games, season_year, violations,
+                    games_per_team=GAMES_PER_TEAM,
+                    max_games_per_day=MAX_GAMES_PER_DAY):
     team_dates = _team_dates(games)
 
     # --- Hard: completeness ---
     for team, dates in sorted(team_dates.items()):
-        if len(dates) != GAMES_PER_TEAM:
+        if len(dates) != games_per_team:
             violations.append(Violation(
                 "game_count", HARD, team,
-                f"{len(dates)} games, expected {GAMES_PER_TEAM}"))
+                f"{len(dates)} games, expected {games_per_team}"))
 
     # --- Hard: no 3+ consecutive game days ---
     for team, dates in sorted(team_dates.items()):
@@ -180,10 +191,10 @@ def _validate_inner(games, season_year, violations):
         if isinstance(g, dict) and not g.get("preseason"):
             day_counts[g.get("date")] += 1
     for d, n in sorted(day_counts.items()):
-        if n > MAX_GAMES_PER_DAY:
+        if n > max_games_per_day:
             violations.append(Violation(
                 "daily_load", HARD, "-",
-                f"{n} games on {d} (max {MAX_GAMES_PER_DAY})"))
+                f"{n} games on {d} (max {max_games_per_day})"))
 
     # --- Soft: back-to-back band ---
     lo, hi = BACK_TO_BACK_REPORT_BAND
@@ -203,7 +214,8 @@ def _validate_inner(games, season_year, violations):
         h = g.get("home_team")
         if h is not None:
             home_counts[_team_name(h)] += 1
-    hlo, hhi = HOME_GAME_BAND
+    hlo = games_per_team // 2 - 2
+    hhi = games_per_team - games_per_team // 2 + 2
     for team, dates in sorted(team_dates.items()):
         h = home_counts.get(team, 0)
         if not (hlo <= h <= hhi):
@@ -218,7 +230,8 @@ def _validate_inner(games, season_year, violations):
 # Enforcement (repairs hard violations; never raises, never deletes games).
 # ---------------------------------------------------------------------------
 
-def enforce_schedule(games, season_year=None):
+def enforce_schedule(games, season_year=None, games_per_team=None,
+                     max_games_per_day=None):
     """Validate and repair a schedule. Returns (games, unfixable).
 
     - Repairs hard violations by moving games (never deleting).
@@ -227,7 +240,9 @@ def enforce_schedule(games, season_year=None):
       unfixable violations listed.
     """
     try:
-        violations = validate_schedule(games, season_year)
+        violations = validate_schedule(
+            games, season_year, games_per_team=games_per_team,
+            max_games_per_day=max_games_per_day)
     except Exception as exc:
         return games, [Violation("validator_error", HARD, "-",
                                  f"enforce aborted: {exc}")]

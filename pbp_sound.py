@@ -39,7 +39,7 @@ def _envelope(n, attack=0.05, release=0.25):
     return env
 
 
-def _horn_wav():
+def _horn_wav(gain=1.0):
     """2s arena goal horn: stacked low brass-ish tones with vibrato."""
     dur, n = 2.0, int(_RATE * 2.0)
     env = _envelope(n, attack=0.03, release=0.35)
@@ -54,10 +54,10 @@ def _horn_wav():
             s += 0.35 * math.sin(2 * math.pi * 2 * f * vib * t) / (j + 1)
         s = s / 2.2 * env[i] * 0.85
         out += struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767))
-    return _to_wav_bytes(bytes(out))
+    return _to_wav_bytes(bytes(out), gain)
 
 
-def _crowd_wav(swell=True):
+def _crowd_wav(gain=1.0, swell=True):
     """2.5s crowd: filtered noise that swells then settles."""
     dur, n = 2.5, int(_RATE * 2.5)
     env = _envelope(n, attack=0.12 if swell else 0.03, release=0.45)
@@ -74,10 +74,10 @@ def _crowd_wav(swell=True):
         shimmer = 0.06 * math.sin(2 * math.pi * 1180 * t) * env[i]
         s = (prev * 2.4 + shimmer) * env[i] * 0.5
         out += struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767))
-    return _to_wav_bytes(bytes(out))
+    return _to_wav_bytes(bytes(out), gain)
 
 
-def _whistle_wav():
+def _whistle_wav(gain=1.0):
     """0.7s referee whistle: 2.2kHz with fast trill."""
     n = int(_RATE * 0.7)
     env = _envelope(n, attack=0.02, release=0.2)
@@ -87,10 +87,28 @@ def _whistle_wav():
         trill = 1.0 + 0.03 * math.sin(2 * math.pi * 28 * t)
         s = math.sin(2 * math.pi * 2200 * trill * t) * env[i] * 0.4
         out += struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767))
-    return _to_wav_bytes(bytes(out))
+    return _to_wav_bytes(bytes(out), gain)
 
 
-def _to_wav_bytes(frames):
+def _confirm_wav(gain=1.0):
+    """0.35s two-note confirm chirp (draft pick / trade accepted)."""
+    n = int(_RATE * 0.35)
+    env = _envelope(n, attack=0.02, release=0.4)
+    out = bytearray()
+    for i in range(n):
+        t = i / _RATE
+        f = 659.3 if t < 0.16 else 987.8  # E5 -> B5
+        s = math.sin(2 * math.pi * f * t) * env[i] * 0.45
+        out += struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32767))
+    return _to_wav_bytes(bytes(out), gain)
+
+
+def _to_wav_bytes(frames, gain=1.0):
+    if gain != 1.0:  # Settings volume: scale int16 samples
+        g = max(0.0, min(1.0, float(gain)))
+        vals = struct.unpack("<%dh" % (len(frames) // 2), frames)
+        frames = struct.pack("<%dh" % len(vals),
+                             *[int(v * g) for v in vals])
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
@@ -109,8 +127,12 @@ def _which(cmd):
 
 
 class SoundEngine:
-    def __init__(self, enabled=True):
+    def __init__(self, enabled=True, volume=1.0):
         self.enabled = enabled
+        try:
+            self.volume = max(0.0, min(1.0, float(volume)))
+        except (TypeError, ValueError):
+            self.volume = 1.0
         self._cache = {}
         self._player = self._detect_player()
 
@@ -149,6 +171,17 @@ class SoundEngine:
                 pass
         return None
 
+    def prewarm(self):
+        """Synth+cache all cues on a daemon thread so the first goal
+        does not pay sample-synthesis latency on the banner frame."""
+        def _run():
+            for name, synth in (("horn", _horn_wav),
+                                ("crowd", _crowd_wav),
+                                ("whistle", _whistle_wav),
+                                ("confirm", _confirm_wav)):
+                self._wav(name, synth)
+        threading.Thread(target=_run, daemon=True).start()
+
     @property
     def available(self):
         return self._player is not None
@@ -162,6 +195,19 @@ class SoundEngine:
     def crowd_swell(self):
         self._play("crowd", _crowd_wav)
 
+    def confirm(self):
+        self._play("confirm", _confirm_wav)
+
+    def cup_fanfare(self):
+        """Stanley Cup / awards moment: horn + crowd, then whistles."""
+        self.goal_horn()
+        def _later():
+            import time
+            time.sleep(1.6)
+            self.whistle(2)
+            self.crowd_swell()
+        threading.Thread(target=_later, daemon=True).start()
+
     def whistle(self, count=1):
         def _seq():
             for _ in range(max(1, count)):
@@ -174,7 +220,7 @@ class SoundEngine:
     def _wav(self, name, synth):
         if name not in self._cache:
             try:
-                data = synth()
+                data = synth(self.volume)
                 fd, path = tempfile.mkstemp(prefix=f"puck_{name}_",
                                             suffix=".wav")
                 with os.fdopen(fd, "wb") as f:

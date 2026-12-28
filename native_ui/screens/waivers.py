@@ -25,9 +25,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 
 
 # ---------------------------------------------------------------------------
@@ -134,7 +135,9 @@ def _eligible(game):
     try:
         import waiver_logic as _wl
         eligible_fn = _wl.is_waiver_eligible
-    except Exception:
+    except Exception as _we:
+        print(f"[waivers] waiver_logic unavailable, exemption "
+              f"unknown for all: {_we}")
         eligible_fn = None
     try:
         import trade_engine as _te
@@ -164,6 +167,7 @@ def _eligible(game):
                 "clause": kind,
                 "nmc_block": (kind == "NMC"),
                 "waiver_exempt": bool(exempt) if exempt is not None else False,
+                "exempt_unknown": exempt is None,
             })
         except Exception:
             continue
@@ -175,8 +179,10 @@ def _priority(game):
     """Claim-priority strip data: order rows, user's rank, basis label."""
     try:
         import waiver_logic as _wl
-    except Exception:
-        return {"order": [], "my_rank": None, "basis": ""}
+    except Exception as _we:
+        print(f"[waivers] waiver priority unavailable: {_we}")
+        return {"order": [], "my_rank": None,
+                "basis": "waiver logic unavailable"}
     gm = _resolve_gm(game)
     league = safe_call(lambda: gm.league, context="waivers/load_league")
     if league is None:
@@ -427,11 +433,7 @@ class WaiversScreen(BaseScreen):
     # -- rows ---------------------------------------------------------
 
     def _clear_rows(self, rows):
-        while rows.count():
-            child = rows.takeAt(0)
-            w = child.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(rows)
 
     def _make_row(self):
         row = QFrame()
@@ -464,7 +466,7 @@ class WaiversScreen(BaseScreen):
             for t in order:
                 rank, name = t["rank"], t["team"]
                 if t.get("is_user"):
-                    parts.append(f"**#{rank} {name}**")
+                    parts.append(f"<b>#{rank} {name} (you)</b>")  # was literal **markdown**
                 else:
                     parts.append(f"#{rank} {name}")
             text = " → ".join(parts)
@@ -505,6 +507,16 @@ class WaiversScreen(BaseScreen):
                    + (f" · from {wteam}" if wteam else ""))
             info = QLabel(f"{name}\n{sub}")
             info.setWordWrap(True)
+            info.setToolTip(
+                "Click for player profile"
+                + (" · NTC blocks trades, not waivers — only an NMC "
+                   "blocks waiver placement" if d.get("clause") == "NTC"
+                   else ""))
+            info.setCursor(Qt.PointingHandCursor)
+            from .base import left_click
+            info.mousePressEvent = left_click(
+                lambda pl=p: self.main_window.show_player(pl)
+                if self.main_window else None)
             lay.addWidget(info, 1)
 
             clock = QLabel("⏱ " + _deadline_str(
@@ -545,6 +557,16 @@ class WaiversScreen(BaseScreen):
                       if d.get("waiver_exempt") else ""))
             info = QLabel(f"{name}\n{sub}")
             info.setWordWrap(True)
+            info.setToolTip(
+                "Click for player profile"
+                + (" · NTC blocks trades, not waivers — only an NMC "
+                   "blocks waiver placement" if d.get("clause") == "NTC"
+                   else ""))
+            info.setCursor(Qt.PointingHandCursor)
+            from .base import left_click
+            info.mousePressEvent = left_click(
+                lambda pl=p: self.main_window.show_player(pl)
+                if self.main_window else None)
             lay.addWidget(info, 1)
 
             btn = QPushButton("Demote" if d.get("waiver_exempt") else "Waive")
@@ -581,7 +603,7 @@ class WaiversScreen(BaseScreen):
     def _on_waive(self, btn, player, exempt):
         name = _player_name(player)
         if exempt:
-            ret = QMessageBox.question(
+            ret = modal.question(
                 self, "Demote",
                 f"Send {name} to the AHL? He is waiver-exempt and "
                 "clears freely.")
@@ -599,7 +621,7 @@ class WaiversScreen(BaseScreen):
                 btn.setEnabled(True)
                 self._status(f"❌ {msg}")
             return
-        ret = QMessageBox.question(
+        ret = modal.question(
             self, "Place on waivers",
             f"Place {name} on waivers? Other teams will have a chance "
             "to claim him (2-day wire).")

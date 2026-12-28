@@ -82,10 +82,27 @@ WIRING (for whoever connects this to the game start flow — main.py untouched)
 """
 
 from __future__ import annotations
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
 import random
-import tkinter as tk
-from tkinter import ttk
 from popup_system import messagebox, InGamePopup
 
 try:
@@ -96,6 +113,16 @@ try:
     _HAS_MODERN = True
 except Exception:  # standalone safety
     _HAS_MODERN = False
+
+# Pass4 lane D: config logic lives in new_game_config (no Tk) so the
+# native bundle can ship it without this Tk wizard module. Re-exported
+# here so legacy Tk callers (main.py) keep working unchanged.
+from new_game_config import (  # noqa: E402,F401
+    DATABASE_SIZES, WIZARD_LEAGUES, SIM_DETAILS, SIM_DETAIL_KEYS,
+    DEFAULT_CONFIG, PLAYOFF_FORMATS, build_database_config,
+    preview_team_names, _clamp_scoring_rate, make_config,
+    parse_start_date, fast_forward_to_start_date,
+)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -109,180 +136,6 @@ MUTED = "#8B94A5"
 ACCENT = "#3B82F6"
 FONT = "Segoe UI"
 
-DATABASE_SIZES = {
-    "default": {
-        "label": "Default",
-        "tagline": "~8,000 players \u2022 recommended",
-        "desc": "Puck Dynasty tuned standard: 84-game NHL+AHL world with full prospect depth (336/draft) and deep staff pool.",
-        "total_players": 8000,
-        "prospects_per_draft": 336,
-    },
-    "small": {
-        "label": "Small",
-        "tagline": "~2,500 players \u2022 fastest",
-        "desc": "Quick careers and low-spec machines. NHL + AHL generate "
-                "about 2,500 players.",
-        "total_players": 2000,
-        "prospects_per_draft": 60,
-    },
-    "medium": {
-        "label": "Medium",
-        "tagline": "~6,000 players \u2022 recommended",
-        "desc": "Balanced depth for most players. NHL + AHL generate "
-                "about 6,000 players.",
-        "total_players": 6000,
-        "prospects_per_draft": 200,
-    },
-    "large": {
-        "label": "Large",
-        "tagline": "~12,000 players \u2022 slowest",
-        "desc": "Deep prospect pools and full farm systems. NHL + AHL "
-                "generate about 12,000 players; generation and simming "
-                "take noticeably longer.",
-        "total_players": 15000,
-        "prospects_per_draft": 400,
-    },
-}
-
-WIZARD_LEAGUES = {
-    "NHL":  {"db_name": "National Hockey League", "teams": 32, "country": "North America",
-             "level": 1, "detail_default": "full",
-             "blurb": "The show. 32 teams, 84-game schedule."},
-    "AHL":  {"db_name": "American Hockey League", "teams": 30, "country": "North America",
-             "level": 2, "detail_default": "quick",
-             "blurb": "Top farm league. Affiliated with NHL clubs."},
-    "ECHL": {"db_name": "ECHL", "teams": 26, "country": "North America",
-             "level": 3, "detail_default": "scores",
-             "blurb": "AA minor hockey. Development depth."},
-    "KHL":  {"db_name": "KHL", "teams": 23, "country": "Russia",
-             "level": 1, "detail_default": "quick",
-             "blurb": "Russia's top league. Separate talent pool."},
-}
-
-SIM_DETAILS = {
-    "full":   "Full \u2014 event-by-event, full player stats",
-    "quick":  "Quick \u2014 scores + standings only",
-    "scores": "Scores only \u2014 minimal detail",
-}
-SIM_DETAIL_KEYS = list(SIM_DETAILS.keys())
-
-DEFAULT_CONFIG = {
-    "mode": "quick",
-    "database_size": "medium",
-    "leagues": ["NHL", "AHL"],
-    "sim_detail": {"NHL": "full", "AHL": "quick"},
-    "fog_of_war": True,
-    "gm_name": "General Manager",
-    "user_league": "NHL",
-    "user_team": "Boston Bruins",
-    "playoff_format": "divisional",
-}
-
-# Playoff seeding formats (setup-only choice).
-PLAYOFF_FORMATS = {
-    "divisional": {
-        "label": "Divisional \u2014 current NHL",
-        "desc": "Top 3 per division + 2 wild cards per conference. First "
-                "round: best division winner vs lowest wild card, then 2v3 "
-                "and 2v3; fixed bracket, no reseeding.",
-    },
-    "conference": {
-        "label": "Conference \u2014 classic 1v8",
-        "desc": "Top 8 per conference by points. First round: 1v8, 2v7, "
-                "3v6, 4v5; reseeded every round (highest remaining seed "
-                "hosts the lowest). Straight conference seeding \u2014 no protected seeds for division winners.",
-    },
-}
-
-
-# ---------------------------------------------------------------------------
-# Helpers (logic, no GUI)
-# ---------------------------------------------------------------------------
-
-def build_database_config(cfg: dict):
-    """Turn a wizard config dict into a database_generator.DatabaseConfig.
-
-    Raises KeyError/ValueError on invalid input.
-    """
-    from database_generator import DatabaseConfig
-
-    size_key = cfg.get("database_size", "medium")
-    if size_key not in DATABASE_SIZES:
-        raise ValueError(f"unknown database_size: {size_key!r}")
-    leagues = cfg.get("leagues") or ["NHL"]
-    for key in leagues:
-        if key not in WIZARD_LEAGUES:
-            raise ValueError(f"unknown league: {key!r}")
-
-    size = DATABASE_SIZES[size_key]
-    infos = [{
-        "name": WIZARD_LEAGUES[k]["db_name"],
-        "level": WIZARD_LEAGUES[k]["level"],
-        "teams": WIZARD_LEAGUES[k]["teams"],
-        "country": WIZARD_LEAGUES[k]["country"],
-    } for k in leagues]
-
-    return DatabaseConfig(
-        name=f"{size['label']} Database",
-        description=size["desc"],
-        total_players=size["total_players"],
-        prospects_per_draft=size["prospects_per_draft"],
-        leagues_count=len(infos),
-        teams_per_league=max(i["teams"] for i in infos),
-        depth_factor=1.0,
-        veteran_distribution=0.7,
-        international_factor=1.0,
-        minor_league_depth=2,
-        staff_count=12,
-        league_infos=infos,
-    )
-
-
-def preview_team_names(league_key: str):
-    """Team names selectable before generation.
-
-    NHL/AHL use the real name lists from database_generator. ECHL/KHL names
-    are generated at setup time, so only a random pick is offered there.
-    """
-    from database_generator import NHL_TEAMS, AHL_TEAMS
-    if league_key == "NHL":
-        return list(NHL_TEAMS)
-    if league_key == "AHL":
-        return list(AHL_TEAMS)
-    return []  # generated at setup; random only
-
-
-def make_config(mode="quick", database_size="medium", leagues=None,
-                sim_detail=None, fog_of_war=True, gm_name="",
-                user_league="NHL", user_team="",
-                playoff_format="divisional"):
-    """Build a validated config dict (schema documented at top of file)."""
-    leagues = list(leagues) if leagues else list(DEFAULT_CONFIG["leagues"])
-    leagues = [k for k in leagues if k in WIZARD_LEAGUES] or ["NHL"]
-
-    detail = {}
-    for k in leagues:
-        want = (sim_detail or {}).get(k)
-        detail[k] = want if want in SIM_DETAILS else WIZARD_LEAGUES[k]["detail_default"]
-
-    if user_league not in leagues:
-        user_league = leagues[0]
-    names = preview_team_names(user_league)
-    if user_team not in names:
-        user_team = names[0] if names else "Random"
-
-    return {
-        "mode": mode if mode in ("quick", "custom") else "quick",
-        "database_size": database_size if database_size in DATABASE_SIZES else "medium",
-        "leagues": leagues,
-        "sim_detail": detail,
-        "fog_of_war": bool(fog_of_war),
-        "gm_name": (gm_name or "").strip() or "General Manager",
-        "user_league": user_league,
-        "user_team": user_team,
-        "playoff_format": (playoff_format if playoff_format in PLAYOFF_FORMATS
-                           else "divisional"),
-    }
 
 # ---------------------------------------------------------------------------
 # Wizard UI
@@ -844,3 +697,4 @@ def open_setup_wizard(parent, on_start_callback):
     except Exception:
         pass
     return wiz
+

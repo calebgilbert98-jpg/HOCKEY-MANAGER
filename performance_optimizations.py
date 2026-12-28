@@ -102,22 +102,33 @@ class PlayerSkillCache:
 class GameSimulationCache:
     """Cache system for game simulation performance"""
     
+    # Hard bounds: these were unbounded dicts keyed by player/team for
+    # the life of the process (every draft class added entries forever).
+    MAX_PLAYER_CACHES = 4096
+    MAX_TEAM_RATINGS = 256
+
     def __init__(self):
         self.player_caches: Dict[str, PlayerSkillCache] = {}
         self.team_ratings: Dict[str, float] = {}
         self.last_cache_update = 0
         self.cache_lifetime = 3600  # 1 hour
-    
+
     def get_player_cache(self, player) -> PlayerSkillCache:
-        """Get or create cached player skills"""
-        if player.id not in self.player_caches:
-            self.player_caches[player.id] = PlayerSkillCache(player)
-        return self.player_caches[player.id]
-    
+        """Get or create cached player skills (LRU-bounded)."""
+        cached = self.player_caches.pop(player.id, None)
+        if cached is None:
+            cached = PlayerSkillCache(player)
+        self.player_caches[player.id] = cached
+        while len(self.player_caches) > self.MAX_PLAYER_CACHES:
+            self.player_caches.pop(next(iter(self.player_caches)))
+        return cached
+
     def get_team_rating(self, team) -> float:
-        """Get cached team overall rating"""
+        """Get cached team overall rating (bounded)."""
         if team.team_name not in self.team_ratings:
             self.team_ratings[team.team_name] = self._calculate_team_rating(team)
+            while len(self.team_ratings) > self.MAX_TEAM_RATINGS:
+                self.team_ratings.pop(next(iter(self.team_ratings)))
         return self.team_ratings[team.team_name]
     
     def _calculate_team_rating(self, team) -> float:

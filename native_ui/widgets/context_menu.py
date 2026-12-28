@@ -15,6 +15,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -101,27 +103,27 @@ class EntityContextMenu(QMenu):
     def __init__(self, main_window, parent=None):
         super().__init__(parent)
         self._main = main_window
-        self.setStyleSheet("""
-            QMenu {
-                background-color: #0d1320;
-                border: 1px solid #2a3550;
+        self.setStyleSheet(f"""
+            QMenu {{
+                background-color: {TOKENS["panel"]};
+                border: 1px solid {TOKENS["border_strong"]};
                 border-radius: 8px;
                 padding: 4px;
-            }
-            QMenu::item {
-                color: #e8edf5;
+            }}
+            QMenu::item {{
+                color: {TOKENS["text"]};
                 font-size: 13px;
                 padding: 8px 24px 8px 16px;
                 border-radius: 4px;
-            }
-            QMenu::item:selected {
-                background-color: #1e3a5f;
-            }
-            QMenu::separator {
+            }}
+            QMenu::item:selected {{
+                background-color: {TOKENS["selection"]};
+            }}
+            QMenu::separator {{
                 height: 1px;
-                background: #2a3550;
+                background: {TOKENS["border_strong"]};
                 margin: 4px 8px;
-            }
+            }}
         """)
 
     def add_action(self, label, callback, danger=False):
@@ -259,7 +261,7 @@ class EntityContextMenu(QMenu):
                 main_window, "compare", "set_players", [player],
                 friendly_name="compare screen")
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Could not open compare",
                 f"The compare screen could not load this player: {exc}")
 
@@ -271,7 +273,7 @@ class EntityContextMenu(QMenu):
                 main_window, "contracts", "set_player", player,
                 friendly_name="contracts screen")
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Could not open contracts",
                 f"The contracts screen could not load this player: {exc}")
 
@@ -315,7 +317,7 @@ class EntityContextMenu(QMenu):
                     name = (getattr(player, "full_name", None)
                             or getattr(player, "name", None)
                             or "This player")
-                    QMessageBox.warning(
+                    modal.warning(
                         main_window, "Cannot trade",
                         f"{name} isn't on a team roster (unsigned or free "
                         "agent). Trades can only involve players under "
@@ -343,7 +345,7 @@ class EntityContextMenu(QMenu):
                     return
                 setter(team_name or "", "")
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Could not open trade proposal",
                 f"The trade screen could not preload this selection: {exc}")
 
@@ -355,7 +357,7 @@ class EntityContextMenu(QMenu):
                 main_window, "staff_detail", "set_staff", staff,
                 friendly_name="staff detail screen")
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Could not open staff details",
                 f"The staff screen could not load this staff member: {exc}")
 
@@ -434,7 +436,7 @@ class EntityContextMenu(QMenu):
             game = getattr(main_window, "game", None)
             team = getattr(game, "user_team", None) if game else None
             if team is None:
-                QMessageBox.warning(main_window, "Injured Reserve",
+                modal.warning(main_window, "Injured Reserve",
                                     "No team loaded.")
                 return
             import ir_system as _irs
@@ -452,7 +454,7 @@ class EntityContextMenu(QMenu):
                               if kind == "LTIR" else
                               " He still counts against the cap, but not "
                               "the 23-man roster.")
-                    QMessageBox.information(
+                    modal.information(
                         main_window, "Injured Reserve",
                         f"{name} placed on {kind}.{_extra}")
                 except Exception:
@@ -467,7 +469,7 @@ class EntityContextMenu(QMenu):
                 except Exception:
                     pass
             else:
-                QMessageBox.warning(main_window, "Injured Reserve",
+                modal.warning(main_window, "Injured Reserve",
                                     reason or f"Could not place on {kind}.")
             # Refresh the roster view.
             try:
@@ -493,7 +495,7 @@ class EntityContextMenu(QMenu):
             game = getattr(main_window, "game", None)
             team = getattr(game, "user_team", None) if game else None
             if team is None:
-                QMessageBox.warning(main_window, "Injured Reserve",
+                modal.warning(main_window, "Injured Reserve",
                                     "No team loaded.")
                 return
             import ir_system as _irs
@@ -501,10 +503,10 @@ class EntityContextMenu(QMenu):
             ok, reason = _irs.activate_player(team, player, today)
             name = getattr(player, "full_name", "?")
             if ok:
-                QMessageBox.information(main_window, "Injured Reserve",
+                modal.information(main_window, "Injured Reserve",
                                         f"{name} activated.")
             else:
-                QMessageBox.warning(main_window, "Injured Reserve",
+                modal.warning(main_window, "Injured Reserve",
                                     reason or "Could not activate.")
             try:
                 screen = main_window._screens.get("roster")
@@ -535,7 +537,7 @@ class EntityContextMenu(QMenu):
         try:
             main_window.show_player(player)
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Could not open profile",
                 f"The player profile could not be opened: {exc}")
 
@@ -560,7 +562,11 @@ class EntityContextMenu(QMenu):
                 pos, ovr = "", ""
                 try:
                     pos = str(getattr(p.primary_position, "value", "") or "")
-                    ovr = f" ({int(p.overall_rating())})"
+                    from scouting_profiles import displayed_overall
+                    _gm = _resolve_gm(game)
+                    _ut = getattr(_gm, "user_team", None) or getattr(
+                        game, "user_team", None)
+                    ovr = f" ({int(round(displayed_overall(p, _ut)))})"
                 except Exception:
                     pass
                 act = QAction(f"{name}{ovr}" + (f" - {pos}" if pos else ""),
@@ -610,7 +616,7 @@ class EntityContextMenu(QMenu):
             try:
                 scout = getattr(report, "scout", None)
                 acc = getattr(scout, "jpa", 75) if scout is not None else 75
-                QMessageBox.information(
+                modal.information(
                     main_window, "Existing Scouting Report",
                     f"Scout Report: {getattr(player, 'full_name', '?')}\n\n"
                     f"Scout: {getattr(scout, 'full_name', 'Unknown')}\n"
@@ -623,7 +629,7 @@ class EntityContextMenu(QMenu):
             return
         scouts = EntityContextMenu._scouts_of_team(game)
         if not scouts:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "No Scouts",
                 "Your club has no scouts on staff.\n"
                 "Hire scouts from the Staff screen first.")
@@ -645,7 +651,7 @@ class EntityContextMenu(QMenu):
         btns.accepted.connect(dlg.accept)
         btns.rejected.connect(dlg.reject)
         lay.addRow(btns)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         scout = combo.currentData()
         if scout is None:
@@ -663,12 +669,12 @@ class EntityContextMenu(QMenu):
                     _sm.apply_player_assignment(
                         game, getattr(player, "id", None),
                         getattr(scout, "id", None))
-            QMessageBox.information(
+            modal.information(
                 main_window, "Scout Assigned",
                 f"{getattr(scout, 'full_name', '?')} assigned to scout "
                 f"{getattr(player, 'full_name', '?')}.")
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Assignment Failed",
                 f"Could not create the scouting assignment: {exc}")
 
@@ -738,12 +744,12 @@ class EntityContextMenu(QMenu):
         if note:
             nl = QLabel(note)
             nl.setWordWrap(True)
-            nl.setStyleSheet("color: #a1a1aa;")
+            style_text(nl, "muted")
             lay.addWidget(nl)
         close = QPushButton("Close")
         close.clicked.connect(dlg.accept)
         lay.addWidget(close)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     @staticmethod
     def _shortlist_manager(game):
@@ -802,7 +808,7 @@ class EntityContextMenu(QMenu):
         btns.accepted.connect(dlg.accept)
         btns.rejected.connect(dlg.reject)
         lay.addRow(btns)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         prio_map = {"High Priority": 1, "Medium Priority": 2, "Low Priority": 3}
         try:
@@ -816,16 +822,16 @@ class EntityContextMenu(QMenu):
                                    notes=notes.toPlainText().strip(),
                                    priority=prio_map.get(prio.currentText(), 2))
             if added:
-                QMessageBox.information(
+                modal.information(
                     main_window, "Shortlist",
                     f"{name} added to the "
                     f"shortlist ({cat.currentText()}).")
             else:
-                QMessageBox.warning(
+                modal.warning(
                     main_window, "Already on Shortlist",
                     f"{name} is already in {cat.currentText()}.")
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Shortlist",
                 f"Failed to add to shortlist: {exc}")
 
@@ -856,7 +862,7 @@ class EntityContextMenu(QMenu):
             PracticeEngine = importlib.import_module("enhanced_practice_system").PracticeEngine
             ACTIVE_TRAINING_PROGRAMS = importlib.import_module("enhanced_practice_system").ACTIVE_TRAINING_PROGRAMS
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Training Unavailable",
                 f"The training system isn't available: {exc}")
             return
@@ -884,7 +890,7 @@ class EntityContextMenu(QMenu):
         btns.accepted.connect(dlg.accept)
         btns.rejected.connect(dlg.reject)
         lay.addRow(btns)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         focus = focus_combo.currentText()
         checked = int_btns.checkedId()
@@ -892,7 +898,7 @@ class EntityContextMenu(QMenu):
         ptype = FOCUS_TO_PRACTICE_TYPE.get(focus)
         pint = INTENSITY_LABEL_TO_ENUM.get(intensity_label)
         if ptype is None or pint is None:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Unknown Selection",
                 f"No training program for '{focus}' / '{intensity_label}'.")
             return
@@ -901,11 +907,11 @@ class EntityContextMenu(QMenu):
         try:
             can, why = engine.can_practice(player, ptype, pint)
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 main_window, "Cannot Assign", f"Eligibility check failed: {exc}")
             return
         if not can:
-            QMessageBox.warning(main_window, "Cannot Train Right Now", str(why))
+            modal.warning(main_window, "Cannot Train Right Now", str(why))
             return
         prog = {
             "focus": focus,
@@ -934,7 +940,7 @@ class EntityContextMenu(QMenu):
                       f"{intensity_label.lower()} {focus.lower()} training.\n\n"
                       f"The program is recorded; the first session will run "
                       f"at the next practice.")
-        QMessageBox.information(main_window, "Training Assigned", result)
+        modal.information(main_window, "Training Assigned", result)
 
     @staticmethod
     def _view_development_history(main_window, player):
@@ -1005,7 +1011,7 @@ class EntityContextMenu(QMenu):
         btns = QDialogButtonBox(QDialogButtonBox.Close, dlg)
         btns.rejected.connect(dlg.accept)
         lay.addWidget(btns)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     @staticmethod
     def _analyze_trade_value(main_window, player):
@@ -1033,7 +1039,7 @@ class EntityContextMenu(QMenu):
             _pos = player.primary_position.value
             _age = getattr(player, "age", "?")
             sub = QLabel(f"{_pos} - age {_age}")
-            sub.setStyleSheet("color: #a1a1aa;")
+            style_text(sub, "muted")
             lay.addWidget(sub)
         except Exception:
             pass
@@ -1047,7 +1053,7 @@ class EntityContextMenu(QMenu):
             tl.setFont(tf)
             lay.addWidget(tl)
             nl = QLabel("(a 1st-round pick ~= 1000)")
-            nl.setStyleSheet("color: #a1a1aa;")
+            style_text(nl, "muted")
             lay.addWidget(nl)
             for c in (comps or []):
                 try:
@@ -1062,7 +1068,7 @@ class EntityContextMenu(QMenu):
                 df.setBold(True)
                 dl.setFont(df)
                 dl.setStyleSheet(
-                    "color: #6fcf7f;" if _d >= 0 else "color: #e5484d;")
+                    f"color: {TOKENS["good_light"]};" if _d >= 0 else f"color: {TOKENS["danger"]};")
                 row.addWidget(dl)
                 try:
                     bl = QLabel(c.get("label", ""))
@@ -1076,19 +1082,19 @@ class EntityContextMenu(QMenu):
                 try:
                     det = QLabel(c.get("detail", ""))
                     det.setWordWrap(True)
-                    det.setStyleSheet("color: #a1a1aa; font-size: 11px;")
+                    style_text(det, "muted", 11)
                     lay.addWidget(det)
                 except Exception:
                     pass
         close = QPushButton("Close")
         close.clicked.connect(dlg.accept)
         lay.addWidget(close)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     @staticmethod
     def _release_staff(main_window, staff):
         from PySide6.QtWidgets import QMessageBox
-        reply = QMessageBox.question(
+        reply = modal.question(
             main_window, "Release Staff",
             "Release this staff member?",
             QMessageBox.Yes | QMessageBox.No)

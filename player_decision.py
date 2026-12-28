@@ -157,13 +157,21 @@ def _ovr(player) -> float:
 
 def _market_value(player) -> int:
     try:
-        ContractNegotiationView = importlib.import_module("windows").ContractNegotiationView
-        v = ContractNegotiationView._estimate_market_value(player)
+        # fix2 lane B: was importlib("windows").ContractNegotiationView
+        # (Tk module dragged into native bundle for a pure curve).
+        from market_value import estimate_market_value
+        v = estimate_market_value(player)
         if v:
             return int(v)
+    except Exception as _mv_e:
+        print(f"market_value estimate failed, using fallback curve: {_mv_e}")
+    # Audit2 #4: fallback is belief-priced too, never sealed _ovr.
+    try:
+        from scouting_profiles import belief_overall_fail_closed
+        _b = float(belief_overall_fail_closed(player))
     except Exception:
-        pass
-    return int(max(750_000, (_ovr(player) - 60) * 250_000))
+        _b = 70.0
+    return int(max(750_000, (_b - 60) * 250_000))
 
 
 def _team_strength(team, league) -> float:
@@ -285,7 +293,7 @@ def _people_pull(player, team) -> Tuple[float, List[str]]:
 
 def _ledger(app) -> Any:
     try:
-        get_ledger = importlib.import_module("main").get_ledger
+        get_ledger = importlib.import_module("narrative_ledger").get_ledger  # S1-2: was legacy Tk main (absent in bundle)
         return get_ledger(app)
     except Exception:
         return None
@@ -496,7 +504,7 @@ def player_accepts_offer_sheet(player, offering_team, aav: int, years: int,
                                rng=None) -> Tuple[bool, float, List[str]]:
     """Would the RFA actually SIGN this offer sheet? The money is usually an
     overpay, but loyalty and bad blood are the classic vetoes."""
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     appeal, reasons = contract_appeal(
         player, offering_team, aav, years, current_team=original_team,
         league=league, app=app, is_offer_sheet=True)

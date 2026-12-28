@@ -42,19 +42,49 @@ from typing import Any, Dict, List, Optional, Tuple
 # The CHL is the best place on earth for a 17-year-old; the AHL is the best
 # place for a 21-year-old. KHL teams don't play kids (0.85).
 # ---------------------------------------------------------------------------
+# Pars re-anchored 2026-12-25 (gate lane A): the 2026-12-24 generation
+# deflation moved the NHL centre ~5 pts (fresh median 78 -> 73) but
+# these pars stayed on the old scale, so a normal 19yo (ovr ~54 vs OHL
+# par 64) and a normal 21yo (ovr ~62 vs AHL par 72) produced below the
+# bust bar almost by construction -- cohort: A-grade good-org true
+# grade dropped 50/60, peak 80.6 vs cap 87; #1 picks peaked 78.9.
+# Pars -5/-6 restore the intended relative-to-league judgement.
 LEAGUE_ENVIRONMENTS: Dict[str, Dict[str, float]] = {
-    "OHL":   {"nhle": 0.30, "par": 64, "games": 68, "dev_junior": 1.25, "dev_pro": 0.80},
-    "WHL":   {"nhle": 0.30, "par": 64, "games": 68, "dev_junior": 1.25, "dev_pro": 0.80},
-    "QMJHL": {"nhle": 0.28, "par": 64, "games": 68, "dev_junior": 1.25, "dev_pro": 0.80},
-    "USHL":  {"nhle": 0.27, "par": 62, "games": 62, "dev_junior": 1.15, "dev_pro": 0.75},
-    "NCAA":  {"nhle": 0.41, "par": 66, "games": 40, "dev_junior": 1.10, "dev_pro": 0.95},
-    "SHL":   {"nhle": 0.59, "par": 70, "games": 52, "dev_junior": 1.00, "dev_pro": 1.10},
-    "Liiga": {"nhle": 0.54, "par": 69, "games": 60, "dev_junior": 1.00, "dev_pro": 1.10},
-    "KHL":   {"nhle": 0.83, "par": 74, "games": 68, "dev_junior": 0.85, "dev_pro": 1.15},
-    "AHL":   {"nhle": 0.44, "par": 72, "games": 72, "dev_junior": 0.90, "dev_pro": 1.25},
-    "NL":    {"nhle": 0.50, "par": 70, "games": 52, "dev_junior": 0.90, "dev_pro": 1.00},
+    "OHL":   {"nhle": 0.30, "par": 58, "games": 68, "dev_junior": 1.25, "dev_pro": 0.80},
+    "WHL":   {"nhle": 0.30, "par": 58, "games": 68, "dev_junior": 1.25, "dev_pro": 0.80},
+    "QMJHL": {"nhle": 0.28, "par": 58, "games": 68, "dev_junior": 1.25, "dev_pro": 0.80},
+    "USHL":  {"nhle": 0.27, "par": 56, "games": 62, "dev_junior": 1.15, "dev_pro": 0.75},
+    "NCAA":  {"nhle": 0.41, "par": 60, "games": 40, "dev_junior": 1.10, "dev_pro": 0.95},
+    "SHL":   {"nhle": 0.59, "par": 65, "games": 52, "dev_junior": 1.00, "dev_pro": 1.10},
+    "Liiga": {"nhle": 0.54, "par": 64, "games": 60, "dev_junior": 1.00, "dev_pro": 1.10},
+    "KHL":   {"nhle": 0.83, "par": 69, "games": 68, "dev_junior": 0.85, "dev_pro": 1.15},
+    # dev_pro 1.25 -> 1.15 (lane C 4th pass, 2026-12-27): stacked with
+    # the age window and role proxy the farm env reached ~1.44, so a
+    # prospect who stayed in the AHL to 26 out-developed the same
+    # prospect holding an NHL job by 1.3-2.9 peak ovr (cohort) -- the
+    # elite path was taxed for graduating. NHL league/usage legs
+    # below rise to meet it; press-box penalty is unchanged.
+    "AHL":   {"nhle": 0.44, "par": 67, "games": 72, "dev_junior": 0.90, "dev_pro": 1.15},
+    "NL":    {"nhle": 0.50, "par": 65, "games": 52, "dev_junior": 0.90, "dev_pro": 1.00},
 }
 NHL_PAR_OVERALL = 73.0  # rough NHL mean, for the role/opportunity leg
+
+# Goalie farm-evaluator thresholds (Slice C B-goalie viability,
+# 2026-12-23). Cohort through the real pipeline: B goalie good org
+# peaked 75.1 with 3% reaching 80 (B skater: 77.9, 31%); true-grade
+# drops hit 122/150. Cause: simulate_prospect_season centers sv% at
+# 0.890 for a league-par goalie, and the bust bar was sv < 0.890 --
+# i.e. ANY below-par season was a bust signal, and a 21-23yo B
+# goalie sits 8-12 overall below AHL par by construction, so bust
+# rolls fired almost every year. The skater bust bar (NHLe < 0.25
+# at 21-23) sits far below par production (~0.44); the goalie bar
+# now does too. Breakout/cool bars unchanged in spirit: breakout
+# still needs a genuinely loud season, cool still only polices
+# A-/A+ hype.
+GOALIE_BREAKOUT_SV = 0.915
+GOALIE_BUST_SV_YOUNG = 0.880   # age <= 23: raw, below par is normal
+GOALIE_BUST_SV = 0.886         # age 24+: the leash shortens
+GOALIE_COOL_SV = 0.900
 
 # Potential ladder mirrors Player.POTENTIAL_LADDER (kept local to avoid a
 # hard import cycle; game_classes imports this module lazily).
@@ -337,12 +367,29 @@ def evaluate_prospect_season(player: Any, rng: Any = random) -> Optional[str]:
 
     reliability = min(1.0, gp / 40.0)
 
+    # Draft-year exemption (blocker 4 recalibration): at 18 a generated
+    # prospect sits ~50 overall against league pars of 64-74, so his first
+    # farm production is below the bust/cool bars almost by construction
+    # -- cohort sims showed ~80-90% of A/B prospects taking a true-grade
+    # drop, mostly before any development had happened. That is an age
+    # artifact, not a bust signal. Breakouts still count at 18 (dominating
+    # as a raw teen is real information); bust/cool judgement starts at 19,
+    # once a year of development is in the production.
+    # Goalies stay raw longer (monthly curve: rarely NHL-ready before 23;
+    # yearly curve now peaks +2 years) and their sv% is judged against
+    # league par they sit 15-25 overall below as teenagers -- cohort B
+    # goalies took true-grade drops 85%+ of the time and essentially
+    # never reached 80. Their bust/cool judgement starts at 21.
+    _judge_down = age >= (21 if _is_goalie(player) else 19)
+
     breakout = bust = False
     if _is_goalie(player):
         sv = float(season.get("sv_pct", 0) or 0)
-        if sv >= 0.915 and age <= 25:
+        if sv >= GOALIE_BREAKOUT_SV and age <= 25:
             breakout = True
-        elif sv < 0.890 and sv > 0 and t_idx >= b_line:
+        elif (0 < sv < (GOALIE_BUST_SV_YOUNG if age <= 23
+                        else GOALIE_BUST_SV)
+                and t_idx >= b_line):
             bust = True
     else:
         nhle = farm_nhle_ppg(player)
@@ -386,7 +433,7 @@ def evaluate_prospect_season(player: Any, rng: Any = random) -> Optional[str]:
         if d_idx < t_idx and rng.random() < 0.70 * reliability:
             player.potential_grade = ladder[min(d_idx + 1, t_idx)]
             result = result or "noticed"
-    elif bust and t_idx > 0:
+    elif bust and _judge_down and t_idx > 0:
         p = 0.45 * reliability
         if d_idx >= ladder.index("A-"):
             p *= 1.20  # touted prospects live under the microscope
@@ -406,11 +453,11 @@ def evaluate_prospect_season(player: Any, rng: Any = random) -> Optional[str]:
     # solid but nowhere near elite-track get re-evaluated down -- the
     # Lafreniere adjustment. Very good, not generational. The pedigree
     # floor keeps them NHL-caliber (soft).
-    if result is None:
+    if result is None and _judge_down:
         cool = False
         if _is_goalie(player):
             sv = float(season.get("sv_pct", 0) or 0)
-            cool = 0 < sv < 0.900 and t_idx >= ladder.index("A-")
+            cool = 0 < sv < GOALIE_COOL_SV and t_idx >= ladder.index("A-")
         else:
             nhle = farm_nhle_ppg(player)
             bo_ppg, _ = _prospect_thresholds(age)
@@ -453,8 +500,12 @@ def development_environment_factor(player: Any,
 
     The monthly engine owns coach influence; this owns everything else:
     the 17-20 prime window, league development quality, morale/confidence,
-    and role/opportunity. Generational teens (true A+) develop regardless --
-    the factor damps toward 1.0 for them.
+    and role/opportunity. Generational teens (true A+) get NO special
+    damping: the old "develops regardless" damp (factor pulled 60% toward
+    1.0) erased most of the good-org advantage and most of the bad-org
+    penalty for exactly the prospects whose bust risk matters most
+    (blocker 4). An A+ in a bad situation now feels it like anyone else;
+    his edge is his ceiling and development speed, not immunity.
     """
     age = getattr(player, "age", 25) or 25
     # The whole development curve slides with the player's arc (late
@@ -466,6 +517,15 @@ def development_environment_factor(player: Any,
             getattr(player, "development_arc", "standard"), 0)
     except Exception:
         _shift = 0
+    # Goalie curve (Slice C): the yearly (age_one_year) and monthly
+    # engines both shift goalies +2 years (peak 28-32); this env
+    # factor did not, so it muted a goalie's prime window (0.90x
+    # past 23, hard 1.0 past 26) exactly while he was still rising
+    # -- one of the two-goalie-theories gaps behind B-goalie
+    # non-viability. Generational goalies keep the early timetable.
+    if _is_goalie(player) and not bool(
+            getattr(player, "generational_goalie", False)):
+        _shift += 2
     if age > 26 + _shift:
         return 1.0  # veterans are past the growth curve anyway
 
@@ -478,25 +538,117 @@ def development_environment_factor(player: Any,
     else:
         factor *= 0.90
 
-    # 2. League development quality for the age band.
-    lg = league or getattr(player, "farm_league", "") or "AHL"
+    # 2. League development quality for the age band. The live
+    # pipeline assignment (pipeline_live) is the freshest truth about
+    # where he actually played; farm_league is last season's label.
+    _pipe = getattr(player, "pipeline_state", None)
+    _pipe = _pipe if isinstance(_pipe, dict) else {}
+    lg = league or _pipe.get("league") \
+        or getattr(player, "farm_league", "") or "AHL"
+    if lg == "DEL":
+        lg = "NL"
     env = LEAGUE_ENVIRONMENTS.get(lg)
     if env:
-        factor *= env["dev_junior"] if age <= 20 else env["dev_pro"]
+        factor *= env["dev_junior"] if age <= 20 + _shift else env["dev_pro"]
     elif lg == "NHL":
-        factor *= 1.0
+        # 1.0 -> 1.08 (lane C 4th pass): best league, best coaching,
+        # best competition -- a growth-age player actually playing in
+        # the NHL should not develop slower than his AHL twin.
+        factor *= 1.08
 
     # 3. Morale / confidence.
     factor *= 1.0 + (_morale(player) - 70) * 0.0025
 
     # 4. Role / opportunity: kids who run the league play more and grow more.
-    par = env["par"] if env else NHL_PAR_OVERALL
-    edge = (_overall(player) - par) / 12.0
-    factor *= max(0.90, min(1.12, 1.0 + edge * 0.08))
+    # With a live pipeline assignment, actual usage (role/minutes vs
+    # the route norm) prices this; without one (old saves, NHL
+    # players) the overall-vs-par proxy stands.
+    if _pipe.get("route") in ("juniors", "college", "europe", "ahl"):
+        try:
+            from pipeline_live import normalized_role_quality
+            factor *= normalized_role_quality(
+                _pipe["route"], _pipe.get("role"),
+                _pipe.get("minutes") if not _is_goalie(player) else None)
+        except Exception:
+            par = env["par"] if env else NHL_PAR_OVERALL
+            edge = (_overall(player) - par) / 12.0
+            factor *= max(0.90, min(1.12, 1.0 + edge * 0.08))
+        # 5. Availability: a season lost to injury is a season of
+        # development lost (bounded -- rehab/training still count).
+        try:
+            _live = _pipe.get("live") or {}
+            _lost = float(_live.get("injury_days_lost", 0) or 0)
+            _gp = float(_live.get("gp", 0) or 0)
+            if _lost > 0:
+                _missed = _lost / max(60.0, _lost + _gp * 2.5)
+                factor *= 1.0 - 0.35 * min(1.0, _missed)
+        except Exception:
+            pass
+        # 6. Club context (pipeline_leagues): playing meaningful
+        # games for a winning junior/college/European club -- form,
+        # strength, a title/award run -- is a better development
+        # environment than garbage time for a basement club. Bounded
+        # so it textures the curve, never drives it. AHL context is
+        # already priced by the farm system, so external routes only.
+        if _pipe.get("route") in ("juniors", "college", "europe"):
+            try:
+                factor *= max(0.92, min(1.10, float(
+                    _pipe.get("context_factor", 1.0) or 1.0)))
+            except Exception:
+                pass
+    else:
+        par = env["par"] if env else NHL_PAR_OVERALL
+        edge = (_overall(player) - par) / 12.0
+        factor *= max(0.90, min(1.12, 1.0 + edge * 0.08))
+        # 7. NHL usage quality (prompt-pack lane E, 2026-12-27): the
+        # overall-vs-par proxy above prices a healthy press-box
+        # prospect exactly like an NHL regular (measured identical
+        # env), so minutes quality -- the FM development input --
+        # was absent on the NHL route while the pipeline routes
+        # price it via normalized_role_quality.  Price total ice:
+        # NHL gp x avg TOI, plus AHL ledger minutes for a late
+        # call-up.  Press box ~0.76x, fourth line ~0.97x, regular
+        # ~1.06x.  Goalies price workload share instead (a backup's
+        # 25 starts are a real season; a third goalie's 3 are not).
+        # A season mostly lost to injury is exempt -- the band's
+        # lost-season score already carries that year.
+        if lg == "NHL":
+            try:
+                import math as _math
+                _st = getattr(player, "stats", None)
+                _gp = float(getattr(_st, "games_played", 0) or 0)
+                _ahl_gp = float(getattr(
+                    getattr(player, "ahl_stats", None),
+                    "games_played", 0) or 0)
+                _missed = float(getattr(player, "days_missed", 0) or 0)
+                if _missed < 100:
+                    if _is_goalie(player):
+                        _share = (_gp + _ahl_gp) / 82.0
+                        factor *= max(0.78, min(1.04,
+                                                0.78 + 0.55 * _share))
+                    else:
+                        _toi = 0.0
+                        _raw = str(getattr(player, "avg_toi", "") or "")
+                        if ":" in _raw:
+                            _mm, _ss = _raw.split(":", 1)
+                            _toi = int(_mm) + int(_ss) / 60.0
+                        # Unknown TOI with a real GP sample is a
+                        # data gap, not a press box: stay neutral.
+                        # Low GP alone identifies the scratch.
+                        if _toi > 0 or _gp + _ahl_gp < 15:
+                            _mins = _gp * _toi + _ahl_gp * 15.0
+                            # Cap 1.06 -> 1.16, slope 0.33 -> 0.40
+                            # (lane C 4th pass): press box stays ~0.77,
+                            # fourth line ~1.03, regular ~1.14 -- real
+                            # NHL minutes are now the best seat, not a
+                            # tax vs the farm statistical season.
+                            factor *= max(0.72, min(1.16, 0.72 + 0.40
+                                                    * _math.sqrt(
+                                                        _mins / 1100.0)))
+            except Exception:
+                pass
 
-    # 5. Generational talent develops regardless -- damp toward neutral.
-    if age <= 23 + _shift and true_grade(player).strip().upper() == "A+":
-        factor = 1.0 + (factor - 1.0) * 0.4
+    # (No generational damp -- see docstring. Blocker 4.)
 
     return round(max(0.70, min(1.50, factor)), 3)
 
@@ -549,15 +701,53 @@ def pedigree_floor_index(player: Any) -> int:
     return _ladder_index(fl)
 
 
+def perceived_potential_grade(player: Any, report: Any = None,
+                              perceiver_key: Any = None) -> str:
+    """One perceiver's potential-grade belief for ``player``.
+
+    Resolution: the perceiver's own report (``report.scouted_potential``,
+    stored per-club in ``team.scouting_reports``), else their entry in
+    the player's per-perceiver belief dict, else the global displayed
+    (consensus) grade. Reading another club's belief is impossible
+    through here without holding their report/key.
+    """
+    if report is not None:
+        g = getattr(report, "scouted_potential", None)
+        if g:
+            return str(g).strip().upper()
+    if perceiver_key is not None:
+        beliefs = getattr(player, "scout_belief_grades", None) or {}
+        g = beliefs.get(str(perceiver_key))
+        if g:
+            return str(g).strip().upper()
+    return displayed_grade(player)
+
+
 def scout_reveal_step(player: Any, scout_jpp: int = 50,
-                      rng: Any = random) -> bool:
-    """A scout report nudges the displayed grade toward the true grade.
+                      rng: Any = random, report: Any = None,
+                      perceiver_key: Any = None) -> bool:
+    """A scout report nudges THAT ORG'S belief grade toward the truth.
 
     Better judging-player-potential = more likely the org learns the truth.
-    Returns True if the displayed grade moved.
+    Returns True if the perceiver's belief grade moved.
+
+    Fog isolation (fresh audit lane C): private scouting must not mutate
+    the global displayed grade -- ``player.potential_grade`` is the
+    consensus every rival's card/trade/planner reads, so one club's
+    private work was improving everyone else's information for free.
+    The reveal now lands only in the perceiver's own store: their
+    ``report.scouted_potential`` and/or their ``scout_belief_grades``
+    entry keyed by ``perceiver_key``. With neither store supplied there
+    is nowhere private to reveal into, so nothing moves (fail-closed,
+    never global). The sole production caller
+    (``ScoutingReport._scout_potential_and_projections``) passes its
+    report, which lives in the scouting club's ``scouting_reports``.
     """
+    if report is None and perceiver_key is None:
+        return False
     t_idx = _ladder_index(true_grade(player))
-    d_idx = _ladder_index(displayed_grade(player))
+    d_idx = _ladder_index(perceived_potential_grade(
+        player, report=report, perceiver_key=perceiver_key))
     if t_idx == d_idx:
         return False
     # JPP 50 -> ~35% to learn; JPP 90 -> ~75%.
@@ -565,7 +755,15 @@ def scout_reveal_step(player: Any, scout_jpp: int = 50,
     if rng.random() < max(0.05, min(0.95, p)):
         ladder = _ladder()
         step = 1 if t_idx > d_idx else -1
-        player.potential_grade = ladder[d_idx + step]
+        new_grade = ladder[d_idx + step]
+        if report is not None:
+            report.scouted_potential = new_grade
+        if perceiver_key is not None:
+            beliefs = getattr(player, "scout_belief_grades", None)
+            if not isinstance(beliefs, dict):
+                beliefs = {}
+                player.scout_belief_grades = beliefs
+            beliefs[str(perceiver_key)] = new_grade
         return True
     return False
 
@@ -605,12 +803,41 @@ def callup_readiness(player: Any) -> float:
 # ---------------------------------------------------------------------------
 def process_prospect_offseason(player: Any, league: Optional[str] = None,
                                rng: Any = random) -> Dict[str, Any]:
-    """Simulate the farm season, evaluate it, return a summary.
+    """Evaluate the farm season, return a summary.
 
     Caller (League.end_of_season) runs this BEFORE age_one_year so the new
     grades shape the growth curve.
+
+    Live pipeline (2026-12-23): when the day/week farm loop actually
+    played this season (juniors/college/Europe live stats, or the AHL
+    ledger), that real season is evaluated -- re-simulating a second
+    fictional season on top of the one the GM watched would make the
+    live stats decorative. Only players with no meaningful live
+    sample (old saves, mid-season signings, long injuries) get the
+    statistical season simulation.
     """
-    season = simulate_prospect_season(player, league, rng)
+    season = None
+    try:
+        from pipeline_live import live_season_for_offseason
+        season = live_season_for_offseason(player)
+    except Exception:
+        season = None
+    if season is not None:
+        player.farm_league = season.get("league") or player.farm_league
+        player.farm_season = dict(season)
+        hist = getattr(player, "farm_history", None)
+        if not isinstance(hist, list):
+            hist = []
+            player.farm_history = hist
+        hist.append(dict(season))
+        while len(hist) > 6:
+            hist.pop(0)
+        _pipe = getattr(player, "pipeline_state", None)
+        if isinstance(_pipe, dict) and isinstance(_pipe.get("live"),
+                                                  dict):
+            _pipe["live"]["consumed"] = True
+    else:
+        season = simulate_prospect_season(player, league, rng)
     result = evaluate_prospect_season(player, rng)
     # Persist the season's story (breakout/bust/noticed/cooled/None) so the
     # accolades system can weight awards by form, not just raw production.

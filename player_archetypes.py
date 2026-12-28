@@ -336,37 +336,82 @@ def matchup_multiplier(attacking_archetypes: List[str],
 # Multipliers around 1.0 applied to event-selection in the sim:
 #   shoot      - likelihood of being picked as the shooter on a shot chance
 #   hit        - likelihood of being picked to throw a hit
-#   shoot_bias - shoot-vs-pass decision bias (>1 = shoots more; the pass
-#                branch scales with (100 - shoot_pass_tendency) / shoot_bias)
+#   shoot_bias - shoot-vs-pass decision bias (>1 = shoots more)
 #   block      - shot-blocking involvement
 #   carry      - controlled zone-entry (rush) tendency
+#   pass/deke/dump/cycle - puck decision mix (pass up a shot, try the
+#                1v1, chip/dump it in, sustain the low cycle)
+#   net_front  - crease/screen/tip presence; pinch - D activation at
+#                the offensive blue line; gap - defensive gap distance
+#                (<1 = tight, steps up; >1 = loose, contains)
+#   breakout   - first-pass / skate-it-out role on the breakout
+#   forecheck  - F1 pressure role
 #
-# These make archetypes visible in the box score: snipers pile up shots,
-# power forwards pile up hits, playmakers pass up shots, grinders block.
+# These make archetypes visible in the box score AND on the ice: snipers
+# pile up shots from the circles, power forwards live at the crease and
+# pile up hits, playmakers pass up shots, grinders dump/cycle/block,
+# offensive D pinch and shoot from the point, shutdown D gap tight and
+# chip it out. 2026-12-24 differentiation gate: pass/deke/dump/cycle/
+# net_front/pinch/gap/breakout/forecheck + shoot_bias were registry-only
+# (shoot_bias had zero callers); both engines + the visualizer now read
+# this one table (style_profile below is the visualizer's view of it).
+
+def _tend(shoot, hit, shoot_bias, block, carry, pass_, deke, dump, cycle,
+          net_front, pinch, gap, breakout, forecheck):
+    return {"shoot": shoot, "hit": hit, "shoot_bias": shoot_bias,
+            "block": block, "carry": carry, "pass": pass_, "deke": deke,
+            "dump": dump, "cycle": cycle, "net_front": net_front,
+            "pinch": pinch, "gap": gap, "breakout": breakout,
+            "forecheck": forecheck}
 
 ARCHETYPE_TENDENCIES: Dict[str, Dict[str, float]] = {
-    # Forwards
-    "Sniper":               {"shoot": 1.8, "hit": 0.7, "shoot_bias": 1.5, "block": 0.6, "carry": 1.1},
-    "Playmaker":            {"shoot": 0.8, "hit": 0.7, "shoot_bias": 0.6, "block": 0.7, "carry": 1.3},
-    "Power Forward":        {"shoot": 1.3, "hit": 1.9, "shoot_bias": 1.1, "block": 0.9, "carry": 1.2},
-    "Two-Way Forward":      {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0, "block": 1.3, "carry": 1.0},
-    "Grinder":              {"shoot": 0.8, "hit": 1.6, "shoot_bias": 0.9, "block": 1.4, "carry": 0.8},
-    "Enforcer":             {"shoot": 0.5, "hit": 2.2, "shoot_bias": 0.7, "block": 1.0, "carry": 0.7},
+    # Forwards          shoot hit  bias block carry pass deke dump cycle netf pinch gap  brk  fore
+    "Sniper":            _tend(1.8, 0.7, 1.5, 0.6, 1.1, 0.75, 1.15, 0.80, 0.85, 0.80, 0.70, 1.10, 0.90, 0.80),
+    "Playmaker":         _tend(0.8, 0.7, 0.6, 0.7, 1.3, 1.45, 1.25, 0.65, 1.15, 0.60, 0.80, 1.05, 1.15, 0.80),
+    "Power Forward":     _tend(1.3, 1.9, 1.1, 0.9, 1.2, 0.90, 0.90, 1.00, 1.25, 1.70, 1.00, 0.95, 0.90, 1.25),
+    "Two-Way Forward":   _tend(1.0, 1.0, 1.0, 1.3, 1.0, 1.05, 0.90, 1.05, 1.00, 0.90, 0.85, 0.85, 1.05, 1.05),
+    "Grinder":           _tend(0.8, 1.6, 0.9, 1.4, 0.8, 0.85, 0.70, 1.35, 1.30, 1.25, 0.90, 0.90, 0.80, 1.50),
+    "Enforcer":          _tend(0.5, 2.2, 0.7, 1.0, 0.7, 0.70, 0.55, 1.30, 1.10, 1.35, 0.80, 0.95, 0.70, 1.30),
     # Defense
-    "Offensive Defenseman": {"shoot": 1.4, "hit": 0.7, "shoot_bias": 1.2, "block": 0.8, "carry": 1.2},
-    "Defensive Defenseman": {"shoot": 0.6, "hit": 1.4, "shoot_bias": 0.8, "block": 1.8, "carry": 0.7},
-    "Two-Way Defenseman":   {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0, "block": 1.3, "carry": 1.0},
-    "Physical Defenseman":  {"shoot": 0.7, "hit": 2.0, "shoot_bias": 0.8, "block": 1.4, "carry": 0.8},
-    "Puck-Moving Defenseman": {"shoot": 0.9, "hit": 0.8, "shoot_bias": 0.9, "block": 0.9, "carry": 1.4},
-    # Goalies / depth: neutral
-    "Butterfly Goalie":     {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0, "block": 1.0, "carry": 1.0},
-    "Hybrid Goalie":        {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0, "block": 1.0, "carry": 1.0},
-    "Athletic Goalie":      {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0, "block": 1.0, "carry": 1.0},
-    "Puck-Handling Goalie": {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0, "block": 1.0, "carry": 1.0},
+    "Offensive Defenseman":    _tend(1.4, 0.7, 1.2, 0.8, 1.2, 1.25, 1.15, 0.70, 1.05, 0.50, 1.60, 1.12, 1.35, 0.80),
+    "Defensive Defenseman":    _tend(0.6, 1.4, 0.8, 1.8, 0.7, 0.85, 0.60, 1.30, 0.85, 0.70, 0.55, 0.80, 0.80, 0.90),
+    "Two-Way Defenseman":      _tend(1.0, 1.0, 1.0, 1.3, 1.0, 1.05, 0.90, 1.00, 1.00, 0.80, 1.00, 0.90, 1.10, 1.00),
+    "Physical Defenseman":     _tend(0.7, 2.0, 0.8, 1.4, 0.8, 0.80, 0.60, 1.25, 0.90, 0.90, 0.75, 0.85, 0.75, 1.10),
+    "Puck-Moving Defenseman":  _tend(0.9, 0.8, 0.9, 0.9, 1.4, 1.40, 1.10, 0.60, 1.00, 0.45, 1.15, 1.00, 1.50, 0.75),
+    # Goalies: skater tendencies neutral; style lives in GOALIE_STYLE.
+    "Butterfly Goalie":     _tend(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+    "Hybrid Goalie":        _tend(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+    "Athletic Goalie":      _tend(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
+    "Puck-Handling Goalie": _tend(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1),
 }
 
-_DEFAULT_TENDENCY = {"shoot": 1.0, "hit": 1.0, "shoot_bias": 1.0,
-                     "block": 1.0, "carry": 1.0}
+_DEFAULT_TENDENCY = _tend(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+
+# Goalie style: depth = challenge distance out of the crease (visualizer
+# + angle play), rebound = second-chance kick-out rate, puckplay =
+# playing dump-ins / first pass (kills forechecks, fewer turnovers),
+# traffic/soft = save multipliers in those contexts (goalie_personality).
+GOALIE_STYLE: Dict[str, Dict[str, float]] = {
+    "Butterfly Goalie":     {"depth": 0.85, "rebound": 0.70, "puckplay": 0.80,
+                             "traffic": 1.012, "soft": 1.005},
+    "Hybrid Goalie":        {"depth": 1.00, "rebound": 1.00, "puckplay": 1.00,
+                             "traffic": 1.000, "soft": 1.000},
+    "Athletic Goalie":      {"depth": 1.25, "rebound": 1.35, "puckplay": 0.90,
+                             "traffic": 0.992, "soft": 1.010},
+    "Puck-Handling Goalie": {"depth": 1.05, "rebound": 0.95, "puckplay": 1.70,
+                             "traffic": 1.000, "soft": 1.000},
+}
+_DEFAULT_GOALIE_STYLE = {"depth": 1.0, "rebound": 1.0, "puckplay": 1.0,
+                         "traffic": 1.0, "soft": 1.0}
+
+
+def goalie_style(player) -> Dict[str, float]:
+    """Goalie style multipliers for a player. Never raises."""
+    try:
+        return dict(GOALIE_STYLE.get(get_archetype(player),
+                                     _DEFAULT_GOALIE_STYLE))
+    except Exception:
+        return dict(_DEFAULT_GOALIE_STYLE)
 
 
 def get_tendency(player, key: str) -> float:
@@ -379,6 +424,88 @@ def get_tendency(player, key: str) -> float:
         return float(ARCHETYPE_TENDENCIES.get(arch, _DEFAULT_TENDENCY).get(key, 1.0))
     except Exception:
         return 1.0
+
+
+# Shot-location mix by archetype (multipliers on the base location
+# weights, keyed by ShotLocation value). Where a player shoots FROM is
+# the most visible style signature: PF/grinder at the crease, sniper
+# circles/slot, playmaker high slot (when he finally shoots), OFD the
+# point and walking in, shutdown D point-only and rare.
+SHOT_LOCATION_TILT: Dict[str, Dict[str, float]] = {
+    "Sniper":            {"left_circle": 1.45, "right_circle": 1.45,
+                          "high_slot": 1.30, "low_slot": 1.15,
+                          "point": 0.45, "crease": 0.70,
+                          "left_wing": 0.80, "right_wing": 0.80},
+    "Playmaker":         {"high_slot": 1.25, "left_circle": 1.10,
+                          "right_circle": 1.10, "low_slot": 0.90,
+                          "crease": 0.55, "point": 0.70},
+    "Power Forward":     {"crease": 2.20, "low_slot": 1.55,
+                          "high_slot": 0.85, "point": 0.50,
+                          "left_circle": 0.85, "right_circle": 0.85},
+    "Two-Way Forward":   {"high_slot": 1.10, "low_slot": 1.05,
+                          "crease": 0.85},
+    "Grinder":           {"crease": 1.60, "low_slot": 1.25,
+                          "left_wing": 1.25, "right_wing": 1.25,
+                          "high_slot": 0.80, "point": 0.70},
+    "Enforcer":          {"crease": 1.80, "low_slot": 1.20,
+                          "high_slot": 0.70, "point": 0.60},
+    "Offensive Defenseman":   {"point": 1.50, "high_slot": 1.35,
+                               "left_circle": 1.15, "right_circle": 1.15,
+                               "crease": 0.40, "low_slot": 0.70},
+    "Defensive Defenseman":   {"point": 1.70, "high_slot": 0.55,
+                               "low_slot": 0.45, "crease": 0.35,
+                               "left_circle": 0.70, "right_circle": 0.70},
+    "Two-Way Defenseman":     {"point": 1.35, "high_slot": 0.90,
+                               "crease": 0.50},
+    "Physical Defenseman":    {"point": 1.60, "high_slot": 0.65,
+                               "crease": 0.60, "low_slot": 0.60},
+    "Puck-Moving Defenseman": {"point": 1.30, "high_slot": 1.10,
+                               "left_circle": 1.05, "right_circle": 1.05,
+                               "crease": 0.40},
+}
+
+
+def shot_location_tilt(player, location_key: str) -> float:
+    """Multiplier on the base weight of one shot location. Never raises."""
+    try:
+        return float(SHOT_LOCATION_TILT.get(get_archetype(player), {})
+                     .get(location_key, 1.0))
+    except Exception:
+        return 1.0
+
+
+def style_profile(player) -> Dict[str, float]:
+    """Archetype + attributes -> movement/role profile (visualizer view).
+
+    One dict both the sim's authoritative spots and the visualizer's
+    formation targets read, so a power forward parks at the crease in
+    both and a shutdown D gaps tight in both. Attribute terms keep two
+    same-archetype players distinct (a fast grinder closes quicker than
+    a slow one); archetype terms keep two equal-overall players of
+    different archetypes distinct. Never raises; neutral on failure.
+    """
+    prof = {"net_front": 1.0, "pinch": 1.0, "gap": 1.0, "forecheck": 1.0,
+            "breakout": 1.0, "cycle": 1.0, "pass": 1.0, "shoot_bias": 1.0,
+            "speed": 1.0, "depth": 1.0, "puckplay": 1.0, "rebound": 1.0}
+    try:
+        for k in ("net_front", "pinch", "gap", "forecheck", "breakout",
+                  "cycle", "pass", "shoot_bias"):
+            prof[k] = get_tendency(player, k)
+        # Skating attribute -> top speed (70 = league average = 1.0,
+        # bounded so nobody teleports or skates in mud).
+        skate = attribute_value(player, "skating") or 70.0
+        prof["speed"] = max(0.88, min(1.14, 1.0 + (skate - 70.0) * 0.006))
+        # Net-front presence also needs the body to hold the spot.
+        prof["net_front"] *= max(0.80, min(1.20,
+            1.0 + (attribute_value(player, "strength") - 70.0) * 0.005)) \
+            if attribute_value(player, "strength") else 1.0
+        gs = goalie_style(player)
+        prof["depth"] = gs["depth"]
+        prof["puckplay"] = gs["puckplay"]
+        prof["rebound"] = gs["rebound"]
+    except Exception:
+        pass
+    return prof
 
 
 # ---------------------------------------------------------------------------

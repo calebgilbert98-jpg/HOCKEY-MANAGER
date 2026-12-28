@@ -5,7 +5,10 @@ scouting, draft, and other screens. Replaces the HTML tables in web UI.
 """
 from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QHeaderView, QMenu
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QColor, QFont
+
+from native_ui.screens.base import SortItem
+from native_ui.theme import TOKENS, TABLE_ROW_H
 
 
 class PlayerTable(QTableWidget):
@@ -36,6 +39,11 @@ class PlayerTable(QTableWidget):
         header.setSectionResizeMode(QHeaderView.Interactive)
         for i, (_, _, w) in enumerate(self.COLUMNS):
             self.setColumnWidth(i, w)
+        # Density: name column stretches to fill the table width
+        # (fixed widths left the right ~45% blank on roster/FA/scout).
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        self.verticalHeader().setDefaultSectionSize(TABLE_ROW_H)
+        # Table font density: shared theme style.
 
         self._players = []
         self.cellDoubleClicked.connect(self._on_double_click)
@@ -83,11 +91,15 @@ class PlayerTable(QTableWidget):
         """Populate from a list of player objects. Direct Python objects,
         no JSON serialization."""
         self._players = list(players or [])
-        self.setRowCount(len(self._players))
+        hdr = self.horizontalHeader()
+        sort_col, sort_order = hdr.sortIndicatorSection(), hdr.sortIndicatorOrder()
         self.setSortingEnabled(False)
+        self.setRowCount(len(self._players))
         for row, p in enumerate(self._players):
             self._set_row(row, p)
         self.setSortingEnabled(True)
+        if sort_col >= 0:
+            self.sortByColumn(sort_col, sort_order)
 
     def _set_row(self, row, p):
         vals = {
@@ -98,16 +110,34 @@ class PlayerTable(QTableWidget):
             "cap_hit": self._cap_str(p),
         }
         for col, (key, _, _) in enumerate(self.COLUMNS):
-            item = QTableWidgetItem(vals[key])
-            # Numeric columns sort numerically
+            sort_key = None
             if key in ("age", "overall"):
                 try:
-                    item.setData(Qt.UserRole, int(vals[key]))
+                    sort_key = int(vals[key])
                 except (ValueError, TypeError):
-                    pass
+                    sort_key = -1
+            elif key == "cap_hit":
+                sort_key = self._cap_value(p)
+            item = SortItem(vals[key], sort_key)
             # Store player ref on the name column
             if key == "name":
                 item.setData(Qt.UserRole + 1, p)
+                f = QFont(); f.setBold(True); item.setFont(f)
+            elif key == "overall":
+                try:
+                    v = int(vals[key])
+                    from native_ui.palette import semantic
+                    item.setForeground(QColor(
+                        semantic("elite") if v >= 85
+                        else semantic("strong") if v >= 78
+                        else TOKENS["text"] if v >= 70 else TOKENS["muted2"]))
+                    f = QFont(); f.setBold(True); item.setFont(f)
+                except (ValueError, TypeError):
+                    pass
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key in ("pos", "age"):
+                item.setForeground(QColor(TOKENS["muted"]))
+                item.setTextAlignment(Qt.AlignCenter)
             self.setItem(row, col, item)
 
     def _on_double_click(self, row, col):
@@ -120,17 +150,54 @@ class PlayerTable(QTableWidget):
 
     @staticmethod
     def _pos_str(p):
-        pos = getattr(p, "position", "?")
-        # Handle enum or string
-        return getattr(pos, "value", str(pos))
+        # Players carry primary_position (PlayerPosition enum); there is
+        # no `position` attribute, so reading it rendered "?" for every
+        # roster row (lane D tour_09). Clean via the canonical mapper.
+        pos = getattr(p, "primary_position", None)
+        if pos is None:
+            pos = getattr(p, "position", None)
+        try:
+            from native_ui.utils import _clean_position
+            return _clean_position(pos)
+        except Exception:
+            return str(getattr(pos, "value", pos) or "?")
+
+    def _perceiver(self):
+        # The perceiving club for scout-belief display (fog of war).
+        try:
+            game = getattr(self._main_window, "game", None)
+            gm = getattr(game, "game_manager", None) or game
+            return getattr(gm, "user_team", None)
+        except Exception:
+            return None
+
+    def _overall(self, p):
+        # Lane E: p.overall is a stale generation-time field (measured
+        # MAE 10.1 vs true overall, 1.2% exact) -- the OVR column was
+        # neither truth nor scout belief. Show displayed_overall:
+        # exact for own players, JPA belief for everyone else.
+        try:
+            from scouting_profiles import belief_overall_fail_closed
+            return int(round(belief_overall_fail_closed(
+                p, team=self._perceiver())))
+        except Exception:
+            # Fail closed (pass-2 lane C): prior centre, never truth.
+            import logging
+            logging.getLogger(__name__).exception(
+                "player_table overall belief failed for %s",
+                getattr(p, "full_name", "?"))
+            return 70
 
     @staticmethod
-    def _overall(p):
+    def _cap_value(p):
         try:
-            from game_classes import to_100_scale
-            return to_100_scale(getattr(p, "overall", 50))
+            contract = getattr(p, "contract", None)
+            if contract:
+                return float(getattr(contract, "cap_hit",
+                                     getattr(contract, "salary", 0)) or 0)
         except Exception:
-            return getattr(p, "overall", "?")
+            pass
+        return -1.0
 
     @staticmethod
     def _cap_str(p):

@@ -20,6 +20,7 @@ except Exception:
 _CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "face_cache")
 _CACHE_TAG = "v6"  # bump when the art style changes so old cached faces refresh
 _MEMO = {}
+_MEMO_MAX = 256
 
 # Forge-generated pixel-art portrait pool (Oct 15, 2026 — Caleb-approved style).
 # 64 portraits; players are assigned one deterministically (not 1:1 unique).
@@ -917,6 +918,8 @@ def get_face_photo(player, size=128):
     except Exception:
         return None
     _MEMO[key] = photo
+    while len(_MEMO) > _MEMO_MAX:
+        _MEMO.pop(next(iter(_MEMO)))
     return photo
 
 

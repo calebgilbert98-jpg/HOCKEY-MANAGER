@@ -10,25 +10,213 @@ requirements).
 """
 import sys
 import os
+import logging
+import logging.handlers
 
-# Ensure repo root is on the path
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
+# Ensure repo root is on the path and is the working directory
+# (settings.json/saves/logs are app-relative; double-clicking from
+# elsewhere must not scatter them).
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, _APP_DIR)
 try:
+    os.chdir(_APP_DIR)
+except Exception:
+    pass
+
+
+def _pd_debug():
+    return os.environ.get("PD_DEBUG", "").strip().lower() in (
+        "1", "true", "yes", "on")
+
+
+def _configure_logging():
+    """Rotating file handler + stderr, configured once at launch.
+
+    Fresh-audit lane B: native_ui.safe.safe_call logged every swallowed
+    UI failure at ERROR, but no handler was configured anywhere, so in
+    the windowed build those logs went nowhere and broken screens
+    rendered plausible zeros.  Now they land in logs/puck_dynasty.log
+    (2 MB x 3 rotations; PD_LOG_FILE overrides the path) and on stderr.
+    PD_DEBUG also drops the level to DEBUG and makes safe_call
+    re-raise instead of swallowing.  A read-only install dir must not
+    stop the game starting: fall back to stderr-only and say so.
+    """
+    root = logging.getLogger()
+    if getattr(root, "_pd_configured", False):
+        return root
+    root.setLevel(logging.DEBUG if _pd_debug() else logging.INFO)
+    fmt = logging.Formatter(
+        "%(asctime)s %(levelname)s %(name)s: %(message)s")
+    stderr_handler = logging.StreamHandler(sys.stderr)
+    stderr_handler.setFormatter(fmt)
+    root.addHandler(stderr_handler)
+    log_path = os.environ.get("PD_LOG_FILE") or os.path.join(
+        _APP_DIR, "logs", "puck_dynasty.log")
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(log_path)),
+                    exist_ok=True)
+        file_handler = logging.handlers.RotatingFileHandler(
+            log_path, maxBytes=2_000_000, backupCount=3,
+            encoding="utf-8")
+        file_handler.setFormatter(fmt)
+        root.addHandler(file_handler)
+    except Exception as e:
+        print(f"[launcher] file logging unavailable ({e}); "
+              "stderr only", file=sys.stderr)
+    # Pass 3: count every ERROR+ record into the degraded registry
+    # the TopBar badge renders.  Engine fallbacks (trade_engine
+    # belief failures etc.) logged at ERROR but never reached the
+    # badge counter, so beta22 footage showed hundreds of trade
+    # errors and no DATA INCOMPLETE badge.
+    try:
+        from native_ui.degraded import install_degraded_handler
+        install_degraded_handler(root)
+    except Exception as e:
+        print(f"[launcher] degraded handler unavailable ({e})",
+              file=sys.stderr)
+    root._pd_configured = True
+    logging.getLogger(__name__).info(
+        "Puck Dynasty native launcher starting (PD_DEBUG=%s, log=%s)",
+        _pd_debug(), log_path)
+    return root
+
+
+_configure_logging()
+
+
+def _show_crash_dialog(path):
+    """Tell the player a crash report exists.
+
+    The packaged exe is windowed (console=False), so print() is
+    invisible there -- without this the game just vanishes and the
+    tester never finds logs/crash_*.txt to attach. Best-effort: only
+    when a QApplication already exists (never create one here).
+    """
+    try:
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        if QApplication.instance() is None:
+            return
+        QMessageBox.critical(
+            None, "Puck Dynasty crashed",
+            "Something went wrong and Puck Dynasty has to close.\n\n"
+            + (f"A crash report was saved to:\n{path}\n\n"
+               "Please attach that file to your beta report, with a "
+               "note on what you clicked just before it died."
+               if path else
+               "No crash report could be written. Please note what "
+               "you clicked just before it died in your beta report."))
+    except Exception:
+        pass
+
+
+def _crash_hook(exc_type, exc, tb):
+    try:
+        logging.getLogger(__name__).exception(
+            "Unhandled exception in native launcher",
+            exc_info=(exc_type, exc, tb))
+    except Exception:
+        pass
+    path = None
+    try:
+        from crash_report import write_crash_report
+        path = write_crash_report(exc, context="native launcher")
+        if path:
+            print(f"Crash report written: {path}")
+    except Exception:
+        pass
+    _show_crash_dialog(path)
+    sys.__excepthook__(exc_type, exc, tb)
+
+
+sys.excepthook = _crash_hook
+
+def _import_run():
     from native_ui.main_window import run
-except ImportError as e:
-    print("=" * 70)
-    print("ERROR: PySide6 is required to run the native UI but is not installed.")
-    print()
-    print("Install the native dependencies with:")
-    print("    pip install -r requirements.txt")
-    print()
-    print(f"(ImportError: {e})")
-    print("=" * 70)
-    sys.exit(1)
+    return run
+
+
+
+
+def _make_splash(app):
+    """Splash shown BEFORE the engine/window build (beta11 lane J).
+
+    Launch used to construct GameManager + MainWindow with no window
+    at all -- ~10s of black screen on the tester rig. Now the first
+    thing on screen is this splash with a live stage line; main()
+    updates it between phases and run() closes it once the real
+    window is up."""
+    try:
+        from PySide6.QtWidgets import QWidget, QVBoxLayout, QLabel, \
+            QProgressBar
+        from PySide6.QtCore import Qt
+        w = QWidget()
+        w.setWindowTitle("Puck Dynasty")
+        w.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
+        w.resize(560, 320)
+        w.setStyleSheet("background: #0a0e17; color: #e8edf7;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(40, 36, 40, 36)
+        lay.setSpacing(12)
+        lay.addStretch(1)
+        title = QLabel("PUCK DYNASTY")
+        title.setAlignment(Qt.AlignCenter)
+        title.setStyleSheet(
+            "font-size: 34px; font-weight: 900; letter-spacing: 3px;")
+        lay.addWidget(title)
+        sub = QLabel("HOCKEY MANAGER")
+        sub.setAlignment(Qt.AlignCenter)
+        sub.setStyleSheet(
+            "font-size: 12px; font-weight: 700; letter-spacing: 6px;"
+            " color: #3B82F6;")
+        lay.addWidget(sub)
+        stage = QLabel("Starting\u2026")
+        stage.setAlignment(Qt.AlignCenter)
+        stage.setStyleSheet("font-size: 14px; color: #9aa4b8;")
+        lay.addWidget(stage)
+        bar = QProgressBar()
+        bar.setRange(0, 0)  # indeterminate: animated while we work
+        bar.setMinimumHeight(14)
+        bar.setStyleSheet(
+            "QProgressBar { background: #162032; border: none;"
+            " border-radius: 6px; }"
+            "QProgressBar::chunk { background: #3B82F6;"
+            " border-radius: 6px; }")
+        lay.addWidget(bar)
+        lay.addStretch(1)
+        # Centre on the primary screen.
+        try:
+            geo = app.primaryScreen().availableGeometry()
+            w.move(geo.center().x() - w.width() // 2,
+                   geo.center().y() - w.height() // 2)
+        except Exception:
+            pass
+        w.show()
+        app.processEvents()
+        w._stage_label = stage
+        return w
+    except Exception as e:
+        print(f"[launcher] splash failed (continuing): {e}")
+        return None
+
+
+def _splash_stage(app, splash, text):
+    try:
+        if splash is not None:
+            splash._stage_label.setText(text)
+        app.processEvents()
+    except Exception:
+        pass
 
 
 def main():
+    # QApplication + splash FIRST: something on screen within a
+    # second, stage updates through engine/window construction.
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(sys.argv)
+    app.setApplicationName("Puck Dynasty")
+    app.setOrganizationName("Puck Dynasty")
+    splash = _make_splash(app)
+    _splash_stage(app, splash, "Loading game engine\u2026")
     game = None
     try:
         # Create a real GameManager instance (UI-agnostic, no Tkinter needed)
@@ -37,10 +225,45 @@ def main():
         game = GameManager()
         print(f"GameManager created for native UI ({len(game.league.teams)} teams)")
     except Exception as e:
+        # Fail loud: continuing with game=None strands the player on a
+        # setup wizard with no teams and no explanation.
         print(f"Game init failed: {e}")
         import traceback
         traceback.print_exc()
-    sys.exit(run(game=game))
+        path = None
+        try:
+            from crash_report import write_crash_report
+            path = write_crash_report(e, context="game init")
+        except Exception:
+            pass
+        try:
+            from PySide6.QtWidgets import QApplication, QMessageBox
+            _app = QApplication.instance() or QApplication(sys.argv)
+            QMessageBox.critical(
+                None, "Puck Dynasty could not start",
+                "The game engine failed to start, so there is no "
+                "career to set up yet.\n\n"
+                + (f"A crash report was saved to:\n{path}\n\n"
+                   "Please attach it to your beta report."
+                   if path else
+                   "Please report this, noting that it happened on "
+                   "launch before the setup wizard."))
+        except Exception:
+            pass
+        sys.exit(1)
+    _splash_stage(app, splash, "Building the front office\u2026")
+    try:
+        run_fn = _import_run()
+    except ImportError as e:
+        print("=" * 70)
+        print("ERROR: PySide6 is required to run the native UI but is "
+              "not installed.")
+        print("Install the native dependencies with:")
+        print("    pip install -r requirements.txt")
+        print(f"(ImportError: {e})")
+        print("=" * 70)
+        sys.exit(1)
+    sys.exit(run_fn(game=game, app=app, splash=splash))
 
 
 if __name__ == "__main__":

@@ -18,7 +18,12 @@ fidelities"):
     near the real ~6.
 
 Outcomes:
-  FREEZE  -- goalie covers / puck out of play: faceoff (existing path).
+  FREEZE  -- goalie covers: faceoff (existing path).
+  OUT_OF_PLAY -- puck over glass / out of play (pass7 laneB spec a,
+             qa_struct6_laneB REPORT patch spec 1): whistle,
+             defending-team end-zone faceoff. Miss/block rows only;
+             spatial census 5.88 over-glass + 0.97 out-of-play/game
+             was the bulk FO-gap stoppage class.
   DEFENSE -- defending team gains clean possession (clears/breakouts next).
   LOOSE   -- puck loose: both teams battle (existing _resolve_loose_puck_battle).
   RETAIN  -- attacking team keeps O-zone possession (the old default).
@@ -40,11 +45,17 @@ Personality channels (additive, never overridden):
 import random
 
 FREEZE = "freeze"
+OUT_OF_PLAY = "out_of_play"
 DEFENSE = "defense"
 LOOSE = "loose"
 RETAIN = "retain"
 
-OUTCOMES = (FREEZE, DEFENSE, LOOSE, RETAIN)
+OUTCOMES = (FREEZE, OUT_OF_PLAY, DEFENSE, LOOSE, RETAIN)
+
+# Shipped-default pin (pass7 verdict sets this; GameSim.
+# OVER_GLASS_ENABLED must match -- struct7 guard pins consistency).
+# False = legacy rows exactly (paired-baseline arm / revert).
+OVER_GLASS_ENABLED = True  # pass7 deftag ship (disclosed deviation)
 
 # Base outcome mix per shot result. Rows sum to 1.0.
 # save: the old code froze ~9% and retained ~91% -- every stop chained into
@@ -57,14 +68,65 @@ OUTCOMES = (FREEZE, DEFENSE, LOOSE, RETAIN)
 # miss:  rim-arounds are usually retrieved or go loose; rarely a whistle.
 # block: blocks spray pucks loose; the shooter almost never keeps it clean.
 _BASE = {
-    "save":  {FREEZE: 0.28, DEFENSE: 0.20, LOOSE: 0.12, RETAIN: 0.40},
-    "miss":  {FREEZE: 0.04, DEFENSE: 0.24, LOOSE: 0.37, RETAIN: 0.35},
-    "block": {FREEZE: 0.00, DEFENSE: 0.28, LOOSE: 0.47, RETAIN: 0.25},
+    "save":  {FREEZE: 0.28, OUT_OF_PLAY: 0.00, DEFENSE: 0.20,
+              LOOSE: 0.12, RETAIN: 0.40},
+    "miss":  {FREEZE: 0.04, OUT_OF_PLAY: 0.00, DEFENSE: 0.24,
+              LOOSE: 0.37, RETAIN: 0.35},
+    "block": {FREEZE: 0.00, OUT_OF_PLAY: 0.00, DEFENSE: 0.28,
+              LOOSE: 0.47, RETAIN: 0.25},
+}
+# Pass7 spec rows: miss OUT_OF_PLAY .24 taken from loose/retain
+# (.12 each), block .15 from loose/retain; rows sum to 1.0.
+# Prototype was miss.25/block.15 conditional post-handler; these
+# rows approximate it and neighbours are re-measured on landing.
+_BASE_OVER_GLASS = {
+    "save":  dict(_BASE["save"]),
+    "miss":  {FREEZE: 0.04, OUT_OF_PLAY: 0.24, DEFENSE: 0.24,
+              LOOSE: 0.25, RETAIN: 0.23},
+    "block": {FREEZE: 0.00, OUT_OF_PLAY: 0.15, DEFENSE: 0.28,
+              LOOSE: 0.37, RETAIN: 0.20},
 }
 
 
+def _apply_retain_shift(p, retain_shift):
+    """Extra-man retrieval (pass8 laneB, qa_struct8_laneB/PREREG).
+
+    The base tables are manpower-blind: a 5v4 attack retrieves
+    rim-arounds/block spray at the same rate as 5v5, though the
+    PK box cannot chase. Positive retain_shift moves that much
+    probability mass from DEFENSE+LOOSE (proportional) to
+    RETAIN; negative (shorthanded attack) moves RETAIN mass to
+    DEFENSE+LOOSE proportional. FREEZE/OUT_OF_PLAY (whistles)
+    untouched. 0.0 = legacy tables exactly, no RNG change.
+    Mass conserved; bounded by available source mass."""
+    try:
+        s = max(-0.4, min(0.4, float(retain_shift)))
+    except (TypeError, ValueError):
+        return p
+    if not s:
+        return p
+    if s > 0:
+        src = p[DEFENSE] + p[LOOSE]
+        move = min(s, src)
+        if src > 0 and move > 0:
+            p[DEFENSE] -= move * p[DEFENSE] / src
+            p[LOOSE] -= move * p[LOOSE] / src
+            p[RETAIN] += move
+    else:
+        move = min(-s, p[RETAIN])
+        dst = p[DEFENSE] + p[LOOSE]
+        if move > 0:
+            p[RETAIN] -= move
+            if dst > 0:
+                p[DEFENSE] += move * p[DEFENSE] / dst
+                p[LOOSE] += move * p[LOOSE] / dst
+            else:
+                p[LOOSE] += move
+    return p
+
+
 def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
-               rng=None):
+               rng=None, over_glass=None, retain_shift=0.0):
     """Decide the puck's fate after a resolved shot.
 
     result: "save" | "miss" | "block".
@@ -73,10 +135,14 @@ def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
     rebound_shift: goalie-personality delta; positive moves probability
         from freeze to retain (scrambler kicking out rebounds), negative
         the reverse (technician swallowing pucks).
-    Returns one of FREEZE / DEFENSE / LOOSE / RETAIN.
+    retain_shift: manpower retrieval delta (see _apply_retain_shift);
+        positive on the power play, negative shorthanded, 0 legacy.
+    Returns one of FREEZE / OUT_OF_PLAY / DEFENSE / LOOSE / RETAIN.
     """
     r = rng.random if rng else random.random
-    table = _BASE.get(result, _BASE["save"])
+    _og = OVER_GLASS_ENABLED if over_glass is None else over_glass
+    _tables = _BASE_OVER_GLASS if _og else _BASE
+    table = _tables.get(result, _tables["save"])
     p = dict(table)
 
     try:
@@ -98,6 +164,7 @@ def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
         move = min(s, p[FREEZE]) if s > 0 else -min(-s, p[RETAIN])
         p[FREEZE] -= move
         p[RETAIN] += move
+    p = _apply_retain_shift(p, retain_shift)
 
     total = sum(p.values())
     if total <= 0:
@@ -111,9 +178,12 @@ def after_shot(result, quality=0.4, freeze_mult=1.0, rebound_shift=0.0,
 
 
 def retain_probability(result="save", quality=0.4, freeze_mult=1.0,
-                       rebound_shift=0.0):
+                       rebound_shift=0.0, over_glass=None,
+                       retain_shift=0.0):
     """Expected P(RETAIN) -- for tuning/diagnostics without sampling."""
-    table = dict(_BASE.get(result, _BASE["save"]))
+    _og = OVER_GLASS_ENABLED if over_glass is None else over_glass
+    _tables = _BASE_OVER_GLASS if _og else _BASE
+    table = dict(_tables.get(result, _tables["save"]))
     try:
         q = max(0.0, min(1.0, float(quality)))
     except (TypeError, ValueError):
@@ -131,5 +201,6 @@ def retain_probability(result="save", quality=0.4, freeze_mult=1.0,
         move = min(s, table[FREEZE]) if s > 0 else -min(-s, table[RETAIN])
         table[FREEZE] -= move
         table[RETAIN] += move
+    table = _apply_retain_shift(table, retain_shift)
     total = sum(table.values())
     return table[RETAIN] / total if total > 0 else 0.0

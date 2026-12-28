@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButton, QComboBox,
     QTabWidget, QTextBrowser, QProgressBar,
     QGraphicsView, QGraphicsScene, QGraphicsEllipseItem,
-    QGraphicsRectItem, QTableWidget, QTableWidgetItem, QHeaderView,
+    QGraphicsRectItem, QGraphicsTextItem, QTableWidget,
+    QTableWidgetItem, QHeaderView,
     QScrollArea, QWidget, QVBoxLayout, QFrame,
 )
 from PySide6.QtCore import Qt, QTimer, QRectF
@@ -33,9 +34,12 @@ from PySide6.QtGui import (
     QBrush, QColor, QPen, QPainter, QPainterPath, QKeySequence, QShortcut,
 )
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from ..dialogs.boxscore import BoxscoreDialog
 from native_ui.safe import safe_call
+from native_ui.watch_ledger import WatchLedger, reconcile as _ledger_reconcile, stat_line as _stat_line
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ----------------------------------------------------------------------
@@ -50,6 +54,55 @@ _HIGHLIGHT_TYPES = {"goal", "hit", "penalty", "fight", "milestone",
 # Pacing (web _PACE parity): seconds of held "beat" per event type.
 _PACE = {"goal": 2.0, "fight": 2.0, "penalty": 1.2, "period_end": 1.5,
          "period_start": 1.0, "milestone": 1.0}
+# Beta11 lane G presentation pacing. The old pump drained 40 events per
+# 100ms and rendered the physics frame at the latest fed t: presentation
+# rate was whatever the sim thread + GUI blockage allowed (measured
+# 0.25fps effective in live footage, frozen chunks 2.4-4.7s, clock
+# jumping 15-85 game-s per wall-s). A presentation clock replaced it.
+#
+# Beta12 lane A (Caleb beta11 footage: "The animations dont keep up with
+# the commentary. Every player and puck seems to be moving in slow
+# motion"): beta11's uniform 6 game-s/wall-s clock raced commentary
+# (61% of line gaps <0.2 wall-s, 59% of lines before the previous
+# visual completed -- qa_beta12_laneA) while engine motion caps were
+# ~half real hockey speed in game-time (median skater 2.0 ft/game-s).
+# Now: engine speeds are real hockey speeds (visualizer_engine
+# calibration), the base clock is PRESENT_RATE game-s/wall-s at 1x,
+# and PresentationSync time-warps it -- slowing while a visual event
+# completes / commentary queues, fast-forwarding dead gaps -- with
+# each commentary line released at its visual start and the next line
+# waiting for visual completion + a readable dwell.  Speed labels are
+# multipliers on that base (full game roughly
+# 12 wall-min with dead time compressed; 2x/4x scale clock AND
+# dwell together so sync holds at every speed).
+# Beta13 lane A: base 4.0 -> 4.6 (footage eff. clock was 4.37 vs ~6
+# old design; sweep in qa_beta13_laneA), highlights flush the stale
+# routine queue so GOAL text/score/shots/banner land atomically, and
+# the scorebug score/shots derive ONLY from released ledger events
+# (_handle_event), never the physics snapshot -- beta12's snapshot
+# score flipped ~2 wall-s before the GOAL line in footage.  The
+# snapshot still supplies positions/period/clock (clock = present_t,
+# dwell never lies to it).
+try:
+    from visualizer_engine import PresentationSync as _PresentationSync
+except Exception:  # engine unavailable: uniform-clock fallback below
+    _PresentationSync = None
+try:
+    from native_ui.widgets.visualizer_qt import (
+        TrailBuffer as _TrailBuffer,
+        authoritative_ring_pid as _authoritative_ring_pid,
+        clamp_goalie_out_of_net as _clamp_goalie_out_of_net,
+        NET_BOXES as _NET_BOXES,
+        STOPPAGE_TYPES as _STOPPAGE_TYPES)
+except Exception:  # adapter unavailable: trail/ring degrade to off
+    _TrailBuffer = None
+    _authoritative_ring_pid = lambda snap: None
+    _clamp_goalie_out_of_net = lambda x, y: (x, y)
+    _NET_BOXES = ((8.6, 39.5, 11.0, 45.5), (189.0, 39.5, 191.4, 45.5))
+    _STOPPAGE_TYPES = frozenset({"faceoff", "period_start"})
+PRESENT_RATE = 5.0   # must match visualizer_engine.PRESENT_BASE_RATE
+PRESENT_LOOKAHEAD = 15.0   # game-s fed ahead of the clock (peek window)
+PRESENT_FEED_BUDGET = 240  # events fed per pump tick (bounds GUI block)
 
 # In-game tactics whiteboard categories (mainline pbp_visual_sim parity:
 # (team.tactics key, short label, tactics.py catalog attribute)).
@@ -74,7 +127,7 @@ class _ClickLabel(QLabel):
 
     def mousePressEvent(self, event):
         try:
-            if callable(self.on_click):
+            if event.button() == Qt.LeftButton and callable(self.on_click):
                 self.on_click()
         except Exception as e:
             print(f"[watch] strip click failed: {e}")
@@ -127,12 +180,12 @@ def _momentum_reading(sim, mom, home_name, away_name):
 
 def _tension_color(v):
     if v >= 75:
-        return "#ff6b6b"
+        return TOKENS["danger_light"]
     if v >= 50:
-        return "#ff9f5c"
+        return TOKENS["orange"]
     if v >= 25:
-        return "#ffd166"
-    return "#7bc96f"
+        return TOKENS["gold"]
+    return TOKENS["good_light"]
 
 
 def _tension_mood(v):
@@ -250,6 +303,46 @@ def _fmt_clock(seconds):
         return "0:00"
 
 
+import re as _re
+_CLOCK_PREFIX = _re.compile(r"^(?:P\d|OT|SO) \d+:\d{2} ")
+
+
+def _readable_on(fill):
+    """Black or white, whichever reads on `fill` (lane I tokens).
+
+    Home numbers were always near-white: on a light team colour they
+    washed out on white ice (tester defect 3).
+    """
+    try:
+        lum = (0.299 * fill.red() + 0.587 * fill.green()
+               + 0.114 * fill.blue()) / 255.0
+    except Exception:
+        lum = 0.0
+    return QColor("#10131c") if lum > 0.55 else QColor("#ffffff")
+
+
+def _strip_clock_prefix(text):
+    """Drop a leading 'P1 18:52 ' from display text.
+
+    Beta11 lane I single-clock rule: the scorebug is the only clock on
+    the Visual tab. Ticker/PBP-strip entries are history; showing their
+    own timestamps next to the scorebug read as three clocks lying
+    (tester defect 2). The Text tab keeps full timestamps.
+    """
+    return _CLOCK_PREFIX.sub("", str(text or ""), count=1)
+
+
+_TAG = _re.compile(r"<[^>]+>")
+
+
+def _plain_no_clock(html):
+    """Event HTML -> plain text with no clock prefix (ticker/strip)."""
+    plain = _TAG.sub("", str(html or ""))
+    for icon in ("🚨 ", "🥊 ", "⭐ "):
+        plain = plain.replace(icon, "")
+    return _strip_clock_prefix(plain.strip())
+
+
 def _period_label(p):
     try:
         p = int(p)
@@ -290,10 +383,10 @@ def _is_goalie(p):
 # Rink drawing (shared by the visualizer and the shot chart)
 # ----------------------------------------------------------------------
 
-_ICE = QColor("#eef1f6")
-_ICE_EDGE = QColor("#c8d2e0")
-_RED = QColor("#d0342c")
-_BLUE = QColor("#2b5fc7")
+_ICE = QColor(TOKENS["text"])
+_ICE_EDGE = QColor(TOKENS["text_soft"])
+_RED = QColor(TOKENS["danger"])
+_BLUE = QColor(TOKENS["accent"])
 
 
 def draw_rink(scene):
@@ -301,7 +394,7 @@ def draw_rink(scene):
     try:
         # Dark backdrop + ice surface
         bg = QGraphicsRectItem(-14, -14, RINK_L + 28, RINK_W + 28)
-        bg.setBrush(QBrush(QColor("#0b0f1a")))
+        bg.setBrush(QBrush(QColor(TOKENS["bg"])))
         bg.setPen(QPen(Qt.NoPen))
         bg.setZValue(-10)
         scene.addItem(bg)
@@ -340,21 +433,35 @@ def draw_rink(scene):
                                  QPen(Qt.NoPen), QBrush(_RED))
             d.setZValue(-8)
 
-        # Creases (light blue half-discs at each net)
+        # Creases (light blue half-discs at each net, bulging toward
+        # centre ice). Lane I: arcTo angles were wrong -- right crease
+        # drew outside the boards, left was a sliver.
         for gx, flip in ((11, 1), (189, -1)):
             crease = QPainterPath()
-            crease.moveTo(gx, RINK_W / 2 - 6)
-            crease.arcTo(QRectF(gx - 6 * flip, RINK_W / 2 - 6, 12, 12),
-                         270 if flip == 1 else 90, 180)
+            # Semicircle: diameter on the goal line, arc into the rink.
+            # Qt arc angles: 0=east, counter-clockwise positive in
+            # math coords but y is flipped, so sweep accordingly.
+            if flip == 1:   # left net: arc toward +x
+                crease.arcMoveTo(QRectF(gx - 6, RINK_W / 2 - 6, 12, 12), 90)
+                crease.arcTo(QRectF(gx - 6, RINK_W / 2 - 6, 12, 12),
+                             90, -180)
+            else:           # right net: arc toward -x
+                crease.arcMoveTo(QRectF(gx - 6, RINK_W / 2 - 6, 12, 12), 270)
+                crease.arcTo(QRectF(gx - 6, RINK_W / 2 - 6, 12, 12),
+                             270, -180)
             crease.closeSubpath()
             it = scene.addPath(crease, QPen(_BLUE, 0.6),
                                QBrush(QColor(173, 206, 250, 120)))
             it.setZValue(-7)
 
-        # Nets
-        for gx in (10, 188):
-            net = scene.addRect(gx, RINK_W / 2 - 3, 2, 6,
-                                QPen(Qt.NoPen), QBrush(_RED))
+        # Nets: behind the goal line (shared NET_BOXES geometry --
+        # straddling the line read as the goalie token half-clipped
+        # by the net in beta21/22 footage). Frame + pale mesh so the
+        # token (z=2, above) never looks cut by it.
+        for x0, y0, x1, y1 in _NET_BOXES:
+            net = scene.addRect(x0, y0, x1 - x0, y1 - y0,
+                                QPen(_RED, 0.7),
+                                QBrush(QColor(220, 60, 60, 70)))
             net.setZValue(-6)
     except Exception as e:
         print(f"[watch] draw_rink failed: {e}")
@@ -500,7 +607,10 @@ def _ensure_live_sim(game):
             _watch["error"] = "Could not resolve the next game's teams."
             return None
         try:
-            from simulation import GameSim
+            # Beta16: spatial authoritative sim (EHM framework).
+            # Watched result may differ from bulk sim (Caleb approved);
+            # coach calls land live because sim paces with presentation.
+            from spatial_hockey_engine import SpatialHockeySim as GameSim
         except Exception as e:
             _watch["error"] = f"Sim engine unavailable: {e}"
             return None
@@ -512,8 +622,12 @@ def _ensure_live_sim(game):
         # (neither codebase lets users watch playoff games today).
         # Regular-season entries get (False, 0) -- behavior unchanged.
         _po, _sg = _playoff_context(entry)
-        sim = GameSim(home, away, high_fidelity=True,
-                      is_playoff=_po, series_game=_sg)
+        # S1: actual preseason flag -- exhibitions must not flush
+        # season stats (GameSim snapshots/restores when preseason).
+        from .schedule import _entry_preseason
+        preseason = _entry_preseason(entry)
+        sim = GameSim(home, away, is_playoff=_po, series_game=_sg,
+                      preseason=preseason)
         try:
             sim.league = safe_call(
                 lambda: getattr(gm, "league", None),
@@ -560,7 +674,12 @@ def _ensure_live_sim(game):
             # notable_events) -- the canonical inputs for result processing.
             run_result = None
             try:
-                run_result = sim.run()
+                def _pace():
+                    with _watch_lock:
+                        if _watch.get("pace_pause"):
+                            return 0.0
+                        return float(_watch.get("pace_rate", 5.0))
+                run_result = sim.run_paced(_pace)
             except Exception as e:
                 try:
                     q.put({"type": "sim_error", "error": str(e)})
@@ -580,7 +699,8 @@ def _ensure_live_sim(game):
                     q.put({"type": "game_end", "home_score": hs,
                            "away_score": aws, "period": per})
                     _finish_sim(game, sim, home, away, hs, aws,
-                                per, game_date, run_result)
+                                per, game_date, run_result,
+                                preseason=preseason)
                 except Exception as e:
                     print(f"[watch] finish failed: {e}")
                 with _watch_lock:
@@ -590,6 +710,7 @@ def _ensure_live_sim(game):
             thread=None, queue=q, sim=sim, events=[],
             done=False, error=None, game=game,
             home=home, away=away, date=game_date,
+            preseason=preseason,
             home_name=_team_name(home), away_name=_team_name(away),
             home_abbr=_abbr(_team_name(home)),
             away_abbr=_abbr(_team_name(away)),
@@ -723,7 +844,7 @@ def _mark_schedule_watched(gm, today, hn, an, hs, aws):
 
 
 def _finish_sim(game, sim, home_team, away_team, hs, aws, period,
-                game_date, run_result=None):
+                game_date, run_result=None, preseason=None):
     """Never raises: fail-closed finish (OBS-3).
 
     Any unexpected failure leaves the game UN-watched and records a loud
@@ -732,7 +853,8 @@ def _finish_sim(game, sim, home_team, away_team, hs, aws, period,
     """
     try:
         _finish_sim_impl(game, sim, home_team, away_team, hs, aws,
-                         period, game_date, run_result)
+                         period, game_date, run_result,
+                         preseason=preseason)
     except Exception as e:
         _set_finish_alert(
             "⚠️ The watched game could not be recorded "
@@ -742,7 +864,10 @@ def _finish_sim(game, sim, home_team, away_team, hs, aws, period,
 
 
 def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
-                     game_date, run_result=None):
+                     game_date, run_result=None, preseason=None):
+    if preseason is None:
+        # Fall back to the sim's own flag (set at construction).
+        preseason = bool(getattr(sim, "preseason", False))
     """Record the watched result canonically, then flag the entry watched.
 
     OBS-3 atomicity (fail-closed): the result is processed FIRST, the
@@ -826,7 +951,7 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
         try:
             _proc(today, home_team, away_team, winner, loser,
                   (hs, aws), events, notable, sim,
-                  stats_from_events=False, preseason=False)
+                  stats_from_events=False, preseason=bool(preseason))
             recorded = True
         except Exception as e:
             _set_finish_alert(
@@ -888,7 +1013,8 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
                 upd = getattr(gm, "_update_standings_fast", None)
                 if callable(upd):
                     upd(home_team, away_team, winner, (hs, aws),
-                        went_to_ot=(went_ot or went_so), preseason=False)
+                        went_to_ot=went_ot, shootout=went_so,
+                        preseason=bool(preseason))
             recorded = _fallback_recorded
         except Exception as e:
             if _fallback_recorded:
@@ -923,7 +1049,7 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
         try:
             _credit = getattr(gm, "_credit_nhl_games_played", None)
             if callable(_credit):
-                _credit(home_team, away_team, preseason=False)
+                _credit(home_team, away_team, preseason=bool(preseason))
         except Exception:
             pass
         try:
@@ -1008,7 +1134,7 @@ def _event_text(ev):
     t = str(ev.get("type", ""))
     clk = _fmt_clock(ev.get("clock", 0))
     pl = _period_label(ev.get("period", 1))
-    pre = f'<span style="color:#8b95ab">{pl} {clk}</span> '
+    pre = f'<span style="color:{TOKENS["muted2"]}">{pl} {clk}</span> '
     if t == "game_start":
         return (pre + f"<b>Puck drop: {ev.get('away_team','')} at "
                 f"{ev.get('home_team','')}</b>", True)
@@ -1031,10 +1157,10 @@ def _event_text(ev):
                 f"{_shot_detail(ev)}{by}.", False)
     if t == "goal":
         a = ev.get("assists") or []
-        al = (" <span style=\"color:#8b95ab\">(assists: "
+        al = (f" <span style=\"color:{TOKENS["muted2"]}\">(assists: "
               f"{', '.join(_player_name(x) for x in a)})</span>") if a else ""
-        score = (f" <b>{ev.get('home_score', 0)}–"
-                 f"{ev.get('away_score', 0)}</b>")
+        score = (f" <b>{ev.get('away_score', 0)}–"
+                 f"{ev.get('home_score', 0)}</b> (away–home)")
         en = " <b>(empty net)</b>" if ev.get("empty_net") else ""
         return (pre + "🚨 <b>GOAL — "
                 f"{_player_name(ev.get('shooter'))}</b>"
@@ -1068,13 +1194,57 @@ def _event_text(ev):
     if t == "save":
         q = ev.get("shot_quality")
         qd = f" ({q} danger)" if q else ""
-        return (pre + f"Save — <b>{_player_name(ev.get('goaltender'))}</b>"
+        # Beta13: sim emits goalie=, watch read goaltender= -- every
+        # save read "Save — Unknown" (20/20 on seed-7 stream, and in
+        # beta12 footage).  Accept both field names.
+        goalie = ev.get("goalie") or ev.get("goaltender")
+        return (pre + f"Save — <b>{_player_name(goalie)}</b>"
                 f"{qd}.", False)
+    if t == "pass":
+        # Beta13: pass is 64% of commentary lines and every one read
+        # "pass." (537/537 identical, seed-7) -- identical repeats
+        # read as a ~10 wall-s centre hold in beta12 footage even
+        # though lines were releasing.  The sim already enriches
+        # pass events with named, subtype-varied commentary
+        # (commentary_micro_events, deterministic); use it.  Pure
+        # function of the event: same ev, same text, every renderer.
+        comm = ev.get("commentary")
+        if comm:
+            return pre + str(comm), False
+        passer = _player_name(ev.get("passer"))
+        receiver = _player_name(ev.get("receiver"))
+        if ev.get("completed") is False:
+            inter = ev.get("interceptor")
+            if inter:
+                return (pre + f"Picked off — <b>{_player_name(inter)}</b>"
+                        f" reads {passer}'s pass.", False)
+            return pre + f"{passer}'s pass doesn't connect.", False
+        return pre + f"{passer} to {receiver}.", False
+    if t == "battle":
+        winner = ev.get("winner")
+        a = _player_name(ev.get("player_a"))
+        b = _player_name(ev.get("player_b"))
+        if winner:
+            return (pre + f"Board battle — <b>{_player_name(winner)}</b>"
+                    f" comes away with it.", False)
+        return pre + f"Board battle: {a} vs {b}.", False
+    if t == "goalie_freeze":
+        goalie = ev.get("goalie") or ev.get("goaltender")
+        return (pre + f"<b>{_player_name(goalie)}</b> freezes the puck.",
+                False)
+    if t == "line_change":
+        return (pre + f'<span style="color:{TOKENS["muted2"]}">'
+                f"Line change.</span>", False)
     if t == "faceoff":
-        return pre + '<span style="color:#8b95ab">Faceoff.</span>', False
+        winner = ev.get("winner_player")
+        if winner:
+            return (pre + f'<span style="color:{TOKENS["muted2"]}">'
+                    f"Faceoff — {_player_name(winner)} wins it.</span>",
+                    False)
+        return pre + f'<span style="color:{TOKENS["muted2"]}">Faceoff.</span>', False
     if t == "sim_error":
         return pre + f"<b>Sim error:</b> {ev.get('error', '')}", True
-    return (pre + f'<span style="color:#8b95ab">'
+    return (pre + f'<span style="color:{TOKENS["muted2"]}">'
             f"{t.replace('_', ' ')}.</span>", False)
 
 
@@ -1112,7 +1282,7 @@ class WatchScreen(BaseScreen):
         self._watching = False
         self._paused = False
         self._finished = False
-        self._speed = 2.0
+        self._speed = 1.0  # Lane C clean default (was 2x)
         self._follow_puck = False
         self._follow_player_pid = None  # str(pid) the camera follows
         self._hold_until = 0.0
@@ -1124,6 +1294,8 @@ class WatchScreen(BaseScreen):
         self._puck_item = None
         self._text_count = 0
         self._last_box_refresh = 0.0
+        self._box_head = None  # pass11: live box header label
+        self._box_head_text = ""
         # D-11 (mainline pbp_visual_sim parity): live game-state meters.
         self._winprob = 0.5         # home win probability
         self._shots = {"home": 0, "away": 0}
@@ -1136,6 +1308,37 @@ class WatchScreen(BaseScreen):
         self._matchup_tick = 0.0
         self._fast_forward = False  # sim-to-end: drain the queue instantly
         self._suppress_beats = False
+        # Beta11 lane G presentation clock state.
+        self._pending = []          # received events, release order
+        self._feed_i = 0            # fed into physics engine up to here
+        self._release_i = 0         # released to UI up to here
+        self._present_t = 0.0       # presentation clock, game-seconds
+        self._max_event_t = 0.0     # highest event t received
+        self._present_last_wall = None
+        self._slow_until = 0.0      # big-moment slow-mo (wall time)
+        self._slow_factor = 1.0
+        # Beta12 lane A event-driven sync state.
+        self._sync = _PresentationSync() if _PresentationSync else None
+        self._sync_fed_i = 0        # pending fed into sync up to here
+        self._sync_ready = deque()  # sync-released, awaiting pump order
+        self._bob_phase = {}        # pid -> stride phase (display bob)
+        self._prev_disp = {}        # pid -> last displayed (x, y)
+        self._released_texts = deque(maxlen=40)
+        # Beta11 lane I: presented (released) non-skate events + counts.
+        # Stats overlay / shot chart / box score read THESE, never
+        # _watch["events"] or sim.game_stats -- the sim thread runs
+        # ahead, so those showed the future (Final during P1).
+        # Pass 3: one event ledger (native_ui.watch_ledger).  Header,
+        # overlay, chart, live box and scoring summary are all
+        # projections of it; _score/_shots/_released_events/
+        # _presented_counts alias its dicts so existing readers see
+        # ledger state, never a second counter.
+        self._ledger = WatchLedger()
+        self._released_events = self._ledger.events
+        self._presented_counts = self._ledger.counts
+        self._score = self._ledger.score
+        self._shots = self._ledger.shots
+        self._snap_members = None   # last rendered on-ice pid set
         self._home_name = ""
         self._away_name = ""
         # D-11: in-game tactics whiteboard state (mainline parity).
@@ -1143,11 +1346,39 @@ class WatchScreen(BaseScreen):
         self._tac_response_text = ""
         self._tac_built = False
         self._card_dialog = None    # player-card popup (InGamePopup port)
+        self._three_stars_dialog = None  # closed on hideEvent
+        # Beta closure: physics visualizer (rink_geometry +
+        # visualizer_engine via PhysicsVisualizer), banner, labels, FX.
+        self._physics = None
+        self._label_mode = "numbers"
+        self._fx_on = True  # beta14 puck trace default (EHM readability)
+        self._trail_items = []
+        # Beta15 lane B: capped/fading trail that clears on stoppage
+        # resets (was 48 full-alpha segments joined across the rink
+        # at a faceoff).  Burst rings expire (were permanent).
+        self._trail = _TrailBuffer() if _TrailBuffer else None
+        self._burst_items = []   # [(item, born_wall, x, y)]
+        self._ring_pid = None    # single authoritative ring owner
         super().__init__(game, main_window, parent)
 
         self._pump_timer = QTimer(self)
-        self._pump_timer.setInterval(100)
+        self._pump_timer.setInterval(50)
         self._pump_timer.timeout.connect(self._pump)
+        # Lane C smoothness: snapshots arrive at 10Hz; tokens used to
+        # teleport between them (choppiness = immersion killer). A 60fps
+        # render timer eases tokens/puck toward the latest snapshot.
+        self._targets = {}      # pid -> (x, y)
+        self._puck_target = None
+        self._carrier_pid = None
+        self._carrier_ring = None
+        self._strength = ""
+        self._render_timer = QTimer(self)
+        self._render_timer.setInterval(16)
+        self._render_timer.setTimerType(Qt.PreciseTimer)
+        self._render_timer.timeout.connect(self._interp_tick)
+        # NOT started here: 60fps forever (even hidden/finished) was
+        # the audit's watch-timer leak. showEvent starts it,
+        # hideEvent/_finish stop it.
 
         # Keyboard: Space = pause, C = camera (web parity).
         QShortcut(QKeySequence(Qt.Key_Space), self,
@@ -1164,6 +1395,12 @@ class WatchScreen(BaseScreen):
         self._scorebug = QLabel("—")
         self._scorebug.setObjectName("dialog-title")
         self._scorebug.setAlignment(Qt.AlignCenter)
+        # Pass11 defect 2: PP pill clipped at right edge ("[PP BUF 5")
+        # when the one-line rich text exceeded the label width.
+        # Word-wrap lets the pill drop to a second centred line
+        # instead of clipping; minimum width 0 so layout can shrink.
+        self._scorebug.setWordWrap(True)
+        self._scorebug.setMinimumWidth(0)
         self._layout.addWidget(self._scorebug)
 
         # D-11 (mainline pbp_visual_sim parity): live game-state strips --
@@ -1182,7 +1419,7 @@ class WatchScreen(BaseScreen):
         strip.addWidget(QLabel("Win prob:"))
         strip.addWidget(self._winprob_bar)
         self._winprob_label = QLabel("50%")
-        self._winprob_label.setStyleSheet("font-weight: bold;")
+        style_text(self._winprob_label, None, None, "bold")
         strip.addWidget(self._winprob_label)
         strip.addSpacing(8)
         self._mom_bar = QProgressBar()
@@ -1210,25 +1447,30 @@ class WatchScreen(BaseScreen):
         self._matchup_label.setToolTip("Live line matchup / shadowing")
         strip.addWidget(self._matchup_label)
         strip.addStretch()
-        self._layout.addLayout(strip)
+        # Lane C EHM-clean default (Dec23 visual): winprob/momentum/
+        # tension/matchup strip is opt-in, not default clutter.
+        self._strip_widget = QWidget()
+        self._strip_widget.setLayout(strip)
+        self._strip_widget.hide()
+        self._layout.addWidget(self._strip_widget)
         # Collapsible driver panels (mainline momentum/tension panels).
         self._momentum_panel = QLabel("")
         self._momentum_panel.setWordWrap(True)
-        self._momentum_panel.setStyleSheet(
-            "color: #aeb6c8; font-size: 12px; padding: 2px 4px;")
+        style_text(self._momentum_panel, "muted", 12, None, extra="padding: 2px 4px;")
         self._momentum_panel.hide()
         self._layout.addWidget(self._momentum_panel)
         self._tension_panel = QLabel("")
         self._tension_panel.setWordWrap(True)
-        self._tension_panel.setStyleSheet(
-            "color: #aeb6c8; font-size: 12px; padding: 2px 4px;")
+        style_text(self._tension_panel, "muted", 12, None, extra="padding: 2px 4px;")
         self._tension_panel.hide()
         self._layout.addWidget(self._tension_panel)
 
-        # Controls
+        # Controls: ONE row (lane I, defect 14). Was two rows + a
+        # status line + tabs before the rink; rink was ~55% width.
         ctrl = QHBoxLayout()
-        ctrl.setSpacing(8)
-        self._btn_start = QPushButton("▶ Watch Next Game")
+        ctrl.setSpacing(5)
+        ctrl.setContentsMargins(0, 2, 0, 2)
+        self._btn_start = QPushButton("▶ Watch Next")
         self._btn_start.setObjectName("primary-btn")
         self._btn_start.setCursor(Qt.PointingHandCursor)
         self._btn_start.clicked.connect(self._start)
@@ -1237,11 +1479,12 @@ class WatchScreen(BaseScreen):
         self._btn_pause = QPushButton("⏸ Pause")
         self._btn_pause.setCursor(Qt.PointingHandCursor)
         self._btn_pause.setEnabled(False)
+        self._btn_pause.setToolTip("Start the game first, then pause")
         self._btn_pause.clicked.connect(self._toggle_pause)
         ctrl.addWidget(self._btn_pause)
 
         # D-11: sim-to-end (mainline PBPVisualSim._sim_to_end parity).
-        self._btn_simend = QPushButton("⏩ Sim to End")
+        self._btn_simend = QPushButton("⏩ Sim End")
         self._btn_simend.setCursor(Qt.PointingHandCursor)
         self._btn_simend.setEnabled(False)
         self._btn_simend.setToolTip("Skip ahead: consume the rest of the "
@@ -1251,16 +1494,26 @@ class WatchScreen(BaseScreen):
 
         ctrl.addWidget(QLabel("Speed:"))
         self._speed_box = QComboBox()
-        for label, val in (("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0),
-                           ("4×", 4.0)):
+        for label, val in (("Auto", 0.0), ("0.5×", 0.5), ("1×", 1.0),
+                           ("2×", 2.0), ("4×", 4.0)):
             self._speed_box.addItem(label, val)
-        self._speed_box.setCurrentIndex(2)
+        self._speed_box.setCurrentIndex(2)  # 1x clean default
+        # Tooltip generated from PRESENT_RATE: beta22 label claimed
+        # 6.0 while the clock ran the 5.0 base (~4.3-4.4 effective
+        # under dense-action warp) -- a lying label, not a fast clock.
+        self._speed_box.setToolTip(
+            f"Presentation speed. 1x = {PRESENT_RATE:.1f} game-seconds "
+            "per wall-second base (full game ~12 min, dead time "
+            "fast-forwarded, dense action slowed so commentary "
+            "matches the visuals, so the effective rate runs below "
+            "base in busy stretches). "
+            "0.5x/2x/4x scale clock and commentary dwell together. "
+            "Auto hurries quiet stretches.")
         self._speed_box.currentIndexChanged.connect(
             lambda i: setattr(self, "_speed",
                               float(self._speed_box.itemData(i))))
         ctrl.addWidget(self._speed_box)
-
-        self._btn_camera = QPushButton("🎥 Camera: Full Rink")
+        self._btn_camera = QPushButton("🎥 Full Rink")
         self._btn_camera.setCursor(Qt.PointingHandCursor)
         self._btn_camera.clicked.connect(self._toggle_camera)
         ctrl.addWidget(self._btn_camera)
@@ -1272,54 +1525,129 @@ class WatchScreen(BaseScreen):
             "Toggle the live stats overlay (goals, shots, hits, penalties)")
         self._btn_stats.toggled.connect(self._toggle_stats_overlay)
         ctrl.addWidget(self._btn_stats)
+        self._btn_strip = QPushButton("📈 Meters")
+        self._btn_strip.setCheckable(True)
+        self._btn_strip.setCursor(Qt.PointingHandCursor)
+        self._btn_strip.setToolTip(
+            "Win probability / momentum / tension / matchup (opt-in)")
+        self._btn_strip.toggled.connect(self._strip_widget.setVisible)
+        ctrl.addWidget(self._btn_strip)
+        self._btn_labels = QPushButton("🏷 Numbers")
+        self._btn_labels.setCursor(Qt.PointingHandCursor)
+        self._btn_labels.setToolTip("Cycle token labels: numbers / names / off")
+        self._btn_labels.clicked.connect(self._cycle_labels)
+        ctrl.addWidget(self._btn_labels)
+        self._btn_fx = QPushButton("✨ FX")
+        self._btn_fx.setCheckable(True)
+        self._btn_fx.setCursor(Qt.PointingHandCursor)
+        self._btn_fx.setToolTip("Shot/puck trails + hit/goal bursts (opt-in)")
+        self._btn_fx.toggled.connect(self._toggle_fx)
+        ctrl.addWidget(self._btn_fx)
+        self._btn_shot = QPushButton("📷")
+        self._btn_shot.setCursor(Qt.PointingHandCursor)
+        self._btn_shot.setToolTip("Save rink screenshot (PNG)")
+        self._btn_shot.clicked.connect(self._save_screenshot)
+        ctrl.addWidget(self._btn_shot)
 
-        ctrl.addStretch()
-        self._btn_replay = QPushButton("📼 Past Games")
+        self._btn_replay = QPushButton("📼 Past")
+        self._btn_replay.setToolTip("Past games / replays")
         self._btn_replay.setCursor(Qt.PointingHandCursor)
         self._btn_replay.clicked.connect(self._go_replay)
         ctrl.addWidget(self._btn_replay)
-        self._layout.addLayout(ctrl)
-
+        for _b in (self._btn_start, self._btn_pause, self._btn_simend,
+                   self._btn_camera, self._btn_stats, self._btn_strip,
+                   self._btn_labels, self._btn_fx, self._btn_shot,
+                   self._btn_replay):
+            _b.setStyleSheet(
+                "QPushButton { padding: 3px 7px; font-size: 12px; }")
+        # Status rides the controls row (no dedicated line eating rink
+        # height); long alerts still wrap via tooltip-sized text.
         self._status = QLabel("")
-        self._status.setStyleSheet("color: #8b95ab; font-size: 12px;")
-        self._status.setAlignment(Qt.AlignCenter)
-        self._layout.addWidget(self._status)
+        style_text(self._status, "muted2", 12)
+        self._status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        ctrl.addWidget(self._status, 1)
+        self._layout.addLayout(ctrl)
+        # Beta16 live coaching row: line changes / timeout / goalie pull
+        # act on the spatial sim while it plays (EHM framework).
+        coach = QHBoxLayout(); coach.setSpacing(5)
+        coach.setContentsMargins(0, 0, 0, 2)
+        coach.addWidget(QLabel("Coach:"))
+        self._coach_btns = []
+        for ln in (1, 2, 3, 4):
+            b = QPushButton(f"Line {ln}")
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, n=ln: self._coach_line(n))
+            coach.addWidget(b); self._coach_btns.append(b)
+        for label, fn in (("Forecheck+", lambda: self._coach_forecheck(1.35)),
+                          ("Forecheck-", lambda: self._coach_forecheck(0.7)),
+                          ("Timeout", self._coach_timeout),
+                          ("Pull Goalie", self._coach_pull)):
+            b = QPushButton(label); b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            coach.addWidget(b); self._coach_btns.append(b)
+        for b in self._coach_btns:
+            b.setStyleSheet("QPushButton { padding: 3px 7px; font-size: 12px; }")
+        coach.addStretch(1)
+        self._layout.addLayout(coach)
 
         # Modes
         self._tabs = QTabWidget()
         self._layout.addWidget(self._tabs, 1)
 
-        # Visual
+        # Visual -- letterbox side panels (density pass): the rink is
+        # 200x85, so a wide window left huge black sides. Fill them
+        # with lineups / live stats; centre keeps rink + ticker + PBP.
         visual = QWidget()
-        vl = QVBoxLayout(visual)
-        vl.setContentsMargins(0, 4, 0, 0)
+        vh = QHBoxLayout(visual)
+        vh.setContentsMargins(0, 4, 0, 0)
+        vh.setSpacing(6)
+        self._side_away = self._make_side_panel("AWAY")
+        vh.addWidget(self._side_away)
+        centre = QWidget()
+        vl = QVBoxLayout(centre)
+        vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(4)
+        vh.addWidget(centre, 1)
+        self._side_home = self._make_side_panel("HOME")
+        vh.addWidget(self._side_home)
         self._scene = QGraphicsScene(self)
-        self._scene.setSceneRect(-14, -14, RINK_L + 28, RINK_W + 28)
+        self._scene.setSceneRect(-5, -5, RINK_L + 10, RINK_W + 10)
         draw_rink(self._scene)
         self._view = QGraphicsView(self._scene)
         self._view.setRenderHint(QPainter.Antialiasing)
+        # Beta9 perf: only repaint changed regions (tokens/puck),
+        # not the whole rink viewport on every 16ms interp tick.
+        self._view.setViewportUpdateMode(
+            QGraphicsView.SmartViewportUpdate)
+        self._view.setOptimizationFlag(
+            QGraphicsView.DontSavePainterState, True)
         self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._view.setMinimumHeight(420)
+        self._view.setMinimumHeight(360)
         vl.addWidget(self._view, 1)
         # Click-to-follow: clicking a player dot makes the camera follow
         # that skater (web parity). Click empty ice to release.
         self._view.mousePressEvent = self._rink_click
         # Stats overlay: floating panel over the rink (web parity).
         self._stats_overlay = QLabel("", self._view)
-        self._stats_overlay.setStyleSheet(
-            "background: rgba(11, 15, 26, 0.88); color: #e8ecf4; "
-            "font-size: 13px; padding: 10px 14px; border-radius: 8px; "
-            "border: 1px solid #2a3350;")
+        style_text(self._stats_overlay, "text", 13, None, extra=f"background: rgba(11, 15, 26, 0.88); padding: 10px 14px; border-radius: 8px; border: 1px solid {TOKENS['border_strong']};")
         self._stats_overlay.setWordWrap(True)
         self._stats_overlay.move(12, 12)
         self._stats_overlay.setMinimumWidth(220)
         self._stats_overlay.hide()
+        self._banner = QLabel("", self._view)
+        self._banner.setAlignment(Qt.AlignCenter)
+        style_text(self._banner, "gold", 22, 900, extra=f"background: rgba(11,15,26,0.92); padding: 10px 22px; border-radius: 10px; border: 2px solid {TOKENS['gold']};")
+        self._banner.hide()
         self._ticker = QLabel("Press “Watch Next Game” to start a live sim.")
         self._ticker.setObjectName("ticker")
         self._ticker.setAlignment(Qt.AlignCenter)
         self._ticker.setWordWrap(True)
         vl.addWidget(self._ticker)
+        self._pbp_strip = QLabel("")
+        self._pbp_strip.setWordWrap(True)
+        style_text(self._pbp_strip, "muted", 12, None, extra=f"background:{TOKENS['panel']}; border:1px solid {TOKENS['border']}; border-radius:6px; padding:5px 9px;")
+        vl.addWidget(self._pbp_strip)
         self._tabs.addTab(visual, "📺 Visual")
 
         # Text
@@ -1332,7 +1660,7 @@ class WatchScreen(BaseScreen):
         cl = QHBoxLayout(chart)
         cl.setContentsMargins(0, 4, 0, 0)
         self._chart_scene = _ClickScene(self)
-        self._chart_scene.setSceneRect(-14, -14, RINK_L + 28, RINK_W + 28)
+        self._chart_scene.setSceneRect(-5, -5, RINK_L + 10, RINK_W + 10)
         self._chart_scene.on_click = self._chart_click
         draw_rink(self._chart_scene)
         self._chart_view = QGraphicsView(self._chart_scene)
@@ -1345,12 +1673,12 @@ class WatchScreen(BaseScreen):
         side.setSpacing(8)
         self._chart_legend = QLabel("")
         self._chart_legend.setWordWrap(True)
-        self._chart_legend.setStyleSheet("font-size: 13px;")
+        style_text(self._chart_legend, None, 13)
         side.addWidget(self._chart_legend)
         self._chart_detail = QLabel(
             "Click any shot marker for the play details.")
         self._chart_detail.setWordWrap(True)
-        self._chart_detail.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._chart_detail, "muted2", 13)
         side.addWidget(self._chart_detail)
         side.addStretch()
         cl.addLayout(side, 1)
@@ -1385,6 +1713,34 @@ class WatchScreen(BaseScreen):
 
     # -- lifecycle ----------------------------------------------------
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            if not self._render_timer.isActive():
+                self._render_timer.start()
+            # Fit after layout settles (viewport final size).
+            self._cam_sig = None
+            QTimer.singleShot(0, self._apply_camera)
+        except Exception:
+            pass
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        try:
+            self._render_timer.stop()
+        except Exception:
+            pass
+        # Non-modal popups belong to this screen: beta22's Three Stars
+        # dialog floated over the setup screen after navigation.
+        for attr in ("_three_stars_dialog", "_card_dialog"):
+            dlg = getattr(self, attr, None)
+            if dlg is not None:
+                try:
+                    dlg.close()
+                except Exception as e:
+                    print(f"[watch] popup close failed: {e}")
+                setattr(self, attr, None)
+
     def refresh(self):
         """Re-attach to a running sim (or show the idle state)."""
         try:
@@ -1397,6 +1753,8 @@ class WatchScreen(BaseScreen):
                 self._attach()
             elif err and not self._watching:
                 self._status.setText(err)
+            if not self._watching:
+                self._refresh_matchup_panels(live=False)
             self._render_chart()
         except Exception as e:
             print(f"[watch] refresh failed: {e}")
@@ -1408,12 +1766,38 @@ class WatchScreen(BaseScreen):
             self._paused = False
             self._fast_forward = False
             self._suppress_beats = False
+            self._pending = []
+            self._feed_i = 0
+            self._release_i = 0
+            self._present_t = 0.0
+            self._max_event_t = 0.0
+            self._present_last_wall = None
+            self._slow_until = 0.0
+            self._slow_factor = 1.0
+            if self._sync is not None:
+                self._sync.reset()
+            self._sync_fed_i = 0
+            self._sync_ready.clear()
+            self._bob_phase.clear()
+            self._prev_disp.clear()
+            self._released_texts.clear()
+            self._ledger = WatchLedger(self._home_name,
+                                       self._away_name)
+            self._released_events = self._ledger.events
+            self._presented_counts = self._ledger.counts
+            self._score = self._ledger.score
+            self._shots = self._ledger.shots
+            self._snap_members = None
+            self._targets.clear()
             self._skate = None
             self._text_count = 0
             self._text_feed.clear()
             # D-11: reset live meters for the new game.
             self._winprob = 0.5
-            self._shots = {"home": 0, "away": 0}
+            # Beta13: score is ledger state now; reset it explicitly
+            # (the snapshot no longer overwrites it each tick).
+            self._period = 1
+            self._clock = 20 * 60
             self._mom = {"home": deque(maxlen=10), "away": deque(maxlen=10)}
             self._tension_live = []
             self._tac_pending = {}
@@ -1435,6 +1819,8 @@ class WatchScreen(BaseScreen):
                     home, away = _watch["home"], _watch["away"]
                     self._home_name = _watch["home_name"]
                     self._away_name = _watch["away_name"]
+                    self._ledger.home_name = self._home_name
+                    self._ledger.away_name = self._away_name
                     _sim = _watch["sim"]
                 gm = _resolve_gm(self.game)
                 # Fixback: the live sim carries the real playoff context
@@ -1447,6 +1833,18 @@ class WatchScreen(BaseScreen):
                     series_game=int(getattr(_sim, "series_game", 0) or 0))
             except Exception:
                 self._tension_base = {"tension": 0.0, "drivers": []}
+            try:
+                from ..widgets.visualizer_qt import PhysicsVisualizer
+                with _watch_lock:
+                    _h, _a = _watch["home"], _watch["away"]
+                self._physics = PhysicsVisualizer(_h, _a)
+                if not self._physics.available:
+                    self._status.setText(
+                        "Physics visualizer unavailable ("
+                        + str(self._physics.error) + ") — raw skate view.")
+            except Exception as e:
+                self._physics = None
+                print(f"[watch] physics visualizer init failed: {e}")
             self._refresh_strips(force=True)
         if not self._pump_timer.isActive():
             self._pump_timer.start()
@@ -1471,6 +1869,49 @@ class WatchScreen(BaseScreen):
 
     # -- controls -----------------------------------------------------
 
+
+    # -- beta16 live coaching on spatial sim --
+    def _coach_side(self):
+        try:
+            my = self._my_tac_team()
+            with _watch_lock:
+                home = _watch.get("home")
+            return "home" if my is home else "away"
+        except Exception:
+            return "home"
+    def _coach_sim(self):
+        with _watch_lock:
+            return _watch.get("sim")
+    def _coach_line(self, n):
+        sim = self._coach_sim()
+        if sim is not None and hasattr(sim, "set_line"):
+            side = self._coach_side()
+            sim.coach[side]["line"] = n
+            sim.set_line(side, f_line=n)
+            self._status.setText(f"Line {n} over the boards")
+    def _coach_forecheck(self, v):
+        sim = self._coach_sim()
+        if sim is not None and hasattr(sim, "set_forecheck"):
+            sim.set_forecheck(self._coach_side(), v)
+            self._status.setText("Forecheck adjusted")
+    def _coach_timeout(self):
+        sim = self._coach_sim()
+        if sim is not None and hasattr(sim, "call_timeout"):
+            ok = sim.call_timeout(self._coach_side())
+            self._status.setText("Timeout called" if ok else "Timeout already used")
+    def _coach_pull(self):
+        sim = self._coach_sim()
+        if sim is not None and hasattr(sim, "pull_goalie"):
+            side = self._coach_side()
+            cur = sim.coach[side]["goalie_pull"]
+            sim.pull_goalie(side, not cur)
+            self._status.setText("Goalie pulled" if not cur else "Goalie back in")
+    def _sync_pace(self):
+        with _watch_lock:
+            _watch["pace_pause"] = bool(self._paused)
+            _watch["pace_rate"] = 100000.0 if self._fast_forward else \
+                PRESENT_RATE * max(0.1, self._effective_speed())
+
     def _toggle_pause(self):
         if not self._watching or self._finished:
             return
@@ -1483,9 +1924,9 @@ class WatchScreen(BaseScreen):
         self._follow_puck = not self._follow_puck
         # Clear player-follow when switching to puck/full-rink modes.
         self._follow_player_pid = None
-        self._btn_camera.setText("🎥 Camera: Follow Puck"
+        self._btn_camera.setText("🎥 Follow Puck"
                                  if self._follow_puck
-                                 else "🎥 Camera: Full Rink")
+                                 else "🎥 Full Rink")
         self._apply_camera()
 
     def _toggle_stats_overlay(self, checked):
@@ -1513,7 +1954,7 @@ class WatchScreen(BaseScreen):
                 with _watch_lock:
                     meta = _watch["id_meta"]
                 name = meta.get(best_pid, {}).get("name", "Player")
-                self._btn_camera.setText(f"🎥 Following: {name}")
+                self._btn_camera.setText(f"🎥 {name}")
                 self._apply_camera()
                 # D-11: player card popup (mainline InGamePopup port).
                 self._show_player_card(best_pid)
@@ -1521,7 +1962,7 @@ class WatchScreen(BaseScreen):
                 # Empty ice: release follow, back to full rink.
                 if self._follow_player_pid:
                     self._follow_player_pid = None
-                    self._btn_camera.setText("🎥 Camera: Full Rink")
+                    self._btn_camera.setText("🎥 Full Rink")
                     self._apply_camera()
         except Exception as e:
             print(f"[watch] rink click failed: {e}")
@@ -1529,35 +1970,25 @@ class WatchScreen(BaseScreen):
         # default does nothing useful for us (no selection/drag needed).
 
     def _update_stats_overlay(self):
-        """Refresh the overlay text from live sim state."""
+        """Refresh the overlay from PRESENTED state only (lane I).
+
+        Was: counted _watch["events"] -- everything the sim thread had
+        produced, i.e. final totals during P1.
+        """
         try:
             with _watch_lock:
-                events = list(_watch["events"])
                 a = _watch["away_abbr"] or "AWY"
                 h = _watch["home_abbr"] or "HOM"
-            n_goals = n_shots = n_hits = n_pens = n_fights = 0
-            for ev in events:
-                if not isinstance(ev, dict):
-                    continue
-                t = ev.get("type")
-                if t == "goal":
-                    n_goals += 1
-                elif t in ("shot", "missed_shot", "blocked_shot"):
-                    n_shots += 1
-                elif t == "hit":
-                    n_hits += 1
-                elif t == "penalty":
-                    n_pens += 1
-                elif t == "fight":
-                    n_fights += 1
+            c = getattr(self, "_presented_counts", {}) or {}
             s = self._score
             self._stats_overlay.setText(
                 f"<b>{a} {s['away']} — {s['home']} {h}</b><br>"
                 f"{_period_label(self._period)} {_fmt_clock(self._clock)}<br>"
-                f"Shots: {n_shots}<br>"
-                f"Hits: {n_hits}<br>"
-                f"Penalties: {n_pens}<br>"
-                f"Fights: {n_fights}")
+                f"Shots: {self._shots['away']}-"
+                f"{self._shots['home']}<br>"
+                f"Hits: {c.get('hit', 0)}<br>"
+                f"Penalties: {c.get('penalty', 0)}<br>"
+                f"Fights: {c.get('fight', 0)}")
         except Exception:
             pass
 
@@ -1599,6 +2030,12 @@ class WatchScreen(BaseScreen):
     def _refresh_strips(self, force=False):
         """Repaint win-prob / momentum / tension / matchup strips."""
         try:
+            # Lane I perf: meters are opt-in/hidden by default; don't
+            # repaint them (or the matchup) on the GUI thread at 1Hz
+            # while nobody can see them.
+            if not force and not self._strip_widget.isVisible() and \
+                    not self._momentum_open and not self._tension_open:
+                return
             now = time.monotonic()
             if not force and now - self._last_strip_refresh < 1.0:
                 return
@@ -1615,7 +2052,10 @@ class WatchScreen(BaseScreen):
             self._winprob_bar.setValue(int(round(p * 100)))
             self._winprob_label.setText(f"{habbr} {int(round(p * 100))}%")
             # Momentum.
-            r = _momentum_reading(sim, self._mom, home_name, away_name)
+            # Lane I: sim=None -- the sim thread runs ahead, its
+            # momentum tracker is future state. Local deque is fed
+            # only by released events.
+            r = _momentum_reading(None, self._mom, home_name, away_name)
             frac = max(-1.0, min(1.0, float(r.get("score", 0.0)) / 100.0))
             self._mom_bar.setValue(int(round(50 + frac * 50)))
             lbl = r.get("label", "")
@@ -1648,7 +2088,7 @@ class WatchScreen(BaseScreen):
                 habbr = _watch["home_abbr"] or "HOM"
                 aabbr = _watch["away_abbr"] or "AWY"
                 sim = _watch["sim"]
-            r = _momentum_reading(sim, self._mom, home_name, away_name)
+            r = _momentum_reading(None, self._mom, home_name, away_name)
             lines = []
             for d in (r.get("drivers") or [])[:6]:
                 lines.append(f"• {d}")
@@ -1686,7 +2126,7 @@ class WatchScreen(BaseScreen):
             rows = []
             for d in drivers[:14]:
                 pts = float(d.get("points", 0) or 0)
-                col = "#ff9f5c" if pts > 0 else "#7bc96f"
+                col = TOKENS["orange"] if pts > 0 else TOKENS["good_light"]
                 sign = "+" if pts > 0 else ""
                 rows.append(
                     f'<span style="color:{col}"><b>{sign}{pts:g}</b></span> '
@@ -1704,30 +2144,36 @@ class WatchScreen(BaseScreen):
             self._tension_panel.hide()
 
     def _refresh_matchup(self):
-        """Live shadow/matchup readout (mainline _update_matchup_readout)."""
+        """Presented-state matchup readout (lane I).
+
+        Was: matchups.current_matchup(sim) -- the sim thread runs
+        ahead, so it showed lines from the future. Now derived from
+        the presented snapshot: strength + who has the puck.
+        """
         try:
+            snap = self._skate or {}
+            home_ids = snap.get("on_ice_home") or []
+            away_ids = snap.get("on_ice_away") or []
+            if not home_ids and not away_ids:
+                self._matchup_label.setText("Matchup: –")
+                return
             with _watch_lock:
-                sim = _watch["sim"]
-            cm = None
-            try:
-                from matchups import current_matchup
-                if sim is not None:
-                    cm = current_matchup(sim)
-            except Exception:
-                pass
-            if cm:
-                txt = (f"L{cm['home_line']} vs L{cm['away_line']} · "
-                       f"{cm['edge']}")
-            else:
-                txt = "Matchup: –"
-            self._matchup_label.setText(txt)
-            edge = (cm or {}).get("edge", "")
-            if edge in ("strong edge", "edge"):
-                self._matchup_label.setStyleSheet("color: #7bc96f;")
-            elif edge in ("outmatched", "strongly outmatched"):
-                self._matchup_label.setStyleSheet("color: #ff9f5c;")
-            else:
-                self._matchup_label.setStyleSheet("")
+                ha = _watch["home_abbr"] or "HOM"
+                aa = _watch["away_abbr"] or "AWY"
+                meta = _watch["id_meta"]
+            self._puck_mode = snap.get("puck_mode", "carrier")
+            poss = snap.get("possession_player")
+            carrier_team = None
+            if poss is not None:
+                carrier_team = meta.get(str(poss), {}).get("team")
+            poss_txt = ""
+            if carrier_team == 0:
+                poss_txt = f" · {ha} puck"
+            elif carrier_team == 1:
+                poss_txt = f" · {aa} puck"
+            self._matchup_label.setText(
+                f"{len(away_ids)}v{len(home_ids)}{poss_txt}")
+            style_text(self._matchup_label)
         except Exception:
             pass
 
@@ -1774,11 +2220,7 @@ class WatchScreen(BaseScreen):
         return ctx
 
     def _clear_tac(self):
-        while self._tac_layout.count():
-            item = self._tac_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._tac_layout)
 
     def _refresh_tactics_tab(self):
         """Rebuild the whiteboard (mainline _refresh_tactics_tab parity)."""
@@ -1787,13 +2229,13 @@ class WatchScreen(BaseScreen):
             import tactics as _tx
         except Exception:
             lbl = QLabel("Tactics unavailable.")
-            lbl.setStyleSheet("color: #8b95ab;")
+            style_text(lbl, "muted2")
             self._tac_layout.addWidget(lbl)
             return
         my, opp = self._my_tac_team(), self._opp_tac_team()
         if my is None:
             lbl = QLabel("No live game — start one from the Visual tab.")
-            lbl.setStyleSheet("color: #8b95ab;")
+            style_text(lbl, "muted2")
             self._tac_layout.addWidget(lbl)
             return
         try:
@@ -1808,21 +2250,20 @@ class WatchScreen(BaseScreen):
 
         hdr = QHBoxLayout()
         title = QLabel("TACTICS")
-        title.setStyleSheet("font-size: 14px; font-weight: bold; "
-                            "color: #7bc96f;")
+        style_text(title, "good_light", 14, "bold")
         hdr.addWidget(title)
         hdr.addStretch()
         badge = QLabel("YOU CALL IT" if control == "gm"
                        else "COACH IN CONTROL")
         if control == "gm":
-            badge.setStyleSheet("font-weight: bold; color: #FFD166;")
+            style_text(badge, "gold", None, "bold")
         else:
-            badge.setStyleSheet("font-weight: bold; color: #AEB6C8;")
+            style_text(badge, "muted", None, "bold")
         hdr.addWidget(badge)
         self._tac_layout.addLayout(hdr)
 
         wb = QLabel(f"{my_abbr} — YOUR WHITEBOARD")
-        wb.setStyleSheet("font-weight: bold;")
+        style_text(wb, None, None, "bold")
         self._tac_layout.addWidget(wb)
 
         cur = safe_call(lambda: _tx.team_tactics(my), {},
@@ -1831,7 +2272,7 @@ class WatchScreen(BaseScreen):
             catalog = getattr(_tx, attr, {}) or {}
             row = QHBoxLayout()
             lab = QLabel(short)
-            lab.setStyleSheet("color: #AEB6C8; font-weight: bold;")
+            style_text(lab, "muted", None, "bold")
             lab.setFixedWidth(70)
             row.addWidget(lab)
             names = [v.get("name", k) for k, v in catalog.items()]
@@ -1854,7 +2295,7 @@ class WatchScreen(BaseScreen):
                               85, context="watch/tactics:familiarity") or 85)
         fl = QLabel(f"Familiarity {fam:.0f}% — changes take effect live "
                     f"(new reads are messy mid-game).")
-        fl.setStyleSheet("color: #AEB6C8; font-size: 12px;")
+        style_text(fl, "muted", 12)
         fl.setWordWrap(True)
         self._tac_layout.addWidget(fl)
         try:
@@ -1864,13 +2305,12 @@ class WatchScreen(BaseScreen):
         if ident:
             il = QLabel(ident)
             il.setWordWrap(True)
-            il.setStyleSheet("font-size: 12px;")
+            style_text(il, None, 12)
             self._tac_layout.addWidget(il)
         if self._tac_response_text:
             rl = QLabel(self._tac_response_text)
             rl.setWordWrap(True)
-            rl.setStyleSheet("color: #FFD166; font-size: 12px; "
-                             "font-style: italic;")
+            style_text(rl, "gold", 12, None, italic=True)
             self._tac_layout.addWidget(rl)
 
         brow = QHBoxLayout()
@@ -1897,7 +2337,7 @@ class WatchScreen(BaseScreen):
             sep.setFrameShape(QFrame.HLine)
             self._tac_layout.addWidget(sep)
             oh = QLabel(f"{_abbr(_team_name(opp))} — OPPONENT (AI)")
-            oh.setStyleSheet("font-weight: bold; color: #7bc96f;")
+            style_text(oh, "good_light", None, "bold")
             self._tac_layout.addWidget(oh)
             ocur = safe_call(lambda: _tx.team_tactics(opp), {},
                              context="watch/tactics:opp_current") or {}
@@ -1906,7 +2346,7 @@ class WatchScreen(BaseScreen):
                 val = catalog.get(ocur.get(cat), {}).get("name", "--")
                 row = QHBoxLayout()
                 lab = QLabel(short)
-                lab.setStyleSheet("color: #AEB6C8; font-weight: bold;")
+                style_text(lab, "muted", None, "bold")
                 lab.setFixedWidth(70)
                 row.addWidget(lab)
                 row.addWidget(QLabel(val), 1)
@@ -1925,7 +2365,7 @@ class WatchScreen(BaseScreen):
                 pass
             ol = QLabel(f"Familiarity {ofam:.0f}%"
                         + (f" — coached by {cname}" if cname else ""))
-            ol.setStyleSheet("color: #AEB6C8; font-size: 12px;")
+            style_text(ol, "muted", 12)
             ol.setWordWrap(True)
             self._tac_layout.addWidget(ol)
         self._tac_layout.addStretch()
@@ -1976,7 +2416,7 @@ class WatchScreen(BaseScreen):
             my = self._my_tac_team()
             if not self._tac_pending or my is None:
                 return
-            ans = QMessageBox.question(
+            ans = modal.question(
                 self, "Enforce Tactics",
                 "Overrule your head coach and enforce these systems right "
                 "now? He won't forget it.",
@@ -1999,7 +2439,7 @@ class WatchScreen(BaseScreen):
             my = self._my_tac_team()
             if my is None:
                 return
-            ans = QMessageBox.question(
+            ans = modal.question(
                 self, "Take Over Tactics",
                 "Take the whiteboard from your head coach for the rest of "
                 "this game?",
@@ -2040,9 +2480,15 @@ class WatchScreen(BaseScreen):
                 self._view.fitInView(QRectF(px - 45, py - 30, 90, 60),
                                      Qt.KeepAspectRatio)
             else:
-                self._view.fitInView(QRectF(-14, -14, RINK_L + 28,
-                                           RINK_W + 28),
-                                     Qt.KeepAspectRatio)
+                # Beta9 perf: fitInView on every pump (10Hz) with the
+                # same rect/viewport re-lays-out the whole scene.
+                sig = (self._view.viewport().size().width(),
+                       self._view.viewport().size().height())
+                if getattr(self, "_cam_sig", None) != sig:
+                    self._cam_sig = sig
+                    self._view.fitInView(QRectF(-5, -5, RINK_L + 10,
+                                               RINK_W + 10),
+                                         Qt.KeepAspectRatio)
         except Exception:
             pass
 
@@ -2052,7 +2498,7 @@ class WatchScreen(BaseScreen):
             if "Chart" in name:
                 self._render_chart()
                 self._chart_view.fitInView(
-                    QRectF(-14, -14, RINK_L + 28, RINK_W + 28),
+                    QRectF(-5, -5, RINK_L + 10, RINK_W + 10),
                     Qt.KeepAspectRatio)
             elif "Box" in name:
                 self._render_box(force=True)
@@ -2063,6 +2509,12 @@ class WatchScreen(BaseScreen):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # Side panels only when they don't squeeze the rink.
+        wide = event.size().width() >= 1080
+        for panel in (getattr(self, "_side_home", None),
+                      getattr(self, "_side_away", None)):
+            if panel is not None:
+                panel.setVisible(wide)
         self._apply_camera()
 
     # -- pump: drain the sim queue on the GUI thread ------------------
@@ -2085,62 +2537,177 @@ class WatchScreen(BaseScreen):
             self._pump_timer.start()
 
     def _pump(self):
-        if self._paused:
+        """Drain sim queue into the pending buffer; feed/release by clock.
+
+        Beta11 lane G: this no longer renders at the latest fed t.
+        Events are buffered, fed into the physics engine a lookahead
+        window ahead of the presentation clock (budgeted so one pump
+        can never block the GUI for seconds), and released to
+        ticker/text/banner/score only when the clock reaches them --
+        so every clock on screen tells the same time.
+        """
+        if self._paused and not self._fast_forward:
             return
         now = time.monotonic()
-        if now < self._hold_until and not self._fast_forward:
-            return  # big-moment beat: hold the frame
         with _watch_lock:
             q = _watch["queue"]
             sim_done = _watch["done"]
         if q is None:
             self._pump_timer.stop()
             return
-        # Sim-to-end: drain in big chunks (GUI stays alive); no beats.
-        burst = 100000 if self._fast_forward else max(1, int(40 * self._speed))
-        latest = None
+        # Drain whatever the sim thread has produced (cheap: dicts only).
         try:
-            for _ in range(burst):
+            for _ in range(4000):
                 try:
                     ev = q.get_nowait()
                 except queue.Empty:
                     break
+                if not isinstance(ev, dict):
+                    continue
+                t = ev.get("t")
+                if isinstance(t, (int, float)) and t == t:
+                    self._max_event_t = max(self._max_event_t, float(t))
+                else:
+                    ev = dict(ev)
+                    ev["t"] = self._max_event_t
+                self._pending.append(ev)
+        except Exception as e:
+            print(f"[watch] pump drain failed: {e}")
+        if self._fast_forward:
+            self._present_t = self._max_event_t
+        # Feed ahead (bounded work per tick).
+        if self._physics is not None:
+            fed = 0
+            limit = self._present_t + PRESENT_LOOKAHEAD
+            budget = (PRESENT_FEED_BUDGET * 40 if self._fast_forward
+                      else PRESENT_FEED_BUDGET)
+            while self._feed_i < len(self._pending) and fed < budget:
+                ev = self._pending[self._feed_i]
+                if not self._fast_forward and \
+                        float(ev.get("t") or 0.0) > limit:
+                    break
+                self._physics.feed(ev)
+                self._feed_i += 1
+                fed += 1
+        else:
+            self._feed_i = len(self._pending)
+        # Beta12 lane A: feed the sync scheduler every non-skate event
+        # as it arrives; it alone decides when a commentary line may
+        # release (visual start + previous visual complete + dwell).
+        if self._sync is not None and not self._fast_forward:
+            fresh = [ev for ev in self._pending[self._sync_fed_i:]
+                     if ev.get("type") != "skate"]
+            if fresh:
+                self._sync.extend(fresh)
+            self._sync_fed_i = len(self._pending)
+        # Release events the presentation clock has reached.
+        try:
+            while self._release_i < len(self._pending):
+                ev = self._pending[self._release_i]
+                if not self._fast_forward and \
+                        float(ev.get("t") or 0.0) > self._present_t:
+                    break
+                if not self._fast_forward and self._sync is not None \
+                        and ev.get("type") != "skate":
+                    # Commentary gate: only release in sync order.
+                    if not self._sync_ready or \
+                            self._sync_ready[0] is not ev:
+                        break
+                    self._sync_ready.popleft()
+                self._release_i += 1
                 et = ev.get("type")
                 if et == "skate":
-                    latest = ev
+                    if self._physics is None or \
+                            not self._physics.available:
+                        # Raw fallback: ease toward authoritative spots.
+                        self._skate = ev
+                        self._targets = {
+                            str(k): (float(v[0]), float(v[1]))
+                            for k, v in (ev.get("positions") or {}).items()}
+                        if ev.get("puck"):
+                            self._puck_target = (float(ev["puck"][0]),
+                                                 float(ev["puck"][1]))
+                        poss = ev.get("possession_player")
+                        self._carrier_pid = (str(poss)
+                                             if poss is not None else None)
+                        self._render_skate(ev)
                     continue
+                if self._fast_forward and et not in _HIGHLIGHT_TYPES \
+                        and et != "game_end":
+                    # Sim-to-end: skip the 7k text appends, NOT the
+                    # accounting.  Skipping _handle_event wholesale
+                    # was beta22 defect 1: shots/saves during FF
+                    # never reached the header/box ledger, while
+                    # Three Stars read full game_stats (16-8 header
+                    # vs 35/24 SA).  Account every event; present
+                    # only highlights.
+                    self._account_event(ev)
+                    continue
+                if self._physics is not None:
+                    self._physics.note_released(ev)
                 self._handle_event(ev)
         except Exception as e:
-            print(f"[watch] pump failed: {e}")
-        if latest is not None:
-            self._skate = latest
-            self._score = {"home": latest.get("home_score", 0),
-                           "away": latest.get("away_score", 0)}
-            self._period = latest.get("period", 1)
-            self._clock = latest.get("clock", 0)
-            self._render_skate(latest)
-            self._apply_camera()
+            print(f"[watch] pump release failed: {e}")
+        # Compact the consumed prefix occasionally.
+        if self._release_i > 2000 and self._feed_i >= self._release_i:
+            del self._pending[:self._release_i]
+            self._feed_i -= self._release_i
+            self._sync_fed_i = max(0, self._sync_fed_i - self._release_i)
+            self._release_i = 0
         self._render_scorebug()
-        # D-11: live meters (throttled inside).
+        self._update_banner()
         self._refresh_strips()
-        # Refresh the stats overlay if visible.
         if self._btn_stats.isChecked():
             self._update_stats_overlay()
-        # Refresh the box tab periodically while it's visible.
         if (self._tabs.currentIndex() == self._box_tab_index and
                 now - self._last_box_refresh > 2.0):
             self._last_box_refresh = now
             self._render_box()
-        if sim_done and q.empty():
+        if sim_done and q.empty() and \
+                self._release_i >= len(self._pending) and \
+                self._present_t >= self._max_event_t - 0.01:
             self._finish()
+
+    def _account_event(self, ev):
+        """Book ev into the ledger and rebind aliased dicts.
+
+        Ledger.score is replaced (not mutated) on score events, so
+        rebind _score after every account; shots/counts/events are
+        mutated in place and stay aliased.
+        """
+        if getattr(self, "_ledger", None) is None:
+            self._ledger = WatchLedger(
+                getattr(self, "_home_name", ""),
+                getattr(self, "_away_name", ""))
+            self._released_events = self._ledger.events
+            self._presented_counts = self._ledger.counts
+            self._shots = self._ledger.shots
+        self._ledger.home_name = self._ledger.home_name or \
+            getattr(self, "_home_name", "")
+        self._ledger.away_name = self._ledger.away_name or \
+            getattr(self, "_away_name", "")
+        self._ledger.account(ev)
+        self._score = self._ledger.score
+        if ev.get("type") == "game_end":
+            self._period = ev.get("period", 3)
+            self._clock = 0
 
     def _handle_event(self, ev):
         et = ev.get("type")
+        self._account_event(ev)
+        # Beta15 lane B: a released stoppage kills the puck trail and
+        # the carrier ring NOW, before the faceoff reset re-spots the
+        # puck -- the old trail joined the two spots across the rink.
+        if et in _STOPPAGE_TYPES:
+            self._clear_trail()
+            self._ring_pid = None
+            if getattr(self, "_carrier_ring", None) is not None:
+                self._carrier_ring.hide()
+        # Beta13 ledger rule, pass-3 form: presented score/shots move
+        # ONLY when the announcing event is accounted (above), in
+        # this same pump tick as ticker/LATEST/banner -- one atomic
+        # transaction, one ledger (native_ui.watch_ledger).
         if et == "game_end":
-            self._score = {"home": ev.get("home_score", 0),
-                           "away": ev.get("away_score", 0)}
-            self._period = ev.get("period", 3)
-            self._clock = 0
             return
         # D-11: live meters (mainline pbp_visual_sim parity).
         try:
@@ -2148,12 +2715,10 @@ class WatchScreen(BaseScreen):
             if et in ("shot", "missed_shot", "blocked_shot"):
                 side = _side_of(ev.get("attacking_team"), hn, an)
                 if side:
-                    self._shots[side] += 1
                     self._push_momentum(side, 1)
             elif et == "goal":
                 side = _side_of(ev.get("scoring_team"), hn, an)
                 if side:
-                    self._shots[side] += 1
                     self._push_momentum(side, 3)
             elif et == "fight":
                 # Real sim fields: player / opponent / team (instigator's).
@@ -2179,17 +2744,38 @@ class WatchScreen(BaseScreen):
                         4.0)
         except Exception:
             pass
+        # Accounted in _account_event (ledger.events/counts); this
+        # path is presentation only.
         text, big = _event_text(ev)
+        # Beta12 lane A/B: centre commentary updates on EVERY released
+        # line.  Beta11 set the ticker only for highlights, so it held
+        # "Puck drop..." for 36 wall-s and "Offside." for 16+ while
+        # LATEST/clock moved on (qa_beta12_laneB) -- three speeds on
+        # one screen.  Release is now sync-gated with a readable
+        # dwell, so per-line ticker updates cannot strobe.
+        plain_ticker = _plain_no_clock(text)
+        if plain_ticker:
+            self._ticker.setText(plain_ticker)
         if et in _HIGHLIGHT_TYPES or big:
-            self._ticker.setText(text.replace("<b>", "")
-                                     .replace("</b>", "")
-                                     .replace("🚨 ", "").replace("🥊 ", "")
-                                     .replace("⭐ ", ""))
-            # Big-moment beat (web _PACE parity) -- skipped in sim-to-end.
+            if et in ("hit", "goal") and self._puck_target:
+                self.fx_burst(*self._puck_target)
+            # Big-moment beat: slow the presentation clock, never
+            # freeze it (the old pump hold froze the frame for up to
+            # 2.5s, then lurched -- a core choppiness source).
             if not self._suppress_beats:
-                hold = _PACE.get(et, 0.35) / max(0.25, self._speed)
-                self._hold_until = time.monotonic() + hold
+                if et == "goal":
+                    self._slow_factor, dur = 0.35, 1.6
+                elif et in ("fight", "penalty_shot"):
+                    self._slow_factor, dur = 0.5, 1.0
+                elif et in _PACE:
+                    self._slow_factor, dur = 0.55, _PACE[et]
+                else:
+                    self._slow_factor, dur = 0.7, 0.5
+                self._slow_until = time.monotonic() + dur
         # Text feed (skip raw skate noise).
+        plain = _plain_no_clock(text)
+        if plain and et != "skate":
+            self._released_texts.append(plain)
         bar = self._text_feed.verticalScrollBar()
         near_bottom = (bar.value() >= bar.maximum() - 60)
         self._text_feed.append(text)
@@ -2199,6 +2785,10 @@ class WatchScreen(BaseScreen):
 
     def _finish(self):
         self._pump_timer.stop()
+        try:
+            self._render_timer.stop()
+        except Exception:
+            pass
         self._finished = True
         self._paused = False
         self._btn_pause.setEnabled(False)
@@ -2217,31 +2807,573 @@ class WatchScreen(BaseScreen):
             # The alert message itself carries the correct guidance; no
             # hardcoded suffix is appended because the two cases need
             # opposite advice.
-            self._status.setStyleSheet(
-                "color: #ff6b6b; font-size: 13px; font-weight: bold;")
+            style_text(self._status, "danger_light", 13, "bold")
             self._status.setText(alert)
             self._ticker.setText("⚠️ " + alert)
             try:
-                QMessageBox.warning(self, "Watch: game attention needed",
+                modal.warning(self, "Watch: game attention needed",
                                     alert)
             except Exception:
                 pass
         else:
-            self._status.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(self._status, "muted2", 12)
             self._status.setText("Game complete — result recorded. "
                                  "Open the Box Score tab for the full recap.")
+        # Pass 3 ledger reconciliation: header/box/stars must tell
+        # one story.  Any ledger-vs-game_stats mismatch is degraded
+        # (badge-visible) and named in the status line, never two
+        # silent truths (beta22: 16-8 header vs 35/24 SA).
+        try:
+            with _watch_lock:
+                _sim = _watch["sim"]
+                _meta = dict(_watch["id_meta"])
+            _gs = _normalize_gs(safe_call(
+                lambda: getattr(_sim, "game_stats", None), {},
+                context="watch/finish:game_stats") or {})
+            _problems = _ledger_reconcile(self._ledger, _gs, _meta) \
+                if _gs else []
+            if _problems:
+                from native_ui.degraded import report_degraded
+                report_degraded("watch/ledger-reconcile")
+                print("[watch] ledger reconcile mismatch: "
+                      + "; ".join(_problems))
+                if not alert:
+                    self._status.setText(
+                        "Game complete — result recorded. ⚠ Watch "
+                        "stats mismatch: " + "; ".join(_problems))
+        except Exception as e:
+            print(f"[watch] ledger reconcile failed: {e}")
         self._show_three_stars()
         self._render_box(force=True)
 
     # -- rendering ----------------------------------------------------
 
+
+    # -- letterbox side panels / scorebug identity (density pass) -----
+    def _make_side_panel(self, tag):
+        frame = QFrame()
+        frame.setObjectName("panel")
+        frame.setFixedWidth(164)
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(9, 7, 9, 7)
+        lay.setSpacing(3)
+        head = QLabel(tag)
+        head.setObjectName("panel-title")
+        # Pass9 footage defect: fixed 164px panel clipped the chip+name
+        # head to "Toronto Maple"/"Florida Panther" (idle + live).
+        # Wrap instead of clip; panel width (rink squeeze) unchanged.
+        head.setWordWrap(True)
+        lay.addWidget(head)
+        body = QLabel("—")
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        style_text(body, "text_soft", 12.5)
+        lay.addWidget(body, 1)
+        frame._head, frame._body = head, body
+        return frame
+
+    def _lineup_rows(self, team):
+        """Top unit by OVR grouped F/D/G (real lineup dict if set)."""
+        from .base import _ovr, _pos
+        roster = list(getattr(team, "roster", []) or []) if team else []
+        # Beta9 perf: side panels refresh ~1Hz live; lineup HTML only
+        # changes with roster/record (OVR moves on day advance, which
+        # moves the record/date inputs below via wins/losses/date).
+        cache = getattr(self, "_lineup_cache", None)
+        if cache is None:
+            cache = self._lineup_cache = {}
+        gm = _resolve_gm(self.game)
+        key = (id(team), hash(tuple(getattr(p, "id", None) for p in roster)),
+               getattr(team, "wins", 0), getattr(team, "losses", 0),
+               str(getattr(gm, "current_date", "")))
+        if key in cache:
+            return cache[key]
+        if not roster:
+            return "No roster loaded."
+        def grp(p):
+            pos = _pos(p).upper()
+            return "G" if pos in ("G", "GOALIE") else \
+                "D" if pos in ("LD", "RD", "D", "DEFENSE", "DEFENCE") else "F"
+        lines = []
+        # Lane I: top unit only -- was a 17-name roster wall.
+        for label, g, n in (("TOP FORWARDS", "F", 3), ("TOP PAIR", "D", 2),
+                            ("GOALIE", "G", 1)):
+            pool = sorted((p for p in roster if grp(p) == g),
+                          key=_ovr, reverse=True)[:n]
+            if not pool:
+                continue
+            lines.append(f"<b style='color:{TOKENS["muted2"]}'>{label}</b>")
+            for p in pool:
+                lines.append(
+                    f"{getattr(p, 'full_name', '?')} "
+                    f"<span style='color:{TOKENS["muted2"]}'>{_pos(p)}</span> "
+                    f"<b style='color:{TOKENS["text_strong"]}'>{_ovr(p)}</b>")
+        html = "<br>".join(lines)
+        if len(cache) > 8:
+            cache.clear()
+        cache[key] = html
+        return html
+
+    def _on_ice_rows(self, side):
+        """Live on-ice unit HTML for side 0=home/1=away, or None.
+
+        Carrier highlighted; goalie last. From the presented snapshot
+        + id_meta, so it always matches the tokens on the ice.
+        """
+        snap = self._skate or {}
+        positions = snap.get("positions") or {}
+        if not positions:
+            return None
+        with _watch_lock:
+            meta = _watch["id_meta"]
+        carrier = str(snap.get("possession_player") or "")
+        rows = []
+        for pid in positions:
+            m = meta.get(str(pid), {})
+            if m.get("team") != side:
+                continue
+            rows.append((bool(m.get("goalie")), str(pid), m))
+        if not rows:
+            return None
+        rows.sort(key=lambda r: (r[0], r[2].get("name", "")))
+        lines = [f"<b style='color:{TOKENS['muted2']}'>ON ICE</b>"]
+        for goalie, pid, m in rows:
+            nm = m.get("name", "?")
+            surname = nm.split()[-1] if nm else "?"
+            num = m.get("jersey") or ""
+            tag = " G" if goalie else ""
+            if pid == carrier:
+                lines.append(
+                    f"<span style='color:{TOKENS['gold']}'>●</span> "
+                    f"<b style='color:{TOKENS['gold']}'>{num} {surname}{tag}</b>")
+            else:
+                lines.append(
+                    f"&nbsp;&nbsp;{num} {surname}"
+                    f"<span style='color:{TOKENS['muted2']}'>{tag}</span>")
+        return "<br>".join(lines)
+
+    def _fill_side_panel(self, panel, team, name, live_stats="",
+                         side=None):
+        from native_ui.team_colors import colors, chip_text
+        c = colors(name)
+        # Lane I perf: setStyleSheet forces a style repolish; only
+        # when the team (colour) actually changes.
+        if getattr(panel, "_panel_color", None) != c['primary']:
+            panel._panel_color = c['primary']
+            panel.setStyleSheet(
+                f"QFrame#panel {{ border-top: 3px solid {c['primary']}; }}")
+        head = chip_text(name) if name else "—"
+        if panel._head.text() != head:
+            panel._head.setText(head)
+        w = getattr(team, "wins", 0) or 0
+        l = getattr(team, "losses", 0) or 0
+        otl = getattr(team, "ot_losses", 0) or 0
+        rec = f"<b style='color:{TOKENS["text_strong"]}'>{w}-{l}-{otl}</b>"
+        div = getattr(team, "division", "") or ""
+        if div:
+            rec += f" <span style='color:{TOKENS["muted2"]}'>{div}</span>"
+        on_ice = self._on_ice_rows(side) if side is not None else None
+        body = rec + live_stats + "<br><br>" + \
+            (on_ice or self._lineup_rows(team))
+        if getattr(panel, "_body_html", None) != body:
+            panel._body_html = body
+            panel._body.setText(body)
+
+    def _matchup_teams(self):
+        """(home_team, away_team, home_name, away_name) live or next game."""
+        gm = _resolve_gm(self.game)
+        with _watch_lock:
+            home, away = _watch.get("home"), _watch.get("away")
+            hn, an = _watch.get("home_name", ""), _watch.get("away_name", "")
+        if home is not None and away is not None and hn:
+            return home, away, hn, an
+        entry = _next_game(self.game)
+        if entry:
+            hn = _team_name(entry.get("home_team"))
+            an = _team_name(entry.get("away_team"))
+            return (_team_obj(entry.get("home_team"), gm),
+                    _team_obj(entry.get("away_team"), gm), hn, an)
+        return None, None, "", ""
+
+    def _refresh_matchup_panels(self, live=False):
+        try:
+            home, away, hn, an = self._matchup_teams()
+            if not hn:
+                return
+            sh = getattr(self, "_shots", {"home": 0, "away": 0})
+            def stats(side):
+                if not live:
+                    return ""
+                return (f"<br>Goals <b style='color:{TOKENS["text_strong"]}'>"
+                        f"{self._score[side]}</b> · Shots "
+                        f"<b style='color:{TOKENS["text_strong"]}'>{sh[side]}</b>")
+            self._fill_side_panel(self._side_home, home, hn,
+                                  stats("home"), side=0 if live else None)
+            self._fill_side_panel(self._side_away, away, an,
+                                  stats("away"), side=1 if live else None)
+            if not live and not self._watching:
+                from native_ui.team_colors import chip_text
+                self._scorebug.setText(
+                    f"{chip_text(an)} &nbsp;@&nbsp; {chip_text(hn)}"
+                    f" &nbsp;<span style='color:{TOKENS["muted2"]};font-size:13px'>"
+                    f"next game</span>")
+                self._pbp_strip.setText(
+                    "Lineups by overall. Press Watch Next Game — live "
+                    "shots, goals and play-by-play land here and in the "
+                    "side panels.")
+        except Exception as e:
+            print(f"[watch] matchup panels failed: {e}")
+
     def _render_scorebug(self):
         with _watch_lock:
             a, h = _watch["away_abbr"] or "AWY", _watch["home_abbr"] or "HOM"
         s = self._score
-        self._scorebug.setText(
-            f"{a}  {s['away']}  @  {s['home']}  {h}   ·   "
-            f"{_period_label(self._period)}  {_fmt_clock(self._clock)}")
+        sh = getattr(self, "_shots", {"home": 0, "away": 0})
+        pill = f"   [{self._strength}]" if getattr(
+            self, "_strength", "") else ""
+        from native_ui.team_colors import colors
+        with _watch_lock:
+            _hn, _an = _watch.get("home_name", ""), _watch.get("away_name", "")
+        ca, ch = colors(_an), colors(_hn)
+        def _chip(abbr, c):
+            return (f"<span style='background:{c['primary']};"
+                    f"color:{c['on_primary']};font-weight:800;'>"
+                    f"&nbsp;{abbr}&nbsp;</span>")
+        # Pass9: was "TOR 0 @ 0 FLA" (@ between the scores, ambiguous
+        # which score was whose); now "TOR 0 @ FLA 0".
+        bug = (f"{_chip(a, ca)} <b>{s['away']}</b> @ {_chip(h, ch)} "
+               f"<b>{s['home']}</b> &nbsp;·&nbsp; "
+               f"{_period_label(self._period)} "
+               f"{_fmt_clock(self._clock)} &nbsp;·&nbsp; "
+               f"Shots {sh['away']}–{sh['home']}{pill}")
+        if bug != getattr(self, "_scorebug_text", None):
+            self._scorebug_text = bug
+            self._scorebug.setText(bug)
+        # Pass11 defect 1: box header used to rebuild only every
+        # 2.0 wall-s (~11 game-s at 1x), so its clock lagged the
+        # scorebug by up to ~9 game-seconds in the same frame.
+        # Header-only text update here (cheap, no table rebuild)
+        # keeps both clocks identical every pump tick.
+        self._update_box_head()
+        now = time.time()
+        if now - getattr(self, "_last_panel_refresh", 0) > 1.0:
+            self._last_panel_refresh = now
+            self._refresh_matchup_panels(live=True)
+            try:
+                # LATEST strip: released events only. The old code read
+                # _watch["events"] (everything the sim thread had
+                # produced, incl. the future and raw skate noise), so
+                # it showed "P3 0:00 Final" during P1.
+                texts = list(getattr(self, "_released_texts", []))[-3:]
+                if texts:
+                    self._pbp_strip.setText(
+                        f"<b style='color:{TOKENS["text_strong"]}'>LATEST</b> &nbsp;" +
+                        " &nbsp;·&nbsp; ".join(texts[-3:]))
+            except Exception as e:
+                print(f"[watch] pbp strip failed: {e}")
+
+    def _team_token_colors(self):
+        """(home_fill, away_ring) EHM style: home in team colour, away
+        white with team-colour ring -- readable even in a colour clash."""
+        if getattr(self, "_token_colors", None):
+            return self._token_colors
+        def _c(name, fallback):
+            try:
+                import visual_identity_system as _vis
+                cols = _vis.get_team_colors(name or "")
+                hexv = cols[0] if isinstance(cols, (list, tuple)) else cols
+                col = QColor(str(hexv))
+                return col if col.isValid() else QColor(fallback)
+            except Exception:
+                return QColor(fallback)
+        with _watch_lock:
+            hn, an = _watch.get("home_name", ""), _watch.get("away_name", "")
+        self._token_colors = (_c(hn, TOKENS["accent_dark"]), _c(an, TOKENS["danger"]))
+        return self._token_colors
+
+    def _interp_tick(self):
+        """60fps presentation clock + direct engine-frame render.
+
+        Beta11 lane G: advance the clock by real wall dt (clamped so a
+        GUI hitch cannot lurch), render the physics frame at that
+        exact time. No easing chase: the engine already integrates
+        accel/jerk-limited motion, and easing toward 10Hz targets was
+        sawtooth velocity (lurch, decay, freeze, lurch).
+        """
+        try:
+            now = time.monotonic()
+            last = self._present_last_wall
+            self._present_last_wall = now
+            if not self._watching or self._finished:
+                return
+            if last is None:
+                return
+            # Beta12 lane B measured the beta11 clock at 1.92
+            # game-s/wall-s vs 6.0 design (3.1x slow) in footage:
+            # under GUI/CPU load render ticks starve, and clamping
+            # dt at 0.12s threw away most elapsed wall time, so the
+            # clock could never achieve its rate no matter the caps.
+            # Clamp at 0.35s instead: a starved tick catches up
+            # honestly rather than silently presenting in slow
+            # motion.  (While paused the tick still refreshes
+            # _present_last_wall, so a pause is never caught up.)
+            # Beta13: clamp 0.35 -> 0.6s.  Beta13 tester footage ran
+            # under VM load ~4.8 (concurrent lanes) with GUI ticks
+            # ~600ms: eff. clock 2.75 despite base 4.6, because the
+            # 0.35 clamp discarded ~half the elapsed wall time --
+            # slow motion by arithmetic.  Starvation model
+            # (qa_beta13_laneA): 350ms ticks achieve 95% of design,
+            # 700ms ticks collapse to 44% at clamp 0.35.  A 0.6
+            # clamp bounds the lurch (~2.8 game-s at base) while
+            # keeping the clock honest under load; on an unloaded
+            # PC ticks are ~16ms and the clamp never binds.
+            dt = min(0.6, max(0.0, now - last))
+            self._sync_pace()  # beta16 spatial sim paces with presentation
+            if not self._paused and not self._fast_forward and dt > 0:
+                factor = self._slow_factor if now < self._slow_until \
+                    else 1.0
+                if self._sync is not None:
+                    # Beta12 lane A: event-driven time-warp.  The sync
+                    # scheduler advances present_t (slow in dense
+                    # action / while a visual completes, fast through
+                    # dead gaps, never past sim production) and hands
+                    # back the commentary lines whose visual has
+                    # started and whose predecessor has completed.
+                    # dwell_speed excludes the slow-mo factor: clock
+                    # slows for the moment, words keep user pace
+                    # (beta12 dwell inherited 0.22x and compounded).
+                    self._present_t, released = self._sync.advance(
+                        dt, speed=self._effective_speed() * factor,
+                        max_t=self._max_event_t,
+                        dwell_speed=self._effective_speed())
+                    self._sync_ready.extend(released)
+                else:
+                    rate = PRESENT_RATE * self._effective_speed() * factor
+                    self._present_t = min(
+                        self._present_t + dt * rate,
+                        max(self._present_t, self._max_event_t))
+            phys = self._physics
+            if phys is not None and phys.available:
+                snap = phys.snapshot_at(self._present_t)
+                if snap:
+                    self._skate = snap
+                    # Beta13: snapshot supplies positions/period/clock
+                    # ONLY.  Score is released-ledger state
+                    # (_handle_event); copying snap score here flipped
+                    # the scorebug ahead of the GOAL line.
+                    self._period = snap.get("period", 1)
+                    self._clock = snap.get("clock", 0)
+                    members = frozenset(snap["positions"].keys())
+                    if members != self._snap_members:
+                        self._snap_members = members
+                        self._render_skate(snap)  # membership/styles
+                    for pid, xy in snap["positions"].items():
+                        item = self._dots.get(str(pid))
+                        if item is not None:
+                            x, y = float(xy[0]), float(xy[1])
+                            # Beta12 stride bob (display-only): a
+                            # skating token sways across his stride
+                            # instead of gliding like a chess piece.
+                            # Phase advances with distance travelled,
+                            # amplitude scales with speed and vanishes
+                            # at rest, so parked men and goalies stay
+                            # put.  Engine positions are untouched;
+                            # readability pass still runs after this.
+                            # Beta13: beta12 amp was tied to per-tick
+                            # distance (0.34ft cap ~2px at footage
+                            # scale, invisible).  Amp now from wall
+                            # speed: cruise ~20 ft/wall-s -> 0.4ft
+                            # sway (~2.3px), burst caps 0.55ft; stride
+                            # 6 -> 5.2 ft (quicker steps at 4.6x clock).
+                            spid = str(pid)
+                            prev = self._prev_disp.get(spid)
+                            if prev is not None:
+                                dx, dy = x - prev[0], y - prev[1]
+                                dist = math.hypot(dx, dy)
+                                if 0.02 < dist < 3.0:
+                                    phase = self._bob_phase.get(
+                                        spid, 0.0) + dist / 5.2 * 6.2832
+                                    self._bob_phase[spid] = phase
+                                    wall_speed = dist / max(dt, 1e-3) \
+                                        if dt > 0 else 0.0
+                                    amp = min(0.55, wall_speed * 0.02)
+                                    x += -dy / dist * math.sin(phase) * amp
+                                    y += dx / dist * math.sin(phase) * amp
+                            self._prev_disp[spid] = (float(xy[0]),
+                                                      float(xy[1]))
+                            item.setPos(x, y)
+                    self._puck_mode = snap.get("puck_mode", "carrier")
+                    poss = snap.get("possession_player")
+                    self._carrier_pid = (str(poss)
+                                         if poss is not None else None)
+                    # Beta15 lane B: ring owner is the puck's actual
+                    # carrier only; possession-in-transit/faceoff/
+                    # loose clears it (41% stale ring frames before).
+                    self._ring_pid = _authoritative_ring_pid(snap)
+                    px, py = snap.get("puck") or (100.0, 42.5)
+                    self._puck_target = (float(px), float(py))
+                    if self._puck_item is not None:
+                        self._puck_item.setPos(*self._puck_target)
+                    if self._fx_on:
+                        self._fx_trail(self._puck_target,
+                                       mode=self._puck_mode)
+                    if self._follow_puck or self._follow_player_pid:
+                        self._apply_camera()
+            elif self._targets:
+                # Raw-skate fallback (physics unavailable): ease.
+                k = 0.35
+                for pid, (tx, ty) in list(self._targets.items()):
+                    item = self._dots.get(pid)
+                    if item is None:
+                        continue
+                    pos = item.pos()
+                    dx, dy = tx - pos.x(), ty - pos.y()
+                    if dx * dx + dy * dy > 3600:
+                        item.setPos(tx, ty)
+                    else:
+                        item.setPos(pos.x() + dx * k, pos.y() + dy * k)
+                if self._puck_item is not None and self._puck_target:
+                    pos = self._puck_item.pos()
+                    tx, ty = self._puck_target
+                    dx, dy = tx - pos.x(), ty - pos.y()
+                    if dx * dx + dy * dy > 2500:
+                        self._puck_item.setPos(tx, ty)
+                    else:
+                        self._puck_item.setPos(pos.x() + dx * 0.5,
+                                               pos.y() + dy * 0.5)
+            if not self._follow_puck and not self._follow_player_pid:
+                self._apply_camera()
+            self._readability_pass()
+            # Carrier ring follows its token, gentle pulse so
+            # possession reads at speed.  Beta15: _ring_pid is the
+            # single authority (actual puck carrier); no owner = the
+            # ring hides this tick, never lingers at a stale spot.
+            if self._carrier_ring is not None:
+                tok = self._dots.get(self._ring_pid or "")
+                if tok is not None:
+                    self._carrier_ring.setPos(tok.pos())
+                    pulse = 1.0 + 0.10 * math.sin(now * 6.0)
+                    self._carrier_ring.setScale(pulse)
+                    self._carrier_ring.show()
+                else:
+                    self._carrier_ring.hide()
+            self._expire_bursts(now)
+            if self._fx_on:
+                self._sync_trail(now)  # age-fade/expire even at rest
+        except Exception:
+            pass
+
+    def _readability_pass(self):
+        """Display-only token separation/clamp + puck attachment.
+
+        Lane I (defects 3/4): engine positions can stack tokens at the
+        boards (numbers merge) and park the goalie half in the net.
+        Push overlapping tokens apart to touching distance, clamp
+        every token fully onto the ice, and keep the puck attached to
+        the carrier's stick. Carrier and goalies never move (others
+        yield), so possession/goalie truth is not distorted. Positions
+        are re-set from the engine frame every tick, so this cannot
+        drift or accumulate.
+        """
+        items = list(self._dots.items())
+        if not items:
+            return
+        pos = {pid: [it.pos().x(), it.pos().y()] for pid, it in items}
+        goalies = {pid for pid, it in items
+                   if getattr(it, "_goalie", False)}
+        fixed = {pid for pid, _it in items
+                 if pid == self._carrier_pid} | goalies
+        min_d = 4.9
+        for _ in range(4):
+            for i in range(len(items)):
+                pi, _ = items[i]
+                for j in range(i + 1, len(items)):
+                    pj, _ = items[j]
+                    ax, ay = pos[pi]
+                    bx, by = pos[pj]
+                    # Beta15 lane B: wider wanted gap in a corner so
+                    # the display pile spreads along the boards.
+                    mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
+                    want_d = 5.7 if ((mx < 34.0 or mx > RINK_L - 34.0)
+                                     and (my < 30.0
+                                          or my > RINK_W - 30.0)) \
+                        else min_d
+                    dx, dy = bx - ax, by - ay
+                    d2 = dx * dx + dy * dy
+                    if d2 >= want_d * want_d:
+                        continue
+                    d = math.sqrt(d2)
+                    if d < 0.01:
+                        dx, dy, d = 1.0, 0.0, 1.0
+                    push = (want_d - d) / d
+                    # Carrier yields to a goalie (footage: carrier token
+                    # parked over the goalie at the net, number hidden);
+                    # otherwise fixed tokens never move.
+                    if pi in goalies and pj not in goalies:
+                        wi, wj = 0.0, 1.0
+                    elif pj in goalies and pi not in goalies:
+                        wi, wj = 1.0, 0.0
+                    else:
+                        wi = 0.0 if pi in fixed else (
+                            1.0 if pj in fixed else 0.5)
+                        wj = 0.0 if pj in fixed else (
+                            1.0 if pi in fixed else 0.5)
+                    pos[pi][0] -= dx * push * wi
+                    pos[pi][1] -= dy * push * wi
+                    pos[pj][0] += dx * push * wj
+                    pos[pj][1] += dy * push * wj
+            # Clamp inside the loop: clamping only at the end
+            # re-compresses tokens stacked at the boards.
+            for pid, it in items:
+                r = getattr(it, "_radius", 2.45) + 0.4
+                pos[pid][0] = min(max(pos[pid][0], r), RINK_L - r)
+                pos[pid][1] = min(max(pos[pid][1], r), RINK_W - r)
+                if pid in goalies:
+                    pos[pid][0], pos[pid][1] = \
+                        _clamp_goalie_out_of_net(pos[pid][0],
+                                                 pos[pid][1])
+                # Beta15: rectangular clamp let corner tokens sit in
+                # the square outside the 28ft corner arc (off the
+                # ice, stacked in the corner).  Project onto the arc.
+                cx = 28.0 if pos[pid][0] < 28.0 else \
+                    (RINK_L - 28.0 if pos[pid][0] > RINK_L - 28.0
+                     else None)
+                cy = 28.0 if pos[pid][1] < 28.0 else \
+                    (RINK_W - 28.0 if pos[pid][1] > RINK_W - 28.0
+                     else None)
+                if cx is not None and cy is not None:
+                    vx, vy = pos[pid][0] - cx, pos[pid][1] - cy
+                    vd = math.hypot(vx, vy)
+                    lim = 28.0 - r
+                    if vd > lim and vd > 0.01:
+                        pos[pid][0] = cx + vx / vd * lim
+                        pos[pid][1] = cy + vy / vd * lim
+        for pid, it in items:
+            it.setPos(pos[pid][0], pos[pid][1])
+        # Puck attached to carrier: never a detached dot while
+        # possession is known.
+        # Beta14: NEVER snap puck to carrier (teleport Caleb saw).
+        # Engine puck is continuous; display attach only nudges
+        # toward stick ring at capped glide, only in carrier mode.
+        if self._puck_item is not None and self._carrier_pid and \
+                getattr(self, "_puck_mode", "carrier") == "carrier":
+            tok = self._dots.get(self._carrier_pid)
+            if tok is not None:
+                cx, cy = tok.pos().x(), tok.pos().y()
+                px, py = (self._puck_item.pos().x(),
+                          self._puck_item.pos().y())
+                dx, dy = px - cx, py - cy
+                d = math.hypot(dx, dy)
+                if d > 3.4:
+                    if d < 0.01:
+                        dx, dy, d = 1.0, 0.0, 1.0
+                    tx, ty = cx + dx / d * 3.1, cy + dy / d * 3.1
+                    step = 0.9  # ft per render tick max glide
+                    mx, my = tx - px, ty - py
+                    md = math.hypot(mx, my)
+                    if md > step:
+                        mx, my = mx / md * step, my / md * step
+                    self._puck_item.setPos(px + mx, py + my)
 
     def _render_skate(self, snap):
         try:
@@ -2251,8 +3383,35 @@ class WatchScreen(BaseScreen):
             home_ids = {str(i) for i in (snap.get("on_ice_home") or [])}
             away_ids = {str(i) for i in (snap.get("on_ice_away") or [])}
             seen = set()
+            self._puck_mode = snap.get("puck_mode", "carrier")
             poss = snap.get("possession_player")
-            poss_s = str(poss) if poss is not None else None
+            self._carrier_pid = str(poss) if poss is not None else None
+            self._ring_pid = _authoritative_ring_pid(snap)
+            home_fill, away_ring = self._team_token_colors()
+            # strength pill for scorebug (skaters = on-ice minus goalie)
+            def _skaters(ids):
+                return max(0, len(ids) - sum(
+                    1 for i in ids if meta.get(i, {}).get("goalie")))
+            hs, aws = _skaters(home_ids), _skaters(away_ids)
+            if home_ids and away_ids and (hs, aws) != (5, 5):
+                with _watch_lock:
+                    ha = _watch["home_abbr"] or "HOM"
+                    aa = _watch["away_abbr"] or "AWY"
+                if hs > aws:
+                    self._strength = f"PP {ha} {hs}v{aws}"
+                elif aws > hs:
+                    self._strength = f"PP {aa} {aws}v{hs}"
+                else:
+                    self._strength = f"{hs}v{aws}"
+            elif snap.get("goalie_pulled_home") or snap.get(
+                    "goalie_pulled_away"):
+                with _watch_lock:
+                    ha = _watch["home_abbr"] or "HOM"
+                    aa = _watch["away_abbr"] or "AWY"
+                pulled = ha if snap.get("goalie_pulled_home") else aa
+                self._strength = f"EN {pulled} net empty"
+            else:
+                self._strength = ""
             for pid, xy in positions.items():
                 try:
                     x, y = float(xy[0]), float(xy[1])
@@ -2260,58 +3419,281 @@ class WatchScreen(BaseScreen):
                     continue
                 pids = str(pid)
                 seen.add(pids)
+                self._targets[pids] = (x, y)
                 m = meta.get(pids, {})
                 team = m.get("team")
                 if team is None:
                     team = 0 if pids in home_ids else 1
                 goalie = bool(m.get("goalie"))
-                if pids in self._dots:
-                    item = self._dots[pids]
-                    item.setPos(x, y)
-                else:
-                    if goalie:
-                        item = QGraphicsRectItem(-3, -3, 6, 6)
-                    else:
-                        item = QGraphicsEllipseItem(-2.2, -2.2, 4.4, 4.4)
+                if pids not in self._dots:
+                    # Lane I: skater slightly smaller (less merging at
+                    # boards), goalie clearly bigger.
+                    r = 3.1 if goalie else 2.45
+                    item = QGraphicsEllipseItem(-r, -r, 2 * r, 2 * r)
                     item.setPos(x, y)
                     item.setZValue(2)
                     name = m.get("name", "")
                     if name:
                         item.setToolTip(name)
+                    # jersey number on token (EHM identity at a glance)
+                    num = str(m.get("jersey") or "")
+                    item._jersey = num
+                    item._surname = (name.split()[-1] if name else "")
+                    item._team_side = team
+                    item._goalie = goalie
+                    item._radius = r
+                    if True:
+                        lbl = QGraphicsTextItem(num, item)
+                        lbl.setDefaultTextColor(
+                            QColor(TOKENS["text_strong"]) if team == 0
+                            else QColor(TOKENS["surface_alt"]))
+                        f = lbl.font(); f.setPointSizeF(3.4); f.setBold(True)
+                        lbl.setFont(f)
+                        br = lbl.boundingRect()
+                        lbl.setPos(-br.width() / 2, -br.height() / 2)
+                        item._label = lbl  # keep Python ref or GC eats it
                     self._scene.addItem(item)
                     self._dots[pids] = item
-                fill = QColor("#3b82f6") if team == 0 else QColor("#ef4444")
-                item.setBrush(QBrush(fill))
-                if pids == poss_s:
-                    item.setPen(QPen(QColor("#ffd700"), 1.2))
-                elif goalie:
-                    item.setPen(QPen(QColor("#ffffff"), 1.2))
-                else:
-                    item.setPen(QPen(QColor("#0b0f1a"), 0.8))
-            # Remove skaters who left the ice.
+                item = self._dots[pids]
+                # token may predate meta (empty first snapshot): add number
+                if not item.childItems():
+                    item._jersey = str(m.get("jersey") or "")
+                    _nm = m.get("name", "")
+                    item._surname = (_nm.split()[-1] if _nm else "")
+                    item._team_side = team
+                    lbl = QGraphicsTextItem(item._jersey, item)
+                    lbl.setDefaultTextColor(
+                        QColor(TOKENS["text_strong"]) if team == 0
+                        else QColor(TOKENS["surface_alt"]))
+                    f = lbl.font(); f.setPointSizeF(3.4); f.setBold(True)
+                    lbl.setFont(f)
+                    br = lbl.boundingRect()
+                    lbl.setPos(-br.width() / 2, -br.height() / 2)
+                    item._label = lbl
+                # Beta9 perf: brush/pen/label were rebuilt for every
+                # token on every pump. They only depend on
+                # (team, goalie, token colours, label mode/text).
+                style_key = (team, goalie, home_fill.name(),
+                             away_ring.name())
+                item._goalie = goalie
+                if getattr(item, "_style_key", None) != style_key:
+                    item._style_key = style_key
+                    if team == 0:
+                        item.setBrush(QBrush(home_fill))
+                        # Dark outline: token edge reads on white ice
+                        # even when the team colour is pale.
+                        item.setPen(QPen(QColor("#10131c"), 0.85))
+                        item._num_color = _readable_on(home_fill)
+                    else:
+                        item.setBrush(QBrush(QColor("#ffffff")))
+                        item.setPen(QPen(away_ring, 1.5))
+                        item._num_color = QColor("#10131c")
+                    if goalie:
+                        item.setPen(QPen(QColor("#10131c"), 1.5))
+                    item._label_key = None  # force label recolour
+                self._apply_label(item)
             for pids in [k for k in self._dots if k not in seen]:
                 try:
                     self._scene.removeItem(self._dots.pop(pids))
+                    self._targets.pop(pids, None)
                 except Exception:
                     pass
-            # Puck
+            # carrier ring (pulsing gold ring, Dec23 visual parity)
+            if self._carrier_ring is None and hasattr(self, "_scene"):
+                ring = QGraphicsEllipseItem(-4.3, -4.3, 8.6, 8.6)
+                ring.setBrush(QBrush(Qt.NoBrush))
+                ring.setPen(QPen(QColor(TOKENS["gold"]), 1.25))
+                ring.setZValue(4)
+                self._scene.addItem(ring)
+                self._carrier_ring = ring
+            # Puck: bigger, white outline so it reads on any ice tint
             px, py = snap.get("puck") or (100.0, 42.5)
+            self._puck_target = (float(px), float(py))
             if self._puck_item is None:
-                self._puck_item = QGraphicsEllipseItem(-0.9, -0.9, 1.8, 1.8)
-                self._puck_item.setBrush(QBrush(QColor("#111111")))
-                self._puck_item.setPen(QPen(Qt.NoPen))
+                self._puck_item = QGraphicsEllipseItem(-1.5, -1.5, 3.0, 3.0)
+                self._puck_item.setBrush(QBrush(QColor(TOKENS["black"])))
+                self._puck_item.setPen(QPen(QColor(TOKENS["gold"]), 0.9))
                 self._puck_item.setZValue(5)
+                self._puck_item.setPos(*self._puck_target)
                 self._scene.addItem(self._puck_item)
-            self._puck_item.setPos(float(px), float(py))
+            if self._fx_on:
+                self._fx_trail(self._puck_target, mode=self._puck_mode)
         except Exception as e:
             print(f"[watch] render_skate failed: {e}")
+
+    # -- beta closure: labels / banner / FX / screenshot / Auto -------
+    def _effective_speed(self):
+        # Multiplier on PRESENT_RATE. Auto (0): hurry quiet stretches;
+        # big-moment slow-mo is applied separately in _interp_tick.
+        if self._speed and self._speed > 0:
+            return self._speed
+        return 1.7
+
+    def _apply_label(self, item):
+        lbl = getattr(item, "_label", None)
+        if lbl is None:
+            return
+        mode = getattr(self, "_label_mode", "numbers")
+        text = (getattr(item, "_surname", "") if mode == "names"
+                else getattr(item, "_jersey", ""))
+        key = (mode, text, getattr(item, "_team_side", 0))
+        if getattr(item, "_label_key", None) == key:
+            return
+        item._label_key = key
+        if mode == "off":
+            lbl.hide(); return
+        if not text:
+            lbl.hide(); return
+        lbl.setPlainText(text)
+        lbl.setDefaultTextColor(getattr(
+            item, "_num_color", QColor("#ffffff")))
+        f = lbl.font()
+        f.setPointSizeF(2.6 if mode == "names" else 3.4)
+        f.setBold(True); lbl.setFont(f)
+        br = lbl.boundingRect()
+        # Fit the label inside the token: two-digit numbers wider than
+        # the disc merged with neighbours at the boards (defect 3).
+        max_w = 3.7 if mode != "names" else 7.5
+        scale = min(1.0, max_w / br.width()) if br.width() > 0 else 1.0
+        lbl.setScale(scale)
+        lbl.setPos(-br.width() * scale / 2, -br.height() * scale / 2)
+        lbl.show()
+
+    def _cycle_labels(self):
+        modes = ("numbers", "names", "off")
+        i = modes.index(self._label_mode)
+        self._label_mode = modes[(i + 1) % len(modes)]
+        self._btn_labels.setText(
+            f"🏷 {self._label_mode.title()}")
+        for item in self._dots.values():
+            self._apply_label(item)
+
+    def _update_banner(self):
+        try:
+            text = self._physics.banner() if self._physics else ""
+        except Exception:
+            text = ""
+        if text and text != getattr(self, "_banner_sounded", ""):
+            # Feel: a new GOAL/BIG SAVE banner sounds once (horn/crowd),
+            # respecting Settings > Sound. Banner text is the trigger,
+            # so replay/scrub re-showing the same banner stays quiet.
+            self._banner_sounded = text
+            try:
+                from native_ui.sound_hooks import play
+                if "GOAL" in text or "HAT TRICK" in text:
+                    play("goal")
+                elif "BIG SAVE" in text or "FIGHT" in text:
+                    play("crowd")
+                elif "PENALTY SHOT" in text:
+                    play("whistle")
+            except Exception:
+                pass
+        if not text:
+            self._banner_sounded = ""
+        if text:
+            self._banner.setText(text)
+            self._banner.adjustSize()
+            self._banner.move(
+                max(8, (self._view.width() - self._banner.width()) // 2),
+                14)
+            self._banner.show(); self._banner.raise_()
+        else:
+            self._banner.hide()
+
+    def _toggle_fx(self, checked):
+        self._fx_on = bool(checked)
+        if not checked:
+            self._clear_trail()
+            for it, _born, _x, _y in self._burst_items:
+                try: self._scene.removeItem(it)
+                except Exception: pass
+            self._burst_items = []
+
+    def _clear_trail(self):
+        """Beta15 lane B: stoppage/faceoff/reset -- no trail join."""
+        if getattr(self, "_trail", None) is not None:
+            self._trail.clear()
+        for it in getattr(self, "_trail_items", []):
+            try: self._scene.removeItem(it)
+            except Exception: pass
+        self._trail_items = []
+
+    def _fx_trail(self, pt, mode=None):
+        if self._trail is None:
+            return
+        now = time.monotonic()
+        if self._trail.add(pt, now, mode=mode):
+            self._sync_trail(now)
+
+    def _sync_trail(self, now):
+        """Reconcile line items with the TrailBuffer (fade + caps)."""
+        if self._trail is None or not hasattr(self, "_scene"):
+            return
+        from PySide6.QtWidgets import QGraphicsLineItem
+        segs = self._trail.segments(now)
+        while len(self._trail_items) > len(segs):
+            old = self._trail_items.pop(0)
+            try: self._scene.removeItem(old)
+            except Exception: pass
+        while len(self._trail_items) < len(segs):
+            line = QGraphicsLineItem()
+            line.setZValue(1)
+            self._scene.addItem(line)
+            self._trail_items.append(line)
+        for line, (x0, y0, x1, y1, alpha) in zip(self._trail_items,
+                                                 segs):
+            line.setLine(x0, y0, x1, y1)
+            line.setPen(QPen(QColor(255, 215, 94, alpha), 0.7))
+
+    def fx_burst(self, x, y):
+        if not self._fx_on:
+            return
+        ring = QGraphicsEllipseItem(x-5, y-5, 10, 10)
+        ring.setBrush(QBrush(Qt.NoBrush))
+        ring.setPen(QPen(QColor(TOKENS["gold"]), 1.2)); ring.setZValue(6)
+        self._scene.addItem(ring)
+        # Beta15 lane B: burst rings expire/fade/expand (they used to
+        # sit at the hit spot forever, up to 6 stale gold rings).
+        self._burst_items.append((ring, time.monotonic(), x, y))
+        while len(self._burst_items) > 4:
+            old, _b, _x, _y = self._burst_items.pop(0)
+            try: self._scene.removeItem(old)
+            except Exception: pass
+
+    def _expire_bursts(self, now):
+        if not self._burst_items:
+            return
+        keep = []
+        for ring, born, x, y in self._burst_items:
+            age = now - born
+            if age > 0.9:
+                try: self._scene.removeItem(ring)
+                except Exception: pass
+                continue
+            r = 5.0 + 7.0 * (age / 0.9)
+            ring.setRect(x - r, y - r, 2 * r, 2 * r)
+            col = QColor(TOKENS["gold"])
+            col.setAlpha(int(220 * (1.0 - age / 0.9)))
+            ring.setPen(QPen(col, 1.2))
+            keep.append((ring, born, x, y))
+        self._burst_items = keep
+
+    def _save_screenshot(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save rink screenshot", "puck-dynasty-rink.png",
+            "PNG image (*.png)")
+        if path:
+            ok = self._view.grab().save(path)
+            self._status.setText(
+                f"Screenshot saved: {path}" if ok
+                else "Screenshot failed to save.")
 
     # -- shot chart ---------------------------------------------------
 
     def _render_chart(self):
         try:
             with _watch_lock:
-                events = list(_watch["events"])
                 home_name = _watch["home_name"]
                 habbr = _watch["home_abbr"] or "HOME"
                 aabbr = _watch["away_abbr"] or "AWAY"
@@ -2324,7 +3706,9 @@ class WatchScreen(BaseScreen):
             self._chart_markers = []
             last_by_shooter = {}
             n_shots = n_goals = 0
-            for ev in events:
+            # Lane I: presented shots only -- _watch["events"] is the
+            # sim thread's future (full-game chart during P1).
+            for ev in list(getattr(self, "_released_events", [])):
                 if not isinstance(ev, dict):
                     continue
                 et = ev.get("type")
@@ -2353,12 +3737,12 @@ class WatchScreen(BaseScreen):
             # Draw markers.
             drawn = []
             for _, mk in self._chart_markers:
-                col = QColor("#3b82f6") if mk["team"] == 0 else QColor(
-                    "#ef4444")
+                col = QColor(TOKENS["accent"]) if mk["team"] == 0 else QColor(
+                    TOKENS["danger"])
                 if mk["goal"]:
                     it = QGraphicsEllipseItem(-3.4, -3.4, 6.8, 6.8)
                     it.setBrush(QBrush(col))
-                    it.setPen(QPen(QColor("#ffd700"), 2.0))
+                    it.setPen(QPen(QColor(TOKENS["gold"]), 2.0))
                     it.setOpacity(0.9)
                 else:
                     it = QGraphicsEllipseItem(-2.0, -2.0, 4.0, 4.0)
@@ -2372,9 +3756,9 @@ class WatchScreen(BaseScreen):
                 drawn.append((it, mk))
             self._chart_markers = drawn
             self._chart_legend.setText(
-                f'<span style="color:#3b82f6">●</span> {habbr} shots<br>'
-                f'<span style="color:#ef4444">●</span> {aabbr} shots<br>'
-                f'<span style="color:#ffd700">◉</span> Goal<br>'
+                f'<span style="color:{TOKENS["accent"]}">●</span> {habbr} shots<br>'
+                f'<span style="color:{TOKENS["danger"]}">●</span> {aabbr} shots<br>'
+                f'<span style="color:{TOKENS["gold"]}">◉</span> Goal<br>'
                 f"{n_shots} shot attempts · {n_goals} goals")
         except Exception as e:
             print(f"[watch] render_chart failed: {e}")
@@ -2422,32 +3806,62 @@ class WatchScreen(BaseScreen):
     # -- live box score ------------------------------------------------
 
     def _clear_box(self):
-        while self._box_layout.count():
-            item = self._box_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        self._box_head = None
+        self._box_head_text = ""
+        clear_layout(self._box_layout)
+
+    def _box_head_str(self, a_abbr, h_abbr):
+        return (f"<b>{a_abbr} {self._score['away']} — "
+                f"{self._score['home']} {h_abbr}</b> &nbsp;·&nbsp; "
+                f"{'Final' if self._finished else _period_label(self._period) + ' ' + _fmt_clock(self._clock)}")
+
+    def _update_box_head(self):
+        """Sync live Box Score header clock/score with scorebug."""
+        head = getattr(self, "_box_head", None)
+        if head is None:
+            return
+        try:
+            with _watch_lock:
+                a_abbr = _watch["away_abbr"] or "AWY"
+                h_abbr = _watch["home_abbr"] or "HOM"
+            text = self._box_head_str(a_abbr, h_abbr)
+            if text != getattr(self, "_box_head_text", ""):
+                self._box_head_text = text
+                head.setText(text)
+        except RuntimeError:
+            self._box_head = None  # C++ label already deleted
+        except Exception as e:
+            print(f"[watch] box head sync failed: {e}")
 
     def _render_box(self, force=False):
         try:
             with _watch_lock:
                 sim = _watch["sim"]
                 meta = dict(_watch["id_meta"])
-                events = list(_watch["events"])
                 home_name = _watch["home_name"]
+                a_abbr = _watch["away_abbr"] or "AWY"
+                h_abbr = _watch["home_abbr"] or "HOM"
+            # Lane I: presented events only. _watch["events"] and
+            # sim.game_stats are the sim thread's future -- the box
+            # showed final goals/stats during P1. Full game_stats are
+            # used only once presentation reaches Final.
+            events = list(getattr(self, "_released_events", []))
             self._clear_box()
-            if sim is None:
+            if sim is None and not events:
                 self._box_layout.addWidget(self._empty(
                     "No live game — start one from the Visual tab."))
                 return
-            gs = _normalize_gs(safe_call(lambda: getattr(sim, "game_stats",
-                                                    None), {},
-                                             context="watch/box:game_stats")
-                                       or {})
-            if not gs:
-                self._box_layout.addWidget(self._empty(
-                    "Stats will appear once the sim gets going."))
-                return
+            head = QLabel(self._box_head_str(a_abbr, h_abbr))
+            head.setObjectName("section-header")
+            head.setWordWrap(True)
+            self._box_head = head
+            self._box_head_text = head.text()
+            self._box_layout.addWidget(head)
+            gs = {}
+            if self._finished and sim is not None:
+                gs = _normalize_gs(safe_call(
+                    lambda: getattr(sim, "game_stats", None), {},
+                    context="watch/box:game_stats") or {})
             # Scoring summary
             sh = QLabel("Scoring Summary")
             sh.setObjectName("section-header")
@@ -2463,21 +3877,115 @@ class WatchScreen(BaseScreen):
                         f"🚨 {_period_label(ev.get('period', 1))} "
                         f"{_fmt_clock(ev.get('clock', 0))} — "
                         f"<b>{_player_name(ev.get('shooter'))}</b>{al} · "
-                        f"{ev.get('home_score', 0)}–{ev.get('away_score', 0)}")
-                    lbl.setStyleSheet("font-size: 13px; padding: 2px 0;")
+                        f"{a_abbr} {ev.get('away_score', 0)}–"
+                        f"{ev.get('home_score', 0)} {h_abbr}")
+                    style_text(lbl, None, 13, None, extra="padding: 2px 0;")
                     self._box_layout.addWidget(lbl)
             else:
                 self._box_layout.addWidget(QLabel("No goals yet."))
             # Skaters
             skaters, goalies = [], []
+            if not gs:
+                # Live: derive from presented events (G/A/SOG/Hits/Blk;
+                # FO from faceoff winners; goalie SA/SV from shots).
+                rows = {}
+                def _row(player):
+                    if player is None:
+                        return None
+                    key = getattr(player, "id", None) or _player_name(player)
+                    if key not in rows:
+                        rows[key] = {"name": _player_name(player),
+                                     "player": player,
+                                     "pos": _pos_short(player),
+                                     "g": 0, "a": 0, "sog": 0, "hits": 0,
+                                     "blk": 0, "fo_w": 0, "fo_l": 0}
+                    return rows[key]
+                gstats = {}
+                for ev in events:
+                    et = ev.get("type")
+                    if et == "goal":
+                        # SOG definition (watch_ledger): save+goal.
+                        # A "shot" event is only an attempt release;
+                        # counting it made skater SOG exceed team
+                        # shots (beta22 defect 2).
+                        r = _row(ev.get("shooter"))
+                        if r:
+                            r["g"] += 1; r["sog"] += 1
+                        for a_ in (ev.get("assists") or []):
+                            ra = _row(a_)
+                            if ra:
+                                ra["a"] += 1
+                        if not ev.get("empty_net"):
+                            # Goal events carry no goaltender; charge
+                            # the defending side's seen goalie (most
+                            # SA), else a placeholder so SA still
+                            # reconciles with opposing SOG.
+                            scoring = _side_of(
+                                ev.get("scoring_team")
+                                or ev.get("team"),
+                                home_name, self._away_name)
+                            defending = ("away" if scoring == "home"
+                                         else "home")
+                            cand = [g for g in gstats.values()
+                                    if g.get("team") == defending]
+                            if cand:
+                                g = max(cand, key=lambda x: x["sa"])
+                            else:
+                                g = gstats.setdefault(
+                                    "(goalie %s)" % defending,
+                                    {"name": "(goalie)",
+                                     "team": defending, "sa": 0,
+                                     "saves": 0, "ga": 0})
+                            g["sa"] += 1; g["ga"] += 1
+                    elif et == "save":
+                        r = _row(ev.get("player"))
+                        if r:
+                            r["sog"] += 1
+                        gt = ev.get("goaltender") or ev.get("goalie")
+                        defending = _side_of(ev.get("team"), home_name,
+                                             _watch["away_name"])
+                        if gt is not None:
+                            g = gstats.setdefault(
+                                _player_name(gt),
+                                {"name": _player_name(gt),
+                                 "team": defending, "sa": 0,
+                                 "saves": 0, "ga": 0})
+                            g["team"] = defending
+                            g["sa"] += 1; g["saves"] += 1
+                    elif et == "blocked_shot":
+                        r = _row(ev.get("blocker"))
+                        if r:
+                            r["blk"] += 1
+                    elif et == "hit":
+                        r = _row(ev.get("hitting_player"))
+                        if r:
+                            r["hits"] += 1
+                    elif et == "faceoff":
+                        w = _row(ev.get("winner_player"))
+                        if w:
+                            w["fo_w"] += 1
+                        for ckey in ("home_center", "away_center"):
+                            c = ev.get(ckey)
+                            if c is not None and c is not ev.get(
+                                    "winner_player"):
+                                rc = _row(c)
+                                if rc:
+                                    rc["fo_l"] += 1
+                for r in rows.values():
+                    r["p"] = r["g"] + r["a"]
+                    r["fo"] = f"{r['fo_w']}-{r['fo_l']}"
+                    skaters.append(r)
+                for g in gstats.values():
+                    sa, sv = g["sa"], g["saves"]
+                    g["svp"] = round(sv / sa * 100, 1) if sa else None
+                    goalies.append(g)
             for pid, st in gs.items():
                 try:
                     m = meta.get(pid, {})
                     nm = m.get("name") or "?"
+                    _line = _stat_line(st)
                     if m.get("goalie"):
-                        sa = int(st.get("shots_against", 0) or 0)
-                        sv = int(st.get("saves", 0) or 0)
-                        ga = int(st.get("goals_against", 0) or 0)
+                        sa, sv, ga = _line["sa"], _line["saves"], _line["ga"]
                         if sa <= sv:
                             sa = sv + ga
                         goalies.append({"name": nm, "sa": sa, "saves": sv,
@@ -2485,20 +3993,19 @@ class WatchScreen(BaseScreen):
                                         "svp": (round(sv / sa * 100, 1)
                                                 if sa else None)})
                     else:
-                        g = int(st.get("g", 0) or 0)
-                        a_ = int(st.get("a", 0) or 0)
-                        fw = int(st.get("faceoffs_won", 0) or 0)
-                        fl = int(st.get("faceoffs_lost", 0) or 0)
+                        # Canonical keys goals/assists/faceoff_wins
+                        # via _stat_line; reading g/a/faceoffs_won
+                        # showed every scorer at G=0 (beta22).
+                        g, a_ = _line["g"], _line["a"]
                         skaters.append({
                             "name": nm,
                             "player": st.get("player"),
                             "pos": _pos_short(st.get("player")),
                             "g": g, "a": a_, "p": g + a_,
-                            "sog": int(st.get("shots_on_goal", 0) or 0),
-                            "hits": int(st.get("hits", 0) or 0),
-                            "blk": int(st.get("blocked_shots", 0) or 0)
-                            + int(st.get("blocked_shots_by", 0) or 0),
-                            "fo": f"{fw}-{fl}",
+                            "sog": _line["sog"],
+                            "hits": _line["hits"],
+                            "blk": _line["blk"],
+                            "fo": f"{_line['fo_w']}-{_line['fo_l']}",
                         })
                 except Exception:
                     continue
@@ -2564,7 +4071,7 @@ class WatchScreen(BaseScreen):
                 home, away = _watch["home"], _watch["away"]
             dlg = BoxscoreDialog(self.game)
             dlg.set_game(d, home, away)
-            dlg.exec()
+            modal.exec_dialog(dlg)
         except Exception as e:
             print(f"[watch] open boxscore failed: {e}")
 
@@ -2628,20 +4135,18 @@ class WatchScreen(BaseScreen):
                     safe_call(lambda: getattr(sim, "game_stats", None), {},
                               context="watch/card:game_stats") or {})
                 st = gs.get(str(pid), {})
+                _line = _stat_line(st)
                 if m.get("goalie"):
-                    sv = int(st.get("saves", 0) or 0)
-                    sa = int(st.get("shots_against", 0) or 0)
+                    sv, sa = _line["saves"], _line["sa"]
                     rows = [("Saves", str(sv)), ("Shots faced", str(sa)),
                             ("SV%", f"{(sv / sa * 100):.1f}%"
                              if sa else "–")]
                 else:
-                    g = int(st.get("g", 0) or 0)
-                    a = int(st.get("a", 0) or 0)
+                    g, a = _line["g"], _line["a"]
                     rows = [("Goals", str(g)), ("Assists", str(a)),
                             ("Points", str(g + a)),
-                            ("Shots", str(int(st.get("shots_on_goal", 0)
-                                             or 0))),
-                            ("Hits", str(int(st.get("hits", 0) or 0)))]
+                            ("Shots", str(_line["sog"])),
+                            ("Hits", str(_line["hits"]))]
             except Exception:
                 pass
             if self._card_dialog is not None:
@@ -2654,11 +4159,11 @@ class WatchScreen(BaseScreen):
             dlg.setMinimumWidth(240)
             lay = QVBoxLayout(dlg)
             nm = QLabel(name)
-            nm.setStyleSheet("font-size: 14px; font-weight: bold;")
+            style_text(nm, None, 14, "bold")
             nm.setWordWrap(True)
             lay.addWidget(nm)
             sub = QLabel(f"{team} · {pos} · {tier}")
-            sub.setStyleSheet("color: #7bc96f; font-weight: bold;")
+            style_text(sub, "good_light", None, "bold")
             lay.addWidget(sub)
             for k, v in rows:
                 r = QLabel(f"<b>{k}:</b> {v}")
@@ -2693,15 +4198,14 @@ class WatchScreen(BaseScreen):
                     name = m.get("name") or "?"
                     ti = 0 if m.get("team", 0) == 0 else 1
                     tname = home_name if ti == 0 else away_name
+                    _line = _stat_line(st)
                     if m.get("goalie"):
-                        sv = int(st.get("saves", 0) or 0)
-                        sa = int(st.get("shots_against", 0) or 0)
+                        sv, sa = _line["saves"], _line["sa"]
                         svp = f"{(sv / sa * 100):.1f}%" if sa else "–"
                         cands.append((sv, name, tname,
                                       f"{sv} saves · {svp}"))
                     else:
-                        g = int(st.get("g", 0) or 0)
-                        a = int(st.get("a", 0) or 0)
+                        g, a = _line["g"], _line["a"]
                         cands.append((g * 2 + a, name, tname,
                                       f"{g}G {a}A · {g + a} pts"))
                 except Exception:
@@ -2715,8 +4219,7 @@ class WatchScreen(BaseScreen):
             dlg.setMinimumWidth(300)
             lay = QVBoxLayout(dlg)
             title = QLabel("THREE STARS")
-            title.setStyleSheet("font-size: 14px; font-weight: bold; "
-                                "color: #7bc96f;")
+            style_text(title, "good_light", 14, "bold")
             title.setAlignment(Qt.AlignCenter)
             lay.addWidget(title)
             medals = ("1st", "2nd", "3rd")
@@ -2725,20 +4228,27 @@ class WatchScreen(BaseScreen):
                 card.setFrameShape(QFrame.StyledPanel)
                 cl = QVBoxLayout(card)
                 ml = QLabel(f"{medals[i]} STAR")
-                ml.setStyleSheet("color: #FFD166; font-weight: bold;")
+                style_text(ml, "gold", None, "bold")
                 cl.addWidget(ml)
                 nl = QLabel(name)
-                nl.setStyleSheet("font-size: 13px; font-weight: bold;")
+                style_text(nl, None, 13, "bold")
                 cl.addWidget(nl)
                 sl = QLabel(f"{tname} · {line}")
-                sl.setStyleSheet("color: #aeb6c8;")
+                style_text(sl, "muted")
                 cl.addWidget(sl)
                 lay.addWidget(card)
             close = QPushButton("Close")
             close.setCursor(Qt.PointingHandCursor)
             close.clicked.connect(dlg.close)
             lay.addWidget(close)
-            dlg.show()  # non-modal
+            prev = getattr(self, "_three_stars_dialog", None)
+            if prev is not None:
+                try:
+                    prev.close()
+                except Exception as e:
+                    print(f"[watch] three-stars replace failed: {e}")
+            self._three_stars_dialog = dlg
+            dlg.show()  # non-modal; closed on hideEvent (see above)
         except Exception as e:
             print(f"[watch] three stars failed: {e}")
 
@@ -2746,5 +4256,5 @@ class WatchScreen(BaseScreen):
     def _empty(msg):
         lbl = QLabel(msg)
         lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px; padding: 24px;")
+        style_text(lbl, "faint", 14, None, extra="padding: 24px;")
         return lbl

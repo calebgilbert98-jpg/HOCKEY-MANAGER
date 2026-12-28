@@ -256,7 +256,8 @@ class PlayerDevelopmentEngine:
         return base_rate
     
     def calculate_attribute_development(self, player: Player, attribute: str,
-                                            coach=None, team=None) -> int:
+                                            coach=None, team=None,
+                                            _ctx=None) -> int:
         """Calculate how much an attribute should change.
 
         ``team`` (optional) enables the archetype/system coaching
@@ -282,12 +283,37 @@ class PlayerDevelopmentEngine:
                 _cap = int(getattr(player, 'potential', 13) or 13) * 5
             except Exception:
                 _cap = 75
-        potential_value = min(_cap + random.randint(-5, 5), 99)
-        
+        # Attribute ceiling at or below the grade cap, never above: the
+        # old cap+randint(-5, 5) was redrawn every attribute every month,
+        # so attributes crept toward cap+5 and overall leaked several
+        # points past the potential ceiling (cohort: B-grade cap 82,
+        # 14% reached 85+ in a good org). Variance below the cap stays.
+        potential_value = min(_cap + random.randint(-5, 0), 99)
+
+        # Fresh audit lane C: the monthly redraw must not erode prime
+        # players at/below their cap. cap+randint(-5,0) redrawn monthly
+        # put the "potential" below an 85 attribute under an 87 cap most
+        # months, and the 10%/mo erosion below then cost ~0.98 OVR/yr
+        # with no offsetting yearly gain at cap -- a top-6 decay engine.
+        # Pre-veteran: potential is never redrawn below the current
+        # value (capped at _cap), and erosion only fires when the
+        # attribute is genuinely ABOVE the cap. Veterans keep the old
+        # redraw+erosion as part of age decline (their base rate is
+        # already negative below potential).
+        _stage = self.get_development_stage(player)
+        _prime = _stage not in (DevelopmentStage.VETERAN,
+                                DevelopmentStage.AGING)
+        if _prime:
+            potential_value = max(potential_value,
+                                  min(current_value, _cap))
+
         # Don't develop if at or above potential
         if current_value >= potential_value:
-            # Small chance of decline if over potential
-            if current_value > potential_value and random.random() < 0.1:
+            # Small chance of decline if over potential -- but never
+            # erode a prime attribute that is at/below its cap.
+            if current_value > potential_value \
+                    and not (_prime and current_value <= _cap) \
+                    and random.random() < 0.1:
                 return -1
             return 0
         
@@ -303,10 +329,36 @@ class PlayerDevelopmentEngine:
         # Calculate development points
         development_points = base_rate * gap_modifier * variance
         # The coach: influence, youth touch, personality, talent.
+        # Pass6 perf: factor inputs (age/controversy/happiness/coach)
+        # do not change inside one monthly pass, so process_monthly
+        # shares a lazy cache via _ctx.  Computed on first need, in
+        # the same position relative to the RNG draws as before;
+        # the factor itself draws no RNG.  Value bit-identical.
         if coach is not None:
             try:
-                import reputation_system as _rs
-                development_points *= _rs.coach_development_factor(player, coach)
+                # Cache key = every player input the factor reads that
+                # can move inside the monthly loop (leadership is a
+                # developable attribute and feeds engagement_style).
+                _ckey = (getattr(player, "age", None),
+                         getattr(player, "controversy", None),
+                         getattr(player, "happiness", None),
+                         getattr(player, "leadership", None),
+                         getattr(player, "morale", None),
+                         getattr(player, "flair", None),
+                         getattr(player, "discipline", None),
+                         getattr(player, "potential_grade", None),
+                         getattr(player, "archetype", None),
+                         getattr(player, "usage_featured", None),
+                         id(coach))
+                if _ctx is not None and _ctx.get("coach_key") == _ckey:
+                    development_points *= _ctx["coach_factor"]
+                else:
+                    import reputation_system as _rs
+                    _cf = _rs.coach_development_factor(player, coach)
+                    if _ctx is not None:
+                        _ctx["coach_key"] = _ckey
+                        _ctx["coach_factor"] = _cf
+                    development_points *= _cf
             except Exception:
                 pass
         # Archetype + system (additive): which attributes this player
@@ -320,9 +372,43 @@ class PlayerDevelopmentEngine:
                 import coach_practice as _cp
                 _drill = _cp.attribute_drill(attribute)
                 if _drill:
-                    _bd = _cp.practice_breakdown(team, player, _drill)
-                    development_points *= (_bd.get("affinity", 1.0)
-                                           * _bd.get("system", 1.0))
+                    # Pass6 perf: only affinity x system is consumed
+                    # here; practice_breakdown also computed coach
+                    # rating/attitude/fit/style/labels and discarded
+                    # them (per attribute, 11x/player/month).  These
+                    # are the identical two values breakdown stored
+                    # (archetype_affinity / system_practice_fit),
+                    # cached per drill for the monthly pass: stored
+                    # archetype + team tactics do not change inside
+                    # it, and neither draws RNG.
+                    _mult = None
+                    if _ctx is not None:
+                        _mult = _ctx.get("practice_mult", {}).get(_drill)
+                    if _mult is None:
+                        # Replicate practice_breakdown's ensure side
+                        # effects exactly: fit factor ensured the
+                        # session coach + player, and ensure deals
+                        # base_controversy with RNG on first touch.
+                        # Skipping it shifted the RNG stream (pass6
+                        # fingerprint caught this).  Once per drill
+                        # per monthly pass = same draws, same order
+                        # (legacy repeats were no-ops after first).
+                        try:
+                            import reputation_system as _rs2
+                            _sc, _role = _cp.session_coach(
+                                team, player, _drill)
+                            if _sc is not None:
+                                _rs2.ensure_reputation_fields(_sc)
+                            _rs2.ensure_reputation_fields(player)
+                        except Exception:
+                            pass
+                        _aff, _why = _cp.archetype_affinity(player, _drill)
+                        _sys, _lbl, _tr = _cp.system_practice_fit(
+                            team, _drill)
+                        _mult = _aff * _sys
+                        if _ctx is not None:
+                            _ctx.setdefault("practice_mult", {})[_drill] = _mult
+                    development_points *= _mult
             except Exception:
                 pass
         
@@ -412,11 +498,12 @@ class PlayerDevelopmentEngine:
         if player.primary_position == PlayerPosition.GOALIE:
             developable_attributes.extend(['goaltending', 'reflexes', 'positioning'])
         
-        # Process each attribute
+        # Process each attribute (shared lazy factor cache, pass6)
+        _ctx = {}
         for attribute in developable_attributes:
             if hasattr(player, attribute):
                 change = self.calculate_attribute_development(
-                    player, attribute, coach=coach, team=team)
+                    player, attribute, coach=coach, team=team, _ctx=_ctx)
                 if change != 0:
                     current_value = getattr(player, attribute)
                     new_value = max(1, min(100, current_value + change))
