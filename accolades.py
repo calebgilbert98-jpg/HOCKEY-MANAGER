@@ -171,3 +171,127 @@ def accolade_count(player: Any) -> int:
                    if isinstance(e, dict))
     except Exception:
         return 0
+
+
+def has_accolade(player: Any, award_key: str, year_label: str) -> bool:
+    """True when (award, year) is already banked on the player."""
+    try:
+        key = _canon_key(award_key)
+        year = str(year_label or "")
+        return any(isinstance(e, dict) and e.get("award") == key
+                   and str(e.get("year")) == year
+                   for e in getattr(player, "career_accolades", None) or [])
+    except Exception:
+        return False
+
+
+def season_label(season_year: int) -> str:
+    """'2026-27' for season_year 2026 (matches coach_records)."""
+    y = int(season_year)
+    return f"{y}-{str(y + 1)[-2:]}"
+
+
+# ---------------------------------------------------------------------------
+# Major-award potential bump: save-idempotent, Conn Smythe timing-safe
+# ---------------------------------------------------------------------------
+# The bump used to live inline in main._update_player_reputations,
+# guarded only by an in-memory flag (_reputation_updated_for_season).
+# That flag does not survive save/load, so reloading after season end
+# and re-firing the flow bumped the winner a second full grade. It
+# also read the playoff bracket's conn_smythe_name at REGULAR-season
+# end -- before this year's playoffs, that name is last year's winner
+# (stale bracket) or nobody, so the Smythe bump fired for the wrong
+# man or not at all.
+#
+# Fix: the ledger is a plain list on the player
+# (player.award_bump_seasons), which pickles with the save and rides
+# MP snapshots; and Conn Smythe only counts when the trophy is
+# actually BANKED for this season (playoff_system banks it at Cup
+# time), never from a bracket name. Call once at regular-season end
+# with the regular-season awards, and again after the Cup with
+# ['conn_smythe'] -- one bump per season total, whichever lands first.
+MAJOR_AWARD_KEYS = frozenset({
+    "calder", "conn_smythe", "norris", "rocket",
+    "art_ross", "vezina", "ted_lindsay",
+})
+
+MAJOR_AWARD_NAMES = {
+    "calder": "Calder Trophy",
+    "conn_smythe": "Conn Smythe Trophy",
+    "norris": "Norris Trophy",
+    "rocket": "Rocket Richard Trophy",
+    "art_ross": "Art Ross Trophy",
+    "vezina": "Vezina Trophy",
+    "ted_lindsay": "Ted Lindsay Award",
+}
+
+
+def apply_major_award_bump(player: Any, season_year: int,
+                           award_keys) -> Tuple[bool, str, str, str]:
+    """One full-grade potential bump for a young (<27) major-award winner.
+
+    Returns (bumped, old_grade, new_grade, award_key_used).
+    Idempotent per (player, season_year) across save/load and re-fired
+    season-end flows. Conn Smythe in ``award_keys`` is ignored unless
+    banked for this season -- the timing proof. Never raises.
+    """
+    try:
+        syr = int(season_year)
+    except (TypeError, ValueError):
+        return False, "", "", ""
+    won = [str(a).lower() for a in (award_keys or [])
+           if str(a).lower() in MAJOR_AWARD_KEYS]
+    if "conn_smythe" in won and not (
+            has_accolade(player, "conn_smythe", season_label(syr))
+            or has_accolade(player, "conn_smythe", str(syr + 1))):
+        won.remove("conn_smythe")  # not decided/banked yet -- too early
+    if not won:
+        return False, "", "", ""
+    if int(getattr(player, "age", 99) or 99) >= 27:
+        return False, "", "", ""
+    ledger = getattr(player, "award_bump_seasons", None)
+    if not isinstance(ledger, list):
+        ledger = []
+    if syr in ledger:
+        return False, "", "", ""  # already bumped this season
+    bump = getattr(player, "bump_potential_full_grade", None)
+    if not callable(bump):
+        return False, "", "", ""
+    try:
+        bumped, old, new = bump()
+    except Exception:
+        return False, "", "", ""
+    # Stamp even at the A+ ceiling: the season's one bump is spent,
+    # and re-fires must not re-announce it.
+    ledger.append(syr)
+    try:
+        player.award_bump_seasons = ledger
+    except Exception:
+        pass
+    return bool(bumped), str(old or ""), str(new or ""), won[0]
+
+
+def season_awards_processed(league: Any, season_year: int) -> bool:
+    """Persistent once-per-season guard for the awards/reputation flow.
+
+    Replaces main.py's in-memory ``_reputation_updated_for_season``
+    (lost on save/load, which re-ran reputation + bumps). Plain list
+    on the league: pickles with the save, rides MP snapshots.
+    """
+    try:
+        return int(season_year) in (
+            getattr(league, "awards_processed_seasons", None) or [])
+    except Exception:
+        return False
+
+
+def mark_season_awards_processed(league: Any, season_year: int) -> None:
+    try:
+        done = getattr(league, "awards_processed_seasons", None)
+        if not isinstance(done, list):
+            done = []
+        if int(season_year) not in done:
+            done.append(int(season_year))
+        league.awards_processed_seasons = done
+    except Exception:
+        pass

@@ -282,7 +282,11 @@ def crowd_effects(energy: float, mood: float,
     except Exception:
         return (1.0, 1.0)
 
-    home_mult = 1.0 + 0.02 * e * m
+    # Base home-ice edge (followup 2026-12-24): crowd-only diff was
+    # ~0.45% (+0.01 goals); GameSim season home/away goals were equal
+    # and AdvGS -0.07, vs lightweight +0.13. Shared base 1.020/0.985
+    # (~+0.09 goal diff) under the crowd swing, both engines.
+    home_mult = 1.020 + 0.02 * e * m
 
     hostile = e * max(0.0, m)
     youth = 0.5
@@ -292,10 +296,10 @@ def crowd_effects(energy: float, mood: float,
             youth = max(0.0, min(1.0, (28.5 - a) / 2.5))
     except Exception:
         pass
-    away_mult = 1.0 - 0.02 * hostile * youth
+    away_mult = 0.985 - 0.02 * hostile * youth
 
-    home_mult = max(0.97, min(1.03, home_mult))
-    away_mult = max(0.97, min(1.03, away_mult))
+    home_mult = max(0.97, min(1.05, home_mult))
+    away_mult = max(0.96, min(1.03, away_mult))
     return (home_mult, away_mult)
 
 

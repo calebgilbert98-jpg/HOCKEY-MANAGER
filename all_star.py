@@ -200,7 +200,7 @@ def select_all_star_rosters(league: Any, season_year: Optional[int] = None,
     Empty dict if already selected this season (idempotent) or if there is
     no usable player pool.
     """
-    rng = rng or random.Random()
+    rng = rng or random  # career stream (rng_state.py)
     try:
         if season_year is None:
             season_year = int(getattr(league, "season_year", 2026))
@@ -412,7 +412,7 @@ def all_star_game_date(league: Any) -> Optional[Any]:
 def skills_winners(rosters: Dict[str, Dict[str, List[Any]]],
                    rng: Optional[random.Random] = None) -> List[Tuple[str, str, str]]:
     """Skills Competition flavor: winners picked from roster attributes."""
-    rng = rng or random.Random()
+    rng = rng or random  # career stream (rng_state.py)
     skaters = [p for r in rosters.values()
                for p in ([r["captain"]] + r["skaters"])]
     if not skaters:
@@ -443,7 +443,7 @@ def play_all_star_game(rosters: Dict[str, Dict[str, List[Any]]],
     """Exhibition 3v3 tournament result. PRESENTATION ONLY -- no stats,
     morale, or injuries are touched. Weighted by roster star power so
     the favorite usually (not always) lifts it."""
-    rng = rng or random.Random()
+    rng = rng or random  # career stream (rng_state.py)
     divs = list(rosters.keys())
     if len(divs) < 2:
         return {}

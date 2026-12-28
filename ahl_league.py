@@ -17,7 +17,7 @@ under a second, and nothing here touches the NHL roster machinery.
 
 ROSTER ALIASING (the no-conflict guarantee):
 
-  - AHL teams are the 30 level-2 Team shells in league.teams. They own
+  - AHL teams are the level-2 Team shells in league.teams. They own
     NO players of their own.
   - An AHL club's game roster is ALWAYS read dynamically as
     ``ahl_team.parent_team.ahl_roster`` -- the NHL team's farm list,
@@ -51,6 +51,16 @@ SEASON_END_MONTH, SEASON_END_DAY = 4, 20
 # Calder Cup: top 16 by points, best-of-5 series, 4 rounds.
 CALDER_CUP_TEAMS = 16
 SERIES_WINS_NEEDED = 3
+# Long-run bounds (Sprint2): Apr census grew 19 -> 87-99 AHL/team in 3-4y
+# (608 -> 2,200-3,600 league) because expired AHL contracts never exited
+# (July UFA sweep is NHL-roster only) and undrafted signings landed on
+# AHL shells. 28 = dressed 20 + scratches/callup cover; FA cap = opening
+# pool size, so neither pool can compound decade over decade.
+AHL_ROSTER_MAX = 28
+AHL_ROSTER_HARD_MAX = 34
+FA_POOL_MAX = 1200
+STAFF_POOL_MAX = 1600  # free-agent staff (initial ~1736, grew unbounded)
+PROSPECTS_MAX = 40
 
 _AHL_LEAGUE_NAMES = ("American Hockey League",)
 
@@ -70,7 +80,7 @@ def _is_ahl_shell(team):
 
 
 def ahl_team_list(league):
-    """The 30 AHL clubs in stable league.teams order. Never raises."""
+    """The AHL clubs (32 in a standard world) in stable league.teams order. Never raises."""
     try:
         teams = getattr(league, "teams", None) or []
         return [t for t in teams if _is_ahl_shell(t)]
@@ -186,6 +196,48 @@ def generate_ahl_schedule(league):
             from datetime import date as _d
             sy = _d.today().year
 
+        if n % 2:
+            # Odd club count (31 after one NHL expansion affiliate):
+            # round-robin rounds carry a bye, so topping up by whole
+            # rounds lands clubs on 47/48/49 games. Build an exact
+            # 48-regular matchup set instead and decompose it into
+            # matching rounds (no club twice in a round).
+            import expansion_live as _expansion
+            index = {id(t): i for i, t in enumerate(teams)}
+            edges = [(index[id(h)], index[id(a)]) for h, a, _v in
+                     _expansion.build_matchups(
+                         teams, GAMES_PER_TEAM, seed=sy * 7919 + 13)]
+            all_rounds = []
+            remaining = list(edges)
+            while remaining:
+                round_pairs, busy, leftover = [], set(), []
+                for h, a in remaining:
+                    if h not in busy and a not in busy:
+                        round_pairs.append((h, a))
+                        busy.add(h)
+                        busy.add(a)
+                    else:
+                        leftover.append((h, a))
+                all_rounds.append(round_pairs)
+                remaining = leftover
+            first, last = _season_bounds(sy)
+            total_days = max(1, (last - first).days)
+            schedule = []
+            for r, rd in enumerate(all_rounds):
+                day = first + timedelta(
+                    days=int(r * total_days / len(all_rounds)))
+                for h, a in rd:
+                    schedule.append((day.isoformat(), h, a))
+            league.ahl_schedule = schedule
+            league.ahl_schedule_season = sy
+            league.ahl_schedule_label = _season_label(sy)
+            league.ahl_standings = {}
+            league.ahl_played = set()
+            league.ahl_results = []
+            league.ahl_calder_done = None
+            league.ahl_bracket = None
+            return True
+
         rng = random.Random(sy * 7919 + 13)
         rounds = _round_robin_rounds(n, rng)
 
@@ -289,7 +341,7 @@ def _poisson(lam):
         return 0
 
 
-def simulate_ahl_game(home_team, away_team):
+def simulate_ahl_game(home_team, away_team, scoring_rate=None):
     """Sim one AHL game. Returns (home_score, away_score, went_to_ot).
 
     Team strength = avg overall of the parent club's ahl_roster (read
@@ -302,8 +354,17 @@ def simulate_ahl_game(home_team, away_team):
         hs = _team_strength(home_team)
         aws = _team_strength(away_team)
         diff = (hs - aws) + 0.35  # small home-ice edge
-        hxg = max(0.6, 3.05 + diff * 0.11)
-        axg = max(0.6, 3.05 - diff * 0.11)
+        # Scoring Rate slider: same league rule as NHL engines.
+        try:
+            from scoring_balance import (normalize_scoring_rate,
+                                         get_active_scoring_rate)
+            _sr = (normalize_scoring_rate(scoring_rate)
+                   if scoring_rate is not None
+                   else get_active_scoring_rate())
+        except Exception:
+            _sr = 1.0
+        hxg = max(0.6, (3.05 + diff * 0.11) * _sr)
+        axg = max(0.6, (3.05 - diff * 0.11) * _sr)
         hg = _poisson(hxg)
         ag = _poisson(axg)
         ot = False
@@ -863,6 +924,361 @@ def maybe_run_calder_cup(league, current_date):
 
 
 # ---------------------------------------------------------------------------
+# Long-run roster bounds + stale-bracket clear (Sprint2)
+# ---------------------------------------------------------------------------
+
+def _ovr(p):
+    try:
+        return float(p.overall_rating())
+    except Exception:
+        try:
+            return float(getattr(p, "overall", 0) or 0)
+        except Exception:
+            return 0.0
+
+
+def _value(p):
+    """Keep-value: current ability + youth upside - age decay."""
+    ovr, age = _ovr(p), 27
+    try:
+        age = int(getattr(p, "age", 27) or 27)
+    except Exception:
+        pass
+    pot = getattr(p, "potential", None)
+    upside = 0.0
+    if isinstance(pot, (int, float)) and not isinstance(pot, bool):
+        upside = max(0.0, float(pot) - ovr) * (0.6 if age <= 23 else 0.25)
+    return ovr + upside - max(0, age - 30) * 1.5
+
+
+def _is_goalie(p):
+    pos = getattr(getattr(p, "primary_position", None), "value", None)
+    return str(pos or getattr(p, "position", "") or "") == "G"
+
+
+def _expired(p):
+    c = getattr(p, "contract", None)
+    return c is not None and int(getattr(c, "years_remaining", 0) or 0) <= 0
+
+
+def _human(team):
+    if bool(getattr(team, "_bulk_ai_run", False)):
+        return False
+    return bool(getattr(team, "is_user_team", False)
+                or getattr(team, "is_human_managed", False))
+
+
+def _release(league, p, stats, key):
+    """Move to FA pool exactly once (by player id), contract cleared."""
+    try:
+        c = getattr(p, "contract", None)
+        if c is not None:
+            c.years_remaining = 0
+        p.team_name = "Free Agent"
+        for attr in ("rights_team",):
+            if getattr(p, attr, ""):
+                setattr(p, attr, "")
+    except Exception:
+        pass
+    fa = getattr(league, "free_agents", None)
+    if isinstance(fa, list) and all(
+            getattr(q, "id", None) != getattr(p, "id", None) for q in fa):
+        fa.append(p)
+    stats[key] = stats.get(key, 0) + 1
+
+
+def prune_fa_pool(league, fa_max=FA_POOL_MAX):
+    """Cap the free-agent pool at ``fa_max`` (lowest keep-value dropped,
+    young players protected at the margin). Extracted from
+    prune_long_run so the bound also holds IN-season: rollover-only
+    pruning let releases push the pool 1,200 -> ~1,510 by the next
+    July (P8 soak census, REPORT2). Same ranking/protection/archive
+    semantics as the rollover path. Returns dropped count. Never
+    raises."""
+    try:
+        fa = getattr(league, "free_agents", None)
+        if not isinstance(fa, list) or len(fa) <= fa_max:
+            return 0
+        ranked = sorted(fa, key=_value, reverse=True)
+        keep, dropped = ranked[:fa_max], ranked[fa_max:]
+        # Never drop a young player for an old one at the margin:
+        # swap back any dropped U23 for the lowest-value kept 26+.
+        young = [p for p in dropped
+                 if int(getattr(p, "age", 99) or 99) <= 23]
+        for p in young:
+            old = [q for q in keep
+                   if int(getattr(q, "age", 0) or 0) >= 26]
+            if not old:
+                break
+            worst = min(old, key=_value)
+            keep.remove(worst)
+            keep.append(p)
+            dropped.remove(p)
+            dropped.append(worst)
+        # Seal season stints before dropping (beta13 laneB: trimmed
+        # FAs who played this season took their GP/goals history with
+        # them).
+        try:
+            from game_classes import archive_deleted_player
+            for _p in dropped:
+                archive_deleted_player(
+                    league, _p, getattr(league, "season_year", 0))
+        except Exception:
+            pass
+        league.free_agents = keep
+        return len(dropped)
+    except Exception:
+        return 0
+
+
+def prune_staff_pool(league, staff_max=STAFF_POOL_MAX):
+    """Cap free-agent staff at ``staff_max`` best-rated. Extracted
+    from prune_long_run for the same in-season bound as
+    prune_fa_pool. Returns dropped count. Never raises."""
+    try:
+        staff_pool = getattr(league, "free_agent_staff", None)
+        if not isinstance(staff_pool, list) \
+                or len(staff_pool) <= staff_max:
+            return 0
+
+        def _staff_value(st):
+            vals = [getattr(st, a, None) for a in (
+                "coaching_forwards", "coaching_defensemen",
+                "coaching_goalies", "tactical_knowledge",
+                "motivating", "level_of_discipline",
+                "judging_player_ability", "judging_player_potential")]
+            vals = [v for v in vals if isinstance(v, (int, float))]
+            return (sum(vals) / len(vals) if vals else 0) \
+                - max(0, int(getattr(st, "age", 45) or 45) - 65)
+        ranked_staff = sorted(staff_pool, key=_staff_value,
+                              reverse=True)
+        league.free_agent_staff = ranked_staff[:staff_max]
+        return len(staff_pool) - staff_max
+    except Exception:
+        return 0
+
+
+def prune_long_run(league, ahl_max=AHL_ROSTER_MAX, fa_max=FA_POOL_MAX,
+                   rollover=True):
+    """Bound AHL/FA/draft accumulation at season rollover. Never raises.
+
+    Order per NHL club: merge legacy AHL-shell lists into the parent
+    (sole source of truth), release expired-contract UFAs (the July
+    sweep only ever covered the NHL roster -- the bloat root), then
+    trim to ``ahl_max`` by keep-value (expired/AHL-only first, goalie
+    floor 3 / skater floor 18 preserved). Human clubs keep the hard
+    cap only. Excess goes to the FA pool, itself capped at ``fa_max``
+    by dropping lowest-value 26+ players (retirement/Europe abstract).
+    Also clears a decided playoff bracket: season_year has already
+    incremented and history was recorded before end_of_season, so a
+    champion-bearing bracket is last season's -- leaving it made
+    _playoffs_complete() true forever and re-crowned the same champion
+    every year (champion-repeat red). Returns a stats dict.
+    """
+    stats = {"merged_shell": 0, "expired_released": 0, "trimmed": 0,
+             "fa_trimmed": 0, "draft_pool_cleared": 0,
+             "stale_bracket_cleared": 0, "ahl_before": 0, "ahl_after": 0,
+             "prospects_before": 0, "prospects_after": 0,
+             "prospects_released": 0, "dup_dropped": 0}
+    try:
+        teams = list(getattr(league, "teams", None) or [])
+        nhl = [t for t in teams if not _is_ahl_shell(t)]
+        # Merge shell-owned lists (undrafted signings landed there).
+        known = {getattr(p, "id", None) for t in nhl
+                 for lst in ("roster", "ahl_roster", "prospects")
+                 for p in (getattr(t, lst, None) or [])}
+        for shell in (t for t in teams if _is_ahl_shell(t)):
+            parent = getattr(shell, "parent_team", None)
+            for p in list(getattr(shell, "ahl_roster", None) or []):
+                if parent is not None and getattr(p, "id", None) not in known:
+                    parent.ahl_roster.append(p)
+                    known.add(getattr(p, "id", None))
+                    stats["merged_shell"] += 1
+            try:
+                shell.ahl_roster = []
+            except Exception:
+                pass
+        # Global duplicate sweep (S2): same id in two buckets/clubs or
+        # roster+FA (soak: Brock Lewis on Buffalo roster AND in FA,
+        # then signed by Vegas = triple ownership). Priority keeps the
+        # most-committed home: NHL roster > AHL > draft pool (re-entry)
+        # > FA > undrafted > prospects (stale rights copy loses).
+        _seen_ids = set()
+        _lists = []
+        for _b in ("roster", "ahl_roster"):
+            _lists += [(t, _b) for t in nhl]
+        _lists += [(league, "draft_prospects"), (league, "free_agents"),
+                   (league, "undrafted_pool")]
+        _lists += [(t, "prospects") for t in nhl]
+        for _owner, _b in _lists:
+            _lst = getattr(_owner, _b, None)
+            if not isinstance(_lst, list):
+                continue
+            _kept = []
+            for _p in _lst:
+                _k = getattr(_p, "id", None)
+                if _k is None:
+                    _k = id(_p)
+                if _k in _seen_ids:
+                    stats["dup_dropped"] += 1
+                else:
+                    _seen_ids.add(_k); _kept.append(_p)
+            if len(_kept) != len(_lst):
+                try:
+                    setattr(_owner, _b, _kept)
+                except Exception:
+                    pass
+        try:
+            import rfa_system as _rfa
+        except Exception:
+            _rfa = None
+        for team in nhl:
+            try:
+                ahl = getattr(team, "ahl_roster", None)
+                if not isinstance(ahl, list):
+                    continue
+                stats["ahl_before"] += len(ahl)
+                # Same-list duplicates (soak Feb-Mar: id twice in one
+                # ahl_roster, demotion append without dedupe): keep first.
+                _seen, _ded = set(), []
+                for _p in ahl:
+                    _k = getattr(_p, "id", id(_p))
+                    if _k not in _seen:
+                        _seen.add(_k); _ded.append(_p)
+                if len(_ded) != len(ahl):
+                    stats["dup_dropped"] = stats.get("dup_dropped", 0) + len(ahl) - len(_ded)
+                    ahl = _ded; team.ahl_roster = ahl
+                # Emergency fillers stashed in the farm are generated
+                # bodies, not assets: drop outright (never to FA).
+                # Soak root: a cap-stuck club summoned ~2 fillers/day,
+                # they landed in ahl_roster, club stayed short, repeat
+                # -- MIN farm 35->94, COL 35->101 in ~2 weeks.
+                _nf = [p for p in ahl
+                       if not getattr(p, "emergency_filler", False)]
+                if len(_nf) != len(ahl):
+                    stats["fillers_dropped"] = stats.get(
+                        "fillers_dropped", 0) + len(ahl) - len(_nf)
+                    ahl = _nf
+                    team.ahl_roster = ahl
+                cap = AHL_ROSTER_HARD_MAX if _human(team) else ahl_max
+                keep = []
+                _counts = {True: sum(1 for p in ahl if _is_goalie(p)),
+                           False: sum(1 for p in ahl if not _is_goalie(p))}
+                for p in ahl:
+                    try:
+                        ufa = _expired(p) and (
+                            _rfa.is_ufa(p) if _rfa is not None
+                            else int(getattr(p, "age", 0) or 0) >= 27)
+                    except Exception:
+                        ufa = False
+                    # Floor guard: an expired goalie/skater who is needed
+                    # to dress the farm re-signs abstractly instead of
+                    # walking the club below 18+3.
+                    floor = 3 if _is_goalie(p) else 18
+                    if ufa and _counts[_is_goalie(p)] > floor:
+                        _counts[_is_goalie(p)] -= 1
+                        _release(league, p, stats, "expired_released")
+                    else:
+                        keep.append(p)
+                if len(keep) > cap:
+                    ranked = sorted(keep, key=_value, reverse=True)
+                    chosen, rest = [], []
+                    for p in ranked:  # floors first, then value
+                        g = _is_goalie(p)
+                        floor = 3 if g else 18
+                        have = sum(1 for q in chosen if _is_goalie(q) == g)
+                        (chosen if have < floor else rest).append(p)
+                    chosen += rest[:max(0, cap - len(chosen))]
+                    chosen_ids = {id(p) for p in chosen}
+                    for p in keep:
+                        if id(p) not in chosen_ids:
+                            _release(league, p, stats, "trimmed")
+                    keep = [p for p in keep if id(p) in chosen_ids]
+                team.ahl_roster = keep
+                stats["ahl_after"] += len(keep)
+                # Prospects bound (S2 balloon: total median 159->1014,
+                # max 60/team vs cap 40): rights expiry existed but
+                # signed/aged prospects never exited and the cap was
+                # unenforced. Release expired-rights, 27+ "prospects",
+                # and signed prospects whose deal expired at 24+;
+                # trim the rest to PROSPECTS_MAX by keep-value.
+                _pro = getattr(team, "prospects", None)
+                if isinstance(_pro, list):
+                    stats["prospects_before"] += len(_pro)
+                    _sy = int(getattr(league, "season_year", 0) or 0)
+                    _keep_pro = []
+                    for _p in _pro:
+                        _age = int(getattr(_p, "age", 0) or 0)
+                        _exp = int(getattr(_p, "rights_expiry_year", 0)
+                                   or 0)
+                        _rights = bool(getattr(_p, "rights_team", ""))
+                        if ((_rights and _exp and _sy >= _exp)
+                                or _age >= 27
+                                or (not _rights and _age >= 24
+                                    and _expired(_p))):
+                            _release(league, _p, stats,
+                                     "prospects_released")
+                        else:
+                            _keep_pro.append(_p)
+                    if len(_keep_pro) > PROSPECTS_MAX:
+                        _ranked = sorted(_keep_pro, key=_value,
+                                         reverse=True)
+                        _chosen = {id(_p) for _p in
+                                   _ranked[:PROSPECTS_MAX]}
+                        for _p in _keep_pro:
+                            if id(_p) not in _chosen:
+                                _release(league, _p, stats,
+                                         "prospects_released")
+                        _keep_pro = [_p for _p in _keep_pro
+                                     if id(_p) in _chosen]
+                    team.prospects = _keep_pro
+                    stats["prospects_after"] += len(_keep_pro)
+            except Exception as _te:
+                # One club/player must not abort the league-wide
+                # bound (soak seed202: AHL max 42 at Nov census --
+                # a silent mid-prune abort left clubs untrimmed).
+                stats.setdefault('team_errors', []).append(repr(_te))
+                print(f'prune_long_run team FAILED: {_te!r}')
+        stats["fa_trimmed"] = prune_fa_pool(league, fa_max)
+        # Free-agent staff bound (lane F): initial pool ~1,736 and
+        # fired staff append forever. Keep the best-rated.
+        _staff_trimmed = prune_staff_pool(league)
+        if _staff_trimmed:
+            stats["staff_trimmed"] = _staff_trimmed
+        if not rollover:
+            league._long_run_prune_stats = dict(stats)
+            return stats
+        # Stale draft pool: class year already conducted/routed.
+        sy = int(getattr(league, "season_year", 0) or 0)
+        pool_year = getattr(league, "draft_prospects_year", None)
+        if (getattr(league, "draft_prospects", None) and pool_year
+                and int(pool_year) < sy):
+            stats["draft_pool_cleared"] = len(league.draft_prospects)
+            league.draft_prospects = []
+        und = getattr(league, "undrafted_pool", None)
+        if isinstance(und, list) and len(und) > 160:
+            league.undrafted_pool = sorted(
+                und, key=_value, reverse=True)[:160]
+        bracket = getattr(league, "playoff_bracket", None)
+        if bracket is not None and getattr(
+                bracket, "stanley_cup_champion", None) is not None:
+            league.playoff_bracket = None
+            league._last_cleared_bracket_year = sy - 1
+            stats["stale_bracket_cleared"] = 1
+        league._long_run_prune_stats = dict(stats)
+    except Exception as _pe:
+        # Never silent: a failed prune is exactly how AHL/FA/draft
+        # bloat returns. Stats carry the error for census/soak reads.
+        stats["error"] = repr(_pe)
+        print(f"prune_long_run FAILED (bloat bounds not enforced): {_pe!r}")
+        try:
+            league._long_run_prune_stats = dict(stats)
+        except Exception:
+            pass
+    return stats
+
+
+# ---------------------------------------------------------------------------
 # Season rollover + backfill entry points
 # ---------------------------------------------------------------------------
 
@@ -888,7 +1304,9 @@ def ahl_season_rollover(league):
                 run_calder_cup(league)
         except Exception:
             pass
+        prune_long_run(league)
         generate_ahl_schedule(league)
         return True
-    except Exception:
+    except Exception as _re:
+        print(f"ahl_season_rollover FAILED: {_re!r}")
         return False

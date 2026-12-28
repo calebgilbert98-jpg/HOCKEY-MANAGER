@@ -3,6 +3,244 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.69] - 2026-12-28 (native beta30)
+Structural pass10 good-enough automated gate (Caleb authorized, human blockers removed): LaneA feed-only AT FAIL ship nothing flags off; LaneB NZ loose/PP FAIL ship nothing legacy; LaneC RSS bounded-growth PASS provisional + advance fingerprint PASS; LaneD automated footage PASS defects named. Automated gate FAIL honest, no silent band widening.
+
+## [0.26.68] - 2026-12-28 (native beta29)
+
+Structural pass9 (BETA29_CLOSURE_20261228.md; qa_struct9_laneA-D).
+Gate redefined automated-only per Caleb (GATE_REDEFINE_20261228.md);
+automated gate FAIL on retained bands, ship nothing A/B, local only.
+
+## [0.26.67] - 2026-12-28 (native beta28)
+
+Structural pass8 (BETA28_CLOSURE_20261228.md; qa_struct8_laneA-D).
+Gate FAIL, local only, no push/upload. Spatial goal-shape ATPS
+primary A/G 1.348 paired +.178 but multivariate SOG/GPG breach
+both sets, flags off ship nothing; AT alone next prereg. PP joint
+per-set FAIL n=96+96 constants legacy. RSS slope incomplete
+resumable, advance perf fingerprint identical within noise.
+Footage watch reachable; human blind prep only.
+
+## [0.26.66] - 2026-12-28 (native beta27)
+
+Structural pass7 (BETA27_CLOSURE_20261228.md; qa_struct7_laneA-D).
+Gate FAIL, local only, no push/upload. Beta25/26 packaging was owed
+(halted execution-risk); beta27 packaging halted execution-risk at integration, owed.
+Spatial A/G: C+narrowed chain0 hold pooled 1.272 vs 1.28 FAIL,
+flags default off, ship nothing. PP parity: rate constants not
+shipped (per-set confirm/held-out FAIL both candidates);
+definition fixes shipped disclosed (bulk over-glass stoppage,
+delayed-offside tag-up, spatial delayed double-minor reduction),
+FO diff -6.7/-7.5 -> -2.6/-4.9. Advance perf -3.9% CPU paired
+fingerprint identical; RSS S6-10 slope incomplete, arm resumable.
+Footage advance finished ~220-233s wall under load; human blind
+prep only, neither protocol run.
+
+## [0.26.53] - 2026-12-26 (native beta13)
+
+Three-lane pass (qa_beta13_laneA/B/C/REPORT.md;
+BETA13_CLOSURE_20261226.md). Watch: one clock/event ledger (score/
+shots/ticker/banner render only from released events), goal atomic
+transaction (text delay 0.60/1.70 -> 0.00 wall-s), named pass
+commentary (distinct 1/537 -> 436/537), save goalie fixed, dwell
+separated from slow-mo, clock base 4.6, dt clamp 0.6s; footage
+clock 4.68 eff. on VM, Caleb PC is the smoothness gate. Ironman GP
+ledger reconciled (capture 1050 -> 1250 GP/team, lost 378 -> 174;
+full-84 still capped by short dress/rotation, no durability
+retune). Possession monopoly cut ~30% via fatigue-symmetric gates,
+OZ drain asymmetry, slope compression (talent SOG +15.3/-7.6 ->
++11.3/-5.4); baseline ~+0.1 GPG vs bulk residual stated. Wrapped
+14 -> 8 cards + honest low; season-end prompt now on every advance
+path (Skip/automation/load, was Continue-only); live rollover drive
+PASS; Skip Month calendar-day fix. Chris bounce adopted/rejected
+with evidence in closure. Version files resynced (native_ui/VERSION
++ installer were stale at 0.26.51).
+
+## [0.26.52] - 2026-12-26 (native beta12)
+
+Watch presentation sync (BETA12_CLOSURE_20261226.md;
+qa_beta12_laneA/B/C). PresentationSync event queue, speed
+calibration to real hockey rates, dt clamp 0.35s; footage clock
+1.92 -> 4.37 game-s/wall-s, PARTIAL on VM. Carryovers measured, no
+production change: ironman dress pass not binding, watched +0.154
+does not replicate (paired +0.029), possession monopoly alive.
+
+## [0.26.51] - 2026-12-26 (native beta11)
+
+Twelve-lane pass (qa_beta11_laneA-L/REPORT.md; BETA11_CLOSURE_20261226.md).
+Caleb delegated the taste calls; decisions + rationale + revert paths
+in the closure doc. Salary priced off perceived value (leak spread
+8.81->4.56 ovr, R2 0.52), bounded decaying salary prior in AI
+valuation, ironman trait (full-84 1.89->2.13/team, NHL 4-7 NOT
+reached). Sim parity: quick/coarse/playoff within 1 SE of bulk,
+watched +0.154 (1.5 SE), OT 19-27% all paths, PP/SOG/SV in NHL
+bands; possession monopoly NOT fixed. Roster texture: veteran tail,
+handedness, shapes, contract aging, CSV playable template with farm
+depth. Soak 4 seeds x 5 seasons mixed-version (bound in closure):
+no softlock, 7 cap_over error-days yrs 4-5 self-clearing, root open.
+Watch: presentation clock + state truth + rink fill; freeze target
+NOT met under VM load, footage for Caleb's judgment. Trade/Schedule
+redesign, roster/lines/scouting density + fog, launch splash/setup
+grid/hub density/save discovery, Season Wrapped (new), Season
+Meeting S1 dead-screen fix, 74-screen sweep clean. Integration:
+morale seed spread, draft-recap production caller + save persistence,
+archetype tendency id-less fix, spec allowlist, qtstub refresh.
+Measured-EHM baseline still FAIL/OPEN; pilot protocol ready.
+
+## [0.26.50] - 2026-12-26 (native beta10)
+
+Ranked-list pass (BETA10_RANKED_20261226.md; qa_beta10_laneA-D).
+Stats/records retained refresh CPU 69-226ms -> 8-13ms, content
+identical; stats sort numeric-aware + correct click mapping;
+onboarding 6 S2 fixes. Sim: HF per-tick decisions gated to event
+ticks, line-change timer seconds+reset, goalie-aware grade clamp,
+battle damp/fatigue caps -- watched 2.824 vs bulk 2.695 GPG/team
+n=256/path, PP in band; lightweight self-assist/PP-credit bug
+fixed (Art Ross soak-vs-harness discrepancy decomposed, no star
+retune). Roster editor/CSV: potential scale bug, fictional
+templates, headless validation, full rollback, export/playable
+template; ROSTER_SOURCE_OPTIONS.md A-E. Soak partial 12
+seed-seasons 0 error-days; salary/ironman taste packets, nothing
+retuned. Chris's Muse held lanes incorporated in audit pack.
+
+## [0.26.49] - 2026-12-26 (native beta9)
+
+Streamline/optimize pass, nothing cut (BETA9_OPTIMIZE_20261226.md;
+qa_beta9_*/REPORT.md). Sim -20..-30% ms/game quick/coarse/watched/
+playoff, fingerprint identical 640/640, RNG exact. Advance 3-day
+CPU -8..-12%, trajectory identical. UI: startup-to-hub, screen
+show/refresh, watch frame p95 294->9ms headless; table-sort
+segfault fixed. Save -56% CPU, load -30%, encode bytes identical,
+RSS peaks down. Census/screens/screenshots unchanged.
+
+## [0.26.48] - 2026-12-26 (native beta8)
+
+Four-lane beta8 pass + integration (qa_beta8_sim/perf/ui/soak
+REPORT.md; BETA8_AUDIT_20261226.md). Sim parity: GameSim one-timers
+were unreachable (grade-A quick-release gate could never fire),
+possession battles compounded attribute gaps, chip-in/lane-read
+attribute-scale bugs, home edge clamp-absorbed, OT 3v3 tilt missing
+-- watched now 0.135 GPG/team below bulk (was ~0.17 paired, target
+~0.10; the beta7 "~0.7" was small-n noise), coarse/playoff in band.
+Determinism: career RNG seeded + persisted in saves (save/load ==
+continuous trajectory, hashseed-independent), entropy/hash/uuid
+seeded streams eliminated, scout belief keyed by identity not uuid,
+UFA considerations + AI cadence serialized; MP client snapshots omit
+rng_state. Perf/memory: scout-tips dispatch share 20.5% -> 7.7%,
+save transient RSS +496MB -> +41MB over load (projected soak peak
+~0.9-0.95GB, not re-soaked). UI design system: inline styles
+905 -> 81, hex 1,285 -> 15 (184 -> 12 distinct), tactics h-scroll at
+1024 fixed (33px -> 0), staff labels unclipped. Integration fixes
+(Lane-4 soak errors): AI cap_over was real day-gate breaches --
+buyout candidates ignored NTC refusals and a single refused pick
+ended enforcement, and at exactly 18+2 there was no
+demote+backfill step; both fixed. Seed6606 LTIR dead-end: auto-shed
+escalation trade-value gates predated the trade-value re-anchor and
+matched nobody; recalibrated + bounded last-resort waive (ovr<=79),
+locked cores still fail closed. Version files resynced
+(native_ui/VERSION + installer were still 0.26.46). Soak (beta7 code,
+fresh seeds): 2 seeds x 3 champion seasons + S4 partial, no 5y
+claim; Art Ross 147.0+-7.6 soak vs 125.5 lightweight harness --
+discrepancy open. Audit pack held, not sent to Chris. Open: see
+KNOWN_ISSUES.md.
+
+## [0.26.47] - 2026-12-26 (native beta7)
+
+Five-lane beta7 pass + integration (qa_beta7_ui/logic/depth/
+depth_logic/soak/integration REPORT.md; BETA7_AUDIT_20261226.md).
+New: League Almanac (season/champions/record book/career),
+Getting Started onboarding with advance-blocker explainer,
+Player Editor + CSV roster import, Async League screen wiring
+the existing async MP transport. Board consequences now enforced
+(signing/staff gates, morale tick); league memory surfaces in
+inbox/pre+postmatch presser/trade and records blowouts/dirty
+hits/revenge; scouting A/B-grade truth leak closed. UI: refresh
+widget leaks fixed class-wide, 448 modal call sites through the
+automation choke point, schedule/contracts sorting+clipping,
+numeric sorting, AHL shells out of NHL lists. Logic round 3:
+trade duplicate double-count, stale pending extension, buyout/
+offer-sheet/waiver/emergency-signing caller-trust holes closed
+at the mutation. Integration: SP buyout ban by game date,
+extension filing fails closed, waiver claim all-org-lists +
+guards, Season Flow refresh no longer mutates phase (Sep =
+Pre-Season), board media heat/memory wired + persisted
+(qa_people_systems 55/59 -> 59/59), prematch presser memory
+ctx, bundle allowlist +9 depth modules. Perf: scouting belief
+cache + roster_limits single-pass, Jul 1-3 CPU -11.5%.
+Soak: 4 seeds x 3 champion seasons + yr4 partial (mixed
+version, no 5y claim), census invariant errors 0, dup 0.
+Regression: core 13/13 (bundle fixed), UI 39/39, depth 39/39,
+logic 17/17, depth-logic 9/9, integration 19/19. Audit pack
+held, not sent to Chris. Open: see KNOWN_ISSUES.md.
+
+## [0.26.46] - 2026-12-25 (native beta6)
+
+Pre-PC audit-and-improve pass (qa_prepc_laneA-D, qa_prepc_fixUI):
+fresh single-version soak 4 seeds x 2 seasons invariant errors 0;
+MP sign/extend/release/buyout/press/practice and duplicate-asset
+exploits fixed; offer-sheet term divisor; no-career hub, lines
+auto-populate, standings NHL filter, AHL crash, hub density,
+first-tasks card; docs/package truth (source build, no exe);
+pristine-save self-repair warnings 64->0; board calibration/
+persistence, scout deepening/default regions/interval offset,
+league-memory fleecing root bug + surfacing counter. Open: see
+KNOWN_ISSUES.md and PREPC_AUDIT_20261225.md.
+
+## [0.26.45] - 2026-12-25 (native beta5)
+
+Final integration: 5x10-year soak completed 50/50 champion
+seasons (SOAK_50_50_20261225.md; mixed code across resumes, not
+a fresh single-version soak). No new systems. Closure, known
+issues, audit evidence pack and numbers ledger updated with the
+soak-final census/scoring and beta5 regression result. Known
+open: see KNOWN_ISSUES.md (engine parity levels, Art Ross
+concentration, salary-as-signal and scoring-environment design
+calls, EHM baseline bands unmeasured, Caleb-PC proof).
+
+## [0.26.44] - 2026-12-25 (native beta4)
+
+Question-gate pass (BETA_QUESTIONS.md A–F + blind/exploit +
+perf/data/onboarding + ops/feel/a11y), evidence in
+NUMBERS_LEDGER.md, BLIND_EXPLOIT_20261225.md,
+PERF_DATA_ONBOARDING_20261224.md, AUDIT_EVIDENCE_PACK.md.
+Highlights: generation deflated to NHL-like star counts with
+re-anchored tiers/thresholds; bust/aging/AHL-gap fixes;
+archetype/coach/GM/tactics/chemistry/rest/travel differentiation
+wired and paired-trial proven; sim-truth ledger coherence fixed
+across bulk/quick/watched; trade quantity-fleece, waiver dump,
+contract-ask cliffs, extension cap rewrite, trade-offer/shop
+reroll exploits fixed; fresh-career salary-floor/empty-FA
+softlock fixed; scouting display no longer leaks true ratings;
+AHL 32 teams with real affiliations; expansion/relocation and
+era pickers reachable in League Office; crash dialog + bundled
+docs; colourblind palette, sound, keyboard Space semantics.
+Known open: see KNOWN_ISSUES.md (fresh-code long soak, engine
+parity levels, Art Ross concentration, salary-as-signal design
+call, Caleb-PC proof).
+
+## [0.26.43] - 2026-12-24 (native beta)
+
+Native (PySide6) is the sole source of truth; the Tk/web lines are
+superseded. Highlights since 0.25.0:
+
+- Physics visualizer in Watch: hard boards, net as a fixed barrier,
+  formations, GOAL/BIG-SAVE banners, label cycle, FX, screenshot,
+  goal horn/crowd sound (Settings > Sound, volume + off switch).
+- Scoring-rate slider (70-140%) at career creation; league rule
+  saved with the game.
+- Trade Block shop-to-all-clubs with ranked validated offers;
+  presser Auto-answer; box-score xG; staff attribute editor.
+- Data-only PDSS saves with integrity fingerprint; corrupt or
+  tampered saves fail loudly instead of half-loading. See
+  SAVE_COMPATIBILITY.md for the save promise.
+- Accessibility: interface scale 100/125/150%, visible keyboard
+  focus rings, screen-reader names, Space presses the focused
+  button (Continue otherwise), colourblind-safe palette
+  (Settings > Interface > Colour vision).
+- Beta ops: QUICKSTART.md, TESTER_PACKET.md, KNOWN_ISSUES.md,
+  one-command regression battery (`python3 run_regression.py`).
+
 ## [0.25.0] - 2026-10-05 (web-ui experimental)
 
 ### Highlights

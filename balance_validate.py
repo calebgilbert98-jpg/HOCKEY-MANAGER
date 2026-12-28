@@ -30,9 +30,13 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 SMOKE = '--smoke' in sys.argv
 GAME_CAP = 128 if SMOKE else 10**9
 
-# NHL reference bands (2023-26 era). Soft = worth a look; hard = broken.
+# Believability bands. team_goals_per_game is anchored to the ACCEPTED
+# s3 target (2.58 GPG/team, S3_REANCHOR.md), not the NHL's ~3.0-3.2:
+# the old 2.70-3.60 band failed the accepted target by construction.
+# Width (+/-~0.25) covers 128-game smoke sampling noise (sd ~0.10);
+# a full-season run should land much closer to 2.58.
 BANDS = {
-    'team_goals_per_game':   ((2.70, 3.60), "NHL ~3.0-3.2"),
+    'team_goals_per_game':   ((2.35, 2.85), "s3 target 2.58"),
     'mean_goalie_sv':        ((0.885, 0.920), "NHL ~.900"),
     'art_ross_points':       ((90, 160), "NHL ~110-135"),
     'hundred_pt_players':    ((0, 20), "NHL ~5-12"),

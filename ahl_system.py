@@ -216,6 +216,90 @@ def note_ahl_appearance(player):
         pass
 
 
+def _pipeline_unavailable(player):
+    """True when the live pipeline says he cannot dress in the AHL:
+    injured (farm injuries are pipeline_live's), or on loan to Europe
+    (he stays on the farm list as contract home but plays/logs there).
+    Old saves without pipeline_state are unaffected unless injured."""
+    try:
+        if getattr(player, "is_injured", False) and int(
+                getattr(player, "games_remaining_injured", 0) or 0) > 0:
+            return True
+        st = getattr(player, "pipeline_state", None)
+        if isinstance(st, dict):
+            if int(st.get("injury_days", 0) or 0) > 0:
+                return True
+            if st.get("route") == "europe":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def enforce_long_run_bounds(league):
+    """AHL/FA bound enforcement, cheap length gate, year-round.
+
+    Monthly soft trim (every ~30 calls), immediate trim on hard-cap
+    breach (soak: 35-42/team in Nov, 45 in Sep camp, Tampa 65 in
+    playtest), and FA-pool cap (rollover prune runs before the July
+    expiry flood: FA census 1,589-1,697 vs 1,200 cap). Called from
+    simulate_ahl_day (Oct-Apr window) AND daily maintenance
+    year-round -- Sep camp inflow previously had no enforcement.
+    """
+    try:
+        teams = getattr(league, "teams", None) or []
+        n = int(getattr(league, "_ahl_day_counter", 0) or 0) + 1
+        league._ahl_day_counter = n
+        ahl_over = any(len(getattr(t, "ahl_roster", None) or []) > 32
+                       for t in teams)
+        hard = any(len(getattr(t, "ahl_roster", None) or []) > 34
+                   for t in teams)
+        # Same-bucket duplicates / farm fillers are invariant errors the
+        # day they appear; prune dedupes + drops fillers, so trigger on
+        # them immediately instead of waiting for a size breach.
+        dirty = False
+        # Cross-pool duplicate scan (S2: roster+FA double ownership
+        # survived because dirty only looked inside one ahl_roster)
+        # + prospects over cap. ~3.7k ids, trivial vs a sim day.
+        _seen = set()
+        for t in teams:
+            if str(getattr(t, "league_name", "") or "") not in (
+                    "", "National Hockey League"):
+                continue
+            if len(getattr(t, "prospects", None) or []) > 40:
+                dirty = True
+            for _b in ("roster", "ahl_roster", "prospects"):
+                for _p in getattr(t, _b, None) or []:
+                    _k = getattr(_p, "id", None)
+                    if _k is not None:
+                        if _k in _seen:
+                            dirty = True
+                        _seen.add(_k)
+                    if _b == "ahl_roster" and getattr(
+                            _p, "emergency_filler", False):
+                        dirty = True
+        for _b in ("free_agents", "draft_prospects", "undrafted_pool"):
+            for _p in getattr(league, _b, None) or []:
+                _k = getattr(_p, "id", None)
+                if _k is not None:
+                    if _k in _seen:
+                        dirty = True
+                    _seen.add(_k)
+        fa_over = len(getattr(league, "free_agents", None) or []) > 1200
+        if (n % 30 == 0 and (ahl_over or fa_over)) or hard or dirty or (
+                fa_over and n % 7 == 0):
+            import ahl_league as _ahl_trim
+            # Monthly soft trim goes to 32; an immediate hard/dirty
+            # enforcement only needs the hard max (34) -- trimming to
+            # 32 on every breach released depth the club re-demoted
+            # into the next day (ahl_over_hard oscillation).
+            _target = 32 if (n % 30 == 0 and ahl_over) else 34
+            _ahl_trim.prune_long_run(league, ahl_max=_target,
+                                     rollover=False)
+    except Exception as _te:
+        print(f"long-run bound enforcement FAILED: {_te!r}")
+
+
 def simulate_ahl_day(league, only_unscheduled=False):
     """Roll one day of AHL stat lines for every farm roster in the league.
 
@@ -234,6 +318,7 @@ def simulate_ahl_day(league, only_unscheduled=False):
         teams = getattr(league, "teams", None) or []
     except Exception:
         return
+    enforce_long_run_bounds(league)
     scheduled_ids = set()
     if only_unscheduled:
         try:
@@ -257,6 +342,8 @@ def simulate_ahl_day(league, only_unscheduled=False):
             continue
         for player in farm:
             try:
+                if _pipeline_unavailable(player):
+                    continue
                 if random.random() >= GAME_PROBABILITY:
                     continue
                 ledger = ensure_ahl_stats(player)
@@ -297,6 +384,8 @@ def log_scheduled_game_for_club(ahl_team):
         n = 0
         for player in list(farm):
             try:
+                if _pipeline_unavailable(player):
+                    continue
                 ledger = ensure_ahl_stats(player)
                 if ledger is None:
                     continue
@@ -319,41 +408,92 @@ def log_scheduled_game_for_club(ahl_team):
         return 0
 
 
-def top_skaters(league, limit=25):
-    """League-wide AHL scoring leaders: (player, team_name, ledger)."""
-    rows = []
-    for team in getattr(league, "teams", None) or []:
-        tname = getattr(team, "team_name", "?")
-        for p in getattr(team, "ahl_roster", None) or []:
-            ledger = getattr(p, "ahl_stats", None)
-            if ledger is None or getattr(ledger, "games_played", 0) == 0:
-                continue
+def farm_display_name(team, teams=None):
+    """Name of the AHL club whose farm list `team` owns -- never the NHL
+    parent presented as if it were the farm club (the Prospects-tab
+    "Farm" column bug). Resolution order: the NHL club's affiliate_team,
+    an AHL shell's own name, a shell in `teams` whose parent is `team`;
+    an unaffiliated farm is labelled "<NHL club> farm" so the column
+    still identifies whose prospects these are without inventing an
+    AHL club that does not exist."""
+    try:
+        affil = getattr(team, "affiliate_team", None)
+        name = getattr(affil, "team_name", None)
+        if name:
+            return name
+        if getattr(team, "parent_team", None) is not None:
+            return getattr(team, "team_name", "?")
+        for t in (teams or []):
             try:
-                if _is_goalie(p):
-                    continue
+                if getattr(t, "parent_team", None) is team:
+                    return getattr(t, "team_name", "?")
             except Exception:
-                pass
-            rows.append((p, tname, ledger))
+                continue
+        base = getattr(team, "team_name", "?")
+        return f"{base} farm"
+    except Exception:
+        return "?"
+
+
+def _farm_rows(league):
+    """Canonical (farm_display_name, player) pairs over a league's farm
+    lists, de-duplicated: league.teams holds BOTH NHL clubs (owning
+    ahl_roster) and AHL shells (parent_team -> NHL club). Iterating both
+    naively double-counts / mislabels; each farm list is read once, via
+    its NHL owner when present, else via the shell's parent."""
+    teams = list(getattr(league, "teams", None) or [])
+    team_ids = {id(t) for t in teams}
+    seen_players = set()
+    for team in teams:
+        try:
+            parent = getattr(team, "parent_team", None)
+            if parent is not None and id(parent) in team_ids:
+                continue  # owner's iteration covers this farm list
+            owner = parent if parent is not None else team
+            tname = farm_display_name(team, teams)
+            for p in getattr(owner, "ahl_roster", None) or []:
+                if id(p) in seen_players:
+                    continue
+                seen_players.add(id(p))
+                yield tname, p
+        except Exception:
+            continue
+
+
+def top_skaters(league, limit=25):
+    """League-wide AHL scoring leaders: (player, farm_name, ledger).
+    farm_name is the AHL affiliate (farm_display_name), never the NHL
+    parent club."""
+    rows = []
+    for tname, p in _farm_rows(league):
+        ledger = getattr(p, "ahl_stats", None)
+        if ledger is None or getattr(ledger, "games_played", 0) == 0:
+            continue
+        try:
+            if _is_goalie(p):
+                continue
+        except Exception:
+            pass
+        rows.append((p, tname, ledger))
     rows.sort(key=lambda r: (r[2].goals + r[2].assists,
                              r[2].goals), reverse=True)
     return rows[:limit]
 
 
 def top_goalies(league, limit=15, min_gp=5):
-    """League-wide AHL goalie leaders by SV% (min GP): (player, team, ledger)."""
+    """League-wide AHL goalie leaders by SV% (min GP):
+    (player, farm_name, ledger) -- farm_name is the AHL affiliate."""
     rows = []
-    for team in getattr(league, "teams", None) or []:
-        tname = getattr(team, "team_name", "?")
-        for p in getattr(team, "ahl_roster", None) or []:
-            ledger = getattr(p, "ahl_stats", None)
-            if ledger is None or getattr(ledger, "games_played", 0) < min_gp:
+    for tname, p in _farm_rows(league):
+        ledger = getattr(p, "ahl_stats", None)
+        if ledger is None or getattr(ledger, "games_played", 0) < min_gp:
+            continue
+        try:
+            if not _is_goalie(p):
                 continue
-            try:
-                if not _is_goalie(p):
-                    continue
-            except Exception:
-                continue
-            rows.append((p, tname, ledger))
+        except Exception:
+            continue
+        rows.append((p, tname, ledger))
     rows.sort(key=lambda r: (getattr(r[2], "save_percentage", 0),
                              r[2].wins), reverse=True)
     return rows[:limit]
@@ -366,20 +506,18 @@ def cooking(league, limit=15, min_gp=10):
     and a grinder with 40 GP doesn't outrank a prospect scoring nightly.
     """
     rows = []
-    for team in getattr(league, "teams", None) or []:
-        tname = getattr(team, "team_name", "?")
-        for p in getattr(team, "ahl_roster", None) or []:
-            ledger = getattr(p, "ahl_stats", None)
-            if ledger is None or getattr(ledger, "games_played", 0) < min_gp:
+    for tname, p in _farm_rows(league):
+        ledger = getattr(p, "ahl_stats", None)
+        if ledger is None or getattr(ledger, "games_played", 0) < min_gp:
+            continue
+        try:
+            if _is_goalie(p):
                 continue
-            try:
-                if _is_goalie(p):
-                    continue
-            except Exception:
-                pass
-            gp = max(1, ledger.games_played)
-            ppg = (ledger.goals + ledger.assists) / gp
-            rows.append((ppg, p, tname, ledger))
+        except Exception:
+            pass
+        gp = max(1, ledger.games_played)
+        ppg = (ledger.goals + ledger.assists) / gp
+        rows.append((ppg, p, tname, ledger))
     rows.sort(key=lambda r: r[0], reverse=True)
     return [(p, tname, ledger, ppg) for ppg, p, tname, ledger in rows[:limit]]
 

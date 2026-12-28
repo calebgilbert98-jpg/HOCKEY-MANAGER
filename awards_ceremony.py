@@ -6,9 +6,26 @@ story (or statistical coronation) behind it. Winners match the official
 season awards -- the ceremony is the presentation, not a second election.
 """
 from __future__ import annotations
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
-import tkinter as tk
-from tkinter import ttk
 from typing import Any, Dict, List, Optional
 
 TEAL = "#3B82F6"
@@ -79,23 +96,48 @@ def _player_team(p, roster_map=None) -> str:
 def _stat_line(p, award_key: str) -> str:
     """One-line season highlight for the winner/finalist card."""
     st = getattr(p, "stats", None)
+    # p.stats first: the live sim writes there; flat attrs are stale.
+    def _s(name):
+        v = getattr(st, name, None)
+        return v if v else (getattr(p, name, 0) or 0)
     if award_key == "vezina" or "GOALIE" in str(
             getattr(getattr(p, "primary_position", None), "name", "")):
         try:
-            sa = getattr(p, "shots_against", 0) or getattr(st, "shots_against", 0) or 0
-            sv = getattr(p, "saves", 0) or getattr(st, "saves", 0) or 0
+            sa = _s("shots_against")
+            sv = _s("saves")
             svp = (sv / sa) if sa else 0
-            w = getattr(p, "wins", 0) or getattr(st, "wins", 0) or 0
-            return f"{w}W, .{int(svp * 1000):03d} SV%"
+            return f"{_s('wins')}W, .{int(svp * 1000):03d} SV%"
         except Exception:
             return ""
     try:
-        g = getattr(p, "goals", 0) or getattr(st, "goals", 0) or 0
-        a = getattr(p, "assists", 0) or getattr(st, "assists", 0) or 0
-        gp = getattr(p, "games_played", 0) or getattr(st, "games_played", 0) or 0
+        g, a, gp = _s("goals"), _s("assists"), _s("games_played")
         return f"{g}G {a}A, {g + a} pts in {gp} GP"
     except Exception:
         return ""
+
+
+
+def _banked_winner(players, award_key, season_year):
+    """The player whose trophy case holds this award for this season.
+
+    The banked accolade is the stored, authoritative winner (banked at
+    season end / Cup time). The ceremony must present THAT player --
+    recomputing from live stats after a rollover (stats wiped, trades,
+    a re-run race) used to present a different winner than the one
+    stored. Ceremony-year label ("2027") for individual awards,
+    season label ("2026-27") for the Conn Smythe; accept either.
+    """
+    try:
+        import accolades as _acc
+        labels = {str(int(season_year) + 1),
+                  _acc.season_label(int(season_year))}
+        for p in players or []:
+            for lbl in labels:
+                if _acc.has_accolade(p, award_key, lbl):
+                    return p
+    except Exception:
+        pass
+    return None
 
 
 def build_ceremony_data(gui) -> List[Dict[str, Any]]:
@@ -177,9 +219,14 @@ def build_ceremony_data(gui) -> List[Dict[str, Any]]:
                  "vote_story": ""}
         try:
             if key == "conn_smythe":
-                # Playoff MVP: winner from the bracket; finalists are the
-                # Cup finalists' top playoff scorers (best available story).
-                entry["winner"] = smythe_name or "TBD"
+                # Playoff MVP: banked trophy case first (stored winner),
+                # bracket name as fallback.
+                _bw = _banked_winner(players, key, season_year)
+                if _bw is not None:
+                    entry["winner"] = _bw
+                    entry["winner_team"] = _player_team(_bw, roster_map)
+                else:
+                    entry["winner"] = smythe_name or "TBD"
                 entry["winner_stats"] = "Playoff MVP"
             elif entry["is_team_award"]:
                 disp = _AWARD_DISPLAY_NAMES.get(key)
@@ -197,30 +244,49 @@ def build_ceremony_data(gui) -> List[Dict[str, Any]]:
                 info = (official.get(disp) or {}) if disp else {}
                 winner_name = (info.get("name") if isinstance(info, dict)
                                else None)
-                # Find the winner's player object in the race.
-                winner_p = None
-                for r in race:
-                    if _player_name(r.get("player")) == winner_name:
-                        winner_p = r.get("player")
-                        break
-                if winner_p is None and race:
+                # Winner resolution, stored truth first:
+                # 1. banked accolade for this season (authoritative);
+                # 2. official calculator's name, matched league-wide
+                #    (not just in the race -- min-GP filters and wiped
+                #    stats used to drop the real winner from the race
+                #    and the ceremony crowned race[0] instead);
+                # 3. race leader, only when nothing is stored yet.
+                winner_p = _banked_winner(players, key, season_year)
+                if winner_p is None and winner_name:
+                    for _pl in players:
+                        if _player_name(_pl) == winner_name:
+                            winner_p = _pl
+                            break
+                if winner_p is None and winner_name:
+                    # Stored winner not on any roster (retired/traded
+                    # out of the pool): present the stored name.
+                    entry["winner"] = winner_name
+                    entry["winner_team"] = (
+                        info.get("team", "") if isinstance(info, dict)
+                        else "")
+                    entry["winner_stats"] = (
+                        info.get("stats", "") if isinstance(info, dict)
+                        else "")
+                elif winner_p is None and race:
                     winner_p = race[0].get("player")
                 if winner_p is not None:
                     entry["winner"] = winner_p
                     entry["winner_team"] = _player_team(winner_p, roster_map)
                     entry["winner_stats"] = _stat_line(winner_p, key)
-                    # Finalists: top 3 by race score.
-                    for r in race[:3]:
-                        fp = r.get("player")
-                        if fp is None:
-                            continue
+                    # Finalists: top 3 by race score, winner included
+                    # even when the live race no longer ranks him top-3
+                    # (stored winner vs recomputed race).
+                    _fin = [r.get("player") for r in race[:3]
+                            if r.get("player") is not None]
+                    if winner_p not in _fin:
+                        _fin = [winner_p] + _fin[:2]
+                    for fp in _fin:
                         entry["finalists"].append({
                             "player": fp,
                             "name": _player_name(fp),
                             "team": _player_team(fp, roster_map),
                             "stats": _stat_line(fp, key),
                         })
-                    pass
         except Exception:
             pass
         # Vezina: the GM vote is authoritative. Swap in the voted

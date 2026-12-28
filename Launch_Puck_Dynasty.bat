@@ -1,29 +1,22 @@
 @echo off
-echo ========================================
-echo    PUCK DYNASTY - Hockey Manager
-echo         Beta Version Launch
-echo ========================================
-echo.
-
-REM Check if Python is installed
+title Puck Dynasty
+cd /d "%~dp0"
 python --version >nul 2>&1
 if errorlevel 1 (
-    echo ERROR: Python is not installed or not in PATH
-    echo Please install Python 3.8+ from https://python.org
-    echo.
+    echo ERROR: Python is not installed or not in PATH.
+    echo Install Python 3.11+ from https://python.org ^(tick "Add to PATH"^).
     pause
     exit /b 1
 )
-
-echo Starting Puck Dynasty...
-echo.
-
-REM Launch the game
-python main.py
-
-REM If there was an error, pause to see it
+python -c "import PySide6" >nul 2>&1
+if errorlevel 1 (
+    echo Installing dependencies ^(first run only^)...
+    python -m pip install -r requirements.txt
+    if errorlevel 1 ( echo Dependency install failed. & pause & exit /b 1 )
+)
+python puck_dynasty_native.py
 if errorlevel 1 (
     echo.
-    echo An error occurred while launching the game.
+    echo Puck Dynasty exited with an error. See logs\ for a crash report.
     pause
 )

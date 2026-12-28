@@ -635,7 +635,20 @@ def practice_breakdown(team: Any, player: Any,
     # A motivating coach manages load: slightly cheaper hard skates.
     motivating = _num(coach, "motivating", 50) if coach else 50.0
     fatigue_mult = _clamp(1.10 - motivating / 500.0, 0.90, 1.10)
-    total = coach_mult * affinity * attitude * fit * system
+    # Coach style vs the roster/identity he is training (people_systems):
+    # a developer behind a young bench teaches more; the same style in a
+    # veteran win-now room teaches less. Bounded x0.92-1.08, neutral
+    # without a coach/roster.
+    style_fit, style_label, style_reasons = 1.0, "", []
+    try:
+        from people_systems import coach_training_fit
+        _sf = coach_training_fit(coach, team=team, practice_type=ptype)
+        style_fit = float(_sf["mult"])
+        style_label = str(_sf["label"])
+        style_reasons = list(_sf["reasons"])
+    except Exception:
+        pass
+    total = coach_mult * affinity * attitude * fit * system * style_fit
     # Keep the combined swing inside a sane band: coaching is the
     # difference between good and great development, never the whole
     # story (talent and age still dominate). The ceiling matches the old
@@ -655,6 +668,9 @@ def practice_breakdown(team: Any, player: Any,
         "attitude_drivers": attitude_drivers,
         "fit": fit,
         "fit_label": fit_label,
+        "style_fit": round(style_fit, 3),
+        "style_fit_label": style_label,
+        "style_fit_reasons": style_reasons,
         "morale_cost": morale_cost,
         "system": system,
         "system_label": system_label,
@@ -689,6 +705,11 @@ def describe_session(breakdown: Dict[str, Any]) -> List[str]:
         fl = breakdown.get("fit_label", "")
         if fl and not fl.startswith("Neutral"):
             lines.append(f"Coach fit: {fl}")
+        sfl = breakdown.get("style_fit_label", "")
+        if sfl and sfl != "Workable fit":
+            lines.append(f"Style/training fit: {sfl}")
+            for _r in (breakdown.get("style_fit_reasons") or [])[:1]:
+                lines.append(_r)
         sl = breakdown.get("system_label", "")
         if sl:
             lines.append(sl)

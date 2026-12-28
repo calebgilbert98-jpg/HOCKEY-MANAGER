@@ -48,6 +48,29 @@ EXPECTED_PACE = {
     "rebuild": 0.450,
 }
 
+# Board-confidence calibration (lane A/C): the old deserved curve
+# 50 + 90*(pace-expected) floored at ~27 for a last-place pace
+# (.27-.43) against a contend expectation, while the ultimatum
+# needed confidence < 15 -- firing was near-unreachable by
+# construction (0 GM firings in 8 soaked seasons). The recalibrated
+# curve centres meeting expectation at 55 and steepens the slope so
+# a sustained disaster (pace ~.25 under expectation) deserves < 20:
+#   contend exp .60: pace .60->55, .50->41, .40->27, .35->20, .30->13
+#   playoffs exp .55: pace .55->55, .45->41, .35->27
+# Merely bad (pace .10 under) deserves ~41: watched, not fired.
+DESERVED_CENTER = 55.0
+DESERVED_SLOPE = 140.0
+HOT_SEAT_CONFIDENCE = 35.0
+ULTIMATUM_CONFIDENCE = 20.0
+ULTIMATUM_MIN_GP = 15  # no ultimatum on a noisy 0-5 start
+
+
+def deserved_confidence(pace: float, expectation: str) -> float:
+    """Confidence a record deserves, before fan-pressure erosion."""
+    expected = EXPECTED_PACE.get(expectation, 0.55)
+    deserved = DESERVED_CENTER + DESERVED_SLOPE * (pace - expected)
+    return max(0.0, min(100.0, deserved))
+
 # Win-now drive per GM ambition tag (game_classes.Staff.ambition).
 AMBITION_DRIVE = {
     "stanley_cup": 1.00,
@@ -192,7 +215,7 @@ def gm_identity_from_staff(team_name: str, gm_staff) -> GMIdentity:
     )
 
     # Archetype: the strongest readable signal.
-    if aggression >= 0.65 and drive >= 0.7:
+    if aggression >= 0.62 and drive >= 0.7:
         archetype = "Win-Now Aggressor"
     elif patience >= 0.65 and drive <= 0.4:
         archetype = "Patient Builder"
@@ -200,9 +223,9 @@ def gm_identity_from_staff(team_name: str, gm_staff) -> GMIdentity:
         archetype = "Franchise Stabilizer"
     elif controversy >= 0.65 and aggression >= 0.55:
         archetype = "Wild Card"
-    elif aggression >= 0.6:
+    elif aggression >= 0.57 and aggression > patience - 0.05:
         archetype = "Aggressive Trader"
-    elif patience >= 0.55:
+    elif patience >= 0.68:
         archetype = "Developer"
     else:
         archetype = "Pragmatist"
@@ -255,6 +278,59 @@ class GMJobSecurity:
             seat = "stable"
         return (f"{self.team_name}: board expects {self.expectation}, "
                 f"confidence {self.confidence:.0f} ({seat})")
+
+    def to_dict(self) -> dict:
+        """Plain-data snapshot for saves (board state must survive a
+        reload; it used to reset to confidence 60 for every club)."""
+        return {
+            "team_name": self.team_name,
+            "expectation": self.expectation,
+            "confidence": float(self.confidence),
+            "hot_seat": bool(self.hot_seat),
+            "tenured_winner": bool(self.tenured_winner),
+            "owner_warning": bool(self.owner_warning),
+            "warning_wins_needed": int(self.warning_wins_needed),
+            "warning_games_left": int(self.warning_games_left),
+            "warning_start_gp": int(self.warning_start_gp),
+            "warning_start_wins": int(self.warning_start_wins),
+            "gm_fired": bool(self.gm_fired),
+            "last_cup_season": self.last_cup_season,
+        }
+
+    @classmethod
+    def from_dict(cls, data) -> Optional["GMJobSecurity"]:
+        """Rebuild from to_dict output; None on junk (old saves)."""
+        if not isinstance(data, dict) or not data.get("team_name"):
+            return None
+        try:
+            sec = cls(team_name=str(data["team_name"]))
+            if data.get("expectation") in EXPECTED_PACE:
+                sec.expectation = data["expectation"]
+            sec.confidence = max(0.0, min(100.0,
+                                          float(data.get("confidence", 60.0))))
+            sec.hot_seat = bool(data.get("hot_seat"))
+            sec.tenured_winner = bool(data.get("tenured_winner"))
+            sec.owner_warning = bool(data.get("owner_warning"))
+            sec.warning_wins_needed = int(data.get("warning_wins_needed", 0) or 0)
+            sec.warning_games_left = int(data.get("warning_games_left", 0) or 0)
+            sec.warning_start_gp = int(data.get("warning_start_gp", 0) or 0)
+            sec.warning_start_wins = int(data.get("warning_start_wins", 0) or 0)
+            sec.gm_fired = bool(data.get("gm_fired"))
+            cup = data.get("last_cup_season")
+            sec.last_cup_season = int(cup) if isinstance(cup, int) else None
+            return sec
+        except Exception:
+            return None
+
+    def adopt(self, other: "GMJobSecurity") -> None:
+        """Take over a restored snapshot's state in place (the AI
+        manager's dict already holds this object)."""
+        for field in ("expectation", "confidence", "hot_seat",
+                      "tenured_winner", "owner_warning",
+                      "warning_wins_needed", "warning_games_left",
+                      "warning_start_gp", "warning_start_wins",
+                      "gm_fired", "last_cup_season"):
+            setattr(self, field, getattr(other, field))
 
 
 def expectation_from_strength(avg_overall_100: float) -> str:
@@ -416,16 +492,28 @@ def update_job_security(sec: GMJobSecurity, identity: GMIdentity,
         otl = int(getattr(team, "ot_losses", 0) or 0)
     except (TypeError, ValueError):
         w = l = otl = 0
+    # Persistence: save_load stamps a restored snapshot on the team
+    # (team._gm_security_restore); the AI manager is lazy-created
+    # after load with fresh confidence-60 seats, so the first board
+    # update adopts the saved state instead of resetting it.
+    _restore = getattr(team, "_gm_security_restore", None)
+    if isinstance(_restore, dict):
+        try:
+            team._gm_security_restore = None
+        except Exception:
+            pass
+        _saved = GMJobSecurity.from_dict(_restore)
+        if _saved is not None and _saved.team_name == sec.team_name:
+            sec.adopt(_saved)
+
     gp = w + l + otl
     if gp <= 0:
         return sec  # no games yet: no information
 
     pace = (2.0 * w + otl) / (2.0 * gp)
-    expected = EXPECTED_PACE.get(sec.expectation, 0.55)
 
     # Drift toward deserved confidence: each week moves ~15% of the gap.
-    deserved = 50.0 + 90.0 * (pace - expected)
-    deserved = max(0.0, min(100.0, deserved))
+    deserved = deserved_confidence(pace, sec.expectation)
     # L4 wire (Muck 2026-10-02): board pressure from fan sentiment.
     # The fans don't fire the GM -- but a furious fanbase erodes the
     # board's patience, and an ecstatic one buys slack. Bounded: at most
@@ -450,7 +538,8 @@ def update_job_security(sec: GMJobSecurity, identity: GMIdentity,
         sec.last_cup_season = season_year
         sec.confidence = max(sec.confidence, 75.0)
 
-    sec.hot_seat = sec.confidence < 35.0 and sec.expectation != "rebuild"
+    sec.hot_seat = (sec.confidence < HOT_SEAT_CONFIDENCE
+                    and sec.expectation != "rebuild")
     # The owner's ultimatum: win 3 of the next 5 or you're done. Issued
     # only when confidence has truly cratered -- never silently, and
     # never for a GM who's merely bad: bad GMs get leash.
@@ -470,14 +559,16 @@ def update_job_security(sec: GMJobSecurity, identity: GMIdentity,
             # Failed -- or mathematically eliminated early. You're done.
             sec.owner_warning = False
             sec.gm_fired = True
-    elif (sec.confidence < 15.0 and sec.expectation != "rebuild"
+    elif (sec.confidence < ULTIMATUM_CONFIDENCE and gp >= ULTIMATUM_MIN_GP
+            and sec.expectation != "rebuild"
             and not sec.tenured_winner and not sec.gm_fired):
         sec.owner_warning = True
         sec.warning_wins_needed = 3
         sec.warning_games_left = 5
         sec.warning_start_gp = gp
         sec.warning_start_wins = w
-    sec.hot_seat = sec.confidence < 35.0 and sec.expectation != "rebuild"
+    sec.hot_seat = (sec.confidence < HOT_SEAT_CONFIDENCE
+                    and sec.expectation != "rebuild")
     sec.tenured_winner = (
         sec.last_cup_season is not None
         and (season_year - sec.last_cup_season) <= 2

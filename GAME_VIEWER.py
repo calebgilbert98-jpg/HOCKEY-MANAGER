@@ -3,11 +3,35 @@
 REBUILT NHL GAME VIEWER FROM SCRATCH
 Professional hockey game viewer with proper coordinate mapping and PNG background
 """
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
-import tkinter as tk
 from popup_system import InGamePopup
-from tkinter import ttk
-from PIL import Image, ImageTk
+try:
+    from PIL import Image
+except Exception:  # Pillow absent (bundle-sim): Tk viewer path only
+    Image = None
+try:
+    from PIL import ImageTk  # pulls tkinter; absent in native bundle
+except Exception:
+    ImageTk = None
 import math
 import time
 import os
@@ -440,6 +464,10 @@ class RebuiltNHLGameViewer:
     
     def create_fallback_rink(self):
         """Create a simple fallback rink if PNG not available"""
+        if Image is None or ImageTk is None:
+            self.rink_image = None
+            self.rink_photo = None
+            return
         # Create a basic rink image with proper dimensions
         fallback_image = Image.new('RGB', (self.rink_display_width, self.rink_display_height), '#F0F8FF')  # Ice blue
         self.rink_image = fallback_image

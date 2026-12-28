@@ -280,8 +280,20 @@ def raw_composite(player, key):
     if _COMPOSITES[key].get("aggregation") == "harmonic":
         from mesh_system import finishing_rating as _fr
         return _fr(player)
-    return sum(_attr(player, attr) * w
-               for attr, w in _COMPOSITES[key]["members"])
+    raw = sum(_attr(player, attr) * w
+              for attr, w in _COMPOSITES[key]["members"])
+    # Body physics (2026-12-23): physicality IS the shared hitting
+    # rating (attributes x bounded size modifier); excess mass taxes
+    # the skating composite. Attributes stay primary in both.
+    try:
+        import hitting_model as _hm
+        if key == "physicality":
+            return min(100.0, _hm.hitting_rating(player))
+        if key == "skating":
+            return raw * _hm.skating_modifier(player)
+    except Exception:
+        pass
+    return raw
 
 
 def get_composite_ratings(player):
@@ -550,16 +562,22 @@ COMPOSITE_KEYS = tuple(_COMPOSITES.keys())
 # ---------------------------------------------------------------------------
 # TALENT TIERS (Muck's directive 2026-10-01): the numeric overall rating is
 # NEVER shown to the user. talent_tier() maps a player's numeric overall to
-# one of six talent bands for ALL user-facing display. Boundaries are
+# one of five talent bands for ALL user-facing display. Boundaries are
 # Muck-adjustable; the table lives HERE AND ONLY HERE -- do not copy these
 # ranges anywhere else, import and call talent_tier() instead.
 #
-#   95+        -> Generational (McDavid/Crosby level, ~1-2 per generation)
-#   92-94      -> Superstar (franchise cornerstones)
-#   88-91      -> Elite
-#   84-87      -> Very good
-#   80-83      -> Good
-#   below 80   -> Decent
+#   88+        -> Generational
+#   84-87      -> Elite
+#   80-83      -> Very good
+#   76-79      -> Good
+#   below 76   -> Decent
+#
+# RE-ANCHOR 2026-12-24 (post-deflation): generation deflated ~5 pts
+# (fresh 90+ 7-9, 85+ 35-40, median 73). Every boundary -4 preserves
+# tier populations vs the old curve (fresh seeds 101/202/303:
+# Generational 17-23, Elite+ 81-89, Very-good+ 213-222, Good+ 310-313
+# of 736 -- old curve ~20/~90/~258/330). Representatives -4 with them
+# so tier-proxy valuation keeps rank, not absolute points.
 #
 # Ranges are inclusive and gapless: every int in [0, 99] maps to exactly
 # one tier. The tier is the shared quick gauge for human AND AI (Muck
@@ -572,12 +590,11 @@ COMPOSITE_KEYS = tuple(_COMPOSITES.keys())
 
 #: (tier label, min overall inclusive, max overall inclusive), top to bottom.
 TALENT_TIERS = (
-    ("Generational", 95, 99),
-    ("Superstar",    92, 94),
-    ("Elite",        88, 91),
-    ("Very good",    84, 87),
-    ("Good",         80, 83),
-    ("Decent",       0,  79),
+    ("Generational", 88, 99),
+    ("Elite",        84, 87),
+    ("Very good",    80, 83),
+    ("Good",         76, 79),
+    ("Decent",       0,  75),
 )
 
 #: Tier label -> index (0 = top). Used for tier-change indicators.
@@ -587,7 +604,6 @@ _TIER_INDEX = {name: i for i, (name, _, _) in enumerate(TALENT_TIERS)}
 #: gold matches ctk_theme.GOLD; the rest step down in prominence.
 TALENT_TIER_COLORS = {
     "Generational": "#e8b93c",  # gold
-    "Superstar":    "#d4a574",  # bronze/copper - distinct from gold, above platinum
     "Elite":        "#c3ccd6",  # platinum
     "Very good":    "#7aa3c7",  # muted steel blue
     "Good":         "#9aa3ad",  # neutral gray
@@ -658,15 +674,14 @@ def tier_change_arrow(old_overall, new_overall) -> str:
 # ---------------------------------------------------------------------------
 
 #: Tier -> representative overall for AI value-proxy math. Midpoints; Decent
-#: compresses to 70 by design (the human's gauge can't split 79 from 62
+#: compresses to 66 by design (the human's gauge can't split 75 from 58
 #: either -- both read "Decent").
 TIER_REPRESENTATIVE_OVR = {
-    "Generational": 97,
-    "Superstar":    93,
-    "Elite": 90,
-    "Very good": 86,
-    "Good": 82,
-    "Decent": 70,
+    "Generational": 91,
+    "Elite": 86,
+    "Very good": 82,
+    "Good": 78,
+    "Decent": 66,
 }
 
 
@@ -677,20 +692,20 @@ def tier_proxy_overall(overall) -> int:
     go through here instead of the raw overall -- no 1-point decisions the
     human can't see.
     """
-    return TIER_REPRESENTATIVE_OVR.get(talent_tier(overall), 70)
+    return TIER_REPRESENTATIVE_OVR.get(talent_tier(overall), 66)
 
 
 def ai_perceived_tier(player, perceiver_team=None) -> str:
     """The talent tier an AI GM perceives for a player (fog-of-war parity).
 
-    Own-team players (roster/prospects/scouted): the true tier. Everyone
-    else: the tier of the fogged overall -- the SAME fog the human's UI
-    applies via scouting_profiles.displayed_overall. The AI never peeks at
-    a true numeric overall the human can't see.
+    Own-team players: the true tier. Everyone else: the tier of the
+    perceiver's scout-belief overall -- the SAME belief the human's UI
+    applies via scouting_profiles.displayed_overall. No perceiver means
+    the generic league book, NOT truth: a missing perceiver must never
+    become a sealed-value leak. The AI never peeks at a true numeric
+    overall the human can't see.
     """
     try:
-        if perceiver_team is None:
-            return talent_tier_for_player(player)
         from scouting_profiles import displayed_overall as _do
         return talent_tier(_do(player, perceiver_team))
     except Exception:

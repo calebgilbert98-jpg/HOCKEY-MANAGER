@@ -38,6 +38,49 @@ STAR_RACE_STAR_CAP = 20       # weighted stars beyond this add nothing
                               # (max bonus = 0.004 * 20 = +8% of score)
 
 
+# Compute-once cache for the grade-based advanced display fields
+# (ixg_grade / grade_a_share) surfaced on Hart/Art Ross/Rocket rows.
+# Those two fields are pure functions of the grade_a/b/c shot counts
+# on whichever stat source advanced_metrics._stats picks (choice
+# driven by direct vs .stats games_played), so the key carries both
+# sources' counts + GP: a hit is exact, never stale -- any new shot
+# changes the key. Measured 2026-12-23: hart/art_ross race over 800
+# skaters ~12 ms/call, dominated by per-player skater_advanced();
+# ceremony + stats screens call several races back to back over the
+# same totals. Score-bearing Vezina GSAx is deliberately NOT cached.
+_GRADE_ADV_CACHE: Dict[tuple, Tuple[float, float]] = {}
+
+
+def _grade_advanced(p: Any) -> Tuple[float, float]:
+    """(ixg_grade, grade_a_share) for a skater, cached exactly."""
+    st = getattr(p, "stats", None)
+
+    def _g(src, name):
+        try:
+            return int(getattr(src, name, 0) or 0)
+        except Exception:
+            return 0
+
+    key = (_g(p, "games_played"), _g(st, "games_played"),
+           _g(p, "grade_a_shots"), _g(p, "grade_b_shots"),
+           _g(p, "grade_c_shots"), _g(st, "grade_a_shots"),
+           _g(st, "grade_b_shots"), _g(st, "grade_c_shots"))
+    hit = _GRADE_ADV_CACHE.get(key)
+    if hit is not None:
+        return hit
+    try:
+        import advanced_metrics as _am
+        _mm = _am.skater_advanced(p)
+        result = (float(getattr(_mm, "ixg_grade", 0) or 0),
+                  float(getattr(_mm, "grade_a_share", 0) or 0))
+    except Exception:
+        result = (0.0, 0.0)
+    if len(_GRADE_ADV_CACHE) > 8192:
+        _GRADE_ADV_CACHE.clear()
+    _GRADE_ADV_CACHE[key] = result
+    return result
+
+
 def _star_race_bonus(score: float, p: Any) -> float:
     """Additive star-count bump for an award-race score.
 
@@ -65,9 +108,19 @@ def _stat(p: Any, *names: str) -> Any:
     fix: no weights, thresholds, or formulas change.
     """
     stats = getattr(p, "stats", None)
+    # Reg-season only (S2): the event engine folds playoff games into
+    # p.stats AND p.playoff_stats, so at awards time stats is
+    # playoff-inclusive (Art Ross GP 74-106 in an 84-game season).
+    # Subtract the playoff ledger for counting stats it tracks.
+    ps = getattr(p, "playoff_stats", None)
+    po_gp = int(getattr(ps, "games_played", 0) or 0) if ps else 0
     for n in names:
         if stats is not None:
             v = getattr(stats, n, None)
+            if po_gp and isinstance(v, (int, float)):
+                pv = getattr(ps, n, 0) or 0
+                if isinstance(pv, (int, float)):
+                    return max(0, v - pv)
             if v:
                 return v
         v = getattr(p, n, None)
@@ -281,14 +334,7 @@ def hart_race(players: List[Any], team_pct: Dict[str, float],
         # shot-quality data on the ballot -- grade-based ixG and grade-A
         # share, so voters (and the UI) can see who's driving real
         # chances vs riding volume. Visible only; the score is untouched.
-        _ixgg, _ash = 0.0, 0.0
-        try:
-            import advanced_metrics as _am_h
-            _mm = _am_h.skater_advanced(p)
-            _ixgg = float(getattr(_mm, "ixg_grade", 0) or 0)
-            _ash = float(getattr(_mm, "grade_a_share", 0) or 0)
-        except Exception:
-            pass
+        _ixgg, _ash = _grade_advanced(p)
         out.append({"player": p, "score": score, "points": pts,
                     "goals": goals, "team_pct": pct,
                     "ixg_grade": round(_ixgg, 1),
@@ -333,53 +379,53 @@ def lindsay_race(players: List[Any], team_pct: Dict[str, float],
     return out
 
 
-def art_ross_race(players: List[Any], min_gp: int = 20) -> List[Dict[str, Any]]:
-    """Art Ross Trophy: most points. Pure scoring title."""
+def art_ross_race(players: List[Any], min_gp: int = 0) -> List[Dict[str, Any]]:
+    """Art Ross Trophy: most points. Pure scoring title.
+
+    No star bonus, no games-played floor (2026-12-23 award-integrity
+    fix): the scoring leader wins it, full stop -- a 97-point player
+    with 20 first-stars used to outrank a 100-point leader (+8%), and
+    a leader under 20 GP was filtered out entirely. ``min_gp`` stays
+    as an explicit caller option for mid-season display lists.
+    Tiebreaks are the NHL's: goals, then fewer games played.
+    """
     out = []
     for p in players:
         if _is_goalie(p) or _gp(p) < min_gp:
             continue
         score = _pts(p)
-        score += _star_race_bonus(score, p)  # Item 8: 3-star recognition
-        _ixgg, _ash = 0.0, 0.0
-        try:
-            import advanced_metrics as _am_a
-            _mm = _am_a.skater_advanced(p)
-            _ixgg = float(getattr(_mm, "ixg_grade", 0) or 0)
-            _ash = float(getattr(_mm, "grade_a_share", 0) or 0)
-        except Exception:
-            pass
+        _ixgg, _ash = _grade_advanced(p)
         out.append({"player": p, "score": score, "points": _pts(p),
                     "goals": _stat(p, "goals") or 0,
                     "assists": _stat(p, "assists") or 0,
+                    "gp": _gp(p),
                     "ixg_grade": round(_ixgg, 1),
                     "grade_a_share": round(_ash, 3)})
-    out.sort(key=lambda r: (r["score"], r["goals"]), reverse=True)
+    out.sort(key=lambda r: (r["points"], r["goals"], -r["gp"]),
+             reverse=True)
     return out
 
 
-def rocket_race(players: List[Any], min_gp: int = 20) -> List[Dict[str, Any]]:
-    """Maurice "Rocket" Richard Trophy: most goals. Pure goal-scoring title."""
+def rocket_race(players: List[Any], min_gp: int = 0) -> List[Dict[str, Any]]:
+    """Maurice "Rocket" Richard Trophy: most goals. Pure goal-scoring title.
+
+    Same integrity fix as the Art Ross: no three-star bonus (it could
+    hand the trophy to a player with fewer goals), no GP floor.
+    Tiebreaks: points, then fewer games played.
+    """
     out = []
     for p in players:
         if _is_goalie(p) or _gp(p) < min_gp:
             continue
         score = _stat(p, "goals") or 0
-        score += _star_race_bonus(score, p)  # Item 8: 3-star recognition
-        _ixgg, _ash = 0.0, 0.0
-        try:
-            import advanced_metrics as _am_r
-            _mm = _am_r.skater_advanced(p)
-            _ixgg = float(getattr(_mm, "ixg_grade", 0) or 0)
-            _ash = float(getattr(_mm, "grade_a_share", 0) or 0)
-        except Exception:
-            pass
+        _ixgg, _ash = _grade_advanced(p)
         out.append({"player": p, "score": score,
                     "goals": _stat(p, "goals") or 0,
-                    "points": _pts(p),
+                    "points": _pts(p), "gp": _gp(p),
                     "ixg_grade": round(_ixgg, 1),
                     "grade_a_share": round(_ash, 3)})
-    out.sort(key=lambda r: (r["score"], r["points"]), reverse=True)
+    out.sort(key=lambda r: (r["goals"], r["points"], -r["gp"]),
+             reverse=True)
     return out
 
 
@@ -710,13 +756,15 @@ def gm_vezina_ballot(team, candidates, team_pct_map, season_year=0):
     ``team``: the voting GM's team. ``candidates``: vezina_race entries
     (top ~8). Own-team goalies are excluded from the ballot.
     """
+    import hashlib
     import random
-    try:
-        tid = int(getattr(team, "id", -1) or -1)
-    except Exception:
-        tid = -1
-    rng = random.Random(hash(("vezina_gm", int(season_year or 0), tid))
-                        & 0xFFFFFFFF)
+    # Stable per-GM seed: hash() is process-randomized and Team has no
+    # id field, so every GM previously shared one correlated RNG stream
+    # that changed run to run. Seed from the team name instead.
+    _seed = hashlib.sha256(
+        f"vezina_gm:{int(season_year or 0)}:"
+        f"{getattr(team, 'team_name', '') or ''}".encode()).digest()
+    rng = random.Random(int.from_bytes(_seed[:8], "big"))
     team_name = getattr(team, "team_name", "") or ""
     pct = float(team_pct_map.get(team_name, 0.5) or 0.5)
 

@@ -4,10 +4,9 @@ Phase 2B Test Script: AI Team Management System
 Next step in Phase 2 implementation - Intelligent CPU team behaviors
 """
 
+import importlib  # R18 deferred Tk-module imports
 import random
-from dataclasses import dataclass
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
+from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Tuple, Any
 from enum import Enum
 from datetime import date, timedelta
@@ -19,6 +18,34 @@ from ai_gm_identity import (
     compute_risk_appetite, signing_urgency, expectation_from_strength,
     league_relative_expectation,
 )
+
+
+def _counts_active(p) -> bool:
+    """Counts toward the 23-man active roster (roster_limits semantics):
+    active contract, not an emergency filler, not on waivers, not IR/LTIR.
+    Demotion/floor-fullness decisions must use this, not raw list length:
+    raw len(roster) incl. IR/fillers made floor signings bail on clubs
+    with open active slots, and worst-player demotions picked ~58-ovr
+    fillers/IR bodies (filler_off_nhl_roster + ahl_over_hard inflow)."""
+    try:
+        c = getattr(p, "contract", None)
+        return (c is not None
+                and int(getattr(c, "years_remaining", 0) or 0) > 0
+                and not bool(getattr(p, "emergency_filler", False))
+                and not bool(getattr(p, "on_waivers", False))
+                and str(getattr(p, "ir_status", "None") or "None")
+                not in ("IR", "LTIR"))
+    except Exception:
+        return False
+
+
+def _active_count(team) -> int:
+    try:
+        import roster_limits as _rl
+        return _rl.active_roster_count(team)
+    except Exception:
+        return sum(1 for p in (getattr(team, "roster", None) or [])
+                   if _counts_active(p))
 
 
 class ManagementPriority(Enum):
@@ -57,11 +84,22 @@ class TeamStrategy:
     will_trade_picks: bool
     will_trade_prospects: bool
     rebuilding_timeline: int  # years
+    # Budget as a fraction of the LIVE cap. budget_limit alone froze
+    # at generation-era dollars (strategies regenerate only on a GM
+    # change, and initialize ran before set_cap_system, so the limit
+    # was 2026-cap money forever); readers must re-price it against
+    # the current cap via _budget_limit_live().
+    budget_pct: float = 0.0
 
 
 @dataclass
 class AIDecision:
-    """Represents an AI management decision"""
+    """Represents an AI management decision.
+
+    visible_fields is the fog-integrity log snapshot (fog_integrity):
+    only card fields the deciding club could see through its own
+    scouts. Stamped in process_daily_decisions before the decision
+    enters decision_history."""
     team_name: str
     decision_type: str
     target_player: Optional[Player]
@@ -69,6 +107,7 @@ class AIDecision:
     priority_score: float
     reasoning: str
     timestamp: date
+    visible_fields: Dict = field(default_factory=dict)
 
 
 class AITeamManager:
@@ -92,7 +131,12 @@ class AITeamManager:
         
         # Decision-making parameters
         self.decision_frequency = 7  # Check every 7 days
-        self.last_decision_date = date.today()
+        # Game-date of the last decision pass; None = never (first
+        # advance runs). Was date.today(): the weekly cadence then
+        # depended on the wall clock, and save/load reset it, so a
+        # loaded career ran an extra decision pass the continuous
+        # career skipped (qa_beta8_perf). Persisted in saves.
+        self.last_decision_date = None
 
         # Stories queued by AI signings (signing, market-setter, contract
         # fallout). The app flushes these into the news feed; the manager
@@ -108,6 +152,9 @@ class AITeamManager:
         # extension queue and the UFA market so reserved core money is
         # never spent twice.
         self._ext_plans: Dict[str, Any] = {}
+        # Rolling squad plans (ai_squad_planner), rebuilt each pass:
+        # team_name -> SquadPlan. Fog-only inputs; see that module.
+        self._squad_plans: Dict[str, Any] = {}
 
     def set_cap_system(self, cap_system: Optional[SalaryCapSystem],
                        league=None):
@@ -189,11 +236,11 @@ class AITeamManager:
         risk = compute_risk_appetite(identity, sec)
 
         # Determine management priority
-        if roster_analysis['avg_age'] > 30 and roster_analysis['avg_overall'] < 75:
+        if roster_analysis['avg_age'] > 30 and roster_analysis['avg_overall'] < 71:  # RE-ANCHOR proxy -4
             priority = ManagementPriority.REBUILD
             prefer_youth = True
             prefer_experience = False
-        elif roster_analysis['avg_overall'] > 80:
+        elif roster_analysis['avg_overall'] > 76:  # RE-ANCHOR proxy -4
             priority = ManagementPriority.CONTEND
             prefer_youth = False
             prefer_experience = True
@@ -232,11 +279,13 @@ class AITeamManager:
             + (0.15 * identity.pressure_response if sec.hot_seat else 0.0) \
             - (0.15 if sec.tenured_winner else 0.0) \
             - (0.15 if sec.owner_warning else 0.0)
-        if agg >= 0.65:
+        # Bands recalibrated to generated aggression (~0.44-0.58 at
+        # neutral ambition; gate 2026-12-24: 30/32 GMs MODERATE).
+        if agg >= 0.60:
             trade_pref = TradePreference.AGGRESSIVE
-        elif agg >= 0.45:
+        elif agg >= 0.50:
             trade_pref = TradePreference.MODERATE
-        elif agg >= 0.30:
+        elif agg >= 0.40:
             trade_pref = TradePreference.CONSERVATIVE
         else:
             trade_pref = TradePreference.INACTIVE
@@ -245,8 +294,13 @@ class AITeamManager:
         position_needs = self._identify_position_needs(team)
 
         # Budget: aggressive / hot-seat GMs spend closer to the cap.
-        cap = self._cap_system.current_cap if self._cap_system else DEFAULT_CAP
-        budget_limit = int(cap * (0.82 + 0.16 * risk))
+        # Prefer the team's own (era-correct) cap; _cap_system may not
+        # be attached yet at initialize time.
+        cap = int(getattr(team, "salary_cap", 0) or 0) \
+            or (self._cap_system.current_cap if self._cap_system
+                else DEFAULT_CAP)
+        budget_pct = 0.82 + 0.16 * risk
+        budget_limit = int(cap * budget_pct)
 
         return TeamStrategy(
             priority=priority,
@@ -271,7 +325,31 @@ class AITeamManager:
                     or (sec.hot_seat and identity.pressure_response >= 0.5))),
             rebuilding_timeline=(max(2, min(5, int(round(5 - 3 * identity.patience))))
                                if priority == ManagementPriority.REBUILD else 0),
+            budget_pct=budget_pct,
         )
+
+    def _budget_limit_live(self, team, strategy) -> int:
+        """Strategy budget re-priced against the live cap era."""
+        try:
+            pct = float(getattr(strategy, "budget_pct", 0) or 0)
+            cap = int(getattr(team, "salary_cap", 0) or 0)
+            if pct > 0 and cap > 0:
+                return int(cap * pct)
+        except Exception:
+            pass
+        return int(getattr(strategy, "budget_limit", 0) or 0)
+
+    def _spendable(self, team, strategy=None) -> int:
+        """Dollars this club may still add: the tighter of the day-gate
+        headroom (buried/dead/bonus already spent) and the GM's budget
+        room on the same gate-charge basis. Roster-salary arithmetic
+        overshot by the full buried+dead stack ($10-26M by 2033)."""
+        from salary_cap_system import cap_headroom, gate_charge
+        room = int(cap_headroom(team))
+        if strategy is not None:
+            room = min(room, self._budget_limit_live(team, strategy)
+                       - int(gate_charge(team)))
+        return room
     
     def _analyze_roster(self, team: Team) -> Dict:
         """Analyze team roster composition"""
@@ -371,33 +449,411 @@ class AITeamManager:
         
         return needs
     
+    def daily_compliance(self, teams, free_agents, current_date):
+        """Daily hard-bounds pass for every AI-run club (incl. the
+        bulk/auto user club): 23-man max, dressable minimum, cap
+        ceiling, salary floor. Cheap checks first; only clubs out of
+        bounds pay for fixes. Re-soak: over-cap 10 team-seasons (worst
+        -$11.3M), rosters 19-31 -- weekly decisions alone never bound
+        either. Never raises; returns {team_name: actions}."""
+        out = {}
+        try:
+            import roster_limits as _rl
+            from salary_cap_system import cap_breakdown
+        except Exception:
+            return out
+        for team in teams or []:
+            try:
+                if is_human_managed(team):
+                    continue
+                actions = []
+                # 23-man / dressable minimum / fillers.
+                try:
+                    done = _rl.ai_roster_compliance(
+                        team, getattr(self, "_league_ref", None))
+                    if any(done.values()):
+                        actions.append(f"roster {done}")
+                except Exception:
+                    pass
+                if len(getattr(team, "roster", []) or []) > 23:
+                    n = self._trim_roster_to_best_23(team, current_date)
+                    if n:
+                        actions.append(f"trim {n}")
+                # Merit promotion (pool lane): best available farm
+                # player surfaces daily, worst NHLer demoted/waived.
+                # Without this, recalls fired only on dress shortfalls
+                # and AHL p90 talent sat below a diluted NHL lineup.
+                try:
+                    _swaps = _rl.promote_best_available(
+                        team, getattr(self, "_league_ref", None))
+                    if _swaps:
+                        actions.append(
+                            "merit " + ",".join(
+                                f"{getattr(u, 'full_name', '?')}up/"
+                                f"{getattr(d, 'full_name', '-') if d else '-'}down"
+                                for u, d in _swaps))
+                except Exception:
+                    pass
+                # Cap ceiling enforcement, as a reusable pass: it runs
+                # here and again after floor/depth/re-ensure, because
+                # those steps can re-add charge. Target is the DAY
+                # GATE (gate_charge <= cap + LTIR relief), not raw
+                # over_cap: the old raw-total target shed salary and
+                # stacked buyout dead cap on clubs that were already
+                # LTIR/filler compliant. Every iteration must reduce
+                # the overage or the pass stops (no spin, no residue
+                # break while a legal shed remains).
+                def _enforce_cap():
+                    from salary_cap_system import (
+                        gate_charge as _gc, effective_ceiling as _ec,
+                        player_aav as _aav,
+                        minor_league_cap_charge as _buried_chg)
+                    def _ovr(p):
+                        try:
+                            return float(p.overall_rating())
+                        except Exception:
+                            return 0.0
+                    def _buyout_blocked(p):
+                        # execute_buyout refuses NMC *and* NTC without
+                        # consent. Beta8 soak: buyout candidates were
+                        # filtered on NMC only, the single picked
+                        # candidate was NTC, _buyout returned 0, and
+                        # the pass declared "no legal shed" residue
+                        # with movable money still on the roster --
+                        # AI cap_over errors persisted for days.
+                        c = getattr(p, "contract", None)
+                        return bool(
+                            getattr(c, "no_movement_clause", False)
+                            or getattr(c, "no_trade_clause", False)
+                            or getattr(p, "no_movement_clause", False)
+                            or getattr(p, "no_trade_clause", False))
+                    def _buyout(p, charge_now):
+                        """Buy out p if it actually saves gate money
+                        this season; returns savings or 0."""
+                        try:
+                            from buyout_math import buyout_schedule
+                            _tot, _annual, _yrs, _rows = buyout_schedule(p)
+                            if not _rows:
+                                return 0
+                            savings = charge_now - int(_annual)
+                            if savings <= 0:
+                                return 0
+                            import buyout_window as _bw
+                            league = getattr(self, "_league_ref", None)
+                            _sy = int(getattr(league, "season_year", 0)
+                                      or getattr(team, "_cap_season_year", 0)
+                                      or 2026)
+                            _bt, _ba, _by, _brows = _bw.execute_buyout(
+                                league, team, p, season_year=_sy)
+                            if not _brows:
+                                return 0  # refused (NMC/non-owner)
+                            for _lst in (getattr(team, "roster", None),
+                                         getattr(team, "ahl_roster", None)):
+                                if _lst is not None and p in _lst:
+                                    _lst.remove(p)
+                            if league is not None and p not in (
+                                    getattr(league, "free_agents", [])
+                                    or []):
+                                league.free_agents.append(p)
+                            actions.append(
+                                f"cap-buyout "
+                                f"{getattr(p, 'full_name', '?')}")
+                            return savings
+                        except Exception:
+                            return 0
+                    for _guard in range(60):
+                        over = _gc(team) - _ec(team)
+                        if over <= 0:
+                            return
+                        # 1. Dress-safe demotions, worst-first among
+                        # those whose relief covers the overage, else
+                        # the largest relief available (demoting a
+                        # cheap two-way for $825k while $10M over just
+                        # burned the old 12-iteration guard).
+                        cands = []
+                        for p in (getattr(team, "roster", None) or []):
+                            c = getattr(p, "contract", None)
+                            if c is None or bool(getattr(
+                                    p, "emergency_filler", False)):
+                                continue
+                            if bool(getattr(c, "no_movement_clause",
+                                            False)) or bool(getattr(
+                                    p, "no_movement_clause", False)):
+                                continue
+                            if bool(getattr(p, "on_waivers", False)):
+                                continue  # gate already counts buried
+                            if str(getattr(p, "ir_status", "None")
+                                   or "None") in ("IR", "LTIR"):
+                                continue  # demotion kills LTIR relief
+                            relief = _aav(p) - _buried_chg(p)
+                            if relief <= 0:
+                                continue
+                            if _rl.would_break_dress_minimum(team, [p]):
+                                continue
+                            cands.append((p, relief))
+                        if cands:
+                            covering = [(p, r) for p, r in cands
+                                        if r >= over]
+                            if covering:
+                                ordered = sorted(
+                                    covering,
+                                    key=lambda pr: _ovr(pr[0]))
+                            else:
+                                # Largest relief; worst player breaks ties.
+                                ordered = sorted(
+                                    cands,
+                                    key=lambda pr: (-pr[1],
+                                                    _ovr(pr[0])))
+                            _demoted = False
+                            for pick, _r in ordered:
+                                try:
+                                    team.remove_player(pick)
+                                    team.add_player(pick, "ahl_roster")
+                                    actions.append(
+                                        f"cap-demote "
+                                        f"{getattr(pick, 'full_name', '?')}")
+                                    _demoted = True
+                                    break
+                                except Exception:
+                                    continue
+                            if _demoted:
+                                continue
+                        # 2. Buy out buried one-way money (dead cap is
+                        # cheaper than the buried charge). Worst-first
+                        # among savings that cover the overage, else
+                        # largest savings. No $2M salary floor: a $1.6M
+                        # buried deal still sheds real money.
+                        buried = []
+                        for p in (getattr(team, "ahl_roster", None)
+                                  or []):
+                            if _buyout_blocked(p):
+                                continue
+                            chg = _buried_chg(p)
+                            if chg <= 0:
+                                continue
+                            try:
+                                from buyout_math import buyout_schedule
+                                _t, _ann, _y, _rows = buyout_schedule(p)
+                                sav = chg - int(_ann) if _rows else 0
+                            except Exception:
+                                sav = 0
+                            if sav > 0:
+                                buried.append((p, chg, sav))
+                        if buried:
+                            covering = [b for b in buried if b[2] >= over]
+                            if covering:
+                                ordered = sorted(
+                                    covering,
+                                    key=lambda b: _ovr(b[0]))
+                            else:
+                                ordered = sorted(
+                                    buried,
+                                    key=lambda b: (-b[2], _ovr(b[0])))
+                            _done = False
+                            for pick, chg, _s in ordered:
+                                if _buyout(pick, chg) > 0:
+                                    _done = True
+                                    break
+                            if _done:
+                                continue
+                        # 3. Still over at the dress minimum with no
+                        # buried money: buy out the worst roster deal
+                        # (fillers cover the dress hole cap-exempt).
+                        # The old pass broke here as "dead cap only"
+                        # even when the roster itself was the excess.
+                        roster_cands = []
+                        for p in (getattr(team, "roster", None) or []):
+                            c = getattr(p, "contract", None)
+                            if c is None or bool(getattr(
+                                    p, "emergency_filler", False)):
+                                continue
+                            if _buyout_blocked(p):
+                                continue
+                            if str(getattr(p, "ir_status", "None")
+                                   or "None") in ("IR", "LTIR"):
+                                continue
+                            chg = _aav(p)
+                            if chg <= 0:
+                                continue
+                            try:
+                                from buyout_math import buyout_schedule
+                                _t, _ann, _y, _rows = buyout_schedule(p)
+                                sav = chg - int(_ann) if _rows else 0
+                            except Exception:
+                                sav = 0
+                            if sav > 0:
+                                roster_cands.append((p, chg, sav))
+                        if roster_cands:
+                            covering = [b for b in roster_cands
+                                        if b[2] >= over]
+                            if covering:
+                                ordered = sorted(
+                                    covering,
+                                    key=lambda b: _ovr(b[0]))
+                            else:
+                                ordered = sorted(
+                                    roster_cands,
+                                    key=lambda b: (-b[2], _ovr(b[0])))
+                            _done = False
+                            for pick, chg, _s in ordered:
+                                if _buyout(pick, chg) > 0:
+                                    _done = True
+                                    break
+                            if _done:
+                                continue
+                        # 4. Demote + backfill at the dress minimum
+                        # (beta8 soak cap_over class): every skater
+                        # is dressed (18+2 exactly), so step 1 finds
+                        # nobody, and buyouts are clause-blocked or
+                        # savings-negative -- yet demoting a one-way
+                        # deal still sheds the burial exemption and
+                        # ensure_legal_lineup backfills cap-checked
+                        # (recall only if it fits the freed room,
+                        # else a cap-exempt league filler). Worst
+                        # movable contract first among those covering
+                        # the overage. The iteration only counts if
+                        # the overage actually fell; otherwise the
+                        # residue below is honest.
+                        _bf = []
+                        for p in (getattr(team, "roster", None)
+                                  or []):
+                            c = getattr(p, "contract", None)
+                            if c is None or bool(getattr(
+                                    p, "emergency_filler", False)):
+                                continue
+                            if bool(getattr(c, "no_movement_clause",
+                                            False)) or bool(getattr(
+                                    p, "no_movement_clause", False)):
+                                continue
+                            if bool(getattr(p, "on_waivers", False)):
+                                continue
+                            if str(getattr(p, "ir_status", "None")
+                                   or "None") in ("IR", "LTIR"):
+                                continue
+                            relief = _aav(p) - _buried_chg(p)
+                            if relief > 0:
+                                _bf.append((p, relief))
+                        if _bf:
+                            covering = [(p, r) for p, r in _bf
+                                        if r >= over]
+                            if covering:
+                                ordered = sorted(
+                                    covering,
+                                    key=lambda pr: _ovr(pr[0]))
+                            else:
+                                ordered = sorted(
+                                    _bf,
+                                    key=lambda pr: (-pr[1],
+                                                    _ovr(pr[0])))
+                            _progressed = False
+                            for pick, _r in ordered:
+                                try:
+                                    team.remove_player(pick)
+                                    team.add_player(pick, "ahl_roster")
+                                except Exception:
+                                    continue
+                                try:
+                                    _rl.ensure_legal_lineup(
+                                        team,
+                                        league=getattr(
+                                            self, "_league_ref", None))
+                                    _rl.scrub_team_lineup(team)
+                                except Exception:
+                                    pass
+                                if _gc(team) - _ec(team) < over:
+                                    actions.append(
+                                        f"cap-demote-backfill "
+                                        f"{getattr(pick, 'full_name', '?')}")
+                                    _progressed = True
+                                break
+                            if _progressed:
+                                continue
+                        actions.append(
+                            f"over-cap residue ${over/1e6:.1f}M "
+                            f"(no legal shed: NMC/LTIR/dead cap)")
+                        return
+                _enforce_cap()
+                # Salary floor: sign back up the same day.
+                try:
+                    bd = cap_breakdown(team)
+                    if bd.get("under_floor"):
+                        made = self._enforce_salary_floor(
+                            team, free_agents, current_date)
+                        if made:
+                            actions.append(f"floor-sign {made}")
+                except Exception:
+                    pass
+                # Skeleton roster: depth signings to 22.
+                try:
+                    if _active_count(team) < 20:
+                        made = self._ensure_roster_depth(
+                            team, free_agents, current_date)
+                        if made:
+                            actions.append(f"depth-sign {made}")
+                except Exception:
+                    pass
+                # Cap/floor/depth moves above can themselves break
+                # dress/SPC/lineup bounds; re-ensure before returning
+                # so the day ends compliant, not just started that way.
+                try:
+                    if (not _rl.can_dress_lineup(team)
+                            or _rl.active_roster_count(team) > 23
+                            or _rl.spc_count(team) > _rl.SPC_LIMIT):
+                        done2 = _rl.ai_roster_compliance(
+                            team, getattr(self, "_league_ref", None))
+                        if any(done2.values()):
+                            actions.append(f"re-ensure {done2}")
+                    _rl.scrub_team_lineup(team)
+                except Exception:
+                    pass
+                # Final cap enforcement: floor/depth/re-ensure above
+                # can re-add charge after the first pass. Then dress
+                # cover with cap-exempt fillers only if the shed
+                # opened a hole (recalls are cap-checked inside
+                # ensure_legal_lineup, fillers are exempt).
+                try:
+                    _enforce_cap()
+                    if not _rl.can_dress_lineup(team):
+                        _rl.ensure_legal_lineup(
+                            team, league=getattr(self, "_league_ref", None))
+                        _rl.scrub_team_lineup(team)
+                except Exception:
+                    pass
+                if actions:
+                    out[team.team_name] = actions
+            except Exception:
+                continue
+        # AHL hard-cap timing: enforce AFTER today's demotions, not
+        # only start-of-day (maintenance) -- otherwise cap/trim
+        # demotions leave farms >34 at the nightly invariant check.
+        try:
+            _lg = getattr(self, "_league_ref", None)
+            if _lg is not None:
+                import ahl_system as _ahl_bounds
+                _ahl_bounds.enforce_long_run_bounds(_lg)
+        except Exception:
+            pass
+        return out
+
     def process_daily_decisions(self, teams: List[Team], free_agents: List[Player], 
                                current_date: date) -> List[AIDecision]:
         """Process daily AI management decisions for all teams"""
         decisions = []
         
         # Only make decisions every few days
-        if (current_date - self.last_decision_date).days < self.decision_frequency:
+        if self.last_decision_date is not None and \
+                (current_date - self.last_decision_date).days < self.decision_frequency:
             return decisions
+        
+        # R1 (roster limits) compliance runs in daily_compliance()
+        # for every AI club every day (this weekly pass previously
+        # called ai_roster_compliance(team, ...) with `team` undefined
+        # before the loop -- NameError swallowed, compliance never ran;
+        # re-soak rosters sat at 19-31).
 
         for team in teams:
             if is_human_managed(team):
                 continue
-
-            # R1 (roster limits): AI clubs obey the same roster rules as the
-            # user -- 23-man max via paper-down, dressed-minimum via
-            # emergency fillers, unneeded fillers released. Runs per-team
-            # inside the loop (it was previously before the loop referencing
-            # an undefined `team`, so the NameError was swallowed and it
-            # never ran for any club -- Detroit went 192 days with zero NHL
-            # goalies). The league ref is passed so crease maintenance can
-            # reach the UFA pool. Guarded: never breaks AI.
-            try:
-                import roster_limits as _rl
-                _rl.ai_roster_compliance(
-                    team, getattr(self, "_league_ref", None))
-            except Exception:
-                pass
 
             strategy = self.team_strategies.get(team.team_name)
             if not strategy:
@@ -428,6 +884,40 @@ class AITeamManager:
             try:
                 self._ext_plans[team.team_name] = self._build_extension_plan(
                     team, identity, strategy, current_date)
+            except Exception:
+                pass
+
+            # Rolling squad planner (prompt pack 5): 4-year cliff map,
+            # cap horizon, pipeline/hoarding discipline, prospect ETA
+            # vs minutes. Refreshes position needs every pass (they
+            # previously froze at strategy generation / GM change) and
+            # is read by FA priority/term, extensions, prospect
+            # signings/releases, promotions and sell ordering below.
+            try:
+                import ai_squad_planner as _asp
+                if _asp.planner_enabled():
+                    _lg = getattr(self, "_league_ref", None)
+                    _sy = int(getattr(_lg, "season_year", 0)
+                              or current_date.year)
+                    _cap = int(getattr(
+                        getattr(self, "_cap_system", None),
+                        "current_cap", 0) or 0)
+                    _plan = _asp.build_plan(team, season_year=_sy,
+                                            cap_ceiling=_cap,
+                                            strategy=strategy)
+                    self._squad_plans[team.team_name] = _plan
+                    _needs = list(self._identify_position_needs(team))
+                    _pos_map = {"C": PlayerPosition.CENTER,
+                                "LW": PlayerPosition.LEFT_WING,
+                                "RW": PlayerPosition.RIGHT_WING,
+                                "D": PlayerPosition.DEFENSE,
+                                "G": PlayerPosition.GOALIE}
+                    for _code, _pos in _pos_map.items():
+                        if (_plan.need(_code, 0) >= 0.45
+                                or _plan.need(_code, 1) >= 0.60) \
+                                and _pos not in _needs:
+                            _needs.append(_pos)
+                    strategy.position_needs = _needs
             except Exception:
                 pass
 
@@ -499,7 +989,22 @@ class AITeamManager:
             decisions.extend(team_decisions)
 
         self.last_decision_date = current_date
+        # Fog integrity: log only human-visible card fields per
+        # decision (fog_integrity.stamp_decision), through the
+        # deciding club's own scout eye.
+        try:
+            from fog_integrity import stamp_decision as _stamp_fog
+            _by_name = {getattr(t, "team_name", ""): t for t in teams}
+            for _d in decisions:
+                _stamp_fog(_d, _by_name.get(
+                    getattr(_d, "team_name", "")))
+        except Exception:
+            pass
         self.decision_history.extend(decisions)
+        # Bound retained history (memory growth): only recent
+        # decisions are ever read back.
+        if len(self.decision_history) > 2000:
+            del self.decision_history[:-2000]
 
         return decisions
 
@@ -686,6 +1191,37 @@ class AITeamManager:
         except Exception:
             return None
     
+    def _fa_valuation_ovr(self, player, team) -> float:
+        """Overall an AI club may value a free agent at: its scout
+        belief, blended toward the salary-implied overall by the
+        bounded salary prior (<=15%, decaying with viewings/games --
+        salary_cap_system.salary_prior_weight). Never sealed truth
+        for a player the club does not employ. Never raises."""
+        try:
+            from scouting_profiles import belief_overall_fail_closed
+            belief = float(belief_overall_fail_closed(player, team=team))
+        except Exception:
+            # Fail closed + loud (pass-2 lane C): prior centre,
+            # never sealed truth for a free agent.
+            import logging
+            logging.getLogger(__name__).exception(
+                "_fa_valuation_ovr belief failed for %s",
+                getattr(player, "full_name", "?"))
+            return 70.0
+        try:
+            from salary_cap_system import salary_prior_weight
+            w = salary_prior_weight(player, team)
+            salary = float(getattr(getattr(player, "contract", None),
+                                   "salary", 0) or 0)
+            if w > 0 and salary > 0:
+                # Inverse of trade_engine.perceived_salary's curve.
+                implied = 56.0 + salary / 250_000.0
+                implied = max(belief - 12.0, min(belief + 12.0, implied))
+                belief = (1.0 - w) * belief + w * implied
+        except Exception:
+            pass
+        return belief
+
     def _player_ask(self, player: Player, overall: Optional[float] = None,
                     league=None) -> int:
         """What the player demands: the same asking machinery the user
@@ -693,16 +1229,17 @@ class AITeamManager:
         market-setter premium, floored at $750k. Mirrors
         handle_contract_offer exactly, so the AI and the user negotiate
         against the same player."""
+        # Beta11 lane A: asks price off PUBLIC perceived value (market
+        # consensus belief + performance + seeded agent noise), never
+        # the sealed true overall -- truth-priced asks leaked talent
+        # through salary (partial r .47, quartile spread 6.37 ovr).
+        # The legacy `overall` argument is ignored for pricing so no
+        # caller can reintroduce the leak by passing truth in.
         try:
-            from game_classes import to_100_scale as _t100
-            _ovr100 = int(_t100(overall if overall is not None
-                               else player.overall_rating()))
+            from salary_cap_system import market_pricing_overall as _mpo
+            _ovr100 = int(_mpo(player))
         except Exception:
-            try:
-                _ovr100 = int(overall if overall is not None
-                             else player.overall_rating())
-            except Exception:
-                _ovr100 = 75
+            _ovr100 = 75
         _pos = getattr(player, "primary_position", "")
         _pos_name = _pos.value if hasattr(_pos, "value") else str(_pos)
         _age = int(getattr(player, "age", 27) or 27)
@@ -722,12 +1259,12 @@ class AITeamManager:
                 else DEFAULT_CAP
         except Exception:
             _cap = DEFAULT_CAP
-        # Base demand follows the smooth R5 ask curve (standard formula
-        # through 89 OVR, then a $0.5M/point run to $14M at 99 OVR --
-        # no multi-million-dollar band cliffs) expressed as % of cap so
-        # it scales, with any market-setter premium on top.
-        from salary_cap_system import base_ask_dollars as _bad
-        _base_pct = _bad(_ovr100, _age, _on_elc, _pos_name) / _cap
+        # Base demand follows the 2026 market-reset bands (superstar
+        # 95+ $14-19M, premium 90+ $9-13.5M) -- the same logic the
+        # league's contracts were generated on -- expressed as % of cap
+        # so it scales, with any market-setter premium on top.
+        from salary_cap_system import base_ask_cap_pct as _bad
+        _base_pct = _bad(_ovr100, _age, _on_elc, _pos_name, _cap)
         # UFA/RFA scarcity: thin market + many suitors inflates the ask
         # for AI clubs exactly as for the user -- one market.
         _scarc = 1.0
@@ -788,7 +1325,8 @@ class AITeamManager:
                 factor += 0.08
 
         try:
-            _comfort = available_budget / max(1, strategy.budget_limit)
+            _comfort = available_budget / max(
+                1, self._budget_limit_live(team, strategy))
         except Exception:
             _comfort = 0.0
         if _comfort > 0.25:
@@ -894,9 +1432,12 @@ class AITeamManager:
         if not strategy.position_needs or not free_agents:
             return decisions
         
-        # Calculate available budget
-        current_salary = sum(getattr(p, 'salary', 750000) for p in team.roster)
-        available_budget = strategy.budget_limit - current_salary
+        # Available budget on the gate-charge basis (buried + dead cap
+        # already spent), budget re-priced to the live cap era.
+        try:
+            available_budget = self._spendable(team, strategy)
+        except Exception:
+            available_budget = 0
         # Forward book: money reserved for the franchise core's upcoming
         # raises is not UFA money. In a cap crunch there is no shopping.
         _fplan = self._ext_plans.get(team.team_name)
@@ -922,8 +1463,14 @@ class AITeamManager:
             and not (strategy.prefer_youth and fa.age > strategy.max_roster_age)
             and not (strategy.prefer_experience and fa.age < strategy.min_roster_age)
         ]
+        # Beta11 lane A: the shortlist itself is a valuation -- rank by
+        # this club's scout belief (plus the bounded salary prior),
+        # not sealed truth, or the AI targets true talent its scouts
+        # never identified.
         try:
-            _prefiltered.sort(key=lambda p: p.overall_rating(), reverse=True)
+            _prefiltered.sort(
+                key=lambda p: self._fa_valuation_ovr(p, team),
+                reverse=True)
         except Exception:
             pass
         for fa in _prefiltered[:80]:
@@ -940,11 +1487,15 @@ class AITeamManager:
             # machinery (same ask the user faces); ovr below is the
             # quantized gauge for AI evaluation (sort, boldness, NTC).
             raw_ovr = fa.overall_rating()
+            # Beta11 lane A: evaluation gauge = club belief blended
+            # with the bounded, decaying salary prior (<=15%), then
+            # tier-quantized as before. raw_ovr no longer feeds the
+            # ask (perceived pricing) or the gauge.
             try:
                 from attribute_composites import tier_proxy_overall as _tpo
-                ovr = _tpo(raw_ovr)
+                ovr = _tpo(self._fa_valuation_ovr(fa, team))
             except Exception:
-                ovr = raw_ovr
+                ovr = self._fa_valuation_ovr(fa, team)
             # The offer: the player's ask, scaled by how bold this
             # GM is feeling -- his risk tolerance, the seat he's in,
             # whether this is the missing piece, and how comfortable
@@ -1021,8 +1572,8 @@ class AITeamManager:
                     target_player=fa,
                     offer_details={
                         "salary": offer,
-                        "term": self._determine_contract_length(fa, strategy),
-                        "no_trade_clause": ovr > 85,
+                        "term": self._determine_contract_length(fa, strategy, perceiver_team=team),
+                        "no_trade_clause": ovr > 81,  # RE-ANCHOR -4
                         "signing_bonus": bonus,
                     },
                     priority_score=priority_score,
@@ -1208,29 +1759,11 @@ class AITeamManager:
         _by_ovr = sorted(roster, key=_ovr, reverse=True)
         _untouchable = {id(p) for p in _by_ovr[:2]}
 
-        # Crease protection (root cause: rebuilding clubs used to shop
-        # their veteran starter with only 2 goalies on the roster; the
-        # trade guard blocked the worst deals but the AI kept proposing
-        # them. A real GM doesn't shop his crease when he's thin there).
-        try:
-            _real_goalies = sum(
-                1 for _p in roster
-                if getattr(_p, "primary_position", None)
-                == PlayerPosition.GOALIE
-                and not bool(getattr(_p, "on_waivers", False)))
-        except Exception:
-            _real_goalies = 99
-        _protect_crease = _real_goalies <= 2
-
         cands = []
         for p in roster:
             try:
                 if id(p) in _untouchable:
                     continue
-                if (_protect_crease
-                        and getattr(p, "primary_position", None)
-                        == PlayerPosition.GOALIE):
-                    continue  # don't shop the crease when thin
                 if bool(getattr(p, "on_waivers", False)):
                     continue
                 try:
@@ -1272,7 +1805,28 @@ class AITeamManager:
                 continue
         # Veterans first, then the pricier gambles; best OVR first inside
         # each tier.
-        cands.sort(key=lambda c: (c[0], c[1]))
+        # Rolling planner ordering within each tier: steepest
+        # projected decline, expiring deal, and a ready prospect
+        # behind him shop first. Pool membership is unchanged.
+        _plan = getattr(self, "_squad_plans", {}).get(
+            getattr(team, "team_name", ""))
+        def _sell_key(c):
+            p = c[2]
+            extra = 0.0
+            try:
+                import ai_squad_planner as _asp
+                if _asp.planner_enabled() and _plan is not None:
+                    _bel = _asp.perceived_ovr(p, team)
+                    extra -= (_bel - _asp.project_ovr(
+                        p, 2, team, belief=_bel)) * 0.5
+                    extra -= 1.0 if int(getattr(
+                        getattr(p, "contract", None),
+                        "years_remaining", 0) or 0) <= 1 else 0.0
+                    extra -= 1.5 * _plan.blocking(p)
+            except Exception:
+                pass
+            return (c[0], c[1] + extra)
+        cands.sort(key=_sell_key)
         return [c[2] for c in cands]
 
     def _evaluate_trades(self, team: Team, strategy: TeamStrategy,
@@ -1373,13 +1927,32 @@ class AITeamManager:
                                    if p.age >= 20
                                    and p.overall_rating() > 70]
             
+            # Rolling planner: promote by perceived pipeline value /
+            # ETA into a projected open chair first (minutes budget),
+            # not list order.
+            _plan = getattr(self, "_squad_plans", {}).get(team.team_name)
+            _prio = {}
+            try:
+                import ai_squad_planner as _asp
+                if _asp.planner_enabled() and _plan is not None:
+                    ready_prospects.sort(
+                        key=lambda q: _asp.prospect_value(q, team),
+                        reverse=True)
+                    for q in ready_prospects:
+                        _bonus = 0.15 if (
+                            _asp.prospect_eta(q, team) <= 1
+                            and _plan.open_spots_plus1.get(
+                                _asp.group_of(q), 0.0) >= 1.0) else 0.0
+                        _prio[id(q)] = 0.7 + _bonus
+            except Exception:
+                pass
             for prospect in ready_prospects[:2]:  # Limit promotions
                 decision = AIDecision(
                     team_name=team.team_name,
                     decision_type="promote_prospect",
                     target_player=prospect,
                     offer_details={"from": "prospects", "to": "ahl_roster"},
-                    priority_score=0.7,
+                    priority_score=_prio.get(id(prospect), 0.7),
                     reasoning=f"Prospect ready for AHL promotion",
                     timestamp=current_date
                 )
@@ -1389,10 +1962,15 @@ class AITeamManager:
     
     # Potential-grade -> signing desirability (0..1). A user signs his
     # blue-chips early; the AI reads the same grades.
+    # Fresh-audit lane B: C+/C-/D+ were missing and fell through to
+    # the 0.30 default (= C), so a C+ signed like a C and a D+ signed
+    # like a C too.  All twelve rungs defined, monotonic A+ -> F
+    # (see grade_ladder.GRADES); existing values unchanged.
     _GRADE_SIGNING_DESIRE = {
         "A+": 0.95, "A": 0.90, "A-": 0.80,
         "B+": 0.62, "B": 0.55, "B-": 0.45,
-        "C": 0.30, "D": 0.15, "F": 0.10,
+        "C+": 0.375, "C": 0.30, "C-": 0.25,
+        "D+": 0.20, "D": 0.15, "F": 0.10,
     }
 
     def _evaluate_prospect_signings(self, team: Team, strategy: TeamStrategy,
@@ -1423,6 +2001,30 @@ class AITeamManager:
         # Urgent GMs sign at 0.40, patient-at-rest GMs need 0.75.
         threshold = 0.75 - 0.35 * urgency
 
+        # Rolling planner: sign in perceived-value rank order (not
+        # list order); hoarding cost lowers the bar and raises the
+        # per-pass cap so an over-target pipeline is worked down.
+        _plan = None
+        try:
+            import ai_squad_planner as _asp
+            if _asp.planner_enabled():
+                _plan = getattr(self, "_squad_plans", {}).get(
+                    team.team_name)
+                if _plan is None:
+                    _plan = _asp.build_plan(
+                        team, season_year=season_year, strategy=strategy)
+                    self._squad_plans[team.team_name] = _plan
+        except Exception:
+            _plan = None
+        _max_sign = 2
+        if _plan is not None:
+            threshold -= 0.25 * _plan.hoarding_cost
+            _max_sign = 2 + (2 if _plan.pipeline_excess >= 4
+                             else 1 if _plan.pipeline_excess > 0 else 0)
+            prospects = sorted(
+                prospects,
+                key=lambda q: _plan.sign_rank.get(id(q), 10 ** 6))
+
         for p in prospects:
             try:
                 _pc = getattr(p, "contract", None)
@@ -1434,8 +2036,16 @@ class AITeamManager:
                 if getattr(p, "retired", False):
                     continue
 
-                grade = str(getattr(p, "potential_grade", "C") or "C").strip()
-                deserve = self._GRADE_SIGNING_DESIRE.get(grade, 0.30)
+                # Signing club's own belief grade (its report/entry,
+                # else consensus) -- not the global grade.
+                try:
+                    from scouting_profiles import \
+                        perceived_potential_grade as _ppg_sign
+                    grade = _ppg_sign(p, team=team) or "C"
+                except Exception:
+                    grade = "C"
+                # Unknown label -> F-level desire, not a silent C.
+                deserve = self._GRADE_SIGNING_DESIRE.get(grade, 0.10)
                 try:
                     from attribute_composites import talent_tier as _tt_e
                     from attribute_composites import tier_index as _tix_e
@@ -1450,7 +2060,8 @@ class AITeamManager:
                 elif _tidx == 3 and age >= 20:
                     deserve = min(1.0, deserve + 0.10)
                 # Fills a positional hole on the big club.
-                if p.primary_position in strategy.position_needs and ovr >= 68:
+                if p.primary_position in strategy.position_needs \
+                        and p.overall_rating() >= 68:
                     deserve = min(1.0, deserve + 0.15)
 
                 # Rights clock: losing a prospect for nothing is malpractice.
@@ -1459,6 +2070,25 @@ class AITeamManager:
                 need = 1.0 if years_left <= 1 else (0.45 if years_left == 2 else 0.0)
 
                 score = max(deserve, need)
+                if _plan is not None:
+                    try:
+                        import ai_squad_planner as _asp2
+                        _rank = _plan.sign_rank.get(id(p), 10 ** 6)
+                        # Top of the pipeline under hoarding pressure,
+                        # a ready prospect with an open chair, and a
+                        # prospect about to decay unsigned all sign
+                        # sooner; the stale tail does not get the bonus
+                        # (it is released instead, below).
+                        if _rank < 6:
+                            score += 0.15 * _plan.hoarding_cost
+                        if (_asp2.prospect_eta(p, team) <= 1
+                                and _plan.open_spots_plus1.get(
+                                    _asp2.group_of(p), 0.0) >= 1.0):
+                            score += 0.10
+                        if _rank < _asp2.PIPELINE_TARGET_TOTAL:
+                            score += 0.5 * _asp2.unsigned_decay(p)
+                    except Exception:
+                        pass
                 if score < threshold:
                     continue
 
@@ -1475,10 +2105,35 @@ class AITeamManager:
                     reasoning=f"{identity.gm_name}: {reason}",
                     timestamp=current_date,
                 ))
-                if len(decisions) >= 2:  # at most two signings per week
+                if len(decisions) >= _max_sign:
                     break
             except Exception:
                 continue
+
+        # Pipeline discipline: release the stale tail above target
+        # (non-tender). Offseason normally; severe hoarding any time.
+        # Bounded 2/pass. Execution mirrors the rights-expiry UFA
+        # path (clear rights, FA pool) in _execute_decisions.
+        if _plan is not None and _plan.release_ids and (
+                current_date.month in (6, 7, 8)
+                or _plan.hoarding_cost >= 0.5):
+            _by_id = {id(q): q for q in prospects}
+            for _rid in _plan.release_ids[:2]:
+                _rp = _by_id.get(_rid)
+                if _rp is None:
+                    continue
+                decisions.append(AIDecision(
+                    team_name=team.team_name,
+                    decision_type="release_prospect_rights",
+                    target_player=_rp,
+                    offer_details={"hoarding_cost": _plan.hoarding_cost,
+                                   "unsigned_n": _plan.unsigned_n},
+                    priority_score=0.5,
+                    reasoning=(f"Pipeline discipline: "
+                               f"{_plan.unsigned_n} unsigned over "
+                               f"target, stale tail non-tendered"),
+                    timestamp=current_date,
+                ))
 
         return decisions
 
@@ -1564,13 +2219,14 @@ class AITeamManager:
                 _floor = 850_000
             if salary < _floor:
                 return False
-            # Live budget re-check against the strategy's spending limit.
+            # Live re-check on the gate-charge basis: salary + signing
+            # bonus must fit the tighter of cap headroom and budget
+            # room (buried/dead money already spent).
+            _bonus_pre = int(details.get("signing_bonus", 0) or 0)
             try:
-                current = sum(int(getattr(x, "salary", 750_000) or 750_000)
-                              for x in roster)
+                if salary + _bonus_pre > self._spendable(team, strategy):
+                    return False
             except Exception:
-                current = 0
-            if salary > (strategy.budget_limit - current):
                 return False
             # UFA consideration period (Muck 2026-10-02): no more instant
             # AI signings either. A qualifying, affordable offer becomes a
@@ -1606,6 +2262,7 @@ class AITeamManager:
             _contract = getattr(p, "contract", None)
             if _contract is not None:
                 _contract.salary = salary
+                _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                 _contract.years_remaining = years
                 if details.get("no_trade_clause"):
                     try:
@@ -1615,7 +2272,7 @@ class AITeamManager:
                                 _contract, "ntc", 10, player=p)
                     except Exception:
                         pass
-            fa_pool.remove(p)
+            if p in fa_pool: fa_pool.remove(p)
             team.add_player(p, "roster")
             # Rivalry lifecycle: a signing is a transfer.
             try:
@@ -1753,13 +2410,13 @@ class AITeamManager:
             # Cap check, mirroring the user's extension validation: the
             # new money replaces the player's existing hit.
             try:
-                from salary_cap_system import total_cap_charge as _tcc
-                _charge = int(_tcc(team))
-                _cur = int(getattr(_contract, "salary", 0) or 0)
-                if _charge - _cur + offered > _live_cap:
+                from salary_cap_system import (gate_charge as _gc,
+                                               effective_ceiling as _ec,
+                                               player_aav as _paav)
+                if _gc(team) - _paav(p) + offered > _ec(team):
                     return False
             except Exception:
-                pass
+                return False  # fail closed: unpriceable = unaffordable
             # The handshake: the SAME appeal machinery as offer sheets /
             # UFA talks, with the stay-home bonus (current_team is team).
             # A soft yes isn't enough -- mirrors the offer-sheet bar.
@@ -1806,9 +2463,15 @@ class AITeamManager:
                 except Exception:
                     pass
                 return False
-            # Signed. Mutate in place like the user's extension path.
-            _contract.salary = offered
-            _contract.years_remaining = years
+            # Signed. Pending extension like the user's path: current
+            # hit stands until expiry (exploit lane 2026-12-25).
+            try:
+                from salary_cap_system import apply_extension_terms
+                _mode = apply_extension_terms(_contract, offered, years)
+            except Exception:
+                return False  # illegal/duplicate terms: no signing
+            if _mode == "immediate":
+                _contract.signing_bonus = 0  # no stale bonus rides along
             # An ELC extension is a second contract, not an ELC: the
             # slide machinery must not touch it again.
             try:
@@ -1917,6 +2580,19 @@ class AITeamManager:
                     # user's extension path (cap, term, player handshake).
                     self._execute_contract_extension(team, d, league)
                     continue
+                if d.decision_type == "release_prospect_rights":
+                    # Non-tender: same landing as rights-expiry UFA in
+                    # game_classes._rollover_one_prospect_rights.
+                    _pros = getattr(team, "prospects", None)
+                    if _pros is not None and p in _pros:
+                        _pros.remove(p)
+                    p.rights_team = ""
+                    p.rights_expiry_year = 0
+                    p.team_name = "Free Agent"
+                    _fa = getattr(league, "free_agents", None)
+                    if isinstance(_fa, list) and p not in _fa:
+                        _fa.append(p)
+                    continue
                 if d.decision_type == "sign_prospect":
                     _pc = getattr(p, "contract", None)
                     if _pc is not None and int(
@@ -1941,7 +2617,8 @@ class AITeamManager:
                     except Exception:
                         pass
                     prospects.remove(p)
-                    ahl.append(p)
+                    if p not in ahl:
+                        ahl.append(p)
             except Exception:
                 continue
 
@@ -1959,7 +2636,7 @@ class AITeamManager:
         are still preferred. Returns the number of signings made.
         """
         try:
-            from salary_cap_system import (SALARY_CAP_FLOOR,
+            from salary_cap_system import (salary_floor_for_team,
                                            total_cap_charge,
                                            league_minimum_salary)
         except Exception:
@@ -1967,22 +2644,45 @@ class AITeamManager:
         league = getattr(self, "_league_ref", None)
         if league is None:
             return 0
-        fa_pool = free_agents
+        fa_pool = getattr(league, "free_agents", None)
         if not isinstance(fa_pool, list) or not fa_pool:
             return 0
         try:
-            shortfall = int(SALARY_CAP_FLOOR) - int(total_cap_charge(team) or 0)
+            shortfall = salary_floor_for_team(team) - int(total_cap_charge(team) or 0)
         except Exception:
             return 0
         if shortfall <= 0:
             return 0
         roster = getattr(team, "roster", None) or []
+
+        def _demote_key(p):
+            # Worst first; salary tiebreak (cheapest demotion sheds the
+            # least buried AHL money -- demoting a $3.65M skater to fix a
+            # $50k shortfall still leaves ~$2.4M buried charge, so the
+            # signing that follows must cover far more than the original
+            # gap); never demote a goalie when only 2 active (dress rule
+            # is a hard invariant, worse than demoting a better skater).
+            try:
+                _o = float(p.overall_rating())
+            except Exception:
+                _o = 0.0
+            try:
+                _s = int(getattr(getattr(p, "contract", None),
+                                 "salary", 0) or 0)
+            except Exception:
+                _s = 0
+            _is_g = "GOALIE" in str(getattr(p, "primary_position", ""))
+            _n_g = sum(1 for _q in (getattr(team, "roster", None) or [])
+                       if _counts_active(_q)
+                       and "GOALIE" in str(
+                           getattr(_q, "primary_position", "")))
+            return (1 if (_is_g and _n_g <= 2) else 0, _o, _s)
         # BPA FLOOR COMPLIANCE: If the roster is full, UPGRADE -- don't just
         # add bodies. A GM under the floor with a full roster replaces his
         # worst contracts with better players. Demoting to AHL is the
         # Eastside-style mechanism (players stay in org as depth); waiving
         # is for waiver-eligible veterans, terminating is last resort.
-        if len(roster) >= 23:
+        if _active_count(team) >= 23:
             try:
                 def _ovr(p):
                     try:
@@ -2003,7 +2703,9 @@ class AITeamManager:
                 _need = min(_need, 5)  # Cap upgrades to avoid gutting
                 # Demote the worst players to AHL to make room (they stay
                 # in the organization as depth -- Eastside-style).
-                _sorted = sorted(roster, key=_ovr)
+                _sorted = sorted(
+                    [p for p in roster if _counts_active(p)],
+                    key=_demote_key)
                 _demoted = 0
                 for _p in _sorted[:_need]:
                     try:
@@ -2022,17 +2724,40 @@ class AITeamManager:
                 roster = getattr(team, "roster", None) or []
                 # Recalculate shortfall after demotions
                 try:
-                    shortfall = int(SALARY_CAP_FLOOR) - int(total_cap_charge(team) or 0)
+                    shortfall = salary_floor_for_team(team) - int(total_cap_charge(team) or 0)
                 except Exception:
                     pass
             except Exception:
                 pass
-            if len(roster) >= 23 and shortfall > 0:
+            if _active_count(team) >= 23 and shortfall > 0:
                 return 0  # Still full and still short; can't fix by adding
         try:
             import roster_limits as _rl
             if not _rl.ai_can_sign_spc(team):
-                return 0  # R1: 50-contract limit is hard, even for the floor
+                # Floor is a hard rule too: trim SPC, and if still full
+                # release the worst farm contract to FA to open the slot
+                # instead of sitting under the floor overnight.
+                try:
+                    _rl.trim_spc_to_limit(team, league=league)
+                except Exception:
+                    pass
+            if not _rl.ai_can_sign_spc(team):
+                _farm = [p for p in (getattr(team, "ahl_roster", None)
+                                     or [])
+                         if _counts_active(p)]
+                if _farm:
+                    _worst = min(_farm, key=lambda p: (
+                        float(p.overall_rating())
+                        if hasattr(p, "overall_rating") else 0.0))
+                    team.remove_player(_worst)
+                    _c = getattr(_worst, "contract", None)
+                    if _c is not None:
+                        _c.years_remaining = 0
+                    _worst.team_name = "Free Agent"
+                    if _worst not in fa_pool:
+                        fa_pool.append(_worst)
+                if not _rl.ai_can_sign_spc(team):
+                    return 0
         except Exception:
             pass
         strategy = self.team_strategies.get(team.team_name)
@@ -2134,8 +2859,9 @@ class AITeamManager:
                 _contract = getattr(pl, "contract", None)
                 if _contract is not None:
                     _contract.salary = sal
+                    _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                     _contract.years_remaining = 1
-                fa_pool.remove(pl)
+                if pl in fa_pool: fa_pool.remove(pl)
                 if team.add_player(pl, "roster") is False:
                     # Roster gate refused (full): put him back in the pool.
                     try:
@@ -2180,10 +2906,11 @@ class AITeamManager:
             """Demote the worst NHL player to the AHL (stays in the org as
             depth -- Eastside-style). Returns the demoted player, or None."""
             try:
-                _nhl = [pl for pl in (getattr(team, "roster", None) or [])]
+                _nhl = [pl for pl in (getattr(team, "roster", None) or [])
+                        if _counts_active(pl)]
                 if not _nhl:
                     return None
-                _nhl.sort(key=_fovr)
+                _nhl.sort(key=_demote_key)
                 _worst = _nhl[0]
                 team.remove_player(_worst)
                 try:
@@ -2202,12 +2929,34 @@ class AITeamManager:
         # _player_ask() costs ~50ms per call; scanning all 1000+ FAs took
         # 60s+ per team per day. We only need 1-3 depth signings — the top
         # 60 is plenty.
-        for p in cands[:60]:
-            if shortfall <= 0 or len(roster) >= 23:
+        _scan = cands[:60]
+        # Asks precomputed once: suffix sums tell whether the remaining
+        # pool can cover the shortfall at ask at all.
+        _asks = [_ask(p) for p in _scan]
+        _suffix = [0] * (len(_scan) + 1)
+        for _i in range(len(_scan) - 1, -1, -1):
+            _suffix[_i] = _suffix[_i + 1] + _asks[_i]
+        for _i, p in enumerate(_scan):
+            if shortfall <= 0 or _active_count(team) >= 23:
                 break
             if p not in fa_pool:
                 continue
-            salary = _ask(p)
+            salary = _asks[_i]
+            # Tiny-shortfall trap, main-loop form: the pre-pass demotion
+            # sheds only part of the demoted salary (buried AHL money
+            # still counts), so the recalculated shortfall can exceed
+            # every remaining FA ask -- signing at ask then leaves the
+            # club under the floor with an empty pool (Seattle trap).
+            # When the whole remaining pool at ask cannot cover the
+            # shortfall, overpay this signing to close it, bounded by
+            # the same 20%-of-cap guard as the upgrade loop below.
+            # Only when the scan is the whole pool: with >60 candidates
+            # the unscanned tail might cover it at ask.
+            if len(cands) <= 60 and _suffix[_i] < shortfall:
+                _cap_max = int(getattr(team, "salary_cap", 0) or 0) \
+                    or 104_000_000
+                salary = max(salary,
+                             min(shortfall, int(_cap_max * 0.20)))
             # Budget does NOT block floor-compliance signings: the floor is
             # a hard league rule. (The old code skipped players that would
             # exceed the internal budget, which is why teams got stuck.)
@@ -2216,7 +2965,14 @@ class AITeamManager:
             _got = _floor_sign(p, salary)
             if _got > 0:
                 roster = getattr(team, "roster", None) or []
-                shortfall -= _got
+                try:
+                    # Exact recalc, not shortfall -= salary: buried/dead
+                    # money means a signing's cap effect is not always
+                    # its face salary.
+                    shortfall = (salary_floor_for_team(team)
+                                 - int(total_cap_charge(team) or 0))
+                except Exception:
+                    shortfall -= _got
                 made += 1
         # STILL SHORT WITH A FULL ROSTER: the signings above filled the 23
         # slots with cheap depth before the shortfall closed (or the
@@ -2235,10 +2991,10 @@ class AITeamManager:
                 pass
             try:
                 _nhl_now = [pl for pl in (getattr(team, "roster", None)
-                                          or [])]
+                                          or []) if _counts_active(pl)]
                 if not _nhl_now:
                     break
-                _nhl_now.sort(key=_fovr)
+                _nhl_now.sort(key=_demote_key)
                 _worst_now = _nhl_now[0]
                 _worst_sal = 0
                 try:
@@ -2276,12 +3032,21 @@ class AITeamManager:
                                             -_ask(_pl)))
                 _best = _pool[0]
                 _best_ask = _ask(_best)
-                if _best_ask <= _worst_sal:
-                    break  # No gainful move left in the pool.
+                # Tiny-shortfall trap: full roster, worst salary >=
+                # every FA ask, shortfall $74k -- the old gainful guard
+                # broke and the club sat under the floor for days.
+                # Real clubs overpay to hit the floor: pay ask, or
+                # worst+shortfall when that is what compliance costs
+                # (bounded by the cap: floor < cap by construction).
+                _pay = max(_best_ask, _worst_sal + shortfall)
+                _cap_max = int(getattr(team, "salary_cap", 0) or 0) \
+                    or 104_000_000
+                if _pay > int(_cap_max * 0.20):
+                    break
                 _demoted = _demote_worst_to_ahl()
                 if _demoted is None:
                     break
-                _got2 = _floor_sign(_best, _best_ask)
+                _got2 = _floor_sign(_best, _pay)
                 if _got2 <= 0:
                     # Signing failed after the demotion: try to restore.
                     try:
@@ -2292,7 +3057,7 @@ class AITeamManager:
                 made += 1
                 roster = getattr(team, "roster", None) or []
                 try:
-                    shortfall = (int(SALARY_CAP_FLOOR)
+                    shortfall = (salary_floor_for_team(team)
                                  - int(total_cap_charge(team) or 0))
                 except Exception:
                     shortfall -= _got2
@@ -2312,51 +3077,23 @@ class AITeamManager:
         """
         try:
             roster = getattr(team, "roster", None) or []
-            if len(roster) <= 23:
+            # 23-man rule counts ACTIVE players only: a raw 26-man list
+            # with 4 on IR is legal, and demoting the raw-worst bodies
+            # shipped fillers/IR players to the farm (ahl bloat root).
+            _active = _active_count(team)
+            if _active <= 23:
                 return 0
-            # Sort by overall (worst first)
             def _ovr(p):
                 try:
                     return float(p.overall_rating())
                 except Exception:
                     return 0.0
-            _sorted = sorted(roster, key=_ovr)
-            _to_cut = len(roster) - 23
+            _sorted = sorted(
+                [p for p in roster if _counts_active(p)], key=_ovr)
+            _to_cut = _active - 23
             demoted = 0
-            # Goalie guard (root cause: this trim runs AFTER
-            # ai_roster_compliance in the daily loop and used to demote
-            # the worst-overall player even when he was one of only 2
-            # goalies, undoing ai_crease_maintenance the same day).
-            # Never demote a goalie when the club has 2 or fewer real
-            # goalies, and never demote anyone in a way that breaks the
-            # dressed 18+2 minimum.
-            try:
-                import roster_limits as _rl
-            except Exception:
-                _rl = None
-            def _real_goalie_count():
+            for _p in _sorted[:_to_cut]:
                 try:
-                    return sum(
-                        1 for p in list(roster)
-                        if getattr(p, "primary_position", None)
-                        == PlayerPosition.GOALIE
-                        and not bool(getattr(p, "on_waivers", False)))
-                except Exception:
-                    return 99
-            for _p in _sorted:
-                if demoted >= _to_cut:
-                    break
-                try:
-                    if (getattr(_p, "primary_position", None)
-                            == PlayerPosition.GOALIE
-                            and _real_goalie_count() <= 2):
-                        continue  # never strand the crease
-                    if _rl is not None:
-                        try:
-                            if _rl.would_break_dress_minimum(team, [_p]):
-                                continue
-                        except Exception:
-                            pass
                     # DEMOTE to AHL: stays in organization as depth.
                     # (Waiver logic handled by the demotion itself if
                     # the player is waiver-eligible.)
@@ -2401,18 +3138,38 @@ class AITeamManager:
         roster = getattr(team, "roster", None) or []
         if len(roster) < 18:  # Too thin to be cutting; fill first
             return 0
+        # SPC-full no longer bails the whole pass (pool lane): a clear
+        # upgrade releases the worst farm contract via make_spc_room.
         try:
             import roster_limits as _rl
-            if not _rl.ai_can_sign_spc(team):
-                return 0
         except Exception:
-            pass
+            _rl = None
 
         def _ovr(p):
             try:
                 return float(p.overall_rating())
             except Exception:
                 return 0.0
+
+        _perc_cache = {}
+
+        def _perceived(p):
+            # External talent read through scout belief (fog parity).
+            # Beta9: within-call memo -- the FA pool is sorted by this
+            # then the top 10 are re-read. Inputs (true overall,
+            # own-ness, scout eye, report viewings) cannot change for
+            # a still-external FA during this call: signings only make
+            # the signed FA own, and he is not re-queried.
+            _hit = _perc_cache.get(id(p))
+            if _hit is not None:
+                return _hit
+            try:
+                _v = float(_rl.perceived_overall(p, team)) \
+                    if _rl is not None else _ovr(p)
+            except Exception:
+                _v = _ovr(p)
+            _perc_cache[id(p)] = _v
+            return _v
 
         def _ask(p):
             try:
@@ -2424,6 +3181,8 @@ class AITeamManager:
         from collections import defaultdict
         _by_pos = defaultdict(list)
         for p in roster:
+            if not _counts_active(p):
+                continue  # never BPA-demote a filler/IR body to farm
             try:
                 pos = getattr(p, "primary_position", None)
                 _by_pos[pos].append(p)
@@ -2444,12 +3203,12 @@ class AITeamManager:
                 _fa_sorted.append(fa)
             except Exception:
                 continue
-        _fa_sorted.sort(key=_ovr, reverse=True)
+        _fa_sorted.sort(key=_perceived, reverse=True)
 
         for fa in _fa_sorted[:10]:  # Check top 10 FAs only (performance)
             try:
                 fa_pos = getattr(fa, "primary_position", None)
-                fa_ovr = _ovr(fa)
+                fa_ovr = _perceived(fa)
                 # Find worst roster player at this position
                 _candidates = _by_pos.get(fa_pos, [])
                 if not _candidates:
@@ -2460,18 +3219,23 @@ class AITeamManager:
                 # A GM doesn't churn for marginal gains.
                 if fa_ovr < _worst_ovr + 3.0:
                     continue
-                # Cap check: can we afford the upgrade?
-                # (FA salary - worst salary) must fit under cap
+                # Cap check: the demoted worst still counts his buried
+                # charge, so relief is AAV - buried (one-way: only the
+                # $1.225M exemption), not his full salary. The old
+                # FA-minus-worst-salary delta overshot by up to
+                # worst_salary - $1.225M per upgrade.
                 try:
                     fa_salary = _ask(fa)
-                    worst_salary = int(getattr(_worst, "salary", 0) or 0)
-                    _delta = fa_salary - worst_salary
-                    # Check if team has cap space for the delta
-                    # (conservative: use $90M as cap max)
-                    _current = int(total_cap_charge(team) or 0)
-                    if _current + _delta > 90_000_000:
+                    from salary_cap_system import (
+                        cap_headroom as _hr, player_aav as _aav,
+                        minor_league_cap_charge as _buried)
+                    _relief = _aav(_worst) - _buried(_worst)
+                    if fa_salary - _relief > _hr(team):
                         continue
                 except Exception:
+                    continue
+                if _rl is not None and not _rl.make_spc_room(
+                        team, league, incoming_ovr=fa_ovr):
                     continue
                 # Make the upgrade: demote worst to AHL (stays in org as
                 # depth), sign FA to NHL. This is Eastside-style: the AHL
@@ -2495,8 +3259,9 @@ class AITeamManager:
                     _contract = getattr(fa, "contract", None)
                     if _contract is not None:
                         _contract.salary = fa_salary
+                        _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                         _contract.years_remaining = 1
-                    fa_pool.remove(fa)
+                    if fa in fa_pool: fa_pool.remove(fa)
                     team.add_player(fa, "roster")
                     # Update position group
                     _by_pos[fa_pos].remove(_worst)
@@ -2540,28 +3305,72 @@ class AITeamManager:
         if league is None:
             return 0
         fa_pool = getattr(league, "free_agents", None)
-        if not isinstance(fa_pool, list) or not fa_pool:
-            return 0
+        if not isinstance(fa_pool, list):
+            fa_pool = []
         roster = getattr(team, "roster", None) or []
         # Target 22 (leave one spot for flexibility); don't exceed 23.
         target = 22
-        if len(roster) >= target:
+        if _active_count(team) >= target:
             return 0
         try:
             import roster_limits as _rl
-            if not _rl.ai_can_sign_spc(team):
-                return 0
         except Exception:
-            pass
+            _rl = None
+        # Beta9: within-call perceived memo. The pool is scanned for
+        # its best, then sorted by the same read, then top candidates
+        # are re-read for make_spc_room. For a still-external FA the
+        # belief inputs cannot change during this call (recalls/signings
+        # only change own-ness of the moved player, who is not
+        # re-queried as an FA), so the memo is exact.
+        _perc_cache = {}
+
+        def _perc(p):
+            _hit = _perc_cache.get(id(p))
+            if _hit is not None:
+                return _hit
+            _v = float(_rl.perceived_overall(p, team))
+            _perc_cache[id(p)] = _v
+            return _v
+
+        # Own farm first (pool lane): depth signings previously jumped
+        # straight to the FA pool while better AHL players sat buried.
+        made_recalls = 0
+        if _rl is not None:
+            try:
+                # Recall only while the farm's best beats the FA pool's
+                # best perceived skater -- best available, either source.
+                _fa_best = 0.0
+                for _p in list(fa_pool):
+                    try:
+                        if getattr(_p, "retired", False) \
+                                or getattr(_p, "is_injured", False):
+                            continue
+                        _fa_best = max(_fa_best, _perc(_p))
+                    except Exception:
+                        continue
+                while _active_count(team) < target:
+                    _farm = [p for p in _rl.recall_candidates(team, 1, 0)
+                             if not _rl._is_goalie(p)]
+                    if not _farm or _rl._overall(_farm[0]) < _fa_best:
+                        break
+                    got = _rl.recall_best_available(team, need_skaters=1)
+                    if not got:
+                        break
+                    made_recalls += len(got)
+            except Exception:
+                pass
+            if _active_count(team) >= target:
+                return made_recalls
         # Check cap space (can't exceed the cap). Use a conservative
         # estimate: if we can't determine the ceiling, skip the check
         # (the signing itself will fail gracefully if illegal).
         try:
             from salary_cap_system import total_cap_charge
             current = int(total_cap_charge(team) or 0)
-            # NHL cap is ~$88M; use $90M as a safe upper bound for the check.
-            # The real cap check happens in the signing logic.
-            cap_max = 90_000_000
+            # Real team cap (re-soak: hardcoded $90M vs a $104-120M cap
+            # blocked depth signings and left rosters at 19).
+            cap_max = int(getattr(team, "salary_cap", 0) or 0) \
+                or 104_000_000
         except Exception:
             return 0
         # Sort FAs by overall (best available first for depth).
@@ -2577,7 +3386,10 @@ class AITeamManager:
             except Exception:
                 pass
         try:
-            cands.sort(key=lambda p: p.overall_rating(), reverse=True)
+            if _rl is not None:
+                cands.sort(key=_perc, reverse=True)
+            else:
+                cands.sort(key=lambda p: p.overall_rating(), reverse=True)
         except Exception:
             pass
         made = 0
@@ -2587,7 +3399,7 @@ class AITeamManager:
         # 60 is plenty.
         for p in cands[:60]:
             roster = getattr(team, "roster", None) or []
-            if len(roster) >= target:
+            if _active_count(team) >= target:
                 break
             if p not in fa_pool:
                 continue
@@ -2596,26 +3408,31 @@ class AITeamManager:
                              850_000)
             except Exception:
                 salary = 850_000
-            # Don't exceed the cap.
+            # Don't exceed the cap (gate headroom: buried/dead spent,
+            # LTIR relief honored).
             try:
-                current = int(total_cap_charge(team) or 0)
-                if current + salary > cap_max:
+                from salary_cap_system import cap_headroom as _hr2
+                if salary > _hr2(team):
                     continue
             except Exception:
-                pass
+                continue  # fail closed: unpriceable = unaffordable
+            if _rl is not None and not _rl.make_spc_room(
+                    team, league, incoming_ovr=_perc(p)):
+                continue
             try:
                 p.salary = salary
                 p.contract_years = 1
                 _contract = getattr(p, "contract", None)
                 if _contract is not None:
                     _contract.salary = salary
+                    _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                     _contract.years_remaining = 1
-                fa_pool.remove(p)
+                if p in fa_pool: fa_pool.remove(p)
                 team.add_player(p, "roster")
                 made += 1
             except Exception:
                 continue
-        return made
+        return made + made_recalls
 
     def _execute_veteran_trade_offer(self, team: Team, decision: AIDecision,
                                      league) -> None:
@@ -2784,7 +3601,7 @@ class AITeamManager:
             # the target GM answer through the real evaluation (greed, needs,
             # situational context -- the existing AI logic, untouched).
             try:
-                ask = float(te.player_trade_value(best))
+                ask = float(te.player_trade_value(best, perceiver_team=team))
             except Exception:
                 return
             assets = tm.build_bid(None, league, team, best, best_owner, ask)
@@ -2797,16 +3614,10 @@ class AITeamManager:
                     sit = tsl.situational_context(None, team, best_owner)
                 except Exception:
                     sit = None
-                # R7: the proactive AI path uses the same bid builder, so it
-                # gets salary matching + retention proposals too. Retention
-                # is safe here: this path never targets the human club
-                # (is_human_managed owners are skipped above).
-                _pro_retention = getattr(assets, "retention", None) or None
                 try:
                     resp = te.ai_consider_trade(
                         team, [best], list(assets), user_team=best_owner,
-                        patience=1.0, situational=sit,
-                        retention=_pro_retention)
+                        patience=1.0, situational=sit)
                 except TypeError:
                     resp = te.ai_consider_trade(
                         team, [best], list(assets), user_team=best_owner,
@@ -2841,8 +3652,7 @@ class AITeamManager:
             try:
                 trade = te.execute_trade(
                     best_owner, team, [best], list(assets),
-                    date_str=today.isoformat(), league=league,
-                    retention=_pro_retention)
+                    date_str=today.isoformat(), league=league)
             except Exception:
                 trade = None
             if trade is None or \
@@ -2958,7 +3768,7 @@ class AITeamManager:
             except Exception:
                 _on_elc = False
             should_extend = (_on_elc
-                             or self._should_extend_player(player, strategy))
+                             or self._should_extend_player(player, strategy, team=team))
             
             if should_extend:
                 # Young stars get top extension priority: sign them a year
@@ -2976,7 +3786,7 @@ class AITeamManager:
                     from attribute_composites import tier_index as _tix_ys
                     _is_star = _tix_ys(_tt_ys(player.overall_rating())) <= 1
                 except Exception:
-                    _is_star = _ovr100 >= 90
+                    _is_star = _ovr100 >= 84  # RE-ANCHOR Elite floor
                 _young_star = player.age <= 24 and _is_star
                 # A GM on the hot seat pushes extensions through faster --
                 # losing a star for nothing is a firing offense -- but only
@@ -3040,7 +3850,7 @@ class AITeamManager:
                     target_player=player,
                     offer_details={
                         "salary": _offer_e,
-                        "term": self._determine_contract_length(player, strategy)
+                        "term": self._determine_contract_length(player, strategy, perceiver_team=team)
                     },
                     priority_score=_urgency,
                     reasoning=("Lock up young star early before the "
@@ -3069,15 +3879,14 @@ class AITeamManager:
         cap_sys = self._cap_system
         cap = cap_sys.current_cap if cap_sys else DEFAULT_CAP
 
-        # overall_rating() is ~30 lines of arithmetic: callers in hot loops
-        # (e.g. _evaluate_free_agency over 32 teams x FAs) pass it in.
-        ovr = overall if overall is not None else player.overall_rating()
-        # overall_rating() is native 1-100; to_100_scale is a passthrough.
+        # Beta11 lane A: fair-market estimate prices off public
+        # perceived value like every other ask path (see _player_ask);
+        # the legacy `overall` argument no longer feeds pricing.
         try:
-            from game_classes import to_100_scale
-            ovr100 = int(to_100_scale(ovr))
+            from salary_cap_system import market_pricing_overall as _mpo2
+            ovr100 = int(_mpo2(player))
         except Exception:
-            ovr100 = int(ovr)
+            ovr100 = 75
         age = player.age
 
         # Category mirrors PlayerGenerator.determine_contract_info, except
@@ -3108,10 +3917,12 @@ class AITeamManager:
         except Exception:
             base_salary = 1_000_000
 
-        # Convert to cap % so demands scale with the cap, then apply any
-        # market-setter premium through the single choke point. Scarcity
-        # rides along: one market for AI estimates and user talks alike.
-        base_cap_pct = base_salary / cap
+        # Convert to cap % so demands scale with the cap (divide by
+        # the 2026 band cap, NOT the live cap -- live/live cancelled
+        # and froze asks at 2026 dollars, S2), then apply any
+        # market-setter premium through the single choke point.
+        from salary_cap_system import base_ask_cap_pct as _bacp
+        base_cap_pct = _bacp(ovr100, age, _on_elc, pos_name, cap)
         if cap_sys:
             league = getattr(self, "_league_ref", None)
             season = getattr(league, "season_year", 0) if league else 0
@@ -3128,17 +3939,20 @@ class AITeamManager:
         # Clamp: league min to 20% of cap (NHL max)
         return max(min(int(salary), int(cap * 0.20)), 750_000)
     
-    def _determine_contract_length(self, player: Player, strategy: TeamStrategy) -> int:
+    def _determine_contract_length(self, player: Player, strategy: TeamStrategy,
+                                   perceiver_team=None) -> int:
         """Determine appropriate contract length.
 
         Young stars get max term up front -- the 2026 market pays for
         prime years early (Cooley 8x$80M at 21, Carlsson offered 8x$84M
         at 21, Gauthier 6x$13.5M) because waiting a year only raises the
-        ask as the cap climbs.
+        ask as the cap climbs. Prompt-pack lane C: the star tier is the
+        perceiver's scout belief (exact for own players via
+        belief_overall), never sealed truth for a free agent.
         """
         try:
-            from game_classes import to_100_scale
-            ovr100 = int(to_100_scale(player.overall_rating()))
+            from scouting_profiles import belief_overall as _bo_ct
+            ovr100 = int(round(float(_bo_ct(player, team=perceiver_team))))
         except Exception:
             ovr100 = 75
         # Tier-based (Muck 2026-10-01): young Elite+ gets max term.
@@ -3147,15 +3961,27 @@ class AITeamManager:
             from attribute_composites import tier_index as _tix_ct
             _star_tier = _tix_ct(_tt_ct(ovr100)) <= 1
         except Exception:
-            _star_tier = ovr100 >= 90
+            _star_tier = ovr100 >= 84  # RE-ANCHOR Elite floor
         if player.age <= 24 and _star_tier:
-            return random.randint(6, 8)  # Lock up the young star now
-        if player.age < 26:
-            return random.randint(2, 5)  # Bridge or long-term for youth
+            _term = random.randint(6, 8)  # Lock up the young star now
+        elif player.age < 26:
+            _term = random.randint(2, 5)  # Bridge or long-term for youth
         elif player.age < 30:
-            return random.randint(3, 7)  # Prime years
+            _term = random.randint(3, 7)  # Prime years
         else:
-            return random.randint(1, 3)  # Short term for veterans
+            _term = random.randint(1, 3)  # Short term for veterans
+        # Rolling planner term cap: no deep-past-cliff deals, shorter
+        # bridges into cap pressure / a ready prospect's chair.
+        try:
+            import ai_squad_planner as _asp
+            if _asp.planner_enabled():
+                _plan = getattr(self, "_squad_plans", {}).get(
+                    getattr(perceiver_team, "team_name", ""))
+                _term = min(_term, _asp.term_cap(
+                    _plan, player, perceiver_team))
+        except Exception:
+            pass
+        return max(1, _term)
     
     def _calculate_fa_priority(self, player: Player, strategy: TeamStrategy,
                                team: Team,
@@ -3178,14 +4004,26 @@ class AITeamManager:
             priority += 0.2
 
         # Strategic fit
-        if strategy.priority == ManagementPriority.CONTEND and ovr > 85:
+        if strategy.priority == ManagementPriority.CONTEND and ovr > 81:  # RE-ANCHOR -4
             priority += 0.2
         elif strategy.priority == ManagementPriority.REBUILD and player.age < 24:
             priority += 0.2
 
-        return min(priority, 1.0)
+        # Rolling planner: projected need + age-curve value over the
+        # term, minus prospect-blocking, cap-horizon and contract-
+        # slot pressure. Bounded +-0.25, fog-only inputs.
+        try:
+            import ai_squad_planner as _asp
+            _plan = getattr(self, "_squad_plans", {}).get(
+                getattr(team, "team_name", ""))
+            priority += _asp.fa_priority_adjustment(_plan, player, team)
+        except Exception:
+            pass
+
+        return max(0.0, min(priority, 1.0))
     
-    def _should_extend_player(self, player: Player, strategy: TeamStrategy) -> bool:
+    def _should_extend_player(self, player: Player, strategy: TeamStrategy,
+                              team=None) -> bool:
         """Determine if a player should be extended"""
         # Core players (high overall) should usually be extended.
         # Tier-based (Muck 2026-10-01): Very good+ reads "core".
@@ -3195,7 +4033,7 @@ class AITeamManager:
             if _tix_x(_tt_x(player.overall_rating())) <= 2:
                 return True
         except Exception:
-            if player.overall_rating() > 85:
+            if player.overall_rating() > 81:  # RE-ANCHOR -4
                 return True
         
         # Age considerations
@@ -3204,12 +4042,34 @@ class AITeamManager:
         if strategy.prefer_experience and player.age < 23:
             return False
         
+        # Rolling planner (non-core only; core returned above): a
+        # declining veteran at a surplus position with a ready
+        # prospect behind him, or a depth deal burning a contract
+        # slot under slot pressure, is let walk -- the chair and the
+        # slot are the prospect's.
+        try:
+            import ai_squad_planner as _asp
+            if _asp.planner_enabled() and team is not None:
+                _plan = getattr(self, "_squad_plans", {}).get(
+                    getattr(team, "team_name", ""))
+                if _plan is not None:
+                    if (player.age >= 31
+                            and _plan.blocking(player) >= 0.45
+                            and _plan.need(player, 1) < 0.35):
+                        return False
+                    if (_plan.contract_slot_pressure > 0.92
+                            and player.age >= 29
+                            and _asp.perceived_ovr(player, team) < 76.0):
+                        return False
+        except Exception:
+            pass
+
         # Strategic fit
         if strategy.priority == ManagementPriority.REBUILD:
             return player.age < 26  # Only extend young players
         elif strategy.priority == ManagementPriority.CONTEND:
             return player.overall_rating() > 40  # Extend quality players
-        
+
         return player.overall_rating() > 37  # Default threshold
     
     def _create_veteran_trade_offer(self, veteran: Player, team: Team,
@@ -3229,7 +4089,7 @@ class AITeamManager:
         # if it would drop the club below the salary floor without a plan
         # to replace it. Check the post-trade payroll before offering.
         try:
-            from salary_cap_system import SALARY_CAP_FLOOR, total_cap_charge
+            from salary_cap_system import salary_floor_for_team, total_cap_charge
             vet_salary = int(getattr(getattr(veteran, "contract", None),
                                      "salary", 0) or 0)
             current_payroll = int(total_cap_charge(team) or 0)
@@ -3237,7 +4097,7 @@ class AITeamManager:
             # coming back) would drop us below the floor, don't do it --
             # unless we're already planning floor-compliance signings.
             # A rebuilding GM still respects the hard league rule.
-            if current_payroll - vet_salary < int(SALARY_CAP_FLOOR):
+            if current_payroll - vet_salary < salary_floor_for_team(team):
                 # Would violate the floor: only proceed if we can
                 # immediately sign a replacement (FA pool has options).
                 league = getattr(self, "_league_ref", None)
@@ -3277,7 +4137,7 @@ class AITeamManager:
             target_player=None,  # Will be determined by trade logic
             offer_details={
                 "position_needed": target_position.value,
-                "max_salary": strategy.budget_limit * 0.15,  # 15% of budget max
+                "max_salary": self._budget_limit_live(team, strategy) * 0.15,
                 "assets_available": "picks_prospects_players"
             },
             priority_score=0.8,

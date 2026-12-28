@@ -344,6 +344,17 @@ def find_sell_high(players: List[Any], limit: int = 15,
 # Prospect standouts: analytics for the kids with no NHL sample
 # ---------------------------------------------------------------------------
 
+# Beta9 perf: scout-tips dispatch re-scans the same prospect pool for
+# every club (~34k calls in a 3-day advance), rebuilding identical
+# signal/risk strings each time. The result is a pure function of the
+# key below (every prospect_advanced field the body reads, plus
+# farm_result / draft_round / age), so memoizing on that exact key
+# cannot go stale: any input change is a different key. Lists are
+# copied on a hit so callers may mutate what they receive. Bounded.
+_PROSPECT_SIGNALS_CACHE = {}
+_PROSPECT_SIGNALS_CACHE_MAX = 16384
+
+
 def _prospect_value_signals(p) -> Tuple[float, List[str], List[str]]:
     """Return (value_score, signals, risks) for a prospect.
 
@@ -359,6 +370,24 @@ def _prospect_value_signals(p) -> Tuple[float, List[str], List[str]]:
     gp = int(m.gp)
     if gp <= 0:
         return 0.0, [], []
+    try:
+        form = str(getattr(p, "farm_result", "") or "")
+    except Exception:
+        form = ""
+    try:
+        dround = int(getattr(p, "draft_round", 0) or 0)
+    except Exception:
+        dround = 0
+    age = _age(p)
+    _cache_key = (gp, m.nhle_vs_expected, m.nhle_ppg, m.pm_per_gp,
+                  m.league, form, dround, age)
+    try:
+        _hit = _PROSPECT_SIGNALS_CACHE.get(_cache_key)
+    except TypeError:  # unhashable field: compute uncached
+        _hit = None
+        _cache_key = None
+    if _hit is not None:
+        return _hit[0], list(_hit[1]), list(_hit[2])
 
     score = 0.0
     signals: List[str] = []
@@ -380,10 +409,6 @@ def _prospect_value_signals(p) -> Tuple[float, List[str], List[str]]:
                        f"over {gp} GP")
 
     # 3. Breakout form: the development engine itself flagged a breakout.
-    try:
-        form = str(getattr(p, "farm_result", "") or "")
-    except Exception:
-        form = ""
     if form == "breakout":
         score += 8.0
         signals.append("Breakout form: development staff flagged a leap "
@@ -391,10 +416,6 @@ def _prospect_value_signals(p) -> Tuple[float, List[str], List[str]]:
 
     # 4. Draft steal brewing: late pick (or undrafted) producing like a
     #    first-rounder's NHLe line.
-    try:
-        dround = int(getattr(p, "draft_round", 0) or 0)
-    except Exception:
-        dround = 0
     if dround >= 4 and m.nhle_ppg >= 0.45:
         score += min(12.0, (m.nhle_ppg - 0.45) * 30.0 + 4.0)
         signals.append(f"Draft steal brewing: round-{dround} pick at "
@@ -413,14 +434,19 @@ def _prospect_value_signals(p) -> Tuple[float, List[str], List[str]]:
                      "doesn't always cross over")
     if gp < 30:
         risks.append(f"Small sample: only {gp} farm GP")
-    age = _age(p)
     if age >= 20 and not _is_ahl:
         risks.append(f"Old for the level: age {age} still in {m.league or 'juniors'}")
     if m.nhle_vs_expected > 0 and m.nhle_vs_expected < 1.0:
         risks.append("Production lags his pedigree -- the bet is on the "
                      "tools, not the numbers")
 
-    return round(score, 1), signals, risks
+    _result = (round(score, 1), signals, risks)
+    if _cache_key is not None:
+        if len(_PROSPECT_SIGNALS_CACHE) >= _PROSPECT_SIGNALS_CACHE_MAX:
+            _PROSPECT_SIGNALS_CACHE.clear()
+        _PROSPECT_SIGNALS_CACHE[_cache_key] = (
+            _result[0], tuple(signals), tuple(risks))
+    return _result
 
 
 def find_prospect_standouts(prospects: List[Any], teams: List[Any],
@@ -445,8 +471,11 @@ def find_prospect_standouts(prospects: List[Any], teams: List[Any],
         if exclude_team and owner == exclude_team:
             continue
         try:
-            import advanced_metrics as _am
-            gp = int((_am.prospect_advanced(p)).gp)
+            # gp only: read the farm season directly instead of a full
+            # prospect_advanced() (which _prospect_value_signals then
+            # recomputes). Same value, half the calls.
+            gp = int((getattr(p, "farm_season", None) or {}).get(
+                "gp", 0) or 0)
         except Exception:
             continue
         if gp < min_gp:

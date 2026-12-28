@@ -1,0 +1,9 @@
+# Beta27 closure — structural pass7, gate FAIL
+Local only, no push/upload. Tree v0.26.66. Chris beta26: spatial assists parity root, PP correctly unshipped, pass7 roots/RSS/perf ledger-guarded.
+LaneA spatial A/G ship nothing: arms Hn 1.293/CHn 1.268, confirm+held-out CHn pooled 1.272 vs 1.28 paired +.072 vs +.10 held-out GPG breach, Hn pooled 1.201 selection noise; flags off, entries/NZ no regression NZ .222-.235, DT exact.
+LaneB PP parity rate constants NOT shipped: cand100/cand135 per-set confirm+held-out FAIL (pooled cand135 .187 vs spatial .163 not deciding), BACKGROUND_PENALTY_MULT .85 + PP_VOLUME_MODIFIER 1.75 stay; definition fixes shipped disclosed over-glass miss.24/block.15, tag-up .65/.35, delayed double-minor reduction, FO diff -6.65/-7.52 -> -2.62/-4.90, offside improves, NZ .228-.237 |dNZ|<=.007.
+LaneC advance perf -3.9% CPU paired 1.43->1.37 CPU-s/day fingerprint identical; RSS S6-10 slope FAIL/incomplete, arm alive resumable checkpoints, interim monthly +9 to +20 MB/yr, plateau not claimed.
+LaneD version census installer/CHANGELOG stale fixed at integration 0.26.66 all four; manifest 824 files/58.6MB with telemetry excluded; footage advance finished 220-233s wall under load modal indeterminate elapsed, watch not reachable; human blind prep only neither protocol run.
+Integration merged guards struct7 26/26 + struct6/5 neighbours 61 ran 60 pass 1 armed skip (penalty-mult) + arch OK. Packaging beta27 HALTED at integration execution-risk check, owed not claimed (same halt class beta25/26).
+Gate FAIL: spatial A/G, PP parity per-set, FO/offside residual, NZ level ~23% vs NHL 15-22, RSS slope, advance wall, human blind Caleb PC+Chris, EHM baseline.
+Next: spatial goal-shape stronger mechanism/volume-preserving, PP spatial level + bulk volume joint, RSS finish uncontended, human blind.

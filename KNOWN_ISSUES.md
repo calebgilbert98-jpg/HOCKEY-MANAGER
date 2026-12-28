@@ -1,0 +1,94 @@
+# Known issues (native beta, 0.26.48)
+
+Honest list as of 2026-12-26 (beta8; BETA8_AUDIT_20261226.md). If it's here, we know;
+"me too + version" still helps. Detail/evidence:
+BETA_CLOSURE_20261225.md, NUMBERS_LEDGER.md, AUDIT_EVIDENCE_PACK.md.
+
+## Unproven (not known-broken, not yet proven)
+
+- **Long careers:** beta8 soak (on beta7 code, fresh seeds) reached
+  2 seeds x 3 champion seasons + year-4 partial, 1 seed stuck in
+  season 1 (LTIR dead-end, fixed in beta8), 1 season-1 partial --
+  the 5-year target was NOT reached and there is no 5y claim. A
+  fresh single-version 5y soak on beta8 code is still owed.
+  Advance is now deterministic for a given save+seed (RNG state
+  persists in saves; beta8), so soak trajectories are reproducible.
+  Memory: save-transient peak cut sharply in beta8; projected soak
+  peak ~0.9-0.95GB is a projection, not a re-soak measurement.
+- **Engine parity:** paired n=256/path (beta8): bulk 2.703 /
+  quick 2.740 / coarse 2.715 / watched 2.568 / playoff 2.723
+  GPG/team. Watched is 0.135 below bulk (target ~0.10); coarse and
+  playoff PP% (18.1/17.9) sit just under the 19-22 band vs
+  bulk/quick ~22.5; GameSim talent/injury factor sensitivity
+  remains larger than bulk/quick. Closer, not one sport yet.
+- **Caleb-PC / real Windows:** install on a clean machine, DPI
+  scaling 125/150/200%, visualizer 60 Hz smoothness feel, and the
+  human click battery have only been tested headless. Your report
+  here is the proof.
+- **Art Ross concentration:** fresh soak (beta7 code, 6 seasons)
+  leader 147.0+-7.6 vs lightweight season harness 125.5+-8.8 --
+  the discrepancy is unresolved and no star-weight retune has
+  been made on it. NHL band 110-135. Tuning/design call pending.
+
+## Design calls pending (behaviour is intentional until decided)
+
+- **Salary as a talent signal:** measured persistent (beta8 soak:
+  partial r .52 at JPA13 at generation, .46 by 2029; 7.3-ovr
+  spread across salary quartiles at fixed displayed overall).
+  Contracts/FA asks priced off true overall make salary a public
+  hint of ability. The AI does not read salary itself, though AI
+  value picks up in-season performance signal. Reprice off
+  perceived overall vs accept-and-document is undecided.
+- **Ironman/durability:** full-84 skaters 1.93/team (~half the NHL
+  all-82 rate), P(full season | full) 20.5%; career ironman
+  streaks in the record book are unreachable in this model
+  (expected longest ~3-4). Persistent durability trait vs accept
+  is undecided.
+- **Scoring environment:** PP% / OT rate / standings spread
+  final targets are a Caleb/Chris call (BETA_QUESTIONS.md).
+- **Save-scumming:** no ironman mode; reload rerolls
+  trades/draft/injuries. Design-accepted for now.
+- **Team preselected** in New Career (first in list) and menu
+  density (69 items) -- blind-play friction, IA call pending.
+
+## Known limitations
+
+- **Colourblind-safe palette** reaches migrated semantic tones
+  (beta8 design-system pass: inline styles 905 -> 81). Direct
+  token reads and HTML span colours stay standard-mode; numbers/
+  letters are always printed alongside, so nothing is colour-only.
+- **Sound** is procedural (horn/crowd/whistle/confirm). No music,
+  no per-team horns. Volume is Low/Medium/High in Settings > Sound.
+- **Localization:** English only. ~1,800 hardcoded UI strings in
+  native_ui, no translation framework yet (deferred past beta).
+- **Accessibility:** focus rings, screen-reader names, interface
+  scale and keyboard shortcuts are in; a full screen-reader pass
+  on a real Windows reader is still owed.
+- **Multiplayer** is LAN/VPN, same-version, host-authoritative.
+  Spectator feed exists; treat MP as the least-tested surface.
+- **Data:** "Utah Hockey Club" (now Mammoth), lottery odds not
+  yet the real NHL table, duplicate generated names at large DB
+  sizes, players generated/fictional (real data only in
+  cap/dead-cap/NTC tables).
+- **Editor / mod support:** player editor + CSV roster import
+  landed beta7 (Game > Player Editor & CSV Import), alongside
+  the staff editor. Beta10 lane D: headless validation/export/
+  playable fictional template, roster_bucket (roster/ahl/
+  prospects/free_agent) routing, full rollback on failed
+  import-start. CSV-imported leagues still have no draft pool
+  or AHL shell beyond the file (setup regenerates staff/FA
+  systems around it); free-agent editor edits may not survive
+  reload (pool regenerated) -- warned in UI. Roster-source
+  licensing options: ROSTER_SOURCE_OPTIONS.md.
+- **Legacy saves:** pickle-era saves load via a restricted reader;
+  only load saves from people you trust (SAVE_COMPATIBILITY.md).
+
+## Not bugs
+
+- Menu items greyed out before a career exists (hover for reason).
+- Scoring slider only affects new careers; a running career keeps
+  its league rule.
+- A save that fails its integrity check being refused — that is
+  the protection working. Send us the file.
+- Extension signed in the final contract year does not change
+  this season's cap hit — it activates at expiry, by design.

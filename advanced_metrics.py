@@ -22,6 +22,7 @@ Metric definitions follow the standard analytics glossary:
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass, field
 from typing import (Any, Dict, List)
 
@@ -350,6 +351,7 @@ class ProspectAdvanced:
     gp: int = 0
 
 
+@functools.lru_cache(maxsize=64)
 def _farm_nhle_factor(league: str) -> float:
     """NHLe translation factor for a farm league, guarded import."""
     try:
@@ -364,6 +366,7 @@ def _farm_nhle_factor(league: str) -> float:
             "NCAA": 0.41, "SHL": 0.59, "AHL": 0.55}.get(league or "", 0.30)
 
 
+@functools.lru_cache(maxsize=64)
 def _farm_league_par(league: str) -> int:
     try:
         from prospect_development import LEAGUE_ENVIRONMENTS as _env
@@ -373,6 +376,28 @@ def _farm_league_par(league: str) -> int:
     except Exception:
         pass
     return 64
+
+
+@functools.lru_cache(maxsize=8192)
+def _prospect_advanced_cached(gp, league, ppg, plus_minus, ovr, age):
+    """Pure core of prospect_advanced, memoized on its exact inputs.
+    The monthly scout-tips dispatch rescans every prospect per scout
+    (81k calls / 3 days on the Jul-2028 checkpoint, qa_beta8_perf);
+    inputs change only when the farm season or overall moves."""
+    nhle_ppg = round(ppg * _farm_nhle_factor(league), 3)
+    pm_per_gp = round(plus_minus / gp, 3)
+    par = _farm_league_par(league)
+    exp_ppg = 1.0 + (ovr - par) * 0.055
+    # Age scoring curve mirrors the sim: younger producers are rarer.
+    if age <= 17:
+        exp_ppg *= 0.75
+    elif age == 18:
+        exp_ppg *= 0.90
+    elif age >= 21:
+        exp_ppg *= 1.15
+    exp_ppg = max(0.05, min(2.6, exp_ppg)) * _farm_nhle_factor(league)
+    nhle_vs_expected = round(nhle_ppg / exp_ppg, 2) if exp_ppg > 0 else 0.0
+    return nhle_ppg, nhle_vs_expected, pm_per_gp
 
 
 def prospect_advanced(player: Any) -> ProspectAdvanced:
@@ -389,9 +414,7 @@ def prospect_advanced(player: Any) -> ProspectAdvanced:
     m.league = league
     m.gp = gp
     ppg = float(season.get("ppg", 0.0) or 0.0)
-    m.nhle_ppg = round(ppg * _farm_nhle_factor(league), 3)
-    m.pm_per_gp = round(float(season.get("plus_minus", 0) or 0) / gp, 3)
-
+    plus_minus = float(season.get("plus_minus", 0) or 0)
     # Expected NHLe from overall + age: inverts the prospect sim's own
     # scoring model (prospect_development.simulate_prospect_season) so the
     # ratio measures over/under-performance, not raw talent.
@@ -401,17 +424,9 @@ def prospect_advanced(player: Any) -> ProspectAdvanced:
     except Exception:
         ovr = 70.0
     age = int(getattr(player, "age", 19) or 19)
-    par = _farm_league_par(league)
-    exp_ppg = 1.0 + (ovr - par) * 0.055
-    # Age scoring curve mirrors the sim: younger producers are rarer.
-    if age <= 17:
-        exp_ppg *= 0.75
-    elif age == 18:
-        exp_ppg *= 0.90
-    elif age >= 21:
-        exp_ppg *= 1.15
-    exp_ppg = max(0.05, min(2.6, exp_ppg)) * _farm_nhle_factor(league)
-    m.nhle_vs_expected = round(m.nhle_ppg / exp_ppg, 2) if exp_ppg > 0 else 0.0
+    (m.nhle_ppg, m.nhle_vs_expected,
+     m.pm_per_gp) = _prospect_advanced_cached(
+        gp, league, ppg, plus_minus, ovr, age)
     return m
 
 
@@ -432,6 +447,10 @@ class TeamAdvanced:
     ga_per60: float = 0.0
     pp_pct: float = 0.0
     pk_pct: float = 0.0
+    # Audit2 #1: where pp_pct came from.  Team-attr aggregates have
+    # unknown provenance (may mix drawn lightweight opportunities);
+    # only definitions_ledger season aggregates are canonical.
+    pp_provenance: str = "not_tracked"
     srs: float = 0.0          # simple rating: goal diff adjusted (schedule-naive)
 
 
@@ -485,34 +504,21 @@ def team_advanced(team: Any, league_avg_gf: float = 3.1) -> TeamAdvanced:
         m.gf_per60 = round(gf / gp, 2)
         m.ga_per60 = round(ga / gp, 2)
 
-    # Special teams: the engine tracks PP chances in per-game sim state but does
-    # not aggregate them onto Team, so model from personnel. PP units lean on
-    # the most offensively gifted skaters; PK units on defensive awareness.
-    # Documented as estimates; real team attributes take precedence if present.
+    # Special teams: ACTUALS ONLY. The engines track PP/PK chances in
+    # per-game sim state but do not aggregate them onto Team, so when
+    # the aggregates are absent the honest value is 0.0 = "not tracked"
+    # (same sentinel as gf_pct above). The old personnel model
+    # fabricated ~21% PP / ~80% PK from attributes, masking the real
+    # (mid-teens) PP conversion the engines produce.
     ppo = getattr(team, "power_play_opportunities", 0) or 0
     ppg = getattr(team, "power_play_goals", 0) or 0
     if ppo:
         m.pp_pct = round(100.0 * ppg / ppo, 1)
-    elif skaters:
-        pp_unit = sorted(skaters,
-                         key=lambda p: _attr(p, "offensive_awareness", 50),
-                         reverse=True)[:6]
-        pp_talent = sum(0.5 * _attr(p, "offensive_awareness", 50)
-                        + 0.3 * _attr(p, "shooting", 50)
-                        + 0.2 * _attr(p, "passing", 50) for p in pp_unit) / 6.0
-        # 70 talent -> ~21% (league avg), +/-0.45pp per attribute point
-        m.pp_pct = round(max(12.0, min(32.0, 21.0 + (pp_talent - 70.0) * 0.45)), 1)
+        m.pp_provenance = "unknown_aggregate"
     pko = getattr(team, "penalty_kill_opportunities", 0) or 0
     pkga = getattr(team, "penalty_kill_goals_against", 0) or 0
     if pko:
         m.pk_pct = round(100.0 * (pko - pkga) / pko, 1)
-    elif skaters:
-        pk_unit = sorted(skaters,
-                         key=lambda p: _attr(p, "defensive_awareness", 50),
-                         reverse=True)[:6]
-        pk_talent = sum(_attr(p, "defensive_awareness", 50) for p in pk_unit) / 6.0
-        # 70 talent -> ~80% (league avg), +/-0.45pp per attribute point
-        m.pk_pct = round(max(70.0, min(90.0, 80.0 + (pk_talent - 70.0) * 0.45)), 1)
 
     # SRS: goal differential per game vs league average (schedule-naive)
     if gp:
@@ -605,10 +611,13 @@ GLOSSARY: Dict[str, str] = {
             "over small samples screams regression."),
     "GF%": ("Goal share at even strength: actual results vs the xGF% process. Useful: "
             "results-vs-process gap -- the heart of the analytics puzzle."),
-    "PP%": ("Power-play conversion rate. Modeled from PP personnel when actuals are "
-            "unavailable. Useful: unit quality estimate. Not: tracked outcomes."),
-    "PK%": ("Penalty-kill success rate. Modeled from PK personnel when actuals are "
-            "unavailable. Useful: unit quality estimate. Not: tracked outcomes."),
+    "PP%": ("Canonical: PP goals / advantage sequences "
+            "(definitions_ledger pp_pct; lightweight drawn opportunities "
+            "are incommensurable and reported separately as drawn-raw). "
+            "Team-attr aggregates here are provenance-unknown. "
+            "0.0 means not tracked for this team, not a real 0% unit."),
+    "PK%": ("Penalty-kill success rate from tracked opportunities/goals against. "
+            "0.0 means not tracked for this team, not a real 0% unit."),
     "SRS": ("Simple Rating System: goal differential per game, schedule-naive. "
             "Observed results. Useful: rough team strength."),
 }

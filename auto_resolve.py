@@ -565,12 +565,11 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
     # for the snapshot to match.
     if _irs is not None:
         try:
-            _cap = int(getattr(team, 'salary_cap', DEFAULT_CAP)
-                       or DEFAULT_CAP)
-        except Exception:
-            _cap = int(DEFAULT_CAP)
-        try:
-            _space = max(0, _cap - sum(_hit(p) for p in roster))
+            # Gate-basis space at placement, mirroring place_on_ltir:
+            # effective ceiling - gate charge, plus the release relief
+            # Step 0 already planned (releases apply before LTIR).
+            from salary_cap_system import cap_headroom as _chr_ar
+            _space = max(0, int(_chr_ar(team) or 0) + int(covered))
         except Exception:
             _space = 0
         for p in roster:
@@ -591,6 +590,7 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
                 continue
             moves.append(('ltir', p, _relief))
             covered += _relief
+            _space += _relief  # ceiling rises by relief for the next LTIR
     _chosen = {id(p) for _, p, _ in moves}
 
     # -- Step 2: safe demotions, biggest REAL shed first.
@@ -722,6 +722,277 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
             _pair_demoted.append(_p)
             _pair_recalled.append(_q)
             covered += _net
+
+    if covered < over_amount:
+        # -- Step 4: escalation shed (seed202 LTIR softlock, 2032-01-15).
+        # Waiver-safe moves alone deadlocked Toronto: raw $127.2M vs
+        # $124.8M cap, healed LTIR relief $11.7M leaving a ~$2.4M
+        # shortfall, exactly 18+2 dressable, AHL holding only unsigned
+        # bodies (no paper pair), and the one safe demotion shedding
+        # only the $1.225M burial exemption. Every other movable dollar
+        # sat in depth deals the _player_value age factor scored as
+        # "valuable" (55-59 OVR, trade value ~10 pick-points). A real
+        # GM waives that depth, buys out buried money, or demotes a
+        # buried one-way deal -- in that order -- rather than parking a
+        # healed star on LTIR forever. Escalation is trade-value gated
+        # so genuinely valuable contracts (the locked-team invariant)
+        # are still never touched: only replacement-level value moves.
+        # Beta8 (seed6606, 2027-02-09): the gates below were written
+        # for the pre-re-anchor pick-point scale (55-59 OVR depth
+        # ~10). The 2026-12-24 re-anchor prices 64-OVR depth at ~300
+        # and a 70-OVR starter at ~600 before age/term multipliers,
+        # so <=50/<=150 matched NOBODY on a real roster (Edmonton
+        # minimum was 207) and escalation was dead code -- a $400k
+        # shortfall dead-ended headless advance. Gates recalibrated
+        # to the current scale with an overall ceiling so a long
+        # term multiplier cannot make depth untouchable, nor a short
+        # term make a starter look cheap.
+        _chosen = set()
+        for _k, _pl, _ch in moves:
+            if isinstance(_pl, (tuple, list)):
+                _chosen.update(id(_x) for _x in _pl)
+            else:
+                _chosen.add(id(_pl))
+        _tv_cache = {}
+
+        def _trade_value(p):
+            if id(p) not in _tv_cache:
+                try:
+                    from trade_engine import player_trade_value as _ptv
+                    _tv_cache[id(p)] = int(_ptv(p, perceiver_team=team) or 0)
+                except Exception:
+                    # Fallback on the current pick-point scale:
+                    # replacement-level overall == low value.
+                    _tv_cache[id(p)] = (300 if _player_overall(p) <= 65
+                                        else 9999)
+            return _tv_cache[id(p)]
+
+        # Current-scale gates (see above): ~65-OVR depth with term
+        # prices 300-500; a 70-OVR starter starts at ~600.
+        _ESC_TV_MAX = 500        # 4a/4c replacement-level
+        _ESC_OVR_MAX = 67
+        _ESC_DEMOTE_TV_MAX = 750  # 4d modest-value burial shed
+        _ESC_DEMOTE_OVR_MAX = 70
+
+        def _buyout_savings(p, charge_now):
+            try:
+                c = getattr(p, "contract", None)
+                if c is None or bool(getattr(c, "entry_level", False)):
+                    return 0
+                if bool(getattr(c, "no_movement_clause", False)) or bool(
+                        getattr(c, "no_trade_clause", False)):
+                    return 0
+                if _player_overall(p) >= 86:
+                    return 0
+                from buyout_math import buyout_schedule
+                _tot, _annual, _yrs, _rows = buyout_schedule(p)
+                if not _rows:
+                    return 0
+                return max(0, int(charge_now) - int(_annual))
+            except Exception:
+                return 0
+
+        _esc_out = []       # dressable players escalation removes
+        _pair_out = list(locals().get("_pair_demoted") or [])
+        _pair_in = list(locals().get("_pair_recalled") or [])
+
+        def _esc_dress_ok(p):
+            # Healed-IR / AHL players are not dressable: removing them
+            # cannot break 18+2. Dressable removals stay cumulative-
+            # guarded with the pending activation + paper recalls in.
+            try:
+                if _on_any_ir(p):
+                    return True
+                if would_break_dress_minimum is None:
+                    return True
+                return not would_break_dress_minimum(
+                    team, demoted + _pair_out + _esc_out + [p],
+                    incoming=(list(incoming or []) + _pair_in))
+            except Exception:
+                return True
+
+        # 4a. Waive-and-assign low trade-value depth (incl. healed IR:
+        # a healthy player stashed on IR is movable once activated;
+        # apply clears the IR flag on assignment). Lowest value first,
+        # biggest shed breaks ties -- fewest bodies moved.
+        _waive_cands = [p for p in roster
+                        if id(p) not in _chosen
+                        and not bool(getattr(p, "is_injured", False))
+                        and not _is_nmc(p)
+                        and not _is_filler(p)
+                        and not bool(getattr(p, "on_waivers", False))
+                        and _shed_of(p) > 0
+                        and _trade_value(p) <= _ESC_TV_MAX
+                        and _player_overall(p) <= _ESC_OVR_MAX]
+        _waive_cands.sort(key=lambda p: (_trade_value(p), -_shed_of(p)))
+        for p in _waive_cands:
+            if covered >= over_amount:
+                break
+            if not _esc_dress_ok(p):
+                continue
+            moves.append(("waive_demote", p, _shed_of(p)))
+            _chosen.add(id(p))
+            if not _on_any_ir(p):
+                _esc_out.append(p)
+            covered += _shed_of(p)
+
+        # 4b. Buy out buried AHL money: dead cap cheaper than the
+        # buried charge, zero dress impact.
+        if covered < over_amount:
+            _buried = []
+            for p in _ahl_list:
+                if id(p) in _chosen or _is_filler(p):
+                    continue
+                try:
+                    _chg = int(minor_league_cap_charge(p) or 0)
+                except Exception:
+                    _chg = 0
+                _sav = _buyout_savings(p, _chg) if _chg > 0 else 0
+                if _sav > 0:
+                    _buried.append((p, _sav))
+            _buried.sort(key=lambda t: (_trade_value(t[0]), -t[1]))
+            for p, _sav in _buried:
+                if covered >= over_amount:
+                    break
+                moves.append(("buyout", p, _sav))
+                _chosen.add(id(p))
+                covered += _sav
+
+        # 4c. Buy out low trade-value roster/IR deals when assignment
+        # shed (burial rule) is not enough on its own.
+        if covered < over_amount:
+            _bo_cands = []
+            for p in roster:
+                if id(p) in _chosen or _is_filler(p):
+                    continue
+                if bool(getattr(p, "is_injured", False)):
+                    continue  # never buy out a hurt player mid-injury
+                if (_trade_value(p) > _ESC_TV_MAX
+                        or _player_overall(p) > _ESC_OVR_MAX):
+                    continue
+                _sav = _buyout_savings(p, _hit(p))
+                if _sav > 0:
+                    _bo_cands.append((p, _sav))
+            _bo_cands.sort(key=lambda t: (_trade_value(t[0]), -t[1]))
+            for p, _sav in _bo_cands:
+                if covered >= over_amount:
+                    break
+                if not _esc_dress_ok(p):
+                    continue
+                moves.append(("buyout", p, _sav))
+                _chosen.add(id(p))
+                if not _on_any_ir(p):
+                    _esc_out.append(p)
+                covered += _sav
+
+        # 4d. Demote buried one-way deals of modest value: assignment
+        # sheds only the burial exemption, but $1.225M is real money
+        # when the shortfall is that size. Trade-value ceiling keeps
+        # core pieces off the wire.
+        if covered < over_amount:
+            _dem_cands = [p for p in roster
+                          if id(p) not in _chosen
+                          and not bool(getattr(p, "is_injured", False))
+                          and not _is_nmc(p)
+                          and not _is_filler(p)
+                          and not bool(getattr(p, "on_waivers", False))
+                          and _shed_of(p) > 0
+                          and _trade_value(p) <= _ESC_DEMOTE_TV_MAX
+                          and _player_overall(p) <= _ESC_DEMOTE_OVR_MAX]
+            _dem_cands.sort(key=lambda p: (_trade_value(p), -_shed_of(p)))
+            for p in _dem_cands:
+                if covered >= over_amount:
+                    break
+                if not _esc_dress_ok(p):
+                    continue
+                moves.append(("waive_demote", p, _shed_of(p)))
+                _chosen.add(id(p))
+                if not _on_any_ir(p):
+                    _esc_out.append(p)
+                covered += _shed_of(p)
+
+        # 4e. Last-resort waive-and-assign (beta8 seed6606 class):
+        # every cheaper valve exhausted and the day still cannot
+        # advance. A real GM waives his lowest-value movable contract
+        # rather than forfeit the calendar; headless advance has no
+        # trade desk to fall back on. Bounded hard: never NMC, never
+        # injured/IR-parked money that is not healed, never a
+        # franchise/core piece (overall ceiling 79 -- waiver_logic
+        # never waives 86+, cap casualties top out at 74; 75-79 is
+        # reached only here, lowest trade value first, only enough
+        # bodies to cover the shortfall, dress minimum intact).
+        # The locked-team invariant (all-82+ roster) still fails
+        # closed with the named constraint below.
+        if covered < over_amount:
+            _last = [p for p in roster
+                     if id(p) not in _chosen
+                     and not bool(getattr(p, "is_injured", False))
+                     and not _is_nmc(p)
+                     and not _is_filler(p)
+                     and not bool(getattr(p, "on_waivers", False))
+                     and _shed_of(p) > 0
+                     and _player_overall(p) <= 79]
+            _last.sort(key=lambda p: (_trade_value(p), -_shed_of(p)))
+            for p in _last:
+                if covered >= over_amount:
+                    break
+                if not _esc_dress_ok(p):
+                    continue
+                moves.append(("waive_demote", p, _shed_of(p)))
+                _chosen.add(id(p))
+                if not _on_any_ir(p):
+                    _esc_out.append(p)
+                covered += _shed_of(p)
+
+        # 4f. Final escalation (P8 seed1717 LTIR softlock,
+        # 2031-01-02): every dress-safe valve exhausted and the
+        # shortfall is still huge -- Toronto needed $18.95M to
+        # activate a healed $20.5M LTIR star after spending his
+        # relief, roster exactly at the dress minimum, so 4a-4e
+        # freed $4.3M then nothing and the calendar deadlocked
+        # forever. A real GM trades/waives real contracts here;
+        # headless/auto-shed has no trade desk, so waive-and-assign
+        # (or buy out, when assignment shed is burial-capped and
+        # buyout savings are far larger) the most cap-efficient
+        # movable contracts -- lowest trade value per dollar shed
+        # first -- ignoring the dress minimum: apply_cap_fix_moves
+        # backfills with cap-exempt league fillers, so the lineup
+        # stays legal. Still bounded: never NMC, never injured/IR,
+        # never fillers, never 82+ overall core/franchise pieces
+        # (the locked-core invariant),
+        # only enough bodies to cover. A genuinely locked roster
+        # (all NMC/82+/injured) still fails closed below.
+        if covered < over_amount:
+            _final = []
+            for p in roster:
+                if id(p) in _chosen:
+                    continue
+                if bool(getattr(p, "is_injured", False)) \
+                        or _on_any_ir(p) or _is_nmc(p) or _is_filler(p) \
+                        or bool(getattr(p, "on_waivers", False)):
+                    continue
+                if _player_overall(p) > 81:
+                    continue
+                _shed = _shed_of(p)
+                _bo = _buyout_savings(p, _hit(p))
+                # Prefer assignment (no dead cap); buy out only
+                # when it frees at least twice the assignment shed.
+                if _bo > 2 * max(_shed, 0) and _bo > 0:
+                    _kind, _gain = "buyout", _bo
+                elif _shed > 0:
+                    _kind, _gain = "waive_demote", _shed
+                else:
+                    continue
+                _final.append((p, _kind, _gain))
+            _final.sort(key=lambda t: (
+                _trade_value(t[0]) / max(1.0, t[2] / 1e6),
+                _trade_value(t[0])))
+            for p, _kind, _gain in _final:
+                if covered >= over_amount:
+                    break
+                moves.append((_kind, p, _gain))
+                _chosen.add(id(p))
+                covered += _gain
 
     if covered < over_amount:
         # Name the actual constraint so the report is actionable.
@@ -904,7 +1175,7 @@ def apply_cap_fix_moves(team, moves, current_date=None):
                 applied.remove(_r)
             skipped.append((_p, f"demote failed: {e} (recall rolled back)"))
     for kind, p, ch in (moves or []):
-        if kind != 'demote':
+        if kind not in ('demote', 'waive_demote'):
             continue
         try:
             _ros = getattr(team, 'roster', None)
@@ -915,7 +1186,75 @@ def apply_cap_fix_moves(team, moves, current_date=None):
                 _ros.remove(p)
             if p not in _ahl:
                 _ahl.append(p)
+            if kind == 'waive_demote':
+                # Waive-and-assign of healed-IR depth: assignment ends
+                # the IR stash (he was activated to be movable).
+                try:
+                    p.ir_status = "None"
+                    p.ir_placed_date = ""
+                    p.on_waivers = False
+                    p.waiver_days = 0
+                except Exception:
+                    pass
             applied.append((p, kind, ch))
         except Exception as e:
             skipped.append((p, f"demote failed: {e}"))
+    # Buyouts (escalation): execute_buyout writes the dead-cap schedule
+    # and frees the player; it only removes him from team.roster, so
+    # clear the AHL/prospect lists here too (buried buyouts live there).
+    for kind, p, ch in (moves or []):
+        if kind != 'buyout':
+            continue
+        try:
+            import buyout_window as _bw
+            _sy = int(getattr(team, "_cap_season_year", 0) or 0)
+            if not _sy:
+                _d = current_date
+                if _d is not None and hasattr(_d, "year"):
+                    _sy = _d.year if _d.month >= 7 else _d.year - 1
+                else:
+                    _sy = 2026
+            _tot, _ann, _yrs, _rows = _bw.execute_buyout(
+                None, team, p, season_year=_sy)
+            if not _rows:
+                raise RuntimeError("buyout schedule empty")
+            for _attr in ("roster", "ahl_roster", "prospects"):
+                _lst = getattr(team, _attr, None)
+                if _lst is not None and p in _lst:
+                    _lst.remove(p)
+            try:
+                p.ir_status = "None"
+                p.ir_placed_date = ""
+                p.on_waivers = False
+                p.waiver_days = 0
+            except Exception:
+                pass
+            applied.append((p, kind, ch))
+        except Exception as e:
+            skipped.append((p, f"buyout failed: {e}"))
+    # Lineup-slot hygiene: any shed (demote/release/buyout) can leave a
+    # stored slot holding a now-unavailable/off-roster player (seed202:
+    # F2_LW Logan Reyes after assignment). Scrub immediately so the
+    # next game/invariant check dresses a legal slot, not a ghost.
+    if applied:
+        try:
+            from roster_limits import scrub_team_lineup
+            scrub_team_lineup(team)
+        except Exception:
+            pass
+        # Step-4f final escalation may shed below the dressed 18+2
+        # minimum (that is its point -- the alternative is a
+        # permanent LTIR/cap softlock). Backfill with cap-exempt
+        # league fillers ONLY: ensure_legal_lineup's recall cascade
+        # prices headroom against cap+LTIR relief, so it recalls
+        # the just-demoted contracts straight back and undoes the
+        # activation shed (verified on the seed1717 shape). Filler
+        # summon is exact-shortfall and cap-exempt by construction.
+        # No-op when already dressable.
+        try:
+            from roster_limits import summon_emergency_fillers
+            summon_emergency_fillers(team)
+            scrub_team_lineup(team)
+        except Exception:
+            pass
     return applied, skipped

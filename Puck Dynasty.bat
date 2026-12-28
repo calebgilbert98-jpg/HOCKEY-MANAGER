@@ -1,15 +1,22 @@
 @echo off
-title Puck Dynasty Launcher
-echo.
-echo ========================================
-echo    🏒 PUCK DYNASTY HOCKEY MANAGER 🏒
-echo ========================================
-echo.
-echo Starting modern launcher...
-echo.
-
-python launcher.py
-
-echo.
-echo Game closed. Press any key to exit...
-pause > nul
+title Puck Dynasty
+cd /d "%~dp0"
+python --version >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Python is not installed or not in PATH.
+    echo Install Python 3.11+ from https://python.org ^(tick "Add to PATH"^).
+    pause
+    exit /b 1
+)
+python -c "import PySide6" >nul 2>&1
+if errorlevel 1 (
+    echo Installing dependencies ^(first run only^)...
+    python -m pip install -r requirements.txt
+    if errorlevel 1 ( echo Dependency install failed. & pause & exit /b 1 )
+)
+python puck_dynasty_native.py
+if errorlevel 1 (
+    echo.
+    echo Puck Dynasty exited with an error. See logs\ for a crash report.
+    pause
+)

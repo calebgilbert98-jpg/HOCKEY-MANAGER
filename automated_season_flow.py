@@ -3,9 +3,8 @@
 # Automated Season Flow System for Hockey Manager
 # Provides intelligent season progression and milestone detection
 
+import importlib  # R18 deferred Tk-module imports
 from datetime import date, timedelta
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 from enum import Enum
 from dataclasses import dataclass
 from typing import (List, Optional, Callable)
@@ -25,7 +24,7 @@ class SeasonPhase(Enum):
 class AutoAdvanceMode(Enum):
     """Different auto-advance modes"""
     MANUAL = "Manual"           # User clicks continue for each day
-    AUTO_NON_GAME = "Auto Non-Game Days"  # Auto-advance through days with no games
+    AUTO_NON_GAME = "Auto Non-User-Game Days"  # Auto-advance through days with no user-team game
     AUTO_TO_NEXT_GAME = "Auto to Next Game"  # Auto-advance to next user team game
     AUTO_TO_MILESTONE = "Auto to Milestone"  # Auto-advance to next major milestone
     FULL_AUTO = "Full Automation"  # Fully automated season
@@ -40,16 +39,23 @@ class SeasonMilestone:
     action: Optional[Callable] = None
     is_critical: bool = False  # Requires user attention
 
-@dataclass 
+@dataclass
 class AutomationSettings:
-    """Settings for automated season progression"""
+    """Settings for automated season progression.
+
+    Only mode / pause_at_milestones / pause_at_user_games /
+    days_per_second are read (should_auto_advance + the loop).
+    simulate_away_games, show_game_viewer_for_home/away and
+    auto_skip_offseason were never wired to anything -- the settings
+    UI no longer offers them; the fields stay for save compat.
+    """
     mode: AutoAdvanceMode = AutoAdvanceMode.MANUAL
-    simulate_away_games: bool = True
-    show_game_viewer_for_home: bool = True
-    show_game_viewer_for_away: bool = False
+    simulate_away_games: bool = True  # legacy, unread
+    show_game_viewer_for_home: bool = True  # legacy, unread
+    show_game_viewer_for_away: bool = False  # legacy, unread
     pause_at_milestones: bool = True
     pause_at_user_games: bool = True
-    auto_skip_offseason: bool = False
+    auto_skip_offseason: bool = False  # legacy, unread
     days_per_second: float = 1.0  # Speed of automation
 
 
@@ -65,16 +71,147 @@ def _derived_trade_deadline_date(year, game_manager=None):
         return date(year + 1, 3, 8)
 
 
+class DayAdvanceController:
+    """Cooperative, main-thread cancellable day advance (parity #6).
+
+    Thread-safety audit (2026-12-23): HockeyManagerGUI.simulate_day
+    interleaves Tk calls (continue feedback/overlay, game-day bundle,
+    dashboard refresh, after_idle) with irreversible game-state
+    mutations (daily maintenance, game sims, injuries, AI decisions,
+    date advance, MP checkpoint/broadcast). Tk is not thread-safe and
+    there is no snapshot/rollback of a partially-simmed day, so running
+    it on a worker thread -- or pretending Cancel undoes completed
+    phases -- would be unsafe/fake.
+
+    Instead the day body is a generator that yields a label BEFORE each
+    phase. This controller drives it synchronously on the caller's
+    (main) thread, pumping UI events between phases via ``pump`` so a
+    Cancel click / Esc is actually delivered. Cancel parks the
+    generator at the next checkpoint: completed phases stay completed
+    (they are real, recorded state), remaining phases have not run, and
+    the next Continue resumes the SAME generator -- no phase ever runs
+    twice and the date advances exactly once. A phase already running
+    (e.g. simming today's games) finishes first; the UI labels the
+    button accordingly ("Cancel after this phase").
+
+    Pure logic, no Tk imports: headless-testable (qa_day_cancel.py).
+    """
+
+    def __init__(self):
+        self._gen = None          # parked/running phase generator
+        self._cancel_requested = False
+        self.running = False
+        self.next_phase = None    # label of phase cancel would stop before
+        self.completed_phases = []
+
+    @property
+    def parked(self):
+        """A cancelled day is waiting to be resumed by Continue."""
+        return self._gen is not None and not self.running
+
+    def request_cancel(self):
+        """Ask the running advance to stop at its next checkpoint.
+
+        Returns True only when an advance is actually running (a cancel
+        with nothing running is a no-op, never a queued surprise)."""
+        if not self.running or self._gen is None:
+            return False
+        self._cancel_requested = True
+        return True
+
+    def discard(self):
+        """Drop a parked day without resuming (e.g. a save was loaded;
+        the parked frame references pre-load objects). Closes the
+        generator so its finally blocks run. Returns True if dropped."""
+        gen, self._gen = self._gen, None
+        self._cancel_requested = False
+        self.next_phase = None
+        self.completed_phases = []
+        if gen is None:
+            return False
+        try:
+            gen.close()
+        except Exception:
+            pass
+        return True
+
+    def run(self, gen_factory, pump=None, on_phase=None):
+        """Drive the day to completion or to a cancel checkpoint.
+
+        ``gen_factory`` is called only when no parked day exists.
+        ``pump`` (optional) is called between phases to deliver UI
+        events; ``on_phase(label)`` fires as each phase starts.
+        Returns "completed", "cancelled", or "busy" (re-entrant call
+        while a day is already running -- e.g. a Continue click
+        delivered by the event pump). Exceptions propagate after
+        clearing state, matching the old synchronous simulate_day.
+        """
+        if self.running:
+            return "busy"
+        if self._gen is None:
+            self._gen = gen_factory()
+            self.completed_phases = []
+        self._cancel_requested = False
+        self.running = True
+        try:
+            while True:
+                if pump is not None:
+                    pump()
+                if self._cancel_requested:
+                    return "cancelled"
+                try:
+                    label = next(self._gen)
+                except StopIteration:
+                    self._gen = None
+                    self.next_phase = None
+                    return "completed"
+                # The generator yielded BEFORE running `label`'s phase;
+                # the phase itself runs on the next next() call, so
+                # record it as completed only once we advance past it.
+                if self.next_phase is not None:
+                    self.completed_phases.append(self.next_phase)
+                self.next_phase = label
+                if on_phase is not None:
+                    on_phase(label)
+                if pump is not None:
+                    pump()
+                if self._cancel_requested:
+                    return "cancelled"
+        except BaseException:
+            # A crashed day must not leave a resumable half-frame:
+            # the old code propagated with feedback restored by its
+            # finally; mirror that by dropping the generator.
+            gen, self._gen = self._gen, None
+            self.next_phase = None
+            if gen is not None:
+                try:
+                    gen.close()
+                except Exception:
+                    pass
+            raise
+        finally:
+            self.running = False
+            self._cancel_requested = False
+
+
 class AutomatedSeasonFlow:
     """Manages automated season progression and milestone detection"""
     
     def __init__(self, game_manager):
         self.game_manager = game_manager
         self.settings = AutomationSettings()
-        self.current_phase = SeasonPhase.REGULAR_SEASON
+        # Seed from the game date, not a hardcoded Regular Season:
+        # a fresh career opens 2026-09-15 (pre-season), and the old
+        # seed made the first refresh print a bogus phase change.
+        self.current_phase = self.phase_for_date(
+            getattr(game_manager, "current_date", None))
         self.milestones = []
         self.automation_active = False
         self.callbacks = {}
+        # Optional zero-arg hook fired on start/stop (incl. the
+        # critical-milestone auto-pause) so the GUI can repaint its
+        # Season Flow pill / panel buttons. Set by the GUI owner.
+        self.on_state_change = None
         
         # Initialize season milestones
         self._setup_season_milestones()
@@ -186,33 +323,46 @@ class AutomatedSeasonFlow:
         # Sort milestones by date
         self.milestones.sort(key=lambda m: m.date)
         
+    @staticmethod
+    def phase_for_date(current_date):
+        """Pure date -> phase classification. No mutation, no print:
+        UI refresh reads through this; only update_season_phase()
+        (automation advance) commits a change. September is
+        Pre-Season (training camp milestone Sep 1, season Oct 1) --
+        it used to classify Off-Season, so merely visiting Season
+        Flow on 2026-09-15 mutated Regular -> Off-Season. May and
+        early June are Playoffs, not Off-Season."""
+        if current_date is None:
+            return SeasonPhase.REGULAR_SEASON
+        m, d = current_date.month, current_date.day
+        if m == 9:
+            return SeasonPhase.PRE_SEASON
+        if m >= 10 or m <= 4:
+            if m == 3:
+                return SeasonPhase.TRADE_DEADLINE
+            if m == 4 and d >= 15:
+                return SeasonPhase.PLAYOFFS
+            return SeasonPhase.REGULAR_SEASON
+        if m == 5 or (m == 6 and d < 20):
+            return SeasonPhase.PLAYOFFS
+        if m == 6:
+            return SeasonPhase.ENTRY_DRAFT
+        if m == 7:
+            return SeasonPhase.FREE_AGENCY
+        return SeasonPhase.OFF_SEASON  # August
+
+    def display_phase(self):
+        """Current phase for display. Pure read -- refresh() must
+        never mutate phase or fire phase-change hooks."""
+        return self.phase_for_date(
+            getattr(self.game_manager, "current_date", None))
+
     def update_season_phase(self):
-        """Update the current season phase based on the date"""
-        current_date = self.game_manager.current_date
-        
-        # Determine current phase
+        """Commit the date-derived phase (automation advance only)."""
         old_phase = self.current_phase
-        
-        if current_date.month >= 10 or current_date.month <= 4:
-            if current_date.month == 3:
-                self.current_phase = SeasonPhase.TRADE_DEADLINE
-            elif current_date.month == 4 and current_date.day >= 15:
-                self.current_phase = SeasonPhase.PLAYOFFS
-            else:
-                self.current_phase = SeasonPhase.REGULAR_SEASON
-        elif current_date.month == 6 and current_date.day >= 20:
-            self.current_phase = SeasonPhase.ENTRY_DRAFT
-        elif current_date.month == 7:
-            self.current_phase = SeasonPhase.FREE_AGENCY  
-        elif current_date.month in [8, 9]:
-            self.current_phase = SeasonPhase.OFF_SEASON
-        else:
-            self.current_phase = SeasonPhase.OFF_SEASON
-            
-        # If phase changed, notify
+        self.current_phase = self.display_phase()
         if old_phase != self.current_phase:
             self._on_phase_change(old_phase, self.current_phase)
-            
         return self.current_phase
         
     def check_upcoming_milestones(self, days_ahead=7) -> List[SeasonMilestone]:
@@ -259,9 +409,13 @@ class AutomatedSeasonFlow:
                 
         # Check mode-specific logic
         if self.settings.mode == AutoAdvanceMode.AUTO_NON_GAME:
-            # Only advance if no games today
+            # Advance only on days the user team doesn't play. The
+            # old check (no league games at all today) almost never
+            # fired in-season, so the mode sat still. Other teams'
+            # games sim with the day; the user game day is the stop.
             todays_games = self._get_todays_games()
-            return len(todays_games) == 0
+            return not any(self._is_user_team_game(g)
+                           for g in todays_games)
             
         elif self.settings.mode == AutoAdvanceMode.AUTO_TO_NEXT_GAME:
             # Keep advancing until we hit a user team game
@@ -278,17 +432,29 @@ class AutomatedSeasonFlow:
             
         return False
         
+    def _notify_state_change(self):
+        hook = getattr(self, "on_state_change", None)
+        if callable(hook):
+            try:
+                hook()
+            except Exception:
+                pass
+
     def start_automation(self):
         """Start automated season progression"""
         if self.automation_active:
             return
-            
+
         self.automation_active = True
+        self._notify_state_change()
         self._automation_loop()
-        
+
     def stop_automation(self):
         """Stop automated season progression"""
+        was_active = self.automation_active
         self.automation_active = False
+        if was_active:
+            self._notify_state_change()
         
     def _automation_loop(self):
         """Main automation loop - runs continuously when automation is active"""
@@ -304,6 +470,14 @@ class AutomatedSeasonFlow:
                     self.game_manager.simulate_day()
                 finally:
                     self.game_manager._bulk_simming = False
+                # Cancelled mid-day: the day is parked for a manual
+                # Continue. Automation must not keep driving (it would
+                # resume the parked day, defeating the cancel).
+                _parked = getattr(self.game_manager,
+                                  "day_advance_parked", None)
+                if callable(_parked) and _parked():
+                    self.stop_automation()
+                    return
                 
                 # Update phase
                 self.update_season_phase()
@@ -359,8 +533,10 @@ class AutomatedSeasonFlow:
         """Check if a game involves the user team"""
         if isinstance(game, dict):
             home_team, away_team = game.get('home_team'), game.get('away_team')
+        elif isinstance(game, (tuple, list)) and len(game) >= 3:
+            home_team, away_team = game[1], game[2]
         else:
-            _, home_team, away_team = game
+            return False
         user_team = getattr(self.game_manager, 'user_team', None)
         
         if not user_team:

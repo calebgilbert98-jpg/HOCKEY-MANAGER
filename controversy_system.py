@@ -237,8 +237,8 @@ def leadership_pool(team: Any, coach: Any) -> float:
     bench = 0.5
     try:
         if coach is not None:
-            lead = getattr(coach, "leadership", 10) / 20.0
-            mot = getattr(coach, "motivating", 10) / 20.0
+            lead = getattr(coach, "leadership", 50) / 100.0
+            mot = getattr(coach, "motivating", 50) / 100.0
             inf = getattr(coach, "influence", 50) / 100.0
             bench = 0.5 * lead + 0.3 * mot + 0.2 * inf
     except Exception:

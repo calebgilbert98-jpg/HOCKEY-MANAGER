@@ -41,6 +41,18 @@ OLD_EXPENSIVE_OVR = 80
 # At most this many buyouts per team per summer (real NHL: a handful
 # league-wide).
 MAX_BUYOUTS_PER_TEAM = 2
+# AI dead-cap ceiling (P8 cap_over root cause): compliance buyouts
+# outside this window (ai_team_management._enforce_cap, auto_resolve
+# escalation) had no bound -- each buyout converts salary to ~1/3
+# dead cap for 2x term, the club signs/extensions back over, buys
+# out again, and by season 5 AI clubs carried $33-92M of buyout
+# dead cap with filler rosters and unfixable cap_over for months
+# (REPORT2: Detroit $10.13M over 51d, Buffalo 101d). Refuse a
+# non-user buyout that would push any season's buyout dead cap past
+# this fraction of the cap; the club must shed by demotion/expiry/
+# trade instead, keeping future seasons recoverable. The user club
+# is exempt (explicit GM choice in the window/calculator).
+AI_DEAD_CAP_CEILING_FRAC = 0.15
 
 
 def _money(n):
@@ -88,11 +100,48 @@ def execute_buyout(league, team, player, season_year=None):
     from buyout_math import buyout_schedule
     from trade_engine import clear_retention_state as _clr_ret
 
+    # Root legality (lane2 round 3): only the owning club can buy a
+    # player out, and only once. The old mutation trusted every
+    # caller -- a second call stacked the dead cap again, a non-owner
+    # minted dead cap + freed another club's player, and an AHL/
+    # prospect buyout left him in the org AND a free agent. NMC/NTC
+    # players can't be bought out without consent (candidate rows and
+    # the cap resolver already excluded them; the mutation didn't).
+    _org_lists = [getattr(team, _a, None) or []
+                  for _a in ("roster", "ahl_roster", "prospects")]
+    if not any(player in _lst for _lst in _org_lists):
+        return 0, 0, 0, []
+    _c = getattr(player, "contract", None)
+    if bool(getattr(_c, "no_movement_clause", False)) or bool(
+            getattr(_c, "no_trade_clause", False)):
+        return 0, 0, 0, []
+
     total, annual, byears, rows = buyout_schedule(player)
     if not rows:
         return total, annual, byears, rows
     if season_year is None:
         season_year = int(getattr(league, "season_year", 2026) or 2026)
+    # AI dead-cap ceiling (see AI_DEAD_CAP_CEILING_FRAC): refuse
+    # before mutating anything, same zero-return contract as the
+    # NMC/non-owner refusals above -- every caller already treats
+    # empty rows as "buyout refused, try another shed".
+    _is_user = bool(getattr(team, "is_user_team", False)) or (
+        league is not None
+        and team is getattr(league, "user_team", None))
+    if not _is_user:
+        try:
+            _cap = int(getattr(team, "salary_cap", 0) or 0)
+            if _cap <= 0:
+                from salary_cap_system import DEFAULT_CAP as _dc
+                _cap = int(_dc)
+            _ceiling = int(_cap * AI_DEAD_CAP_CEILING_FRAC)
+            _hits_now = getattr(team, "buyout_cap_hits", None) or {}
+            for i, hit, _s in rows:
+                _yr = int(season_year) + i - 1
+                if int(_hits_now.get(_yr, 0) or 0) + int(hit) > _ceiling:
+                    return 0, 0, 0, []
+        except Exception:
+            pass
     hits = getattr(team, "buyout_cap_hits", None)
     if hits is None:
         hits = {}
@@ -100,8 +149,26 @@ def execute_buyout(league, team, player, season_year=None):
     for i, hit, _s in rows:
         yr = int(season_year) + i - 1
         hits[yr] = hits.get(yr, 0) + hit
-    if player in getattr(team, "roster", []) or []:
-        team.roster.remove(player)
+    for _attr in ("roster", "ahl_roster", "prospects"):
+        _lst = getattr(team, _attr, None)
+        if _lst is not None:
+            while player in _lst:
+                _lst.remove(player)
+    # A pending extension dies with the bought-out contract: left
+    # parked, it activated after a later 1-year minimum deal expired
+    # (buyout -> sign min -> old extension money, round-3 exploit).
+    try:
+        _c.pending_extension_salary = 0
+        _c.pending_extension_years = 0
+        _c.pending_extension_base_salary = 0
+    except Exception:
+        pass
+    try:
+        player.ir_status = "None"
+        player.on_waivers = False
+        player.waiver_days = 0
+    except Exception:
+        pass
     player.team_name = "Free Agent"
     # Real NHL CBA: a club cannot re-sign a player it bought out for one
     # year. Stamp the ban (team + expiry date) on the player; the signing
@@ -233,7 +300,7 @@ def process_buyout_window(league, app=None, rng=None):
     are queued as an interactive inbox message; nothing is executed
     without the user's decision.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     from buyout_math import buyout_schedule
 
     summary = {"ai_buyouts": [], "user_candidates": 0, "window_year": None}

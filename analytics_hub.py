@@ -262,18 +262,9 @@ def assist_pair_rows(recs, name_lookup=None, limit=12):
 
 
 def entry_breakdown(entries):
-    counts = Counter(e.get("type", "?") for e in entries)
-    total = sum(counts.values())
-    controlled = sum(c for t, c in counts.items()
-                     if "CONTROLLED" in str(t).upper()
-                     or "CARRY" in str(t).upper())
-    return {
-        "counts": dict(counts),
-        "total": total,
-        "controlled": controlled,
-        "controlled_pct": round(100.0 * controlled / total, 1)
-        if total else 0.0,
-    }
+    """Canonical entry split via definitions_ledger (audit2 #1)."""
+    from definitions_ledger import entry_breakdown as _ledger_eb
+    return _ledger_eb(entries)
 
 
 # ---------------------------------------------------------------------------
@@ -748,8 +739,11 @@ class AnalyticsHubView(_AnalyticsHubBase):
         eb = entry_breakdown(entries)
 
         card = self._card(f"Zone entries · {game_label(rec, name)}")
-        self._body(card, f"{eb['total']} successful entries · "
-                   f"{eb['controlled_pct']:.0f}% controlled", text_color=ct["TEXT_DIM"]).pack(anchor="w", padx=14,
+        self._body(card, f"{eb['total']} entries · "
+                   + (f"{eb['controlled_pct']:.0f}% controlled"
+                      if eb['controlled_pct'] is not None
+                      else "controlled share unavailable"),
+                   text_color=ct["TEXT_DIM"]).pack(anchor="w", padx=14,
                                                     pady=(0, 6))
         cv = ctk.CTkCanvas(card, width=880, height=340, bg="#1d2b33",
                            highlightthickness=0)
