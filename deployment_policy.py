@@ -86,8 +86,8 @@ def _pd_policy_guard(*_args, **_kwargs):  # reserved: policy override hook (unus
 #: Even-strength rank targets: the most talented line gets 40% of the
 #: group's ice at full concentration, the least 12%. Blended with even
 #: shares by the coach's concentration factor.
-RANKED_F = [0.40, 0.30, 0.18, 0.12]
-RANKED_D = [0.45, 0.33, 0.22]
+RANKED_F = [0.36, 0.29, 0.20, 0.15]
+RANKED_D = [0.42, 0.33, 0.25]
 
 #: Base concentration per coaching style (0 = roll 4 evenly, 1 = ride the
 #: top unit all night). Style is derived by reputation_system.coach_style().
@@ -441,9 +441,9 @@ def _direction_from_roster(team: Any) -> str:
             avg_ovr = sum(_tpo_d(ovrs[i]) for i in core) / len(core)
         except Exception:
             avg_ovr = sum(ovrs[i] for i in core) / len(core)
-        if avg_age <= 26.0 and avg_ovr < 80.0:
+        if avg_age <= 26.0 and avg_ovr < 76.0:  # RE-ANCHOR proxy -4
             return "seller"
-        if avg_age >= 28.5 and avg_ovr >= 79.0:
+        if avg_age >= 28.5 and avg_ovr >= 75.0:  # RE-ANCHOR proxy -4
             return "buyer"
         return "neutral"
     except Exception:
@@ -679,6 +679,24 @@ def _player_deployment_score(player: Any, coach: Any, style_key: str,
         arch = _safe_archetype_valuation(coach, player)
         arch = max(0.92, min(1.08, arch))
         vibes.append(_style_factor_mult(arch, skey, "archetype"))
+        # Role trust at equal overall: two-way/grinder/shutdown types
+        # get the extra shift, enforcers sit (inside the vibe clamp, so
+        # it only separates near-equal players -- deployment identity,
+        # not a talent override).
+        try:
+            from player_archetypes import get_archetype as _ga_dep
+            _trust = {"Two-Way Forward": 1.030, "Grinder": 1.020,
+                      "Defensive Defenseman": 1.030,
+                      "Two-Way Defenseman": 1.020,
+                      "Power Forward": 1.010, "Playmaker": 1.010,
+                      "Offensive Defenseman": 1.010,
+                      "Puck-Moving Defenseman": 1.010,
+                      "Physical Defenseman": 0.990,
+                      "Enforcer": 0.940}.get(_ga_dep(player), 1.0)
+            if _trust != 1.0:
+                vibes.append(_trust)
+        except Exception:
+            pass
 
         if coach is not None:
             # Coach-player relationship (morale blanket): fit (-1..1);
@@ -1126,10 +1144,8 @@ def deployment_weights(team: Any, coach_style: Dict[str, Any],
             f_shares = [x / s for x in f_shares]
 
         # PP/PK specialization: stars concentrate in high-leverage minutes.
-        pp_exp = _PP_EXPONENT.get(style_key, 1.5)
-        pk_exp = 1.0 + (pp_exp - 1.0) * 0.5
-        pp_shares = _power_shares(pp_scores, pp_exp)
-        pk_shares = _power_shares(pk_scores, pk_exp)
+        pp_shares = _special_shares(pp_scores, style_key, "PP")
+        pk_shares = _special_shares(pk_scores, style_key, "PK")
 
         meta = {"style": style_key, "family": family,
                 "concentration": round(concentration, 3),
@@ -1149,6 +1165,37 @@ def deployment_weights(team: Any, coach_style: Dict[str, Any],
                 "D": [1 / 3.0, 1 / 3.0, 1 / 3.0],
                 "PP": [0.5, 0.5], "PK": [0.5, 0.5],
                 "meta": {"fallback": True, "error": True}}
+
+
+# Base PP1/PK1 share by coaching style (differentiation gate 2026-12-24:
+# score^exponent over unit score SUMS gave PP1 ~53% for every coach --
+# the sums differ by ~5%, so no sane exponent reaches the real 65-70%
+# PP1 share this module's own comments promise). Style sets the base
+# split; the unit-score gap tilts it.
+_PP1_BASE = {"drill_sergeant": 0.70, "motivator": 0.68, "tactician": 0.64,
+             "balanced": 0.62, "developer": 0.58, "players_coach": 0.58}
+_PK1_BASE = {"drill_sergeant": 0.62, "motivator": 0.60, "tactician": 0.58,
+             "balanced": 0.57, "developer": 0.54, "players_coach": 0.54}
+
+
+def _special_shares(scores: List[float], style_key: str,
+                    kind: str) -> List[float]:
+    """[unit1, unit2] deployment shares for PP/PK. Sums to 1."""
+    if len(scores) < 2:
+        return [1.0] if scores else []
+    base = (_PP1_BASE if kind == "PP" else _PK1_BASE).get(style_key, 0.62)
+    s1, s2 = max(0.0, scores[0]), max(0.0, scores[1])
+    if s1 <= 0 and s2 <= 0:
+        return [base, 1.0 - base]
+    if s2 <= 0:
+        return [1.0, 0.0]
+    if s1 <= 0:
+        return [0.0, 1.0]
+    # Talent tilt: a clearly stronger PP1 earns more of the two minutes;
+    # a near-even pair splits closer to even. Bounded either way.
+    tilt = max(-0.07, min(0.07, (s1 / s2 - 1.0) * 0.6))
+    share1 = max(0.50, min(0.80, base + tilt))
+    return [share1, 1.0 - share1]
 
 
 def _power_shares(scores: List[float], exponent: float) -> List[float]:
@@ -1279,9 +1326,11 @@ def _special_teams_state(sim: Any, team: Any) -> Tuple[str, int]:
     """('PP'|'PK'|'EV', unit_idx): which unit is actually on the ice.
 
     Mirrors the manpower / special-unit decision in
-    simulation.GameSim._get_on_ice (penalized-skater counts, PP1/PP2 clock
-    alternation, no special teams in 3v3 OT) so TOI credits the unit the
-    sim dressed -- never two copies of the decision, just a read of it.
+    simulation.GameSim._get_on_ice (penalized-skater counts, no special
+    teams in 3v3 OT) and reads the unit from the SAME rotation decision
+    the sim dresses by (shift_engine.special_unit_for) so TOI credits
+    the unit actually on the ice. The old clock//45 alternation credited
+    PP2 minutes while PP1 dressed every shift (gate 2026-12-24).
     """
     try:
         if (getattr(sim, "period", 1) or 1) == 4:
@@ -1310,16 +1359,21 @@ def _special_teams_state(sim: Any, team: Any) -> Tuple[str, int]:
         away_pen = getattr(sim, "away_penalties", None) or []
         mine = _mp_skaters(home_pen if is_home else away_pen)
         theirs = _mp_skaters(away_pen if is_home else home_pen)
+        if len(mine) == len(theirs):
+            try:
+                from shift_engine import get_shift_state, note_even_strength
+                note_even_strength(get_shift_state(sim, team))
+            except Exception:
+                pass
+            return ("EV", 0)
+        mode = "PP" if len(mine) < len(theirs) else "PK"
         try:
-            clock = int(getattr(sim, "clock", 0) or 0)
+            from shift_engine import get_shift_state, special_unit_for
+            idx = special_unit_for(sim, team, get_shift_state(sim, team),
+                                   mode)
         except Exception:
-            clock = 0
-        idx = (clock // 45) % 2 + 1  # same alternation the sim dresses
-        if len(mine) < len(theirs):
-            return ("PP", idx)
-        if len(mine) > len(theirs):
-            return ("PK", idx)
-        return ("EV", 0)
+            idx = 1
+        return (mode, idx)
     except Exception:
         return ("EV", 0)
 

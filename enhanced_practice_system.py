@@ -3,11 +3,27 @@
 Enhanced Practice-Based Player Development System
 Gradual skill improvement through focused training sessions
 """
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
-import tkinter as tk
-from tkinter import ttk
 from popup_system import messagebox, InGamePopup
-import customtkinter as ctk
 from typing import Dict, List, Optional, Tuple
 from datetime import date
 from dataclasses import dataclass, field
@@ -88,6 +104,29 @@ class PracticeIntensity(Enum):
 # players' histories and assigned programs.
 _SHARED_PLAYER_HISTORIES: Dict[str, "PlayerPracticeHistory"] = {}
 
+
+def prune_practice_histories(live_player_ids):
+    """Drop histories for players no longer in the league (retired /
+    pruned FAs). The shared dict otherwise only grows across seasons
+    and is not rebuilt from saves (part of the ~530MB reload shed in
+    REPORT2). ``live_player_ids``: iterable of player ids (any type;
+    keys compared as-is and as str). Returns dropped count."""
+    try:
+        live = set(live_player_ids or [])
+        live |= {str(x) for x in live}
+        dead = [k for k in _SHARED_PLAYER_HISTORIES
+                if k not in live and str(k) not in live]
+        for k in dead:
+            del _SHARED_PLAYER_HISTORIES[k]
+        # Also enforce the session cap on histories created before
+        # the cap tightened (long-running process / old state).
+        for h in _SHARED_PLAYER_HISTORIES.values():
+            if len(h.recent_sessions) > 12:
+                h.recent_sessions = h.recent_sessions[-12:]
+        return len(dead)
+    except Exception:
+        return 0
+
 # Active training programs assigned via the Development Center:
 # player_id -> {'focus': str, 'intensity': str, 'assigned': date, 'player_name': str}
 ACTIVE_TRAINING_PROGRAMS: Dict[str, dict] = {}
@@ -113,7 +152,6 @@ INTENSITY_LABEL_TO_ENUM = {
 
 
 @dataclass
-@dataclass
 class PracticeSession:
     """Individual practice session"""
     practice_type: PracticeType
@@ -126,6 +164,9 @@ class PracticeSession:
     # Coaching-aware stamp (new): who ran it and why it worked.
     coach_name: str = ""
     breakdown: Optional[dict] = None  # coach_practice.practice_breakdown()
+    # Actual applied gain per attribute (post 100-cap); skill_gain
+    # is their sum. offseason_programs reads this for camp reports.
+    improvements: Dict[str, float] = field(default_factory=dict)
 
 @dataclass
 class PracticeResult:
@@ -155,9 +196,13 @@ class PlayerPracticeHistory:
         self.current_fatigue = min(100, self.current_fatigue + session.fatigue_cost)
         self.last_practice_date = session.date_completed
         
-        # Keep only last 50 sessions for memory efficiency
-        if len(self.recent_sessions) > 50:
-            self.recent_sessions = self.recent_sessions[-50:]
+        # Keep only last 12 sessions: every reader shows at most the
+        # last 10 (development overview) / 5 (context menus), and
+        # 50/player across ~3,400 players retained ~30k sessions in
+        # the P8 soak census (REPORT2). Totals live in
+        # total_sessions/sessions_by_type/total_skill_gains.
+        if len(self.recent_sessions) > 12:
+            self.recent_sessions = self.recent_sessions[-12:]
 
 
 class PracticeEngine:
@@ -179,7 +224,7 @@ class PracticeEngine:
             },
             PracticeType.SHOOTING: {
                 'shooting': 1.0, 'shooting_accuracy': 0.9, 'shooting_power': 0.8,
-                'wrist_shot': 0.7, 'slap_shot': 0.7, 'composure': 0.3
+                'wristshot': 0.7, 'slapshot': 0.7, 'composure': 0.3
             },
             PracticeType.PASSING: {
                 'passing': 1.0, 'passing_accuracy': 0.9, 'passing_creativity': 0.8,
@@ -187,11 +232,12 @@ class PracticeEngine:
             },
             PracticeType.CHECKING: {
                 'checking': 1.0, 'strength': 0.8, 'aggressiveness': 0.7,
-                'body_checking': 0.9, 'balance': 0.5, 'intimidation': 0.4
+                'bodycheck': 0.9, 'balance': 0.5, 'forechecking': 0.4
             },
             PracticeType.DEFENSE: {
-                'defense': 1.0, 'defensive_awareness': 0.9, 'pokecheck': 0.8,
-                'stick_checking': 0.8, 'shot_blocking': 0.6, 'anticipation': 0.5
+                'defensive_positioning': 1.0, 'defensive_awareness': 0.9,
+                'pokecheck': 0.8, 'off_the_puck': 0.6,
+                'shot_blocking': 0.6, 'anticipation': 0.5
             },
             PracticeType.FACEOFFS: {
                 'faceoffs': 1.0, 'anticipation': 0.6, 'strength': 0.4,
@@ -304,15 +350,23 @@ class PracticeEngine:
                 if improvement > 0:
                     new_value = min(100, current_value + improvement)  # native 100-scale cap
                     setattr(player, attribute, new_value)
-                    skill_gains[attribute] = improvement
+                    # Record what actually landed (cap can eat part
+                    # of the rolled improvement).
+                    applied = new_value - current_value
+                    if applied > 0:
+                        skill_gains[attribute] = applied
 
         # Calculate fatigue cost (a motivating coach manages load better).
         # Offseason: no fatigue -- summer rest between sessions.
         fatigue_cost = 0 if offseason else self._calculate_fatigue_cost(intensity, duration_minutes)
-        try:
-            fatigue_cost = max(1, int(round(fatigue_cost * fatigue_mult)))
-        except Exception:
-            pass
+        if not offseason:
+            # In-season a session always costs at least 1; offseason
+            # is documented fatigue-free, so honour the zero instead
+            # of forcing it back up to 1.
+            try:
+                fatigue_cost = max(1, int(round(fatigue_cost * fatigue_mult)))
+            except Exception:
+                pass
 
         # Friction has a price: a bad coach fit on a hard skate costs a
         # little morale (the room notices).
@@ -346,6 +400,7 @@ class PracticeEngine:
             fatigue_cost=fatigue_cost,
             coach_name=(breakdown.get("coach_name", "") if breakdown else ""),
             breakdown=breakdown,
+            improvements=dict(skill_gains),
         )
 
         # Update player history
@@ -1363,7 +1418,7 @@ class DevelopmentOverviewView(ctk.CTkFrame):
             ("Shooting", getattr(player, 'shooting', 10)),
             ("Passing", getattr(player, 'passing', 10)),
             ("Checking", getattr(player, 'checking', 10)),
-            ("Defense", getattr(player, 'defense', 10)),
+            ("Defense", getattr(player, 'defensive_awareness', 50)),
             ("Faceoffs", getattr(player, 'faceoffs', 10))
         ]
         
@@ -1407,8 +1462,8 @@ class DevelopmentOverviewView(ctk.CTkFrame):
             ("Speed", getattr(player, 'speed', 10)),
             ("Stamina", getattr(player, 'stamina', 10)),
             ("Injury Prone", getattr(player, 'injury_proneness', 50)),
-            ("Aggression", getattr(player, 'aggression', 10)),
-            ("Bravery", getattr(player, 'bravery', 10))
+            ("Aggression", getattr(player, 'aggressiveness', 50)),
+            ("Bodychecking", getattr(player, 'bodycheck', 50))
         ]
         
         for skill_name, skill_value in physical_skills:
@@ -2277,7 +2332,7 @@ class PracticeCenterView(ctk.CTkFrame):
             # MP: route to the host; the host schedules against the
             # canonical state and the result comes back via ACK/REJECT.
             try:
-                from mp_routes import _mp_route as _route
+                from mp_routes import _mp_route as _route  # fix2 lane B: was windows (Tk) re-export
                 _app = getattr(self, "app", None)
                 if _app is not None and _route(
                         _app, "start_practice_plan", {
@@ -2288,8 +2343,11 @@ class PracticeCenterView(ctk.CTkFrame):
                             "total_sessions": total_sessions,
                         }):
                     return
-            except Exception:
-                pass
+            except Exception as _route_e:
+                # Fail loud (fix2 lane B): local scheduling in
+                # MP-client mode would diverge from the host.
+                print(f"MP practice-plan routing failed, applying "
+                      f"locally: {_route_e}")
             
             result = self.practice_engine.schedule_practice(
                 self.selected_player, practice_type, intensity, total_sessions

@@ -49,8 +49,16 @@ def _safe(fn, default=None):
 
 def _pname(p):
     """Full player name. None-safe: None parts coalesce to '', never render."""
-    fn = _safe(lambda: p.first_name, "") or ""
-    ln = _safe(lambda: p.last_name, "") or ""
+    # Pass7 laneC perf: identical values/exception coalescing to the
+    # _safe(lambda: ...) form, without two lambda+call pairs per name.
+    try:
+        fn = p.first_name or ""
+    except Exception:
+        fn = ""
+    try:
+        ln = p.last_name or ""
+    except Exception:
+        ln = ""
     full = f"{fn} {ln}".strip()
     return full or "Unknown Player"
 
@@ -58,7 +66,13 @@ def _pname(p):
 def _tname(t):
     # R9: strip whitespace-only names -- a team named "   " is an unknown
     # team, not a blank one (mirrors _pname's .strip()).
-    raw = _safe(lambda: t.team_name, "")
+    # Pass8 laneC perf: direct try/except, identical coalescing to the
+    # _safe(lambda: ...) form (profile: _safe+lambda frames were ~2% of
+    # advance CPU across the helpers below).
+    try:
+        raw = t.team_name
+    except Exception:
+        raw = ""
     name = raw.strip() if isinstance(raw, str) else ""
     return name or "Unknown Team"
 
@@ -86,10 +100,34 @@ def _ovr(p):
     then the method, else 0.0. Non-finite results are normalized to 0.0
     here; the _ovr_ok gate downstream still rejects out-of-range values.
     """
-    v = _safe(lambda: float(p.overall), None)
-    if v is None:
-        v = _safe(lambda: float(p.overall_rating()), None)
-    if v is None or not math.isfinite(v):
+    # Pass8 laneC perf: exact-Player fast path. Player has no
+    # ``overall`` attribute (guard-pinned) and overall_rating()
+    # returns an int in 1..99 by construction, so for an exact Player
+    # with no instance shadowing either name the original two-step
+    # read is exactly float(overall_rating()) -- no AttributeError
+    # raise, no _safe/lambda frames, no isfinite check needed.
+    # Subclasses and duck-typed player-likes keep the original path.
+    _Player = globals().get("_Player_cls")
+    if _Player is None:
+        try:
+            from game_classes import Player as _Player
+            globals()["_Player_cls"] = _Player
+        except Exception:
+            _Player = ()
+    if type(p) is _Player and "overall" not in p.__dict__ \
+            and "overall_rating" not in p.__dict__:
+        try:
+            return float(p.overall_rating())
+        except Exception:
+            return 0.0
+    try:
+        v = float(p.overall)
+    except Exception:
+        try:
+            v = float(p.overall_rating())
+        except Exception:
+            return 0.0
+    if not math.isfinite(v):
         return 0.0
     return v
 
@@ -112,23 +150,32 @@ def _pot(p):
     consumer does ``str(_pot(p)).upper()`` and compares against letter
     grades ("A", "B", "ELITE", "HIGH") -- so a numeric read could never
     match and the draft-riser / prospect-watch buckets were dead. Read the
-    scouted letter grade ``potential_grade`` first, then the hidden
-    ``true_potential_grade`` (mirrors ai_extension_planning._potential_grade),
-    getattr-safe for old saves; else "".
+    scouted letter grade ``potential_grade`` only (prompt-pack lane C:
+    never the hidden ``true_potential_grade`` -- news must not print a
+    ceiling no scout card shows), getattr-safe for old saves; else "".
     """
-    for attr in ("potential_grade", "true_potential_grade"):
-        g = _safe(lambda: str(getattr(p, attr, "")), "") or ""
-        g = g.strip().upper()
-        if g:
-            return g
-    return ""
+    try:
+        g = str(getattr(p, "potential_grade", "")) or ""
+    except Exception:
+        g = ""
+    g = g.strip().upper()
+    return g
 
 
 def _pos(p):
-    pp = _safe(lambda: p.primary_position, None)
+    try:
+        pp = p.primary_position
+    except Exception:
+        return ""
     if pp is None:
         return ""
-    return _safe(lambda: pp.value, str(pp)) or ""
+    # str(pp) was the eager _safe default: evaluated (and may raise)
+    # even when .value succeeds. Preserve that exactly.
+    fallback = str(pp)
+    try:
+        return pp.value or ""
+    except Exception:
+        return fallback or ""
 
 
 def _contract_years_left(p):
@@ -139,13 +186,20 @@ def _contract_years_left(p):
     Contract, so the holdout bucket could never fire. Duck-typed fallbacks
     kept for player-likes that carry the years directly.
     """
-    c = _safe(lambda: p.contract, None)
+    try:
+        c = p.contract
+    except Exception:
+        c = None
     if c is not None:
         for attr in ("years_remaining", "contract_years_left"):
-            yrs = _safe(lambda: int(getattr(c, attr, None)), None)
-            if yrs is not None:
-                return yrs
-    return _safe(lambda: int(p.contract_years_left), 99)
+            try:
+                return int(getattr(c, attr, None))
+            except Exception:
+                continue
+    try:
+        return int(p.contract_years_left)
+    except Exception:
+        return 99
 
 
 def _stats(p):
@@ -160,7 +214,10 @@ def _stats(p):
     fallback for duck-typed player-likes that carry stats directly, and
     for objects with no stats store at all (consumers are _safe-wrapped).
     """
-    st = _safe(lambda: p.stats, None)
+    try:
+        st = p.stats
+    except Exception:
+        return p
     if st is not None:
         return st
     return p
@@ -168,17 +225,26 @@ def _stats(p):
 
 def _g(p):
     s = _stats(p)
-    return _safe(lambda: int(s.goals), 0) or 0
+    try:
+        return int(s.goals) or 0
+    except Exception:
+        return 0
 
 
 def _a(p):
     s = _stats(p)
-    return _safe(lambda: int(s.assists), 0) or 0
+    try:
+        return int(s.assists) or 0
+    except Exception:
+        return 0
 
 
 def _gp(p):
     s = _stats(p)
-    return _safe(lambda: int(s.games_played), 0) or 0
+    try:
+        return int(s.games_played) or 0
+    except Exception:
+        return 0
 
 
 def _pts(p):
@@ -193,15 +259,28 @@ def _unavailable(p):
     coach's message. Scratch-watch (and any similar bucket) must skip them.
     Reads getattr-safe: old saves / duck-typed player-likes may lack these.
     """
-    if _safe(lambda: bool(p.is_injured), False):
-        return True
-    if (_safe(lambda: int(p.games_remaining_injured), 0) or 0) > 0:
-        return True
-    ir = str(_safe(lambda: p.ir_status, "") or "").upper()
+    try:
+        if bool(p.is_injured):
+            return True
+    except Exception:
+        pass
+    try:
+        if (int(p.games_remaining_injured) or 0) > 0:
+            return True
+    except Exception:
+        pass
+    try:
+        _ir_raw = p.ir_status
+    except Exception:
+        _ir_raw = ""
+    ir = str(_ir_raw or "").upper()
     if ir in ("IR", "LTIR"):
         return True
-    if (_safe(lambda: int(p.suspension_games_remaining), 0) or 0) > 0:
-        return True
+    try:
+        if (int(p.suspension_games_remaining) or 0) > 0:
+            return True
+    except Exception:
+        pass
     return False
 
 
@@ -5337,11 +5416,8 @@ def generate_daily_news(app, game_date=None) -> int:
 
 
 def _generate(app, game_date) -> int:
-    rng = random.Random()
-    try:
-        rng.seed(hash((str(game_date), "daily_news")))
-    except Exception:
-        pass
+    from rng_state import stable_seed as _stable_seed
+    rng = random.Random(_stable_seed(str(game_date), "daily_news"))
     game_date = game_date or _safe(lambda: app.current_date) or date.today()
 
     # R14: drop any pending premises left by a previous (crashed) pass --

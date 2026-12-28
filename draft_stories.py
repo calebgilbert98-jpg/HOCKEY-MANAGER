@@ -109,10 +109,13 @@ def assign_prospect_storylines(prospects: List[Any], seed: Optional[int] = None)
     generational. Everyone else, even the consensus #1, gets riser/spotlight
     storylines. Sorted by draft_ranking (the media consensus order).
     """
+    _career_rng_state = random.getstate() if seed is not None else None
     if seed is not None:
-        random.seed(seed)
+        random.seed(seed)  # restored at return (rng_state.py)
     storylines = {}
     if not prospects:
+        if _career_rng_state is not None:
+            random.setstate(_career_rng_state)
         return storylines
 
     # Sort by draft_ranking (the media consensus order), overall as tiebreak.
@@ -145,6 +148,8 @@ def assign_prospect_storylines(prospects: List[Any], seed: Optional[int] = None)
         stype = random.choices(types, weights=weights)[0]
         storylines[p] = _make_storyline(p, stype)
 
+    if _career_rng_state is not None:
+        random.setstate(_career_rng_state)
     return storylines
 
 

@@ -9,6 +9,19 @@ from typing import (List, Tuple, Optional)
 from game_classes import Player, PlayerPosition, GameBalance
 import mesh_system
 
+# Fresh-audit lane B: numeric potential range per grade.  The old map
+# defined only bare letters, so every +/- grade (the majority of a
+# class) fell through to a flat 60 -- an A+ and an F prospect got the
+# same numeric ceiling.  All twelve rungs (grade_ladder.GRADES) are
+# defined; bare-letter ranges are the historical ones, +/- rungs
+# interpolate between them, bounds monotonic A+ -> F.
+POTENTIAL_NUMERIC_RANGE = {
+    "A+": (90, 100), "A": (85, 100), "A-": (80, 97),
+    "B+": (75, 93), "B": (70, 90), "B-": (65, 87),
+    "C+": (60, 83), "C": (55, 80), "C-": (50, 75),
+    "D+": (45, 70), "D": (40, 65), "F": (25, 50),
+}
+
 # --- Constants for Data Generation ---
 # Using larger name pools makes for a more diverse game world.
 # --- Name pools: nationality-first ---
@@ -17,61 +30,206 @@ import mesh_system
 # stored ASCII-safe (see _to_ascii); get_random_name() normalizes defensively
 # so odd characters can never crash generation.
 FIRST_NAMES = {
-    "Canada": ["Aiden", "Liam", "Noah", "Logan", "Ethan", "Jacob", "Nathan", "Connor", "William", "Jack", "Owen", "Ryan", "Matthew", "Shane", "Brandt", "Cole", "Mason", "Lucas", "Isaac", "Dylan", "Tyler", "Brayden", "Carter", "Nolan", "Gavin", "Dawson", "Brett", "Kyle", "Adam", "Sean"],
-    "USA": ["Jackson", "Wyatt", "Carter", "Luke", "Brady", "Blake", "Hunter", "Zach", "Tyler", "Brock", "Chase", "Austin", "Cody", "Seth", "Trevor", "Jake", "Jeremy", "Cam", "Johnny", "Drew", "Logan", "Ryan", "Matt", "Nick", "Connor", "Dylan", "Kyle", "Alex", "Sam", "Will"],
-    "Sweden": ["Erik", "Oscar", "Elias", "Anton", "Oliver", "William", "Filip", "Gustav", "Victor", "Emil", "Rasmus", "Lucas", "Nils", "Simon", "Marcus", "Joel", "Adam", "Jakob", "Linus", "Hampus", "Isak", "Hugo", "Melker", "Viggo", "Albin", "Casper", "Theo", "Wilmer"],
-    "Finland": ["Mikko", "Kaapo", "Patrik", "Joonas", "Lauri", "Aleksi", "Ville", "Juuso", "Eero", "Eetu", "Valtteri", "Miro", "Juha", "Janne", "Teuvo", "Sami", "Jari", "Artturi", "Jesse", "Kasperi", "Olli", "Antti", "Topi", "Rasmus", "Leevi", "Niklas", "Saku", "Jesperi"],
-    "Russia": ["Andrei", "Sergei", "Vladimir", "Alexander", "Ivan", "Dmitri", "Mikhail", "Nikita", "Evgeni", "Pavel", "Maxim", "Yuri", "Igor", "Kirill", "Fyodor", "Ilya", "Artem", "Slava", "Vasili", "Denis", "Daniil", "Matvei", "Yegor", "Timur", "Bogdan", "Arseny", "Vladislav", "Oleg"],
-    "Czechia": ["Jakub", "Jan", "Tomas", "David", "Pavel", "Martin", "Filip", "Petr", "Jiri", "Dominik", "Radek", "Marek", "Michal", "Lukas", "Josef", "Roman", "Ondrej", "Daniel", "Karel", "Miroslav", "Vojtech", "Adam", "Simon", "Matej", "Krystof", "Stepan", "Vaclav", "Dalibor"],
-    "Slovakia": ["Juraj", "Martin", "Tomas", "Peter", "Michal", "Lukas", "Marek", "Filip", "Samuel", "Adam", "Jakub", "David", "Oliver", "Simon", "Daniel", "Patrik", "Alex", "Tobias", "Richard", "Branislav", "Erik", "Ivan", "Jozef", "Kristian", "Matus", "Sebastian", "Viktor", "Andreas"],
-    "Switzerland": ["Nico", "Nino", "Timo", "Kevin", "Marco", "Leon", "Luca", "Jonas", "Simon", "David", "Jan", "Lars", "Sven", "Roman", "Damien", "Tristan", "Andrea", "Gilles", "Noah", "Louis", "Yannick", "Reto", "Benjamin", "Dean", "Eliot", "Dario", "Sandro", "Fabian"],
-    "Germany": ["Leon", "Moritz", "Tim", "Lukas", "Nico", "Dominik", "Philipp", "Jonas", "Maximilian", "Felix", "Tobias", "Jan", "Erik", "Simon", "David", "Paul", "Bennett", "Marc", "Alexander", "Daniel", "Kevin", "Dennis", "Marcel", "Tom", "Fabio", "Julian", "Niklas", "Henri"],
-    "Latvia": ["Rodrigo", "Dans", "Zemgus", "Teodors", "Rihards", "Kristers", "Oskars", "Martins", "Janis", "Edgars", "Kaspars", "Andris", "Gints", "Maris", "Uvis", "Ralfs", "Roberts", "Arturs", "Emils", "Gustavs", "Daniels", "Rudolfs", "Sandis", "Elvis", "Ivars", "Haralds", "Renars", "Edzus"],
-    "Slovenia": ["Anze", "Jan", "Rok", "Luka", "Gasper", "Tilen", "Miha", "Ziga"],
-    "Norway": ["Mats", "Jonas", "Eskil", "Sander", "Andreas", "Martin", "Eirik", "Ludvig"],
-    "Denmark": ["Nikolaj", "Lars", "Frederik", "Mikkel", "Oliver", "Mathias", "Jeppe", "Rasmus"],
-    "Austria": ["Marco", "Thomas", "David", "Manuel", "Dominique", "Lukas", "Raphael", "Nico"],
-    "France": ["Antoine", "Pierre", "Stephane", "Alexandre", "Hugo", "Valentin", "Louis", "Tim"],
-    "Kazakhstan": ["Nikita", "Roman", "Dmitri", "Yevgeni", "Alexei", "Valeri", "Timur", "Anton"],
-    "Belarus": ["Andrei", "Sergei", "Dmitri", "Alexei", "Yegor", "Vladislav", "Mikhail", "Artyom"],
-    "Ukraine": ["Olexander", "Dmitri", "Bogdan", "Ruslan", "Vitali", "Andriy", "Igor", "Pavel"],
-    "Italy": ["Marco", "Luca", "Matteo", "Andrea", "Davide", "Tommaso", "Diego", "Alex"],
-    "Great Britain": ["Ben", "Liam", "Robert", "Jonathan", "Matthew", "Ollie", "Cade", "Logan"],
-    "Japan": ["Yuto", "Shogo", "Kenta", "Ren", "Takumi", "Hiro", "Daichi", "Kaito"],
-    "Australia": ["Jack", "Lachlan", "Cooper", "Riley", "Nathan", "Mitch", "Thomas", "Jayden"],
-    "Netherlands": ["Daan", "Lars", "Jeroen", "Kevin", "Mike", "Jordy", "Raphael", "Stef"],
-    "Hungary": ["Istvan", "Balazs", "Marton", "Vilmos", "Akos", "Gergo", "Csanad", "Adam"],
-    "Lithuania": ["Tadas", "Mantas", "Ugnius", "Dovydas", "Paulius", "Arnoldas", "Emilijus", "Lukas"],
-    "Poland": ["Bartosz", "Kamil", "Patryk", "Filip", "Mateusz", "Dominik", "Krystian", "Jakub"],
+    'Canada': ['Aiden', 'Liam', 'Noah', 'Logan', 'Ethan', 'Jacob', 'Nathan', 'Connor', 'William', 
+        'Jack', 'Owen', 'Ryan', 'Shane', 'Cole', 'Mason', 'Lucas', 'Isaac', 'Dylan', 'Carter', 
+        'Hunter', 'Tyler', 'Cameron', 'Brendan', 'Colton', 'Garrett', 'Austin', 'Blake', 'Brett', 
+        'Braden', 'Cody', 'Devon', 'Dawson', 'Griffin', 'Jesse', 'Jared', 'Kyle', 'Quinn', 'Reed', 
+        'Tanner', 'Zach', 'Brayden', 'Nolan', 'Gavin', 'Adam', 'Sean', 'Eric', 'Marc', 'Luc', 
+        'Pierre', 'Andre', 'Simon', 'Felix', 'Olivier', 'Hugo', 'Theo', 'Emile', 'Antoine', 
+        'Cedric', 'Maxime', 'Samuel', 'Gabriel', 'Raphael', 'Thomas', 'Nicolas', 'Vincent', 
+        'Alexis'],
+    'USA': ['Jackson', 'Wyatt', 'Carter', 'Luke', 'Brady', 'Blake', 'Hunter', 'Zach', 'Tyler', 
+        'Brock', 'Chase', 'Austin', 'Cody', 'Seth', 'Trevor', 'Jake', 'Jeremy', 'Cam', 'Mason', 
+        'Ethan', 'Connor', 'Ryan', 'Cole', 'Alex', 'Drew', 'Garrett', 'Logan', 'Parker', 'Spencer', 
+        'Trent', 'Wade', 'Mitchell', 'Kevin', 'Shane', 'Derek', 'Brandon', 'Dustin', 'Craig', 
+        'Jared', 'Kyle', 'Nolan', 'Gavin', 'Owen', 'Caleb', 'Henry', 'Isaac', 'Jonas', 'Grant', 
+        'Felix', 'Miles', 'Reid', 'Bennett', 'Brooks', 'Hudson', 'Landon', 'Everett', 'Asher', 
+        'Silas', 'Jude', 'Micah', 'Tobias', 'Jonah', 'Elias', 'Amos'],
+    'Sweden': ['Erik', 'Oscar', 'Elias', 'Anton', 'Oliver', 'William', 'Filip', 'Gustav', 'Victor', 
+        'Emil', 'Rasmus', 'Lucas', 'Nils', 'Simon', 'Marcus', 'Joel', 'Adam', 'Jakob', 'Linus', 
+        'Hampus', 'Isak', 'Axel', 'Hugo', 'Noah', 'Leo', 'Theo', 'Alexander', 'Felix', 'Wilmer', 
+        'Benjamin', 'Ludvig', 'Max', 'Charlie', 'Vincent', 'Viggo', 'Gabriel', 'Melvin', 'Melker', 
+        'Albin', 'Arvid', 'Dante', 'Casper', 'Elis', 'Vide', 'Milton', 'Love', 'Noel', 'Ebbe', 
+        'Frans', 'Otto', 'Tage'],
+    'Finland': ['Mikko', 'Kaapo', 'Patrik', 'Joonas', 'Lauri', 'Aleksi', 'Ville', 'Juuso', 'Eero', 
+        'Eetu', 'Valtteri', 'Miro', 'Juha', 'Janne', 'Teuvo', 'Sami', 'Jari', 'Artturi', 'Jesse', 
+        'Kasperi', 'Roope', 'Aatu', 'Joel', 'Rasmus', 'Niko', 'Santtu', 'Veeti', 'Joona', 'Topias', 
+        'Otto', 'Onni', 'Leevi', 'Aku', 'Niilo', 'Eemil', 'Aleksis', 'Nooa', 'Riku', 'Kasper', 
+        'Elmeri', 'Olli', 'Antti', 'Topi', 'Niklas', 'Saku', 'Jesperi', 'Arttu', 'Peetu', 'Konsta', 
+        'Eeli'],
+    'Russia': ['Andrei', 'Sergei', 'Vladimir', 'Alexander', 'Ivan', 'Dmitri', 'Mikhail', 'Nikita', 
+        'Evgeni', 'Pavel', 'Maxim', 'Yuri', 'Igor', 'Kirill', 'Fyodor', 'Ilya', 'Artem', 'Vasili', 
+        'Denis', 'Alexei', 'Viktor', 'Oleg', 'Roman', 'Anatoli', 'Boris', 'Leonid', 'Valentin', 
+        'Grigory', 'Stanislav', 'Ruslan', 'Vladislav', 'Anton', 'Konstantin', 'Georgi', 'Nikolai', 
+        'Pyotr', 'Stepan', 'Timur', 'Yegor', 'Zakhar', 'Matvei', 'Daniil', 'Bogdan', 'Arseny', 
+        'Gleb', 'Savva', 'Timofei'],
+    'Czechia': ['Jakub', 'Jan', 'Tomas', 'David', 'Pavel', 'Martin', 'Filip', 'Petr', 'Jiri', 
+        'Dominik', 'Radek', 'Marek', 'Michal', 'Lukas', 'Josef', 'Roman', 'Ondrej', 'Daniel', 
+        'Karel', 'Miroslav', 'Vojtech', 'Adam', 'Matej', 'Stepan', 'Vaclav', 'Patrik', 'Ales', 
+        'Milan', 'Zdenek', 'Libor', 'Stanislav', 'Jaroslav', 'Miloslav', 'Vladimir', 'Frantisek', 
+        'Rudolf', 'Ladislav', 'Antonin', 'Krystof', 'Dalibor', 'Simon', 'Vit', 'Tadeas', 'Prokop'],
+    'Slovakia': ['Juraj', 'Martin', 'Tomas', 'Peter', 'Michal', 'Lukas', 'Marek', 'Filip', 
+        'Samuel', 'Adam', 'Jakub', 'David', 'Oliver', 'Simon', 'Daniel', 'Patrik', 'Alex', 
+        'Tobias', 'Richard', 'Branislav', 'Erik', 'Ivan', 'Jozef', 'Kristian', 'Matus', 
+        'Sebastian', 'Viktor', 'Andreas', 'Radoslav', 'Miroslav', 'Pavol', 'Stefan', 'Marian', 
+        'Lubomir', 'Dusan'],
+    'Switzerland': ['Nico', 'Nino', 'Timo', 'Kevin', 'Marco', 'Leon', 'Luca', 'Jonas', 'Simon', 
+        'David', 'Jan', 'Lars', 'Sven', 'Roman', 'Damien', 'Tristan', 'Gilles', 'Noah', 'Louis', 
+        'Yannick', 'Reto', 'Benjamin', 'Dean', 'Eliot', 'Dario', 'Sandro', 'Fabian', 'Pascal', 
+        'Andrin', 'Livio'],
+    'Germany': ['Leon', 'Moritz', 'Tim', 'Lukas', 'Nico', 'Dominik', 'Philipp', 'Jonas', 
+        'Maximilian', 'Felix', 'Tobias', 'Jan', 'Erik', 'Simon', 'David', 'Paul', 'Bennett', 
+        'Marc', 'Alexander', 'Daniel', 'Kevin', 'Dennis', 'Marcel', 'Tom', 'Fabio', 'Julian', 
+        'Niklas', 'Henri', 'Florian', 'Christoph', 'Manuel', 'Stefan', 'Andreas', 'Michael', 
+        'Christian', 'Sebastian'],
+    'Latvia': ['Rodrigo', 'Dans', 'Teodors', 'Rihards', 'Kristers', 'Oskars', 'Martins', 'Janis', 
+        'Edgars', 'Kaspars', 'Andris', 'Gints', 'Maris', 'Uvis', 'Ralfs', 'Roberts', 'Arturs', 
+        'Emils', 'Gustavs', 'Daniels', 'Rudolfs', 'Sandis', 'Elvis', 'Ivars', 'Haralds', 'Renars', 
+        'Edzus', 'Raivis', 'Valters'],
+    'Slovenia': ['Anze', 'Jan', 'Rok', 'Luka', 'Gasper', 'Tilen', 'Miha', 'Ziga'],
+    'Norway': ['Mats', 'Jonas', 'Eskil', 'Sander', 'Andreas', 'Martin', 'Eirik', 'Ludvig'],
+    'Denmark': ['Nikolaj', 'Lars', 'Frederik', 'Mikkel', 'Oliver', 'Mathias', 'Jeppe', 'Rasmus', 
+        'Mads', 'Jonas', 'Emil', 'Victor', 'Magnus', 'Noah', 'Oscar', 'Lucas', 'William', 
+        'Alexander', 'Christian', 'Marcus', 'Tobias'],
+    'Austria': ['Marco', 'Thomas', 'David', 'Manuel', 'Dominique', 'Lukas', 'Raphael', 'Nico'],
+    'France': ['Antoine', 'Pierre', 'Stephane', 'Alexandre', 'Hugo', 'Valentin', 'Louis', 'Tim'],
+    'Kazakhstan': ['Nikita', 'Roman', 'Dmitri', 'Yevgeni', 'Alexei', 'Valeri', 'Timur', 'Anton'],
+    'Belarus': ['Andrei', 'Sergei', 'Dmitri', 'Alexei', 'Yegor', 'Vladislav', 'Mikhail', 'Artyom'],
+    'Ukraine': ['Olexander', 'Dmitri', 'Bogdan', 'Ruslan', 'Vitali', 'Andriy', 'Igor', 'Pavel'],
+    'Italy': ['Marco', 'Luca', 'Matteo', 'Andrea', 'Davide', 'Tommaso', 'Diego', 'Alex'],
+    'Great Britain': ['Ben', 'Liam', 'Robert', 'Jonathan', 'Matthew', 'Ollie', 'Cade', 'Logan'],
+    'Japan': ['Yuto', 'Shogo', 'Kenta', 'Ren', 'Takumi', 'Hiro', 'Daichi', 'Kaito'],
+    'Australia': ['Jack', 'Lachlan', 'Cooper', 'Riley', 'Nathan', 'Mitch', 'Thomas', 'Jayden'],
+    'Netherlands': ['Daan', 'Lars', 'Jeroen', 'Kevin', 'Mike', 'Jordy', 'Raphael', 'Stef'],
+    'Hungary': ['Istvan', 'Balazs', 'Marton', 'Vilmos', 'Akos', 'Gergo', 'Csanad', 'Adam'],
+    'Lithuania': ['Tadas', 'Mantas', 'Ugnius', 'Dovydas', 'Paulius', 'Arnoldas', 'Emilijus', 
+        'Lukas'],
+    'Poland': ['Bartosz', 'Kamil', 'Patryk', 'Filip', 'Mateusz', 'Dominik', 'Krystian', 'Jakub'],
 }
 
 LAST_NAMES = {
-    "Canada": ["Smith", "Brown", "Wilson", "Campbell", "Thompson", "MacDonald", "Clark", "Johnston", "Wright", "Dubois", "Roy", "Dube", "Lavoie", "Gagnon", "Bouchard", "Leblanc", "Gauthier", "Poulin", "Morin", "Cote", "Tremblay", "Pelletier", "Fortin", "Simard", "Lachance", "Couture", "Desjardins", "Charbonneau", "Beaulieu", "Fontaine", "Moreau", "Girard", "Lapointe", "Savard", "Boucher", "Caron", "Nadeau", "Paquette", "St-Pierre", "Martin", "Bernard", "Lefebvre", "Turcotte", "Ducharme", "Houle"],
-    "USA": ["Johnson", "Miller", "Williams", "Jones", "Brown", "Davis", "Anderson", "Wilson", "Taylor", "Thomas", "Jackson", "White", "Harris", "Martin", "Thompson", "Robinson", "Lewis", "Walker", "Young", "Allen", "King", "Wright", "Scott", "Green", "Baker", "Adams", "Nelson", "Carter", "Mitchell", "Perez", "Roberts", "Turner", "Phillips", "Campbell", "Parker", "Evans", "Edwards", "Collins", "Stewart", "Morris", "Murphy", "Cook", "Rogers", "Morgan", "Bell"],
-    "Sweden": ["Andersson", "Karlsson", "Nilsson", "Eriksson", "Larsson", "Olsson", "Lindqvist", "Petersson", "Svensson", "Gustafsson", "Lundqvist", "Nyqvist", "Hedman", "Ekman-Larsson", "Hornqvist", "Backstrom", "Silfverberg", "Zetterberg", "Hjalmarsson", "Ekholm", "Forsberg", "Sundin", "Lidstrom", "Alfredsson", "Naslund", "Samuelsson", "Franzen", "Kronwall", "Enstrom", "Steen", "Berglund", "Backlund", "Bratt", "Raymond", "Kempe", "Arvidsson", "Lindholm", "Rakell", "Johansson", "Klingberg", "Brodin", "Forsling", "Dahlin", "Karlstrom"],
-    "Finland": ["Koivu", "Laine", "Rantanen", "Ristolainen", "Lindell", "Barkov", "Granlund", "Haula", "Donskoi", "Armia", "Nieminen", "Lehkonen", "Heiskanen", "Lankinen", "Rinne", "Rask", "Saros", "Heinola", "Teravainen", "Kakko", "Selanne", "Kurri", "Tikkanen", "Numminen", "Timonen", "Kiprusoff", "Lehtonen", "Niemi", "Filppula", "Jokinen", "Korpikoski", "Pulkkinen", "Vatanen", "Maatta", "Nutivaara", "Honka", "Puljujarvi", "Kotkaniemi", "Hintz", "Lundell", "Tolvanen", "Kupari", "Maccelli", "Luostarinen"],
-    "Russia": ["Ovechkin", "Malkin", "Kuznetsov", "Tarasenko", "Kucherov", "Vasilevskiy", "Bobrovsky", "Panarin", "Svechnikov", "Zadorov", "Provorov", "Zaitsev", "Orlov", "Podkolzin", "Romanov", "Kaprizov", "Kravtsov", "Shesterkin", "Sorokin", "Askarov", "Datsyuk", "Fedorov", "Bure", "Mogilny", "Larionov", "Fetisov", "Kovalev", "Zubov", "Gonchar", "Markov", "Kulikov", "Voynov", "Emelin", "Nikulin", "Tyutin", "Volchenkov", "Medvedev", "Marchenko", "Michkov", "Voronkov", "Chinakhov", "Kostin", "Barbashev", "Trenin"],
-    "Czechia": ["Necas", "Palat", "Voracek", "Krejci", "Kase", "Zadina", "Hronek", "Chytil", "Jaskin", "Faksa", "Zacha", "Polak", "Gudas", "Radil", "Simon", "Nosek", "Frk", "Sustr", "Rutta", "Jerabek", "Jagr", "Hasek", "Elias", "Nedved", "Straka", "Hejduk", "Prospal", "Sykora", "Kubina", "Zidlicky", "Spacek", "Kaberle", "Rozsival", "Vokoun", "Pavelec", "Mrazek", "Francouz", "Vejmelka", "Dostal", "Rittich", "Hertl", "Vrana", "Kubalik", "Suchanek"],
-    "Slovakia": ["Chara", "Hossa", "Gaborik", "Demitra", "Satan", "Bondra", "Palffy", "Stumpel", "Nagy", "Handzus", "Visnovsky", "Meszaros", "Sekera", "Tatar", "Panik", "Cernak", "Fehervary", "Slafkovsky", "Nemec", "Ruzicka", "Hudacek", "Budaj", "Halak", "Laco", "Janus", "Dano", "Hrivik", "Cibak", "Sersen", "Starosta", "Valach", "Mihalik", "Granak", "Baranka", "Jurcina", "Lintner", "Kollar", "Bartovic", "Zednik", "Marincin", "Cajkovsky", "Cehlarik", "Lunter", "Skalicky"],
-    "Switzerland": ["Josi", "Niederreiter", "Meier", "Hischier", "Fiala", "Streit", "Sbisa", "Diaz", "Bartschi", "Brunner", "Wick", "Ambuhl", "Pluss", "Seger", "Blindenbacher", "Vauclair", "Forster", "Grossmann", "Du Bois", "Hollenstein", "Rufenacht", "Suri", "Bodenmann", "Martschini", "Malgin", "Moser", "Kukan", "Siegenthaler", "Muller", "Schmid", "Aeschlimann", "Berra", "Hiller", "Gerber", "Aebischer", "Genoni", "Mayer", "Rathgeb", "Untersander", "Heldner", "Geisser", "Egli", "Leuenberger", "Rod"],
-    "Germany": ["Draisaitl", "Seider", "Stutzle", "Peterka", "Reichel", "Sturm", "Ehrhoff", "Kahun", "Greiss", "Gogulla", "Hager", "Mauer", "Wolf", "Ehliz", "Plachta", "Tiffels", "Kastner", "Nowak", "Abeltshauser", "Brandt", "Daschner", "Wissmann", "Muller", "Fischbuch", "Pfoderl", "Loibl", "Eder", "Kink", "Schutz", "Hordler", "Uvira", "Pietta", "Akdag", "Hospelt", "Furchner", "Ullmann", "Felski", "Sulzer", "Holzer", "Rankel", "Baxmann", "Krueger", "Tripp", "Pielmeier"],
-    "Latvia": ["Girgensons", "Daugavins", "Kenins", "Kulda", "Bartulis", "Sotnieks", "Redlihs", "Freibergs", "Cibulskis", "Balinskis", "Jaks", "Rubins", "Zile", "Punnenovs", "Gudlevskis", "Merzlikins", "Silovs", "Abols", "Balcers", "Dzierkals", "Buncis", "Mamcics", "Jerofejevs", "Sprukts", "Vasiljevs", "Ozolins", "Irbe", "Skrastins", "Ankipans", "Cipulis", "Saulietis", "Berzins", "Sirokovs", "Upitis", "Kalnins", "Masalskis", "Muiznieks", "Lavins", "Dzerins", "Tribuncovs", "Galvins", "Andersons", "Bukarts", "Lipsbergs"],
-    "Slovenia": ["Kopitar", "Mursak", "Jeglic", "Urbas", "Verlic", "Sabolic", "Ograjensek", "Podlipnik", "Pintaric", "Kranjc"],
-    "Norway": ["Zuccarello", "Thoresen", "Olimb", "Holos", "Martinsen", "Bonsaksen", "Sorvik", "Roymark", "Bastiansen", "Spets"],
-    "Denmark": ["Ehlers", "Bjorkstrand", "Andersen", "Eller", "Hansen", "Jensen", "Nielsen", "Larsen", "Storm", "Boedker"],
-    "Austria": ["Vanek", "Raffl", "Grabner", "Pock", "Nodl", "Trattnig", "Koch", "Heinrich", "Schlacher", "Kaspitz"],
-    "France": ["Roussel", "Bellemare", "Da Costa", "Auvitu", "Janil", "Perret", "Bertrand", "Rech", "Claireaux", "Ritz"],
-    "Kazakhstan": ["Antipin", "Mikhailis", "Shestakov", "Savchenko", "Starchenko", "Rymarev", "Zhailauov", "Krasnoslobodtsev", "Polokhov", "Shalapov"],
-    "Belarus": ["Grabovski", "Kostitsyn", "Kolosov", "Gotovets", "Kovyrshin", "Demkov", "Sharangovich", "Protas", "Solovyov", "Khenkel"],
-    "Ukraine": ["Fedotenko", "Ponikarovsky", "Zherdev", "Babchuk", "Mikhnov", "Blagy", "Materukhin", "Varlamov", "Shakhvorostov", "Tymchenko"],
-    "Italy": ["Frigo", "Kostner", "Bernard", "Gander", "Insam", "Hofer", "Traversa", "Morini", "Glira", "Pietroniro"],
-    "Great Britain": ["Bowns", "Perlini", "Mosey", "Davies", "Richardson", "Dowd", "Lachowicz", "Phillips", "O'Connor", "Betteridge"],
-    "Japan": ["Tanaka", "Suzuki", "Sato", "Yamamoto", "Kobayashi", "Nakamura", "Ito", "Watanabe", "Hitosato", "Terao"],
-    "Australia": ["Walker", "Darge", "Humphries", "Todd", "Powell", "Webster", "Clark", "Harvey", "Cox", "Bell"],
-    "Netherlands": ["van der Velden", "de Jong", "Jansen", "van Dijk", "Bakker", "Visser", "Smit", "Meijer", "de Boer", "Mulder"],
-    "Hungary": ["Gallo", "Sofron", "Vas", "Bartalis", "Sarauer", "Erdely", "Nagy", "Sebok", "Horvath", "Stipsicz"],
-    "Lithuania": ["Bosas", "Kumeliauskas", "Bogdziul", "Katulis", "Alisauskas", "Gintautas", "Nekrasevicius", "Rumsevicius"],
-    "Poland": ["Pasiut", "Dziubinski", "Wanat", "Kolusz", "Bryk", "Ciura", "Kapica", "Laszkiewicz"],
+    'Canada': ['Smith', 'Brown', 'Wilson', 'Campbell', 'Thompson', 'MacDonald', 'Clark', 
+        'Johnston', 'Wright', 'Dubois', 'Dube', 'Lavoie', 'Gagnon', 'Bouchard', 'Leblanc', 
+        'Gauthier', 'Poulin', 'Morin', 'Cote', 'Tremblay', 'Pelletier', 'Fortin', 'Simard', 
+        'Lachance', 'Couture', 'Desjardins', 'Charbonneau', 'Beaulieu', 'Fontaine', 'Moreau', 
+        'Girard', 'Lapointe', 'Savard', 'Boucher', 'Caron', 'Nadeau', 'Paquette', 'Martin', 
+        'Bernard', 'Lefebvre', 'Turcotte', 'Ducharme', 'Houle', 'Fraser', 'Reid', 'Ross', 'Murray', 
+        'Taylor', 'Anderson', 'Thomas', 'White', 'Harris', 'Walker', 'Young', 'King', 'Scott', 
+        'Green', 'Baker', 'Adams', 'Nelson', 'Mitchell', 'Roberts', 'Turner', 'Phillips', 'Parker', 
+        'Evans', 'Edwards', 'Collins', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 
+        'Bell', 'Kelly', 'Barnes', 'Henderson', 'Patterson', 'Grant', 'Wallace', 'Woods', 
+        'Cole', 'West', 'Jordan', 'Owens', 'Reynolds', 'Fisher', 'Ellis', 'Harrison', 'Gibson', 
+        'Mcdonald', 'Marshall', 'Webb'],
+    'USA': ['Johnson', 'Miller', 'Williams', 'Jones', 'Brown', 'Davis', 'Anderson', 'Wilson', 
+        'Taylor', 'Thomas', 'Jackson', 'White', 'Harris', 'Martin', 'Thompson', 'Robinson', 
+        'Lewis', 'Walker', 'Young', 'Allen', 'King', 'Scott', 'Green', 'Baker', 'Adams', 'Nelson', 
+        'Carter', 'Mitchell', 'Perez', 'Roberts', 'Turner', 'Phillips', 'Campbell', 'Parker', 
+        'Evans', 'Edwards', 'Collins', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 
+        'Bell', 'Kelly', 'Barnes', 'Henderson', 'Patterson', 'Grant', 'Wallace', 'Woods', 
+        'Cole', 'West', 'Jordan', 'Owens', 'Reynolds', 'Fisher', 'Ellis', 'Harrison', 'Gibson', 
+        'Marshall', 'Webb', 'Washington', 'Tucker', 'Freeman', 'Henry', 'Vasquez', 
+        'Snyder', 'Crawford', 'Jimenez', 'Porter', 'Mason', 'Shaw', 'Gordon', 'Wagner', 'Hunter', 
+        'Romero', 'Hicks', 'Dixon', 'Hunt', 'Palmer', 'Holmes', 'Black', 'Robertson', 'Mills', 
+        'Nichols', 'Knight', 'Ferguson', 'Rose', 'Hawkins', 'Dunn', 'Perkins', 'Hudson'],
+    'Sweden': ['Andersson', 'Nilsson', 'Eriksson', 'Larsson', 'Olsson', 'Lindqvist', 
+        'Petersson', 'Svensson', 'Gustafsson', 'Johansson', 'Persson', 'Lindberg', 
+        'Lundberg', 'Holmberg', 'Blomqvist', 'Sandberg', 'Hedberg', 'Carlsson', 'Mattsson', 
+        'Hansson', 'Bengtsson', 'Johnsson', 'Fransson', 'Eliasson', 'Danielsson', 'Mansson', 
+        'Pettersson', 'Samuelsson', 'Lindstrom', 'Engstrom', 'Nordstrom', 'Bergman', 'Bergstrom', 
+        'Berglund', 'Bergqvist', 'Berggren', 'Sjostrom', 'Sjogren', 'Sjolund', 'Sjoberg', 
+        'Ekstrom', 'Ekberg', 'Eklund', 'Ekman', 'Ekholm', 'Falk', 'Falkman', 'Falkner', 'Strom', 
+        'Stromberg', 'Stromgren', 'Stromlund', 'Stromqvist', 'Holm', 'Holmqvist', 'Holmgren', 
+        'Holmstrom', 'Holmlund', 'Lind', 'Lindgren', 'Lindholm', 'Lindmark'],
+    'Finland': ['Nieminen', 'Virtanen', 'Makinen', 'Hamalainen', 'Koskinen', 'Jarvinen', 
+        'Lehtonen', 'Lehtinen', 'Saarinen', 'Laitinen', 'Kinnunen', 'Turunen', 'Salminen', 
+        'Heikkinen', 'Heikkila', 'Karjalainen', 'Lahtinen', 'Ahonen', 'Leppanen', 'Jokinen', 
+        'Mattila', 'Niemi', 'Hakkarainen', 'Hiltunen', 'Moilanen', 'Ahola', 'Koskela', 'Kettunen', 
+        'Harju', 'Rasanen', 'Tolonen', 'Partanen', 'Tuominen', 'Karppinen', 'Ketola', 'Karkkainen', 
+        'Kemppainen', 'Kemppi', 'Aalto', 'Aaltonen', 'Korhonen', 'Laakso', 'Laaksonen', 'Saari', 
+        'Saarela', 'Saarelainen'],
+    'Russia': ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 
+        'Mikhailov', 'Novikov', 'Morozov', 'Volkov', 'Alekseev', 'Lebedev', 'Semenov', 
+        'Egorov', 'Pavlov', 'Kozlov', 'Stepanov', 'Nikolaev', 'Orlov', 'Andreev', 'Makarov', 
+        'Nikitin', 'Zakharov', 'Soloviev', 'Borisov', 'Yakovlev', 'Grigoriev', 'Romanov', 
+        'Vorobyov', 'Sergeev', 'Kuzmin', 'Frolov', 'Aleksandrov', 'Dmitriev', 'Korolev', 'Gusev', 
+        'Kiselev', 'Ilyin', 'Maksimov', 'Polyakov', 'Vinogradov', 'Kovalev', 'Belov', 
+        'Medvedev', 'Antonov', 'Tarasov', 'Zhuravlev', 'Baranov', 'Filippov', 'Komarov', 'Davydov', 
+        'Belyaev', 'Gerasimov', 'Bogdanov', 'Osipov', 'Sidorov', 'Matveev', 'Titov', 'Markov', 
+        'Mironov', 'Krylov', 'Kulikov', 'Karpov', 'Vlasov', 'Maslov', 'Isakov', 'Tikhonov', 
+        'Aksyonov', 'Gavrilov', 'Rodionov', 'Kotov', 'Gorbunov', 'Kudryavtsev', 'Bykov', 'Zuev', 
+        'Tretyakov', 'Savelyev'],
+    'Czechia': ['Novak', 'Svoboda', 'Dvorak', 'Cerny', 'Cerna', 'Prochazka', 'Kucera', 'Marek', 
+        'Pospisil', 'Hajek', 'Kral', 'Ruzicka', 'Benes', 'Fiala', 'Sedlacek', 'Dolezal', 'Zeman', 
+        'Kolar', 'Navratil', 'Cermak', 'Urban', 'Vanek', 'Blazek', 'Kriz', 'Kovarik', 'Bartos', 
+        'Vlcek', 'Polak', 'Musil', 'Kovar'],
+    'Slovakia': ['Horvath', 'Kovac', 'Varga', 'Toth', 'Nagy', 'Balog', 'Szabo', 'Molnar', 'Balazs', 
+        'Nemeth', 'Farkas', 'Lakatos', 'Meszaros', 'Olah', 'Simon', 'Racz', 'Fekete', 'Szilagyi', 
+        'Torok', 'Feher', 'Balint', 'Biro', 'Kiraly', 'Juhasz', 'Papp', 'Takacs', 'Hudak', 
+        'Kollar', 'Urban', 'Kral', 'Duda', 'Hruska', 'Benko', 'Fabian', 'Gaspar', 'Kiss', 'Lukac', 
+        'Macek', 'Ondrus', 'Polak', 'Sabol', 'Timko', 'Vasko'],
+    'Switzerland': ['Muller', 'Meier', 'Schmid', 'Keller', 'Schneider', 'Huber', 'Meyer', 
+        'Koch', 'Baumann', 'Frei', 'Zimmermann', 'Moser', 'Widmer', 'Wyss', 'Brunner', 'Gerber', 
+        'Berger', 'Steiner', 'Fischer', 'Graf', 'Bachmann', 'Bader', 'Baer', 'Ballmer', 'Balsiger', 
+        'Bamberger', 'Bangerter'],
+    'Germany': ['Muller', 'Schmidt', 'Schneider', 'Fischer', 'Meyer', 'Wagner', 'Becker', 
+        'Hoffmann', 'Schulz', 'Koch', 'Bauer', 'Richter', 'Klein', 'Wolf', 'Schroder', 'Neumann', 
+        'Schwarz', 'Zimmermann', 'Kruger', 'Braun', 'Hofmann', 'Lange', 'Schmitt', 'Werner', 
+        'Schmitz', 'Krause', 'Meier', 'Lehmann', 'Schmid', 'Schulze', 'Maier', 'Kohler', 
+        'Herrmann', 'Konig', 'Walter', 'Mayer', 'Huber', 'Kaiser', 'Fuchs', 'Peters', 'Lang', 
+        'Scholz', 'Moller', 'Weiss', 'Jung', 'Hahn', 'Schubert', 'Vogel', 'Friedrich', 'Keller', 
+        'Gunther', 'Frank', 'Berger', 'Winkler', 'Roth', 'Beck', 'Lorenz', 'Baumann', 'Franke', 
+        'Albrecht', 'Schuster', 'Simon', 'Ludwig'],
+    'Latvia': ['Berzins', 'Kalnins', 'Ozolins', 'Jansons', 'Ozols', 'Liepins', 'Krumins', 
+        'Balodis', 'Eglitis', 'Zarins', 'Vitols', 'Klavins', 'Karklins', 'Petersons', 'Abolins', 
+        'Abele', 'Apinis', 'Apsitis', 'Augulis', 'Aunins', 'Avotins', 'Balins'],
+    'Slovenia': ['Novak', 'Horvat', 'Kovac', 'Zupan', 'Kovacic', 'Potocnik', 'Mlakar', 'Vidmar', 
+        'Golob', 'Turk', 'Kralj', 'Bozic', 'Koren', 'Bizjak', 'Zajc', 'Lesjak', 'Jereb', 'Kokalj'],
+    'Norway': ['Hansen', 'Johansen', 'Olsen', 'Larsen', 'Andersen', 'Pedersen', 'Nilsen', 
+        'Kristiansen', 'Jensen', 'Karlsen', 'Johnsen', 'Pettersen', 'Eriksen', 'Berg', 'Haugen', 
+        'Hagen', 'Johannessen', 'Andreassen', 'Jacobsen', 'Dahl', 'Jorgensen'],
+    'Denmark': ['Nielsen', 'Jensen', 'Hansen', 'Andersen', 'Pedersen', 'Christensen', 'Larsen', 
+        'Sorensen', 'Rasmussen', 'Jorgensen', 'Petersen', 'Madsen', 'Kristensen', 'Olsen', 
+        'Thomsen', 'Christiansen', 'Poulsen', 'Johansen', 'Moller', 'Mortensen', 'Knudsen', 
+        'Jakobsen'],
+    'Austria': ['Gruber', 'Huber', 'Bauer', 'Wagner', 'Muller', 'Pichler', 'Steiner', 'Moser', 
+        'Mayer', 'Hofer', 'Leitner', 'Berger', 'Fuchs', 'Eder', 'Fischer', 'Schmid', 'Winkler', 
+        'Schwarz', 'Maier', 'Schneider', 'Reiter'],
+    'France': ['Martin', 'Bernard', 'Dubois', 'Thomas', 'Robert', 'Richard', 'Petit', 'Durand', 
+        'Leroy', 'Moreau', 'Simon', 'Laurent', 'Lefebvre', 'Michel', 'Garcia', 'David', 'Bertrand', 
+        'Roux', 'Vincent', 'Fournier', 'Morel'],
+    'Kazakhstan': ['Akhmetov', 'Omarov', 'Kim', 'Lee', 'Pak', 'Choi', 'Tsoy', 'Kan', 'Li', 'Khan', 
+        'Nurpeisov', 'Bekov', 'Serikov', 'Abdullaev', 'Sadykov', 'Ibragimov', 'Aliev', 'Mamedov'],
+    'Belarus': ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 
+        'Mikhailov', 'Novikov', 'Morozov', 'Volkov', 'Alekseev', 'Lebedev', 'Semenov', 
+        'Egorov', 'Pavlov', 'Kozlov', 'Stepanov', 'Nikolaev'],
+    'Ukraine': ['Melnyk', 'Shevchenko', 'Boyko', 'Kovalenko', 'Bondarenko', 'Tkachenko', 
+        'Kovalchuk', 'Kravchenko', 'Oliynyk', 'Shevchuk', 'Polishchuk', 'Bondar', 'Tkachuk', 
+        'Moroz', 'Marchenko', 'Lysenko', 'Rudenko', 'Savchenko', 'Petrenko', 'Klymenko'],
+    'Italy': ['Rossi', 'Russo', 'Ferrari', 'Greco', 'Marino', 'Moretti', 'Conti', 'Fabbri', 
+        'Bruno', 'Gallo', 'Leone', 'Mancini', 'Costa', 'Giordano', 'Rizzo', 'Lombardo', 'Moretti', 
+        'Barbieri', 'Fontana', 'Santoro', 'Mariani'],
+    'Great Britain': ['Smith', 'Jones', 'Taylor', 'Brown', 'Williams', 'Wilson', 'Johnson', 
+        'Davies', 'Robinson', 'Wright', 'Thompson', 'White', 'Edwards', 'Green', 'Hall', 
+        'Wood', 'Harris', 'Martin', 'Clarke', 'Lewis'],
+    'Japan': ['Sato', 'Takahashi', 'Tanaka', 'Watanabe', 'Yamamoto', 'Nakamura', 
+        'Kobayashi', 'Ito', 'Kato', 'Yoshida', 'Yamada', 'Sasaki', 'Yamaguchi', 'Matsumoto', 
+        'Inoue', 'Kimura', 'Hayashi', 'Shimizu', 'Mori'],
+    'Australia': ['Smith', 'Jones', 'Williams', 'Brown', 'Wilson', 'Taylor', 'Johnson', 'White', 
+        'Martin', 'Anderson', 'Thompson', 'Nguyen', 'Thomas', 'Walker', 'Harris', 'Lee', 'Ryan', 
+        'Robinson', 'Kelly', 'King', 'Davis'],
+    'Netherlands': ['De', 'Jong', 'Jansen', 'De', 'Vries', 'Van', 'Den', 'Berg', 'Van', 'Dijk', 
+        'Bakker', 'Janssen', 'Visser', 'Smit', 'Meijer', 'De', 'Boer', 'Mulder', 'De', 'Groot', 
+        'Bos', 'Vos', 'Peters', 'Hendriks', 'Van', 'Leeuwen', 'Dekker', 'Brouwer'],
+    'Hungary': ['Nagy', 'Kovacs', 'Toth', 'Szabo', 'Horvat', 'Varga', 'Kiss', 'Molnar', 'Nemeth', 
+        'Farkas', 'Balogh', 'Papp', 'Takacs', 'Juhasz', 'Lakatos', 'Meszaros', 'Olah', 'Simon', 
+        'Racz', 'Fekete'],
+    'Lithuania': ['Kazlauskas', 'Jankauskas', 'Petrauskas', 'Stankevicius', 'Vasiliauskas', 
+        'Butkus', 'Paulauskas', 'Urbonas', 'Kavaliauskas', 'Sakalauskas', 'Zukauskas', 'Rimkus', 
+        'Balciunas', 'Bagdonas', 'Bartkus', 'Gailius', 'Mockus', 'Petrauskas', 'Stankevicius', 
+        'Vasiliauskas'],
+    'Poland': ['Nowak', 'Kowalski', 'Wisniewski', 'Wojcik', 'Kowalczyk', 'Lewandowski', 
+        'Zielinska', 'Szymanska', 'Wozniak', 'Dabrowski', 'Jankowski', 'Kozlowski', 'Mazur', 
+        'Krawczyk', 'Piotrowski', 'Grabowski', 'Nowakowski', 'Pawlowski', 'Michalski', 'Adamczyk'],
 }
 
 BIRTHPLACES = {
@@ -457,51 +615,63 @@ POSITION_DISTRIBUTION = {
 }
 
 # --- Potential Distribution ---
+# TALENT-CENTRE REBALANCE (2026-12-27, lane C 4th pass;
+# qa_promptpack_laneE/REPORT4.md): the 2026-12-24 deflation priced a
+# grade CAP as a realized peak. Cohort through the real pipeline
+# (n=150/grade): peak = cap-2.1 (A), cap-3.5 (B), cap-6.7 (C) on the
+# farm path, 1.3-2.9 lower again on the NHL-regular path, and live
+# realization runs well under cohort. Steady-state identity
+# (stock = per-class inflow x years at level): the deflated table
+# sustains >=85 stock ~17 and >=80 ~92 against a fresh league's
+# 45 / 205 (85+ target band 30-60 TOTAL), while >=75 was already
+# balanced (~363 vs 357) -- an elite-tail/SPREAD failure, not a
+# centre failure. Top-6F decayed 80.5 -> 72.4 ovr in 10y both
+# planner arms. Fix: widen the spread -- elite grades (A+..B)
+# roughly x2.2, funded from the C-/D/F low tail; B-/C+/C mid held
+# so the >=75 stock and replacement level do not inflate. Normal
+# now deals cap 80+ to 13.6% (~46/336), cap 85+ to 3.8% (~13/336),
+# cap 90+ to 0.4% (~1.3/336) displayed; gem bumps add a few true
+# crossings. Caleb's "not too many high-rated players" is honoured
+# at the STOCK level (fresh 90+ handful / 85+ 30-60 gates unchanged
+# in qa_generation_distribution.py): this inflow is what holding
+# that stock costs once caps are not mistaken for peaks.
 POTENTIAL_DISTRIBUTION = {
-    # Elite talent
-    "A+": 0.005,  # 0.5% - Generational talent 
-    "A": 0.015,   # 1.5% - Elite talent
-    "A-": 0.03,   # 3.0% - Top-line talent
-    
-    # Good talent
-    "B+": 0.05,   # 5.0% - Top-six/top-four talent
-    "B": 0.10,    # 10.0% - Top-six/top-four talent
-    "B-": 0.15,   # 15.0% - Middle-six/top-six talent
-    
-    # Average talent
-    "C+": 0.15,   # 15.0% - Middle-six/bottom-four talent
-    "C": 0.20,    # 20.0% - Bottom-six/bottom-pair talent
-    "C-": 0.15,   # 15.0% - Fringe NHL talent
-    
-    # Below average talent
-    "D": 0.10,    # 10.0% - AHL talent with limited NHL upside
-    "F": 0.05     # 5.0% - Minor league talent
+    "A+": 0.004,
+    "A": 0.012,
+    "A-": 0.030,
+    "B+": 0.022,
+    "B": 0.068,
+    "B-": 0.095,
+    "C+": 0.175,
+    "C": 0.265,
+    "C-": 0.170,
+    "D": 0.100,
+    "F": 0.059,
 }
 
-# Draft class quality presets. "Normal" is the baseline above (~1 generational,
-# ~11 elite/top-line per 224 picks, matching real NHL draft hit rates).
-# Other presets shift probability mass up/down the potential ladder.
+# Draft class quality presets (user setting; Normal is the baseline).
+# Same spread rebalance applied proportionally: Weak cap80+ 5.5%,
+# Strong 23.0%, Generational 34.1% (a Bedard/McDavid-type class,
+# opt-in only).
 DRAFT_QUALITY_DISTRIBUTIONS = {
     "Weak": {
-        "A+": 0.001, "A": 0.005, "A-": 0.010,
-        "B+": 0.020, "B": 0.050, "B-": 0.100,
-        "C+": 0.150, "C": 0.220, "C-": 0.200,
-        "D": 0.150, "F": 0.094,
+        "A+": 0.001, "A": 0.004, "A-": 0.012,
+        "B+": 0.008, "B": 0.030, "B-": 0.060,
+        "C+": 0.140, "C": 0.270, "C-": 0.220,
+        "D": 0.150, "F": 0.105,
     },
     "Normal": POTENTIAL_DISTRIBUTION,
     "Strong": {
-        "A+": 0.010, "A": 0.030, "A-": 0.060,
-        "B+": 0.080, "B": 0.120, "B-": 0.150,
-        "C+": 0.150, "C": 0.180, "C-": 0.120,
-        "D": 0.070, "F": 0.030,
+        "A+": 0.008, "A": 0.022, "A-": 0.052,
+        "B+": 0.038, "B": 0.110, "B-": 0.130,
+        "C+": 0.180, "C": 0.220, "C-": 0.120,
+        "D": 0.075, "F": 0.045,
     },
     "Generational": {
-        # A 2023 (Bedard) or 2015 (McDavid/Eichel) type draft: multiple
-        # franchise talents at the top, deep through the first two rounds.
-        "A+": 0.020, "A": 0.040, "A-": 0.080,
-        "B+": 0.100, "B": 0.120, "B-": 0.140,
-        "C+": 0.140, "C": 0.160, "C-": 0.100,
-        "D": 0.070, "F": 0.030,
+        "A+": 0.016, "A": 0.040, "A-": 0.075,
+        "B+": 0.060, "B": 0.150, "B-": 0.150,
+        "C+": 0.170, "C": 0.180, "C-": 0.085,
+        "D": 0.045, "F": 0.029,
     },
 }
 
@@ -519,6 +689,31 @@ DEVELOPMENT_PROFILES = {
     "D": {"peak_age": 30, "development_speed": 0.6, "ceiling_modifier": 0.85},
     "F": {"peak_age": 31, "development_speed": 0.5, "ceiling_modifier": 0.8}
 }
+
+# Left-shot share by position (beta11 lane C texture). Real NHL skaters
+# shoot left ~60% overall, but it is NOT uniform: left defencemen are
+# overwhelmingly left shots, right defencemen mostly right, right wings
+# split (many left shots play their off wing), and goalies catch left
+# ~88% of the time. The old rolls were inverted (North Americans 25%
+# left), so fresh leagues came out ~63% right-shot.
+LEFT_SHOT_SHARE = {
+    PlayerPosition.CENTER: 0.65,
+    PlayerPosition.LEFT_WING: 0.70,
+    PlayerPosition.RIGHT_WING: 0.48,
+    PlayerPosition.LEFT_DEFENSE: 0.80,
+    PlayerPosition.RIGHT_DEFENSE: 0.30,
+    PlayerPosition.DEFENSE: 0.58,
+    PlayerPosition.GOALIE: 0.88,
+}
+
+def roll_handedness(position, nationality=None) -> str:
+    """NHL-shaped shooting/catching hand for a generated player."""
+    share = LEFT_SHOT_SHARE.get(position, 0.60)
+    # European development systems produce a few more left shots.
+    if nationality in ("Finland", "Sweden", "Russia", "Czechia", "Czech",
+                       "Slovakia", "Switzerland", "Germany"):
+        share = min(0.92, share + 0.04)
+    return "Left" if random.random() < share else "Right"
 
 def get_random_nationality(weighted=True) -> str:
     """Returns a randomly selected nationality based on probability distribution."""
@@ -842,14 +1037,8 @@ def create_prospect(age: int = 18,
         player.height = f"{feet}'{inches}\""
         player.weight = random.randint(155, 190)
     
-    # Shooting hand for prospects
-    if position == PlayerPosition.GOALIE:
-        player.handedness = random.choices(["Left", "Right"], weights=[65, 35])[0]
-    else:
-        if nationality in ["Finland", "Sweden", "Russia"]:
-            player.handedness = random.choices(["Left", "Right"], weights=[65, 35])[0]
-        else:
-            player.handedness = random.choices(["Left", "Right"], weights=[25, 75])[0]
+    # Shooting hand for prospects (position-aware NHL ratios).
+    player.handedness = roll_handedness(position, nationality)
     
     # Birth and draft information for prospects. The birthdate is drawn from
     # the window that makes the prospect exactly `age` on Sept 15 of
@@ -867,11 +1056,12 @@ def create_prospect(age: int = 18,
     player.teams_count = 0
     player.team_tenure = "N/A"
     
-    # Potential for prospects
-    potential_mapping = {"A": random.randint(85, 100), "B": random.randint(70, 90), 
-                        "C": random.randint(55, 80), "D": random.randint(40, 65), 
-                        "F": random.randint(25, 50)}
-    player.potential = potential_mapping.get(potential, 60)
+    # Potential for prospects (all twelve grades; unknown label gets
+    # the F range, never a silent mid-table 60)
+    _pot_lo, _pot_hi = POTENTIAL_NUMERIC_RANGE.get(
+        str(potential or "").strip().upper(),
+        POTENTIAL_NUMERIC_RANGE["F"])
+    player.potential = random.randint(_pot_lo, _pot_hi)
     player.peak_rating = min(100, player.potential + random.randint(-10, 10))
     
     # Health info for prospects
@@ -1318,8 +1508,12 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
         import prospect_accolades as _pa
         # Isolated RNG: the global stream must stay exactly as it was
         # before this hook (downstream board/story code is seed-sensitive).
-        _pa_stats = _pa.seed_draft_class(prospects, draft_year,
-                                         rng=random.Random())
+        from rng_state import stable_seed as _stable_seed
+        _pa_stats = _pa.seed_draft_class(
+            prospects, draft_year,
+            rng=random.Random(_stable_seed(
+                'draft-class-accolades', draft_year,
+                getattr(prospects[0], 'id', '') if prospects else '')))
         print(f"Prospect accolades: {int(_pa_stats.get('seeded', 0))} repped, "
               f"{int(_pa_stats.get('storied', 0))} with junior stories.")
     except Exception:

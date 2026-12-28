@@ -9,9 +9,34 @@ Event Day Hubs - immersive standalone pages for the league's three tentpole days
 Each hub is a full-screen, broadcast-style page with a live wire feed,
 done-deals tracker, and quick actions into the relevant management windows.
 """
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    class _TkStubModule:
+        _cache = {}
+        def __getattr__(self, _name):
+            if _name not in self._cache:
+                self._cache[_name] = type(_name, (object,), {})
+            return self._cache[_name]
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # bundle/headless without CTk (tkinter may exist)
+    # NOT ctk = tk: real tkinter has no CTkFrame, so class creation
+    # below crashed every sim day that imported this module.
+    class _CtkStubModule:
+        _cache = {}
+        def __getattr__(self, _name):
+            if _name not in self._cache:
+                self._cache[_name] = type(_name, (object,), {})
+            return self._cache[_name]
+    ctk = _CtkStubModule()
 from player_context_menu import bind_player_context
-import tkinter as tk
-import customtkinter as ctk
 from popup_system import InGamePopup
 from datetime import date
 
@@ -38,13 +63,12 @@ def get_todays_event(d=None):
         return 'draft'
     if is_free_agency_day(d):
         return 'free_agency'
-    try:
-        from trade_deadline_center import is_trade_deadline_day
-        # is_trade_deadline_day() uses the real calendar; approximate by month/day
-        if d.month == 3 and d.day == 8:
-            return 'deadline'
-    except Exception:
-        pass
+    # Pass5 laneD: the trade_deadline_center import here was dead
+    # (imported, never called; the Mar 8 approximation below is the
+    # actual logic, unchanged). Removing it frees the Tk deadline
+    # center from the native bundle closure.
+    if d.month == 3 and d.day == 8:
+        return 'deadline'
     return None
 
 
@@ -996,10 +1020,19 @@ def _open_event_hub(app, game_manager, event):
             if callable(opener):
                 opener()
                 return True
-            from trade_deadline_center import TradeDeadlineCenter
-            app.show_screen("trade_deadline", "Trade Deadline Center",
-                            TradeDeadlineCenter)
-            return True
+            # Pass5 laneD caller migration: the Tk deadline center is
+            # host-provided, not imported here. Legacy main supplies
+            # open_trade_deadline_center (branch above, unchanged);
+            # a host without the opener may supply the view class.
+            # No class -> honest False, never a silent Tk import into
+            # the native bundle.
+            cls = getattr(app, 'trade_deadline_center_class', None)
+            if cls is not None and callable(
+                    getattr(app, 'show_screen', None)):
+                app.show_screen("trade_deadline", "Trade Deadline Center",
+                                cls)
+                return True
+            return False
         elif event == 'free_agency':
             FreeAgencyFrenzyWindow(app, game_manager)
             return True

@@ -41,7 +41,21 @@ class DatabaseManager:
         return database
     
     def populate_nhl_teams(self, teams: List[Team], nhl_players: List[Player]) -> None:
-        """Populate NHL teams with realistic rosters."""
+        """Populate NHL teams with realistic rosters.
+
+        S1-1 guard: only NHL clubs, and never re-populate a club that
+        already carries a real roster (>=18). The wizard path generates a
+        complete world in apply_startup_settings, then setup_new_game used
+        to snake-draft +20 onto every team (incl. AHL affiliates), leaving
+        43-man rosters and a day-1 roster_limit_23 blocker.
+        """
+        teams = [t for t in (teams or [])
+                 if getattr(t, "league_name", "National Hockey League")
+                 == "National Hockey League"
+                 and len(getattr(t, "roster", []) or []) < 18]
+        if not teams:
+            print("populate_nhl_teams: all NHL clubs already populated; skipping")
+            return
         print("Populating NHL teams with players...")
         
         nhl_players.sort(key=lambda p: p.overall_rating(), reverse=True)
@@ -89,7 +103,9 @@ class DatabaseManager:
                 tier = "NHL_DEPTH"
             salary, years, two_way, ahl_salary = contract_gen.determine_contract_info(player, tier)
             player.contract.salary = salary
-            player.contract.years_remaining = years
+            # Day-one deals were signed in past summers (beta11 lane C).
+            from player_generator import aged_years_remaining as _aged
+            player.contract.years_remaining = _aged(years, player.age, salary)
             player.contract.two_way = two_way
             player.contract.ahl_salary = ahl_salary
 
@@ -200,7 +216,8 @@ class DatabaseManager:
             for player in list(team.ahl_roster):
                 salary, years, two_way, ahl_salary = contract_gen.determine_contract_info(player, "AHL_VETERAN")
                 player.contract.salary = salary
-                player.contract.years_remaining = years
+                from player_generator import aged_years_remaining as _aged
+                player.contract.years_remaining = _aged(years, player.age, salary)
                 player.contract.two_way = two_way
                 player.contract.ahl_salary = ahl_salary
 
@@ -226,6 +243,39 @@ class DatabaseManager:
                     player.contract.salary = max(
                         775_000,
                         int(player.contract.salary * scale // 25000 * 25000))
+
+        # Lane E UX gate (fresh-career floor softlock): the draft aims
+        # each club at target_payroll, but generated contract bands
+        # (post rating-deflation) sum to only ~$24-36M -- every club
+        # started $42M+ under the $78M salary floor, so the user's
+        # first Continue was blocked by a floor no reasonable signing
+        # spree could reach. Mirror the scale-down safety net upward:
+        # scale non-ELC deals proportionally to the club's designed
+        # target payroll (relative pay structure preserved, individual
+        # cap 20% of ceiling, ELC deals untouched).
+        for team in teams:
+            roster = list(team.roster)
+            goal = int(target_payroll.get(team.team_name, 0) or 0)
+            if goal <= 0 or not roster:
+                continue
+            for _ in range(10):
+                payroll = sum(p.contract.salary for p in roster)
+                if payroll >= goal * 0.99:
+                    break
+                scalable = [p for p in roster
+                            if p.contract.salary > 1_025_000]
+                fixed = payroll - sum(p.contract.salary
+                                      for p in scalable)
+                room = goal - fixed
+                base = sum(p.contract.salary for p in scalable)
+                if not scalable or base <= 0 or room <= base:
+                    break
+                scale = room / base
+                for player in scalable:
+                    player.contract.salary = min(
+                        20_500_000,
+                        int(player.contract.salary * scale
+                            // 25000 * 25000))
 
         print("NHL teams populated successfully")
         # Post-pass: guarantee 2 NHL goalies per team. The roster-size trim
@@ -449,6 +499,24 @@ class DatabaseManager:
         total = sum(len(t.roster) + len(t.ahl_roster) for t in teams)
         print(f"Rosters populated: {len(teams)} teams, {total} players")
     
+    def optimize_performance(self) -> Dict[str, any]:
+        """Phase-2 maintenance hook (monthly). GameManager.db_manager
+        aliases this class, but the method only existed on
+        database_indexing.DatabaseManager -- every monthly call
+        AttributeError'd into the non-fatal print. Prune all_players
+        entries that are no longer reachable is unsafe without a
+        league ref, so this is a bounded GC + stats report."""
+        import gc
+        collected = gc.collect()
+        return {"collected": collected,
+                "all_players": len(self.all_players),
+                "free_agents": len(self.free_agents)}
+
+    def get_performance_report(self) -> str:
+        return (f"DatabaseManager: {len(self.all_players)} players, "
+                f"{len(self.free_agents)} free agents, "
+                f"{len(self.draft_eligibles)} draft eligibles")
+
     def get_database_statistics(self) -> Dict[str, any]:
         """Get comprehensive database statistics."""
         stats = {
@@ -494,11 +562,61 @@ class DatabaseManager:
 
         return stats
 
+def _nhl_teams_populated(teams) -> bool:
+    """True when the NHL clubs already carry generated rosters."""
+    nhl = [t for t in (teams or [])
+           if getattr(t, "league_name", "National Hockey League")
+           == "National Hockey League"]
+    return bool(nhl) and all(
+        len(getattr(t, "roster", []) or []) >= 18 for t in nhl)
+
+
+def attach_existing_league(league) -> DatabaseManager:
+    """DatabaseManager view over an already-generated league (S1-1).
+
+    No population, no new draft class: indexes the players the generator
+    already placed and preserves league.draft_prospects / free agents.
+    """
+    db = DatabaseManager()
+    teams = list(getattr(league, "teams", []) or [])
+    pools = []
+    for t in teams:
+        pools += list(getattr(t, "roster", []) or [])
+        pools += list(getattr(t, "ahl_roster", []) or [])
+        pools += list(getattr(t, "prospects", []) or [])
+    db.free_agents = list(getattr(league, "free_agents", []) or [])
+    db.draft_eligibles = list(getattr(league, "draft_prospects", []) or [])
+    pools += db.free_agents + db.draft_eligibles
+    for pl in pools:
+        pid = getattr(pl, "id", None)
+        if pid is not None:
+            db.all_players[pid] = pl
+    db.prospects = [pl for t in teams
+                    for pl in (getattr(t, "prospects", []) or [])]
+    return db
+
+
 # Convenience function for main game integration
-def initialize_game_database(teams: List[Team]) -> DatabaseManager:
-    """Initialize the complete game database with all players and populate teams."""
+def initialize_game_database(teams: List[Team], league=None) -> DatabaseManager:
+    """Initialize the complete game database with all players and populate teams.
+
+    Split init from population (S1-1): when the league is already
+    generated/populated (wizard path), attach to it instead of
+    re-populating rosters and clobbering draft prospects.
+    """
+    if league is not None and _nhl_teams_populated(
+            getattr(league, "teams", teams)):
+        print("initialize_game_database: league already populated; attaching")
+        return attach_existing_league(league)
+    if _nhl_teams_populated(teams):
+        print("initialize_game_database: teams already populated; attaching")
+        class _Shim:  # minimal league-shaped view over bare teams
+            pass
+        shim = _Shim(); shim.teams = teams
+        shim.free_agents = []; shim.draft_prospects = []
+        return attach_existing_league(shim)
     print("Initializing game database...")
-    
+
     db_manager = DatabaseManager()
     
     # Initialize player database

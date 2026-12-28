@@ -1,45 +1,68 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
-"""Televised draft lottery (additive, spectacle wave).
+"""Televised draft lottery + expansion top-3 pin.
 
-Real NHL rules (2022+): the bottom 11 teams by regular-season points are
-eligible; two weighted draws decide #1 and #2 overall (the first-draw
-winner is excluded from the second draw). Picks 3-16 fall by reverse
-standings. A traded pick keeps its ORIGINAL team's lottery slot.
+Base rules (real NHL, 2022+): the bottom 11 teams by regular-season
+points are eligible; weighted draws decide the top picks (a drawn
+team is excluded from later draws); the rest of the non-playoff pool
+falls by reverse standings. A traded pick keeps its ORIGINAL team's
+lottery slot.
+
+Expansion rule (Puck Dynasty, pinned top-3)
+-------------------------------------------
+In an expansion club's FIRST entry draft -- the draft recorded at
+expansion time (``entry_draft_year`` in the expansion history, i.e.
+the summer before its inaugural season) -- its first-round slot is
+pinned inside the top 3:
+
+* The expansion club does not seed by standings (it has played no
+  games; a 0-point row must not make it the "worst" team). It enters
+  the draw with shares equal to the 3rd-worst seed (11.5 shares,
+  alongside the bottom 11's published shares; win-#1 odds shown are
+  shares normalized over the enlarged pool).
+* Picks 1-3 are drawn without replacement, EXCEPT that whenever the
+  remaining top-3 slots equal the number of undrawn expansion clubs,
+  those slots are forced to the expansion club(s). One expansion
+  club therefore picks #1, #2, or #3 -- never lower. Two expansion
+  clubs in one draft both land in the top 3 (a non-expansion club
+  can then only take #1).
+* Picks 4..N (the rest of the non-playoff pool) fall by reverse
+  standings among non-expansion clubs.
+* Rounds 2-7: the expansion club's slot is pinned 3rd in each round
+  (2nd and 3rd when two clubs expand together), like the real
+  Vegas/Seattle subsequent-round slot.
+* The pin follows the pick: if the expansion club trades its
+  first-rounder, the acquiring club selects in the pinned slot.
+* From its second entry draft on, the club seeds by standings like
+  everyone else. Pre-lottery projections (draft order before the
+  draw) show the expansion club at its pinned slot (#3, or #2/#3).
 
 Public API:
-- run_lottery(league, year, rng=None) -> reveal rows (picks 1..16), each
-  {pick, team, original_team, odds_pct, movement}. Persists to
-  league.lottery_results[year] (idempotent -- re-running returns the
-  stored rows).
-- lottery_reveal_text(rows) -> short plain-text summary for the inbox.
-- LotteryRevealView(ctk.CTkFrame): the televised countdown, 16 -> 1,
-  as a Tier-1 screen (show_screen "draft_lottery"). In-progress reveal
-  progress writes through to app.pending_sessions["draft_lottery"].
+- run_lottery(league, year, rng=None) -> reveal rows, each {pick,
+  team, original_team, odds_pct, movement, expansion,
+  pinned_top3}. Persists to league.lottery_results[year]
+  (idempotent -- re-running returns the stored rows).
+- expansion_teams_for_year(league, year) / expansion_lottery_rules()
+- projected_round1_names / round_slot_positions: draft-order slots
+  (lottery rows when drawn, pinned projection before, rounds 2-7).
+- lottery_reveal_text(rows) -> plain-text summary for the inbox.
+- LotteryRevealView: the televised countdown as a Tier-1 screen
+  (show_screen "draft_lottery"), with the expansion rule on screen.
 
 Wiring:
-- game_classes.League.simulate_draft_lottery delegates here (real odds);
-  League.get_draft_order applies the round-1 reorder.
-- main.py runs it on lottery day (May 8) and delivers the inbox card with
-  a "watch the reveal" action; the reveal window routes into Draft
-  Central when finished.
+- game_classes.League.simulate_draft_lottery delegates here;
+  League.get_draft_order sorts every round by round_slot_positions.
+- expansion_live records entry_draft_year; main.py runs the lottery
+  on lottery day (May 8) and delivers the inbox card.
 """
 
+import importlib  # R18 deferred Tk-module imports
 import random
 from typing import Any, Dict, List, Optional
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 
 try:
-    # R18: importlib, not a static import -- the bundle hard-excludes
-    # customtkinter and PyInstaller follows every static import statement.
     ctk = importlib.import_module("customtkinter")
-except ImportError:
-    # Headless environments (sim bots, servers) don't have customtkinter.
-    # The lottery logic (run_lottery/lottery_reveal_text) is pure Python;
-    # only LotteryRevealView needs the GUI toolkit. Import must not fail
-    # headless -- without this the offseason draft lottery is silently
-    # skipped and the season-transition stalls.
-    ctk = None
+except Exception:  # pure-logic use (QA/headless) without the UI stack
+    ctk = None  # type: ignore
 
 # Reverse-standings rank (1 = worst) -> odds %. Real NHL numbers.
 LOTTERY_ODDS: List[float] = [
@@ -48,6 +71,28 @@ LOTTERY_ODDS: List[float] = [
 
 LOTTERY_DAY_MONTH = 5
 LOTTERY_DAY_DAY = 8
+
+#: Expansion pin: guaranteed top-3 in its first entry draft, entering
+#: the draw with the 3rd seed's shares (real Vegas/Seattle shape,
+#: with the floor raised from 5th/6th to 3rd by design).
+EXPANSION_PIN = 3
+EXPANSION_SHARES = LOTTERY_ODDS[2]  # 11.5
+
+
+def expansion_lottery_rules(names: Optional[List[str]] = None,
+                            year: Optional[int] = None) -> str:
+    """The expansion lottery rule in one player-readable paragraph.
+    Used by the wizard, the reveal screen, the inbox and the docs
+    so every surface states the same rule."""
+    who = ", ".join(names) if names else "An expansion club"
+    when = f"the {year} entry draft" if year else "its first entry draft"
+    return (
+        f"Expansion rule: {who} is pinned inside the top 3 in "
+        f"{when}. It does not seed by standings (no games played); "
+        f"it enters the draw with the 3rd seed's shares "
+        f"({EXPANSION_SHARES:.1f}) and can win #1 or #2, but can "
+        f"never fall below #3. Rounds 2-7 are pinned 3rd in each "
+        f"round. If the pick is traded, the pin travels with it.")
 
 
 def _team_name(t: Any) -> str:
@@ -87,11 +132,126 @@ def _seed_key(league: Any, team: Any):
     return (_points(league, team), _wins(league, team))
 
 
-def eligible_teams(league: Any) -> List[Any]:
-    """Bottom 11 NHL teams by regular-season points (worst first)."""
-    teams = _nhl_teams(league)
+def expansion_teams_for_year(league: Any, year: int) -> List[Any]:
+    """Expansion clubs whose FIRST entry draft is ``year``, in
+    expansion-record order. Sources, in order: the persisted
+    expansion history (entry_draft_year, or season_year+1 for older
+    records) and the team attribute stamped at execution. Relocated
+    clubs are followed by their current name in the history."""
+    by_name = {_team_name(t): t for t in _nhl_teams(league)}
+    ordered: List[Any] = []
+    seen = set()
+
+    def _add(name):
+        team = by_name.get(str(name or ""))
+        if team is not None and _team_name(team) not in seen:
+            seen.add(_team_name(team))
+            ordered.append(team)
+
+    try:
+        state = getattr(league, "revolutionary_state", None) or {}
+        history = ((state.get("expansion") or {}).get("history")
+                   or []) if isinstance(state, dict) else []
+    except Exception:
+        history = []
+    for record in history or []:
+        if not isinstance(record, dict):
+            continue
+        entry_year = record.get("entry_draft_year")
+        if entry_year is None:
+            try:
+                entry_year = int(record.get("season_year")) + 1
+            except (TypeError, ValueError):
+                continue
+        if int(entry_year) != int(year):
+            continue
+        for entry in record.get("teams") or []:
+            if isinstance(entry, dict):
+                _add(entry.get("team"))
+    for team in _nhl_teams(league):
+        try:
+            if int(getattr(team, "expansion_entry_draft_year", 0)
+                   or 0) == int(year):
+                _add(_team_name(team))
+        except (TypeError, ValueError):
+            continue
+    return ordered[:EXPANSION_PIN - 1] if len(ordered) > 2 else ordered
+
+
+def _reverse_standings(league: Any,
+                       exclude_names=frozenset()) -> List[Any]:
+    teams = [t for t in _nhl_teams(league)
+             if _team_name(t) not in exclude_names]
     teams.sort(key=lambda t: _seed_key(league, t))
-    return teams[:11]
+    return teams
+
+
+def eligible_teams(league: Any, year: Optional[int] = None) -> List[Any]:
+    """Bottom 11 NHL teams by regular-season points (worst first).
+    With ``year``, expansion clubs in their pinned first draft are
+    excluded from standings seeding -- they enter separately."""
+    exclude = frozenset()
+    if year is not None:
+        exclude = frozenset(
+            _team_name(t) for t in expansion_teams_for_year(league, year))
+    return _reverse_standings(league, exclude)[:11]
+
+
+def _pinned_insert(names: List[str], expansion_names: List[str]
+                   ) -> List[str]:
+    """Insert expansion names at their pinned slots (top-3 in round
+    1 projection / 3rd in later rounds): one club at #3, two at
+    #2/#3, ahead of the reverse-standings list."""
+    if not expansion_names:
+        return list(names)
+    at = max(0, EXPANSION_PIN - len(expansion_names))
+    return list(names[:at]) + list(expansion_names) + list(names[at:])
+
+
+def projected_round1_names(league: Any, year: int) -> List[str]:
+    """Pre-lottery round-1 order (all NHL clubs): reverse standings
+    with expansion club(s) pinned at #3 (or #2/#3). This is what
+    draft-order projections and pick-protection checks use before
+    the draw; after the draw the stored rows govern the pool."""
+    exp_names = [_team_name(t)
+                 for t in expansion_teams_for_year(league, year)]
+    rest = [_team_name(t) for t in _reverse_standings(
+        league, frozenset(exp_names))]
+    return _pinned_insert(rest, exp_names)
+
+
+def round_slot_positions(league: Any, year: int,
+                         round_num: int) -> Dict[str, int]:
+    """{original_team: slot} for one round of ``year``'s entry draft.
+
+    Round 1: stored lottery rows for the non-playoff pool, then the
+    remaining clubs in projected order; before the draw, the pinned
+    projection. Rounds 2-7: reverse standings with the expansion
+    slot pinned 3rd (2nd/3rd for two clubs)."""
+    exp_names = [_team_name(t)
+                 for t in expansion_teams_for_year(league, year)]
+    if round_num and int(round_num) > 1:
+        rest = [_team_name(t) for t in _reverse_standings(
+            league, frozenset(exp_names))]
+        order = _pinned_insert(rest, exp_names)
+        return {name: i + 1 for i, name in enumerate(order)}
+    projected = projected_round1_names(league, year)
+    rows = []
+    try:
+        stored = getattr(league, "lottery_results", None) or {}
+        for key, value in stored.items():
+            if int(key) == int(year):
+                rows = list(value or [])
+                break
+    except Exception:
+        rows = []
+    if not rows:
+        return {name: i + 1 for i, name in enumerate(projected)}
+    drawn = [r.get("original_team") for r in
+             sorted(rows, key=lambda r: r.get("pick", 0))
+             if r.get("original_team")]
+    order = drawn + [n for n in projected if n not in drawn]
+    return {name: i + 1 for i, name in enumerate(order)}
 
 
 def _current_owner_name(league: Any, original_name: str, year: int) -> str:
@@ -125,48 +285,75 @@ def _weighted_draw(cands: List[Any], weights: List[float],
 
 def run_lottery(league: Any, year: int,
                 rng: Optional[random.Random] = None) -> List[Dict[str, Any]]:
-    """Run the lottery (or return the stored result). Real weighted odds."""
-    rng = rng or random.Random()
+    """Run the lottery (or return the stored result).
+
+    Without expansion this is the real NHL draw. With expansion
+    club(s) in their first draft, picks 1-3 are drawn with the
+    top-3 pin described in the module docstring."""
+    rng = rng or random  # career stream (rng_state.py)
     stored = getattr(league, "lottery_results", None) or {}
     if year in stored and stored[year]:
         return list(stored[year])
 
-    elig = eligible_teams(league)
+    exp_teams = expansion_teams_for_year(league, year)
+    exp_names = [_team_name(t) for t in exp_teams]
+    elig = eligible_teams(league, year)
     if len(elig) < 2:
         return []
 
-    odds = LOTTERY_ODDS[:len(elig)]
-    first = _weighted_draw(elig, odds, rng)
-    rest = [t for t in elig if t is not first]
-    rest_odds = [odds[elig.index(t)] for t in rest]
-    # Renormalize the second draw over the remaining teams.
-    second = _weighted_draw(rest, rest_odds, rng)
+    shares: Dict[str, float] = {}
+    for team, odds in zip(elig, LOTTERY_ODDS):
+        shares[_team_name(team)] = odds
+    for name in exp_names:
+        shares[name] = EXPANSION_SHARES
+    total_shares = sum(shares.values())
 
-    # Reverse-standings rank among ALL NHL teams (pre-lottery pick).
-    # Same tiebreak as eligibility so pre_rank and odds agree on ties.
-    all_sorted = sorted(_nhl_teams(league),
-                        key=lambda t: _seed_key(league, t))
-    pre_rank = {_team_name(t): i + 1 for i, t in enumerate(all_sorted)}
+    # Draw the top 3 without replacement, forcing expansion club(s)
+    # in when the remaining top-3 slots would otherwise exclude one.
+    # With no expansion this reduces to: draws for #1/#2, then the
+    # best remaining reverse-standings club at #3 -- the real rules
+    # (picks 3+ by standings), because the candidate pool for the
+    # third slot is then restricted to the standings leader.
+    drawn: List[str] = []
+    candidates = [_team_name(t) for t in elig] + list(exp_names)
+    for pick in (1, 2, 3):
+        remaining = [n for n in candidates if n not in drawn]
+        undrawn_exp = [n for n in exp_names if n not in drawn]
+        slots_left = EXPANSION_PIN - pick + 1
+        if undrawn_exp and slots_left <= len(undrawn_exp):
+            pool = undrawn_exp  # pinned: expansion takes this slot
+        elif pick == 3 and not exp_names:
+            pool = remaining[:1]  # no third draw in the real rules
+        else:
+            pool = remaining
+        drawn.append(_weighted_draw(
+            pool, [shares[n] for n in pool], rng))
 
-    winners = [_team_name(first), _team_name(second)]
-    # Picks 3-16: remaining teams by reverse standings.
-    tail = [_team_name(t) for t in all_sorted
-            if _team_name(t) not in winners][:14]
+    all_nhl = _nhl_teams(league)
+    pool_size = max(EXPANSION_PIN, len(all_nhl) - 16)
+    tail = [_team_name(t) for t in _reverse_standings(
+        league, frozenset(exp_names))
+        if _team_name(t) not in drawn][:pool_size - EXPANSION_PIN]
+    order = drawn + tail
+
+    projected = projected_round1_names(league, year)
+    pre_rank = {name: i + 1 for i, name in enumerate(projected)}
 
     rows: List[Dict[str, Any]] = []
-    _elig_names = [_team_name(t) for t in elig]
-    for pos, name in enumerate(winners + tail, start=1):
+    for pos, name in enumerate(order, start=1):
         pre = pre_rank.get(name, pos)
-        try:
-            odds_pct = odds[_elig_names.index(name)]
-        except ValueError:
-            odds_pct = 0.0  # picks 12-16 by standings: outside the lottery
+        share = shares.get(name, 0.0)
+        # odds_pct is the win-#1 probability: published odds without
+        # expansion (shares already sum to 100), normalized with it.
+        odds_pct = (share / total_shares * 100.0) if share else 0.0
         rows.append({
             "pick": pos,
             "team": _current_owner_name(league, name, year),
             "original_team": name,
             "odds_pct": round(odds_pct, 1),
             "movement": pre - pos,  # + = jumped up
+            "expansion": name in exp_names,
+            "pinned_top3": name in exp_names,
         })
 
     try:
@@ -183,11 +370,15 @@ def lottery_reveal_text(rows: List[Dict[str, Any]], year: int) -> str:
     if not rows:
         return "The draft lottery could not be held."
     lines = [f"The {year} NHL Draft Lottery is complete. The televised "
-             f"reveal ran down from 16 to 1:"]
+             f"reveal ran down from {len(rows)} to 1:"]
     for r in rows:
         mv = r["movement"]
         arrow = f" (+{mv} ▲)" if mv > 0 else (f" ({mv} ▼)" if mv < 0 else "")
-        lines.append(f"#{r['pick']}: {r['team']}{arrow}")
+        tag = " [expansion, pinned top 3]" if r.get("expansion") else ""
+        lines.append(f"#{r['pick']}: {r['team']}{arrow}{tag}")
+    exp_names = [r["original_team"] for r in rows if r.get("expansion")]
+    if exp_names:
+        lines.append(expansion_lottery_rules(exp_names, year))
     return "\n".join(lines)
 
 
@@ -198,6 +389,12 @@ def reaction_line(row: Dict[str, Any]) -> str:
     +/- number (never color alone) on the results board.
     """
     mv, team, pick = row["movement"], row["team"], row["pick"]
+    if row.get("expansion"):
+        if pick == 1:
+            return (f"{team} wins the lottery \u2014 the expansion "
+                    f"club picks #1 overall!")
+        return (f"{team} lands at #{pick} \u2014 the expansion "
+                f"club's pinned top-3 slot.")
     if pick == 1:
         return f"{team} wins the lottery \u2014 #1 overall!"
     if pick == 2:
@@ -247,13 +444,7 @@ def apply_user_reactions(app: Any, rows: List[Dict[str, Any]]) -> None:
 # The televised reveal window
 # ---------------------------------------------------------------------------
 
-# LotteryRevealView base: ctk.CTkFrame when the GUI toolkit is present,
-# plain object headless (the view is never instantiated without a GUI --
-# the lottery sim logic above doesn't touch it).
-_LotteryRevealViewBase = ctk.CTkFrame if ctk is not None else object
-
-
-class LotteryRevealView(_LotteryRevealViewBase):
+class LotteryRevealView(ctk.CTkFrame if ctk is not None else object):
     """Broadcast-style countdown reveal, picks 16 -> 1, as a Tier-1 screen.
 
     Same televised countdown behavior as the old InGamePopup window, now
@@ -328,8 +519,15 @@ class LotteryRevealView(_LotteryRevealViewBase):
         hdr = ctk.CTkFrame(scroll, fg_color="transparent")
         hdr.pack(fill="x", padx=24, pady=(18, 4))
         heading(hdr, "NHL Draft Lottery", size=22).pack(anchor="w")
-        body(hdr, f"{year} \u00b7 The televised reveal \u00b7 picks 16 to 1",
+        body(hdr, f"{year} \u00b7 The televised reveal \u00b7 "
+                  f"picks {len(self._rows)} to 1",
              dim=True, size=12).pack(anchor="w", pady=(2, 0))
+        _exp = [r["original_team"] for r in self._rows
+                if r.get("expansion")]
+        if _exp:
+            body(hdr, expansion_lottery_rules(_exp, year),
+                 dim=True, size=12, wraplength=scaled(640),
+                 justify="left").pack(anchor="w", pady=(6, 0))
 
         # Stage: the current pick.
         stage = ctk.CTkFrame(scroll, fg_color=PANEL, corner_radius=12,
@@ -397,8 +595,10 @@ class LotteryRevealView(_LotteryRevealViewBase):
         self._revealed.append(row)
         mv = row["movement"]
         arrow = f"  +{mv} ▲" if mv > 0 else (f"  {mv} ▼" if mv < 0 else "")
-        odds = (f"{row['odds_pct']:.1f}% odds" if row["odds_pct"] > 0
-                else "outside the lottery")
+        odds = (f"{row['odds_pct']:.1f}% odds to win #1"
+                if row["odds_pct"] > 0 else "outside the lottery")
+        if row.get("expansion"):
+            odds += " \u00b7 expansion, pinned top 3"
         self._pick_var.set(f"Pick {row['pick']}")
         self._team_var.set(row["team"])
         self._detail_var.set(f"{odds}{arrow}\n{reaction_line(row)}")
@@ -431,6 +631,8 @@ class LotteryRevealView(_LotteryRevealViewBase):
         heading(r, f"#{row['pick']}", size=12,
                 text_color=GOLD).pack(side="left", padx=(8, 10))
         label = row["team"]
+        if row.get("expansion"):
+            label += "  (expansion, pinned top 3)"
         body(r, label, size=12).pack(side="left")
         body(r, mv_txt, size=12, text_color=mv_color).pack(
             side="right", padx=8)

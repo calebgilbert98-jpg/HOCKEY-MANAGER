@@ -1,3 +1,22 @@
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 # day_sim_loading.py
 #
@@ -13,8 +32,6 @@
 #
 # All methods are try/except guarded and never raise.
 
-import tkinter as tk
-from tkinter import ttk
 
 
 class DaySimLoadingOverlay:
@@ -51,17 +68,17 @@ class DaySimLoadingOverlay:
 
     def _build(self, parent):
         # Color scheme matches the app's dark theme
+        # fix2 lane B: pinned modern_ui values (BG_ELEVATED/TEXT_PRIMARY/
+        # ACCENT, BODY=(12,normal) via ui_scale) instead of importing
+        # the Tk modern_ui module into the native bundle closure.
+        bg = '#16161a'
+        fg = '#ffffff'
+        accent = '#3B82F6'
         try:
-            from modern_ui import AppColors, AppFonts
-            bg = AppColors.BG_ELEVATED
-            fg = AppColors.TEXT_PRIMARY
-            accent = AppColors.ACCENT
-            font_status = AppFonts.BODY
+            from ui_scale import get as _getfont
+            font_status = _getfont("Segoe UI", 12, "normal")
         except Exception:
-            bg = '#1e1e1e'
-            fg = '#ffffff'
-            accent = '#3B82F6'
-            font_status = ("Segoe UI", 10)
+            font_status = ("Segoe UI", 12, "normal")
 
         win = tk.Toplevel(parent) if parent else tk.Tk()
         self._window = win
@@ -162,15 +179,14 @@ class DaySimLoadingOverlay:
             if win is None or not bool(win.winfo_exists()):
                 return
             if on and self._hint_label is None:
+                # fix2 lane B: pinned modern_ui values (see _build).
+                bg = '#16161a'
+                fg = '#a1a1aa'
                 try:
-                    from modern_ui import AppColors, AppFonts
-                    bg = AppColors.BG_ELEVATED
-                    fg = AppColors.TEXT_SECONDARY
-                    font_hint = AppFonts.CAPTION
+                    from ui_scale import get as _getfont
+                    font_hint = _getfont("Segoe UI", 9, "normal")
                 except Exception:
-                    bg = '#1e1e1e'
-                    fg = '#aaaaaa'
-                    font_hint = ("Segoe UI", 9)
+                    font_hint = ("Segoe UI", 9, "normal")
                 try:
                     self._hint_label = tk.Label(
                         win, text="Auto-advancing — press ESC to stop",

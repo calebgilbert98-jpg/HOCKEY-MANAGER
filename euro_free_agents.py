@@ -10,12 +10,12 @@ sign them through the NORMAL contract/FA systems.
 
 TUNING (per Chris, 2026-09-28 -- the pool must be THIN):
 - Batch: 4-8 players per offseason, weighted small (expected ~5.0/year).
-- ~75% are clear AHL/tweener organizational depth (overall 70-77):
+- ~75% are clear AHL/tweener organizational depth (overall 66-73):
   nobody worth an NHL contract; lotto tickets at best.
-- ~23% are NHL gambles (overall 78-83): 0-1 per year is even worth an
+- ~23% are NHL gambles (overall 74-79): 0-1 per year is even worth an
   NHL-contract gamble ("might become a 13th forward").
 - ~10% per offseason, ONE impact player (top-6 F / top-4 D / starting
-  goalie, overall 84-89). Pure probability -- no schedule/counter --
+  goalie, overall 80-85). Pure probability -- no schedule/counter --
   so it lands roughly once every 8-12 years. A rare treat, not a flood.
 - 10-year expectation: ~50 players, ~39 depth, ~9 gambles, ~1 impact.
   Real NHL contributors from this pool over a decade: a handful.
@@ -85,20 +85,25 @@ EURO_NATIONS = list(NATIONALITY_SOURCE.keys())
 
 # Per-player tier rolls. Impact stars are NOT rolled per player -- they are
 # one 10%/offseason roll in generate_euro_free_agents (see below).
+# GEN-INFLATION TUNE (2026-12-24): overall bands shifted -4 with the
+# deflated generation curve (85+ is now the star tier; an 84-89 impact
+# Euro would have been a top-10 player league-wide). Measured before:
+# 40 batches / 210 players, 1 at 85+, 6 at 80+, max 88 -- the pool was
+# already thin; this keeps it thin on the new scale.
 QUALITY_TIERS = {
     # Clear AHL/tweener material: organizational depth, not NHL options.
-    "depth":  {"share": 0.79, "overall": (70, 77), "grades": ["C+", "C", "C-", "B-"]},
+    "depth":  {"share": 0.79, "overall": (66, 73), "grades": ["C+", "C", "C-", "B-"]},
     # Worth an NHL-contract gamble: 13th-forward / 7th-D / backup lotto.
     # ~0.95 of these per year => a typical year has 0-1 such gambles.
-    "gamble": {"share": 0.19, "overall": (78, 83), "grades": ["B-", "C+"]},
+    "gamble": {"share": 0.19, "overall": (74, 79), "grades": ["B-", "C+"]},
 }
 
 # Chance of one genuine impact player (top-6 F / top-4 D / starting
-# goalie, overall 84-89, grade A-/B+) appearing in a given offseason.
+# goalie, overall 80-85, grade A-/B+) appearing in a given offseason.
 # 0.10/year => ~1 every 8-12 years. Pure probability, NOT a
 # counter/schedule (Chris: a rare treat, never on rails).
 IMPACT_PROBABILITY = 0.10
-IMPACT_OVERALL = (84, 89)
+IMPACT_OVERALL = (80, 85)
 IMPACT_GRADES = ["A-", "B+"]
 
 # Batch size: small, weighted toward 4-5. Expected value ~5.0/year.
@@ -159,25 +164,26 @@ def _roll_tier(rng: random.Random) -> str:
     return rng.choices(tiers, weights=weights, k=1)[0]
 
 
-# overall_rating() is a true weighted mean: each position formula's weights
-# sum to exactly 1.0 (normalized in game_classes.py, Oct 2026). To land a
-# target overall, the underlying attributes are set to the target directly.
+# overall_rating() is NOT a plain average: each position formula's weights
+# sum to more than 1 (measured from game_classes.py: CENTER 1.10,
+# LW/RW 1.20, LD/RD/D 1.16, GOALIE 1.00). To land a target overall, the
+# underlying attributes must be divided by the position's weight sum.
 POSITION_WEIGHT_SUM = {
-    PlayerPosition.CENTER: 1.0,
-    PlayerPosition.LEFT_WING: 1.0,
-    PlayerPosition.RIGHT_WING: 1.0,
-    PlayerPosition.LEFT_DEFENSE: 1.0,
-    PlayerPosition.RIGHT_DEFENSE: 1.0,
-    PlayerPosition.DEFENSE: 1.0,
-    PlayerPosition.GOALIE: 1.0,
+    PlayerPosition.CENTER: 1.10,
+    PlayerPosition.LEFT_WING: 1.20,
+    PlayerPosition.RIGHT_WING: 1.20,
+    PlayerPosition.LEFT_DEFENSE: 1.16,
+    PlayerPosition.RIGHT_DEFENSE: 1.16,
+    PlayerPosition.DEFENSE: 1.16,
+    PlayerPosition.GOALIE: 1.00,
 }
 
 
 def _set_attributes(player: Player, target: int, rng: random.Random) -> None:
     """Pin rating attributes so overall_rating() lands at `target`.
 
-    The rating formulas are weighted sums whose weights total 1.0, so the
-    attributes are set to the target (+/- small jitter)."""
+    The rating formulas are weighted sums whose weights exceed 1, so the
+    attributes are set to target / weight_sum (+/- small jitter)."""
     wsum = POSITION_WEIGHT_SUM.get(player.primary_position, 1.0)
     base = target / wsum
     for attr in RATING_ATTRS:
@@ -305,9 +311,11 @@ def generate_euro_free_agents(league, year: int,
     Returns new Player objects (fresh ids -- never pulled from
     league.draft_prospects). Deterministic when rng_seed is pinned.
     """
-    rng = random.Random(rng_seed)
+    rng = random.Random(rng_seed) if rng_seed is not None else random
+    _career_rng_state = random.getstate() if rng_seed is not None else None
     if rng_seed is not None:
-        random.seed(rng_seed)  # draft_generator names + Player factories
+        random.seed(rng_seed)  # draft_generator names + Player factories;
+        # career stream restored at return (rng_state.py)
 
     batch_size = rng.choices(BATCH_SIZE_CHOICES,
                              weights=BATCH_SIZE_WEIGHTS, k=1)[0]
@@ -333,6 +341,8 @@ def generate_euro_free_agents(league, year: int,
     if impact:
         _upgrade_to_impact(rng.choice(players), rng)
 
+    if _career_rng_state is not None:
+        random.setstate(_career_rng_state)
     return players
 
 
@@ -454,7 +464,7 @@ def rng_seed_default(league, year: int) -> Optional[int]:
     hook is ever evaluated twice for the same offseason."""
     try:
         name = getattr(league, "league_name", "") or ""
-        return (abs(hash((name, year))) % (2 ** 31)) or 1
+        return (__import__('zlib').crc32(f'{name}|{year}'.encode()) % (2 ** 31)) or 1
     except Exception:
         return None
 

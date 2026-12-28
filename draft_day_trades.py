@@ -34,9 +34,8 @@ Entry points:
       board (contenders -> readiness, rebuilders -> ceiling).
 """
 
+import importlib  # R18 deferred Tk-module imports
 import random
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 
 # Potential grade -> numeric ceiling (mirrors the draft board's grade scale).
 _GRADE_SCORE = {
@@ -48,30 +47,43 @@ _GRADE_SCORE = {
 
 
 def grade_score(grade):
-    """Numeric ceiling for a potential grade like 'A-' (0-10)."""
+    """Numeric ceiling for a potential grade like 'A-' (0-10).
+
+    Unknown grade -> 0.0 (F-level), never a guessed mid rung: the old
+    5.0 default priced an unknown grade as a B- (bare-grade bug class).
+    Monotonic across all twelve ladder rungs (D- is a legacy extra)."""
     try:
-        return _GRADE_SCORE.get(str(grade or '').strip().upper(), 5.0)
+        return _GRADE_SCORE.get(str(grade or '').strip().upper(), 0.0)
     except Exception:
-        return 5.0
+        return 0.0
 
 
-def franchise_pick_multiplier(prospect, priority):
+def franchise_pick_multiplier(prospect, priority, team=None):
     """Board tilt from franchise situation. 1.0 = neutral.
 
     Contenders draft for readiness (higher current overall); rebuilders draft
     for ceiling (higher potential grade). Kept modest so BPA still rules.
-    """
+    Both reads are the PICKING club's belief (pass 3 lane B: was sealed
+    true overall / public consensus grade for every club).  No team ->
+    league-book belief, still never truth."""
     try:
         pname = getattr(priority, 'value', priority)
         if pname == 'contend':
             try:
-                ovr = float(prospect.overall_rating())
+                from scouting_profiles import belief_overall_fail_closed
+                ovr = float(belief_overall_fail_closed(prospect,
+                                                       team=team))
             except Exception:
                 return 1.0
             # ~0.97 for a 55-ovr prospect, ~1.06 for a 65-ovr one.
             return 0.90 + 0.11 * max(0.0, min(1.0, (ovr - 50.0) / 20.0)) + 0.07
         if pname == 'rebuild':
-            ceiling = grade_score(getattr(prospect, 'potential_grade', ''))
+            try:
+                from scouting_profiles import perceived_potential_grade
+                ceiling = grade_score(
+                    perceived_potential_grade(prospect, team=team))
+            except Exception:
+                ceiling = 0.0
             # ~0.97 for a C prospect, ~1.06 for an A prospect.
             return 0.90 + 0.16 * max(0.0, min(1.0, ceiling / 10.0))
     except Exception:
@@ -385,16 +397,25 @@ def _trade_up_target(team, overall, board, priority_name):
         gap = (getattr(p, 'draft_ranking', 0) or 0) - at_slot_rank
         if gap < gap_needed:
             continue
-        if priority_name == 'rebuild' and grade_score(
-                getattr(p, 'potential_grade', '')) < 8.0:
-            continue
+        # Trade-up gates price the chasing club's belief, not the
+        # consensus grade / sealed overall (pass 3 lane B).
+        if priority_name == 'rebuild':
+            try:
+                from scouting_profiles import perceived_potential_grade
+                _belief_g = perceived_potential_grade(p, team=team)
+            except Exception:
+                _belief_g = ''
+            if grade_score(_belief_g) < 8.0:
+                continue
         if priority_name == 'contend':
             try:
-                if float(p.overall_rating()) < 56.0:
+                from scouting_profiles import belief_overall_fail_closed
+                if float(belief_overall_fail_closed(p, team=team)) < 56.0:
                     continue
             except Exception:
                 continue
-        score = gap * franchise_pick_multiplier(p, priority_name)
+        score = gap * franchise_pick_multiplier(p, priority_name,
+                                                team=team)
         score += random.uniform(-0.5, 0.5)
         if best is None or score > best[0]:
             best = (score, proj, p)
@@ -523,14 +544,18 @@ def _shop_veterans(seller, league, year, order, app, ai_manager):
     pname = _priority_name(_priority_of(seller, ai_manager))
     if pname != 'rebuild':
         return None
+    # Own roster: belief_overall is exact by design for own players,
+    # so this is the same read through the fog boundary (no sealed
+    # overall_rating() call sites left in this module).
+    from scouting_profiles import belief_overall_fail_closed as _bofc_vet
     veterans = []
     for p in getattr(seller, 'roster', []) or []:
         try:
-            if p.age > 28 and p.overall_rating() > 75:
+            if p.age > 28 and _bofc_vet(p, team=seller) > 75:
                 veterans.append(p)
         except Exception:
             continue
-    veterans.sort(key=lambda p: p.overall_rating(), reverse=True)
+    veterans.sort(key=lambda p: _bofc_vet(p, team=seller), reverse=True)
     for vet in veterans[:2]:
         vpos = _pos_of(vet)
         # Buyers: contenders holding a late 1st with a matching need.
@@ -920,8 +945,8 @@ def _incoming_call_dialog(view, caller, gives, gets, prosp, overall, why):
 
     # Value bar: qualitative, no raw slot numbers.
     try:
-        v_in = sum(te.asset_value(_a) for _a in gives)
-        v_out = sum(te.asset_value(_a) for _a in gets)
+        v_in = sum(te.asset_value(_a, perceiver_team=view.app.user_team) for _a in gives)
+        v_out = sum(te.asset_value(_a, perceiver_team=view.app.user_team) for _a in gets)
         share = (v_in / (v_in + v_out)) if (v_in + v_out) > 0 else 0.5
     except Exception:
         share = 0.5
@@ -1205,8 +1230,8 @@ def incoming_offer_for_user(view):
             _lines += ["", "YOU RECEIVE:"]
             _lines += ["\u2022  " + te.asset_label(_a) for _a in _gives]
             try:
-                _v_in = sum(te.asset_value(_a) for _a in _gives)
-                _v_out = sum(te.asset_value(_a) for _a in _gets)
+                _v_in = sum(te.asset_value(_a, perceiver_team=view.app.user_team) for _a in _gives)
+                _v_out = sum(te.asset_value(_a, perceiver_team=view.app.user_team) for _a in _gets)
                 _share = (_v_in / (_v_in + _v_out)
                           if (_v_in + _v_out) > 0 else 0.5)
             except Exception:

@@ -240,25 +240,157 @@ AHL_TEAMS = [
     "San Diego Gulls", "Calgary Wranglers", "Bakersfield Condors", "Ontario Reign",
     "San Jose Barracuda", "Coachella Valley Firebirds", "Abbotsford Canucks", "Henderson Silver Knights"
 ]
+# Fictional name pools (beta11 lane C): common given names and generic
+# surnames of each country plus invented compounds -- no recognizable
+# NHL-player surnames (name_safety blocklist remains as backstop).
 EXTENDED_FIRST_NAMES = {
-    "Canada": ["Aiden", "Liam", "Noah", "Logan", "Ethan", "Jacob", "Nathan", "Connor", "William", "Jack", "Owen", "Ryan", "Matty", "Shane", "Brandt", "Cole", "Mason", "Lucas", "Isaac", "Dylan", "Carter", "Hunter", "Tyler", "Cameron", "Brendan", "Colton", "Garrett", "Austin", "Blake", "Brett", "Braden", "Cody", "Devon", "Dawson", "Griffin", "Jesse", "Jared", "Kyle", "Matt", "Quinn", "Reed", "Tanner", "Zach"],
-    "USA": ["Jackson", "Wyatt", "Carter", "Luke", "Brady", "Blake", "Hunter", "Zach", "Tyler", "Brock", "Chase", "Austin", "Cody", "Seth", "Trevor", "Jake", "Jeremy", "Cam", "Johnny", "Brady", "Mason", "Ethan", "Connor", "Ryan", "Cole", "Alex", "Drew", "Garrett", "Logan", "Parker", "Spencer", "Trent", "Wade", "Mitchell", "Kevin", "Shane", "Derek", "Brandon", "Dustin", "Craig", "Jared", "Kyle"],
-    "Sweden": ["Erik", "Oscar", "Elias", "Anton", "Oliver", "William", "Filip", "Gustav", "Victor", "Emil", "Rasmus", "Lucas", "Nils", "Simon", "Marcus", "Joel", "Adam", "Jakob", "Linus", "Hampus", "Isak", "Axel", "Hugo", "Noah", "Leo", "Theo", "Alexander", "Felix", "Wilmer", "Benjamin", "Ludvig", "Max", "Charlie", "Vincent", "Viggo", "Gabriel", "Melvin", "Melker", "Albin", "Arvid", "Sigge", "Dante"],
-    "Finland": ["Mikko", "Kaapo", "Patrik", "Joonas", "Lauri", "Aleksi", "Ville", "Juuso", "Eero", "Eetu", "Valtteri", "Miro", "Juha", "Janne", "Teuvo", "Sami", "Jari", "Artturi", "Jesse", "Kasperi", "Roope", "Aatu", "Joel", "Rasmus", "Niko", "Santtu", "Veeti", "Joona", "Topias", "Otto", "Onni", "Väinö", "Leevi", "Aku", "Niilo", "Eemil", "Aleksis", "Nooa", "Riku", "Tuukka", "Kasper", "Elmeri"],
-    "Russia": ["Andrei", "Sergei", "Vladimir", "Alexander", "Ivan", "Dmitri", "Mikhail", "Nikita", "Evgeni", "Pavel", "Maxim", "Yuri", "Igor", "Kirill", "Fyodor", "Ilya", "Artem", "Slava", "Vasili", "Denis", "Alexei", "Viktor", "Oleg", "Roman", "Anatoli", "Boris", "Leonid", "Valentin", "Grigory", "Stanislav", "Ruslan", "Vladislav", "Anton", "Konstantin", "Georgi", "Nikolai", "Pyotr", "Stepan", "Timur", "Yegor", "Zakhar", "Matvei"],
-    "Czech": ["Jakub", "Jan", "Tomáš", "David", "Pavel", "Martin", "Filip", "Petr", "Jiří", "Dominik", "Radek", "Marek", "Michal", "Lukáš", "Josef", "Roman", "Ondrej", "Daniel", "Karel", "Miroslav", "Vojtěch", "Adam", "Matěj", "Štěpán", "Václav", "Patrik", "Aleš", "Milan", "Zdeněk", "Libor", "Stanislav", "Vlastimil", "Jaroslav", "Miloslav", "Vladimír", "František", "Rudolf", "Bohumil", "Ladislav", "Oldřich", "Antonín", "Bedřich"],
-    "Other": ["Juraj", "Marco", "Leon", "Darnell", "Nico", "Moritz", "Nino", "Timo", "Kevin", "Rafael", "Dominik", "Christoph", "Manuel", "David", "Thomas", "Marco", "Anze", "Jonas", "Mats", "Leo", "Lars", "Sven", "Hans", "Franz", "Klaus", "Dieter", "Wolfgang", "Stefan", "Andreas", "Michael", "Christian", "Alexander", "Sebastian", "Tobias", "Florian", "Daniel", "Philipp", "Lukas", "Simon", "Paul", "Felix", "Maximilian"]
+    'Canada': ['Aiden', 'Liam', 'Noah', 'Logan', 'Ethan', 'Jacob', 'Nathan', 'Connor', 'William', 
+        'Jack', 'Owen', 'Ryan', 'Shane', 'Cole', 'Mason', 'Lucas', 'Isaac', 'Dylan', 'Carter', 
+        'Hunter', 'Tyler', 'Cameron', 'Brendan', 'Colton', 'Garrett', 'Austin', 'Blake', 'Brett', 
+        'Braden', 'Cody', 'Devon', 'Dawson', 'Griffin', 'Jesse', 'Jared', 'Kyle', 'Quinn', 'Reed', 
+        'Tanner', 'Zach', 'Brayden', 'Nolan', 'Gavin', 'Adam', 'Sean', 'Eric', 'Marc', 'Luc', 
+        'Pierre', 'Andre', 'Simon', 'Felix', 'Olivier', 'Hugo', 'Theo', 'Emile', 'Antoine', 
+        'Cedric', 'Maxime', 'Samuel', 'Gabriel', 'Raphael', 'Thomas', 'Nicolas', 'Vincent', 
+        'Alexis'],
+    'USA': ['Jackson', 'Wyatt', 'Carter', 'Luke', 'Brady', 'Blake', 'Hunter', 'Zach', 'Tyler', 
+        'Brock', 'Chase', 'Austin', 'Cody', 'Seth', 'Trevor', 'Jake', 'Jeremy', 'Cam', 'Mason', 
+        'Ethan', 'Connor', 'Ryan', 'Cole', 'Alex', 'Drew', 'Garrett', 'Logan', 'Parker', 'Spencer', 
+        'Trent', 'Wade', 'Mitchell', 'Kevin', 'Shane', 'Derek', 'Brandon', 'Dustin', 'Craig', 
+        'Jared', 'Kyle', 'Nolan', 'Gavin', 'Owen', 'Caleb', 'Henry', 'Isaac', 'Jonas', 'Grant', 
+        'Felix', 'Miles', 'Reid', 'Bennett', 'Brooks', 'Hudson', 'Landon', 'Everett', 'Asher', 
+        'Silas', 'Jude', 'Micah', 'Tobias', 'Jonah', 'Elias', 'Amos'],
+    'Sweden': ['Erik', 'Oscar', 'Elias', 'Anton', 'Oliver', 'William', 'Filip', 'Gustav', 'Victor', 
+        'Emil', 'Rasmus', 'Lucas', 'Nils', 'Simon', 'Marcus', 'Joel', 'Adam', 'Jakob', 'Linus', 
+        'Hampus', 'Isak', 'Axel', 'Hugo', 'Noah', 'Leo', 'Theo', 'Alexander', 'Felix', 'Wilmer', 
+        'Benjamin', 'Ludvig', 'Max', 'Charlie', 'Vincent', 'Viggo', 'Gabriel', 'Melvin', 'Melker', 
+        'Albin', 'Arvid', 'Dante', 'Casper', 'Elis', 'Vide', 'Milton', 'Love', 'Noel', 'Ebbe', 
+        'Frans', 'Otto', 'Tage'],
+    'Finland': ['Mikko', 'Kaapo', 'Patrik', 'Joonas', 'Lauri', 'Aleksi', 'Ville', 'Juuso', 'Eero', 
+        'Eetu', 'Valtteri', 'Miro', 'Juha', 'Janne', 'Teuvo', 'Sami', 'Jari', 'Artturi', 'Jesse', 
+        'Kasperi', 'Roope', 'Aatu', 'Joel', 'Rasmus', 'Niko', 'Santtu', 'Veeti', 'Joona', 'Topias', 
+        'Otto', 'Onni', 'Leevi', 'Aku', 'Niilo', 'Eemil', 'Aleksis', 'Nooa', 'Riku', 'Kasper', 
+        'Elmeri', 'Olli', 'Antti', 'Topi', 'Niklas', 'Saku', 'Jesperi', 'Arttu', 'Peetu', 'Konsta', 
+        'Eeli'],
+    'Russia': ['Andrei', 'Sergei', 'Vladimir', 'Alexander', 'Ivan', 'Dmitri', 'Mikhail', 'Nikita', 
+        'Evgeni', 'Pavel', 'Maxim', 'Yuri', 'Igor', 'Kirill', 'Fyodor', 'Ilya', 'Artem', 'Vasili', 
+        'Denis', 'Alexei', 'Viktor', 'Oleg', 'Roman', 'Anatoli', 'Boris', 'Leonid', 'Valentin', 
+        'Grigory', 'Stanislav', 'Ruslan', 'Vladislav', 'Anton', 'Konstantin', 'Georgi', 'Nikolai', 
+        'Pyotr', 'Stepan', 'Timur', 'Yegor', 'Zakhar', 'Matvei', 'Daniil', 'Bogdan', 'Arseny', 
+        'Gleb', 'Savva', 'Timofei'],
+    'Czech': ['Jakub', 'Jan', 'Tomas', 'David', 'Pavel', 'Martin', 'Filip', 'Petr', 'Jiri', 
+        'Dominik', 'Radek', 'Marek', 'Michal', 'Lukas', 'Josef', 'Roman', 'Ondrej', 'Daniel', 
+        'Karel', 'Miroslav', 'Vojtech', 'Adam', 'Matej', 'Stepan', 'Vaclav', 'Patrik', 'Ales', 
+        'Milan', 'Zdenek', 'Libor', 'Stanislav', 'Jaroslav', 'Miloslav', 'Vladimir', 'Frantisek', 
+        'Rudolf', 'Ladislav', 'Antonin', 'Krystof', 'Dalibor', 'Simon', 'Vit', 'Tadeas', 'Prokop'],
+    'Slovakia': ['Juraj', 'Martin', 'Tomas', 'Peter', 'Michal', 'Lukas', 'Marek', 'Filip', 
+        'Samuel', 'Adam', 'Jakub', 'David', 'Oliver', 'Simon', 'Daniel', 'Patrik', 'Alex', 
+        'Tobias', 'Richard', 'Branislav', 'Erik', 'Ivan', 'Jozef', 'Kristian', 'Matus', 
+        'Sebastian', 'Viktor', 'Andreas', 'Radoslav', 'Miroslav', 'Pavol', 'Stefan', 'Marian', 
+        'Lubomir', 'Dusan'],
+    'Switzerland': ['Nico', 'Nino', 'Timo', 'Kevin', 'Marco', 'Leon', 'Luca', 'Jonas', 'Simon', 
+        'David', 'Jan', 'Lars', 'Sven', 'Roman', 'Damien', 'Tristan', 'Gilles', 'Noah', 'Louis', 
+        'Yannick', 'Reto', 'Benjamin', 'Dean', 'Eliot', 'Dario', 'Sandro', 'Fabian', 'Pascal', 
+        'Andrin', 'Livio'],
+    'Germany': ['Leon', 'Moritz', 'Tim', 'Lukas', 'Nico', 'Dominik', 'Philipp', 'Jonas', 
+        'Maximilian', 'Felix', 'Tobias', 'Jan', 'Erik', 'Simon', 'David', 'Paul', 'Bennett', 
+        'Marc', 'Alexander', 'Daniel', 'Kevin', 'Dennis', 'Marcel', 'Tom', 'Fabio', 'Julian', 
+        'Niklas', 'Henri', 'Florian', 'Christoph', 'Manuel', 'Stefan', 'Andreas', 'Michael', 
+        'Christian', 'Sebastian'],
+    'Latvia': ['Rodrigo', 'Dans', 'Teodors', 'Rihards', 'Kristers', 'Oskars', 'Martins', 'Janis', 
+        'Edgars', 'Kaspars', 'Andris', 'Gints', 'Maris', 'Uvis', 'Ralfs', 'Roberts', 'Arturs', 
+        'Emils', 'Gustavs', 'Daniels', 'Rudolfs', 'Sandis', 'Elvis', 'Ivars', 'Haralds', 'Renars', 
+        'Edzus', 'Raivis', 'Valters'],
+    'Denmark': ['Nikolaj', 'Lars', 'Frederik', 'Mikkel', 'Oliver', 'Mathias', 'Jeppe', 'Rasmus', 
+        'Mads', 'Jonas', 'Emil', 'Victor', 'Magnus', 'Noah', 'Oscar', 'Lucas', 'William', 
+        'Alexander', 'Christian', 'Marcus', 'Tobias'],
 }
 
 EXTENDED_LAST_NAMES = {
-    "Canada": ["Smith", "Brown", "Wilson", "Campbell", "Thompson", "MacDonald", "Clark", "Johnston", "Wright", "Dubois", "Roy", "Dube", "Lavoie", "Gagnon", "Bouchard", "Leblanc", "Gauthier", "Poulin", "Morin", "Cote", "Anderson", "Johnson", "Williams", "Jones", "Miller", "Davis", "Garcia", "Rodriguez", "Martinez", "Hernandez", "Lopez", "Gonzalez", "Perez", "Sanchez", "Ramirez", "Torres", "Flores", "Rivera", "Gomez", "Diaz", "Reyes", "Cruz"],
-    "USA": ["Johnson", "Miller", "Williams", "Jones", "Brown", "Davis", "Anderson", "Wilson", "Taylor", "Thomas", "Jackson", "White", "Harris", "Martin", "Thompson", "Robinson", "Lewis", "Walker", "Young", "Allen", "King", "Scott", "Green", "Baker", "Adams", "Nelson", "Carter", "Mitchell", "Perez", "Roberts", "Turner", "Phillips", "Campbell", "Parker", "Evans", "Edwards", "Collins", "Stewart", "Sanchez", "Morris", "Rogers", "Reed"],
-    "Sweden": ["Andersson", "Karlsson", "Nilsson", "Eriksson", "Larsson", "Olsson", "Lindqvist", "Petersson", "Svensson", "Gustafsson", "Lundqvist", "Nyquist", "Hedman", "Ekman-Larsson", "Hörnqvist", "Bäckström", "Silfverberg", "Zetterberg", "Hjalmarsson", "Ekholm", "Johansson", "Persson", "Lindberg", "Lundberg", "Holmberg", "Blomqvist", "Sandberg", "Hedberg", "Carlsson", "Mattsson", "Hansson", "Bengtsson", "Johnsson", "Fransson", "Eliasson", "Danielsson", "Månsson", "Pettersson", "Samuelsson", "Lindström", "Engström", "Nordström"],
-    "Finland": ["Koivu", "Laine", "Rantanen", "Ristolainen", "Lindell", "Barkov", "Granlund", "Haula", "Donskoi", "Armia", "Nieminen", "Lehkonen", "Heiskanen", "Lankinen", "Rinne", "Rask", "Saros", "Heinola", "Teravainen", "Kakko", "Virtanen", "Puljujarvi", "Kapanen", "Hintz", "Luostarinen", "Jokiharju", "Honka", "Kupari", "Tuulola", "Ylonen", "Raty", "Kotkaniemi", "Ruotsalainen", "Talvitie", "Hirvonen", "Kiviharju", "Nurmi", "Saarela", "Ojala", "Vanhala", "Kinnunen", "Hakala"],
-    "Russia": ["Ovechkin", "Malkin", "Kuznetsov", "Tarasenko", "Kucherov", "Vasilevskiy", "Bobrovsky", "Panarin", "Svechnikov", "Zadorov", "Provorov", "Zaitsev", "Orlov", "Podkolzin", "Romanov", "Kaprizov", "Kravtsov", "Shesterkin", "Sorokin", "Askarov", "Volkov", "Soshnikov", "Grigorenko", "Nichushkin", "Barabanov", "Buchnevich", "Goldobin", "Kostin", "Samsonov", "Fedotov", "Chinakhov", "Denisenko", "Khusnutdinov", "Morozov", "Mukhamadullin", "Ponomarev", "Telnov", "Fomin", "Galimov", "Korshkov", "Kirsanov", "Shabanov"],
-    "Czech": ["Nečas", "Palát", "Voráček", "Krejčí", "Kaše", "Zadina", "Hronek", "Chytil", "Jaškin", "Faksa", "Zacha", "Polák", "Gudas", "Radil", "Simon", "Nosek", "Frk", "Šustr", "Rutta", "Jeřábek", "Pastrnak", "Hertl", "Plekanec", "Hanzal", "Sobotka", "Frolik", "Michalek", "Cernak", "Kempny", "Vrana", "Dvorak", "Kase", "Spacek", "Zboril", "Hajek", "Kral", "Lauko", "Blumel", "Stransky", "Cermak", "Rousek", "Mysak"],
-    "Other": ["Kopitar", "Josi", "Niederreiter", "Ehlers", "Meier", "Hischier", "Fiala", "Draisaitl", "Kahun", "Sturm", "Greiss", "Raffl", "Grabner", "Vanek", "Zuccarello", "Fasth", "Diaz", "Sbisa", "Streit", "Hansen", "Kurashev", "Stutzle", "Seider", "Peterka", "Reichel", "Bokk", "Grans", "Broberg", "Soderstrom", "Holtz", "Raymond", "Lundell", "Wallinder", "Cossa", "Niederbach", "Gunler", "Mastrosimone", "Mercer", "Stillman", "Foerster", "Bolduc", "Lambos"]
+    'Canada': ['Smith', 'Brown', 'Wilson', 'Campbell', 'Thompson', 'MacDonald', 'Clark', 
+        'Johnston', 'Wright', 'Dubois', 'Dube', 'Lavoie', 'Gagnon', 'Bouchard', 'Leblanc', 
+        'Gauthier', 'Poulin', 'Morin', 'Cote', 'Tremblay', 'Pelletier', 'Fortin', 'Simard', 
+        'Lachance', 'Couture', 'Desjardins', 'Charbonneau', 'Beaulieu', 'Fontaine', 'Moreau', 
+        'Girard', 'Lapointe', 'Savard', 'Boucher', 'Caron', 'Nadeau', 'Paquette', 'Martin', 
+        'Bernard', 'Lefebvre', 'Turcotte', 'Ducharme', 'Houle', 'Fraser', 'Reid', 'Ross', 'Murray', 
+        'Taylor', 'Anderson', 'Thomas', 'White', 'Harris', 'Walker', 'Young', 'King', 'Scott', 
+        'Green', 'Baker', 'Adams', 'Nelson', 'Mitchell', 'Roberts', 'Turner', 'Phillips', 'Parker', 
+        'Evans', 'Edwards', 'Collins', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 
+        'Bell', 'Kelly', 'Barnes', 'Henderson', 'Patterson', 'Grant', 'Wallace', 'Woods', 
+        'Cole', 'West', 'Jordan', 'Owens', 'Reynolds', 'Fisher', 'Ellis', 'Harrison', 'Gibson', 
+        'Mcdonald', 'Marshall', 'Webb'],
+    'USA': ['Johnson', 'Miller', 'Williams', 'Jones', 'Brown', 'Davis', 'Anderson', 'Wilson', 
+        'Taylor', 'Thomas', 'Jackson', 'White', 'Harris', 'Martin', 'Thompson', 'Robinson', 
+        'Lewis', 'Walker', 'Young', 'Allen', 'King', 'Scott', 'Green', 'Baker', 'Adams', 'Nelson', 
+        'Carter', 'Mitchell', 'Perez', 'Roberts', 'Turner', 'Phillips', 'Campbell', 'Parker', 
+        'Evans', 'Edwards', 'Collins', 'Stewart', 'Morris', 'Murphy', 'Cook', 'Rogers', 'Morgan', 
+        'Bell', 'Kelly', 'Barnes', 'Henderson', 'Patterson', 'Grant', 'Wallace', 'Woods', 
+        'Cole', 'West', 'Jordan', 'Owens', 'Reynolds', 'Fisher', 'Ellis', 'Harrison', 'Gibson', 
+        'Marshall', 'Webb', 'Washington', 'Tucker', 'Freeman', 'Henry', 'Vasquez', 
+        'Snyder', 'Crawford', 'Jimenez', 'Porter', 'Mason', 'Shaw', 'Gordon', 'Wagner', 'Hunter', 
+        'Romero', 'Hicks', 'Dixon', 'Hunt', 'Palmer', 'Holmes', 'Black', 'Robertson', 'Mills', 
+        'Nichols', 'Knight', 'Ferguson', 'Rose', 'Hawkins', 'Dunn', 'Perkins', 'Hudson'],
+    'Sweden': ['Andersson', 'Nilsson', 'Eriksson', 'Larsson', 'Olsson', 'Lindqvist', 
+        'Petersson', 'Svensson', 'Gustafsson', 'Johansson', 'Persson', 'Lindberg', 
+        'Lundberg', 'Holmberg', 'Blomqvist', 'Sandberg', 'Hedberg', 'Carlsson', 'Mattsson', 
+        'Hansson', 'Bengtsson', 'Johnsson', 'Fransson', 'Eliasson', 'Danielsson', 'Mansson', 
+        'Pettersson', 'Samuelsson', 'Lindstrom', 'Engstrom', 'Nordstrom', 'Bergman', 'Bergstrom', 
+        'Berglund', 'Bergqvist', 'Berggren', 'Sjostrom', 'Sjogren', 'Sjolund', 'Sjoberg', 
+        'Ekstrom', 'Ekberg', 'Eklund', 'Ekman', 'Ekholm', 'Falk', 'Falkman', 'Falkner', 'Strom', 
+        'Stromberg', 'Stromgren', 'Stromlund', 'Stromqvist', 'Holm', 'Holmqvist', 'Holmgren', 
+        'Holmstrom', 'Holmlund', 'Lind', 'Lindgren', 'Lindholm', 'Lindmark'],
+    'Finland': ['Nieminen', 'Virtanen', 'Makinen', 'Hamalainen', 'Koskinen', 'Jarvinen', 
+        'Lehtonen', 'Lehtinen', 'Saarinen', 'Laitinen', 'Kinnunen', 'Turunen', 'Salminen', 
+        'Heikkinen', 'Heikkila', 'Karjalainen', 'Lahtinen', 'Ahonen', 'Leppanen', 'Jokinen', 
+        'Mattila', 'Niemi', 'Hakkarainen', 'Hiltunen', 'Moilanen', 'Ahola', 'Koskela', 'Kettunen', 
+        'Harju', 'Rasanen', 'Tolonen', 'Partanen', 'Tuominen', 'Karppinen', 'Ketola', 'Karkkainen', 
+        'Kemppainen', 'Kemppi', 'Aalto', 'Aaltonen', 'Korhonen', 'Laakso', 'Laaksonen', 'Saari', 
+        'Saarela', 'Saarelainen'],
+    'Russia': ['Ivanov', 'Smirnov', 'Kuznetsov', 'Popov', 'Vasiliev', 'Petrov', 'Sokolov', 
+        'Mikhailov', 'Novikov', 'Morozov', 'Volkov', 'Alekseev', 'Lebedev', 'Semenov', 
+        'Egorov', 'Pavlov', 'Kozlov', 'Stepanov', 'Nikolaev', 'Orlov', 'Andreev', 'Makarov', 
+        'Nikitin', 'Zakharov', 'Soloviev', 'Borisov', 'Yakovlev', 'Grigoriev', 'Romanov', 
+        'Vorobyov', 'Sergeev', 'Kuzmin', 'Frolov', 'Aleksandrov', 'Dmitriev', 'Korolev', 'Gusev', 
+        'Kiselev', 'Ilyin', 'Maksimov', 'Polyakov', 'Vinogradov', 'Kovalev', 'Belov', 
+        'Medvedev', 'Antonov', 'Tarasov', 'Zhuravlev', 'Baranov', 'Filippov', 'Komarov', 'Davydov', 
+        'Belyaev', 'Gerasimov', 'Bogdanov', 'Osipov', 'Sidorov', 'Matveev', 'Titov', 'Markov', 
+        'Mironov', 'Krylov', 'Kulikov', 'Karpov', 'Vlasov', 'Maslov', 'Isakov', 'Tikhonov', 
+        'Aksyonov', 'Gavrilov', 'Rodionov', 'Kotov', 'Gorbunov', 'Kudryavtsev', 'Bykov', 'Zuev', 
+        'Tretyakov', 'Savelyev'],
+    'Czech': ['Novak', 'Svoboda', 'Dvorak', 'Cerny', 'Cerna', 'Prochazka', 'Kucera', 'Marek', 
+        'Pospisil', 'Hajek', 'Kral', 'Ruzicka', 'Benes', 'Fiala', 'Sedlacek', 'Dolezal', 'Zeman', 
+        'Kolar', 'Navratil', 'Cermak', 'Urban', 'Vanek', 'Blazek', 'Kriz', 'Kovarik', 'Bartos', 
+        'Vlcek', 'Polak', 'Musil', 'Kovar'],
+    'Slovakia': ['Horvath', 'Kovac', 'Varga', 'Toth', 'Nagy', 'Balog', 'Szabo', 'Molnar', 'Balazs', 
+        'Nemeth', 'Farkas', 'Lakatos', 'Meszaros', 'Olah', 'Simon', 'Racz', 'Fekete', 'Szilagyi', 
+        'Torok', 'Feher', 'Balint', 'Biro', 'Kiraly', 'Juhasz', 'Papp', 'Takacs', 'Hudak', 
+        'Kollar', 'Urban', 'Kral', 'Duda', 'Hruska', 'Benko', 'Fabian', 'Gaspar', 'Kiss', 'Lukac', 
+        'Macek', 'Ondrus', 'Polak', 'Sabol', 'Timko', 'Vasko'],
+    'Switzerland': ['Muller', 'Meier', 'Schmid', 'Keller', 'Schneider', 'Huber', 'Meyer', 
+        'Koch', 'Baumann', 'Frei', 'Zimmermann', 'Moser', 'Widmer', 'Wyss', 'Brunner', 'Gerber', 
+        'Berger', 'Steiner', 'Fischer', 'Graf', 'Bachmann', 'Bader', 'Baer', 'Ballmer', 'Balsiger', 
+        'Bamberger', 'Bangerter'],
+    'Germany': ['Muller', 'Schmidt', 'Schneider', 'Fischer', 'Meyer', 'Wagner', 'Becker', 
+        'Hoffmann', 'Schulz', 'Koch', 'Bauer', 'Richter', 'Klein', 'Wolf', 'Schroder', 'Neumann', 
+        'Schwarz', 'Zimmermann', 'Kruger', 'Braun', 'Hofmann', 'Lange', 'Schmitt', 'Werner', 
+        'Schmitz', 'Krause', 'Meier', 'Lehmann', 'Schmid', 'Schulze', 'Maier', 'Kohler', 
+        'Herrmann', 'Konig', 'Walter', 'Mayer', 'Huber', 'Kaiser', 'Fuchs', 'Peters', 'Lang', 
+        'Scholz', 'Moller', 'Weiss', 'Jung', 'Hahn', 'Schubert', 'Vogel', 'Friedrich', 'Keller', 
+        'Gunther', 'Frank', 'Berger', 'Winkler', 'Roth', 'Beck', 'Lorenz', 'Baumann', 'Franke', 
+        'Albrecht', 'Schuster', 'Simon', 'Ludwig'],
+    'Latvia': ['Berzins', 'Kalnins', 'Ozolins', 'Jansons', 'Ozols', 'Liepins', 'Krumins', 
+        'Balodis', 'Eglitis', 'Zarins', 'Vitols', 'Klavins', 'Karklins', 'Petersons', 'Abolins', 
+        'Abele', 'Apinis', 'Apsitis', 'Augulis', 'Aunins', 'Avotins', 'Balins'],
+    'Denmark': ['Nielsen', 'Jensen', 'Hansen', 'Andersen', 'Pedersen', 'Christensen', 'Larsen', 
+        'Sorensen', 'Rasmussen', 'Jorgensen', 'Petersen', 'Madsen', 'Kristensen', 'Olsen', 
+        'Thomsen', 'Christiansen', 'Poulsen', 'Johansen', 'Moller', 'Mortensen', 'Knudsen', 
+        'Jakobsen'],
 }
+
+# Fallback pools for any legacy/unknown nationality label.
+EXTENDED_FIRST_NAMES["Other"] = (EXTENDED_FIRST_NAMES["Slovakia"]
+                                 + EXTENDED_FIRST_NAMES["Switzerland"])
+EXTENDED_LAST_NAMES["Other"] = (EXTENDED_LAST_NAMES["Slovakia"]
+                                + EXTENDED_LAST_NAMES["Switzerland"])
 
 # Extended birthplace data for international depth
 EXTENDED_BIRTHPLACES = {
@@ -313,6 +445,26 @@ EXTENDED_BIRTHPLACES = {
         "Chomutov", "Jihlava", "Trebic", "Frydek-Mistek", "Karvina",
         "Prerov", "Havlickuv Brod", "Trinec", "Vsetin", "Litvinov"
     ],
+    "Slovakia": [
+        "Bratislava", "Kosice", "Presov", "Zilina", "Banska Bystrica",
+        "Nitra", "Trnava", "Trencin", "Martin", "Poprad"
+    ],
+    "Switzerland": [
+        "Zurich", "Geneva", "Basel", "Lausanne", "Bern",
+        "Winterthur", "Lucerne", "St. Gallen", "Lugano", "Biel"
+    ],
+    "Germany": [
+        "Berlin", "Hamburg", "Munich", "Cologne", "Frankfurt",
+        "Stuttgart", "Dusseldorf", "Leipzig", "Dortmund", "Essen"
+    ],
+    "Latvia": [
+        "Riga", "Daugavpils", "Liepaja", "Jelgava", "Jurmala",
+        "Ventspils", "Rezekne", "Valmiera", "Jekabpils", "Ogre"
+    ],
+    "Denmark": [
+        "Copenhagen", "Aarhus", "Odense", "Aalborg", "Esbjerg",
+        "Randers", "Kolding", "Horsens", "Vejle", "Roskilde"
+    ],
     "Other": [
         "Bratislava, SVK", "Kosice, SVK", "Vienna, AUT", "Graz, AUT", "Bern, CHE", 
         "Zurich, CHE", "Basel, CHE", "Berlin, DEU", "Munich, DEU", "Cologne, DEU",
@@ -327,18 +479,18 @@ EXTENDED_BIRTHPLACES = {
 LEAGUE_STRUCTURES = {
     "Small": [
         {"name": "National Hockey League", "level": 1, "teams": 32, "country": "North America"},
-        {"name": "American Hockey League", "level": 2, "teams": 30, "country": "North America"}
+        {"name": "American Hockey League", "level": 2, "teams": 32, "country": "North America"}
     ],
     "Medium": [
         {"name": "National Hockey League", "level": 1, "teams": 32, "country": "North America"},
-        {"name": "American Hockey League", "level": 2, "teams": 30, "country": "North America"},
+        {"name": "American Hockey League", "level": 2, "teams": 32, "country": "North America"},
         {"name": "ECHL", "level": 3, "teams": 24, "country": "North America"},
         {"name": "Swedish Hockey League", "level": 1, "teams": 14, "country": "Sweden"},
         {"name": "Finnish Liiga", "level": 1, "teams": 16, "country": "Finland"}
     ],
     "Large": [
         {"name": "National Hockey League", "level": 1, "teams": 32, "country": "North America"},
-        {"name": "American Hockey League", "level": 2, "teams": 30, "country": "North America"},
+        {"name": "American Hockey League", "level": 2, "teams": 32, "country": "North America"},
         {"name": "ECHL", "level": 3, "teams": 26, "country": "North America"},
         {"name": "SPHL", "level": 4, "teams": 12, "country": "North America"},
         {"name": "Swedish Hockey League", "level": 1, "teams": 14, "country": "Sweden"},
@@ -352,7 +504,7 @@ LEAGUE_STRUCTURES = {
     ],
     "Massive": [
         {"name": "National Hockey League", "level": 1, "teams": 32, "country": "North America"},
-        {"name": "American Hockey League", "level": 2, "teams": 30, "country": "North America"},
+        {"name": "American Hockey League", "level": 2, "teams": 32, "country": "North America"},
         {"name": "ECHL", "level": 3, "teams": 26, "country": "North America"},
         {"name": "SPHL", "level": 4, "teams": 12, "country": "North America"},
         {"name": "FHL", "level": 5, "teams": 8, "country": "North America"},
@@ -379,13 +531,11 @@ LEAGUE_STRUCTURES = {
     ]
 }
 
-# R3 (2026-10-13): share of $12M+ franchise slots that may hold a
-# generational (95+) player. The old 2% gate was calibrated for the
-# broken dial (90+ unreachable, so 2% of nothing = nothing). With the
-# fixed dial a drawn slot re-rolls hot dice until one lands 95+; the
-# top-8 normalization still caps the league and a min-5 backstop there
-# tops up from 93-94 if the dice run cold. Tuned so a fresh league
-# lands 4-8 at 95+ (real NHL: ~5-8).
+# Share of $12M+ franchise slots that may hold a 90+ player
+# (2026-12-24 gen-inflation tune: was 95+ with a top-8 cap and a min-5
+# promotion backstop; now 90+ is the handful tier, 95+ capped at 2 by
+# rarity normalization, no promotion backstop). Tuned so a fresh league
+# lands ~6-12 at 90+ (qa_generation_distribution.py).
 _R3_GENERATIONAL_SHARE = 0.60
 
 # R3 (2026-10-13): EVERY attribute that feeds Player.overall_rating()
@@ -439,6 +589,9 @@ class DatabaseGenerator:
         # are skipped so the draft pool is unshaped. Set by main.py from
         # the launcher's fantasy_draft option before generation.
         self.fantasy_draft_mode = False
+        # Full names already dealt in this database (beta11 lane C:
+        # re-roll duplicates so org pools are not 12% repeat names).
+        self._used_names = set()
         
     def generate_comprehensive_database(self, progress_callback=None) -> League:
         """Generate a complete hockey database based on configuration"""
@@ -509,16 +662,14 @@ class DatabaseGenerator:
             team_players = self._generate_team_roster(team, players_per_team)
             players_created += len(team_players)
         
-        # Day-one cap situations: reshape NHL payrolls toward each club's
-        # real 2026-27 posture (cap-strapped contenders tight, cap-flush
-        # clubs with room) and guarantee no club starts over the cap.
-        # Skipped for fantasy-draft starts -- even playing field, the
-        # draft pool stays unshaped and cap compliance is not enforced
-        # during the draft.
-        if not self.fantasy_draft_mode:
-            self._apply_day_one_cap_situations([
-                t for t in main_league.teams
-                if getattr(t, 'league_name', '') == "National Hockey League"])
+        # Day-one cap posture is set by the perceived-pricing pass at
+        # the end of generation (salary_cap_system.
+        # apply_generation_perceived_salaries rescales each NHL club
+        # to its public real_cap_data target). The old proportional
+        # salary scaling here read truth-priced payrolls; removed in
+        # the lane-C second pass so no truth-priced salary feeds
+        # generation. _apply_day_one_cap_situations remains only as
+        # the external compliance backstop (_enforce_nhl_cap_compliance).
         
         update_progress(65, "Generating free agent pool...", f"{players_created:,} team players created")
         
@@ -617,74 +768,77 @@ class DatabaseGenerator:
         # filter in the name generators) -- see the note in
         # main.setup_new_game for why there is no post-hoc scrub.
 
-        # Generational rarity normalization (Oct 2026):
-        # True 95+ players should be <10 league-wide (McDavid-level rarity).
-        # If generation produced too many, scale the excess down to 92-94
-        # (Superstar range). Keep the top 8 by overall; scale the rest.
-        # R3 (2026-10-13): FAIL LOUD (was try/except: pass). A silent skip
-        # here poisons the pool headless with no trace -- the R1 lesson.
-        # The scale-down covers EVERY overall input (not the old 17-attr
-        # subset); with the fixed quality dial a partial scaling would
-        # leave the player at 95+.
+        # Rarity normalization (GEN-INFLATION TUNE 2026-12-24; extends
+        # the Oct-2026 top-8-at-95+ rule). Backstop quotas on team
+        # rosters, position-aware so forwards cannot crowd out D/G at
+        # the top (fresh leagues dealt 90+ to 34-41 forwards and ZERO
+        # defencemen/goalies): 95+ <= 2 total, 90+ <= F7/D2/G1,
+        # 85+ <= F34/D16/G8 (58; NHL-realistic band 30-60). Organic
+        # generation should land inside these; the backstop only
+        # compresses excess, spreading targets below the threshold
+        # (84, 84, ... 83, ...) instead of piling everyone on one
+        # number. Salaries/contracts are untouched (cap shape kept).
+        # FAIL LOUD headless (R1 lesson): a silent skip poisons the pool.
         try:
-            _all_nhl = []
+            def _grp(_p):
+                _pos = getattr(getattr(_p, "primary_position", None),
+                               "value", "")
+                if _pos == "G":
+                    return "G"
+                return "D" if _pos in ("LD", "RD", "D") else "F"
+            _pool = []
             for _t in main_league.teams:
                 for _p in (_t.roster or []):
                     try:
-                        _all_nhl.append((_p.overall_rating(), _p))
+                        _pool.append((_p.overall_rating(), _p))
                     except Exception as _e1:
                         debug_print(
-                            f"R3 rarity normalization: skipping player "
+                            f"rarity normalization: skipping player "
                             f"{getattr(_p, 'id', '?')}: {_e1}")
-            _all_nhl.sort(key=lambda x: -x[0])
-            _gen = [(ovr, p) for ovr, p in _all_nhl if ovr >= 95]
-            if len(_gen) > 8:
-                # Keep top 8, scale down the rest to 92-94
-                for _ovr, _p in _gen[8:]:
-                    try:
-                        self._scale_player_to_overall(_p, 93)
-                    except Exception as _e2:
-                        debug_print(
-                            f"R3 rarity normalization: failed to scale "
-                            f"player {getattr(_p, 'id', '?')}: {_e2}")
-                        raise
-            elif len(_gen) < 5:
-                # R3 min-5 backstop: the league should hold 5-8 generational
-                # players (real NHL: ~5-8). If the franchise-slot dice ran
-                # cold, promote the best 93-94 veterans to 95 -- this tops
-                # up the existing elite, never fabricates stars from depth.
-                # (The quality dial itself is verified organic by the
-                # independent max-quality-roll check; this is a count
-                # normalization, symmetric with the top-8 cap above.)
-                _need = 5 - len(_gen)
-                _near = [(ovr, p) for ovr, p in _all_nhl
-                         if 93 <= ovr < 95 and getattr(p, "age", 99) > 22]
-                _promoted = 0
-                for _ovr, _p in _near[:_need]:
-                    self._scale_player_to_overall(_p, 95)
-                    # Count only players that ACTUALLY reach 95 (Copilot
-                    # R3 review: truncation could strand one at 94).
-                    if _p.overall_rating() >= 95:
-                        # A promoted 95 must carry a generational grade,
-                        # or the development engine grinds him back down
-                        # (R3 melt fix).
-                        _p.potential_grade = "A+"
-                        _p.true_potential_grade = "A+"
-                        _promoted += 1
-                debug_print(
-                    f"R3 generational backstop: promoted {_promoted} "
-                    f"93-94s to 95 (had {len(_gen)} at 95+)")
+            for _thr, _quota, _spread in (
+                    (95, {"F": 2, "D": 2, "G": 2}, 16),
+                    (90, {"F": 7, "D": 2, "G": 1}, 16),
+                    (85, {"F": 34, "D": 16, "G": 8}, 24)):
+                # 95+ quota is 2 TOTAL, enforced via the shared counter:
+                _kept_total = [0]
+                for _g in ("F", "D", "G"):
+                    _ranked = sorted(
+                        [(o, pl) for o, pl in _pool
+                         if o >= _thr and _grp(pl) == _g],
+                        key=lambda x: -x[0])
+                    _keep = _quota[_g]
+                    if _thr == 95:
+                        _keep = max(0, min(_keep, 2 - _kept_total[0]))
+                    _kept_total[0] += min(_keep, len(_ranked))
+                    for _i, (_ovr, _p) in enumerate(_ranked[_keep:]):
+                        _target = (_thr - 1) - (_i // _spread)
+                        self._scale_player_to_overall(_p, _target)
+                # Rescore before the next threshold (scaled players may
+                # still sit in the next band down, correctly).
+                _pool = [(_p.overall_rating(), _p) for _o, _p in _pool]
         except Exception as _e:
             print("!" * 78)
-            print("!!! R3 rarity normalization FAILED -- pool may exceed "
-                  "8 players at 95+ !!!")
+            print("!!! Rarity normalization FAILED -- pool may exceed "
+                  "the 95+/90+/85+ quotas !!!")
             print(f"!!! Cause: {type(_e).__name__}: {_e}")
             print("!" * 78)
-            # R1 philosophy: headless probes must never silently measure a
-            # poisoned pool; an interactive user gets the banner and a
-            # playable (if over-stacked) league.
             if getattr(self, '_headless_sim', False):
                 raise
+
+        # Fog integrity (prompt-pack lane C second pass): price every
+        # day-one contract from perceived/public inputs only, after
+        # assembly/rarity so talent quotas are untouched. Roster
+        # payroll rescales to each club's public cap posture; FA/org/
+        # draft pools price raw perceived. See salary_cap_system.
+        try:
+            from salary_cap_system import (
+                apply_generation_perceived_salaries as _perceived)
+            _perceived(main_league.teams,
+                       getattr(main_league, "free_agents", None),
+                       getattr(main_league, "draft_prospects", None))
+        except Exception as _e_perc:
+            debug_print(f"generation perceived pricing FAILED: "
+                        f"{_e_perc}")
 
         return main_league
 
@@ -769,23 +923,42 @@ class DatabaseGenerator:
     _qm_salary_calib = None  # lazily calibrated [(median_salary, qm)]
 
     def _calibrate_quality(self):
-        """Measure the median salary each quality_modifier produces.
+        """Measure the median overall each quality_modifier produces,
+        expressed as the gate salary that overall would command.
 
-        Maps quality -> pay so roster generation can aim players at salary
-        targets. Calibrated once per generator with veteran-age players
-        (no ELC distortion); piecewise-linear inversion at use time.
+        Maps slot share (a public role-tier dial) -> quality so roster
+        generation can aim TALENT at roster-shape quotas. Lane-C
+        second pass: calibration reads candidate overall only, never
+        a candidate contract salary -- day-one pay is priced later
+        from perceived value (salary_cap_system), so no truth-priced
+        salary feeds the quality aim. Calibrated once per generator
+        with veteran-age players; piecewise-linear inversion at use.
         """
+        from types import SimpleNamespace as _NS
+        from player_generator import PlayerGenerator as _PG
+
+        class _UnitRng:
+            def uniform(self, a, b):
+                return 1.0
+            def random(self):
+                return 0.99
+            def choice(self, seq):
+                return seq[0]
+
         pts = []
         for qm in (0.55, 0.75, 0.95, 1.15, 1.35, 1.55):
-            sals = []
+            ovrs = []
             for _ in range(24):
                 p = self._create_enhanced_player(random.randint(26, 31),
                                                  PlayerPosition.CENTER, qm)
-                sals.append(int(getattr(getattr(p, "contract", None),
-                                        "salary", 0) or 0))
-            sals.sort()
-            if sals:
-                pts.append((sals[len(sals) // 2], qm))
+                ovrs.append(float(p.overall_rating()))
+            ovrs.sort()
+            if ovrs:
+                med = ovrs[len(ovrs) // 2]
+                sal, _y, _t, _a = _PG().determine_contract_info(
+                    _NS(age=28), "NHL_DEPTH", pricing_overall=med,
+                    rng=_UnitRng())
+                pts.append((sal, qm))
         pts.sort()
         return pts
 
@@ -805,6 +978,69 @@ class DatabaseGenerator:
                 f = (salary - s0) / (s1 - s0) if s1 > s0 else 0.0
                 return q0 + f * (q1 - q0)
         return 1.0
+
+    @staticmethod
+    def _slot_age_kind(target_sal: float) -> str:
+        """Age cohort for one roster slot, drawn ONCE per slot.
+
+        Drawing per attempt let salary-fit selection erase the young
+        and old tails (an ELC kid and a 36yo veteran both miss a
+        $1.2M slot target by more than a prime-age regular), so the
+        first census pass still had almost nobody under 24 or 35+.
+        """
+        if target_sal >= 5_000_000:
+            return "prime"
+        if target_sal >= 2_000_000:
+            _r = random.random()
+            return "young" if _r < 0.18 else (
+                "veteran" if _r < 0.33 else "prime")
+        return "young" if random.random() < 0.35 else "veteran"
+
+    @staticmethod
+    def _roll_slot_age(target_sal: float, kind: str = "prime") -> int:
+        """Weighted age for a cap-targeted roster slot (see caller)."""
+        if kind == "young":
+            return random.choices(range(19, 27),
+                                  weights=[2, 6, 11, 13, 11, 8, 5, 3])[0]
+        if kind == "veteran":
+            return random.choices(range(27, 41),
+                                  weights=[5, 8, 11, 12, 12, 11, 10, 9,
+                                           7, 5, 4, 2, 1, 1])[0]
+        if target_sal >= 5_000_000:
+            return random.choices(
+                range(24, 37),
+                weights=[3, 6, 10, 13, 14, 13, 11, 9, 7, 6, 5, 4, 3])[0]
+        return random.choices(
+            range(23, 37),
+            weights=[5, 9, 12, 13, 13, 12, 10, 8, 6, 4, 3, 2, 1, 1])[0]
+
+    @staticmethod
+    def _roll_bucket_age(profile: str) -> int:
+        """Age curve by org bucket (beta11 lane C).
+
+        The old veteran/young coin flip made the prospects bucket
+        median-age 28-29 with 35+ 'prospects', and AHL rosters
+        median 28-29. Real AHL rosters median ~24-25 with a veteran
+        tail; signed prospects are 18-23.
+        """
+        if profile == "prospects":
+            return random.choices(range(18, 24),
+                                  weights=[8, 14, 16, 14, 9, 5])[0]
+        if profile == "ahl":
+            return random.choices(
+                range(20, 36),
+                weights=[10, 16, 18, 16, 13, 10, 8, 6, 5, 4, 3, 2,
+                         1, 1, 1, 1])[0]
+        if profile == "nhl":
+            return random.choices(
+                range(19, 40),
+                weights=[1, 3, 6, 9, 12, 14, 15, 15, 14, 13, 11, 9,
+                         7, 5, 4, 3, 2, 1, 1, 1, 1])[0]
+        # Non-NHL pro rosters: prime-heavy, long veteran tail.
+        return random.choices(
+            range(19, 40),
+            weights=[2, 4, 7, 10, 12, 13, 13, 12, 11, 10, 8, 7, 5,
+                     4, 3, 2, 1, 1, 1, 1, 1])[0]
 
     def _generate_cap_targeted_roster(self, team: Team):
         """Generate a 23-man NHL roster tracking the club's payroll target.
@@ -834,9 +1070,33 @@ class DatabaseGenerator:
         except Exception:
             return None
 
-        positions = ([PlayerPosition.CENTER, PlayerPosition.RIGHT_WING,
-                      PlayerPosition.LEFT_WING, PlayerPosition.LEFT_DEFENSE,
-                      PlayerPosition.RIGHT_DEFENSE, PlayerPosition.GOALIE] * 4)[:23]
+        # Roster shape variance (beta11 lane C): every club used to be
+        # exactly 4C/4LW/4RW/4LD/4RD/3G. Real 23-man rosters are mostly
+        # 13F/8D/2G or 14F/7D/2G, some carry a third goalie. Minimums
+        # stay line-safe (4 per forward slot, 3 per defence side).
+        _F = [PlayerPosition.CENTER, PlayerPosition.LEFT_WING,
+              PlayerPosition.RIGHT_WING]
+        _D = [PlayerPosition.LEFT_DEFENSE, PlayerPosition.RIGHT_DEFENSE]
+        _counts = {p: 4 for p in _F}
+        _counts.update({p: 4 for p in _D})
+        _shape = random.choices(
+            ["13F8D2G", "14F7D2G", "12F8D3G", "13F7D3G"],
+            weights=[45, 35, 12, 8])[0]
+        _goalies = 3 if _shape.endswith("3G") else 2
+        if "7D" in _shape:
+            _counts[random.choice(_D)] = 3
+        _extras = 23 - _goalies - sum(_counts.values())
+        for _p in random.sample(_F, _extras) if _extras else []:
+            _counts[_p] += 1
+        positions = [p for p, n in _counts.items() for _ in range(n)]
+        positions += [PlayerPosition.GOALIE] * _goalies
+        # GEN-INFLATION TUNE (2026-12-24): shuffle which position holds
+        # which salary slot. The fixed cycle put forwards in every
+        # premium/franchise slot and D/G always under the tier cap --
+        # fresh leagues dealt 90+ to 34-41 forwards and ZERO
+        # defencemen/goalies (soak saves: D 90+ = 0 in every season).
+        # Real clubs' top-paid player is sometimes a D or a goalie.
+        random.shuffle(positions)
         # Blend flat <-> star-heavy by payroll target.
         _t = (target - self._BLEND_LO) / (self._BLEND_HI - self._BLEND_LO)
         _t = max(0.0, min(1.0, _t))
@@ -856,8 +1116,9 @@ class DatabaseGenerator:
                 target_sal = budget_left
             target_sal = max(775_000, min(21_000_000, target_sal))
             # Tier-consistent dice: the shared contract gates are tiered
-            # on overall (95+ superstar money, 90+ premium), so one lucky
-            # 95 on an $8M slot would sign for $16M+ and break the club's
+            # on overall (90+ superstar money, 85+ premium since the
+            # 2026-12-24 gen-inflation tune), so one lucky
+            # 90 on an $8M slot would sign for $16M+ and break the club's
             # shape -- a cap-flush team must never roll a McDavid. Age
             # follows the money (stars are veterans, depth is young, and
             # cheap slots can land ELC talent like real clubs); the aim
@@ -867,29 +1128,39 @@ class DatabaseGenerator:
             # tiered gates would pay them far above the slot and hand a
             # cap-flush club a McDavid. ELC-age slots are exempt -- the
             # entry-level scale caps their pay whatever they roll.
+            # Age follows the money, with a real veteran tail
+            # (beta11 lane C: nobody was 35+, cheap slots were all
+            # teenagers). Expensive slots peak late-20s with a few
+            # 34-36yo stars; cheap slots split between ELC kids and
+            # the 29-38yo depth veterans real clubs carry on short
+            # money. _roll_slot_age returns (lo, hi) bounds only for
+            # the fallback path; the draw itself is weighted.
             if target_sal >= 5_000_000:
-                age_lo, age_hi = 26, 33
+                age_lo, age_hi = 24, 36
             elif target_sal >= 2_000_000:
-                age_lo, age_hi = 23, 30
+                age_lo, age_hi = 21, 36
             else:
-                age_lo, age_hi = 18, 24
+                age_lo, age_hi = 19, 39
+            # GEN-INFLATION TUNE (2026-12-24): tier caps shifted -5 with
+            # the salary gates. Sub-$9M slots cap at 84 (no star on a
+            # non-star slot -- this is what dealt 85+ to 216-228 players
+            # league-wide), $9-12M premium slots land 85-89, and only a
+            # drawn $12M+ franchise slot may reach 90+ (a handful
+            # league-wide; rarity normalization quotas are the backstop).
             if target_sal < 9_000_000:
-                tier_cap = 89
+                # Salary-tier caps (beta11 lane C): a flat 84 cap let
+                # cheap/mid slots stack the 80-84 band (80+ count
+                # 214-227 -> 263 once age tails were restored).
+                # Pay bands map to rating bands like real rosters.
+                tier_cap = (78 if target_sal < 2_000_000 else
+                            81 if target_sal < 5_000_000 else 83)
                 _generational_draw = False
             elif target_sal < 12_000_000:
-                tier_cap = 94
+                tier_cap = 89
                 _generational_draw = False
             else:
-                # $12M+ franchise slot.
-                # R3 (2026-10-13): the old 2% generational draw was
-                # calibrated for the broken dial (90+ unreachable, so the
-                # gate had nothing to gate). With the fixed dial a drawn
-                # slot rolls franchise dice until one lands a true 95+
-                # (see the generational pre-roll below); the rest cap at
-                # 94 (Superstar). The top-8 normalization still caps the
-                # league; a min-5 backstop there covers cold dice.
                 _generational_draw = random.random() < _R3_GENERATIONAL_SHARE
-                tier_cap = 100 if _generational_draw else 94
+                tier_cap = 100 if _generational_draw else 89
             # Franchise premium: a capped-out club's #1 pick is where the
             # $15M+ deals live in real life (Makar $20.4M, Celebrini
             # $18.8M). The fatter slot plus an open superstar tier lets
@@ -903,95 +1174,98 @@ class DatabaseGenerator:
             best, best_miss = None, None
             qm = self._quality_for_salary(target_sal)
             if _generational_draw:
-                # Franchise slot: hot dice until one lands a true 95+.
-                # The fixed dial reaches 95+ organically (capped at qm 1.7
-                # the floor is 95); this just selects franchise dice for a
-                # franchise slot. Peak ages only -- the 30+ age factor
-                # would drag even max dice under 95. Salary fit is
-                # secondary here: the payroll self-corrects on later slots
-                # and the compliance backstop protects the cap.
+                # Franchise slot: hot dice until one lands a true 90+
+                # (2026-12-24: was 95+; 95+ is now capped at 2 league-wide
+                # by rarity normalization, excess scaled to 94). Peak ages
+                # only. Salary fit is secondary here: the payroll
+                # self-corrects on later slots and the compliance
+                # backstop protects the cap.
                 for _ga in range(15):
                     _gc = self._create_enhanced_player(
-                        random.randint(26, 29), pos, 1.70)
+                        random.choices(range(23, 33),
+                                       weights=[2,4,7,10,12,12,11,9,6,4])[0],
+                        pos, 1.70)
                     _go = _gc.overall_rating()
-                    if _go >= 95:
+                    if _go >= 90:
                         best = _gc
                         break
                     if best is None or _go > best.overall_rating():
                         best = _gc
                 players.append(best)
-                committed += int(getattr(
-                    getattr(best, "contract", None), "salary", 0) or 0)
+                # Charge the planned slot share, never the player's
+                # contract salary (lane-C second pass: salary is
+                # priced perceived after assembly; it must not feed
+                # back into later slots' talent aim).
+                committed += int(target_sal)
                 continue
-            if tier_cap == 94 and target_sal >= 9_000_000:
-                # R3 (2026-10-13): premium slot. The dice must land 90-94
-                # (Superstar/PREMIUM tier). The PREMIUM salary band
-                # ($9-13.5M) matches these slots, so the salary follows the
-                # tier -- among 90-94 rolls the closest salary fit wins.
-                # A 90+ always beats a sub-90, whatever the salary says.
-                # Peak ages only (the 30+ factor would drag hot dice down).
-                _best90, _best90_miss = None, None
+            if tier_cap == 89 and target_sal >= 9_000_000:
+                # Premium slot (2026-12-24: window was 90-94, now 85-89).
+                # Talent quota only: first 85-89 roll wins. Lane-C
+                # second pass removed closest-salary-fit selection --
+                # pay is priced perceived after assembly and must not
+                # select who fills the slot. Peak ages only.
+                _best90 = None
                 _best_sub, _best_sub_d = None, None
                 for _pa in range(20):
                     _pc = self._create_enhanced_player(
-                        random.randint(26, 29), pos,
+                        random.choices(range(24, 34),
+                                       weights=[3,6,10,12,12,11,10,8,5,3])[0],
+                        pos,
                         max(0.50, min(1.70,
                                       qm * random.uniform(0.97, 1.03))))
                     _po = _pc.overall_rating()
-                    _ps = int(getattr(
-                        getattr(_pc, "contract", None), "salary", 0) or 0)
-                    if 90 <= _po <= 94:
-                        _pm = abs(_ps - target_sal)
-                        if _best90 is None or _pm < _best90_miss:
-                            _best90, _best90_miss = _pc, _pm
-                        if _pm <= target_sal * 0.20:
-                            break
+                    if 85 <= _po <= 89:
+                        _best90 = _pc
+                        break
                     else:
-                        # Steer toward the 90-94 window; track the
+                        # Steer toward the 85-89 window; track the
                         # closest miss as a fallback.
-                        if _po < 90:
+                        if _po < 85:
                             qm = min(1.70, qm * 1.05)
                         else:
                             qm *= 0.96
-                        _d = abs(_po - 92)
+                        _d = abs(_po - 87)
                         if _best_sub is None or _d < _best_sub_d:
                             _best_sub, _best_sub_d = _pc, _d
                 best = _best90 if _best90 is not None else _best_sub
                 players.append(best)
-                committed += int(getattr(
-                    getattr(best, "contract", None), "salary", 0) or 0)
+                committed += int(target_sal)
                 continue
+            _age_kind = self._slot_age_kind(target_sal)
+            age = self._roll_slot_age(target_sal, _age_kind)
+            # Lane-C second pass: first tier-legal roll at calibrated
+            # quality for every age kind. Best-of-12 salary-fit
+            # selection + salary steering are gone -- they selected
+            # sealed truth to match a truth-priced salary, which is
+            # exactly the side channel the census measured. The slot
+            # share now aims talent shape only; pay is priced from
+            # perceived value after assembly.
+            # Talent-aim calibration: salary-fit steering used to heat
+            # the dial until pay fit the slot, and underspent slots
+            # inflated later shares -- together they aimed mid/depth
+            # talent ~45% above the slot's nominal salary share.
+            # Aim the dial there directly (public slot share only).
+            qm = self._quality_for_salary(target_sal * 1.45)
             for attempt in range(12):
-                age = random.randint(age_lo, age_hi)
                 q = max(0.50, min(1.70, qm * random.uniform(0.96, 1.04)))
+                if _age_kind == "young":
+                    q *= 0.84
+                elif _age_kind == "veteran":
+                    q *= 0.87
                 cand = self._create_enhanced_player(age, pos, q)
                 if age > 22 and cand.overall_rating() > tier_cap:
                     # Tier-crossing: this quality runs too hot for the
-                    # slot -- cool the aim and re-roll, never sign.
+                    # slot's talent quota -- cool the aim and re-roll.
                     qm *= 0.94
                     continue
-                sal = int(getattr(getattr(cand, "contract", None),
-                                  "salary", 0) or 0)
-                miss = abs(sal - target_sal)
-                if best is None or miss < best_miss:
-                    best, best_miss = cand, miss
-                if miss <= target_sal * 0.25:
-                    break
-                # Steer the aim toward the slot: hot rolls cool it, cold
-                # rolls warm it. (ELC-age salaries don't move with
-                # quality, so only steer once the entry-level scale no
-                # longer caps the pay.)
-                if age > 22:
-                    if sal > target_sal * 1.10:
-                        qm *= 0.95
-                    elif sal < target_sal * 0.90:
-                        qm *= 1.05
+                best = cand
+                break
             if best is None:
                 # Fallback: respect tier_cap even here. Generate with reduced
                 # quality until under cap (max 20 attempts).
                 for _fb in range(20):
                     _c = self._create_enhanced_player(
-                        random.randint(age_lo, age_hi), pos,
+                        age, pos,
                         max(0.50, min(1.70, qm * 0.90)))
                     if _c.overall_rating() <= tier_cap:
                         best = _c
@@ -1005,9 +1279,18 @@ class DatabaseGenerator:
                     if best.overall_rating() > tier_cap:
                         self._scale_player_to_overall(best, tier_cap)
             players.append(best)
-            committed += int(getattr(getattr(best, "contract", None),
-                                     "salary", 0) or 0)
+            # Charge the planned slot share (see franchise slot note):
+            # contract salary never feeds the talent aim.
+            committed += int(target_sal)
         return players
+
+    @staticmethod
+    def _enforce_nhl_cap_compliance(teams) -> None:
+        """Re-run day-one cap backstop over NHL clubs (Dec24 port)."""
+        nhl = [t for t in (teams or [])
+               if getattr(t, 'league_name', '') == "National Hockey League"]
+        if nhl:
+            DatabaseGenerator.__new__(DatabaseGenerator)._apply_day_one_cap_situations(nhl)
 
     def _apply_day_one_cap_situations(self, nhl_teams: List[Team]) -> None:
         """Reshape day-one NHL payrolls toward real 2026-27 cap situations.
@@ -1062,6 +1345,36 @@ class DatabaseGenerator:
                     if c is not None:
                         c.salary = max(775_000,
                                        int(c.salary * scale // 25000 * 25000))
+            # Floor backstop (beta11 lane C): ELC/veteran bargain
+            # slots can leave a flat club under the $78M floor. Real
+            # floor clubs overpay their non-ELC depth to get legal --
+            # scale those deals up (ELC scale is CBA-capped, untouched)
+            # to floor + cushion. No club starts in violation either way.
+            try:
+                from salary_cap_system import SALARY_CAP_FLOOR as _FLOOR
+            except Exception:
+                _FLOOR = 78_000_000
+            for _ in range(10):
+                # Both the true cap charge and the visible roster
+                # payroll must clear the floor (dead money alone
+                # left one club showing a $76M roster payroll).
+                _short = max(
+                    _FLOOR + 1_500_000 - _payroll(team),
+                    _FLOOR + 1_500_000
+                    - ((_rcc(team) if _rcc else _payroll(team)) + dead))
+                if _short <= 0:
+                    break
+                _liftable = [p for p in roster
+                             if getattr(p, "contract", None) is not None
+                             and p.contract.salary > 1_100_000]
+                _base = sum(p.contract.salary for p in _liftable)
+                if not _liftable or _base <= 0:
+                    break
+                scale = 1.0 + (_short / _base)
+                for p in _liftable:
+                    c = p.contract
+                    c.salary = min(20_500_000,
+                                   int(c.salary * scale // 25000 * 25000))
 
     def _link_family_members(self, league):
         """Link family members across the league.
@@ -1259,7 +1572,7 @@ class DatabaseGenerator:
             "Carter", "Collins", "Cooper", "Edwards", "Green", "Hall", "Hill", "Jackson", "King",
             "Lopez", "Mitchell", "Nelson", "Parker", "Perez", "Phillips", "Roberts", "Turner", "Walker",
             "Boudreau", "Carlyle", "Desjardins", "Gallant", "Hakstol", "Hitchcock", "Julien", "Keenan",
-            "Laviolette", "MacLean", "Maurice", "McLellan", "Nelson", "Quenneville", "Roy", "Sutter",
+            "Laviolette", "MacLean", "Maurice", "McLellan", "Nelson", "Quenneville", "Sutter",
             "Therrien", "Tippett", "Tortorella", "Vigneault", "Bowness", "Brunette", "Cassidy",
         ]
 
@@ -1421,10 +1734,10 @@ class DatabaseGenerator:
             "Alexei", "Sergei", "Igor", "Viktor", "Oleg", "Andrei",
         ]
         last_names = [
-            "Lindqvist", "Karlsson", "Johansson", "Nilsson", "Bergström",
+            "Lindqvist", "Johansson", "Nilsson", "Bergström",
             "Virtanen", "Korhonen", "Mäkinen", "Nieminen", "Laine",
-            "Novak", "Svoboda", "Dvorak", "Horvat", "Weber", "Müller",
-            "Fischer", "Sturm", "Kovalenko", "Fedorov", "Sokolov",
+            "Novak", "Svoboda", "Dvorak", "Horvat", "Müller",
+            "Fischer", "Sturm", "Kovalenko", "Sokolov",
         ]
         clubs = [
             "Frölunda HC (SHL)", "Djurgårdens IF (SHL)", "Färjestad BK (SHL)",
@@ -1516,14 +1829,72 @@ class DatabaseGenerator:
         
         return teams
     
+    # Real NHL->AHL affiliations (32/32). Index-order pairing previously
+    # gave most clubs another club's farm team (AHL rosters read the
+    # parent's ahl_roster, so the wrong players showed) and left the
+    # last two NHL clubs affiliate-less when the AHL had only 30 teams.
+    _AHL_AFFILIATES = {
+        "Anaheim Ducks": "San Diego Gulls",
+        "Boston Bruins": "Providence Bruins",
+        "Buffalo Sabres": "Rochester Americans",
+        "Calgary Flames": "Calgary Wranglers",
+        "Carolina Hurricanes": "Chicago Wolves",
+        "Chicago Blackhawks": "Rockford IceHogs",
+        "Colorado Avalanche": "Colorado Eagles",
+        "Columbus Blue Jackets": "Cleveland Monsters",
+        "Dallas Stars": "Texas Stars",
+        "Detroit Red Wings": "Grand Rapids Griffins",
+        "Edmonton Oilers": "Bakersfield Condors",
+        "Florida Panthers": "Charlotte Checkers",
+        "Los Angeles Kings": "Ontario Reign",
+        "Minnesota Wild": "Iowa Wild",
+        "Montreal Canadiens": "Laval Rocket",
+        "Montr\u00e9al Canadiens": "Laval Rocket",
+        "Nashville Predators": "Milwaukee Admirals",
+        "New Jersey Devils": "Utica Comets",
+        "NY Islanders": "Bridgeport Islanders",
+        "New York Islanders": "Bridgeport Islanders",
+        "NY Rangers": "Hartford Wolf Pack",
+        "New York Rangers": "Hartford Wolf Pack",
+        "Ottawa Senators": "Belleville Senators",
+        "Philadelphia Flyers": "Lehigh Valley Phantoms",
+        "Pittsburgh Penguins": "Wilkes-Barre/Scranton Penguins",
+        "San Jose Sharks": "San Jose Barracuda",
+        "Seattle Kraken": "Coachella Valley Firebirds",
+        "St. Louis Blues": "Springfield Thunderbirds",
+        "Tampa Bay Lightning": "Syracuse Crunch",
+        "Toronto Maple Leafs": "Toronto Marlies",
+        "Utah Hockey Club": "Tucson Roadrunners",
+        "Utah Mammoth": "Tucson Roadrunners",
+        "Vancouver Canucks": "Abbotsford Canucks",
+        "Vegas Golden Knights": "Henderson Silver Knights",
+        "Washington Capitals": "Hershey Bears",
+        "Winnipeg Jets": "Manitoba Moose",
+    }
+
     def _assign_ahl_affiliations(self, nhl_teams: List[Team], ahl_teams: List[Team]):
-        """Assign AHL teams as affiliates to NHL teams"""
-        # Create parent-affiliate pairs (1:1 mapping)
-        for i, nhl_team in enumerate(nhl_teams):
-            if i < len(ahl_teams):
-                ahl_team = ahl_teams[i]
-                nhl_team.affiliate_team = ahl_team
-                ahl_team.parent_team = nhl_team
+        """Assign each NHL club its real AHL affiliate (1:1).
+
+        Clubs missing from the map (custom/expansion names) fall back
+        to the first unclaimed AHL club, preserving the old behaviour
+        for generated leagues.
+        """
+        by_name = {getattr(t, "team_name", ""): t for t in ahl_teams}
+        claimed = set()
+        for nhl_team in nhl_teams:
+            want = self._AHL_AFFILIATES.get(
+                getattr(nhl_team, "team_name", ""))
+            ahl_team = by_name.get(want) if want else None
+            if ahl_team is not None and id(ahl_team) in claimed:
+                ahl_team = None
+            if ahl_team is None:
+                ahl_team = next(
+                    (t for t in ahl_teams if id(t) not in claimed), None)
+            if ahl_team is None:
+                continue
+            claimed.add(id(ahl_team))
+            nhl_team.affiliate_team = ahl_team
+            ahl_team.parent_team = nhl_team
     
     def _generate_team_roster(self, team: Team, target_size: int) -> List[Player]:
         """Generate a complete roster for a team with 50-player limit"""
@@ -1552,18 +1923,85 @@ class DatabaseGenerator:
             # (falls back to the classic path if no target is available).
             nhl_players = self._generate_cap_targeted_roster(team)
             if nhl_players is None:
-                nhl_players = self._generate_players_by_position(nhl_roster_size, quality_modifier * 1.1, team)
+                nhl_players = self._generate_players_by_position(nhl_roster_size, quality_modifier * 1.1, team, profile="nhl")
+            # Bottom-of-roster floor (beta11 lane C): 31-70 NHL-roster
+            # players used to rate under 60 -- AHL-level fillers on a
+            # 23-man roster. A real 13th forward / 7th defenceman /
+            # backup goalie is a step below the median, not three.
+            # Floor at 64-67 after contracts are set, so cheap depth
+            # stays cheap (bargain depth is real; 55-OVR NHLers are not).
             for player in nhl_players:
+                if player.overall_rating() < 64:
+                    self._scale_player_to_overall(
+                        player, random.randint(64, 67))
+                    _fo = int(player.overall_rating())
+                    player.potential = max(int(player.potential or 0), _fo)
+                    player.peak_rating = max(int(player.peak_rating or 0), _fo)
                 team.add_player(player, "roster", force=True)
                 players.append(player)
             
-            # Generate AHL/prospects
-            ahl_prospects = self._generate_players_by_position(ahl_prospects_size, quality_modifier * 0.8, team)
+            # Generate AHL/prospects. Gate lane A 2026-12-25: one pool
+            # at quality*0.8 (q~0.76) measured fresh AHL mean 45 /
+            # p90 52 / max 68 vs NHL mean 73 -- no callup was within
+            # 15 pts of replacement level. AHL regulars now generate
+            # at q~1.02 (mean ~60, p90 ~69: a real farm team a step
+            # below the NHL roster), prospects stay raw at q~0.81.
+            _ahl_n = int(ahl_prospects_size * 0.7)
+            _ahl_pool = self._generate_players_by_position(
+                _ahl_n, quality_modifier * 1.07, team, profile="ahl")
+            _prosp_pool = self._generate_players_by_position(
+                ahl_prospects_size - _ahl_n,
+                quality_modifier * 0.95, team, profile="prospects")
+            # Trim the prospect pool back to the pre-split org size
+            # (ahl 18 + prospects 6 per club at Small) after a shuffle
+            # so the trim is not position-biased. Bucket follows the
+            # pool a player was generated for -- the old index split
+            # leaked AHL-age veterans into the prospects bucket.
+            random.shuffle(_prosp_pool)
+            _prosp_want = max(0, 24 - len(_ahl_pool)) \
+                if ahl_prospects_size <= 27 else len(_prosp_pool)
+            ahl_prospects = ([(p, "ahl") for p in _ahl_pool]
+                             + [(p, "prospects")
+                                for p in _prosp_pool[:_prosp_want]])
             from player_generator import PlayerGenerator as _PG
             _pg = _PG()
-            for i, player in enumerate(ahl_prospects):
-                # Split between AHL and prospects
-                roster_type = "ahl" if i < ahl_prospects_size * 0.7 else "prospects"
+            for player, roster_type in ahl_prospects:
+                # Lane C 4th pass (2026-12-27): initial pipeline on
+                # the development path. Fresh prospects measured ovr
+                # 45.1 at age 20.4 and AHL skaters 58.1 at 24.0 with
+                # NO true grades -- ~13 ovr behind where the same
+                # displayed grade sits on the cohort development
+                # path, so the first five replacement years were a
+                # trough no draft class could refill in time (top-6
+                # decay starts immediately). Scale young pipeline
+                # players UP to a grade/age path floor (displayed
+                # grade only -- perceived, fog intact; jitter keeps
+                # spread) and deal the hidden true grade the draft
+                # generator would have dealt. Veterans untouched.
+                try:
+                    _age = int(getattr(player, "age", 99) or 99)
+                    if _age <= 24:
+                        import potential_bands as _pb_pipe
+                        _cap = _pb_pipe.grade_cap(
+                            getattr(player, "potential_grade", "C"))
+                        _gap = {18: 36, 19: 29, 20: 23, 21: 17,
+                                22: 12, 23: 9, 24: 7}.get(_age, 7)
+                        _target = int(_cap - _gap
+                                      + random.randint(-3, 1))
+                        if int(player.overall_rating()) < _target:
+                            self._scale_player_to_overall(
+                                player, max(40, _target))
+                        if not getattr(player, "true_potential_grade",
+                                       ""):
+                            import prospect_development as _pd_pipe
+                            _g = str(getattr(
+                                player, "potential_grade", "C") or "C")
+                            _pd_pipe.seed_true_potential(
+                                player,
+                                draft_round=2 if _g[:1] in ("A", "B")
+                                else 4)
+                except Exception:
+                    pass
                 team.add_player(player, roster_type)
                 players.append(player)
                 if roster_type == "ahl":
@@ -1572,10 +2010,17 @@ class DatabaseGenerator:
                     # would pile up unrealistic burial charges on day one.
                     c = getattr(player, "contract", None)
                     if c is not None:
+                        from salary_cap_system import (
+                            generation_pricing_overall as _gpo)
                         (sal, yrs, tw, ahl_sal) = _pg.determine_contract_info(
-                            player, "AHL_VETERAN")
+                            player, "AHL_VETERAN",
+                            pricing_overall=_gpo(player),
+                            rng=random.Random(
+                                f"gen-perceived|{player.id}|{player.age}"))
                         c.salary = sal
-                        c.years_remaining = yrs
+                        from player_generator import (
+                            aged_years_remaining as _aged)
+                        c.years_remaining = _aged(yrs, player.age, sal)
                         c.two_way = tw
                         c.ahl_salary = ahl_sal
                         # Minor-leaguers don't carry NHL clauses.
@@ -1593,30 +2038,47 @@ class DatabaseGenerator:
         
         return players
     
-    def _generate_players_by_position(self, target_size: int, quality_modifier: float, team: Team) -> List[Player]:
-        """Generate players distributed by position"""
+    def _generate_players_by_position(self, target_size: int, quality_modifier: float, team: Team, profile: str = "generic") -> List[Player]:
+        """Generate players distributed by position.
+
+        Exact target_size (the old per-position minimums inflated
+        small pools), NHL-shaped shares with per-club jitter so no
+        two orgs carry identical depth charts, and an age curve per
+        bucket (ahl/prospects/nhl/generic -- see _roll_bucket_age).
+        Line-safe minimums apply only when the pool is a dressed
+        roster (profile nhl/generic at 20+).
+        """
         players = []
-        
-        # Generate by position with realistic distribution
-        positions_needed = {
-            PlayerPosition.GOALIE: max(2, int(target_size * 0.08)),
-            PlayerPosition.LEFT_DEFENSE: max(3, int(target_size * 0.18)),
-            PlayerPosition.RIGHT_DEFENSE: max(3, int(target_size * 0.18)),
-            # Four full forward lines need 4 of each: 12 forwards minimum.
-            # (Was 5C/3LW/3RW = 11, leaving F4_RW empty.)
-            PlayerPosition.CENTER: max(4, int(target_size * 0.25)),
-            PlayerPosition.LEFT_WING: max(4, int(target_size * 0.15)),
-            PlayerPosition.RIGHT_WING: max(4, int(target_size * 0.16))
-        }
-        
+        _shares = [(PlayerPosition.CENTER, 0.22),
+                   (PlayerPosition.LEFT_WING, 0.19),
+                   (PlayerPosition.RIGHT_WING, 0.19),
+                   (PlayerPosition.LEFT_DEFENSE, 0.16),
+                   (PlayerPosition.RIGHT_DEFENSE, 0.16),
+                   (PlayerPosition.GOALIE, 0.08)]
+        positions_needed = {p: int(target_size * s) for p, s in _shares}
+        # Largest-remainder fill to the exact size, then jitter:
+        # move 1-2 slots between skater positions (goalies stay sane).
+        _rem = sorted(_shares,
+                      key=lambda ps: target_size * ps[1] - int(target_size * ps[1]),
+                      reverse=True)
+        _left = target_size - sum(positions_needed.values())
+        for p, _s in _rem[:_left]:
+            positions_needed[p] += 1
+        _skaters = [p for p, _s in _shares if p != PlayerPosition.GOALIE]
+        for _ in range(random.randint(0, 2)):
+            _from, _to = random.sample(_skaters, 2)
+            if positions_needed[_from] > 2:
+                positions_needed[_from] -= 1
+                positions_needed[_to] += 1
+        if target_size >= 12 and positions_needed[PlayerPosition.GOALIE] < 2:
+            _donor = max(_skaters, key=lambda p: positions_needed[p])
+            positions_needed[_donor] -= 1
+            positions_needed[PlayerPosition.GOALIE] += 1
+
         for position, count in positions_needed.items():
             for _ in range(count):
-                # Age distribution based on veteran percentage
-                if random.random() < self.config.veteran_distribution:
-                    age = random.randint(25, 38)  # Veterans
-                else:
-                    age = random.randint(18, 24)  # Young players
-                
+                age = self._roll_bucket_age(profile)
+
                 player = self._create_enhanced_player(age, position, quality_modifier)
                 # Generational rarity gate (Oct 2026): 95+ (Generational) is
                 # extremely rare -- only 2% of rolls stay generational, the
@@ -1648,10 +2110,14 @@ class DatabaseGenerator:
         free_agents = []
         
         for _ in range(count):
-            # Free agents tend to be older or lower quality
-            age = random.randint(22, 40)
-            position = self._get_weighted_position()
-            quality_modifier = random.uniform(0.6, 0.9)  # Generally lower quality
+            # Free agents: prime-age fringe plus a veteran tail, not
+            # a uniform 22-40 draw (median was 31, 30% were 35+).
+            age = random.choices(
+                range(21, 40),
+                weights=[3, 6, 9, 12, 14, 15, 15, 14, 13, 11, 9, 7,
+                         5, 4, 3, 2, 1, 1, 1])[0]
+            position = self._get_weighted_position(goalie_share=0.10)
+            quality_modifier = random.uniform(0.72, 1.02)  # lower quality; +0.12 offsets the 2026-12-24 dial cut so the FA pool does not sink further
             
             player = self._create_enhanced_player(age, position, quality_modifier)
             free_agents.append(player)
@@ -1663,10 +2129,12 @@ class DatabaseGenerator:
         prospects = []
         
         for _ in range(count):
-            # Prospects are young with varying potential
-            age = random.randint(16, 20)
-            position = self._get_weighted_position()
-            quality_modifier = random.uniform(0.4, 1.2)  # Wide range of potential
+            # Draft-pool prospects: mostly 17-19 (future classes),
+            # goalies at draft share (~6%, was 15%).
+            age = random.choices([16, 17, 18, 19, 20],
+                                 weights=[1, 6, 10, 7, 3])[0]
+            position = self._get_weighted_position(goalie_share=0.06)
+            quality_modifier = random.uniform(0.55, 1.38)  # wide range; +0.12 offsets the 2026-12-24 dial cut (current ovr held, potential grades deflated separately)
             
             player = self._create_enhanced_player(age, position, quality_modifier)
             prospects.append(player)
@@ -1679,16 +2147,28 @@ class DatabaseGenerator:
         # Select nationality with international factor
         nationality = self._get_weighted_nationality()
         
-        # Get appropriate names
-        first_name = random.choice(EXTENDED_FIRST_NAMES.get(nationality, EXTENDED_FIRST_NAMES["Other"]))
-        # P-5: star-surname filter (Caleb's name_safety) -- generated players
-        # must not borrow a recognizable real player's surname.
+        # Get appropriate names. Re-roll full-name duplicates within
+        # this database (beta11 lane C: org pools were only ~88%
+        # unique, max duplicate x4) -- bounded, always terminates.
+        _first_pool = EXTENDED_FIRST_NAMES.get(
+            nationality, EXTENDED_FIRST_NAMES["Other"])
+        _last_pool = EXTENDED_LAST_NAMES.get(
+            nationality, EXTENDED_LAST_NAMES["Other"])
         try:
             import name_safety as _ns
-            last_name = _ns.pick_surname(
-                EXTENDED_LAST_NAMES.get(nationality, EXTENDED_LAST_NAMES["Other"]))
+            _pick_last = lambda: _ns.pick_surname(_last_pool)
         except Exception:
-            last_name = random.choice(EXTENDED_LAST_NAMES.get(nationality, EXTENDED_LAST_NAMES["Other"]))
+            _pick_last = lambda: random.choice(_last_pool)
+        first_name = random.choice(_first_pool)
+        last_name = _pick_last()
+        _used = getattr(self, "_used_names", None)
+        if _used is not None:
+            for _ in range(10):
+                if f"{first_name} {last_name}".lower() not in _used:
+                    break
+                first_name = random.choice(_first_pool)
+                last_name = _pick_last()
+            _used.add(f"{first_name} {last_name}".lower())
         birthplace = random.choice(EXTENDED_BIRTHPLACES.get(nationality, EXTENDED_BIRTHPLACES["Other"]))
         
         # Create base player
@@ -1723,18 +2203,33 @@ class DatabaseGenerator:
             player.height = f"{feet}'{inches}\""
             player.weight = random.randint(160, 210)
         
-        # Shooting hand based on position and nationality
-        if position == PlayerPosition.GOALIE:
-            player.handedness = random.choices(["Left", "Right"], weights=[60, 40])[0]  # More left-catching goalies
-        else:
-            # Shooting hand varies by nationality
-            if nationality in ["Finland", "Sweden", "Russia"]:
-                player.handedness = random.choices(["Left", "Right"], weights=[60, 40])[0]
-            else:
-                player.handedness = random.choices(["Left", "Right"], weights=[30, 70])[0]
+        # Shooting/catching hand: NHL-shaped by position (beta11
+        # lane C -- the old North-American roll was 30% left, so
+        # fresh leagues were ~63% right-shot, inverted vs real NHL).
+        try:
+            from draft_generator import roll_handedness as _rh
+            player.handedness = _rh(position, nationality)
+        except Exception:
+            player.handedness = "Left" if random.random() < 0.6 else "Right"
+
+        # Secondary position versatility (mirrors player_generator;
+        # NHL rosters used to be 0% versatile, so one injury left a
+        # line slot with no natural cover).
+        _roll = random.random()
+        if position == PlayerPosition.LEFT_WING and _roll < 0.35:
+            player.secondary_positions = [PlayerPosition.RIGHT_WING]
+        elif position == PlayerPosition.RIGHT_WING and _roll < 0.35:
+            player.secondary_positions = [PlayerPosition.LEFT_WING]
+        elif position == PlayerPosition.CENTER and _roll < 0.25:
+            player.secondary_positions = [random.choice(
+                [PlayerPosition.LEFT_WING, PlayerPosition.RIGHT_WING])]
+        elif position == PlayerPosition.LEFT_DEFENSE and _roll < 0.30:
+            player.secondary_positions = [PlayerPosition.RIGHT_DEFENSE]
+        elif position == PlayerPosition.RIGHT_DEFENSE and _roll < 0.30:
+            player.secondary_positions = [PlayerPosition.LEFT_DEFENSE]
         
         # Birth date and draft information
-        birth_year = 2024 - age
+        birth_year = 2026 - age  # day one is fall 2026 (2026-27)
         player.birth_date = f"{birth_year}-{random.randint(1, 12):02d}-{random.randint(1, 28):02d}"
         
         if age >= 19:  # Eligible for draft
@@ -1764,19 +2259,10 @@ class DatabaseGenerator:
             player.teams_count = 1
             player.team_tenure = "This season"
         
-        # Potential and peak rating
-        if age <= 22:
-            player.potential = random.randint(60, 100)
-            player.peak_rating = min(100, player.potential + random.randint(-10, 10))
-        elif age <= 28:
-            current_overall = random.randint(40, 90)
-            player.potential = current_overall + random.randint(-10, 15)
-            player.peak_rating = current_overall
-        else:
-            current_overall = random.randint(30, 80)
-            player.potential = current_overall
-            player.peak_rating = current_overall + random.randint(0, 20)
-        
+        # Potential/peak are set after attributes (below) from the
+        # player's actual overall -- the old independent dice dealt
+        # potential up to 103 and 30-potential NHL regulars.
+
         # Health and injury information
         player.is_injured = random.random() < 0.05  # 5% chance of current injury
         player.days_missed = random.randint(0, 15) if not player.is_injured else 0
@@ -1818,6 +2304,23 @@ class DatabaseGenerator:
         # Generate enhanced attributes based on age and quality
         self._set_enhanced_attributes(player, age, quality_modifier)
 
+        # Numeric potential/peak anchored to actual overall + age
+        # headroom, clamped to the 1-100 scale.
+        _ovr = int(player.overall_rating())
+        if age <= 20:
+            _head = random.randint(4, 18)
+        elif age <= 23:
+            _head = random.randint(2, 12)
+        elif age <= 26:
+            _head = random.randint(0, 6)
+        elif age <= 29:
+            _head = random.randint(0, 3)
+        else:
+            _head = 0
+        player.potential = max(30, min(97, _ovr + _head))
+        player.peak_rating = (player.potential if age <= 29
+                              else min(97, _ovr + random.randint(0, 8)))
+
         # Generate contract information for professional players
         if age >= 18:
             player.contract = self._generate_contract(player, age)
@@ -1848,8 +2351,10 @@ class DatabaseGenerator:
         """Set realistic attributes based on age, position, and quality.
 
         Uses the native 100-point attribute scale (same as player_generator
-        and the sim engine): NHL-quality players land roughly 56-92 before
-        age adjustment.
+        and the sim engine). GEN-INFLATION TUNE (2026-12-24): base range
+        56-88 -> 50-82 (mean attr 72 -> 66); with the -5 salary-gate shift
+        the cap-targeted NHL curve lands ~5 overall lower (fresh median
+        was 78, 85+ = 216-228; target median ~72-73, 85+ ~30-60).
 
         R3 (2026-10-13): EVERY attribute feeding overall_rating() scales
         with quality_modifier (see _R3_QUALITY_ATTRS). Previously ~45% of
@@ -1861,22 +2366,31 @@ class DatabaseGenerator:
         """
 
         # Base attribute ranges adjusted by quality (100-point scale)
-        base_min = max(10, int(56 * quality_modifier))
-        base_max = min(100, int(88 * quality_modifier))
+        # Beta11 lane C: 50-82 -> 48-80 at ordinary quality to offset
+        # the smooth age curve (which raised 21-24 and 30+ factors
+        # vs the old cliffs) -- without this, 80+ inflated
+        # 214-227 -> 263. Elite quality (>1.3) keeps the old range
+        # so max-quality rolls still reach 90+ organically (R3 gate).
+        _elite = max(0.0, min(1.0, (quality_modifier - 1.0) / 0.7))
+        base_min = max(10, int((48 + 2 * _elite) * quality_modifier))
+        base_max = min(100, int((80 + 2 * _elite) * quality_modifier))
 
-        # Age-based adjustments
-        if age < 20:
-            # Young players: lower current, higher potential
-            current_factor = 0.7
-        elif age < 25:
-            # Prime development years
-            current_factor = 0.9
-        elif age < 30:
-            # Peak years
+        # Age-based adjustments: a smooth curve, not cliffs
+        # (beta11 lane C -- 20yo and 24yo used to rate identically,
+        # and every 30+ player took the same flat 10% haircut, so
+        # there was no room for a still-good 34yo regular).
+        _AGE_FACTOR = {18: 0.66, 19: 0.72, 20: 0.78, 21: 0.84,
+                       22: 0.89, 23: 0.93, 24: 0.96, 30: 0.97,
+                       31: 0.96, 32: 0.94, 33: 0.92, 34: 0.90,
+                       35: 0.88, 36: 0.86, 37: 0.84}
+        if 25 <= age <= 29:
             current_factor = 1.0
+        elif age < 18:
+            current_factor = 0.62
+        elif age > 37:
+            current_factor = 0.84
         else:
-            # Veteran years
-            current_factor = 0.9
+            current_factor = _AGE_FACTOR[age]
 
         def _roll(lo: int, hi: int) -> int:
             if lo > hi:
@@ -1896,8 +2410,12 @@ class DatabaseGenerator:
 
         for attr in quality_attrs:
             if is_goalie and attr in _R3_QUALITY_ATTRS["goalie"]:
-                # Goalies roll their crease attributes a touch higher.
-                lo, hi = min(100, base_min + 8), min(100, base_max + 12)
+                # Goalies roll crease attributes higher (their overall
+                # weights sum to 1.0, skaters' to 1.10-1.20). Boost
+                # +9/+14 (was +8/+12 on the old dial) nets goalies ~-3
+                # overall vs skaters' ~-5: fresh G 85+ was 15-23 of 96,
+                # target a top-starter handful, not zero.
+                lo, hi = min(100, base_min + 9), min(100, base_max + 14)
             else:
                 lo, hi = base_min, base_max
             setattr(player, attr, _roll(lo, hi))
@@ -1936,7 +2454,11 @@ class DatabaseGenerator:
         # Set potential grade
         if age < 23:
             potential_grades = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D", "F"]
-            weights = [0.5, 2, 5, 8, 12, 15, 20, 20, 12, 4, 1.5]
+            # 2026-12-24: was [0.5,2,5,8,12,15,20,20,12,4,1.5] -- cap-80+
+            # grades (A+..B) on 27.5% of every young player in the DB.
+            # Now 10%, in line with the deflated draft table; the
+            # truthful-grade bump below still covers current stars.
+            weights = [0.2, 0.8, 2, 2, 5, 9, 18, 27, 20, 11, 5]
         else:
             # Older players have lower potential for growth
             potential_grades = ["B-", "C+", "C", "C-", "D", "F"]
@@ -1949,10 +2471,23 @@ class DatabaseGenerator:
         # development engine treats him as over-potential and grinds him
         # down toward the cap (a 96 OVR with a "C" grade melts). Prospects
         # keep their rolled ceiling: grades only ever move UP here, never
-        # down, so an 18-year-old's A+ still means "can reach 96".
+        # down, so an 18-year-old's A+ still means "can reach 90"
+        # (2026-12-24: A+ cap 99 -> 90, aligned with potential_bands).
         try:
             _ovr = int(player.overall_rating())
-            if int(player._potential_cap()) < _ovr:
+            if _ovr > 94:
+                # Direct generation cap (beta11 lane C): a 95+ roll's
+                # potential band clamps at 94, so his cap reads 90 and
+                # development melts him. League rarity normalization
+                # already scales excess 95+ to 94; do it here too so
+                # every generation path is truthful.
+                self._scale_player_to_overall(player, 94)
+                _ovr = int(player.overall_rating())
+            # 2026-12-24: bump only to within 2 of overall -- the band
+            # seeded below centres on the actual overall, so a coarse
+            # grade cap 1-2 under him no longer melts him, and bumping
+            # every 83-84 veteran to B+ (cap 85) was itself inflation.
+            if int(player._potential_cap()) < _ovr - 2:
                 _ladder = list(Player.POTENTIAL_LADDER)
                 try:
                     _idx = _ladder.index(
@@ -1960,7 +2495,7 @@ class DatabaseGenerator:
                 except ValueError:
                     _idx = _ladder.index("C")
                 while (_idx < len(_ladder) - 1
-                       and int(player._potential_cap()) < _ovr):
+                       and int(player._potential_cap()) < _ovr - 2):
                     _idx += 1
                     player.potential_grade = _ladder[_idx]
                 # The displayed ceiling is the truth for generated players;
@@ -1969,65 +2504,58 @@ class DatabaseGenerator:
                 player.true_potential_grade = player.potential_grade
         except Exception:
             pass  # grade stays as rolled; never break generation on this
+        # GEN-INFLATION TUNE (2026-12-24): seed the potential band now,
+        # centred on max(grade cap, current overall). Grade caps are
+        # coarse (B 82 -> B+ 85 -> A- 84 -> A 87 -> A+ 90), so the
+        # truthful bump alone dealt cap-85+ to every 83-84 veteran
+        # (118-143 on fresh NHL rosters) and cap-90+ to every 88+.
+        # With the band seeded at generation the effective ceiling is
+        # the player's own overall for established players, and only
+        # genuine young high-grade players carry a ceiling above it.
+        try:
+            import potential_bands as _pb
+            _pb.seed_band(player, force=True)
+        except Exception:
+            pass
     
     def _generate_contract(self, player: Player, age: int) -> Contract:
         """Generate a realistic contract for a player.
 
-        Delegates to PlayerGenerator.determine_contract_info -- the single
-        source of truth for the 2026 summer market (same gates the classic
-        population path uses: 95+ superstar / 90+ premium, ELCs for kids,
-        two-way structure, above-market bidding wars). The old inline
-        bands below were written for the 1-50 attribute scale; on the
-        native 1-100 scale every skater cleared the top band and landed at
-        $7-12M, putting all 32 clubs ~$150M+ over the cap on day one.
-        """
-        from player_generator import PlayerGenerator as _PG
-        _gen = _PG()
-        overall = player.overall_rating()
-        if overall >= 49:
-            tier = "NHL_ELITE"
-        elif overall >= 44:
-            tier = "NHL_STARTER"
-        else:
-            tier = "NHL_DEPTH"
-        salary, years, two_way, ahl_salary = _gen.determine_contract_info(player, tier)
-
-        contract = Contract(
-            salary=salary,
-            years_remaining=years,
-            two_way=two_way,
-            ahl_salary=ahl_salary,
-        )
-        # Trade protection: the same demand model the user negotiates
-        # against (trade_engine.clause_demand_score) -- stars with leverage
-        # get clauses, kids don't, no flat dice roll.
-        try:
-            import trade_engine as _te
-            _demand = _te.clause_demand_score(player)
-            if random.random() < _demand * 0.85:
-                _te.apply_clause_to_contract(
-                    contract,
-                    "nmc" if overall >= 86 and random.random() < 0.35
-                    else ("mntc" if random.random() < 0.55 else "ntc"),
-                    random.choice([8, 10, 12, 15, 16, 20]),
-                    player=player)
-        except Exception:
-            pass
-
+        Lane-C second pass: priced from perceived/public inputs only
+        (salary_cap_system._gen_contract_terms -- market belief,
+        age/status prior, pedigree, position, seeded agent noise).
+        The old path gated on sealed overall and stamped clauses
+        from the truth-reading clause_demand_score. The end-of-
+        generation pass reprices NHL/FA/org/draft pools once club
+        identity is known; this stamp keeps every candidate and
+        non-NHL deal perceived-priced in the meantime."""
+        from salary_cap_system import (
+            _assign_gen_contract, _gen_contract_terms)
+        contract = Contract()
+        player.contract = contract
+        terms = _gen_contract_terms(player)
+        _assign_gen_contract(player, terms, terms[1], with_clause=True)
         return contract
-    
+
     def _get_weighted_nationality(self) -> str:
         """Get nationality with international factor applied"""
         
         # Adjust distribution based on international factor
+        # NHL-shaped nationality mix (beta11 lane C: Canada was
+        # 45-48%, USA 23-25%, and 7-10% carried the visible label
+        # "Other" -- now split into real hockey nations).
         base_dist = {
-            "Canada": 0.45,
-            "USA": 0.25,
-            "Sweden": 0.08,
+            "Canada": 0.425,
+            "USA": 0.285,
+            "Sweden": 0.09,
             "Finland": 0.05,
-            "Russia": 0.05,
-            "Czech": 0.04,
-            "Other": 0.08
+            "Russia": 0.04,
+            "Czech": 0.035,
+            "Slovakia": 0.025,
+            "Switzerland": 0.02,
+            "Germany": 0.015,
+            "Latvia": 0.01,
+            "Denmark": 0.005,
         }
         
         # Increase international representation
@@ -2038,7 +2566,9 @@ class DatabaseGenerator:
             base_dist["USA"] -= reduction * 0.4
             
             # Increase international representation
-            international_keys = ["Sweden", "Finland", "Russia", "Czech", "Other"]
+            international_keys = ["Sweden", "Finland", "Russia", "Czech",
+                                  "Slovakia", "Switzerland", "Germany",
+                                  "Latvia", "Denmark"]
             boost_per_country = reduction / len(international_keys)
             
             for key in international_keys:
@@ -2053,16 +2583,16 @@ class DatabaseGenerator:
         
         return random.choices(countries, weights=weights)[0]
     
-    def _get_weighted_position(self) -> PlayerPosition:
-        """Get position with realistic distribution"""
-        
+    def _get_weighted_position(self, goalie_share: float = 0.08) -> PlayerPosition:
+        """Get position with realistic distribution (goalies were 15%)."""
+        _skater = 1.0 - goalie_share
         distribution = {
-            PlayerPosition.CENTER: 0.25,
-            PlayerPosition.LEFT_WING: 0.15,
-            PlayerPosition.RIGHT_WING: 0.15,
-            PlayerPosition.LEFT_DEFENSE: 0.15,
-            PlayerPosition.RIGHT_DEFENSE: 0.15,
-            PlayerPosition.GOALIE: 0.15
+            PlayerPosition.CENTER: 0.235 * _skater,
+            PlayerPosition.LEFT_WING: 0.205 * _skater,
+            PlayerPosition.RIGHT_WING: 0.205 * _skater,
+            PlayerPosition.LEFT_DEFENSE: 0.178 * _skater,
+            PlayerPosition.RIGHT_DEFENSE: 0.177 * _skater,
+            PlayerPosition.GOALIE: goalie_share
         }
         
         positions = list(distribution.keys())

@@ -1141,6 +1141,62 @@ def _group_name(members: List[Any], idx: int) -> tuple:
     return _diverse_egg_name([_pid(m) for m in members]), "mixed", noun
 
 
+# Grouping cache (perf lane Dec24): form_cliques was ~20% of sim CPU --
+# cascade_on_trade calls clique_of/_leader_dampen per roster player, and
+# each call rebuilt all 253 pairwise affinities (each recomputing both
+# players' nationality/hometown/personality features). Grouping+bond+
+# name depend only on the fingerprint below (affinity inputs + join
+# bar); mood/leader are recomputed live per call. Exact same groups.
+_CLIQUE_CACHE: Dict[int, tuple] = {}
+
+
+def _affinity_features(p: Any) -> tuple:
+    city, region = _hometown_parts(p)
+    return (_pid(p), _norm_nationality(p), city, region, _age_of(p),
+            _tenure_bucket(p), _draft_year_of(p),
+            str(getattr(p, "captaincy", "") or "").upper() in ("C", "A"),
+            _social_appetite(p), _hometown_pull(p),
+            str(getattr(p, "nationality", "") or "").strip(),
+            _is_goalie(p), _name(p))
+
+
+def _affinity_from_features(fa: tuple, fb: tuple, rel_c: float) -> int:
+    """affinity() math on precomputed features; identical result."""
+    nat_c = 22.0 if fa[1] != "unknown" and fa[1] == fb[1] else 0.0
+    if fa[2] and fa[2] == fb[2]:
+        town_c = 16.0
+    elif fa[3] and fa[3] == fb[3]:
+        town_c = 8.0
+    else:
+        town_c = 0.0
+    age_c = 0.0
+    aa, ab = fa[4], fb[4]
+    if aa is not None and ab is not None:
+        gap = abs(aa - ab)
+        if gap <= 2:
+            age_c += 12
+        elif gap <= 4:
+            age_c += 6
+        elif gap <= 6:
+            age_c += 3
+        if aa <= 23 and ab <= 23:
+            age_c += 6
+        elif aa >= 33 and ab >= 33:
+            age_c += 4
+    circ_c = 0.0
+    if fa[5] == fb[5]:
+        circ_c += 10 if fa[5] == "new" else 4
+    if fa[6] is not None and fa[6] == fb[6]:
+        circ_c += 6
+    if fa[7] and fb[7]:
+        circ_c += 5
+    app = (fa[8] + fb[8]) / 2.0
+    home_mult = max(fa[9], fb[9])
+    score = 10.0 + app * (nat_c + home_mult * town_c + age_c + rel_c
+                          + circ_c)
+    return _clamp(int(round(score)), 5, 97)
+
+
 def form_cliques(team: Any, min_size: int = 3,
                  extra: Any = None) -> List[Dict[str, Any]]:
     """Group the room by FM24-style social affinity.
@@ -1165,9 +1221,6 @@ def form_cliques(team: Any, min_size: int = 3,
             pass
     if len(roster) < min_size:
         return []
-
-    # Room dynamic feeds back into grouping: everyone getting along
-    # means looser circles; a bad mood means closed ranks.
     try:
         mood = room_mood(team)
     except Exception:
@@ -1178,64 +1231,106 @@ def form_cliques(team: Any, min_size: int = 3,
     elif mood <= 45:
         join_bar = 38
 
-    ids = [_pid(p) for p in roster]
-    aff: Dict[tuple, float] = {}
-    for i in range(len(roster)):
-        for j in range(i + 1, len(roster)):
-            v = affinity(roster[i], roster[j])
-            aff[(ids[i], ids[j])] = v
-            aff[(ids[j], ids[i])] = v
+    feats = [_affinity_features(p) for p in roster]
+    ids = [f[0] for f in feats]
+    idset = set(ids)
+    rel_key = []
+    for p in roster:
+        try:
+            rels = getattr(p, "relationships", None) or {}
+            rel_key.append(tuple(sorted(
+                (k, float(v)) for k, v in rels.items() if k in idset)))
+        except Exception:
+            rel_key.append(())
+    # Leader (hierarchy_score inputs: leadership/reputation/captaincy/
+    # tenure string) is cached with the grouping, so those join the
+    # fingerprint; morale stays live (mood recomputed per call).
+    infl_key = tuple(
+        (str(getattr(p, "leadership", "")), str(getattr(p, "reputation", "")),
+         str(getattr(p, "captaincy", "") or ""),
+         str(getattr(p, "team_tenure", "") or "")) for p in roster)
+    fingerprint = (min_size, join_bar, tuple(feats), tuple(rel_key),
+                   infl_key)
+    cache_key = id(team)
+    hit = _CLIQUE_CACHE.get(cache_key)
+    if hit is not None and hit[0] == fingerprint:
+        grouped = hit[1]
+    else:
+        rel_maps = [dict(r) for r in rel_key]
 
-    def pair_aff(x: Any, y: Any) -> float:
-        if _pid(x) == _pid(y):
-            return 100.0
-        return aff.get((_pid(x), _pid(y)), 10.0)
+        def rel_score(i: int, j: int) -> float:
+            warm, cold = 0.0, 0.0
+            for src_i, dst_id in ((i, ids[j]), (j, ids[i])):
+                v = rel_maps[src_i].get(dst_id)
+                if v is None:
+                    continue
+                f = v / 100.0
+                warm = max(warm, f)
+                cold = min(cold, f)
+            return warm if warm > 0 else cold
 
-    unassigned = list(roster)
-    groups: List[List[Any]] = []
-    while unassigned:
-        if len(unassigned) == 1:
-            break
-        # Seed: the tightest pair left in the room.
-        bi, bj, bv = 0, 1, -1.0
-        for i in range(len(unassigned)):
-            for j in range(i + 1, len(unassigned)):
-                v = pair_aff(unassigned[i], unassigned[j])
-                if v > bv:
-                    bi, bj, bv = i, j, v
-        group = [unassigned[bi], unassigned[bj]]
-        for k in sorted((bi, bj), reverse=True):
-            del unassigned[k]
-        # Grow while the best candidate belongs as much as members do.
-        while unassigned and len(group) < 9:
-            internal = (sum(pair_aff(x, y) for ii, x in enumerate(group)
-                            for y in group[ii + 1:])
-                        / (len(group) * (len(group) - 1) / 2))
-            best_p, best_v = None, -1.0
-            for p in unassigned:
-                v = sum(pair_aff(p, m) for m in group) / len(group)
-                if v > best_v:
-                    best_p, best_v = p, v
-            if best_p is not None and best_v >= max(join_bar, internal - 2):
-                group.append(best_p)
-                unassigned = [p for p in unassigned
-                              if _pid(p) != _pid(best_p)]
-            else:
-                break
-        groups.append(group)
-    # Leftover singles/pairs are floaters.
+        n = len(roster)
+        aff = [[100.0] * n for _ in range(n)]
+        for i in range(n):
+            for j in range(i + 1, n):
+                v = _affinity_from_features(
+                    feats[i], feats[j], rel_score(i, j) * 18)
+                aff[i][j] = aff[j][i] = v
+
+        unassigned = list(range(n))
+        groups: List[List[int]] = []
+        while len(unassigned) > 1:
+            bi, bj, bv = 0, 1, -1.0
+            for ii in range(len(unassigned)):
+                row = aff[unassigned[ii]]
+                for jj in range(ii + 1, len(unassigned)):
+                    v = row[unassigned[jj]]
+                    if v > bv:
+                        bi, bj, bv = ii, jj, v
+            group = [unassigned[bi], unassigned[bj]]
+            for k in sorted((bi, bj), reverse=True):
+                del unassigned[k]
+            while unassigned and len(group) < 9:
+                internal = (sum(aff[x][y] for ii, x in enumerate(group)
+                                for y in group[ii + 1:])
+                            / (len(group) * (len(group) - 1) / 2))
+                best_p, best_v = None, -1.0
+                for cand in unassigned:
+                    v = sum(aff[cand][m] for m in group) / len(group)
+                    if v > best_v:
+                        best_p, best_v = cand, v
+                if best_p is not None and \
+                        best_v >= max(join_bar, internal - 2):
+                    group.append(best_p)
+                    unassigned.remove(best_p)
+                else:
+                    break
+            groups.append(group)
+
+        grouped = []
+        for gi, members_idx in enumerate(groups, 1):
+            if len(members_idx) < min_size:
+                continue
+            members = [roster[i] for i in members_idx]
+            pairs = [aff[x][y] for ii, x in enumerate(members_idx)
+                     for y in members_idx[ii + 1:]]
+            bond = min(0.95, round(sum(pairs) / len(pairs) / 100, 2)) \
+                if pairs else 0.5
+            name, kind, nat = _group_name(members, gi)
+            leader, linf = _group_leader_of(members)
+            grouped.append((tuple(members_idx), bond, name, kind, nat,
+                            _pid(leader) if leader is not None else None,
+                            _name(leader) if leader is not None else "-",
+                            linf))
+        if len(_CLIQUE_CACHE) > 128:
+            _CLIQUE_CACHE.clear()
+        _CLIQUE_CACHE[cache_key] = (fingerprint, grouped)
 
     cliques = []
-    for gi, members in enumerate(groups, 1):
-        if len(members) < min_size:
-            continue
+    for (members_idx, bond, name, kind, nat,
+         leader_id, leader_name, linf) in grouped:
+        members = [roster[i] for i in members_idx]
         moods = [_clamp(getattr(m, "morale", 70)) for m in members]
-        pairs = [pair_aff(x, y) for ii, x in enumerate(members)
-                 for y in members[ii + 1:]]
-        bond = min(0.95, round(sum(pairs) / len(pairs) / 100, 2)) \
-            if pairs else 0.5
-        name, kind, nat = _group_name(members, gi)
-        leader, linf = _group_leader_of(members)
         ages = [_age_of(m) for m in members]
         ages = [a for a in ages if a is not None]
         cliques.append({
@@ -1244,15 +1339,14 @@ def form_cliques(team: Any, min_size: int = 3,
             "members": [_name(m) for m in members],
             "bond": bond,
             "mood": int(round(sum(moods) / len(moods))) if moods else 70,
-            "leader": _name(leader) if leader is not None else "-",
-            "leader_id": _pid(leader) if leader is not None else None,
+            "leader": leader_name,
+            "leader_id": leader_id,
             "leader_influence": linf,
             "mean_age": round(sum(ages) / len(ages), 1) if ages else None,
             "size": len(members),
         })
     cliques.sort(key=lambda c: (-len(c["members"]), c["name"]))
     return cliques
-
 
 def clique_of(team: Any, player: Any,
               extra: Any = None) -> Optional[Dict[str, Any]]:
@@ -1890,10 +1984,20 @@ def apply_intermission_talk(sim: Any) -> None:
 # DressingRoomView -- the FM24-style dedicated screen
 # --------------------------------------------------------------------------
 
-class DressingRoomView(__import__("customtkinter").CTkFrame):
+try:
+    _CTkFrame = __import__("customtkinter").CTkFrame
+except Exception:  # native Qt / headless: sim logic must still import
+    _CTkFrame = object
+
+
+class DressingRoomView(_CTkFrame):
     """Dressing Room: hierarchy, social groups, team talks, room feed."""
 
     def __init__(self, parent, app=None):
+        if _CTkFrame is object:
+            raise RuntimeError(
+                "legacy Tk dressing-room view unavailable: "
+                "customtkinter is not installed")
         import customtkinter as ctk
         from ctk_theme import (
             init_ctk_theme, primary_button, secondary_button, heading, body,
@@ -2410,7 +2514,7 @@ class DressingRoomView(__import__("customtkinter").CTkFrame):
         # MULTIPLAYER: route to the host; the canonical room state lives
         # there. Local give_talk would diverge the snapshot.
         try:
-            from mp_routes import _mp_route as _route
+            from mp_routes import _mp_route as _route  # fix2 lane B: was windows (Tk) re-export
             _ctx = self._talk_context("pregame")
             if _route(self.app, "team_talk", {
                     "tone": tone, "situation": "pregame",
@@ -2424,8 +2528,10 @@ class DressingRoomView(__import__("customtkinter").CTkFrame):
                      "note": "the host applies it; watch for the result."})
                 self.refresh()
                 return
-        except Exception:
-            pass
+        except Exception as _route_e:
+            # Fail loud (fix2 lane B): silently applying locally in
+            # MP-client mode would diverge from the host snapshot.
+            print(f"MP team_talk routing failed, applying locally: {_route_e}")
         outcome = give_talk(team, tone, self._talk_context("pregame"),
                             speaker=speaker, day_key=self._day_key())
         self._show_outcome(self.talk_result, outcome)
@@ -2442,7 +2548,7 @@ class DressingRoomView(__import__("customtkinter").CTkFrame):
             tone, speaker = "calm", "coach"
         # MULTIPLAYER: route to the host (see _give_pregame_talk).
         try:
-            from mp_routes import _mp_route as _route
+            from mp_routes import _mp_route as _route  # fix2 lane B: was windows (Tk) re-export
             _ctx = self._talk_context("intermission")
             if _route(self.app, "team_talk", {
                     "tone": tone, "situation": "intermission",
@@ -2456,8 +2562,10 @@ class DressingRoomView(__import__("customtkinter").CTkFrame):
                      "note": "the host applies it; watch for the result."})
                 self.refresh()
                 return
-        except Exception:
-            pass
+        except Exception as _route_e:
+            # Fail loud (fix2 lane B): silently applying locally in
+            # MP-client mode would diverge from the host snapshot.
+            print(f"MP team_talk routing failed, applying locally: {_route_e}")
         outcome = give_talk(team, tone, self._talk_context("intermission"),
                             speaker=speaker, day_key=self._day_key())
         self._show_outcome(self.italk_result, outcome)
@@ -2679,9 +2787,10 @@ class DressingRoomView(__import__("customtkinter").CTkFrame):
             self._cand_display = {}
             try:
                 import random as _rng_mod
-                _seed = abs(hash("|".join(sorted(
-                    str(c.get("name", "")) for c in self._coach_cands)))) \
-                    % (2 ** 31)
+                import zlib as _zlib
+                _seed = _zlib.crc32("|".join(sorted(
+                    str(c.get("name", "")) for c in self._coach_cands)
+                    ).encode()) % (2 ** 31)
                 ranked = interview_candidates(
                     team, self._coach_cands,
                     rng=_rng_mod.Random(_seed))
@@ -2937,6 +3046,11 @@ def _practice_receipt(team: Any, **fields: Any) -> Dict[str, Any]:
         history = dr.setdefault("practice_history", [])
         history.extend(receipts[:-20])
         del receipts[:-20]
+        # Lane B RSS: practice_history has no reader; it grew
+        # append-only forever (~40/team/season). Keep the recent
+        # story, bound the archive.
+        if len(history) > 60:
+            del history[:-60]
     return rec
 
 

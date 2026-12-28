@@ -4,9 +4,26 @@ Comprehensive Fantasy Draft System for Hockey Manager
 This module provides an interactive fantasy draft experience with team selection,
 player pools, draft visualization, and comprehensive draft management.
 """
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
-import tkinter as tk
-from tkinter import ttk
 from popup_system import messagebox, InGamePopup, confirm_card
 import random
 from typing import List, Dict, Optional
@@ -72,13 +89,9 @@ class FantasyDraftManager:
     # are the cap-relevant NHL core; the rest is AHL depth. Remaining
     # unfilled core slots are assumed to cost _DEPTH_FILL_RATE each, so the
     # AI can project its final payroll and prefer value as the cap fills.
-    # The fill rate is the break-even per-slot budget (cap / 23): it asks
-    # "if I fill the rest of my core at a cap-compliant pace, do I fit?"
-    # so spending is paced from mid-draft instead of only biting on the
-    # last few picks. This is a soft nudge only -- the draft never
-    # enforces compliance.
+    # This is a soft nudge only -- the draft never enforces compliance.
     _CAP_CORE_SIZE = 23
-    _DEPTH_FILL_RATE = 4_500_000
+    _DEPTH_FILL_RATE = 1_500_000
 
     def __init__(self, teams: List[Team], all_players: List[Player], config: Optional[DraftConfiguration] = None):
         self.teams = teams
@@ -92,6 +105,19 @@ class FantasyDraftManager:
         # The human club, set by the binding view (the manager itself is
         # league-owned and view-agnostic). Used for YOUR-PICK highlighting.
         self.user_team = None
+        # Audit fix: pause state is league-owned, like
+        # auto_draft_in_flight. It used to be view-local and reset to
+        # paused on every view construction, so returning from e.g.
+        # View Staff stalled a running auto-draft. A fresh draft starts
+        # paused; re-attaching a view preserves the manager's state.
+        self.draft_paused = True
+        self.auto_draft_in_flight = False
+        # Generation guard against duplicate auto-draft chains: every
+        # scheduled continuation captures the generation; bumping it
+        # (pause, re-attach, a fresh external resume) makes any older
+        # pending callback a no-op.
+        self._auto_draft_gen = 0
+        self._auto_draft_after_id = None
         
         self.setup_draft_order()
         self.setup_draft_picks()
@@ -297,153 +323,115 @@ class FantasyDraftManager:
         return needs
     
     def calculate_player_draft_value(self, player: Player, team: Team, round_num: int) -> float:
-        """Value of drafting `player` for `team` at this point in the draft.
+        """Calculate a player's value for a specific team at a specific point"""
+        strategy = self.team_strategies.get(team.team_name)
+        if not strategy:
+            return player.overall_rating()  # Fallback
+            
+        base_value = player.overall_rating()
+        
+        # Age factor (-15 to +15 points)
+        age_factor = self.calculate_age_value(player.age, strategy.youth_preference)
+        
+        # Position need factor (0.5x to 2.0x multiplier)  
+        needs = self.analyze_team_needs(team)
+        pos = player.primary_position.value
+        need_multiplier = 1.0 + (needs.get(pos, 0.0) * strategy.needs_vs_bpa * 0.5)
+        
+        # Position weight from team strategy
+        pos_weight = strategy.position_weights.get(pos, 1.0)
+        
+        # Draft position factor (later picks take more risks)
+        risk_factor = 1.0
+        if round_num > 5:  # Later rounds
+            risk_factor = 1.0 + (strategy.risk_tolerance * 0.2)
+            
+        # Contract value factor - strategic element: value per dollar,
+        # term flexibility, clause restrictions
+        contract_factor = self.calculate_contract_value(player, round_num)
 
-        Overall rating DOMINATES. Age, potential, salary, position,
-        team need, and cap pressure are additive tiebreakers whose TOTAL
-        is clamped to +/-3 points. Provable guarantee: a player rated 7+
-        OVR higher can never rank below a worse player, no matter the
-        peripherals (each side's adjustment is bounded by 3, so a 7+
-        gap can never close).
+        # Cap-pressure factor: as the club's projected payroll approaches
+        # the cap, expensive players are softly discounted so the AI
+        # builds a balanced, affordable roster (never a hard block).
+        cap_factor = self._cap_pressure_factor(team, player)
 
-        Root-cause fix 2026-10-07: the previous formula was
-        (base + age_bonus) x need x position_weight x risk x contract x
-        cap_factor. The multiplicative youth/contract factors compounded
-        until a 65 OVR 19-year-old prospect (179.0) outranked a 78 OVR
-        27-year-old $6M star (175.2), and AI clubs drafted ELC-filled
-        $11M-payroll rosters. Every factor is now additive and the sum
-        is clamped, so OVR gaps decide picks the way a real GM's board
-        does.
-        """
-        base = player.overall_rating()
-        adjustment = 0.0
-
-        # --- Age / potential (bounded tiebreaker) ---
-        # Young players with untapped upside get a small boost; very
-        # young players get dinged for being unproven; declining
-        # veterans get a small ding. Prime-age players: no change.
-        age = getattr(player, 'age', 27) or 27
-        potential = getattr(player, 'potential', base) or base
-        if age <= 23:
-            upside = max(0.0, potential - base)
-            adjustment += min(upside * 0.12, 1.5)
-            if age <= 20:
-                adjustment -= 1.0  # very young, unproven at NHL level
-        elif age <= 30:
-            pass  # prime years, no adjustment
-        elif age <= 32:
-            adjustment -= 0.5
-        elif age <= 34:
-            adjustment -= 1.5
-        else:  # 35+
-            adjustment -= 2.5
-
-        # --- Salary vs market (bounded tiebreaker) ---
-        # Egregious overpays are a real liability at ANY star level --
-        # the previous draft of this fix exempted 80+ OVR players from
-        # the mild-overpay ding, letting $14M-for-85-OVR deals skate.
-        # Good players on value deals get a small boost; fair deals
-        # get nothing. A good player at a fair salary is never passed
-        # over for a scrub at the minimum -- the OVR gap ensures that.
-        # "Market" is the generator's empirical salary scale (2026-10-09,
-        # stable across seeds): ~$2M at 70-74, $2.65M at 75-79, $4.7M at
-        # 80-84, $6M at 85-89, $11M at 90-94, $15M+ at 95+. A linear
-        # formula overestimates the mid-tier and leaves this whole term
-        # dead (neutral for everyone).
-        contract = getattr(player, 'contract', None)
-        try:
-            salary = float(getattr(contract, 'salary', 0) or 0)
-        except Exception:
-            salary = 0.0
-        salary_m = max(salary, 750_000) / 1_000_000  # in millions
-        # Expected salaries: superstar 95+ at ~$16M, premium 90+ at ~$11M,
-        # standard curve below -- mirroring player_generator.py tiers
-        # (R3 2026-10-13: top bands restored to 95/90).
-        if base >= 95:
-            expected_m = 16.0
-        elif base >= 90:
-            expected_m = 11.0
-        elif base >= 80:
-            expected_m = 7.0
-        elif base >= 75:
-            expected_m = 5.0
-        elif base >= 70:
-            expected_m = 3.0
+        # Combine all factors
+        final_value = (base_value + age_factor) * need_multiplier * pos_weight * risk_factor * contract_factor * cap_factor
+        
+        return final_value
+        
+    def calculate_contract_value(self, player: Player, round_num: int) -> float:
+        """Calculate contract value factor for strategic drafting"""
+        if not hasattr(player, 'contract') or not player.contract:
+            return 1.0  # Neutral if no contract info
+            
+        contract = player.contract
+        salary = getattr(contract, 'salary', 750000)
+        years = getattr(contract, 'years_remaining', 1)
+        
+        # Value per dollar calculation
+        overall = player.overall_rating()
+        
+        # Expected value per million dollars
+        if salary > 0:
+            value_per_million = overall / (salary / 1000000)
         else:
-            expected_m = 1.5
-        if salary_m > expected_m * 1.8:
-            adjustment -= 1.5   # egregiously overpaid (80%+ above market)
-        elif salary_m > expected_m * 1.4:
-            adjustment -= 0.75  # overpaid at any star level
-        elif salary_m < expected_m * 0.5 and base >= 75:
-            adjustment += 1.5   # star production at half market or less
-        elif salary_m < expected_m * 0.6 and base >= 70:
-            adjustment += 0.75  # good player on a value deal
-
-        # --- Position scarcity (bounded tiebreaker) ---
-        # Goalies and defensemen are harder to find than wingers.
-        try:
-            pos = player.primary_position
-            if pos == PlayerPosition.GOALIE:
-                adjustment += 1.0
-            elif pos in (PlayerPosition.LEFT_DEFENSE,
-                         PlayerPosition.RIGHT_DEFENSE,
-                         PlayerPosition.DEFENSE):
-                adjustment += 0.5
-        except Exception:
-            pass
-
-        # --- Positional need, team context (bounded tiebreaker) ---
-        # Fills empty slots first; once every group has hit its target
-        # the term is ~0 for everyone (no forward bias: post-target
-        # picks are decided by OVR + scarcity, not position order).
-        try:
-            strategy = self.team_strategies.get(team.team_name)
-            needs = self.analyze_team_needs(team)
-            ppos = player.primary_position.value
-            need = needs.get(ppos, 0.0)  # 0.1 (filled) .. 2.0 (empty)
-            nb = float(getattr(strategy, 'needs_vs_bpa', 0.6)) if strategy else 0.6
-            adjustment += (need - 0.1) * 0.35 * nb
-        except Exception:
-            pass
-
-        # --- Cap pressure, team context (bounded, soft) ---
-        # Projects the club's payroll with this pick (plus a depth rate
-        # for each unfilled core slot). Under the cap: no effect. Over
-        # the cap: a steepening discount up to the full -3 clamp, so the
-        # AI genuinely prefers value once the roster gets expensive --
-        # the difference between a contender that fits under the cap
-        # and a $120M all-star team in permanent cap hell. Still inside
-        # the +/-3 clamp, so cap pressure tilts close calls but can
-        # never overturn an OVR gap of 7+. Never a hard block:
-        # make_pick always allows the pick.
-        #
-        # Inelastic need: a club with fewer than 2 goalies drafted MUST
-        # acquire goalies -- real GMs don't skip the position to save
-        # cap (they manage the cap elsewhere), and the post-draft FA
-        # backstop can't sign anyone for a club that's already over the
-        # cap. Cap pressure never discounts a needed goalie.
-        try:
-            pressure = 1.0 - self._cap_pressure_factor(team, player)
-            if pressure > 0:
-                try:
-                    if player.primary_position == PlayerPosition.GOALIE:
-                        g_have = sum(
-                            1 for p in self._team_drafted_players(team)
-                            if p.primary_position == PlayerPosition.GOALIE)
-                        if g_have < 2:
-                            pressure = 0.0
-                except Exception:
-                    pass
-            adjustment -= min(3.0, max(0.0, pressure) * 20.0)
-        except Exception:
-            pass
-
-        # Clamp: peripherals are tiebreakers only -- they decide close
-        # calls but can never overturn a real OVR gap.
-        adjustment = max(-3.0, min(3.0, adjustment))
-        return base + adjustment
-
+            value_per_million = overall  # Free contract is valuable
+        
+        # Contract length factor
+        if years >= 5:  # Long-term deals
+            length_factor = 0.9  # Slightly risky
+        elif years >= 3:
+            length_factor = 1.0  # Good length
+        elif years >= 2:
+            length_factor = 1.05  # Short-term flexibility
+        else:
+            length_factor = 1.1  # Very flexible
+            
+        # Round-based contract importance
+        if round_num <= 10:  # Early rounds - talent over contract
+            contract_weight = 0.8
+        elif round_num <= 25:  # Middle rounds - balanced consideration
+            contract_weight = 1.0
+        else:  # Late rounds - value hunting
+            contract_weight = 1.3
+            
+        # Calculate final contract factor
+        if value_per_million >= 15:  # Excellent value
+            contract_factor = 1.0 + (contract_weight * 0.15)
+        elif value_per_million >= 10:  # Good value
+            contract_factor = 1.0 + (contract_weight * 0.05)
+        elif value_per_million >= 5:  # Fair value
+            contract_factor = 1.0
+        elif value_per_million >= 3:  # Poor value
+            contract_factor = 1.0 - (contract_weight * 0.1)
+        else:  # Terrible value
+            contract_factor = 1.0 - (contract_weight * 0.2)
+            
+        # Trade clause penalties
+        if hasattr(contract, 'no_movement_clause') and contract.no_movement_clause:
+            contract_factor *= 0.9  # NMC is restrictive
+        elif hasattr(contract, 'no_trade_clause') and contract.no_trade_clause:
+            contract_factor *= 0.95  # NTC somewhat restrictive
+            
+        return max(0.5, min(1.5, contract_factor))  # Keep factor reasonable
+    
+    def calculate_age_value(self, age: int, youth_preference: float) -> float:
+        """Calculate age-based value adjustment"""
+        if age <= 21:
+            # Young players get bonus for potential
+            return youth_preference * 10
+        elif age <= 25:
+            # Prime age players
+            return 5
+        elif age <= 29:
+            # Solid veterans
+            return 0
+        else:
+            # Older players penalized more by youth-focused teams
+            penalty = (age - 29) * (youth_preference + 0.5) * 3
+            return -penalty
+    
     def make_ai_pick(self, team: Team) -> Optional[Player]:
         """Make an intelligent AI draft pick for a team"""
         available_players = self.get_available_players()
@@ -717,16 +705,14 @@ class FantasyDraftManager:
                 c = Contract()
                 try: o = float(o)
                 except: o = 70.0
-                # Bands mirror player_generator.py tiers (R3 2026-10-13:
-                # superstar 95+, premium 90+). Only applies to
-                # contract-less players.
-                if o >= 95: ch = _rand.uniform(14, 19)
-                elif o >= 90: ch = _rand.uniform(9, 13.5)
-                elif o >= 80: ch = _rand.uniform(6, 9)
-                elif o >= 76: ch = _rand.uniform(4, 6)
-                elif o >= 72: ch = _rand.uniform(2.5, 4)
-                elif o >= 68: ch = _rand.uniform(1.5, 2.5)
-                else: ch = _rand.uniform(0.775, 1.5)
+                if o >= 90: ch = _rand.uniform(9, 11)
+                elif o >= 87: ch = _rand.uniform(7, 8.5)
+                elif o >= 84: ch = _rand.uniform(5.5, 7)
+                elif o >= 80: ch = _rand.uniform(4, 5.5)
+                elif o >= 76: ch = _rand.uniform(2.8, 4)
+                elif o >= 72: ch = _rand.uniform(1.8, 2.8)
+                elif o >= 68: ch = _rand.uniform(1.2, 1.8)
+                else: ch = _rand.uniform(0.775, 1.2)
                 c.cap_hit = int(ch * 1e6); c.salary = int(ch * 1e6)
                 c.years = _rand.randint(1, 5); c.years_remaining = c.years
                 return c
@@ -737,14 +723,7 @@ class FantasyDraftManager:
                     for p in (getattr(t, attr, None) or []):
                         try:
                             con = getattr(p, "contract", None)
-                            # Root-cause fix 2026-10-08: the old check read
-                            # contract.cap_hit, but Contract has no cap_hit
-                            # field (only _assign_post_draft_contracts ever
-                            # sets it) -- so EVERY drafted player looked
-                            # contract-less and got a new, bigger deal,
-                            # inflating payrolls ~50%. Check salary, the
-                            # real contract field, instead.
-                            if con is not None and getattr(con, "salary", 0):
+                            if con is not None and getattr(con, "cap_hit", 0):
                                 continue
                             try: o = p.overall_rating()
                             except: o = 70.0
@@ -840,6 +819,7 @@ class FantasyDraftManager:
         return {
             'version': 1,
             'draft_started': bool(getattr(self, 'draft_started', False)),
+            'draft_paused': bool(getattr(self, 'draft_paused', True)),
             'config': config_d,
             'draft_order': [str(getattr(t, 'team_name', '') or '')
                             for t in (self.draft_order or [])],
@@ -956,6 +936,14 @@ class FantasyDraftManager:
         mgr.current_pick = 0
         mgr.team_strategies = {}
         mgr.draft_started = bool(state.get('draft_started', False))
+        # Old journals have no draft_paused: default paused, matching
+        # the old always-paused-on-attach behaviour. A journal saved
+        # while running restores unpaused; the re-attaching view kicks
+        # the auto-draft chain back off (no chain survives a load).
+        mgr.draft_paused = bool(state.get('draft_paused', True))
+        mgr.auto_draft_in_flight = False
+        mgr._auto_draft_gen = 0
+        mgr._auto_draft_after_id = None
         mgr.user_team = None
         # Strategies: plain numbers back into TeamDraftStrategy.
         for name, s in ((state.get('strategies') or {}).items()):
@@ -1234,8 +1222,14 @@ class FantasyDraftView(tk.Frame):
             self._show_unavailable_panel(self._draft_unavailable)
             return
 
-        # Draft starts PAUSED -- the user resumes from the lobby when ready.
-        self.draft_paused = True
+        # Pause state lives on the league-owned manager (fresh draft:
+        # paused, set in FantasyDraftManager.__init__; re-attach:
+        # whatever the user left it as). Only backfill managers built
+        # before the flag existed -- those default to paused, matching
+        # the old attach behaviour. Never reset it here: that stalled
+        # a running auto-draft whenever the view was rebuilt.
+        if not hasattr(self.draft_manager, 'draft_paused'):
+            self.draft_manager.draft_paused = True
         self.user_team = game_manager.user_team
 
         # Ensure user team is set - if not, use the first team in the draft
@@ -1281,19 +1275,110 @@ class FantasyDraftView(tk.Frame):
             self.after(100, self.initial_player_load)  # Slight delay to ensure UI is ready
 
         # Gating Phase 2: resume a dropped auto-draft chain. Opening a
-        # Tier-1 screen (player browser / draft order) replaces this view,
-        # killing the after() chain; the in-flight flag lives on the
-        # league-owned draft manager so the rebuilt view picks it back up.
+        # Tier-1 screen (player browser / draft order / View Staff)
+        # replaces this view, killing the after() chain; pause +
+        # in-flight state live on the league-owned draft manager, so
+        # the rebuilt view picks a running draft back up instead of
+        # stalling it paused. Invalidate any chain the previous view
+        # scheduled first, so exactly one chain runs.
         try:
-            _dm = self.draft_manager
-            if getattr(_dm, 'auto_draft_in_flight', False) and not _dm.is_draft_complete():
-                _cur = _dm.get_current_pick()
-                if _cur is not None and _cur.team != self.user_team:
-                    self.after(800, self.continue_auto_draft)
-                else:
-                    _dm.auto_draft_in_flight = False
+            self._cancel_auto_draft_chain()
+            self._maybe_resume_auto_draft(delay=800)
         except Exception:
             pass
+
+    @property
+    def draft_paused(self):
+        """Pause state, owned by the league-owned draft manager.
+
+        View-local storage reset to paused on every construction and
+        stalled a running auto-draft on re-attach. The property keeps
+        the old attribute spelling working for any caller while the
+        manager remains the single source of truth.
+        """
+        dm = getattr(self, 'draft_manager', None)
+        if dm is not None:
+            return bool(getattr(dm, 'draft_paused', True))
+        return bool(getattr(self, '_draft_paused_local', True))
+
+    @draft_paused.setter
+    def draft_paused(self, value):
+        dm = getattr(self, 'draft_manager', None)
+        if dm is not None:
+            dm.draft_paused = bool(value)
+        else:
+            self._draft_paused_local = bool(value)
+
+    def _pause_button_text(self):
+        """Button label derived from the manager's pause state."""
+        return ("▶ Resume Draft" if self.draft_paused
+                else "⏸ Pause Draft")
+
+    def _sync_pause_button(self):
+        try:
+            self.pause_button.config(text=self._pause_button_text())
+        except Exception:
+            pass
+
+    def _schedule_auto_draft(self, delay):
+        """Schedule the single auto-draft continuation chain.
+
+        Bumps the manager generation so any previously scheduled
+        callback (from this or a destroyed earlier view) becomes a
+        stale no-op instead of a second parallel chain.
+        """
+        dm = self.draft_manager
+        gen = int(getattr(dm, '_auto_draft_gen', 0) or 0) + 1
+        dm._auto_draft_gen = gen
+        dm.auto_draft_in_flight = True
+        try:
+            dm._auto_draft_after_id = self.after(
+                delay, lambda g=gen: self.continue_auto_draft(g))
+        except Exception:
+            dm.auto_draft_in_flight = False
+            dm._auto_draft_after_id = None
+            return False
+        return True
+
+    def _cancel_auto_draft_chain(self):
+        """Invalidate any pending auto-draft callback; mark not flying."""
+        dm = getattr(self, 'draft_manager', None)
+        if dm is None:
+            return
+        dm._auto_draft_gen = int(
+            getattr(dm, '_auto_draft_gen', 0) or 0) + 1
+        after_id = getattr(dm, '_auto_draft_after_id', None)
+        dm._auto_draft_after_id = None
+        dm.auto_draft_in_flight = False
+        if after_id is not None:
+            try:
+                self.after_cancel(after_id)
+            except Exception:
+                pass
+
+    def _maybe_resume_auto_draft(self, delay=800):
+        """Kick the chain iff the draft is running and an AI is on clock.
+
+        Used on view re-attach: a draft the user left running resumes;
+        a paused / not-started / user-on-clock draft stays put.
+        """
+        dm = getattr(self, 'draft_manager', None)
+        if dm is None:
+            return False
+        if self.draft_paused or not getattr(dm, 'draft_started', False):
+            dm.auto_draft_in_flight = False
+            return False
+        try:
+            if dm.is_draft_complete():
+                dm.auto_draft_in_flight = False
+                return False
+            cur = dm.get_current_pick()
+        except Exception:
+            return False
+        if cur is None or cur.team == getattr(self, 'user_team', None):
+            dm.auto_draft_in_flight = False
+            return False
+        return self._schedule_auto_draft(delay)
 
     def _warn_reentry_issues(self):
         """Surface re-entry audit issues once (main-interface path)."""
@@ -1743,20 +1828,24 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
         begin_button.pack()
         
     def toggle_draft_pause(self):
-        """Toggle the draft between paused and running."""
+        """Toggle the draft between paused and running.
+
+        State flips on the league-owned manager (via the draft_paused
+        property), so it survives this view being replaced. Pausing
+        cancels/invalidates the pending chain; resuming schedules
+        exactly one chain through the generation guard, so a double
+        resume cannot spawn parallel chains.
+        """
         self.draft_paused = not self.draft_paused
-        try:
-            self.pause_button.config(
-                text="⏸ Pause Draft" if not self.draft_paused else "▶ Resume Draft")
-        except Exception:
-            pass
-        if not self.draft_paused:
-            # Resuming: kick the auto-draft chain back off.
+        self._sync_pause_button()
+        if self.draft_paused:
+            self._cancel_auto_draft_chain()
+        else:
+            # Resuming: kick the auto-draft chain back off (only once
+            # the draft has actually begun and an AI club is on clock;
+            # _maybe_resume_auto_draft enforces both).
             try:
-                dm = self.draft_manager
-                if not dm.is_draft_complete():
-                    dm.auto_draft_in_flight = True
-                    self.after(500, self.continue_auto_draft)
+                self._maybe_resume_auto_draft(delay=500)
             except Exception:
                 pass
 
@@ -1767,9 +1856,15 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
             if app is not None and hasattr(app, 'open_staff_management_window'):
                 app.open_staff_management_window()
             elif app is not None and hasattr(app, 'show_screen'):
-                from staff_management_window import StaffManagementView
-                app.show_screen("staff_management", "Staff",
-                                StaffManagementView)
+                # Pass5 laneD caller migration: Tk staff view is
+                # host-provided. Legacy main supplies
+                # open_staff_management_window (branch above,
+                # unchanged); a host without the opener may supply
+                # staff_management_view_class. No class -> honest
+                # no-op, never a Tk import into the native bundle.
+                cls = getattr(app, 'staff_management_view_class', None)
+                if cls is not None:
+                    app.show_screen("staff_management", "Staff", cls)
         except Exception as e:
             try:
                 from tkinter import messagebox
@@ -1823,6 +1918,13 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
             debug_print("DEBUG: Fantasy draft resumed - rosters untouched")
             self.after(200, self.ensure_draft_board_current)
             self.after(500, self.ensure_draft_board_current)
+            # Pause state is manager-owned: if the user left the draft
+            # running, resume the chain; if paused, stay paused.
+            try:
+                self._cancel_auto_draft_chain()
+                self._maybe_resume_auto_draft(delay=800)
+            except Exception:
+                pass
             return
 
         # NOTE (BUG-2 fix): the pre-draft safety checkpoint now lives in
@@ -2479,8 +2581,11 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
                                                    command=self.sim_rest_of_draft, style='Accent.TButton')
         self.integrated_sim_rest_button.pack(side=tk.LEFT, padx=(0, 8), ipady=8, ipadx=8)
 
-        # Pause/Resume button (draft starts paused)
-        self.pause_button = ttk.Button(btn_container, text="▶ Resume Draft",
+        # Pause/Resume button: label derived from the manager's pause
+        # state (fresh draft paused; re-attached running draft shows
+        # "Pause", not a stale "Resume").
+        self.pause_button = ttk.Button(btn_container,
+                                       text=self._pause_button_text(),
                                        command=self.toggle_draft_pause,
                                        style='Accent.TButton')
         self.pause_button.pack(side=tk.LEFT, padx=(0, 8), ipady=8, ipadx=8)
@@ -3961,14 +4066,11 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
                 
                 # Store player reference
                 self.app.tree_maps[item] = player
-
-                # Tier marker for the top bands (numeric overall hidden)
-                _tl = _tier_label(player)
-                if _tl == "Generational":
+                
+                # Tier marker for the top band (numeric overall hidden)
+                if _tier_label(player) == "Generational":
                     self.players_tree.set(item, 'overall', "Generational ⭐")
-                elif _tl == "Superstar":
-                    self.players_tree.set(item, 'overall', "Superstar ✦")
-
+                    
             except Exception as e:
                 debug_print(f"DEBUG: Error adding player {i}: {e}")
                 continue
@@ -4549,22 +4651,33 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
             
             # Continue with AI picks if enabled
             if self.auto_draft_enabled.get() or current_pick.team != self.user_team:
-                self.draft_manager.auto_draft_in_flight = True
-                self.after(1000, self.continue_auto_draft)
+                self._schedule_auto_draft(1000)
         else:
             messagebox.showerror("Draft Error", "Unable to complete the draft pick.")
             
-    def continue_auto_draft(self):
+    def continue_auto_draft(self, _gen=None):
         """Continue with automated draft picks.
 
-        Gating Phase 2: in-flight state lives on the league-owned draft
-        manager (not the view). A screen-shift away (e.g. the player
-        browser) replaces this view and kills the after() chain; the
-        rebuilt view resumes it from the flag -- no silent stall.
+        Gating Phase 2: in-flight + pause state live on the
+        league-owned draft manager (not the view). A screen-shift away
+        (e.g. the player browser) replaces this view and kills the
+        after() chain; the rebuilt view resumes it -- no silent stall.
+
+        _gen is the chain generation captured when this callback was
+        scheduled; a mismatch means a newer chain (or a pause /
+        re-attach) superseded it, so it must not pick. Direct callers
+        (MP resume in main.py, auto_pick_for_ai) pass no generation:
+        they are a fresh resume, so any pending scheduled chain is
+        cancelled first -- exactly one chain ever runs.
         """
         dm = self.draft_manager
+        if _gen is not None:
+            if _gen != getattr(dm, '_auto_draft_gen', None):
+                return
+        else:
+            self._cancel_auto_draft_chain()
         # Paused: do not advance. The user resumes from the lobby.
-        if getattr(self, 'draft_paused', False):
+        if self.draft_paused:
             dm.auto_draft_in_flight = False
             return
         if dm.is_draft_complete():
@@ -4613,8 +4726,7 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
                     next_pick = dm.get_current_pick()
                     if next_pick and next_pick.team != self.user_team:
                         delay = 500 if self.draft_speed.get() == "Fast" else 1500 if self.draft_speed.get() == "Slow" else 1000
-                        dm.auto_draft_in_flight = True
-                        self.after(delay, self.continue_auto_draft)
+                        self._schedule_auto_draft(delay)
                     else:
                         dm.auto_draft_in_flight = False
                 else:

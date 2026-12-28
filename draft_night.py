@@ -4,10 +4,14 @@
 Pure logic, no GUI. Powers the Entry Draft war room.
 """
 from __future__ import annotations
+import importlib  # R18 deferred Tk-module imports
 
 import hashlib
+import logging
 import random
 from typing import Dict, List, Tuple
+
+_logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -70,22 +74,36 @@ def pick_slot_value(overall: int) -> int:
     return max(20, int(3000 * (0.965 ** (overall - 1))))
 
 
-_POT_VALUES = {'F': 60, 'D': 170, 'C-': 320, 'C': 520, 'C+': 850,
-               'B-': 1250, 'B': 1850, 'B+': 2650,
-               'A-': 3700, 'A': 5100, 'A+': 7200}
+# Audit2 #6: D+ was missing -> default 520 = C (inversion).  All
+# twelve rungs, monotonic; registry-tested in
+# tests/test_fresh_audit2_guards.py.
+POT_VALUES = {'F': 60, 'D': 170, 'D+': 245, 'C-': 320, 'C': 520,
+              'C+': 850, 'B-': 1250, 'B': 1850, 'B+': 2650,
+              'A-': 3700, 'A': 5100, 'A+': 7200}
+_POT_VALUES = POT_VALUES
+HEAD_SCOUT_POT_VALUES = {"A+": 99, "A": 96, "A-": 92, "B+": 88,
+                         "B": 84, "B-": 80, "C+": 76, "C": 72,
+                         "C-": 68, "D+": 64, "D": 60, "F": 50}
 
 
-def drafted_player_value(player) -> int:
-    grade = getattr(player, 'potential_grade', 'C') or 'C'
-    base = _POT_VALUES.get(grade.strip(), 520)
+def drafted_player_value(player, team=None) -> int:
+    """Belief grade + belief overall (audit2 #4/#6): was consensus
+    grade with D+ defaulting to C value, plus sealed true OVR tier."""
+    from grade_ladder import grade_value
     try:
-        # Tier-based (Muck 2026-10-01): drafted-player value from the tier
-        # representative, not the 1-point overall.
+        from scouting_profiles import perceived_potential_grade
+        grade = perceived_potential_grade(player, team=team)
+    except Exception:
+        grade = ""
+    base = grade_value(grade, POT_VALUES, POT_VALUES['F'])
+    try:
         from attribute_composites import tier_proxy_overall as _tpo_dv
-        base += max(0, (_tpo_dv(player.overall_rating()) - 35) * 8)
+        from scouting_profiles import belief_overall_fail_closed
+        _bel = belief_overall_fail_closed(player, team=team)
+        base += max(0, (_tpo_dv(_bel) - 35) * 8)
     except Exception:
         pass
-    return base
+    return int(base)
 
 
 def draft_grades(picks_made: List[Tuple[str, int, object]]) -> List[Tuple[str, str, float]]:
@@ -122,9 +140,15 @@ def draft_grades(picks_made: List[Tuple[str, int, object]]) -> List[Tuple[str, s
     return results
 
 
+GRADE_COLORS = {'A+': '#46c93a', 'A': '#46c93a', 'A-': '#7bd747',
+                'B+': '#7bd747', 'B': '#a3d84b', 'B-': '#c9d44b',
+                'C+': '#e8d44b', 'C': '#e8b93c', 'C-': '#e09a3c',
+                'D+': '#d97f3c', 'D': '#d96a4b', 'F': '#e74c3c'}
+
+
 def grade_color(grade: str) -> str:
-    return {'A+': '#46c93a', 'A': '#46c93a', 'B+': '#7bd747', 'B': '#a3d84b',
-            'C': '#e8b93c', 'D': '#d97f3c', 'F': '#e74c3c'}.get(grade, '#e8ecf4')
+    from grade_ladder import normalize_grade
+    return GRADE_COLORS.get(normalize_grade(grade) or '', '#e8ecf4')
 
 
 # ---------------------------------------------------------------------------
@@ -200,21 +224,11 @@ def head_scout_pick(team, available, team_board, needs, round_num,
         jpa = max(1, min(100, jpa))
         jpp = max(1, min(100, jpp))
 
-        candidates = available[:12]
-        try:
-            if team_board:
-                _bidx = {getattr(_p, 'id', None): _i
-                         for _i, _p in enumerate(team_board)}
-                _n = len(team_board)
-                candidates = sorted(
-                    available,
-                    key=lambda _p: (_bidx.get(getattr(_p, 'id', None), _n),
-                                    -getattr(_p, 'draft_ranking', 0)))[:12]
-        except Exception:
-            candidates = available[:12]
+        # Board pool: object boards and session ID boards both resolve
+        # (board_candidates); zero-match boards log + consensus fallback.
+        candidates = board_candidates(available, team_board)
 
-        _POT_VAL = {"A+": 99, "A": 96, "A-": 92, "B+": 88, "B": 84,
-                    "B-": 80, "C+": 76, "C": 72, "C-": 68, "D": 60, "F": 50}
+        _POT_VAL = HEAD_SCOUT_POT_VALUES  # audit2 #6: D+ included
         jpp01 = jpp / 100.0
         ceiling_w = 0.30 + 0.35 * jpp01
         ready_w = 1.0 - ceiling_w
@@ -223,9 +237,14 @@ def head_scout_pick(team, available, team_board, needs, round_num,
         scored = []
         for p in candidates:
             try:
-                pot = _POT_VAL.get(str(getattr(p, 'potential_grade', 'C') or 'C'), 65)
+                # Head scout prices HIS club's belief grade, not the
+                # public consensus (audit2 #4/#6).
+                from scouting_profiles import perceived_potential_grade
+                from grade_ladder import grade_value as _gv_hs
+                pot = _gv_hs(perceived_potential_grade(p, team=team),
+                             _POT_VAL, _POT_VAL['F'])
             except Exception:
-                pot = 65
+                pot = _POT_VAL['F']
             try:
                 cur = float(getattr(p, 'draft_ranking', 0) or 0)
             except Exception:
@@ -256,13 +275,23 @@ def head_scout_pick(team, available, team_board, needs, round_num,
                 ppos = selected.primary_position.value
             except Exception:
                 pass
-            pgrade = str(getattr(selected, 'potential_grade', '') or '')
+            # Scout's take prices HIS club's belief grade + perceived
+            # attributes, not the public consensus / sealed attributes.
+            try:
+                from scouting_profiles import (
+                    displayed_attribute as _da_hs,
+                    perceived_potential_grade as _ppg_hs)
+                pgrade = _ppg_hs(selected, team=team)
+            except Exception:
+                _da_hs = None
+                pgrade = ""
             _attrs = []
             for _an in ('skating', 'shooting', 'shooting_accuracy',
                         'hockey_iq', 'offensive_awareness',
                         'defensive_awareness', 'strength'):
                 try:
-                    _v = int(getattr(selected, _an, 0) or 0)
+                    _v = int(_da_hs(selected, _an, team)) \
+                        if _da_hs is not None else 0
                 except Exception:
                     _v = 0
                 if _v >= 70:
@@ -289,6 +318,61 @@ def head_scout_pick(team, available, team_board, needs, round_num,
             return (available[0] if available else None), ""
         except Exception:
             return None, ""
+
+
+def _board_entry_id(entry):
+    """Prospect id from a board entry of any production shape:
+    prospect object, raw id (session journal), or {'id'/'player_id'}."""
+    if entry is None:
+        return None
+    if isinstance(entry, dict):
+        pid = entry.get('id', entry.get('player_id'))
+        return pid if pid is not None else None
+    pid = getattr(entry, 'id', None)
+    if pid is not None:
+        return pid
+    if isinstance(entry, (str, int)):
+        return entry
+    return None
+
+
+def board_candidates(available, team_board, limit=12):
+    """Top-``limit`` available prospects *of the picking club's board*.
+
+    Structural pass 3 lane B: the native session journal stores boards
+    as prospect-ID lists while the conductor/war room pass prospect
+    objects.  Feeding an ID board to an object-only consumer made every
+    candidate tie at board-index None, silently drafting off consensus
+    (fresh audit 2: board wanting #61 picked the consensus name).
+    Both shapes (and dict entries, int/str id mixes) resolve here.
+    A non-empty board matching ZERO available prospects is a shape/
+    staleness bug: logged loudly, then the documented consensus
+    fallback applies -- never a silent tie."""
+    available = list(available or [])
+    if not team_board:
+        return available[:limit]
+    bidx = {}
+    for i, entry in enumerate(team_board):
+        pid = _board_entry_id(entry)
+        if pid is not None:
+            bidx.setdefault(str(pid), i)
+    if not bidx:
+        _logger.warning(
+            "draft board has %d entries but none carry a prospect id; "
+            "falling back to consensus order", len(team_board))
+        return available[:limit]
+    matched = sum(1 for p in available
+                  if str(getattr(p, 'id', '')) in bidx)
+    if matched == 0:
+        _logger.warning(
+            "draft board (%d ids) matches no available prospect; "
+            "falling back to consensus order", len(bidx))
+        return available[:limit]
+    n = len(team_board)
+    return sorted(
+        available,
+        key=lambda p: (bidx.get(str(getattr(p, 'id', '')), n),
+                       -(getattr(p, 'draft_ranking', 0) or 0)))[:limit]
 
 
 def user_pick_slots(league, user_team_name, year):
@@ -347,20 +431,12 @@ def ai_select_prospect(team, available, team_board, needs, round_num,
     # Candidates: top 12 *of the picking team's own board* (built once per
     # draft); prospects missing from the board fall behind everyone.
     # Consensus ordering is the fallback when boards are unavailable.
-    candidates = available[:12]
+    # Board may be prospect objects (conductor/war room) or prospect ids
+    # (native session journal) -- board_candidates resolves both; an ID
+    # board silently tying into consensus was fresh-audit-2's inert path.
+    candidates = board_candidates(available, team_board)
     try:
-        if team_board:
-            _bidx = {getattr(_p, 'id', None): _i
-                     for _i, _p in enumerate(team_board)}
-            _n = len(team_board)
-            candidates = sorted(
-                available,
-                key=lambda _p: (_bidx.get(getattr(_p, 'id', None), _n),
-                                -getattr(_p, 'draft_ranking', 0)))[:12]
-    except Exception:
-        candidates = available[:12]
-    try:
-        from draft_day_trades import franchise_pick_multiplier as _fpm
+        _fpm = importlib.import_module("draft_day_trades").franchise_pick_multiplier
     except Exception:
         _fpm = None
     scored = []
@@ -397,6 +473,10 @@ def ai_select_prospect(team, available, team_board, needs, round_num,
         # grade). Modest tilt -- BPA still rules the board.
         if _fpm is not None:
             try:
+                # Perceiver threaded: tilt prices the picking club's
+                # belief grade/overall, not consensus/sealed truth.
+                base *= _fpm(p, priority, team=team)
+            except TypeError:
                 base *= _fpm(p, priority)
             except Exception:
                 pass
@@ -422,6 +502,43 @@ def persist_draft_grades(league, draft_year, picks_made):
     year) so the war room's review modal and future seasons can look back.
     Returns the grades list [(team, grade, ratio)]."""
     grades = draft_grades(picks_made)
+    # Pick history capture (re-soak red: 0 draft classes captured --
+    # drafted_year alone is invisible once prospects sign/move, and the
+    # soak's Jun/Jul snapshot missed the Cup->Jul-1 jump). Plain dicts,
+    # keyed by draft year, survives save/load.
+    try:
+        dhist = getattr(league, 'draft_history', None)
+        if not isinstance(dhist, dict):
+            dhist = {}
+            league.draft_history = dhist
+        rows = []
+        for _tn, _overall, _p in (picks_made or []):
+            try:
+                _ov = int(_overall)
+            except Exception:
+                _ov = 0
+            rows.append({
+                "overall": _ov,
+                "round": ((_ov - 1) // 32 + 1) if _ov else None,
+                "team": _tn,
+                "player_id": str(getattr(_p, "id", "") or ""),
+                "name": getattr(_p, "full_name", "?"),
+                "pos": str(getattr(getattr(_p, "primary_position",
+                                           None), "value", "") or ""),
+                "age": getattr(_p, "age", None),
+            })
+            try:
+                _p.draft_overall = _ov or None
+                _p.draft_round = ((_ov - 1) // 32 + 1) if _ov else None
+                _p.drafted_by = _tn
+                if not getattr(_p, "drafted_year", 0):
+                    _p.drafted_year = int(draft_year)
+            except Exception:
+                pass
+        if rows:
+            dhist[str(int(draft_year))] = rows
+    except Exception:
+        pass
     try:
         hist = getattr(league, 'draft_grades_history', None)
         if not isinstance(hist, dict):
@@ -429,6 +546,20 @@ def persist_draft_grades(league, draft_year, picks_made):
             league.draft_grades_history = hist
         hist[str(int(draft_year))] = [(t, g, float(r))
                                       for t, g, r in grades]
+        for _old in sorted(hist, key=lambda k: int(k))[:-25]:
+            del hist[_old]
+    except Exception:
+        pass
+    # Entry-draft recap (beta11 lane L): build_entry_draft_recap had
+    # zero production callers, so league.draft_recap_history stayed
+    # empty in real careers and Season Wrapped's draft card always
+    # read "No draft on file". persist_draft_grades is the single
+    # funnel every finalize path uses (headless conductor, war-room
+    # resume, legacy war room), so wire it here. Idempotent per year
+    # inside the builder; never breaks the draft.
+    try:
+        from draft_recap import build_entry_draft_recap
+        build_entry_draft_recap(league, int(draft_year), picks_made)
     except Exception:
         pass
     return grades
@@ -522,20 +653,32 @@ class EntryDraftSession:
             s.rng_state = rng.getstate() if rng is not None else None
         except Exception:
             s.rng_state = None
-        try:
-            for name, rep in (team_reports or {}).items():
-                board = (rep or {}).get('board') or []
-                ids = []
-                for p in board:
-                    try:
-                        pid = getattr(p, 'id', None)
-                    except Exception:
-                        pid = None
-                    if pid is not None:
-                        ids.append(pid)
+        # Boards persist as prospect-id orderings.  Accept every
+        # production shape -- {"board": [objects]}, {"board": [ids]},
+        # or a plain board list -- an ID board fed through an
+        # object-only reader silently became an empty/consensus board
+        # (pass 3 lane B).  Dropped entries are logged, not silent.
+        for name, rep in (team_reports or {}).items():
+            if isinstance(rep, dict):
+                board = rep.get('board') or []
+            elif isinstance(rep, (list, tuple)):
+                board = list(rep)
+            else:
+                board = []
+            ids, dropped = [], 0
+            for entry in board:
+                pid = _board_entry_id(entry)
+                if pid is None:
+                    dropped += 1
+                else:
+                    ids.append(pid)
+            if dropped:
+                _logger.warning(
+                    "draft session board for %s: %d/%d entries had no "
+                    "prospect id and were dropped",
+                    name, dropped, len(board))
+            if ids:
                 s.boards[str(name)] = ids
-        except Exception:
-            pass
         return s
 
     # -- liveness ----------------------------------------------------
@@ -860,7 +1003,33 @@ def park_draft_for_user(league, year, app=None):
             return False
         import random as _random
         rng = _random.Random(stable_draft_seed(year))
-        sess = EntryDraftSession.begin(league, year, draft_order, None, rng)
+        # Boards materialize at park time (pass 3 lane B): this used to
+        # begin with team_reports=None, so the native war room's AI
+        # picks had NO boards at all unless the Tk war room built them
+        # -- consensus drafting that looked like drafting.  Building
+        # reports also files bounded AI amateur beliefs.  A build
+        # failure logs loudly and still parks (agency: never auto-draft
+        # the user because scouting broke).
+        team_reports = None
+        try:
+            from team_draft_boards import build_draft_reports
+            _uname = getattr(getattr(app, 'user_team', None),
+                             'team_name', '') if app is not None else ''
+            team_reports = build_draft_reports(
+                league, draft_order,
+                exclude_team_names=(_uname,) if _uname else ())
+            if not team_reports:
+                _logger.warning(
+                    "park_draft_for_user %s: build_draft_reports "
+                    "returned no boards; AI picks will use consensus",
+                    year)
+        except Exception:
+            _logger.exception(
+                "park_draft_for_user %s: draft board build failed; "
+                "parking without boards (consensus fallback)", year)
+            team_reports = None
+        sess = EntryDraftSession.begin(league, year, draft_order,
+                                       team_reports, rng)
         try:
             league.entry_draft_session = sess
         except Exception:
@@ -897,7 +1066,7 @@ def park_draft_for_user(league, year, app=None):
         return False
 
 
-def resume_entry_draft_session(league, session, app=None, force_complete=False):
+def resume_entry_draft_session(league, session, app=None):
     """Finalize a complete-but-unfinalized war-room session, headlessly.
 
     The session's remaining slots are normally completed through the
@@ -908,22 +1077,16 @@ def resume_entry_draft_session(league, session, app=None, force_complete=False):
     replays nothing (every overall is already journaled) and runs the
     standard finalize -- conducted stamp, grades, session release.
 
-    force_complete: headless sims ONLY (never for real users). Completes
-    an in-progress session's remaining picks through ai_select_prospect
-    (each club's head-scout board) and finalizes. There is no user to
-    park the draft for, so the draft must not soft-lock the sim.
-
     Returns the full pick log [(team_name, overall, player)].
     """
     year = int(getattr(session, 'year', 0) or 0)
     if not year:
         return []
     # Structural guarantee: an in-progress session is NEVER advanced
-    # headlessly -- UNLESS force_complete (headless sim, no user exists).
-    # Only a session whose slots are all picked gets finalized here. (The
-    # pick-completing loop below is retained for explicit callers but is
-    # unreachable while this guard stands.)
-    if not session.is_complete() and not force_complete:
+    # headlessly. Only a session whose slots are all picked gets
+    # finalized here. (The pick-completing loop below is retained for
+    # explicit callers but is unreachable while this guard stands.)
+    if not session.is_complete():
         try:
             return list(session.materialize_picks(league))
         except Exception:
@@ -1084,13 +1247,6 @@ def resume_entry_draft_session(league, session, app=None, force_complete=False):
         pass
     mark_draft_conducted(league, year)
     persist_draft_grades(league, year, full_log)
-    # Draft recap (additive only): war-room sessions finalize here, so the
-    # entry recap is built for this path too. Idempotent + guarded.
-    try:
-        from draft_recap import build_entry_draft_recap
-        build_entry_draft_recap(league, year, full_log)
-    except Exception as _e:
-        print(f"Draft recap unavailable (non-fatal): {_e}")
     try:
         session.completed = True
         league.entry_draft_session = None
@@ -1237,13 +1393,25 @@ def conduct_entry_draft(league, draft_year, app=None, seed=None,
                 slots.append((_o, rnd, team, None))
 
     # Per-team boards, built ONCE per draft (same as the war room).
+    # Building also files bounded AI amateur beliefs (pass 3 lane B).
     boards = {}
     try:
         from team_draft_boards import build_draft_reports
+        _uname = getattr(getattr(app, 'user_team', None),
+                         'team_name', '') if app is not None else ''
         reports = build_draft_reports(
-            league, [[rnd, t, dp] for _o, rnd, t, dp in slots]) or {}
+            league, [[rnd, t, dp] for _o, rnd, t, dp in slots],
+            exclude_team_names=(_uname,)
+            if _uname and not allow_user_autodraft else ()) or {}
         boards = {_n: _r.get('board', []) for _n, _r in reports.items()}
+        if not boards:
+            _logger.warning(
+                "conduct_entry_draft %s: no draft boards built; AI "
+                "picks will use consensus order", year)
     except Exception:
+        _logger.exception(
+            "conduct_entry_draft %s: draft board build failed; AI "
+            "picks will use consensus order", year)
         boards = {}
 
     try:
@@ -1376,14 +1544,6 @@ def conduct_entry_draft(league, draft_year, app=None, seed=None,
         pass
     mark_draft_conducted(league, year)
     persist_draft_grades(league, year, picks_made)
-    # Draft recap (additive only): persist the full round-by-round recap
-    # of this draft for the draft recap screen + inbox. Guarded so a
-    # recap failure can't break the draft.
-    try:
-        from draft_recap import build_entry_draft_recap
-        build_entry_draft_recap(league, year, picks_made)
-    except Exception as _e:
-        print(f"Draft recap unavailable (non-fatal): {_e}")
 
     # News wire (established behavior): top 10 + the user's haul.
     try:
@@ -1501,7 +1661,20 @@ def process_undrafted_pool(league, year):
             for team in ahl_teams:
                 if _idx >= len(ahl_candidates):
                     break
-                num_sign = _r.randint(2, 4)
+                # Sprint2: signings belong on the PARENT club's farm list
+                # (sole source of truth); landing on the AHL shell's own
+                # list hid them from census/prune/save-org accounting.
+                # Respect the AHL bound -- a full farm signs nobody.
+                _parent = getattr(team, "parent_team", None) or team
+                try:
+                    from ahl_league import AHL_ROSTER_MAX as _AHL_MAX
+                except Exception:
+                    _AHL_MAX = 28
+                _room = _AHL_MAX - len(
+                    getattr(_parent, "ahl_roster", None) or [])
+                if _room <= 0:
+                    continue
+                num_sign = min(_r.randint(2, 4), _room)
                 for _ in range(num_sign):
                     if _idx >= len(ahl_candidates):
                         break
@@ -1515,8 +1688,8 @@ def process_undrafted_pool(league, year):
                         p.contract.years_remaining = years
                         p.contract.two_way = two_way
                         p.contract.ahl_salary = ahl_salary
-                        # Add to AHL roster (existing mechanics)
-                        team.add_player(p, "ahl")
+                        # Add to parent AHL roster (existing mechanics)
+                        _parent.add_player(p, "ahl")
                         ahl_signed += 1
                         # D41 Phase 1: tier the undrafted signee through the
                         # signing club's head scout's eyes.

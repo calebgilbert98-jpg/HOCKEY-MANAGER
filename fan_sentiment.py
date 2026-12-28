@@ -208,6 +208,76 @@ def expectation_adjusted_baseline(team: Any) -> float:
             return 60.0
 
 
+def trade_grade_for_ratio(received_over_given: float,
+                          incoming_best_overall: float = 0) -> str:
+    """Map a completed trade to a ``nudge_for_trade`` grade, from the
+    perspective of ONE club: ``received_over_given`` is the face trade
+    value (trade_engine pick-points) that club received divided by what
+    it gave up, so >1 means it won the deal on paper.
+
+    Conservative bands (most fair deals move nothing):
+      >= 1.35, or >= 1.00 while landing an 86+ overall star
+                    -> "blockbuster_won" (+8)
+      >= 1.15       -> "won"             (+4)
+      <= 0.67       -> "fleeced"         (-8)
+      <= 0.85       -> "lost"            (-4)
+      otherwise     -> "neutral"         ( 0)
+    A ratio of 0 / unreadable (e.g. a pure pick dump with no incoming
+    value priced) is "neutral": fans are not scored on deals the engine
+    cannot price. Never raises.
+    """
+    try:
+        ratio = float(received_over_given or 0.0)
+        best = float(incoming_best_overall or 0)
+    except Exception:
+        return "neutral"
+    if ratio <= 0:
+        return "neutral"
+    if ratio >= 1.35 or (ratio >= 1.0 and best >= 86):
+        return "blockbuster_won"
+    if ratio >= 1.15:
+        return "won"
+    if ratio <= 0.67:
+        return "fleeced"
+    if ratio <= 0.85:
+        return "lost"
+    return "neutral"
+
+
+def signing_tier_for(overall: float, salary: float = 0,
+                     asking_price: float = 0) -> str:
+    """Map a free-agent signing to a ``nudge_for_signing`` tier.
+
+    Overall bands follow attribute_composites.TALENT_TIERS (Elite 88+,
+    Very good 84-87, Good 80-83, Decent below):
+      88+ -> "superstar" (+10), 84+ -> "star" (+6),
+      80+ -> "top_six" (+3, top-four D / starting goalie included),
+      else -> "depth" (+1).
+    Overpay override: paying >= 30% over the player's ask for a
+    sub-star (<84) reads as an overpay (-3) instead of a welcome --
+    fans forgive a star's price, not a depth player's. An unknown ask
+    (0) never triggers the override. Never raises.
+    """
+    try:
+        ovr = float(overall or 0)
+    except Exception:
+        ovr = 0.0
+    try:
+        sal = float(salary or 0)
+        ask = float(asking_price or 0)
+    except Exception:
+        sal = ask = 0.0
+    if ovr < 84 and ask > 0 and sal >= ask * 1.30:
+        return "overpay"
+    if ovr >= 88:
+        return "superstar"
+    if ovr >= 84:
+        return "star"
+    if ovr >= 80:
+        return "top_six"
+    return "depth"
+
+
 def nudge_for_trade(team: Any, trade_grade: str = "neutral",
                     current_date: Any = None) -> float:
     """Fan reaction to a trade. Never raises."""
