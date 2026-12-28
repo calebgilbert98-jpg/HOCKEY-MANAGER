@@ -1,9 +1,26 @@
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 # windows.py
 # Contains the classes for all the major pop-up windows in the application.
 
-import tkinter as tk
-from tkinter import ttk
 from popup_system import (messagebox, InGamePopup, ask_card, confirm_card,
                           cards_available)
 try:
@@ -2270,7 +2287,8 @@ class RosterView(_CTkFrameBase):
 
         # Add to destination
         if to_roster == 'nhl':
-            self.app.user_team.roster.append(player)
+            if player not in self.app.user_team.roster:
+                self.app.user_team.roster.append(player)
             # Dressing room: a promotion into the NHL room -- the room
             # reacts to WHO he is. First appearance per team only
             # (guarded inside); shuffling a regular up and down is quiet.
@@ -2282,7 +2300,8 @@ class RosterView(_CTkFrameBase):
             except Exception:
                 pass
         elif to_roster == 'ahl':
-            self.app.user_team.ahl_roster.append(player)
+            if player not in self.app.user_team.ahl_roster:
+                self.app.user_team.ahl_roster.append(player)
             # NHL->AHL is an assignment under the new CBA: stamp the
             # recall gate (a promotion from the prospect pool is not).
             if from_roster == 'nhl':
@@ -2292,7 +2311,8 @@ class RosterView(_CTkFrameBase):
                 except Exception:
                     pass
         else:
-            self.app.user_team.prospects.append(player)
+            if player not in self.app.user_team.prospects:
+                self.app.user_team.prospects.append(player)
 
         # Update any open windows
         self.app.update_all_views()
@@ -13039,38 +13059,11 @@ class ContractNegotiationView(_CTkFrameBase):
 
     @staticmethod
     def _estimate_market_value(player):
-        """Standard market-value curve (matches ContractExtensionsView)."""
-        try:
-            ovr = player.overall_rating()
-        except Exception:
-            ovr = 75
-        base_value = max(750000, (ovr - 60) * 250000)
-        age_modifier = 1.0
-        age = getattr(player, "age", 27)
-        if 23 <= age <= 29:
-            age_modifier = 1.2
-        elif age >= 30:
-            age_modifier = max(0.5, 1.0 - ((age - 30) * 0.05))
-        pos = getattr(player, "primary_position", None)
-        pos_name = getattr(pos, "value", str(pos))
-        position_modifier = 1.0
-        if pos_name == "C":
-            position_modifier = 1.15
-        elif pos_name in ("LD", "RD"):
-            position_modifier = 1.1
-        potential_modifier = 1.0
-        if age <= 25:
-            potential_modifier = {"A": 1.5, "B": 1.3, "C": 1.1,
-                                  "D": 1.0, "F": 0.9}.get(
-                                      getattr(player, "potential_grade", "C"), 1.0)
-        try:
-            performance_bonus = (player.stats.goals * 50000
-                                 + player.stats.assists * 30000)
-        except Exception:
-            performance_bonus = 0
-        return max(750000, int(base_value * age_modifier
-                               * position_modifier * potential_modifier)
-                   + performance_bonus)
+        """Standard market-value curve; implementation lives in the
+        tkinter-free market_value module (fix2 lane B bundle hygiene,
+        same pattern as buyout_math/mp_routes)."""
+        from market_value import estimate_market_value
+        return estimate_market_value(player)
 
     def _comparables(self, limit=5):
         player = self.player
