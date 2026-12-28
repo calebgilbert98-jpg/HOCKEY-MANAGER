@@ -31,10 +31,12 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator, QFont
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, SortItem, dispose_widget
+from native_ui.theme import TOKENS, style_text
 from native_ui.safe import safe_call
 from ..widgets.player_table import PlayerTable
 from .contract_negotiation import offer_outcome_text
+from native_ui.dialogs import modal
 
 
 # ---------------------------------------------------------------------------
@@ -81,19 +83,24 @@ def _pos_str(p):
     return _clean_position(getattr(pos, "value", pos))
 
 
-def _player_ovr(p):
+def _player_ovr(p, team=None):
+    """Perceiving club's scout-belief overall (exact own players),
+    fail-closed to the prior centre -- never sealed true OVR
+    (pass-2 lane C: contract rows/comparables exposed exact league
+    OVR)."""
     try:
-        fn = getattr(p, "overall_rating", None)
-        if callable(fn):
-            v = fn()
-            if v:
-                return int(v)
-        v = getattr(p, "overall", None)
-        if v:
-            return int(v)
+        from scouting_profiles import belief_overall_fail_closed
+        return int(round(belief_overall_fail_closed(p, team=team)))
     except Exception:
-        pass
-    return 0
+        return 70
+
+
+def _perceived_grade(p, team=None):
+    try:
+        from scouting_profiles import perceived_potential_grade
+        return perceived_potential_grade(p, team=team) or "?"
+    except Exception:
+        return str(getattr(p, "potential_grade", "?") or "?")
 
 
 def _player_name(p):
@@ -147,7 +154,7 @@ def _contract_salary(p):
     return safe_call(lambda: int(getattr(p, "salary", 0) or 0), 0, context="contracts/_contract_salary") or 0
 
 
-def _contract_row(p):
+def _contract_row(p, team=None):
     """Row data for the contracts table. Never raises."""
     years = _contract_years(p)
     salary = _contract_salary(p)
@@ -165,7 +172,7 @@ def _contract_row(p):
         "name": _player_name(p),
         "position": _pos_str(p),
         "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="contracts/_contract_row"),
-        "overall": _player_ovr(p),
+        "overall": _player_ovr(p, team),
         "salary": salary,
         "cap_hit": salary,
         "years_remaining": years,
@@ -260,7 +267,7 @@ def _extension_window(game, p):
         return True, ""
 
 
-def _extension_estimate(p, live_cap):
+def _extension_estimate(p, live_cap, team=None):
     """AAV the player would likely accept, replicating the game's own
     market-value curve (ContractExtensionsView.calculate_market_value):
     cap-relative base (ovr x $100k), age / position / potential
@@ -271,7 +278,7 @@ def _extension_estimate(p, live_cap):
         from salary_cap_system import DEFAULT_CAP
     except Exception:
         DEFAULT_CAP = 104_000_000
-    ovr = safe_call(lambda: float(p.overall_rating()), 75.0, context="contracts/_extension_estimate") or 75.0
+    ovr = float(_player_ovr(p, team))
     age = safe_call(lambda: int(getattr(p, "age", 27) or 27), 27, context="contracts/_extension_estimate")
     base = ovr * 100_000 * (live_cap / DEFAULT_CAP)
     age_mod = 1.2 if 23 <= age <= 29 else (
@@ -282,19 +289,27 @@ def _extension_estimate(p, live_cap):
         1.1 if pos_name in ("LD", "RD") else 1.0)
     pot_mod = 1.0
     if age <= 25:
-        pot_mod = {"A": 1.5, "B": 1.3, "C": 1.1, "D": 1.0, "F": 0.9}.get(
-            safe_call(lambda: getattr(p, "potential_grade", "C"), "C", context="contracts/_extension_estimate"), 1.0)
+        # Fresh-audit lane B: bare-letter map gave every +/- grade the
+        # 1.0 default (A+ priced like D).  Interpolate all twelve
+        # rungs from the bare anchors via grade_ladder.
+        _grade = _perceived_grade(p, team)
+        try:
+            from grade_ladder import grade_value as _gv
+            pot_mod = _gv(_grade,
+                          {"A": 1.5, "B": 1.3, "C": 1.1, "D": 1.0,
+                           "F": 0.9}, 1.0)
+        except Exception:
+            # No bare-letter fallback table (audit2 #6): neutral.
+            pot_mod = 1.0
     perf = 0
     try:
         perf = int(p.stats.goals) * 50_000 + int(p.stats.assists) * 30_000
     except Exception:
         pass
     estimate = max(750_000, int(base * age_mod * pos_mod * pot_mod) + perf)
-    try:
-        value = getattr(p, "value", p.overall_rating() * 100_000)
-        value = float(value or 0) or float(ovr * 100_000)
-    except Exception:
-        value = float(ovr * 100_000)
+    # Accept band off the belief-priced estimate, not a stored
+    # truth-derived player.value.
+    value = float(estimate)
     return {
         "aav_estimate": estimate,
         "accept_low": int(value * 0.9),
@@ -366,12 +381,12 @@ def _clause_info(game, p):
 
 
 def _comparables(game, p):
-    """Comparable contracts: same position, +-4 OVR, league-wide rosters
-    (windows.py _comparables). Never raises."""
-    try:
-        my_ovr = float(p.overall_rating())
-    except Exception:
-        my_ovr = 75.0
+    """Comparable contracts: same position, +-4 belief OVR, league-wide
+    rosters. Every overall/tier/gap is the USER club's scout belief --
+    exact league OVR here was a fog leak (fresh audit lane C #5).
+    Never raises."""
+    _ut = _user_team(game)
+    my_ovr = float(_player_ovr(p, _ut))
     my_pos = safe_call(lambda: getattr(getattr(p, "primary_position", ""),
                                    "value", ""), "", context="contracts/_comparables")
     try:
@@ -387,7 +402,7 @@ def _comparables(game, p):
             try:
                 if q is p:
                     continue
-                ovr = float(q.overall_rating())
+                ovr = float(_player_ovr(q, _ut))
                 if abs(ovr - my_ovr) > 4:
                     continue
                 qpos = safe_call(lambda: getattr(
@@ -917,7 +932,7 @@ class ExtensionDialog(QDialog):
         layout.addLayout(aav_row)
         self._aav_hint = QLabel("")
         self._aav_hint.setWordWrap(True)
-        self._aav_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._aav_hint, "muted2", 12)
         layout.addWidget(self._aav_hint)
 
         # --- trade protection clause ---
@@ -931,7 +946,7 @@ class ExtensionDialog(QDialog):
         layout.addLayout(self._clause_row)
         self._clause_hint = QLabel("")
         self._clause_hint.setWordWrap(True)
-        self._clause_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._clause_hint, "muted2", 12)
         layout.addWidget(self._clause_hint)
 
         # M-NTC team-list size (revealed only for mntc)
@@ -962,7 +977,7 @@ class ExtensionDialog(QDialog):
         layout.addLayout(sb_row)
         self._sb_hint = QLabel("Sweetens the offer for the player.")
         self._sb_hint.setWordWrap(True)
-        self._sb_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._sb_hint, "muted2", 12)
         layout.addWidget(self._sb_hint)
 
         # --- performance bonus (ELC only) ---
@@ -981,7 +996,7 @@ class ExtensionDialog(QDialog):
         perf_layout.addLayout(pb_row)
         self._pb_hint = QLabel("")
         self._pb_hint.setWordWrap(True)
-        self._pb_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._pb_hint, "muted2", 12)
         perf_layout.addWidget(self._pb_hint)
         self._perf_box.setVisible(self._elc)
         layout.addWidget(self._perf_box)
@@ -1013,7 +1028,7 @@ class ExtensionDialog(QDialog):
 
         self._note_lbl = QLabel("")
         self._note_lbl.setWordWrap(True)
-        self._note_lbl.setStyleSheet("color: #e5484d;")
+        style_text(self._note_lbl, "danger")
         layout.addWidget(self._note_lbl)
 
         # --- actions ---
@@ -1058,12 +1073,12 @@ class ExtensionDialog(QDialog):
             self._player_lbl.setText(
                 f"{_player_name(p)} · {_pos_str(p)} · Age "
                 f"{safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='contracts/_load_static')} · "
-                f"POT {safe_call(lambda: getattr(p, 'potential_grade', '?'), '?', context='contracts/_load_static')}")
+                f"POT {_perceived_grade(p, _user_team(game))}")
         else:
             self._player_lbl.setText(
                 f"{_player_name(p)} · {_pos_str(p)} · Age "
                 f"{safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='contracts/_load_static')} · "
-                f"{_player_ovr(p)} OVR")
+                f"{_player_ovr(p, _user_team(game))} OVR")
             self._clause_opts = _clause_info(game, p)
             self._fill_clause_combo()
             self._fill_comparables()
@@ -1089,14 +1104,11 @@ class ExtensionDialog(QDialog):
         self._paint_clause_hint()
 
     def _fill_comparables(self):
-        while self._comps_layout.count():
-            child = self._comps_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        clear_layout(self._comps_layout)
         comps = _comparables(self._game, self._player)
         if not comps:
             lab = QLabel("No close comparables found.")
-            lab.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(lab, "muted2", 12)
             self._comps_layout.addWidget(lab)
             return
         for c in comps:
@@ -1106,7 +1118,7 @@ class ExtensionDialog(QDialog):
                 f"{c.get('name', '?')}  ·  {meta}  —  "
                 f"{_fmt_money(c.get('salary', 0))}/yr × "
                 f"{c.get('years_remaining', 0)}")
-            lab.setStyleSheet("font-size: 12px;")
+            style_text(lab, None, 12)
             self._comps_layout.addWidget(lab)
 
     # -- input handlers -------------------------------------------------
@@ -1170,8 +1182,8 @@ class ExtensionDialog(QDialog):
         game, p = self._game, self._player
         years_min, years_max = _term_bounds()
         min_sal, max_sal = _salary_bounds(game)
-        cur = _contract_row(p)
-        est = _extension_estimate(p, _live_cap(game))
+        cur = _contract_row(p, _user_team(game))
+        est = _extension_estimate(p, _live_cap(game), _user_team(game))
         if not self._primed:
             self._primed = True
             sug = min(years_max, 5)
@@ -1338,7 +1350,7 @@ class ExtensionDialog(QDialog):
         st = submit_offer(game, p, "extend", t["years"], t["aav"], extras)
         status = st.get("status")
         if status == "accepted":
-            self._note_lbl.setStyleSheet("color: #3fb950;")
+            style_text(self._note_lbl, "good")
             self._note_lbl.setText(_outcome_text("accepted"))
             QTimer.singleShot(900, self.accept)
         elif status == "countered":
@@ -1346,12 +1358,12 @@ class ExtensionDialog(QDialog):
             # then hand the open talks to the negotiation dialog after a
             # short delay — same delayed-handoff pattern as the free-agent
             # offer panel.
-            self._note_lbl.setStyleSheet("color: #eab308;")
+            style_text(self._note_lbl, "warn")
             self._note_lbl.setText(_outcome_text("countered"))
             self._submit_btn.setEnabled(False)
             QTimer.singleShot(1200, self._hand_off_negotiation)
         else:
-            self._note_lbl.setStyleSheet("color: #e5484d;")
+            style_text(self._note_lbl, "danger")
             note = st.get("note") or ""
             self._note_lbl.setText(
                 _outcome_text("rejected") + (f" {note}" if note else ""))
@@ -1410,7 +1422,7 @@ class ExtensionDialog(QDialog):
         verdict = (res or {}).get("verdict")
         note = (res or {}).get("note") or ""
         if verdict == "accepted":
-            self._note_lbl.setStyleSheet("color: #3fb950;")
+            style_text(self._note_lbl, "good")
             self._note_lbl.setText(
                 _outcome_text("accepted") + (f" {note}" if note else ""))
             QTimer.singleShot(900, self.accept)
@@ -1432,7 +1444,7 @@ class ExtensionDialog(QDialog):
             self._submit_btn.setEnabled(True)
             self._submit_btn.setText("Offer ELC")
         else:
-            self._note_lbl.setStyleSheet("color: #e5484d;")
+            style_text(self._note_lbl, "danger")
             self._note_lbl.setText(
                 _outcome_text("rejected") + (f" {note}" if note else ""))
             self._submit_btn.setEnabled(True)
@@ -1532,14 +1544,14 @@ class NegotiationDialog(QDialog):
         hint = QLabel("The game re-validates terms (league min/max, term, "
                       "cap) before sending.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(hint, "muted2", 12)
         counter_layout.addWidget(hint)
         self._counter_box.setVisible(False)
         layout.addWidget(self._counter_box)
 
         self._note_lbl = QLabel("")
         self._note_lbl.setWordWrap(True)
-        self._note_lbl.setStyleSheet("color: #e5484d;")
+        style_text(self._note_lbl, "danger")
         layout.addWidget(self._note_lbl)
 
         btn_row = QHBoxLayout()
@@ -1762,9 +1774,14 @@ from PySide6.QtGui import QColor
 
 class ContractsTable(PlayerTable):
     """Contract rows sorted by cap hit (desc), with a per-row Extend
-    button (or Talks… when a negotiation is open). Sorting is disabled
-    on purpose: QTableWidget cell widgets do not follow row moves, and
-    the web list was cap-hit sorted."""
+    button (or Talks… when a negotiation is open).
+
+    Beta7: header sorting enabled with numeric keys; the action
+    buttons are rebuilt after every sort (cell widgets do not follow
+    row moves, so a stale Extend would target the wrong player --
+    the old reason sorting was disabled and the header looked dead).
+    Refill disposes old buttons first (+98 leaked widgets/refresh)
+    and rows are tall enough that Extend is not vertically clipped."""
 
     extend_requested = Signal(object)  # player object
     talks_requested = Signal(str)      # player id -> negotiation dialog
@@ -1781,15 +1798,59 @@ class ContractsTable(PlayerTable):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setSortingEnabled(False)
         self._rows = []
+        # Beta9 perf: Extend/Talks buttons were disposed+recreated
+        # on every refill AND every sort. Reuse the button already
+        # attached to each row position and rebind it in place.
+        # (removeCellWidget() schedules the widget for deletion even
+        # after setParent(None), so detached pooling is unsafe.)
+        self.verticalHeader().setDefaultSectionSize(30)
+        self.horizontalHeader().sortIndicatorChanged.connect(
+            self._rebuild_action_buttons)
+        # Single-click the name opens the profile (roster parity);
+        # other columns just select.
+        self.cellClicked.connect(self._on_name_click)
+
+    def _dispose_action_buttons(self):
+        # Buttons stay attached by row position and are rebound by
+        # _set_action_button. setRowCount() removes surplus rows.
+        return
+
+    def _rebuild_action_buttons(self, *_args):
+        # After a sort, row order changed but cell widgets stayed put.
+        # The row dict rides on the name item; rebuild from it.
+        from PySide6.QtCore import QTimer
+        def rebuild():
+            for r in range(self.rowCount()):
+                item = self.item(r, 0)
+                row = item.data(Qt.UserRole + 2) if item else None
+                if row is not None:
+                    self._set_action_button(r, row)
+        QTimer.singleShot(0, rebuild)
+
+    def _on_name_click(self, row, col):
+        if col != 0:
+            return
+        item = self.item(row, 0)
+        player = item.data(Qt.UserRole + 1) if item else None
+        if player is not None:
+            self.player_clicked.emit(player)
 
     def set_rows(self, rows):
         """Populate from _contract_row dicts (pre-sorted by cap hit)."""
+        hdr = self.horizontalHeader()
+        sort_col, sort_order = (hdr.sortIndicatorSection(),
+                                hdr.sortIndicatorOrder())
+        self._dispose_action_buttons()
+        self.setSortingEnabled(False)
         self._rows = list(rows or [])
         self.setRowCount(len(self._rows))
         for r, row in enumerate(self._rows):
             self._fill_row(r, row)
+        self.setSortingEnabled(True)
+        if sort_col >= 0:
+            self.sortByColumn(sort_col, sort_order)
+            self._rebuild_action_buttons()
 
     def _fill_row(self, r, row):
         p = row["player"]
@@ -1805,9 +1866,16 @@ class ContractsTable(PlayerTable):
         for col, (key, _, _) in enumerate(self.COLUMNS):
             if key == "action":
                 continue
-            item = QTableWidgetItem(vals[key])
+            sort_key = {"age": row["age"], "ovr": row["overall"],
+                        "cap_hit": row["cap_hit"],
+                        "term": row["years_remaining"]}.get(key)
+            item = SortItem(vals[key], sort_key)
             if key == "name":
                 item.setData(Qt.UserRole + 1, p)
+                item.setData(Qt.UserRole + 2, row)
+                item.setToolTip(
+                    (item.toolTip() + " · " if item.toolTip() else "")
+                    + "Click name for profile")
                 clauses = row.get("clauses") or []
                 if clauses:
                     item.setToolTip("Clauses: " + " · ".join(clauses))
@@ -1815,13 +1883,34 @@ class ContractsTable(PlayerTable):
                 font = QFont()
                 font.setBold(True)
                 item.setFont(font)
-                item.setForeground(QColor("#e5484d"))
+                item.setForeground(QColor(TOKENS["danger2"]))
             self.setItem(r, col, item)
-        # Per-row action button.
-        btn = QPushButton("Talks…" if row.get("talks") else "Extend")
+        self._set_action_button(r, row)
+
+    def _set_action_button(self, r, row):
+        p = row["player"]
+        key = (row["id"], id(p), bool(row.get("talks")))
+        btn = self.cellWidget(r, 6)
+        if btn is not None and getattr(btn, "_bound_key", None) == key:
+            return
+        if btn is None or not isinstance(btn, QPushButton):
+            btn = QPushButton()
+            btn._default_font = QFont(btn.font())
+            self.setCellWidget(r, 6, btn)
+        elif not hasattr(btn, "_default_font"):
+            btn._default_font = QFont(btn.font())
+        had_binding = getattr(btn, "_bound_key", None) is not None
+        btn._bound_key = key
+        btn.setMinimumHeight(24)
         btn.setCursor(Qt.PointingHandCursor)
+        if had_binding:
+            try:
+                btn.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
         if row.get("talks"):
-            font = QFont()
+            btn.setText("Talks…")
+            font = QFont(btn._default_font)
             font.setBold(True)
             btn.setFont(font)
             btn.clicked.connect(
@@ -1829,15 +1918,18 @@ class ContractsTable(PlayerTable):
                 self.talks_requested.emit(_pid))
             btn.setToolTip("Open the ongoing negotiation")
         else:
+            btn.setText("Extend")
+            btn.setFont(QFont(btn._default_font))
             btn.clicked.connect(
                 lambda checked=False, _p=p:
                 self.extend_requested.emit(_p))
             btn.setToolTip("Open the contract extension dialog")
-        self.setCellWidget(r, 6, btn)
 
     def _on_double_click(self, row, _col):
-        if 0 <= row < len(self._rows):
-            self.player_clicked.emit(self._rows[row]["player"])
+        item = self.item(row, 0)
+        player = item.data(Qt.UserRole + 1) if item else None
+        if player is not None:
+            self.player_clicked.emit(player)
 
 
 # ---------------------------------------------------------------------------
@@ -1887,7 +1979,7 @@ class ContractsScreen(BaseScreen):
         p = player if not isinstance(player, str) else _find_any_player(
             self.game, player)
         if p is None:
-            QMessageBox.warning(self, "Contracts", "Player not found.")
+            modal.warning(self, "Contracts", "Player not found.")
             return
         if self.isVisible():
             self._open_extension(p, elc=elc)
@@ -1915,7 +2007,7 @@ class ContractsScreen(BaseScreen):
             players.extend(
                 safe_call(lambda: list(getattr(team, lst, None) or []),
                       [], context="contracts/_load") or [])
-        rows = [_contract_row(p) for p in players]
+        rows = [_contract_row(p, team) for p in players]
         for r in rows:
             st = _negotiations(self.game).get(r["id"])
             r["talks"] = bool(
@@ -1951,12 +2043,12 @@ class ContractsScreen(BaseScreen):
         dlg = ExtensionDialog(self.game, player, elc=elc, parent=self)
         dlg.open_negotiation.connect(self._open_negotiation)
         dlg.finished.connect(lambda _r: self.refresh())
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _open_negotiation(self, pid):
         dlg = NegotiationDialog(self.game, pid, parent=self)
         dlg.finished.connect(lambda _r: self.refresh())
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _open_profile(self, player):
         try:
@@ -1981,7 +2073,7 @@ class ContractsScreen(BaseScreen):
         game = self.game
         team = _user_team(game)
         if team is None:
-            QMessageBox.warning(self, "Auto-Negotiate", "No team loaded.")
+            modal.warning(self, "Auto-Negotiate", "No team loaded.")
             return
         players = []
         for lst in ("roster", "ahl_roster"):
@@ -1996,10 +2088,10 @@ class ContractsScreen(BaseScreen):
                      0, context="contracts/_auto_negotiate") == 1]
         n = len(expiring_players) + len(expiring_staff)
         if n == 0:
-            QMessageBox.information(
+            modal.information(
                 self, "Auto-Negotiate", "No expiring contracts found.")
             return
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Auto-Negotiate",
             f"Auto-negotiate extensions with {n} expiring contract(s)? "
             f"Results will arrive in your inbox.")
@@ -2025,6 +2117,8 @@ class ContractsScreen(BaseScreen):
             if not ok:
                 results.append(f"{name}: Skipped ({reason})")
                 continue
+            _orig_sal = getattr(person, "salary", None)
+            _orig_yrs = getattr(person, "contract_years", None)
             try:
                 person.salary = salary
                 person.contract_years = years
@@ -2034,8 +2128,12 @@ class ContractsScreen(BaseScreen):
                 accepted = game.handle_contract_offer(
                     person, extension=True, notify="quiet")
             except Exception as e:
+                person.salary, person.contract_years = _orig_sal, _orig_yrs
                 results.append(f"{name}: Error ({e})")
                 continue
+            if not accepted:
+                # Staged offer terms must not leak on rejection.
+                person.salary, person.contract_years = _orig_sal, _orig_yrs
             results.append(
                 f"{name}: {'Accepted' if accepted else 'Rejected'}")
         try:
@@ -2048,7 +2146,7 @@ class ContractsScreen(BaseScreen):
                         "\n".join(f"\u2022 {r}" for r in results)))
         except Exception:
             pass
-        QMessageBox.information(
+        modal.information(
             self, "Auto-Negotiate",
             "Auto-negotiation complete — check your inbox for results.")
         self.refresh()

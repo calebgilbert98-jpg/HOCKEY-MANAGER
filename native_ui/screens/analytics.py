@@ -19,8 +19,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -245,18 +246,27 @@ def _assist_pair_rows(recs, name_lookup=None, limit=12):
 
 
 def _entry_breakdown(entries):
-    counts = Counter(e.get("type", "?") for e in entries)
-    total = sum(counts.values())
-    controlled = sum(c for t, c in counts.items()
-                     if "CONTROLLED" in str(t).upper()
-                     or "CARRY" in str(t).upper())
-    return {
-        "counts": dict(counts),
-        "total": total,
-        "controlled": controlled,
-        "controlled_pct": round(100.0 * controlled / total, 1)
-        if total else 0.0,
-    }
+    """Canonical entry split via definitions_ledger (audit2 #1).
+
+    Was a third definition: any type containing CONTROLLED/CARRY
+    counted controlled, everything else (incl. unknowns) diluted the
+    denominator.  Now classify_entry decides; unknowns are raw-only."""
+    from definitions_ledger import entry_breakdown
+    return entry_breakdown(entries)
+
+
+# Pass4 lane D: public aliases for the manager screen, which used to
+# import these aggregations from the Tk analytics_hub module (its sole
+# closure importer). Bodies above are verbatim ports; differential
+# guard in tests/test_struct4_laneD_architecture.py. With the caller
+# migrated, analytics_hub is quarantined from the bundle.
+team_games = _team_games
+game_label = _game_label
+shots_for = _shots_for
+entries_for = _entries_for
+momentum_points = _momentum_points
+player_xg_rows = _player_xg_rows
+entry_breakdown = _entry_breakdown
 
 
 def _analyst_report(team):
@@ -433,10 +443,10 @@ class RinkMapWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor("#0d1626"))
+        p.fillRect(0, 0, w, h, QColor(TOKENS["panel"]))
 
         # Rink outline
-        p.setPen(QPen(QColor("#e8edf5"), 2))
+        p.setPen(QPen(QColor(TOKENS["text"]), 2))
         p.setBrush(QBrush(Qt.NoBrush))
         margin = 10
         p.drawRoundedRect(margin, margin, w - 2 * margin, h - 2 * margin,
@@ -446,8 +456,8 @@ class RinkMapWidget(QWidget):
         x0, x1 = self._x_range
 
         # Lines: red line, blue line, goal line
-        for x, color in ((100.0, "#ef4444"), (125.0, "#3B82F6"),
-                         (189.0, "#ef4444")):
+        for x, color in ((100.0, TOKENS["danger"]), (125.0, TOKENS["accent"]),
+                         (189.0, TOKENS["danger"])):
             if x0 <= x <= x1:
                 ax, ay = f(x, 0)
                 _, by = f(x, 85)
@@ -458,9 +468,9 @@ class RinkMapWidget(QWidget):
         for cy0 in (20.5, 64.5):
             ax, ay = f(169, cy0)
             r = 15 / (x1 - x0) * (w - 28)
-            p.setPen(QPen(QColor("#7f8c8d"), 1))
+            p.setPen(QPen(QColor(TOKENS["faint"]), 1))
             p.drawEllipse(int(ax - r), int(ay - r), int(2 * r), int(2 * r))
-            p.fillRect(int(ax - 2), int(ay - 2), 4, 4, QColor("#7f8c8d"))
+            p.fillRect(int(ax - 2), int(ay - 2), 4, 4, QColor(TOKENS["faint"]))
 
         # Crease + net
         if x1 >= 189:
@@ -471,15 +481,15 @@ class RinkMapWidget(QWidget):
             p.drawPie(int(ax - r), int(ay - r), int(2 * r), int(2 * r),
                       270 * 16, 180 * 16)
             nx, _ = f(190.5, 42.5)
-            p.setBrush(QBrush(QColor("#ef4444")))
+            p.setBrush(QBrush(QColor(TOKENS["danger"])))
             p.drawRect(int(nx - 3), int(ay - 8), 6, 16)
 
         # Shots
         outcome_colors = {
-            "goal": "#22c55e", "save": "#3B82F6",
-            "blocked": "#7f8c8d", "block": "#7f8c8d",
-            "disallowed": "#f1c40f", "miss": "#ecf0f1",
-            "pending": "#ecf0f1",
+            "goal": TOKENS["good"], "save": TOKENS["accent"],
+            "blocked": TOKENS["faint"], "block": TOKENS["faint"],
+            "disallowed": TOKENS["warn"], "miss": TOKENS["text"],
+            "pending": TOKENS["text"],
         }
         for s in self._shots:
             try:
@@ -488,7 +498,7 @@ class RinkMapWidget(QWidget):
                 cx, cy = f(x, y)
                 r = 3 + float(s.get("xg", 0) or 0) * 14
                 outcome = str(s.get("outcome", ""))
-                col = outcome_colors.get(outcome, "#ecf0f1")
+                col = outcome_colors.get(outcome, TOKENS["text"])
                 if outcome == "disallowed":
                     p.setPen(QPen(QColor(col), 2))
                     p.setBrush(QBrush(Qt.NoBrush))
@@ -500,7 +510,7 @@ class RinkMapWidget(QWidget):
                     p.drawEllipse(int(cx - r), int(cy - r),
                                   int(2 * r), int(2 * r))
                 if outcome == "goal":
-                    p.setPen(QPen(QColor("#f1c40f"), 2))
+                    p.setPen(QPen(QColor(TOKENS["warn"]), 2))
                     p.setBrush(QBrush(Qt.NoBrush))
                     p.drawEllipse(int(cx - r - 2), int(cy - r - 2),
                                   int(2 * r + 4), int(2 * r + 4))
@@ -509,16 +519,16 @@ class RinkMapWidget(QWidget):
 
         # Zone entries
         type_colors = {
-            "CONTROLLED_CARRY": "#22c55e",
-            "DUMP_IN": "#e67e22",
-            "CONTROLLED_PASS": "#3B82F6",
+            "CONTROLLED_CARRY": TOKENS["good"],
+            "DUMP_IN": TOKENS["warn2"],
+            "CONTROLLED_PASS": TOKENS["accent"],
         }
         for e in self._entries:
             try:
                 x = float(e.get("x", 125))
                 y = float(e.get("y", 42.5))
                 cx, cy = f(x, y)
-                col = type_colors.get(str(e.get("type", "")), "#7f8c8d")
+                col = type_colors.get(str(e.get("type", "")), TOKENS["faint"])
                 p.setPen(QPen(Qt.NoPen))
                 p.setBrush(QBrush(QColor(col)))
                 p.drawEllipse(int(cx - 4), int(cy - 4), 8, 8)
@@ -543,11 +553,11 @@ class MomentumWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor("#0d1626"))
+        p.fillRect(0, 0, w, h, QColor(TOKENS["panel"]))
 
         pts = self._pts
         if not pts:
-            p.setPen(QColor("#6b7488"))
+            p.setPen(QColor(TOKENS["faint"]))
             p.drawText(20, h // 2, "No momentum shifts tracked this game.")
             return
 
@@ -568,26 +578,26 @@ class MomentumWidget(QWidget):
             if pts[i]["period"] != prev_period:
                 p.setPen(QPen(QColor("#3a4a55"), 1, Qt.DashLine))
                 p.drawLine(int(xs[i]), 10, int(xs[i]), h - 10)
-                p.setPen(QColor("#6b7488"))
+                p.setPen(QColor(TOKENS["faint"]))
                 p.drawText(int(xs[i]) + 4, 18, f"P{pts[i]['period']}")
                 prev_period = pts[i]["period"]
 
         # Line segments (green = our momentum, red = theirs)
         for i in range(1, n):
-            col = "#22c55e" if ys[i] <= mid else "#ef4444"
+            col = TOKENS["good"] if ys[i] <= mid else TOKENS["danger"]
             p.setPen(QPen(QColor(col), 2))
             p.drawLine(int(xs[i - 1]), int(ys[i - 1]),
                        int(xs[i]), int(ys[i]))
 
         # Points
         for i, pt in enumerate(pts):
-            col = "#22c55e" if pt["value"] >= 0 else "#ef4444"
+            col = TOKENS["good"] if pt["value"] >= 0 else TOKENS["danger"]
             p.setPen(QPen(Qt.NoPen))
             p.setBrush(QBrush(QColor(col)))
             p.drawEllipse(int(xs[i]) - 3, int(ys[i]) - 3, 6, 6)
 
         # Annotate the 3 biggest swings
-        p.setPen(QColor("#6b7488"))
+        p.setPen(QColor(TOKENS["faint"]))
         swings = sorted(range(1, n),
                         key=lambda i: abs(ys[i] - ys[i - 1]),
                         reverse=True)[:3]
@@ -633,11 +643,17 @@ class AnalyticsScreen(BaseScreen):
             layout = QVBoxLayout(container)
             layout.setSpacing(12)
             scroll.setWidget(container)
-            self._tabs.addTab(scroll, name)
+            self._tabs.addTab(scroll, name.replace("&", "&&"))  # & = mnemonic
             setattr(self, f"_layout_{self._tab_key(name)}", layout)
 
         self._game_idx = -1
-        self.refresh()
+        # Beta9 perf: no refresh here -- show_screen refreshes on
+        # construct; the old call rebuilt everything twice on
+        # first visit. Lazy tabs: visible tab only per refresh.
+        self._dirty_tabs = set(range(len(self._tab_names)))
+        self._empty_data = None
+        self._rec = None
+        self._tabs.currentChanged.connect(self._on_tab_changed)
 
     @staticmethod
     def _tab_key(name):
@@ -663,18 +679,21 @@ class AnalyticsScreen(BaseScreen):
         self._game_combo.clear()
         for g in games:
             self._game_combo.addItem(_game_label(g, name))
+        if not games:  # never a blank dropdown
+            self._game_combo.addItem("No games yet — play one first")
+        self._game_combo.setEnabled(bool(games))
+        self._game_combo.setToolTip(
+            "Pick a completed game to analyse" if games else
+            "No completed games yet — Continue from the hub to play one")
         self._game_combo.blockSignals(False)
 
+        self._dirty_tabs = set(range(len(self._tab_names)))
+        self._empty_data = None
         if not games:
             self._game_idx = -1
+            self._rec = None
             self._game_label.setText("No games recorded yet")
-            for tab_name in self._tab_names:
-                layout = getattr(self, f"_layout_{self._tab_key(tab_name)}")
-                self._clear_layout(layout)
-                lbl = QLabel("Play a game and the hub will light up.")
-                lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
-                lbl.setAlignment(Qt.AlignCenter)
-                layout.addWidget(lbl)
+            self._render_tab(self._tabs.currentIndex())
             return
 
         if self._game_idx < 0 or self._game_idx >= len(games):
@@ -684,11 +703,37 @@ class AnalyticsScreen(BaseScreen):
         self._game_label.setText(
             f"{name} · {_game_label(rec, name)}")
 
-        self._render_shots(rec, name)
-        self._render_momentum(rec, name)
-        self._render_entries(rec, name)
-        self._render_lines(rec, name, team)
-        self._render_analyst(team)
+        self._rec, self._rec_name, self._rec_team = rec, name, team
+        self._render_tab(self._tabs.currentIndex())
+
+    def _on_tab_changed(self, idx):
+        if idx in getattr(self, "_dirty_tabs", set()):
+            self._empty_data = None
+            self._render_tab(idx)
+
+    def _render_tab(self, idx):
+        if getattr(self, "_rec", None) is None:
+            layout = getattr(
+                self, f"_layout_{self._tab_key(self._tab_names[idx])}")
+            self._clear_layout(layout)
+            from .base import empty_state_panels, empty_state_data
+            if getattr(self, "_empty_data", None) is None:
+                self._empty_data = empty_state_data(self.game)
+            layout.addWidget(empty_state_panels(
+                self.game,
+                "Play a game and the hub will light up — shot/xG "
+                "maps, momentum and line trends per game. "
+                "Club at a glance:", _data=self._empty_data))
+            layout.addStretch()
+        else:
+            render = (lambda: self._render_shots(self._rec, self._rec_name),
+                      lambda: self._render_momentum(self._rec, self._rec_name),
+                      lambda: self._render_entries(self._rec, self._rec_name),
+                      lambda: self._render_lines(
+                          self._rec, self._rec_name, self._rec_team),
+                      lambda: self._render_analyst(self._rec_team))[idx]
+            render()
+        self._dirty_tabs.discard(idx)
 
     def _on_game_changed(self, idx):
         if idx < 0:
@@ -697,14 +742,7 @@ class AnalyticsScreen(BaseScreen):
         self.refresh()
 
     def _clear_layout(self, layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                self._clear_layout(sub)
+        clear_layout(layout)
 
     def _card(self, parent_layout, title):
         group = QGroupBox(title)
@@ -717,7 +755,7 @@ class AnalyticsScreen(BaseScreen):
         row = QHBoxLayout()
         for label, color in items:
             lbl = QLabel(f"● {label}")
-            lbl.setStyleSheet(f"color: {color}; font-size: 13px;")
+            style_text(lbl, color, 13)
             row.addWidget(lbl)
         row.addStretch()
         parent_layout.addLayout(row)
@@ -750,12 +788,12 @@ class AnalyticsScreen(BaseScreen):
         rink = RinkMapWidget()
         rink.set_shots(shots)
         card.addWidget(rink)
-        self._legend(card, [("Goal", "#22c55e"), ("Save", "#3B82F6"),
-                            ("Blocked", "#7f8c8d"),
-                            ("Disallowed", "#f1c40f")])
+        self._legend(card, [("Goal", TOKENS["good"]), ("Save", TOKENS["accent"]),
+                            ("Blocked", TOKENS["faint"]),
+                            ("Disallowed", TOKENS["warn"])])
         note = QLabel("Dot size = chance quality (xG). "
                       "All shots shown attacking right.")
-        note.setStyleSheet("color: #6b7488; font-size: 12px;")
+        style_text(note, "faint", 12)
         card.addWidget(note)
 
         # Player xG table
@@ -795,7 +833,7 @@ class AnalyticsScreen(BaseScreen):
                           f"Momentum · {_game_label(rec, name)}")
         if not pts:
             lbl = QLabel("No momentum shifts tracked this game.")
-            lbl.setStyleSheet("color: #6b7488;")
+            style_text(lbl, "faint")
             card.addWidget(lbl)
             return
         card.addWidget(QLabel(
@@ -820,14 +858,18 @@ class AnalyticsScreen(BaseScreen):
         card = self._card(layout,
                           f"Zone entries · {_game_label(rec, name)}")
         card.addWidget(QLabel(
-            f"{eb['total']} successful entries · "
-            f"{eb['controlled_pct']:.0f}% controlled"))
+            f"{eb['total']} entries · "
+            + (f"{eb['controlled_pct']:.0f}% controlled"
+               if eb['controlled_pct'] is not None
+               else "controlled share unavailable")
+            + (f" · {eb['unknown_raw']} unclassified (raw)"
+               if eb.get('unknown_raw') else "")))
         rink = RinkMapWidget(x_range=(0.0, 200.0), full_rink=True)
         rink.set_entries(entries)
         card.addWidget(rink)
-        self._legend(card, [("Carry-in", "#22c55e"),
-                            ("Dump-in", "#e67e22"),
-                            ("Pass entry", "#3B82F6")])
+        self._legend(card, [("Carry-in", TOKENS["good"]),
+                            ("Dump-in", TOKENS["warn2"]),
+                            ("Pass entry", TOKENS["accent"])])
 
         if eb["counts"]:
             card2 = self._card(layout, "Entry mix")
@@ -848,7 +890,7 @@ class AnalyticsScreen(BaseScreen):
                           f"Line trends · {_game_label(rec, name)}")
         if not rows:
             lbl = QLabel("No line data this game.")
-            lbl.setStyleSheet("color: #6b7488;")
+            style_text(lbl, "faint")
             card.addWidget(lbl)
         else:
             card.addWidget(self._make_table(
@@ -857,7 +899,7 @@ class AnalyticsScreen(BaseScreen):
                   f"{r['diff']:+.2f}", r["chemistry"]] for r in rows]))
             note = QLabel("Chemistry is the engine's live line-chemistry "
                           "rating for this game.")
-            note.setStyleSheet("color: #6b7488; font-size: 12px;")
+            style_text(note, "faint", 12)
             card.addWidget(note)
 
         # Rolling trends

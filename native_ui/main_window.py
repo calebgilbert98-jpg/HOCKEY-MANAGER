@@ -12,13 +12,14 @@ import threading
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QScrollArea, QFrame, QGridLayout,
-    QSizePolicy, QComboBox,
+    QSizePolicy, QComboBox, QToolButton, QMenu,
 )
-from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot, QSettings
 from PySide6.QtGui import QAction, QFont, QShortcut, QKeySequence
 
-from .theme import THEME_QSS
+from .theme import THEME_QSS, theme_qss, TOKENS, style_text
 from native_ui.dialogs import modal as _modal
+from native_ui.screens.base import clear_layout, left_click
 
 
 # Canonical NHL abbreviations (Team objects don't carry an `abbreviation`
@@ -51,6 +52,67 @@ def _team_abbr(team_name):
     return _TEAM_ABBR.get(team_name, team_name[:3].upper())
 
 
+def _inbox_messages(game, gm, team=None):
+    """The user's mail: team.inbox.messages (EmailInbox).
+
+    Hub badge/tile used to iterate game.inbox/gm.inbox (both None) and
+    read msg.read (EmailMessage has is_read), so the hub said "All
+    caught up" with 34 unread in the lane D in-season save. The inbox
+    screen and _fill_inbox_recent already read team.inbox.messages.
+    """
+    if team is None:
+        team = (getattr(gm, "user_team", None)
+                or getattr(game, "user_team", None))
+    inbox = getattr(team, "inbox", None)
+    msgs = getattr(inbox, "messages", None)
+    if msgs is None and isinstance(inbox, (list, tuple)):
+        msgs = inbox
+    return list(msgs or [])
+
+
+def _msg_is_read(m):
+    if isinstance(m, dict):
+        return bool(m.get("is_read", m.get("read", False)))
+    return bool(getattr(m, "is_read", getattr(m, "read", False)))
+
+
+def _inbox_unread_count(game, gm, team=None):
+    return sum(1 for m in _inbox_messages(game, gm, team)
+               if not _msg_is_read(m))
+
+
+def _special_teams_pct(gm, team):
+    """(pp_pct, pk_pct) for the hub strip, None when no opportunities.
+
+    Same wrong-attribute class as the hub inbox bug: Team carries no
+    power_play_pct/penalty_kill_pct (nor the raw counters), so the
+    strip showed "—" forever. The recorded truth is per-game
+    team_stats in gm.game_results (what the standings screen
+    aggregates). Regular season only -- the strip sits next to the
+    regular record/streak; preseason results are flagged in the
+    ledger and would dilute both rates."""
+    detail = _special_teams_detail(gm, team)
+    return detail["pp_pct"], detail["pk_pct"]
+
+
+def _special_teams_detail(gm, team):
+    """Ledger-separated season PP/PK (audit2 #1).
+
+    Canonical PP% is advantage sequences only; lightweight drawn
+    opportunities are a separate labelled aggregate and are never
+    summed into it (the old code mixed both under one PP%)."""
+    from definitions_ledger import season_special_teams_aggregate
+    name = getattr(team, "team_name", None)
+    rows = []
+    for res in (getattr(gm, "game_results", None) or []):
+        if not isinstance(res, dict) or res.get("preseason"):
+            continue
+        ts = (res.get("team_stats") or {}).get(name)
+        if isinstance(ts, dict):
+            rows.append(ts)
+    return season_special_teams_aggregate(rows)
+
+
 class TopBar(QWidget):
     """Application header: brand + nav + inbox/save."""
 
@@ -69,30 +131,104 @@ class TopBar(QWidget):
         brand = QLabel("PUCK DYNASTY")
         brand.setObjectName("brand")
         brand.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        self._brand = brand
         brand_sub = QLabel("HOCKEY MANAGER")
         brand_sub.setObjectName("brand-sub")
         brand_sub.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        self._brand_sub = brand_sub
         brand_box.addWidget(brand)
         brand_box.addWidget(brand_sub)
         layout.addLayout(brand_box)
-        layout.addSpacing(24)
+        layout.addSpacing(12)
+        self.back_btn = QPushButton("\u25c0")  # Lane C EHM back/forward
+        self.back_btn.setObjectName("nav-btn")
+        self.back_btn.setToolTip("Back (Alt+Left / Esc)")
+        self.back_btn.setAccessibleName("Back")
+        self.back_btn.setEnabled(False)
+        self.back_btn.setCursor(Qt.PointingHandCursor)
+        self.back_btn.setFixedWidth(30)
+        self.back_btn.clicked.connect(lambda: self._main.go_back())
+        layout.addWidget(self.back_btn)
+        self.fwd_btn = QPushButton("\u25b6")
+        self.fwd_btn.setObjectName("nav-btn")
+        self.fwd_btn.setToolTip("Forward (Alt+Right)")
+        self.fwd_btn.setAccessibleName("Forward")
+        self.fwd_btn.setEnabled(False)
+        self.fwd_btn.setCursor(Qt.PointingHandCursor)
+        self.fwd_btn.setFixedWidth(30)
+        self.fwd_btn.clicked.connect(lambda: self._main.go_forward())
+        layout.addWidget(self.fwd_btn)
+        layout.addSpacing(12)
 
-        # Nav buttons (Minimum horizontal policy: never elide labels like
-        # "TRANSACTIONS" -> "RANSACTION" when the window is at 1280px)
+        # ONE nav system (beta11 lane J, defect 6): the old OS menu row
+        # (Club/League/Transactions/Front Office...) duplicated this
+        # tab row with different labels for the same places. Now each
+        # section is a split button -- click goes to the section's
+        # home screen, the arrow opens its full directory menu (the
+        # former menu-bar items, same labels). No second chrome row.
+        self.setStyleSheet(
+            "QToolButton#nav-btn { background: transparent; border: none;"
+            f" color: {TOKENS['muted']}; font-size: 13px; font-weight: 700;"
+            " letter-spacing: 1px; padding: 7px 4px 7px 10px; }"
+            "QToolButton#nav-btn:hover { color: #ffffff;"
+            " background-color: #162032; }"
+            "QToolButton#nav-btn:checked { color: #ffffff;"
+            " background-color: #1a2740;"
+            " border-bottom: 3px solid #3B82F6; }"
+            "QToolButton#nav-btn:disabled { color: #55617a; }"
+            # Pass9 footage: the 18px dropdown arrow was the only route
+            # to LEAGUE > Watch Live and was missed on first pass.
+            # Wider, visibly separated arrow target.
+            "QToolButton#nav-btn::menu-button { border: none;"
+            " border-left: 1px solid #2a3a56; width: 26px; }")
         self._nav_buttons = {}
-        for name in ["CLUB", "PERSONNEL", "LEAGUE", "TRANSACTIONS",
+        for name in ["CLUB", "FRONT OFFICE", "LEAGUE", "TRANSACTIONS",
                      "FINANCES", "SYSTEMS"]:
-            btn = QPushButton(name)
+            btn = QToolButton()
+            btn.setText(name)
             btn.setObjectName("nav-btn")
             btn.setCheckable(True)
+            btn.setPopupMode(QToolButton.MenuButtonPopup)
             btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
             btn.setCursor(Qt.PointingHandCursor)
+            btn._nav_tip = (
+                f"{name}: click for section home, "
+                f"arrow for all {name.title()} screens"
+                + (" (incl. Watch Live)" if name == "LEAGUE" else ""))
+            btn.setToolTip(btn._nav_tip)
             btn.clicked.connect(
                 lambda checked, n=name: self._main.show_section(n))
             layout.addWidget(btn)
             self._nav_buttons[name] = btn
 
         layout.addStretch()
+
+        # Audit2 #7: degraded-counter consumer.  safe_call counted
+        # swallowed UI failures but nothing rendered the count, so a
+        # broken getter still showed plausible zeros.  Badge appears
+        # (and stays) once any degraded call is recorded; tooltip
+        # names the worst contexts.  Polled, not per-refresh coupled.
+        self.degraded_badge = QLabel("")
+        self.degraded_badge.setObjectName("degraded-badge")
+        self.degraded_badge.setAccessibleName(
+            "Screen data incomplete warning")
+        self.degraded_badge.setStyleSheet(
+            "color: #f5c542; font-weight: 700; padding: 4px 8px;"
+            " border: 1px solid #f5c542; border-radius: 4px;")
+        self.degraded_badge.setVisible(False)
+        layout.addWidget(self.degraded_badge)
+        # Idempotent: launcher installs this too, but a main window
+        # built without the launcher must still surface engine
+        # ERROR fallbacks, not only safe_call UI failures.
+        try:
+            from native_ui.degraded import install_degraded_handler
+            install_degraded_handler()
+        except Exception:
+            pass
+        self._degraded_timer = QTimer(self)
+        self._degraded_timer.timeout.connect(self.refresh_degraded)
+        self._degraded_timer.start(2000)
+        self.refresh_degraded()
 
         # Inbox + Save
         self.inbox_btn = QPushButton("INBOX")
@@ -109,34 +245,104 @@ class TopBar(QWidget):
         self.save_btn.clicked.connect(lambda: self._main.show_screen("save"))
         layout.addWidget(self.save_btn)
 
-        self.mp_btn = QPushButton("MULTIPLAYER")
-        self.mp_btn.setObjectName("nav-btn")
-        self.mp_btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
-        self.mp_btn.setCursor(Qt.PointingHandCursor)
-        self.mp_btn.clicked.connect(
-            lambda: self._main.show_screen("multiplayer"))
-        layout.addWidget(self.mp_btn)
-
-        self.settings_btn = QPushButton("SETTINGS")
-        self.settings_btn.setObjectName("nav-btn")
-        self.settings_btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
-        self.settings_btn.setCursor(Qt.PointingHandCursor)
-        self.settings_btn.clicked.connect(
-            lambda: self._main.show_screen("settings"))
-        layout.addWidget(self.settings_btn)
+        # GAME menu: setup/load/settings/multiplayer/shortcuts live
+        # here (formerly a second menu row + two more topbar buttons).
+        self.game_btn = QToolButton()
+        self.game_btn.setText("GAME")
+        self.game_btn.setObjectName("nav-btn")
+        self.game_btn.setPopupMode(QToolButton.InstantPopup)
+        self.game_btn.setSizePolicy(QSizePolicy.Minimum,
+                                    QSizePolicy.Preferred)
+        self.game_btn.setCursor(Qt.PointingHandCursor)
+        layout.addWidget(self.game_btn)
+        # Back-compat aliases (gating/resize code referenced these).
+        self.mp_btn = self.game_btn
+        self.settings_btn = self.game_btn
 
         self.shortcuts_btn = QPushButton("?")
         self.shortcuts_btn.setObjectName("nav-btn")
         self.shortcuts_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         self.shortcuts_btn.setCursor(Qt.PointingHandCursor)
         self.shortcuts_btn.setToolTip("Keyboard shortcuts (?)")
+        self.shortcuts_btn.setAccessibleName("Keyboard shortcuts")
         self.shortcuts_btn.clicked.connect(
             lambda: self._main.show_shortcuts_dialog())
         layout.addWidget(self.shortcuts_btn)
 
+    def refresh_degraded(self):
+        """Render safe_call degraded count; injected fault -> visible."""
+        try:
+            from native_ui.degraded import degraded_count, degraded_counts
+            n = degraded_count()
+        except Exception:
+            return
+        badge = getattr(self, "degraded_badge", None)
+        if badge is None:
+            return
+        if n:
+            badge.setText(f"\u26a0 DATA INCOMPLETE ({n})")
+            worst = sorted(degraded_counts().items(),
+                           key=lambda kv: -kv[1])[:5]
+            badge.setToolTip(
+                "Some screen data failed to load and is showing "
+                "fallbacks.\n" + "\n".join(
+                    f"{ctx or '(no context)'}: {c}" for ctx, c in worst)
+                + "\nDetails in the game log.")
+            badge.setVisible(True)
+        else:
+            badge.setVisible(False)
+
     def set_active(self, name):
+        self.refresh_degraded()
         for n, btn in self._nav_buttons.items():
             btn.setChecked(n == name)
+
+    def refresh_gating(self, has_career):
+        """Pre-career: section/inbox buttons grey out with the reason,
+        matching the menu bar (beta11 lane F: topbar LEAGUE opened an
+        empty Standings screen before any career existed, while the
+        same destination was correctly greyed in the menu). SAVE /
+        MULTIPLAYER / SETTINGS / ? stay live -- they are how a career
+        starts."""
+        reason = "Start or load a career first (Game > Setup Wizard)."
+        for btn in list(self._nav_buttons.values()) + [self.inbox_btn]:
+            btn.setEnabled(bool(has_career))
+            btn.setToolTip(getattr(btn, "_nav_tip", "")
+                           if has_career else reason)
+            if not has_career:
+                btn.setChecked(False)
+
+    # Short labels for narrow windows: full labels measured 1,249px
+    # minimum against the 1,024px window floor, so the topbar forced
+    # horizontal clipping/scroll at small sizes.
+    _SHORT_LABELS = {"FRONT OFFICE": "STAFF", "TRANSACTIONS": "TRADES",
+                     "FINANCES": "MONEY", "MULTIPLAYER": "MP",
+                     "SETTINGS": "\u2699"}
+
+    def resizeEvent(self, event):
+        # Lane C: brand clipped ("PUCK DYNAS") at 1280 with back/fwd added;
+        # drop the sub-brand and tighten spacing on narrow windows.
+        w = event.size().width()
+        narrow = w < 1450
+        compact = w < 1280
+        try:
+            self._brand_sub.setVisible(not narrow)
+            self.layout().setSpacing(3 if compact else 4 if narrow else 8)
+            self.layout().setContentsMargins(
+                6 if compact else 8 if narrow else 16, 8,
+                6 if compact else 8 if narrow else 16, 8)
+            for name, btn in self._nav_buttons.items():
+                btn.setText(self._SHORT_LABELS.get(name, name)
+                            if compact else name)
+            self.game_btn.setText("GAME")
+            pad = "QPushButton#nav-btn { padding: 6px 5px; }" if compact \
+                else ""
+            for btn in list(self._nav_buttons.values()) + [
+                    self.inbox_btn, self.save_btn]:
+                btn.setStyleSheet(pad)
+        except Exception:
+            pass
+        super().resizeEvent(event)
 
 
 class HubPage(QWidget):
@@ -169,7 +375,7 @@ class HubPage(QWidget):
 
     def _team_colors(self, team_name):
         """Return (primary, deep, soft, wash, glow) from real team data."""
-        primary = '#3B82F6'
+        primary = TOKENS["accent"]
         try:
             from team_identity_system import NHLTeamIdentity
             ident = NHLTeamIdentity()
@@ -178,8 +384,8 @@ class HubPage(QWidget):
                 primary = tc.primary
         except Exception:
             pass
-        deep = self._mix_hex(primary, '#000000', 0.45)
-        soft = self._mix_hex(primary, '#0e1626', 0.55)
+        deep = self._mix_hex(primary, TOKENS["black"], 0.45)
+        soft = self._mix_hex(primary, TOKENS["panel"], 0.55)
         wash = self._rgba(primary, 0.10)
         glow = self._rgba(primary, 0.28)
         return primary, deep, soft, wash, glow
@@ -193,11 +399,14 @@ class HubPage(QWidget):
         self._ticker_pos = 0
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(30, 12, 30, 0)
+        self._outer.setContentsMargins(14, 10, 14, 0)
         self._outer.setSpacing(0)
-
+        self._has_career = False
 
         self._build_header()
+        # Lane J: ACTION NEEDED above the Continue banner -- blockers
+        # were buried under it (tester defect 7).
+        self._build_first_tasks()
         self._build_hero()
         self._build_tiles()
         self._build_strip()
@@ -251,17 +460,25 @@ class HubPage(QWidget):
         self.hero = QFrame()
         self.hero.setObjectName("hub-hero")
         self.hero.setCursor(Qt.PointingHandCursor)
-        self.hero.mousePressEvent = lambda e: self._main.on_continue()
+        # Pre-career the hero is the launch pad (New Career), not a
+        # Continue that promises "Ready to play" over an empty franchise.
+        self.hero.mousePressEvent = left_click(
+            lambda: (self._main.on_continue() if self._has_career
+                     else self._main.show_screen("setup")))
         hero_l = QVBoxLayout(self.hero)
-        hero_l.setContentsMargins(26, 16, 26, 12)
-        hero_l.setSpacing(8)
+        hero_l.setContentsMargins(18, 8, 18, 8)
+        hero_l.setSpacing(5)
         hero_top = QHBoxLayout()
-        hero_top.setSpacing(18)
+        hero_top.setSpacing(14)
         self.ready_pill = QLabel("\u25cf Ready to play")
         self.ready_pill.setObjectName("hub-ready-pill")
+        self.ready_pill.setWordWrap(True)
+        self.ready_pill.setMaximumWidth(320)
+        self.ready_pill.setMinimumWidth(170)
         hero_top.addWidget(self.ready_pill)
         hero_title = QLabel("CONTINUE SEASON")
         hero_title.setObjectName("hub-hero-title")
+        self.hero_title = hero_title
         hero_top.addWidget(hero_title)
         hero_top.addStretch()
         # arrow circle + next game
@@ -271,10 +488,29 @@ class HubPage(QWidget):
         hero_top.addWidget(self.hero_arrow)
         self.hero_next = QLabel("Next: \u2014")
         self.hero_next.setObjectName("hub-hero-next")
-        hero_top.addWidget(self.hero_next)
+        self.hero_next.setWordWrap(True)
+        self.hero_next.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.hero_next.setMaximumWidth(300)
+        hero_top.addWidget(self.hero_next, 1)
         hero_l.addLayout(hero_top)
         # auto-advance row
         hero_foot = QHBoxLayout()
+        hero_foot.setSpacing(10)
+        self.new_career_btn = QPushButton("\u25b6 New Career")
+        self.new_career_btn.setObjectName("hub-new-btn")
+        self.new_career_btn.setCursor(Qt.PointingHandCursor)
+        self.new_career_btn.setToolTip(
+            "Pick your club and GM profile in the setup wizard")
+        self.new_career_btn.clicked.connect(
+            lambda _c=False: self._main.show_screen("setup"))
+        hero_foot.addWidget(self.new_career_btn)
+        self.load_btn = QPushButton("Load Game")
+        self.load_btn.setObjectName("hub-auto-btn")
+        self.load_btn.setCursor(Qt.PointingHandCursor)
+        self.load_btn.setToolTip("Load a saved career")
+        self.load_btn.clicked.connect(
+            lambda _c=False: self._main.show_screen("save"))
+        hero_foot.addWidget(self.load_btn)
         self.auto_btn = QPushButton("\u25b6 Auto-advance")
         self.auto_btn.setObjectName("hub-auto-btn")
         self.auto_btn.setCursor(Qt.PointingHandCursor)
@@ -287,14 +523,37 @@ class HubPage(QWidget):
         hero_foot.addStretch()
         hero_l.addLayout(hero_foot)
         self._outer.addWidget(self.hero)
-        self._outer.addSpacing(12)
+        self._outer.addSpacing(8)
 
+
+    def _build_first_tasks(self):
+        """First-tasks / needs-attention card under the hero.
+
+        Reuses the Continue blockers (same titles/actions as the
+        blocker dialog) plus lines/save onboarding rows, so a new GM
+        sees the next actions on the hub instead of discovering them
+        by bouncing off Continue. Hidden when nothing needs doing.
+        """
+        self.first_tasks = QFrame()
+        self.first_tasks.setObjectName("hub-first-tasks")
+        lay = QVBoxLayout(self.first_tasks)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(6)
+        self.first_tasks_head = QLabel("FIRST TASKS — START HERE")
+        self.first_tasks_head.setObjectName("hub-first-tasks-head")
+        lay.addWidget(self.first_tasks_head)
+        self._first_tasks_rows = QVBoxLayout()
+        self._first_tasks_rows.setSpacing(4)
+        lay.addLayout(self._first_tasks_rows)
+        self.first_tasks.hide()
+        self._outer.addWidget(self.first_tasks)
+        self._outer.addSpacing(8)
 
     def _build_tiles(self):
         """Build primary and secondary navigation tiles."""
         # ---- primary tiles: ROSTER / INBOX / SCHEDULE / TEAM STATS ----
         tile_grid = QGridLayout()
-        tile_grid.setSpacing(12)
+        tile_grid.setSpacing(8)
         self._nav_tiles = {}
         primary = [
             ("roster", "ROSTER", "\U0001f465", "roster"),
@@ -312,24 +571,25 @@ class HubPage(QWidget):
         self.inbox_badge.setAlignment(Qt.AlignCenter)
         self.inbox_badge.hide()
         self._nav_tiles["inbox"]._badge_holder.addWidget(self.inbox_badge)
+        for _c in range(4):
+            tile_grid.setColumnStretch(_c, 1)
         self._outer.addLayout(tile_grid)
-        self._outer.addSpacing(14)
+        self._outer.addSpacing(6)
 
-        # ---- MORE label ----
-        more = QLabel("MORE")
-        more.setObjectName("hub-more-label")
-        self._outer.addWidget(more)
-        self._outer.addSpacing(8)
+        # Lane J density: no "MORE" label row -- it cost the Atlantic
+        # panel its 8th row when the blockers card is up.
+        self._more_label = None
 
         # ---- secondary tiles ----
         more_grid = QGridLayout()
-        more_grid.setSpacing(12)
+        more_grid.setSpacing(8)
         secondary = [
             ("lines", "LINES", "\U0001f4cb", "Line combinations", "lines"),
             ("trades", "TRADES", "\u21c4", "Trade center", "trades"),
             ("scouting", "SCOUTING", "\U0001f50d", "Assignments", "scouting"),
             ("staff", "STAFF", "\U0001f454", "Coaches & management", "staff"),
             ("tactics", "TACTICS", "\U0001f3af", "Systems & practice", "tactics"),
+            ("standings", "STANDINGS", "\U0001f3c6", "League table", "standings"),
         ]
         for i, (key, label, icon, sub, screen) in enumerate(secondary):
             tile = self._make_nav_tile(label, icon, screen, big=False,
@@ -351,15 +611,17 @@ class HubPage(QWidget):
             more_grid.addWidget(tile, 1, i)
             self._nav_tiles[key] = tile
         # 6 tiles fill the 6-column grid (matches HTML hub layout)
+        for _c in range(6):
+            more_grid.setColumnStretch(_c, 1)
         self._outer.addLayout(more_grid)
-        self._outer.addSpacing(12)
+        self._outer.addSpacing(8)
 
 
     def _build_strip(self):
         """Build the 8-block stat strip."""
         # ---- stat strip (8 blocks) ----
         strip = QHBoxLayout()
-        strip.setSpacing(8)
+        strip.setSpacing(6)
         self._strip = {}
         strip_defs = [
             ("record", "RECORD"), ("points", "POINTS"),
@@ -372,24 +634,24 @@ class HubPage(QWidget):
             strip.addWidget(cell, 1)
             self._strip[key] = cell
         self._outer.addLayout(strip)
-        self._outer.addSpacing(12)
+        self._outer.addSpacing(8)
 
 
     def _build_panels(self):
         """Build the panels grid."""
         # ---- panels grid (4 columns, matching HTML .th-panels) ----
         panels = QGridLayout()
-        panels.setSpacing(12)
-        self.panel_next = self._make_panel("NEXT GAME")
+        panels.setSpacing(8)
+        self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule")
         panels.addWidget(self.panel_next, 0, 0)
-        self.panel_stand = self._make_panel("DIVISION")
+        self.panel_stand = self._make_panel("DIVISION", click_screen="standings")
         panels.addWidget(self.panel_stand, 0, 1)
-        self.panel_lead = self._make_panel("TEAM LEADERS")
+        self.panel_lead = self._make_panel("TEAM LEADERS", click_screen="stats")
         panels.addWidget(self.panel_lead, 0, 2)
-        self.panel_form = self._make_panel("RECENT FORM")
+        self.panel_form = self._make_panel("RECENT FORM", click_screen="schedule")
         panels.addWidget(self.panel_form, 0, 3)
         # Batch D: the 7 HTML panels the native hub was missing
-        self.panel_sched = self._make_panel("SCHEDULE")
+        self.panel_sched = self._make_panel("SCHEDULE", click_screen="schedule")
         panels.addWidget(self.panel_sched, 1, 0)
         self.panel_inj = self._make_panel("INJURIES", click_screen="morale")
         panels.addWidget(self.panel_inj, 1, 1)
@@ -397,7 +659,7 @@ class HubPage(QWidget):
         panels.addWidget(self.panel_morale, 1, 2)
         self.panel_prosp = self._make_panel("TOP PROSPECTS", click_screen="development")
         panels.addWidget(self.panel_prosp, 1, 3)
-        self.panel_mile = self._make_panel("MILESTONES")
+        self.panel_mile = self._make_panel("MILESTONES", click_screen="history")
         panels.addWidget(self.panel_mile, 2, 0)
         self.panel_iconic = self._make_panel("ICONIC GAMES", click_screen="history")
         panels.addWidget(self.panel_iconic, 2, 1)
@@ -419,12 +681,14 @@ class HubPage(QWidget):
         tick_wrap.setSpacing(0)
         tick_wrap.setContentsMargins(0, 0, 0, 0)
         tick_label = QLabel("PUCK DYNASTY WIRE")
+        self._ticker_label = tick_label
         tick_label.setObjectName("hub-ticker-label")
         tick_wrap.addWidget(tick_label)
         self.ticker = QLabel("Loading scores\u2026")
         self.ticker.setObjectName("hub-ticker")
         self.ticker.setCursor(Qt.PointingHandCursor)
-        self.ticker.mousePressEvent = lambda e: self._main.show_screen("news")
+        self.ticker.mousePressEvent = left_click(
+            lambda: self._main.show_screen("news"))
         tick_wrap.addWidget(self.ticker, 1)
         self._outer.addLayout(tick_wrap)
 
@@ -460,128 +724,153 @@ class HubPage(QWidget):
         # overlay is positioned over the page on refresh
         self._loading.setParent(self)
 
-        # ticker scroll timer
+        # ticker scroll timer (runs only while hub is visible --
+        # showEvent/hideEvent; it used to tick forever off-screen)
         self._ticker_timer = QTimer(self)
         self._ticker_timer.timeout.connect(self._scroll_ticker)
-        self._ticker_timer.start(120)
 
         self._apply_base_styles()
 
     # ---------- widget factories ----------
     def _apply_base_styles(self):
-        self.setStyleSheet("""
-            #hub-page { background: #060a13; }
-            #hub-eyebrow {
+        self.setStyleSheet(f"""
+            #hub-page {{ background: {TOKENS["bg"]}; }}
+            #hub-eyebrow {{
                 font-size: 12px; font-weight: 800; letter-spacing: 3px;
-                color: #3B82F6;
-            }
-            #hub-team {
-                font-size: 46px; font-weight: 900; color: #ffffff;
-            }
-            #hub-record {
-                font-size: 30px; font-weight: 800; color: #ffffff;
+                color: {TOKENS["accent"]};
+            }}
+            #hub-team {{
+                font-size: 30px; font-weight: 900; color: {TOKENS["text_strong"]};
+            }}
+            #hub-record {{
+                font-size: 22px; font-weight: 800; color: {TOKENS["text_strong"]};
                 letter-spacing: 1px;
-            }
-            #hub-pill {
+            }}
+            #hub-pill {{
                 background: rgba(255,255,255,0.08);
                 border: 1px solid rgba(255,255,255,0.14);
                 border-radius: 12px; padding: 4px 12px;
-                font-size: 12px; color: #e5e9f0;
-            }
-            #hub-rule { background: rgba(255,255,255,0.09); border: none; }
-            #hub-ready-pill {
+                font-size: 12px; color: {TOKENS["text"]};
+            }}
+            #hub-rule {{ background: rgba(255,255,255,0.09); border: none; }}
+            #hub-ready-pill {{
                 background: rgba(6,12,26,0.32);
                 border: 1px solid rgba(255,255,255,0.28);
-                border-radius: 14px; padding: 6px 14px;
-                font-size: 13px; font-weight: 600; color: #ffffff;
-            }
-            #hub-hero-title {
-                font-size: 44px; font-weight: 900; color: #ffffff;
-            }
-            #hub-hero-arrow {
-                background: #ffffff; color: #1c3f92;
+                border-radius: 14px; padding: 5px 12px;
+                font-size: 12px; font-weight: 600; color: {TOKENS["text_strong"]};
+            }}
+            #hub-hero-title {{
+                font-size: 23px; font-weight: 900; color: {TOKENS["text_strong"]};
+                letter-spacing: 1px; background: transparent;
+            }}
+            #hub-hero-arrow {{
+                background: {TOKENS["text_strong"]}; color: #1c3f92;
                 border-radius: 22px; min-width: 44px; min-height: 44px;
                 max-width: 44px; max-height: 44px;
                 font-size: 22px; font-weight: 800;
-            }
-            #hub-hero-next { font-size: 15px; color: rgba(255,255,255,0.94); }
-            #hub-auto-btn {
-                background: #1b2334; color: #c6cdd8;
-                border: 1px solid #2a3550; border-radius: 8px;
-                padding: 6px 14px; font-size: 13px;
-            }
-            #hub-auto-btn:hover { border-color: #3B82F6; color: #f2f5fa; }
-            #hub-auto-note {
-                font-size: 12px; color: #9aa3b2; font-style: italic;
-            }
-            #hub-hint { font-size: 12px; color: #8b95ab; }
-            #hub-hint b { color: #e5e9f0; font-weight: 700; }
-            #hub-exit-btn {
-                background: transparent; border: 1px solid #2a3550;
+            }}
+            #hub-hero-next {{ font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.94); background: transparent; }}
+            #hub-auto-btn {{
+                background: rgba(10,16,30,0.55); color: {TOKENS["text"]};
+                border: 1px solid rgba(255,255,255,0.35); border-radius: 8px;
+                padding: 6px 14px; font-size: 13px; font-weight: 600;
+            }}
+            #hub-auto-btn:hover {{ border-color: {TOKENS["accent"]}; color: {TOKENS["text"]}; }}
+            #hub-new-btn {{
+                background: {TOKENS["text_strong"]}; color: #1c3f92; border: none;
+                border-radius: 8px; padding: 8px 22px;
+                font-size: 15px; font-weight: 800;
+            }}
+            #hub-new-btn:hover {{ background: {TOKENS["accent_pale"]}; }}
+            #hub-first-tasks {{
+                background: {TOKENS["panel"]};
+                border: 1px solid rgba(245,158,11,0.55);
+                border-left: 4px solid {TOKENS["warn2"]}; border-radius: 10px;
+            }}
+            #hub-first-tasks-head {{
+                font-size: 13px; font-weight: 800; letter-spacing: 2px;
+                color: {TOKENS["warn2"]}; background: transparent;
+            }}
+            #hub-task-label {{
+                font-size: 13px; color: {TOKENS["text"]}; background: transparent;
+            }}
+            #hub-task-btn {{
+                background: rgba(59,130,246,0.18); color: {TOKENS["accent_pale"]};
+                border: 1px solid rgba(59,130,246,0.6); border-radius: 6px;
+                padding: 4px 14px; font-size: 12px; font-weight: 700;
+            }}
+            #hub-task-btn:hover {{ background: rgba(59,130,246,0.35); }}
+            #hub-auto-note {{
+                font-size: 12px; color: {TOKENS["muted"]}; font-style: italic;
+            }}
+            #hub-hint {{ font-size: 12px; color: {TOKENS["muted2"]}; }}
+            #hub-hint b {{ color: {TOKENS["text"]}; font-weight: 700; }}
+            #hub-exit-btn {{
+                background: transparent; border: 1px solid {TOKENS["border_strong"]};
                 border-radius: 6px; padding: 4px 14px;
-                font-size: 12px; font-weight: 600; color: #c6cdd8;
-            }
-            #hub-exit-btn:hover { border-color: #F44336; color: #ffffff; }
-            #hub-loading {
+                font-size: 12px; font-weight: 600; color: {TOKENS["text_soft"]};
+            }}
+            #hub-exit-btn:hover {{ border-color: {TOKENS["danger"]}; color: {TOKENS["text_strong"]}; }}
+            #hub-loading {{
                 background: rgba(6,10,19,0.82);
                 font-size: 18px; font-weight: 800; letter-spacing: 3px;
-                color: #3B82F6;
-            }
-            #hub-more-label {
+                color: {TOKENS["accent"]};
+            }}
+            #hub-more-label {{
                 font-size: 12px; font-weight: 800; letter-spacing: 4px;
                 color: rgba(255,255,255,0.38);
-            }
-            #hub-badge {
-                background: #f0435a; color: #ffffff; border-radius: 16px;
+            }}
+            #hub-badge {{
+                background: {TOKENS["danger"]}; color: {TOKENS["text_strong"]}; border-radius: 16px;
                 min-width: 32px; min-height: 32px; max-width: 32px; max-height: 32px;
                 font-size: 16px; font-weight: 800;
-            }
-            #hub-strip-cell {
-                background: #131a26;
+            }}
+            #hub-strip-cell {{
+                background: {TOKENS["panel_alt"]};
                 border: 1px solid rgba(255,255,255,0.07);
                 border-radius: 4px; padding: 8px 10px;
-            }
-            #hub-strip-val { font-size: 22px; font-weight: 800; color: #ffffff; }
-            #hub-strip-label {
+            }}
+            #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
+            #hub-strip-label {{
                 font-size: 10px; font-weight: 700; letter-spacing: 1px;
-                color: #3B82F6;
-            }
-            #hub-strip-sub { font-size: 10px; color: #6b7280; }
-            #hub-panel {
-                background: #070b14;
+                color: {TOKENS["accent"]};
+            }}
+            #hub-strip-sub {{ font-size: 10px; color: {TOKENS["faint"]}; }}
+            #hub-panel {{
+                background: {TOKENS["bg"]};
                 border: 1px solid #1b2740; border-radius: 3px;
-            }
-            #hub-panel-head {
+            }}
+            #hub-panel-head {{
                 font-size: 13px; font-weight: 700; letter-spacing: 2px;
-                color: #ffffff;
-                background: #0e1626; padding: 8px 12px;
-            }
-            #hub-ticker-label {
-                background: #1e3a8a; color: #ffffff;
+                color: {TOKENS["text_strong"]};
+                background: {TOKENS["panel"]}; padding: 8px 12px;
+            }}
+            #hub-ticker-label {{
+                background: #1e3a8a; color: {TOKENS["text_strong"]};
                 font-size: 11px; font-weight: 800; letter-spacing: 2px;
                 padding: 8px 14px;
-            }
-            #hub-ticker {
-                background: #04060b; color: #f4f6fb;
+            }}
+            #hub-ticker {{
+                background: {TOKENS["bg"]}; color: {TOKENS["text"]};
                 font-size: 13px; font-weight: 600; letter-spacing: 0.6px;
                 padding: 8px 12px;
-            }
+            }}
         """)
 
     def _make_nav_tile(self, label, icon, screen, big=True, sub=""):
         frame = QFrame()
         frame.setObjectName("hub-nav-tile")
         frame.setCursor(Qt.PointingHandCursor)
-        frame.setMinimumHeight(132 if big else 96)
+        frame.setMinimumHeight(54 if big else 44)
         lay = QVBoxLayout(frame)
-        lay.setContentsMargins(18, 14, 18, 14)
-        lay.setSpacing(4)
+        lay.setContentsMargins(12, 7, 12, 7)
+        lay.setSpacing(2)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         ic = QLabel(icon)
         ic.setStyleSheet(
-            "font-size: %dpx; color: #3B82F6; background: transparent; border: none;"
-            % (32 if big else 26))
+            f"font-size: %dpx; color: {TOKENS["accent"]}; background: transparent; border: none;"
+            % (24 if big else 20))
         top.addWidget(ic)
         top.addStretch()
         badge_holder = QVBoxLayout()
@@ -591,20 +880,24 @@ class HubPage(QWidget):
         lay.addStretch()
         lb = QLabel(label)
         lb.setStyleSheet(
-            "font-size: %dpx; font-weight: 900; color: #ffffff; background: transparent;"
-            % (22 if big else 17))
+            f"font-size: %dpx; font-weight: 900; color: {TOKENS["text_strong"]}; background: transparent;"
+            % (17 if big else 13))
         lay.addWidget(lb)
-        if sub:
-            sb = QLabel(sub)
-            sb.setStyleSheet(
-                "font-size: 12px; color: rgba(255,255,255,0.55);"
-                " background: transparent;")
-            lay.addWidget(sb)
+        # Always a sub label: big tiles get live info in refresh
+        # (density -- no empty tile middles).
+        sb = QLabel(sub)
+        style_text(sb, None, 12, None, extra="color: rgba(255,255,255,0.55); background: transparent;")
+        sb.setWordWrap(True)
+        lay.addWidget(sb)
+        frame._sub = sb
         frame.setStyleSheet(
-            "#hub-nav-tile { background: #0d1526;"
+            f"#hub-nav-tile {{ background: {TOKENS["panel"]};"
             " border: 1px solid rgba(255,255,255,0.09);"
             " border-radius: 10px; }")
-        frame.mousePressEvent = lambda e, s=screen: self._main.show_screen(s)
+        frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        lb.setWordWrap(True)
+        frame.mousePressEvent = left_click(
+            lambda s=screen: self._tile_click(s))
         frame._badge_holder = badge_holder
         return frame
 
@@ -640,36 +933,39 @@ class HubPage(QWidget):
         head.setObjectName("hub-panel-head")
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
-            head.setStyleSheet(
-                "font-size: 12px; font-weight: 800; letter-spacing: 2px;"
-                " color: #9aa3b2; padding: 10px 12px 0 12px;"
-                " background: transparent; text-decoration: underline;")
-            head.mousePressEvent = (
-                lambda e, s=click_screen: self._main.show_screen(s))
+            style_text(head, "muted", 12, 800, extra="letter-spacing: 2px; padding: 10px 12px 0 12px; background: transparent; text-decoration: underline;")
+            head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
+            head.mousePressEvent = left_click(
+                lambda s=click_screen: self._main.show_screen(s))
         lay.addWidget(head)
         body_wrap = QWidget()
         body = QVBoxLayout(body_wrap)
-        body.setContentsMargins(12, 10, 12, 10)
-        body.setSpacing(6)
+        body.setContentsMargins(10, 7, 10, 7)
+        body.setSpacing(4)
         lay.addWidget(body_wrap)
         panel._body = body
         panel._head = head
+        panel.setMinimumWidth(0)
+        panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         return panel
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            if not self._ticker_timer.isActive():
+                self._ticker_timer.start(120)
+        except Exception:
+            pass
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        try:
+            self._ticker_timer.stop()
+        except Exception:
+            pass
+
     def _clear_panel(self, panel):
-        while panel._body.count():
-            item = panel._body.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
-            else:
-                sub = item.layout()
-                if sub:
-                    while sub.count():
-                        si = sub.takeAt(0)
-                        sw = si.widget()
-                        if sw:
-                            sw.deleteLater()
+        clear_layout(panel._body)
 
     # ---------- interactions ----------
     def _automation_state_text(self):
@@ -901,7 +1197,7 @@ class HubPage(QWidget):
         if not tname:
             return []
         results = getattr(gm, "game_results", None) or []
-        out = []
+        regular, preseason = [], []
         for r in results:
             if not isinstance(r, dict):
                 continue
@@ -911,12 +1207,31 @@ class HubPage(QWidget):
                 continue
             w = self._team_name_of(r.get("winner"))
             if w == tname:
-                out.append("W")
+                res = "W"
             elif r.get("overtime") or r.get("shootout"):
-                out.append("OTL")
+                res = "OTL"
             else:
-                out.append("L")
-        return out[-n:]
+                res = "L"
+            (preseason if r.get("preseason") else regular).append(res)
+        # Preseason results must not pad a regular-season streak/last-10
+        # (lane D save: 4 preseason + 8 regular); in preseason itself
+        # they are the only form there is.
+        return (regular or preseason)[-n:]
+
+    @staticmethod
+    def _streak_str(recent):
+        """'W8'/'L3' from oldest-first W/L/OTL; OTL counts as a loss.
+        The pill/form header used to show only the last result ("W")."""
+        if not recent:
+            return "—"
+        last = "W" if str(recent[-1]).upper().startswith("W") else "L"
+        n = 0
+        for r in reversed(recent):
+            if ("W" if str(r).upper().startswith("W") else "L") == last:
+                n += 1
+            else:
+                break
+        return "%s%d" % (last, n)
 
     # ---------- refresh ----------
     def refresh(self, game=None):
@@ -929,8 +1244,11 @@ class HubPage(QWidget):
         """
         resolved = self._refresh_resolve_game(game)
         if resolved is None:
+            self._refresh_precareer()
             return
         game, gm, team = resolved
+        self._has_career = True
+        self._set_career_sections_visible(True)
         try:
             self._refresh_show_loading()
             team_name = getattr(team, "team_name", "") or ""
@@ -942,18 +1260,189 @@ class HubPage(QWidget):
             self._refresh_strip_record_points(
                 team, team_name, wins, losses, otl, div_rows, my_row)
             self._refresh_strip_offense_defense(game, gm, team, wins, losses, otl)
-            self._refresh_strip_special_teams(gm, team)
+            self._refresh_strip_special_teams(gm, team, gp=wins + losses + otl)
             self._refresh_next_game(game, gm, team_name)
             self._refresh_inbox_badge(game, gm)
+            self._refresh_tile_subs(game, gm, team)
             self._refresh_hub_panels(
                 game, gm, team, team_name, div_rows, primary, wash)
+            blockers = self._refresh_hero_state(game)
+            self._refresh_first_tasks(game, team, wins + losses + otl,
+                                      blockers)
             self._fill_ticker(game, gm)
+            # Density/fit: panel row labels must wrap/squeeze instead
+            # of forcing the hub wider than the viewport (right-edge
+            # clipping at 1280). Longest-word minimums only.
+            for _panel in (self.panel_next, self.panel_stand,
+                           self.panel_lead, self.panel_form,
+                           self.panel_sched, self.panel_inj,
+                           self.panel_morale, self.panel_prosp,
+                           self.panel_mile, self.panel_iconic,
+                           self.panel_inbox):
+                for _lab in _panel.findChildren(QLabel):
+                    _lab.setWordWrap(True)
+                    _lab.setMinimumWidth(0)
         except Exception as e:
             print("[hub] refresh failed: %s" % e)
             try:
                 self._loading.hide()
             except Exception:
                 pass
+
+    def _refresh_hero_state(self, game):
+        """Hero must not promise 'Ready to play' when Continue will
+        bounce off blockers (blind lane 2026-12-25): show the count
+        and first blocker title; clicking still opens the blocker
+        cards with their actions."""
+        try:
+            _label, blockers = game.get_continue_state()
+        except Exception:
+            return []
+        try:
+            if blockers:
+                first = str((blockers[0] or {}).get("title") or "")
+                self.ready_pill.setText(
+                    "\u25cf %d thing%s need%s attention%s" % (
+                        len(blockers), "s" if len(blockers) != 1 else "",
+                        "" if len(blockers) != 1 else "s",
+                        (": " + first) if first else ""))
+                self.hero_title.setText("CONTINUE \u2014 ACTION NEEDED")
+            else:
+                self.ready_pill.setText("\u25cf Ready to play")
+                self.hero_title.setText("CONTINUE SEASON")
+        except Exception:
+            pass
+        return blockers or []
+
+    def _tile_click(self, screen):
+        if self._has_career or screen in ("setup", "save", "settings"):
+            self._main.show_screen(screen)
+            return
+        # No career yet: tiles would open empty screens. Route to the
+        # one place that fixes that, and say why.
+        try:
+            self._main.statusBar().showMessage(
+                "Start or load a career first — pick your club here.",
+                5000)
+        except Exception:
+            pass
+        self._main.show_screen("setup")
+
+    def _set_career_sections_visible(self, visible):
+        """Pre-career: hide the empty tiles/strip/panels/ticker sea;
+        the hero (New Career / Load) is the whole launch screen."""
+        self.new_career_btn.setVisible(not visible)
+        self.load_btn.setVisible(not visible)
+        self.auto_btn.setVisible(visible)
+        for tile in getattr(self, "_nav_tiles", {}).values():
+            tile.setVisible(visible)
+        if getattr(self, "_more_label", None) is not None:
+            self._more_label.setVisible(visible)
+        for cell in getattr(self, "_strip", {}).values():
+            cell.setVisible(visible)
+        for panel in (self.panel_next, self.panel_stand, self.panel_lead,
+                      self.panel_form, self.panel_sched, self.panel_inj,
+                      self.panel_morale, self.panel_prosp, self.panel_mile,
+                      self.panel_iconic, self.panel_inbox):
+            panel.setVisible(visible)
+        self.ticker.setVisible(visible)
+        if getattr(self, "_ticker_label", None) is not None:
+            self._ticker_label.setVisible(visible)
+        if not visible:
+            self.first_tasks.hide()
+
+    def _refresh_precareer(self):
+        """Launch state with no career: hero = New Career / Load."""
+        self._has_career = False
+        try:
+            self._loading.hide()
+        except Exception:
+            pass
+        self.eyebrow.setText("FRANCHISE")
+        self.team_label.setText("PUCK DYNASTY")
+        self.record_label.setText("—")
+        self.date_pill.setText("No career loaded")
+        self.streak_pill.setText("Start or load a career")
+        self.ready_pill.setText("\u25cf No career loaded")
+        self.hero_title.setText("START YOUR CAREER")
+        self.hero_next.setText(
+            "Pick your club and GM profile, or load a saved career.")
+        self.auto_note.setText("")
+        primary, deep, soft, _wash, _glow = self._team_colors("")
+        self._refresh_apply_theming(primary, deep, soft)
+        self._set_career_sections_visible(False)
+
+    def _refresh_first_tasks(self, game, team, gp, blockers):
+        """Blockers + onboarding rows; hidden when nothing to do."""
+        # Lane D: one row per decision, not per duplicate stop.
+        blockers = MainWindow._dedupe_blockers(blockers)
+        rows = []  # (text, button_label, screen_or_None_for_continue)
+        screen_map = getattr(self._main, "_BLOCKER_SCREEN_MAP", {})
+        for b in (blockers or [])[:4]:
+            if not isinstance(b, dict):
+                continue
+            title = str(b.get("title") or "Needs attention").strip()
+            detail = str(b.get("detail") or "").strip()
+            text = title + (f" — {detail}" if detail else "")
+            target = (screen_map.get(b.get("action_id"))
+                      or screen_map.get(b.get("id")))
+            label = str(b.get("action_label") or "Open")
+            rows.append((text, label if target else "Review", target))
+        # Lines completeness (native slot keys only; merged dict also
+        # carries sim keys for the same players).
+        try:
+            lineup = getattr(team, "lineup", None) or {}
+            # Distinct dressed players (native+sim keys duplicate the
+            # same players; PP/PK reuse ES players).
+            filled = len({id(v) for v in lineup.values() if v is not None})
+        except Exception:
+            filled = 0
+        if filled < 18:
+            rows.append((
+                "Set your lines — Auto Best dresses your best "
+                "lineup in one click, then Save Lines.",
+                "Open Lines", "lines"))
+        if gp == 0:
+            # Lane J: career auto-saves at creation + on close, so the
+            # old "save so this start is never lost" task is obsolete.
+            if not blockers:
+                rows.append((
+                    "Play your first game — Continue advances to "
+                    "opening night.",
+                    "Continue", None))
+        clear_layout(self._first_tasks_rows)
+        if not rows:
+            self.first_tasks.hide()
+            return
+        if blockers:
+            self.first_tasks_head.setText(
+                "\u26a0 ACTION NEEDED \u2014 %d blocker%s before "
+                "Continue can advance" % (
+                    len(blockers), "s" if len(blockers) != 1 else ""))
+        else:
+            self.first_tasks_head.setText(
+                "FIRST TASKS \u2014 START HERE" if gp == 0
+                else "NEEDS ATTENTION")
+        for text, label, target in rows[:5]:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            lab = QLabel("\u2022  " + text)
+            lab.setObjectName("hub-task-label")
+            lab.setWordWrap(True)
+            lab.setMinimumWidth(0)
+            row.addWidget(lab, 1)
+            btn = QPushButton(label)
+            btn.setObjectName("hub-task-btn")
+            btn.setCursor(Qt.PointingHandCursor)
+            if target:
+                btn.clicked.connect(
+                    lambda _c=False, t=target: self._main.show_screen(t))
+            else:
+                btn.clicked.connect(
+                    lambda _c=False: self._main.on_continue())
+            row.addWidget(btn)
+            self._first_tasks_rows.addLayout(row)
+        self.first_tasks.show()
 
     def _refresh_resolve_game(self, game):
         """Resolve (game, gm, team). Returns None when nothing to show."""
@@ -1013,17 +1502,17 @@ class HubPage(QWidget):
             "color: %s;" % primary)
         self.hero.setStyleSheet(
             "#hub-hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
-            " stop:0 %s, stop:0.55 #1f5ad0, stop:1 #16367f);"
+            f" stop:0 %s, stop:0.55 {TOKENS["accent"]}, stop:1 #16367f);"
             " border-radius: 12px; }" % deep)
         for _key, tile in self._nav_tiles.items():
             tile.setStyleSheet(
-                "#hub-nav-tile { background: #0d1526;"
+                f"#hub-nav-tile {{ background: {TOKENS["panel"]};"
                 " border: 1px solid rgba(255,255,255,0.09);"
                 " border-top: 3px solid %s;"
                 " border-radius: 10px; }" % soft)
         for _key, cell in self._strip.items():
             cell.setStyleSheet(
-                "#hub-strip-cell { background: #131a26;"
+                f"#hub-strip-cell {{ background: {TOKENS["panel_alt"]};"
                 " border: 1px solid rgba(255,255,255,0.07);"
                 " border-top: 2px solid %s;"
                 " border-radius: 4px; padding: 8px 10px; }" % soft)
@@ -1061,10 +1550,10 @@ class HubPage(QWidget):
             pass
 
         try:
-            recent = self._team_recent_results(gm, team, 10)
+            recent = self._team_recent_results(gm, team, 82)
             if recent:
                 self.streak_pill.setText(
-                    "\U0001f525 " + str(recent[-1]).upper())
+                    "\U0001f525 " + self._streak_str(recent))
             else:
                 self.streak_pill.setText("\U0001f525 \u2014")
         except Exception:
@@ -1089,7 +1578,13 @@ class HubPage(QWidget):
                          if r["name"] == team_name), None)
             pts = my_row["pts"] if my_row is not None else wins * 2 + otl
             self._strip["points"]._val.setText(str(pts))
-            if rank:
+            if gp == 0:
+                # 0 GP: everybody is tied at 0 — "1st in division"
+                # is noise, not a rank.
+                self._strip["points"]._sub.setText(
+                    (division + " — season not started") if division
+                    else "Season not started")
+            elif rank:
                 suffix = {1: "st", 2: "nd", 3: "rd"}.get(rank, "th")
                 self._strip["points"]._sub.setText(
                     "%d%s in division" % (rank, suffix))
@@ -1107,10 +1602,24 @@ class HubPage(QWidget):
             if gp > 0:
                 self._strip["gf"]._val.setText("%.1f" % (gf / gp))
                 self._strip["ga"]._val.setText("%.1f" % (ga / gp))
+            else:
+                self._strip["gf"]._val.setText("\u2014")
+                self._strip["ga"]._val.setText("\u2014")
+                self._strip["gf"]._sub.setText("Offense \u00b7 no games yet")
+                self._strip["ga"]._sub.setText("Defense \u00b7 no games yet")
+                return
             # league ranks under offense/defense (mirrors web sublabels)
             try:
                 _lg = getattr(game, "league", None) or getattr(gm, "league", None)
                 _teams = list(getattr(_lg, "teams", []) or []) if _lg else []
+                # NHL only: league.teams also holds the 32 AHL shells,
+                # which ranked the user club against farm teams.
+                try:
+                    from native_ui.screens.standings import _is_nhl_team
+                    _teams = [t for t in _teams if _is_nhl_team(
+                        t, getattr(t, "team_name", "") or "")]
+                except Exception:
+                    pass
 
                 def _rank_suffix(n):
                     if 10 <= n % 100 <= 20:
@@ -1153,17 +1662,24 @@ class HubPage(QWidget):
         except Exception:
             pass
 
-    def _refresh_strip_special_teams(self, gm, team):
+    def _refresh_strip_special_teams(self, gm, team, gp=None):
         """Strip cells: PP/PK percentages, last-10 streak, cap space."""
         try:
-            pp = getattr(team, "power_play_pct", None)
-            pk = getattr(team, "penalty_kill_pct", None)
+            _st = _special_teams_detail(gm, team)
+            pp, pk = _st["pp_pct"], _st["pk_pct"]
+            if gp == 0:
+                pp = pk = None
             self._strip["pp"]._val.setText(
                 ("%.1f%%" % pp) if pp is not None else "\u2014")
             self._strip["pk"]._val.setText(
                 ("%.1f%%" % pk) if pk is not None else "\u2014")
-            self._strip["pp"]._sub.setText("Conversion")
-            self._strip["pk"]._sub.setText("Kill rate")
+            self._strip["pp"]._sub.setText(
+                ("Drawn (Quick)" if _st["provenance"] == "drawn_raw"
+                 else "Conversion (sequences)"
+                 if _st["provenance"] == "sequences" else "Conversion")
+                if gp != 0 else "No games yet")
+            self._strip["pk"]._sub.setText(
+                "Kill rate" if gp != 0 else "No games yet")
         except Exception:
             pass
 
@@ -1233,24 +1749,50 @@ class HubPage(QWidget):
         self.hero_next.setText(next_txt)
         if next_game is not None:
             self._fill_next_panel(next_game, team_name)
+        else:
+            self._clear_panel(self.panel_next)
+            self.panel_next._body.addWidget(self._hub_empty_label(
+                "No game scheduled yet — Continue from the hub to "
+                "advance toward opening night."))
 
     def _refresh_inbox_badge(self, game, gm):
         """Unread-count badge on the inbox tile."""
         # ---- inbox badge ----
         try:
-            inbox = getattr(game, "inbox", None) or getattr(gm, "inbox", None) or []
-            unread = 0
-            for msg in inbox:
-                if isinstance(msg, dict):
-                    if not msg.get("read", False):
-                        unread += 1
-                elif not getattr(msg, "read", False):
-                    unread += 1
+            unread = _inbox_unread_count(game, gm)
             if unread > 0:
                 self.inbox_badge.setText(str(unread))
                 self.inbox_badge.show()
             else:
                 self.inbox_badge.hide()
+        except Exception:
+            pass
+
+    def _refresh_tile_subs(self, game, gm, team):
+        """Live info under primary tile labels (density pass)."""
+        try:
+            roster = list(getattr(team, "roster", None) or [])
+            cap_txt = self._strip["cap"]._val.text()
+            self._nav_tiles["roster"]._sub.setText(
+                "%d players \u00b7 %s cap space" % (len(roster), cap_txt))
+        except Exception:
+            pass
+        try:
+            unread = _inbox_unread_count(game, gm, team)
+            self._nav_tiles["inbox"]._sub.setText(
+                "%d unread" % unread if unread else "All caught up")
+        except Exception:
+            pass
+        try:
+            self._nav_tiles["schedule"]._sub.setText(
+                self.hero_next.text().replace("Next: ", "Next \u00b7 ", 1))
+        except Exception:
+            pass
+        try:
+            gf = getattr(team, "goals_for", 0) or 0
+            ga = getattr(team, "goals_against", 0) or 0
+            self._nav_tiles["stats"]._sub.setText(
+                "%d GF \u00b7 %d GA" % (gf, ga))
         except Exception:
             pass
 
@@ -1282,21 +1824,16 @@ class HubPage(QWidget):
         except Exception:
             datestr = str(self._game_val(g, "date", default="")).upper()
         date_l = QLabel(datestr or "")
-        date_l.setStyleSheet(
-            "font-size: 12px; letter-spacing: 1px; color: #9aa3b2;"
-            " background: transparent;")
+        style_text(date_l, "muted", 12, None, extra="letter-spacing: 1px; background: transparent;")
         panel._body.addWidget(date_l)
 
         def _team_col(abbr, name):
             col = QVBoxLayout()
             col.setSpacing(2)
             a = QLabel(abbr)
-            a.setStyleSheet(
-                "font-size: 26px; font-weight: 800; color: #ffffff;"
-                " background: transparent;")
+            style_text(a, "text_strong", 26, 800, extra="background: transparent;")
             n = QLabel(name)
-            n.setStyleSheet(
-                "font-size: 12px; color: #f4f6fb; background: transparent;")
+            style_text(n, "text", 12, None, extra="background: transparent;")
             n.setWordWrap(True)
             col.addWidget(a)
             col.addWidget(n)
@@ -1309,26 +1846,19 @@ class HubPage(QWidget):
             opp_abbr = _team_abbr(away)
             row.addLayout(_team_col(opp_abbr, away))
             at = QLabel("@")
-            at.setStyleSheet(
-                "font-size: 18px; color: #3B82F6; font-weight: 700;"
-                " background: transparent;")
+            style_text(at, "accent", 18, 700, extra="background: transparent;")
             row.addWidget(at)
             row.addLayout(_team_col(my_abbr, team_name))
         else:
             opp_abbr = _team_abbr(home)
             row.addLayout(_team_col(my_abbr, team_name))
             at = QLabel("@")
-            at.setStyleSheet(
-                "font-size: 18px; color: #3B82F6; font-weight: 700;"
-                " background: transparent;")
+            style_text(at, "accent", 18, 700, extra="background: transparent;")
             row.addWidget(at)
             row.addLayout(_team_col(opp_abbr, home))
         panel._body.addLayout(row)
         venue = QLabel("HOME" if is_home else "AWAY")
-        venue.setStyleSheet(
-            "font-size: 11px; font-weight: 700; letter-spacing: 2px; color: #3B82F6;"
-            " border: 1px solid #3B82F6; border-radius: 3px; padding: 2px 10px;"
-            " background: transparent;")
+        style_text(venue, "accent", 11, 700, extra=f"letter-spacing: 2px; border: 1px solid {TOKENS['accent']}; border-radius: 3px; padding: 2px 10px; background: transparent;")
         panel._body.addWidget(venue)
 
     def _fill_standings(self, div_rows, team_name, division, primary, wash):
@@ -1344,22 +1874,20 @@ class HubPage(QWidget):
             ("%s DIVISION" % division.upper()) if division else "DIVISION STANDINGS")
         panel._head.setStyleSheet(
             "font-size: 13px; font-weight: 700; letter-spacing: 2px;"
-            " color: #ffffff; background: #0e1626; padding: 8px 12px;"
+            f" color: {TOKENS["text_strong"]}; background: {TOKENS["panel"]}; padding: 8px 12px;"
             " border-bottom: 2px solid %s;" % primary)
         self._clear_panel(panel)
         if not div_rows:
-            e = QLabel("No standings data")
-            e.setStyleSheet("color: #6b7280; font-size: 12px; background: transparent;")
+            e = QLabel("No standings yet — Continue to start the season.")
+            style_text(e, "faint", 12, None, extra="background: transparent;")
             panel._body.addWidget(e)
             return
         grid = QGridLayout()
-        grid.setSpacing(4)
+        grid.setSpacing(2)
         headers = ["#", "TEAM", "W", "L", "OTL", "PTS"]
         for j, h in enumerate(headers):
             l = QLabel(h)
-            l.setStyleSheet(
-                "font-size: 11px; letter-spacing: 1px; color: #6b7280;"
-                " background: transparent;")
+            style_text(l, "faint", 11, None, extra="letter-spacing: 1px; background: transparent;")
             l.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
             grid.addWidget(l, 0, j)
         for i, r in enumerate(div_rows[:8]):
@@ -1374,10 +1902,10 @@ class HubPage(QWidget):
                     str(w), str(lv), str(o), str(pts)]
             for j, v in enumerate(vals):
                 lab = QLabel(v)
-                st = "font-size: 12.5px; color: #f4f6fb; padding: 3px 6px;" \
+                st = f"font-size: 12px; color: {TOKENS["text"]}; padding: 1px 6px;" \
                      " background: transparent;"
                 if me:
-                    st = "font-size: 12.5px; color: #ffffff; padding: 3px 6px;" \
+                    st = f"font-size: 12px; color: {TOKENS["text_strong"]}; padding: 1px 6px;" \
                          " background: %s; font-weight: 700;" % wash
                 if j == 5:
                     st += " font-weight: 800;"
@@ -1393,6 +1921,15 @@ class HubPage(QWidget):
             roster = [p for p in (getattr(team, "roster", None) or [])
                       if not getattr(p, "is_goalie", False)]
             if not roster:
+                panel._body.addWidget(self._hub_empty_label(
+                    "No skaters rostered — call players up from "
+                    "the AHL (Club > AHL Affiliate)."))
+                return
+            if max((self._pstat(p, "goals") + self._pstat(p, "assists")
+                    for p in roster), default=0) == 0:
+                panel._body.addWidget(self._hub_empty_label(
+                    "No points yet — leaders appear after your "
+                    "first game. Continue to play it."))
                 return
             cols = QHBoxLayout()
             cols.setSpacing(10)
@@ -1403,30 +1940,29 @@ class HubPage(QWidget):
                 col = QVBoxLayout()
                 col.setSpacing(2)
                 t = QLabel(title)
-                t.setStyleSheet(
-                    "font-size: 11px; letter-spacing: 1px; color: #9aa3b2;"
-                    " background: transparent;")
+                style_text(t, "muted", 11, None, extra="letter-spacing: 1px; background: transparent;")
                 col.addWidget(t)
                 top3 = sorted(roster, key=keyfn, reverse=True)[:3]
                 for i, p in enumerate(top3):
                     name = getattr(p, "full_name", "?") or "?"
-                    pos = getattr(p, "position", "") or ""
+                    # No p.position attr; primary_position is the enum.
+                    try:
+                        from native_ui.utils import _clean_position
+                        pos = _clean_position(
+                            getattr(p, "primary_position", ""))
+                    except Exception:
+                        pos = ""
                     val = keyfn(p)
                     row = QHBoxLayout()
                     row.setSpacing(6)
                     rk = QLabel(str(i + 1))
-                    rk.setStyleSheet(
-                        "font-size: 11px; color: #6b7280; background: transparent;")
+                    style_text(rk, "faint", 11, None, extra="background: transparent;")
                     nm = QLabel(name)
-                    nm.setStyleSheet(
-                        "font-size: 12.5px; color: #f4f6fb; background: transparent;")
+                    style_text(nm, "text", 12.5, None, extra="background: transparent;")
                     em = QLabel(pos)
-                    em.setStyleSheet(
-                        "font-size: 11px; color: #6b7280; background: transparent;")
+                    style_text(em, "faint", 11, None, extra="background: transparent;")
                     vl = QLabel(str(val))
-                    vl.setStyleSheet(
-                        "font-size: 15px; font-weight: 800; color: #ffffff;"
-                        " background: transparent;")
+                    style_text(vl, "text_strong", 15, 800, extra="background: transparent;")
                     row.addWidget(rk)
                     row.addWidget(nm, 1)
                     row.addWidget(em)
@@ -1442,20 +1978,16 @@ class HubPage(QWidget):
         self._clear_panel(panel)
         try:
             gm = gm or getattr(self._main, "game", None)
-            recent = self._team_recent_results(gm, team, 10)
+            recent = self._team_recent_results(gm, team, 82)
             if recent:
-                streak_l = QLabel("STREAK   " + str(recent[-1]).upper())
+                streak_l = QLabel("STREAK   " + self._streak_str(recent))
             else:
                 streak_l = QLabel("STREAK   \u2014")
-            streak_l.setStyleSheet(
-                "font-size: 12px; letter-spacing: 2px; color: #9aa3b2;"
-                " background: transparent;")
+            style_text(streak_l, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
             panel._body.addWidget(streak_l)
             if not recent:
-                e = QLabel("No games yet")
-                e.setStyleSheet(
-                    "color: #6b7280; font-size: 12px; padding: 6px 0;"
-                    " background: transparent;")
+                e = QLabel("No games yet — Continue to play your first.")
+                style_text(e, "faint", 12, None, extra="padding: 6px 0; background: transparent;")
                 panel._body.addWidget(e)
                 return
             row = QHBoxLayout()
@@ -1463,15 +1995,15 @@ class HubPage(QWidget):
             for r in recent[-10:]:
                 s = str(r).upper()
                 if s.startswith("W"):
-                    res, bg = "W", "#16a34a"
+                    res, bg = "W", TOKENS["good"]
                 elif s.startswith("L"):
-                    res, bg = "L", "#dc2626"
+                    res, bg = "L", TOKENS["danger"]
                 else:
-                    res, bg = "OTL", "#b45309"
+                    res, bg = "OTL", TOKENS["warn2"]
                 cell = QLabel(res)
                 cell.setAlignment(Qt.AlignCenter)
                 cell.setStyleSheet(
-                    "font-size: 13px; font-weight: 800; color: #ffffff;"
+                    f"font-size: 13px; font-weight: 800; color: {TOKENS["text_strong"]};"
                     " background: %s; border-radius: 3px; padding: 6px 4px;" % bg)
                 row.addWidget(cell, 1)
             panel._body.addLayout(row)
@@ -1481,9 +2013,7 @@ class HubPage(QWidget):
     # ---------- Batch D panels (HTML hub parity) ----------
     def _hub_empty_label(self, text):
         e = QLabel(text)
-        e.setStyleSheet(
-            "color: #6b7280; font-size: 12px; padding: 6px 0;"
-            " background: transparent;")
+        style_text(e, "faint", 12, None, extra="padding: 6px 0; background: transparent;")
         return e
 
     def _hub_row(self, left_text, right_text, left_bold=False):
@@ -1491,11 +2021,10 @@ class HubPage(QWidget):
         row.setSpacing(6)
         nm = QLabel(left_text)
         nm.setStyleSheet(
-            "font-size: 12.5px; %s color: #f4f6fb; background: transparent;"
+            f"font-size: 12.5px; %s color: {TOKENS["text"]}; background: transparent;"
             % ("font-weight: 700;" if left_bold else ""))
         vl = QLabel(right_text)
-        vl.setStyleSheet(
-            "font-size: 12px; color: #9aa3b2; background: transparent;")
+        style_text(vl, "muted", 12, None, extra="background: transparent;")
         vl.setAlignment(Qt.AlignRight)
         row.addWidget(nm, 1)
         row.addWidget(vl)
@@ -1519,7 +2048,7 @@ class HubPage(QWidget):
                     gd = self._sched_date(g)
                     ds = gd.strftime("%a %b %d") if hasattr(gd, "strftime") else str(gd or "")
                     opp = away if home == team_name else home
-                    opp_abbr = self._team_abbr(opp)
+                    opp_abbr = _team_abbr(opp)
                     where = "vs" if home == team_name else "at"
                     hs, aws, _ot, _so = self._sched_scores(g, game, gm)
                     if hs is None:
@@ -1540,37 +2069,29 @@ class HubPage(QWidget):
                         else:
                             wl = "L"
                         results.append((gd, ds, where, opp_abbr, "%d-%d" % (mine, theirs), wl))
-                except Exception:
+                except Exception as e:
+                    # Loud once: a swallowed per-entry error here hid
+                    # self._team_abbr (nonexistent) and emptied the
+                    # whole SCHEDULE panel silently.
+                    if not getattr(self, "_sched_panel_err_logged", False):
+                        self._sched_panel_err_logged = True
+                        print(f"[hub] schedule entry failed: {e}")
                     continue
             upcoming.sort(key=lambda r: (r[0] is None, r[0]))
             results.sort(key=lambda r: (r[0] is None, r[0]), reverse=True)
 
             scope = QComboBox()
             scope.addItems(["Upcoming", "Results"])
-            scope.setStyleSheet(
-                "font-size: 11px; color: #c7d0e0; background: #131a26;"
-                " border: 1px solid rgba(255,255,255,0.12); border-radius: 4px;"
-                " padding: 3px 6px;")
+            style_text(scope, "text_soft", 11, None, extra=f"background: {TOKENS['panel_alt']}; border: 1px solid rgba(255,255,255,0.12); border-radius: 4px; padding: 3px 6px;")
             body_rows = QVBoxLayout()
             body_rows.setSpacing(6)
 
             def paint():
-                while body_rows.count():
-                    it = body_rows.takeAt(0)
-                    w = it.widget()
-                    if w:
-                        w.deleteLater()
-                    else:
-                        sub = it.layout()
-                        if sub:
-                            while sub.count():
-                                si = sub.takeAt(0)
-                                sw = si.widget()
-                                if sw:
-                                    sw.deleteLater()
+                clear_layout(body_rows)
                 rows = upcoming[:5] if scope.currentText() == "Upcoming" else results[:5]
                 if not rows:
-                    body_rows.addWidget(self._hub_empty_label("\u2014"))
+                    body_rows.addWidget(self._hub_empty_label(
+                        "Nothing here yet — Continue to advance the season."))
                     return
                 for r in rows:
                     if len(r) == 4:
@@ -1578,9 +2099,9 @@ class HubPage(QWidget):
                         row = QHBoxLayout()
                         row.setSpacing(6)
                         d = QLabel(ds)
-                        d.setStyleSheet("font-size: 12px; color: #9aa3b2; background: transparent;")
+                        style_text(d, "muted", 12, None, extra="background: transparent;")
                         o = QLabel("%s %s" % (where, opp_abbr))
-                        o.setStyleSheet("font-size: 12.5px; color: #f4f6fb; background: transparent;")
+                        style_text(o, "text", 12.5, None, extra="background: transparent;")
                         row.addWidget(d)
                         row.addWidget(o, 1)
                         body_rows.addLayout(row)
@@ -1589,16 +2110,16 @@ class HubPage(QWidget):
                         row = QHBoxLayout()
                         row.setSpacing(6)
                         d = QLabel(ds)
-                        d.setStyleSheet("font-size: 12px; color: #9aa3b2; background: transparent;")
+                        style_text(d, "muted", 12, None, extra="background: transparent;")
                         o = QLabel("%s %s" % (where, opp_abbr))
-                        o.setStyleSheet("font-size: 12.5px; color: #f4f6fb; background: transparent;")
+                        style_text(o, "text", 12.5, None, extra="background: transparent;")
                         res = QLabel(wl)
-                        bg = "#16a34a" if wl == "W" else ("#b45309" if wl == "OTL" else "#dc2626")
+                        bg = TOKENS["good"] if wl == "W" else (TOKENS["warn2"] if wl == "OTL" else TOKENS["danger"])
                         res.setStyleSheet(
-                            "font-size: 11px; font-weight: 800; color: #ffffff;"
+                            f"font-size: 11px; font-weight: 800; color: {TOKENS["text_strong"]};"
                             " background: %s; border-radius: 3px; padding: 2px 6px;" % bg)
                         sc = QLabel(score)
-                        sc.setStyleSheet("font-size: 12px; color: #9aa3b2; background: transparent;")
+                        style_text(sc, "muted", 12, None, extra="background: transparent;")
                         row.addWidget(d)
                         row.addWidget(o, 1)
                         row.addWidget(res)
@@ -1654,9 +2175,7 @@ class HubPage(QWidget):
             avg = sum(mors) / len(mors)
             label = self._morale_label(avg)
             head = QLabel("AVG   %.1f \u00b7 %s" % (avg, label))
-            head.setStyleSheet(
-                "font-size: 12px; letter-spacing: 2px; color: #9aa3b2;"
-                " background: transparent;")
+            style_text(head, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
             panel._body.addWidget(head)
             bands = {}
             for m in mors:
@@ -1693,11 +2212,12 @@ class HubPage(QWidget):
         try:
             pool = (list(getattr(team, "prospects", None) or [])
                     + list(getattr(team, "ahl_roster", None) or []))
-            ladder = ["F", "D", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"]
+            # Audit2 #6: ladder omitted D+ (ranked as C+).  One
+            # ladder, from grade_ladder; unknown ranks below F.
+            from grade_ladder import grade_rank as _grade_rank
 
             def _pot_rank(p):
-                g = str(getattr(p, "potential_grade", "C") or "C").strip().upper()
-                return ladder.index(g) if g in ladder else 4
+                return _grade_rank(getattr(p, "potential_grade", ""))
 
             scored = []
             for p in pool:
@@ -1760,7 +2280,7 @@ class HubPage(QWidget):
                     continue
             hits.sort(key=lambda h: h[0])
             if not hits:
-                panel._body.addWidget(self._hub_empty_label("No milestones near"))
+                panel._body.addWidget(self._hub_empty_label("No milestones near — check back after a few games."))
                 return
             for _, name, text in hits[:6]:
                 panel._body.addLayout(self._hub_row(name, "\U0001f3c6 " + text))
@@ -1776,7 +2296,7 @@ class HubPage(QWidget):
             entries.sort(key=lambda e: (not bool(e.get("starred")),
                                         str(e.get("date", ""))))
             if not entries:
-                panel._body.addWidget(self._hub_empty_label("No iconic games yet"))
+                panel._body.addWidget(self._hub_empty_label("No iconic games yet — play a memorable one."))
                 return
             for e in entries[:6]:
                 star = "\u2b50 " if e.get("starred") else ""
@@ -1799,20 +2319,20 @@ class HubPage(QWidget):
             inbox = getattr(team, "inbox", None)
             msgs = list(getattr(inbox, "messages", None) or []) if inbox else []
             if not msgs:
-                panel._body.addWidget(self._hub_empty_label("Inbox is quiet"))
+                panel._body.addWidget(self._hub_empty_label("Inbox is quiet — Continue; mail lands here."))
                 return
-            unread = 0
+            # Count ALL unread, not just the 5 shown; EmailMessage's
+            # field is is_read (msg.read defaulted True -> never bold,
+            # panel unread always 0).
+            unread = sum(1 for m in msgs if not _msg_is_read(m))
             for m in msgs[:5]:
                 try:
                     subject = getattr(m, "subject", "") or ""
                     sender = getattr(m, "sender", "") or ""
-                    is_read = getattr(m, "read", True)
+                    is_read = _msg_is_read(m)
                     if isinstance(m, dict):
                         subject = m.get("subject", "")
                         sender = m.get("sender", "")
-                        is_read = m.get("read", True)
-                    if not is_read:
-                        unread += 1
                     prefix = ""
                     # Messages may be dicts or objects; check both.
                     requires_response = (
@@ -2001,7 +2521,14 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[native] _ui_notify signal wiring failed: {e}")
         self.setWindowTitle("Puck Dynasty")
-        self.setMinimumSize(1280, 800)
+        self.setMinimumSize(1024, 640)  # Lane C: was 1280x800 floor
+        self._nav_history = [("hub", None)]  # Lane C back/forward
+        # Lane J: close-save only when the career changed since the
+        # last save (full save encode measured ~31s under load --
+        # closing an untouched career must not hang on it).
+        self._career_dirty = False
+        self._nav_pos = 0
+        self._nav_suppress = False
 
         # Top bar
         self.topbar = TopBar(self)
@@ -2026,6 +2553,14 @@ class MainWindow(QMainWindow):
         self._screens = {"hub": scroll}
         self._screen_classes = {}
         self._register_all_screens()
+        # Beta7 depth screens (lane 3): almanac / onboarding / player
+        # editor+CSV / async MP. One registration hook; see
+        # native_ui/depth_registration.py.
+        try:
+            from native_ui.depth_registration import register_depth_screens
+            register_depth_screens(self)
+        except Exception as e:
+            print(f"[native] depth screens failed to register: {e}")
 
         # Continue latch: on_continue's own run_threaded worker has the
         # same X-close shape as season-flow's -- dialog X-closed ->
@@ -2036,22 +2571,102 @@ class MainWindow(QMainWindow):
         # and by the abandon watchdog on the X-close path (same class as
         # season_flow FIX-D1).
         self._continue_worker_in_flight = False
+        # Beta22 modal trap: Daily Results requested by the sim worker
+        # (post_advance) is queued here and shown by
+        # _refresh_after_continue AFTER the progress modal closes --
+        # never exec'd as a second stacked modal over it.
+        self._pending_daily_results = False
+        # Lane J: close-save only when the career changed since the
+        # last save (a full save encode measured ~31s under load --
+        # closing an untouched career must not hang on it).
+        self._career_dirty = False
 
-        # Apply theme
-        self.setStyleSheet(THEME_QSS)
+        # Apply theme at the user's interface scale (a11y lane 4:
+        # theme_qss existed but the unscaled sheet was always used).
+        self._ui_scale = 1.0
+        try:
+            from native_ui.screens.settings import get_ui_scale
+            self._ui_scale = get_ui_scale()
+        except Exception as e:
+            print(f"[native] ui scale read failed: {e}")
+        self.setStyleSheet(theme_qss(self._ui_scale))
 
         # Keyboard shortcuts (Space, Ctrl+S, Esc, ?, 1-9)
         self._setup_keyboard_shortcuts()
+        try:  # Lane C: name actions + modal clamp, app-level
+            from PySide6.QtWidgets import QApplication as _QA
+            from native_ui.widgets.name_actions import NameActionFilter
+            self._name_filter = NameActionFilter(self, self)
+            _QA.instance().installEventFilter(self._name_filter)
+            self._dialog_clamp = _modal.install_dialog_clamp(_QA.instance())
+        except Exception as e:
+            print(f"[native] lane-c filters failed: {e}")
+        # Remember window position/size (settings consumer; the toggle
+        # persisted but nothing ever read it).
+        try:
+            from native_ui.screens.settings import get_setting
+            if get_setting("ui_preferences",
+                           "remember_window_positions", True):
+                geo = QSettings("PuckDynasty", "PuckDynasty").value(
+                    "main_window_geometry")
+                if geo is not None:
+                    self.restoreGeometry(geo)
+        except Exception:
+            pass
+        # Cold-open state (beta11 lane F): without this the hub showed
+        # its build-time defaults -- "CONTINUE SEASON / Ready to play /
+        # 0-0-0" with every tile and Auto-advance live -- until run()
+        # happened to call refresh(). A window must not lie about
+        # having a career before anyone refreshes it.
+        try:
+            self._refresh_menu_gating()
+            self.hub.refresh(self.game)
+        except Exception:
+            pass
 
-    def _register_all_screens(self):
-        """Register all ported screens for lazy instantiation.
+    def closeEvent(self, event):
+        try:
+            from native_ui.screens.settings import get_setting
+            if get_setting("ui_preferences",
+                           "remember_window_positions", True):
+                QSettings("PuckDynasty", "PuckDynasty").setValue(
+                    "main_window_geometry", self.saveGeometry())
+        except Exception:
+            pass
+        # Lane J persist: closing the window used to lose a career
+        # that was never explicitly saved ("No saves found" next
+        # launch). Write/refresh the Continue save on close.
+        try:
+            game = getattr(self, "game", None)
+            team = getattr(game, "user_team", None)
+            sm = getattr(game, "save_manager", None)
+            if team is not None and sm is not None:
+                fname = "Continue_%s.hm" % team.team_name.replace(" ", "_")
+                cont_path = os.path.join(
+                    getattr(sm, "save_directory", "saves"), fname)
+                if not getattr(self, "_career_dirty", False) \
+                        and os.path.exists(cont_path):
+                    pass  # untouched since last save: close instantly
+                elif sm.save_game(fname):
+                    print(f"[native] Continue save written: {fname}")
+                else:
+                    print("[native] Continue save on close FAILED")
+        except Exception as e:
+            print(f"[native] Continue save on close failed: {e}")
+        super().closeEvent(event)
 
-        Uses static imports (not dynamic __import__) so PyInstaller's
-        static analysis can see and bundle all screen modules.
+    @staticmethod
+    def _pyinstaller_screen_imports():
+        """Static screen imports for PyInstaller's AST analysis ONLY.
+
+        Never called: beta9 perf measured _register_all_screens
+        importing all ~70 screen modules at startup (699ms of the
+        1,018ms MainWindow construct). The registry below maps name
+        -> (module, class) and _resolve_screen_class imports on
+        first navigation. These import statements stay in the file
+        so PyInstaller's module graph still bundles every screen
+        module (it analyzes function bodies whether called or not).
         """
-        # Static imports — PyInstaller bundles these via AST analysis.
-        # Imported inside the method (not at module top) to avoid
-        # circular-import issues and keep startup fast.
         from native_ui.screens.ahl import AhIScreen
         from native_ui.screens.analytics import AnalyticsScreen
         from native_ui.screens.awards_ceremony import AwardsCeremonyScreen
@@ -2100,6 +2715,7 @@ class MainWindow(QMainWindow):
         from native_ui.screens.season_goals import SeasonGoalsScreen
         from native_ui.screens.season_meeting import SeasonMeetingScreen
         from native_ui.screens.season_summary import SeasonSummaryScreen
+        from native_ui.screens.season_wrapped import SeasonWrappedScreen
         from native_ui.screens.settings import SettingsScreen
         from native_ui.screens.setup import SetupScreen
         from native_ui.screens.shortlist import ShortlistScreen
@@ -2123,94 +2739,96 @@ class MainWindow(QMainWindow):
         from native_ui.screens.systems_condition import SystemsConditionScreen
 
 
-        # Screen groups by feature category. Nested closures share the
-        # static imports above, so PyInstaller's AST analysis still
-        # sees every screen module imported in this method.
-        # Registration order matches the original single literal.
+    def _register_all_screens(self):
+        """Register name -> (module, class) for lazy import+instantiate.
+
+        Registration order matches the original single literal.
+        """
         def _club_screens():
             """Club screen name -> class map."""
             return {
-                "roster": RosterScreen,
-                "player": PlayerProfileScreen,
-                "lines": LinesScreen,
-                "setup": SetupScreen,
-                "multiplayer": MultiplayerScreen,
-                "practice_center": PracticeCenterScreen,
-                "camp": CampScreen,
-                "captains": CaptainsScreen,
-                "staff": StaffScreen,
-                "staff_detail": StaffDetailScreen,
-                "contracts": ContractsScreen,
-                "morale": MoraleScreen,
-                "development": DevelopmentScreen,
-                "tactics": TacticsScreen,
-                "season_goals": SeasonGoalsScreen,
-                "offseason_programs": OffseasonProgramsScreen,
-                "jersey_numbers": JerseyNumbersScreen,
-                "gm_options": GMOptionsScreen,
-                "gm_relationships": GmRelationshipsScreen,
+                "roster": ("native_ui.screens.roster", "RosterScreen"),
+                "player": ("native_ui.screens.player_profile", "PlayerProfileScreen"),
+                "lines": ("native_ui.screens.lines", "LinesScreen"),
+                "setup": ("native_ui.screens.setup", "SetupScreen"),
+                "multiplayer": ("native_ui.screens.multiplayer", "MultiplayerScreen"),
+                "practice_center": ("native_ui.screens.practice_center", "PracticeCenterScreen"),
+                "camp": ("native_ui.screens.camp", "CampScreen"),
+                "captains": ("native_ui.screens.captains", "CaptainsScreen"),
+                "staff": ("native_ui.screens.staff", "StaffScreen"),
+                "staff_detail": ("native_ui.screens.staff_detail", "StaffDetailScreen"),
+                "contracts": ("native_ui.screens.contracts", "ContractsScreen"),
+                "morale": ("native_ui.screens.morale", "MoraleScreen"),
+                "development": ("native_ui.screens.development", "DevelopmentScreen"),
+                "tactics": ("native_ui.screens.tactics", "TacticsScreen"),
+                "season_goals": ("native_ui.screens.season_goals", "SeasonGoalsScreen"),
+                "offseason_programs": ("native_ui.screens.offseason_programs", "OffseasonProgramsScreen"),
+                "jersey_numbers": ("native_ui.screens.jersey_numbers", "JerseyNumbersScreen"),
+                "gm_options": ("native_ui.screens.gm_options", "GMOptionsScreen"),
+                "gm_relationships": ("native_ui.screens.gm_relationships", "GmRelationshipsScreen"),
             }
         def _transactions_screens():
             """Transactions screen name -> class map."""
             return {
-                "trades": TradesScreen,
-                "free_agents": FreeAgentsScreen,
-                "waivers": WaiversScreen,
-                "offer_sheets": OfferSheetsScreen,
-                "trade_block": TradeBlockScreen,
-                "deadline": DeadlineScreen,
+                "trades": ("native_ui.screens.trades", "TradesScreen"),
+                "free_agents": ("native_ui.screens.free_agents", "FreeAgentsScreen"),
+                "waivers": ("native_ui.screens.waivers", "WaiversScreen"),
+                "offer_sheets": ("native_ui.screens.offer_sheets", "OfferSheetsScreen"),
+                "trade_block": ("native_ui.screens.trade_block", "TradeBlockScreen"),
+                "deadline": ("native_ui.screens.deadline", "DeadlineScreen"),
             }
         def _league_screens():
             """League screen name -> class map."""
             return {
-                "standings": StandingsScreen,
-                "stats": StatsScreen,
-                "schedule": ScheduleScreen,
-                "playoffs": PlayoffsScreen,
-                "draft": DraftScreen,
-                "draft_central": DraftCentralScreen,
-                "draft_recap": DraftRecapScreen,
-                "lottery": LotteryScreen,
-                "history": HistoryScreen,
-                "season_summary": SeasonSummaryScreen,
-                "awards_ceremony": AwardsCeremonyScreen,
-                "ahl": AhIScreen,
-                "calendar": CalendarScreen,
-                "team": TeamScreen,
-                "team_analytics": TeamAnalyticsScreen,
-                "inbox": InboxScreen,
-                "news": NewsScreen,
-                "finances": FinancesScreen,
-                "settings": SettingsScreen,
-                "save": SaveScreen,
-                "watch": WatchScreen,
-                "replay": ReplayScreen,
-                "recall_picker": RecallPickerScreen,
-                "compare": CompareScreen,
-                "coach_checkin": CoachCheckinScreen,
-                "manager": ManagerScreen,
-                "fa_frenzy": FaFrenzyScreen,
-                "fantasy_draft": FantasyDraftScreen,
-                "scouting": ScoutingScreen,
-                "season_flow": SeasonFlowScreen,
-                "season_meeting": SeasonMeetingScreen,
-                "contract_negotiation": ContractNegotiationScreen,
-                "dressing_room": DressingRoomScreen,
-                "media_center": MediaCenterScreen,
-                "records": RecordsScreen,
-                "shortlist": ShortlistScreen,
-                "shot_chart_viewer": ShotChartViewerScreen,
-                "analytics": AnalyticsScreen,
+                "standings": ("native_ui.screens.standings", "StandingsScreen"),
+                "stats": ("native_ui.screens.stats", "StatsScreen"),
+                "schedule": ("native_ui.screens.schedule", "ScheduleScreen"),
+                "playoffs": ("native_ui.screens.playoffs", "PlayoffsScreen"),
+                "draft": ("native_ui.screens.draft", "DraftScreen"),
+                "draft_central": ("native_ui.screens.draft_central", "DraftCentralScreen"),
+                "draft_recap": ("native_ui.screens.draft_recap", "DraftRecapScreen"),
+                "lottery": ("native_ui.screens.lottery", "LotteryScreen"),
+                "history": ("native_ui.screens.history", "HistoryScreen"),
+                "season_summary": ("native_ui.screens.season_summary", "SeasonSummaryScreen"),
+                "season_wrapped": ("native_ui.screens.season_wrapped", "SeasonWrappedScreen"),
+                "awards_ceremony": ("native_ui.screens.awards_ceremony", "AwardsCeremonyScreen"),
+                "ahl": ("native_ui.screens.ahl", "AhIScreen"),
+                "calendar": ("native_ui.screens.calendar", "CalendarScreen"),
+                "team": ("native_ui.screens.team", "TeamScreen"),
+                "team_analytics": ("native_ui.screens.team_analytics", "TeamAnalyticsScreen"),
+                "inbox": ("native_ui.screens.inbox", "InboxScreen"),
+                "news": ("native_ui.screens.news", "NewsScreen"),
+                "finances": ("native_ui.screens.finances", "FinancesScreen"),
+                "settings": ("native_ui.screens.settings", "SettingsScreen"),
+                "save": ("native_ui.screens.save", "SaveScreen"),
+                "watch": ("native_ui.screens.watch", "WatchScreen"),
+                "replay": ("native_ui.screens.replay", "ReplayScreen"),
+                "recall_picker": ("native_ui.screens.recall_picker", "RecallPickerScreen"),
+                "compare": ("native_ui.screens.compare", "CompareScreen"),
+                "coach_checkin": ("native_ui.screens.coach_checkin", "CoachCheckinScreen"),
+                "manager": ("native_ui.screens.manager", "ManagerScreen"),
+                "fa_frenzy": ("native_ui.screens.fa_frenzy", "FaFrenzyScreen"),
+                "fantasy_draft": ("native_ui.screens.fantasy_draft", "FantasyDraftScreen"),
+                "scouting": ("native_ui.screens.scouting", "ScoutingScreen"),
+                "season_flow": ("native_ui.screens.season_flow", "SeasonFlowScreen"),
+                "season_meeting": ("native_ui.screens.season_meeting", "SeasonMeetingScreen"),
+                "contract_negotiation": ("native_ui.screens.contract_negotiation", "ContractNegotiationScreen"),
+                "dressing_room": ("native_ui.screens.dressing_room", "DressingRoomScreen"),
+                "media_center": ("native_ui.screens.media_center", "MediaCenterScreen"),
+                "records": ("native_ui.screens.records", "RecordsScreen"),
+                "shortlist": ("native_ui.screens.shortlist", "ShortlistScreen"),
+                "shot_chart_viewer": ("native_ui.screens.shot_chart_viewer", "ShotChartViewerScreen"),
+                "analytics": ("native_ui.screens.analytics", "AnalyticsScreen"),
             }
         def _systems_screens():
             """Systems screen name -> class map."""
             return {
-                "systems_clutch": SystemsClutchScreen,
-                "systems_circumstance": SystemsCircumstanceScreen,
-                "systems_discipline": SystemsDisciplineScreen,
-                "systems_rivalry": SystemsRivalryScreen,
-                "systems_deployment": SystemsDeploymentScreen,
-                "systems_condition": SystemsConditionScreen,
+                "systems_clutch": ("native_ui.screens.systems_clutch", "SystemsClutchScreen"),
+                "systems_circumstance": ("native_ui.screens.systems_circumstance", "SystemsCircumstanceScreen"),
+                "systems_discipline": ("native_ui.screens.systems_discipline", "SystemsDisciplineScreen"),
+                "systems_rivalry": ("native_ui.screens.systems_rivalry", "SystemsRivalryScreen"),
+                "systems_deployment": ("native_ui.screens.systems_deployment", "SystemsDeploymentScreen"),
+                "systems_condition": ("native_ui.screens.systems_condition", "SystemsConditionScreen"),
             }
         _registry = {}
         for _group in (_club_screens(), _transactions_screens(),
@@ -2225,8 +2843,28 @@ class MainWindow(QMainWindow):
                 _nav_error(f"[nav] failed to register {name}: {e}")
 
     def register_screen(self, name, screen_class):
-        """Register a screen class for lazy instantiation."""
+        """Register a screen class (or (module, class) lazy pair)."""
         self._screen_classes[name] = screen_class
+
+    def _resolve_screen_class(self, name):
+        """Import a lazily-registered screen class on first use."""
+        entry = self._screen_classes.get(name)
+        if isinstance(entry, tuple):
+            import importlib
+            cls = getattr(importlib.import_module(entry[0]), entry[1])
+            self._screen_classes[name] = cls
+            return cls
+        return entry
+
+    def _post_refresh(self, inner):
+        """Fit tables + accessible names once, after refresh rebuild."""
+        for meth in ("_fit_tables", "_name_controls"):
+            fn = getattr(inner, meth, None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
 
     # --- Navigation ---
     # Centralized section<->screen mapping. show_section() maps section
@@ -2235,7 +2873,7 @@ class MainWindow(QMainWindow):
     # Canonical topbar sections (uppercase) map to their default screens.
     _SECTION_MAP = {
         "CLUB": "team",
-        "PERSONNEL": "staff",
+        "FRONT OFFICE": "staff",
         "LEAGUE": "standings",
         "TRANSACTIONS": "trades",
         "FINANCES": "finances",
@@ -2252,18 +2890,43 @@ class MainWindow(QMainWindow):
         "inbox": "inbox",
     }
 
+    _SCREEN_SECTION = {
+        "team": "CLUB", "roster": "CLUB", "player": "CLUB", "lines": "CLUB",
+        "practice_center": "CLUB", "camp": "CLUB", "captains": "CLUB",
+        "tactics": "CLUB", "morale": "CLUB", "development": "CLUB",
+        "dressing_room": "CLUB", "coach_checkin": "CLUB", "ahl": "CLUB",
+        "jersey_numbers": "CLUB", "offseason_programs": "CLUB",
+        "staff": "FRONT OFFICE", "staff_detail": "FRONT OFFICE",
+        "contracts": "FRONT OFFICE", "contract_negotiation": "FRONT OFFICE",
+        "scouting": "FRONT OFFICE", "shortlist": "FRONT OFFICE",
+        "recall_picker": "FRONT OFFICE",
+        "standings": "LEAGUE", "stats": "LEAGUE", "schedule": "LEAGUE",
+        "playoffs": "LEAGUE", "calendar": "LEAGUE", "history": "LEAGUE",
+        "records": "LEAGUE", "season_summary": "LEAGUE",
+        "season_wrapped": "LEAGUE",
+        "awards_ceremony": "LEAGUE", "news": "LEAGUE",
+        "media_center": "LEAGUE", "shot_chart_viewer": "LEAGUE",
+        "draft": "LEAGUE", "draft_central": "LEAGUE",
+        "draft_recap": "LEAGUE", "lottery": "LEAGUE", "watch": "LEAGUE",
+        "replay": "LEAGUE", "team_analytics": "LEAGUE",
+        "trades": "TRANSACTIONS", "trade_block": "TRANSACTIONS",
+        "waivers": "TRANSACTIONS", "free_agents": "TRANSACTIONS",
+        "offer_sheets": "TRANSACTIONS", "fa_frenzy": "TRANSACTIONS",
+        "deadline": "TRANSACTIONS", "fantasy_draft": "TRANSACTIONS",
+        "finances": "FINANCES", "analytics": "FINANCES",
+        "gm_options": "FINANCES", "manager": "FINANCES",
+        "gm_relationships": "FINANCES", "season_goals": "FINANCES",
+        "season_meeting": "FINANCES", "compare": "FINANCES",
+        "systems_clutch": "SYSTEMS", "systems_circumstance": "SYSTEMS",
+        "systems_discipline": "SYSTEMS", "systems_rivalry": "SYSTEMS",
+        "systems_deployment": "SYSTEMS", "systems_condition": "SYSTEMS",
+        "season_flow": "SYSTEMS",
+    }
+
     @classmethod
     def _section_for_screen(cls, screen_name):
-        """Return the topbar section for a screen, or None if none.
-        
-        Only returns canonical uppercase section names. Screens without
-        a topbar section (e.g., hub, roster, inbox) return None, which
-        clears the topbar active state.
-        """
-        for section, screen in cls._SECTION_MAP.items():
-            if screen == screen_name:
-                return section
-        return None
+        """Topbar section for a screen (Lane C: all screens, was 6)."""
+        return cls._SCREEN_SECTION.get(screen_name)
 
     @classmethod
     def _resolve_screen_name(cls, name):
@@ -2275,8 +2938,62 @@ class MainWindow(QMainWindow):
         # Assume it's already a screen name
         return name
 
-    def show_screen(self, name):
-        """Navigate to a registered screen, instantiating on first use."""
+    def show_screen(self, name, _context=None):
+        """Navigate to a registered screen, instantiating on first use.
+
+        Lane C: records back/forward history with player/team context.
+        """
+        name = self._resolve_screen_name(name)
+        # Records is a redirect to Stats/Records tab. Pushing "records"
+        # then redirecting to "stats" trapped Back: back landed on the
+        # records entry, which re-redirected to stats (looked dead).
+        # Route straight to stats with a records context; one entry.
+        if name == "records":
+            self.show_screen("stats", _context=("records", None))
+            self._focus_records_tab()
+            return
+        # Pre-career guard (beta11 lane F): menus grey these out, but
+        # topbar sections, number-key shortcuts and hub tiles reached
+        # empty/broken screens with no club loaded. One guard at the
+        # navigation choke point covers every route; the player lands
+        # on the wizard that fixes it, with the reason in the status
+        # bar. Back/forward restore is exempt (_nav_suppress) so
+        # history never rewrites itself.
+        if (name not in self._PRE_CAREER_SCREENS
+                and not getattr(self, "_nav_suppress", False)
+                and not getattr(getattr(self, "game", None),
+                                "user_team", None)):
+            try:
+                self.statusBar().showMessage(
+                    "Start or load a career first — pick your club "
+                    "in the Setup Wizard.", 5000)
+            except Exception:
+                pass
+            if name != "setup":
+                self.show_screen("setup")
+            return
+        # Validate BEFORE touching history/topbar: unknown or
+        # un-creatable screens used to be pushed to history with the
+        # topbar switched while the old screen stayed up silently.
+        if name not in self._screens and name not in self._screen_classes:
+            _nav_error(f"[nav] unknown screen: {name}")
+            try:
+                self.statusBar().showMessage(
+                    f"Screen '{name}' is not available in this build.", 5000)
+            except Exception:
+                pass
+            return
+        if not getattr(self, "_nav_suppress", False):
+            hist = getattr(self, "_nav_history", None)
+            if hist is not None:
+                cur = hist[self._nav_pos] if hist else None
+                if cur != (name, _context):
+                    del hist[self._nav_pos + 1:]
+                    hist.append((name, _context))
+                    if len(hist) > 100:
+                        hist.pop(0)
+                    self._nav_pos = len(hist) - 1
+                self._sync_nav_buttons()
         # Keep the topbar selection in sync with direct navigation.
         # Always call set_active: _section_for_screen returns None for
         # section-less screens (hub, roster, inbox, lines), and
@@ -2287,46 +3004,80 @@ class MainWindow(QMainWindow):
                 self.topbar.set_active(self._section_for_screen(name))
         except Exception:
             pass
-        if name in self._screens:
-            self.stack.setCurrentWidget(self._screens[name])
-            # Refresh the screen if it has a refresh method
-            widget = self._screens[name]
-            # Unwrap scroll area if present
-            inner = widget.widget() if hasattr(widget, "widget") else widget
-            if hasattr(inner, "refresh"):
+        # Beta9 perf: _navigating suppresses BaseScreen.showEvent's
+        # fit/name subtree walks; they run once after refresh below.
+        # _defer_refresh_for (set by show_player/open_team/trade)
+        # skips this refresh because the caller immediately calls
+        # set_player/set_team/set_teams, which refreshes with the new
+        # context -- the old flow rebuilt the screen twice per click.
+        defer = getattr(self, "_defer_refresh_for", None) == name
+        self._defer_refresh_for = None
+        self._navigating = True
+        try:
+            if name in self._screens:
+                self.stack.setCurrentWidget(self._screens[name])
+                widget = self._screens[name]
+                inner = widget.widget() if hasattr(widget, "widget") else widget
+                if not defer and hasattr(inner, "refresh"):
+                    try:
+                        inner.refresh()
+                    except Exception as e:
+                        _nav_error(f"[nav] refresh {name} failed: {e}")
+                if not defer:
+                    self._post_refresh(inner)
+                return
+            # Lazy instantiate (importing the screen module on first use)
+            cls = self._resolve_screen_class(name)
+            if cls:
                 try:
-                    inner.refresh()
+                    screen = cls(self.game, self)
+                    scroll = QScrollArea()
+                    scroll.setWidgetResizable(True)
+                    scroll.setWidget(screen)
+                    scroll.setFrameShape(QFrame.NoFrame)
+                    self._screens[name] = scroll
+                    self.stack.addWidget(scroll)
+                    self.stack.setCurrentWidget(scroll)
+                    if not defer and hasattr(screen, "refresh"):
+                        screen.refresh()
+                    if not defer:
+                        self._post_refresh(screen)
                 except Exception as e:
-                    _nav_error(f"[nav] refresh {name} failed: {e}")
-            return
-        # Lazy instantiate
-        cls = self._screen_classes.get(name)
-        if cls:
-            try:
-                screen = cls(self.game, self)
-                scroll = QScrollArea()
-                scroll.setWidgetResizable(True)
-                scroll.setWidget(screen)
-                scroll.setFrameShape(QFrame.NoFrame)
-                self._screens[name] = scroll
-                self.stack.addWidget(scroll)
-                self.stack.setCurrentWidget(scroll)
-                if hasattr(screen, "refresh"):
-                    screen.refresh()
-            except Exception as e:
-                _nav_error(f"[nav] failed to create screen {name}: {e}")
-        else:
-            _nav_error(f"[nav] unknown screen: {name}")
+                    _nav_error(f"[nav] failed to create screen {name}: {e}")
+                    try:
+                        self.statusBar().showMessage(
+                            f"Screen '{name}' failed to load.", 5000)
+                    except Exception:
+                        pass
+                    # Roll back: history/topbar must keep describing the
+                    # screen actually on display.
+                    if not getattr(self, "_nav_suppress", False):
+                        hist = getattr(self, "_nav_history", None)
+                        if hist and self._nav_pos == len(hist) - 1 \
+                                and hist[self._nav_pos][0] == name:
+                            hist.pop()
+                            self._nav_pos = max(0, len(hist) - 1)
+                        self._sync_nav_buttons()
+                        cur = hist[self._nav_pos][0] if hist else "hub"
+                        try:
+                            self.topbar.set_active(
+                                self._section_for_screen(cur))
+                        except Exception:
+                            pass
+
+        finally:
+            self._navigating = False
 
     def show_player(self, player):
         """Open a player profile. Used by roster double-click, context menus."""
-        self.show_screen("player")
-        # Get the inner screen and set the player
+        self._defer_refresh_for = "player"
+        self.show_screen("player", _context=("player", player))
         scroll = self._screens.get("player")
         if scroll and hasattr(scroll, "widget"):
             inner = scroll.widget()
             if hasattr(inner, "set_player"):
                 inner.set_player(player)
+                self._post_refresh(inner)
 
     def open_player(self, player):
         """Alias for show_player (some screens call this)."""
@@ -2334,12 +3085,122 @@ class MainWindow(QMainWindow):
 
     def open_team(self, team_name):
         """Open a team overview page."""
-        self.show_screen("team")
+        self._defer_refresh_for = "team"
+        self.show_screen("team", _context=("team", team_name))
         scroll = self._screens.get("team")
         if scroll and hasattr(scroll, "widget"):
             inner = scroll.widget()
             if hasattr(inner, "set_team"):
                 inner.set_team(team_name)
+                self._post_refresh(inner)
+
+    def _focus_records_tab(self):
+        scroll = self._screens.get("stats")
+        stats = scroll.widget() if scroll is not None \
+            and hasattr(scroll, "widget") else None
+        tabs = getattr(stats, "tabs", None)
+        if tabs is not None:
+            for i in range(tabs.count()):
+                if "record" in tabs.tabText(i).lower():
+                    tabs.setCurrentIndex(i)
+                    break
+
+    def open_trade_center(self, player=None, team_name=None):
+        """Open Trade Center preselected to a player/team (name-menu
+        "Open in Trade Center" used to just open the screen)."""
+        self._defer_refresh_for = "trades"
+        self.show_screen("trades")
+        scroll = self._screens.get("trades")
+        inner = scroll.widget() if scroll is not None \
+            and hasattr(scroll, "widget") else None
+        if inner is None or not hasattr(inner, "set_teams"):
+            return
+        try:
+            pid = getattr(player, "id", None) if player is not None else None
+            inner.set_teams(team_name or "", pid)
+            self._post_refresh(inner)
+        except Exception as e:
+            print(f"[native] trade preselect failed: {e}")
+
+    def invalidate_name_index(self):
+        """Name index cache: invalidate() existed but was never called,
+        so trades/signings/new careers resolved against a stale pool
+        for up to 30s. Call after anything that moves players."""
+        try:
+            nf = getattr(self, "_name_filter", None)
+            if nf is not None:
+                nf.invalidate()
+        except Exception:
+            pass
+
+    # -- Lane C back/forward -------------------------------------------
+    def _sync_nav_buttons(self):
+        try:
+            self.topbar.back_btn.setEnabled(self._nav_pos > 0)
+            self.topbar.fwd_btn.setEnabled(
+                self._nav_pos < len(self._nav_history) - 1)
+        except Exception:
+            pass
+
+    def _restore_nav(self, entry):
+        name, context = entry
+        self._nav_suppress = True
+        try:
+            # Beta9 perf: show_player/open_team navigate themselves;
+            # the old flow showed+refreshed the screen, then showed+
+            # refreshed it again with context (double rebuild on Back).
+            if context and context[0] == "player":
+                self.show_player(context[1])
+            elif context and context[0] == "team":
+                self.open_team(context[1])
+            else:
+                self.show_screen(name, _context=context)
+                if context and context[0] == "records":
+                    self._focus_records_tab()
+        finally:
+            self._nav_suppress = False
+        self._sync_nav_buttons()
+
+    def apply_ui_scale(self, scale):
+        """Live-apply interface scale (Settings > Interface)."""
+        try:
+            self._ui_scale = max(0.8, min(2.0, float(scale)))
+        except (TypeError, ValueError):
+            self._ui_scale = 1.0
+        self.setStyleSheet(theme_qss(self._ui_scale))
+        # Re-show current screen so scale-aware fixed heights refresh.
+        try:
+            cur = self.stack.currentWidget()
+            inner = cur.widget() if hasattr(cur, "widget") else cur
+            hook = getattr(inner, "_apply_scale_heights", None)
+            if callable(hook):
+                hook()
+        except Exception as e:
+            print(f"[native] ui scale height refresh failed: {e}")
+
+    def go_back(self):
+        if getattr(self, "_nav_pos", 0) > 0:
+            self._nav_pos -= 1
+            self._restore_nav(self._nav_history[self._nav_pos])
+            return True
+        return False
+
+    def go_forward(self):
+        if self._nav_pos < len(self._nav_history) - 1:
+            self._nav_pos += 1
+            self._restore_nav(self._nav_history[self._nav_pos])
+            return True
+        return False
+
+    def mousePressEvent(self, event):
+        try:
+            if event.button() == Qt.BackButton:
+                self.go_back(); return
+            if event.button() == Qt.ForwardButton:
+                self.go_forward(); return
+        except Exception:
+            pass
+        super().mousePressEvent(event)
 
     def _wrap_topbar(self):
         from PySide6.QtWidgets import QToolBar
@@ -2360,7 +3221,8 @@ class MainWindow(QMainWindow):
     def save_game(self):
         try:
             if self.game and hasattr(self.game, "save_manager"):
-                self.game.save_manager.save_game()
+                if self.game.save_manager.save_game():
+                    self._career_dirty = False
         except Exception as e:
             print(f"[native] save failed: {e}")
 
@@ -2387,6 +3249,11 @@ class MainWindow(QMainWindow):
         from the worker are marshaled to the UI thread automatically.
         """
         if not self.game:
+            return
+        if getattr(self.game, "user_team", None) is None:
+            # Continue with no career used to bounce silently; the
+            # fix is the setup wizard, so go there.
+            self.show_screen("setup")
             return
         # Race guard: a season-flow quick advance / automation may still be
         # running its worker thread after its progress dialog was closed.
@@ -2465,7 +3332,10 @@ class MainWindow(QMainWindow):
                 self._continue_worker_in_flight = False
                 if error is not None:
                     print(f"[native] continue failed: {error}")
-                elif not cancelled:
+                    self._pending_daily_results = False
+                elif cancelled:
+                    self._pending_daily_results = False
+                else:
                     self._refresh_after_continue()
 
             # For a single day the sim is usually fast; run_threaded handles
@@ -2495,7 +3365,10 @@ class MainWindow(QMainWindow):
                         # _on_done having fired -> abandoned: reclaim.
                         self._continue_worker_in_flight = False
                         try:
-                            self._refresh_after_continue()
+                            # Abandoned: silent reclaim, no dialogs --
+                            # drop queued Daily Results with it.
+                            self._refresh_after_continue(
+                                show_daily=False)
                         except Exception:
                             pass
                         return
@@ -2506,16 +3379,96 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[native] continue failed: {e}")
 
-    def _refresh_after_continue(self):
-        """Refresh the current screen after a day sim completes."""
+    def _refresh_after_continue(self, show_daily=True):
+        """Refresh the current screen after a day sim completes.
+
+        The stack holds QScrollArea wrappers (no refresh method), so
+        the old check always fell through to refreshing the hub --
+        whatever screen was actually showing stayed stale after
+        Continue. Unwrap, refresh it, and refresh the hub too.
+        """
+        self._career_dirty = True  # lane J close-save gate
+        self.invalidate_name_index()
         try:
-            current = self.stack.currentWidget() if hasattr(self, "stack") else None
-            if current and hasattr(current, "refresh"):
-                current.refresh()
+            current = self.stack.currentWidget() \
+                if hasattr(self, "stack") else None
+            inner = current.widget() if current is not None \
+                and hasattr(current, "widget") else current
+            if inner is not None and hasattr(inner, "refresh"):
+                if inner is getattr(self, "hub", None):
+                    inner.refresh(self.game)
+                else:
+                    inner.refresh()
+                    if hasattr(self, "hub"):
+                        self.hub.refresh(self.game)
             elif hasattr(self, "hub"):
                 self.hub.refresh(self.game)
         except Exception as e:
             print(f"[native] refresh after continue failed: {e}")
+        # Queued Daily Results first (single modal, progress already
+        # closed by run_threaded before _on_done): the user dismisses
+        # results, THEN Wrapped/auto-continue may proceed. Auto-chain
+        # firing before dismissal read in footage as the results
+        # dialog's own button advancing another day.
+        if show_daily:
+            self._flush_pending_daily_results()
+        else:
+            self._pending_daily_results = False
+        # Beta11 lane L: season-end Wrapped prompt (guarded,
+        # dismissible, once per archived season).
+        try:
+            from native_ui.screens.season_wrapped import (
+                maybe_prompt_season_wrapped)
+            maybe_prompt_season_wrapped(self)
+        except Exception as e:
+            print(f"[native] season wrapped prompt failed: {e}")
+        self._maybe_auto_continue()
+
+    def _user_game_today(self):
+        try:
+            gm = getattr(self.game, "game_manager", None) or self.game
+            team = getattr(gm, "user_team", None)
+            tname = getattr(team, "team_name", "") or ""
+            today = getattr(gm, "current_date", None)
+            league = getattr(gm, "league", None)
+            for g in getattr(league, "schedule", None) or []:
+                if isinstance(g, (tuple, list)) and len(g) >= 3:
+                    gd, home, away = g[0], g[1], g[2]
+                    hn = home if isinstance(home, str) else getattr(
+                        home, "team_name", "")
+                    an = away if isinstance(away, str) else getattr(
+                        away, "team_name", "")
+                    if gd == today and tname in (hn, an):
+                        return True
+            return False
+        except Exception:
+            return True  # unknown: don't chain
+
+    def _maybe_auto_continue(self):
+        """Auto-continue through non-game days (settings consumer):
+        chain Continue until the user's next game day or a blocker,
+        capped so a broken schedule can't loop forever."""
+        try:
+            from native_ui.screens.settings import get_setting
+            if not get_setting("simulation",
+                               "auto_continue_non_game_days", False):
+                self._auto_chain_left = 0
+                return
+            left = getattr(self, "_auto_chain_left", None)
+            if left is None:
+                left = self._auto_chain_left = 14
+            if left <= 0 or self._user_game_today():
+                self._auto_chain_left = 14
+                return
+            _label, blockers = self.game.get_continue_state()
+            if blockers:
+                self._auto_chain_left = 14
+                self.show_blockers(blockers)
+                return
+            self._auto_chain_left = left - 1
+            QTimer.singleShot(50, self.on_continue)
+        except Exception as e:
+            print(f"[native] auto-continue failed: {e}")
 
     # --- GameManager._ui_notify dispatch (Priority 1 bug #4) ---
     # GameManager routes every UI notification through _ui_notify(kind, ...).
@@ -2717,7 +3670,37 @@ class MainWindow(QMainWindow):
         self.show_blockers(blockers or [])
 
     def _notify_post_advance(self):
-        """Post-advance landing: show the daily results dialog."""
+        """Post-advance landing: show the daily results dialog.
+
+        Called from the sim worker thread (marshalled to the UI
+        thread) while on_continue's progress modal is still open.
+        Exec'ing here stacked a second modal over the progress
+        dialog (beta22 trap: dismissing results left progress eating
+        clicks, Escape needed one press per layer). Queue instead;
+        _refresh_after_continue flushes after progress closes. The
+        worker is NOT blocked on the user's dismissal any more --
+        post_advance's return value is unused by the engine. When no
+        continue worker is in flight (synchronous advance paths),
+        show immediately as before.
+        """
+        if getattr(self, "_continue_worker_in_flight", False):
+            self._pending_daily_results = True
+            return
+        self._show_daily_results()
+
+    def _flush_pending_daily_results(self):
+        if getattr(self, "_pending_daily_results", False):
+            self._pending_daily_results = False
+            self._show_daily_results()
+
+    def _show_daily_results(self):
+        try:
+            from native_ui.screens.settings import get_setting
+            if not get_setting("simulation",
+                               "always_show_daily_results", True):
+                return
+        except Exception:
+            pass
         try:
             from .dialogs.daily_results import DailyResultsDialog
             dlg = DailyResultsDialog(self.game, self)
@@ -2929,6 +3912,26 @@ class MainWindow(QMainWindow):
         "dress_minimum": "recall_picker",
     }
 
+    @staticmethod
+    def _dedupe_blockers(blockers):
+        """Drop exact-duplicate Continue stops (lane D prompt 4).
+
+        Same id+title+detail presented twice is one decision, not two.
+        Distinct blockers that merely share an id (different detail)
+        are kept. Presentation only -- gating is untouched.
+        """
+        seen, out = set(), []
+        for b in blockers or []:
+            if not isinstance(b, dict):
+                continue
+            key = (str(b.get("id")), str(b.get("title")),
+                   str(b.get("detail")))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(b)
+        return out
+
     def show_blockers(self, blockers):
         """Blocker dialog: one card per blocker with its action buttons.
 
@@ -2936,6 +3939,7 @@ class MainWindow(QMainWindow):
         and each per-blocker-type renderer now live in focused helpers
         below. Behavior is identical.
         """
+        blockers = self._dedupe_blockers(blockers)
         dlg, layout = self._blocker_make_dialog(blockers)
         for b in blockers:
             self._blocker_render_card(b, dlg, layout)
@@ -2996,7 +4000,9 @@ class MainWindow(QMainWindow):
         if action_id:
             try:
                 # Map action IDs to native screens
-                native_target = self._BLOCKER_SCREEN_MAP.get(action_id)
+                native_target = (self._BLOCKER_SCREEN_MAP.get(action_id)
+                                 or self._BLOCKER_SCREEN_MAP.get(
+                                     b.get("id", "")))
                 if native_target:
                     btn = QPushButton(action_label)
                     btn.setObjectName("primary-btn")
@@ -3013,6 +4019,30 @@ class MainWindow(QMainWindow):
                           f"rendered")
             except Exception:
                 pass
+        elif not b.get("action") and (
+                str(b.get("id", "")).startswith("compliance_check_failed")
+                or b.get("id") == "season_integrity"):
+            # Lane E: integrity/compliance stops have no in-game fix,
+            # but the card must still be actionable -- preserve the
+            # career for the bug report instead of a buttonless dead end.
+            btn = QPushButton("Save Career (for Report)")
+            btn.setObjectName("primary-btn")
+            btn.clicked.connect(
+                lambda _=False: (dlg.accept(), self.show_screen("save")))
+            cl.addWidget(btn)
+        elif not b.get("action") and self._BLOCKER_SCREEN_MAP.get(
+                b.get("id", "")):
+            # No action at all but a known blocker id (the dress
+            # still-short card shipped buttonless): route by id so the
+            # card always offers the fix, never a dead end.
+            native_target = self._BLOCKER_SCREEN_MAP[b["id"]]
+            btn = QPushButton(action_label if action_label != "Open"
+                              else "Open")
+            btn.setObjectName("primary-btn")
+            btn.clicked.connect(
+                lambda _=False, n=native_target: (
+                    dlg.accept(), self.show_screen(n)))
+            cl.addWidget(btn)
         else:
             # Fallback: old tuple format
             action = b.get("action")
@@ -3105,7 +4135,12 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[native] recall picker failed: {e}")
     def refresh(self):
+        self.invalidate_name_index()
+        self._refresh_menu_gating()
         if self.game:
+            # Hub renders its own pre-career launch state (New Career /
+            # Load hero) when user_team is None; run() still routes a
+            # fresh launch straight to the setup wizard.
             self.hub.refresh(self.game)
         else:
             # No game loaded — show the setup wizard
@@ -3152,43 +4187,97 @@ class MainWindow(QMainWindow):
         act = QAction(label, self)
         act.triggered.connect(navigate)
         menu.addAction(act)
+        if not hasattr(self, "_menu_actions"):
+            self._menu_actions = []
+        self._menu_actions.append(act)
         return act
 
+    # Screens usable before a career exists; everything else grays
+    # out with the reason (Dec23 grayed-menu parity) instead of
+    # opening an empty/broken screen.
+    # Must match actual menu labels exactly: the old set named items
+    # that don't exist ("New Career"/"Load Game") and omitted
+    # "Setup Wizard", graying it out pre-career -- exactly when a new
+    # player needs it.
+    _PRE_CAREER_LABELS = {"Setup Wizard", "Settings",
+                          "Multiplayer", "Save / Load",
+                          # Onboarding is designed for pre-career
+                          # (gated tasks); greying its only menu entry
+                          # hid the guide from the players it is for.
+                          "Getting Started"}
+
+    # Screens reachable before a career exists (show_screen guard).
+    _PRE_CAREER_SCREENS = {"hub", "setup", "save", "settings",
+                           "multiplayer", "onboarding"}
+
+    def _refresh_menu_gating(self):
+        has_career = bool(getattr(self.game, "user_team", None))
+        try:
+            self.topbar.refresh_gating(has_career)
+        except Exception:
+            pass
+        # Beta14 lane D: Season Wrapped only at end of season
+        # (Caleb). Disabled preseason/in-season until a season has
+        # completed + archived; past seasons then replay any time.
+        wrapped_ok = False
+        if has_career:
+            try:
+                from native_ui.screens.season_wrapped import \
+                    wrapped_available
+                wrapped_ok = wrapped_available(self.game)
+            except Exception:
+                wrapped_ok = False
+        for act in getattr(self, "_menu_actions", []):
+            label = act.text().replace("&", "")
+            if label == "Season Wrapped" and has_career \
+                    and not wrapped_ok:
+                act.setEnabled(False)
+                act.setStatusTip(
+                    "Season Wrapped unlocks at the end of the "
+                    "season — past seasons replay from the Almanac.")
+            elif has_career or label in self._PRE_CAREER_LABELS:
+                act.setEnabled(True)
+                act.setStatusTip("")
+            else:
+                act.setEnabled(False)
+                act.setStatusTip(
+                    "Start or load a career first (Game > Setup Wizard).")
+
     def _setup_menu_nav(self):
-        """Build the menu-bar directory: every registered screen, one click.
+        """Build the section directory menus (beta11 lane J).
 
-        Hub tiles cover the daily screens; this menu makes the full
-        feature set (draft central, waivers, offer sheets, systems...)
-        discoverable without turning the hub into a maze of tiles.
-        Pure refactor -- each top-level menu is built by its own helper
-        below. Behavior is identical.
+        One nav system: these menus hang off the topbar split buttons
+        (CLUB / FRONT OFFICE / LEAGUE / TRANSACTIONS / FINANCES /
+        SYSTEMS / GAME) with labels identical to the buttons. The old
+        separate menu-bar row duplicated the topbar with different
+        names (Personnel vs Front Office) and is gone -- menuBar is
+        hidden, every screen still one click + one menu pick away.
+        Menu contents match _SCREEN_SECTION so the highlighted
+        section always names the menu you came from.
         """
-        mb = self.menuBar()
-        mb.setObjectName("nav-menubar")
-        mb.setStyleSheet(
-            "QMenuBar { background: #0b1220; color: #dbe4f2;"
-            " border-bottom: 1px solid rgba(255,255,255,0.08); }"
-            "QMenuBar::item { padding: 6px 12px; background: transparent; }"
-            "QMenuBar::item:selected { background: rgba(59,130,246,0.25); }"
-            "QMenu { background: #0d1526; color: #dbe4f2;"
-            " border: 1px solid rgba(255,255,255,0.10); }"
-            "QMenu::item { padding: 6px 26px 6px 14px; }"
-            "QMenu::item:selected { background: rgba(59,130,246,0.30); }"
-        )
-        self._setup_menu_nav_club(mb)
-        self._setup_menu_nav_league(mb)
-        self._setup_menu_nav_transactions(mb)
-        self._setup_menu_nav_front_office(mb)
-        self._setup_menu_nav_systems(mb)
-        self._setup_menu_nav_game(mb)
+        try:
+            self.menuBar().hide()
+        except Exception:
+            pass
+        self._menu_actions = []
+        self._nav_menus = {}
+        # Menu styling comes from the theme QMenu rules (beta14
+        # lane D: no per-menu QSS copy drifting from the theme).
+        def _menu_for(section):
+            menu = QMenu(section, self)
+            menu.aboutToShow.connect(self._refresh_menu_gating)
+            btn = (self.topbar.game_btn if section == "GAME"
+                   else self.topbar._nav_buttons.get(section))
+            if btn is not None:
+                btn.setMenu(menu)
+            self._nav_menus[section] = menu
+            return menu
 
-    def _setup_menu_nav_club(self, mb):
-        """Club menu: roster, lines, team, staff, and player tooling."""
         mi = self._menu_nav_item
-        club = mb.addMenu("&Club")
+        club = _menu_for("CLUB")
+        mi(club, "Team Overview", lambda _c=False: self.show_screen("team"))
         mi(club, "Roster", lambda _c=False: self.show_screen("roster"))
         mi(club, "Lines", lambda _c=False: self.show_screen("lines"))
-        mi(club, "Team Overview", lambda _c=False: self.show_screen("team"))
         mi(club, "Practice Center",
            lambda _c=False: self.show_screen("practice_center"))
         mi(club, "Training Camp", lambda _c=False: self.show_screen("camp"))
@@ -3204,24 +4293,45 @@ class MainWindow(QMainWindow):
         mi(club, "Coach Check-In",
            lambda _c=False: self.show_screen("coach_checkin"))
         mi(club, "AHL Affiliate", lambda _c=False: self.show_screen("ahl"))
-        mi(club, "Staff", lambda _c=False: self.show_screen("staff"))
         mi(club, "Jersey Numbers",
            lambda _c=False: self.show_screen("jersey_numbers"))
 
-    def _setup_menu_nav_league(self, mb):
-        """League menu: standings, schedule, playoffs, history, media."""
-        mi = self._menu_nav_item
-        league = mb.addMenu("&League")
+        office = _menu_for("FRONT OFFICE")
+        mi(office, "Staff", lambda _c=False: self.show_screen("staff"))
+        mi(office, "Staff Detail",
+           lambda _c=False: self.show_screen("staff_detail"))
+        mi(office, "Scouting", lambda _c=False: self.show_screen("scouting"))
+        mi(office, "Player Shortlist",
+           lambda _c=False: self.show_screen("shortlist"))
+        mi(office, "Contracts", lambda _c=False: self.show_screen("contracts"))
+        mi(office, "Contract Negotiation",
+           lambda _c=False: self.show_screen("contract_negotiation"))
+        mi(office, "Recall Picker",
+           lambda _c=False: self.show_screen("recall_picker"))
+
+        league = _menu_for("LEAGUE")
         mi(league, "Standings", lambda _c=False: self.show_screen("standings"))
         mi(league, "Team Stats", lambda _c=False: self.show_screen("stats"))
         mi(league, "Schedule", lambda _c=False: self.show_screen("schedule"))
+        mi(league, "Watch Live", lambda _c=False: self.show_screen("watch"))
+        mi(league, "Replay Center",
+           lambda _c=False: self.show_screen("replay"))
         mi(league, "Playoffs", lambda _c=False: self.show_screen("playoffs"))
         mi(league, "Calendar", lambda _c=False: self.show_screen("calendar"))
+        mi(league, "Entry Draft", lambda _c=False: self.show_screen("draft"))
+        mi(league, "Draft Central",
+           lambda _c=False: self.show_screen("draft_central"))
+        mi(league, "Draft Recap",
+           lambda _c=False: self.show_screen("draft_recap"))
+        mi(league, "Draft Lottery",
+           lambda _c=False: self.show_screen("lottery"))
         mi(league, "League History",
            lambda _c=False: self.show_screen("history"))
         mi(league, "Records", lambda _c=False: self.show_screen("records"))
         mi(league, "Season Summary",
            lambda _c=False: self.show_screen("season_summary"))
+        mi(league, "Season Wrapped",
+           lambda _c=False: self.show_screen("season_wrapped"))
         mi(league, "Awards Ceremony",
            lambda _c=False: self.show_screen("awards_ceremony"))
         mi(league, "League News", lambda _c=False: self.show_screen("news"))
@@ -3230,10 +4340,7 @@ class MainWindow(QMainWindow):
         mi(league, "Shot Chart Viewer",
            lambda _c=False: self.show_screen("shot_chart_viewer"))
 
-    def _setup_menu_nav_transactions(self, mb):
-        """Transactions menu: trades, waivers, free agents, draft."""
-        mi = self._menu_nav_item
-        trans = mb.addMenu("&Transactions")
+        trans = _menu_for("TRANSACTIONS")
         mi(trans, "Trade Center", lambda _c=False: self.show_screen("trades"))
         mi(trans, "Trade Block",
            lambda _c=False: self.show_screen("trade_block"))
@@ -3243,51 +4350,32 @@ class MainWindow(QMainWindow):
         mi(trans, "Offer Sheets",
            lambda _c=False: self.show_screen("offer_sheets"))
         mi(trans, "FA Frenzy", lambda _c=False: self.show_screen("fa_frenzy"))
-        mi(trans, "Contracts", lambda _c=False: self.show_screen("contracts"))
-        mi(trans, "Contract Negotiation",
-           lambda _c=False: self.show_screen("contract_negotiation"))
-        mi(trans, "Scouting", lambda _c=False: self.show_screen("scouting"))
-        mi(trans, "Player Shortlist",
-           lambda _c=False: self.show_screen("shortlist"))
-        mi(trans, "Entry Draft", lambda _c=False: self.show_screen("draft"))
-        mi(trans, "Draft Central",
-           lambda _c=False: self.show_screen("draft_central"))
-        mi(trans, "Draft Recap",
-           lambda _c=False: self.show_screen("draft_recap"))
-        mi(trans, "Draft Lottery",
-           lambda _c=False: self.show_screen("lottery"))
         mi(trans, "Trade Deadline",
            lambda _c=False: self.show_screen("deadline"))
         mi(trans, "Fantasy Draft",
            lambda _c=False: self.show_screen("fantasy_draft"))
 
-    def _setup_menu_nav_front_office(self, mb):
-        """Front Office menu: GM hub, analytics, finances, inbox."""
-        mi = self._menu_nav_item
-        office = mb.addMenu("Front &Office")
-        mi(office, "GM Options Hub",
-           lambda _c=False: self.show_screen("gm_options"))
-        mi(office, "Manager Dashboard",
-           lambda _c=False: self.show_screen("manager"))
-        mi(office, "Analytics Hub",
+        fin = _menu_for("FINANCES")
+        mi(fin, "Finances", lambda _c=False: self.show_screen("finances"))
+        mi(fin, "Analytics Hub",
            lambda _c=False: self.show_screen("analytics"))
-        mi(office, "Team Analytics",
+        mi(fin, "Team Analytics",
            lambda _c=False: self.show_screen("team_analytics"))
-        mi(office, "GM Relationships",
+        mi(fin, "GM Options Hub",
+           lambda _c=False: self.show_screen("gm_options"))
+        mi(fin, "Manager Dashboard",
+           lambda _c=False: self.show_screen("manager"))
+        mi(fin, "GM Relationships",
            lambda _c=False: self.show_screen("gm_relationships"))
-        mi(office, "Season Goals",
+        mi(fin, "Season Goals",
            lambda _c=False: self.show_screen("season_goals"))
-        mi(office, "Season Meeting",
+        mi(fin, "Season Meeting",
            lambda _c=False: self.show_screen("season_meeting"))
-        mi(office, "Finances", lambda _c=False: self.show_screen("finances"))
-        mi(office, "Inbox", lambda _c=False: self.show_screen("inbox"))
-        mi(office, "Compare Players",
+        mi(fin, "Compare Players",
            lambda _c=False: self.show_screen("compare"))
+        mi(fin, "Inbox", lambda _c=False: self.show_screen("inbox"))
 
-    def _setup_menu_nav_systems(self, mb):
-        """Systems menu: the six tactical system screens."""
-        mi = self._menu_nav_item
-        systems = mb.addMenu("S&ystems")
+        systems = _menu_for("SYSTEMS")
         mi(systems, "Clutch Systems",
            lambda _c=False: self.show_screen("systems_clutch"))
         mi(systems, "Circumstance Systems",
@@ -3301,27 +4389,20 @@ class MainWindow(QMainWindow):
         mi(systems, "Condition Systems",
            lambda _c=False: self.show_screen("systems_condition"))
 
-    def _setup_menu_nav_game(self, mb):
-        """Game menu: watch/replay, profiles, settings, save, setup."""
-        mi = self._menu_nav_item
-        game = mb.addMenu("&Game")
-        mi(game, "Watch Live", lambda _c=False: self.show_screen("watch"))
-        mi(game, "Replay Center", lambda _c=False: self.show_screen("replay"))
+        game = _menu_for("GAME")
+        mi(game, "Setup Wizard", lambda _c=False: self.show_screen("setup"))
+        mi(game, "Save / Load", lambda _c=False: self.show_screen("save"))
         mi(game, "Player Profile",
            lambda _c=False: self.show_screen("player"))
-        mi(game, "Staff Detail",
-           lambda _c=False: self.show_screen("staff_detail"))
-        mi(game, "Recall Picker",
-           lambda _c=False: self.show_screen("recall_picker"))
         mi(game, "Settings", lambda _c=False: self.show_screen("settings"))
-        mi(game, "Save / Load", lambda _c=False: self.show_screen("save"))
-        mi(game, "Setup Wizard", lambda _c=False: self.show_screen("setup"))
         mi(game, "Multiplayer",
            lambda _c=False: self.show_screen("multiplayer"))
         game.addSeparator()
         sc = QAction("Keyboard Shortcuts", self)
         sc.triggered.connect(lambda _c=False: self.show_shortcuts_dialog())
         game.addAction(sc)
+        self._menu_actions.append(sc)
+
     def _setup_keyboard_shortcuts(self):
         """Wire up app-wide keyboard shortcuts via QShortcut."""
         if getattr(self, "_shortcuts_bound", False):
@@ -3340,6 +4421,9 @@ class MainWindow(QMainWindow):
         _bind("Ctrl+S", self._shortcut_save)
         # Esc: Back to hub
         _bind("Escape", self._shortcut_escape)
+        _bind("Alt+Left", lambda: self.go_back())
+        _bind("Alt+Right", lambda: self.go_forward())
+        _bind("Backspace", self._shortcut_backspace)
         # ?: Shortcuts cheat-sheet
         _bind("?", self._shortcut_cheat_sheet)
         _bind("Shift+?", self._shortcut_cheat_sheet)
@@ -3362,6 +4446,19 @@ class MainWindow(QMainWindow):
     def _shortcut_continue(self):
         if self._typing_in_field() or self._modal_dialog_open():
             return
+        # Keyboard-only completion: Space is an ApplicationShortcut, so
+        # it used to advance the day even with a button focused --
+        # a keyboard user could Tab to a button but never press it
+        # with Space. If a pressable control has focus, Space presses
+        # THAT (standard Qt behaviour); Continue only fires otherwise.
+        try:
+            from PySide6.QtWidgets import (QApplication, QAbstractButton)
+            w = QApplication.focusWidget()
+            if isinstance(w, QAbstractButton) and w.isEnabled():
+                w.click()
+                return
+        except Exception:
+            pass
         self.on_continue()
 
     def _shortcut_save(self):
@@ -3369,8 +4466,14 @@ class MainWindow(QMainWindow):
 
     def _shortcut_escape(self):
         if self._modal_dialog_open():
-            return  # Let the dialog handle Esc itself
-        self.show_screen("hub")
+            return  # dialog handles Esc itself (top card only)
+        if not self.go_back():  # Lane C: back, hub only at history root
+            self.show_screen("hub")
+
+    def _shortcut_backspace(self):
+        if self._typing_in_field() or self._modal_dialog_open():
+            return
+        self.go_back()
 
     def _shortcut_cheat_sheet(self):
         if self._typing_in_field() or self._modal_dialog_open():
@@ -3410,14 +4513,39 @@ def _nav_error(msg):
     print(msg)
 
 
-def run(game=None):
-    """Launch the native Puck Dynasty application."""
-    app = QApplication(sys.argv)
-    app.setApplicationName("Puck Dynasty")
-    app.setOrganizationName("Puck Dynasty")
+def run(game=None, app=None, splash=None):
+    """Launch the native Puck Dynasty application.
+
+    ``app``/``splash`` come from the launcher, which shows the splash
+    before engine construction (lane J: no black-screen launch)."""
+    if app is None:
+        app = QApplication(sys.argv)
+        app.setApplicationName("Puck Dynasty")
+        app.setOrganizationName("Puck Dynasty")
     window = MainWindow(game=game)
     window.showMaximized()
+    # Enforce the maximised size: showMaximized() is a request the
+    # window manager may ignore (tester rig: window stayed 1066x666
+    # on a 1600x1000 display, clicks missed). If the window came up
+    # materially smaller than the available screen, size it ourselves.
+    def _enforce_maximised():
+        try:
+            screen = window.screen() or app.primaryScreen()
+            avail = screen.availableGeometry()
+            if (window.width() < avail.width() * 0.92
+                    or window.height() < avail.height() * 0.92):
+                window.setGeometry(avail)
+        except Exception as e:
+            print(f"[native] maximise enforce failed: {e}")
+    QTimer.singleShot(0, _enforce_maximised)
+    QTimer.singleShot(400, _enforce_maximised)
     window.refresh()
+    if splash is not None:
+        try:
+            splash.close()
+            splash.deleteLater()
+        except Exception:
+            pass
     # Show setup wizard if no game OR game has no career started yet
     # (fresh GameManager from launcher has user_team=None -- V-A1 fix)
     if game is None or getattr(game, "user_team", None) is None:

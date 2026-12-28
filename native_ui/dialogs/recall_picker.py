@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from native_ui.safe import safe_call
+from . import modal
+from native_ui.theme import style_text
 
 
 class RecallPickerDialog(QDialog):
@@ -35,15 +37,14 @@ class RecallPickerDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self._need_label = QLabel("")
-        self._need_label.setStyleSheet(
-            "font-size: 14px; font-weight: 800; color: #ffffff;")
+        style_text(self._need_label, "text_strong", 14, 800)
         self._need_label.setWordWrap(True)
         layout.addWidget(self._need_label)
 
         note = QLabel(
             "Recall from your farm team — same as real NHL clubs do. "
             "Emergency fill-ins stay the last resort.")
-        note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(note, "muted2", 12)
         note.setWordWrap(True)
         layout.addWidget(note)
 
@@ -103,7 +104,7 @@ class RecallPickerDialog(QDialog):
         if player is None:
             return
         name = getattr(player, "full_name", "?")
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Recall",
             f"Recall {name} from the AHL?",
             QMessageBox.Yes | QMessageBox.No)
@@ -117,7 +118,7 @@ class RecallPickerDialog(QDialog):
                 if isinstance(result, tuple):
                     success, message = result
                     if not success:
-                        QMessageBox.warning(
+                        modal.warning(
                             self, "Call Up Blocked", message or "Call up failed.")
                         return
             else:
@@ -125,11 +126,11 @@ class RecallPickerDialog(QDialog):
                 import roster_limits as _rl
                 if hasattr(_rl, "call_up"):
                     _rl.call_up(game.user_team, player)
-            QMessageBox.information(
+            modal.information(
                 self, "Recalled", f"{name} recalled to the NHL roster.")
             self._load()  # refresh the list
         except Exception as e:
-            QMessageBox.warning(self, "Recall", f"Failed: {e}")
+            modal.warning(self, "Recall", f"Failed: {e}")
 
 
 def maybe_open_recall_picker(game, parent=None):

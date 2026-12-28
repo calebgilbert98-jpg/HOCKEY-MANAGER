@@ -7,12 +7,21 @@ from PySide6.QtWidgets import (
     QDialog, QGridLayout, QLabel, QPushButton, QVBoxLayout,
 )
 from PySide6.QtCore import Qt
+from . import modal
+from native_ui.theme import TOKENS, style_text
 
 # Shortcut definitions: (key label, description)
 SHORTCUT_ROWS = [
-    ("Space", "Continue — advance to the next day"),
+    ("Tab / Shift+Tab", "Move between controls (focus ring shows where)"),
+    ("Space / Enter", "Press the focused button"),
+    ("Space (nothing focused)", "Continue — advance to the next day"),
     ("Ctrl+S", "Quick save the game"),
-    ("Esc", "Back to the hub (closes this dialog)"),
+    ("Esc", "Back one screen (closes this dialog first)"),
+    ("Alt+Left / Backspace", "Back (previous screen, with context)"),
+    ("Alt+Right", "Forward"),
+    ("Mouse back/forward", "Back / forward"),
+    ("Right-click a name", "Player/team actions menu (any table)"),
+    ("Double-click a name", "Open player profile / team page"),
     ("?", "Show this cheat sheet"),
     ("1", "Hub"),
     ("2", "Roster"),
@@ -45,7 +54,7 @@ class ShortcutsDialog(QDialog):
 
         note = QLabel("Shortcuts stay quiet while you are typing in a text field.")
         note.setObjectName("dialog-note")
-        note.setStyleSheet("color: #71717a; font-style: italic;")
+        style_text(note, "faint", None, None, italic=True)
         layout.addWidget(note)
 
         grid = QGridLayout()
@@ -55,15 +64,12 @@ class ShortcutsDialog(QDialog):
             key_label.setObjectName("shortcut-key")
             key_label.setAlignment(Qt.AlignCenter)
             key_label.setMinimumWidth(70)
-            key_label.setStyleSheet(
-                "background: #1e1e24; color: #3B82F6; font-weight: bold; "
-                "padding: 6px 10px; border-radius: 4px;"
-            )
+            style_text(key_label, "accent", None, "bold", extra=f"background: {TOKENS['panel']}; padding: 6px 10px; border-radius: 4px;")
             grid.addWidget(key_label, i, 0)
 
             desc_label = QLabel(desc)
             desc_label.setObjectName("shortcut-desc")
-            desc_label.setStyleSheet("color: #a1a1aa;")
+            style_text(desc_label, "muted")
             grid.addWidget(desc_label, i, 1)
 
         layout.addLayout(grid)
@@ -77,4 +83,4 @@ class ShortcutsDialog(QDialog):
 def show_shortcuts(parent=None):
     """Show the shortcuts cheat-sheet dialog."""
     dlg = ShortcutsDialog(parent)
-    dlg.exec()
+    modal.exec_dialog(dlg)

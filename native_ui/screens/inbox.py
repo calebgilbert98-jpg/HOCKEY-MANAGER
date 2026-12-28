@@ -40,7 +40,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +223,7 @@ def _indicator(m):
     return "none"
 
 
-_IND_COLORS = {"red": "#ef4444", "gold": "#f59e0b", "blue": "#3B82F6"}
+_IND_COLORS = {"red": TOKENS["danger"], "gold": TOKENS["warn2"], "blue": TOKENS["accent"]}
 
 
 def _date_label(m):
@@ -419,14 +421,7 @@ def _esc(s):
 
 
 def _clear_layout(layout):
-    while layout.count():
-        child = layout.takeAt(0)
-        w = child.widget()
-        if w is not None:
-            w.deleteLater()
-        sub = child.layout()
-        if sub is not None:
-            _clear_layout(sub)
+    clear_layout(layout)
 
 # =====================================================================
 # InboxScreen
@@ -459,11 +454,11 @@ class InboxScreen(BaseScreen):
         # legend (red = action needed, gold = urgent, blue = unread)
         legend = QHBoxLayout()
         legend.setSpacing(16)
-        for color, text in (("#ef4444", "Action needed"),
-                            ("#f59e0b", "Urgent"),
-                            ("#3B82F6", "Unread")):
+        for color, text in ((TOKENS["danger"], "Action needed"),
+                            (TOKENS["warn2"], "Urgent"),
+                            (TOKENS["accent"], "Unread")):
             lab = QLabel(f'<span style="color:{color}">●</span> {text}')
-            lab.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(lab, "muted", 12)
             legend.addWidget(lab)
         legend.addStretch()
         self._layout.addLayout(legend)
@@ -476,6 +471,7 @@ class InboxScreen(BaseScreen):
         pill_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         pill_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         pill_scroll.setFixedHeight(40)
+        self._pill_scroll = pill_scroll
         pill_host = QWidget()
         self._pill_layout = QHBoxLayout(pill_host)
         self._pill_layout.setContentsMargins(0, 4, 0, 4)
@@ -497,12 +493,14 @@ class InboxScreen(BaseScreen):
 
         mark_all = QPushButton("Mark all read")
         mark_all.clicked.connect(self._on_mark_all_read)
+        self._mark_all_btn = mark_all
         toolbar.addWidget(mark_all)
 
         # B-UX3: undo for mark-all-read (button + Ctrl+Z). Enabled only
         # while a snapshot exists.
         self._undo_btn = QPushButton("Undo")
-        self._undo_btn.setToolTip("Undo mark-all-read (Ctrl+Z)")
+        self._undo_btn.setToolTip(
+            "Nothing to undo yet — Undo lights up after Mark all read")
         self._undo_btn.setEnabled(False)
         self._undo_btn.clicked.connect(self._on_undo_mark_all_read)
         toolbar.addWidget(self._undo_btn)
@@ -513,7 +511,7 @@ class InboxScreen(BaseScreen):
         self._layout.addLayout(toolbar)
 
         self._count_lbl = QLabel("")
-        self._count_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(self._count_lbl, "muted", 12)
         self._layout.addWidget(self._count_lbl)
 
         # pages: 0 = normal two-pane, 1 = story view
@@ -551,7 +549,7 @@ class InboxScreen(BaseScreen):
 
         self._r_meta = QLabel("")
         self._r_meta.setWordWrap(True)
-        self._r_meta.setStyleSheet("color: #c8d0e0; font-size: 13px;")
+        style_text(self._r_meta, "text_soft", 13)
         layout.addWidget(self._r_meta)
 
         self._r_body = QTextEdit()
@@ -579,7 +577,7 @@ class InboxScreen(BaseScreen):
         self._r_read.clicked.connect(self._on_toggle_read)
         btn_row.addWidget(self._r_read)
         self._r_delete = QPushButton("Delete")
-        self._r_delete.setStyleSheet("color: #f87171;")
+        style_text(self._r_delete, "danger_light")
         self._r_delete.clicked.connect(self._on_delete)
         btn_row.addWidget(self._r_delete)
         btn_row.addStretch()
@@ -591,6 +589,11 @@ class InboxScreen(BaseScreen):
         return page
 
     # -- data loading -------------------------------------------------
+
+    def _apply_scale_heights(self):
+        from .base import scaled
+        if getattr(self, "_pill_scroll", None) is not None:
+            self._pill_scroll.setFixedHeight(scaled(40))
 
     def refresh(self):
         self._rebuild_pills()
@@ -615,6 +618,7 @@ class InboxScreen(BaseScreen):
         for key in list(self._pill_buttons):
             btn = self._pill_buttons.pop(key)
             self._pill_layout.removeWidget(btn)
+            btn.setParent(None)
             btn.deleteLater()
         for label, key in _INBOX_FILTERS:
             n = counts.get(key)
@@ -644,11 +648,51 @@ class InboxScreen(BaseScreen):
         else:
             self._count_lbl.setText(
                 f'{len(msgs)} message{"s" if len(msgs) != 1 else ""}')
+        # Mark-all-read disables with its reason when nothing is unread.
+        try:
+            _unread = sum(1 for m in _all_messages(self.game)
+                          if not bool(getattr(m, "is_read", False)))
+        except Exception:
+            _unread = 0
+        btn = getattr(self, "_mark_all_btn", None)
+        if btn is not None:
+            btn.setEnabled(_unread > 0)
+            btn.setToolTip(
+                f"Mark {_unread} unread message(s) as read"
+                if _unread else
+                "No unread messages — nothing to mark read")
         self._list.clear()
         if not msgs:
-            item = QListWidgetItem("Nothing here. Enjoy the quiet.")
-            item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
-            self._list.addItem(item)
+            if self._search.strip():
+                lines = [f'No messages match "{self._search.strip()}".',
+                         "Clear the search box to see everything."]
+            elif self._filter != "all":
+                lines = ["Nothing in this category yet.",
+                         "Pick the All pill above, or Continue from "
+                         "the hub — new mail arrives as days pass."]
+            else:
+                lines = ["No messages yet — enjoy the quiet, briefly.",
+                         "Next steps while you wait:"]
+                try:
+                    _label, _blockers = self.game.get_continue_state()
+                except Exception:
+                    _blockers = []
+                for b in (_blockers or [])[:3]:
+                    title = str((b or {}).get("title") or "").strip()
+                    if title:
+                        lines.append(f"\u2022 First task: {title} "
+                                     "(hub > Continue)")
+                lines += [
+                    "\u2022 Check your lines (Club > Lines — "
+                    "Auto Best fills them)",
+                    "\u2022 Continue from the hub to advance a day — "
+                    "mail, offers and pressers land here",
+                ]
+            for text in lines:
+                item = QListWidgetItem(text)
+                item.setFlags(item.flags() & ~Qt.ItemIsSelectable
+                              & ~Qt.ItemIsEnabled)
+                self._list.addItem(item)
             return
         for m in msgs:
             item = QListWidgetItem()
@@ -668,8 +712,7 @@ class InboxScreen(BaseScreen):
 
         ind = _indicator(m)
         bar = QLabel("┃")
-        bar.setStyleSheet(
-            f"color: {_IND_COLORS.get(ind, '#2a3140')}; font-size: 18px;")
+        style_text(bar, _IND_COLORS.get(ind, TOKENS["border"]), 18)
         h.addWidget(bar)
 
         text = QVBoxLayout()
@@ -679,14 +722,14 @@ class InboxScreen(BaseScreen):
         snip = _snippet(m)
         bold = "" if bool(getattr(m, "is_read", False)) else "font-weight: bold;"
         s_lbl = QLabel(f'<span style="{bold}">{_esc(sender)}</span>')
-        s_lbl.setStyleSheet("font-size: 13px;")
+        style_text(s_lbl, None, 13)
         text.addWidget(s_lbl)
         subj_html = f'<span style="{bold}">{_esc(subject)}</span>'
         if snip:
-            subj_html += f' <span style="color:#8b95ab">— {_esc(snip)}</span>'
+            subj_html += f' <span style="color:{TOKENS["muted2"]}">— {_esc(snip)}</span>'
         j_lbl = QLabel(subj_html)
         j_lbl.setWordWrap(True)
-        j_lbl.setStyleSheet("font-size: 12px;")
+        style_text(j_lbl, None, 12)
         text.addWidget(j_lbl)
         h.addLayout(text, 1)
 
@@ -698,8 +741,7 @@ class InboxScreen(BaseScreen):
         star = QPushButton("★")
         star.setFlat(True)
         star.setToolTip("Save")
-        star.setStyleSheet(
-            f"color: {'#f59e0b' if saved else '#4a5468'}; font-size: 14px;")
+        style_text(star, TOKENS["warn2"] if saved else TOKENS["faint"], 14)
         mid = _msg_id(m)
         star.clicked.connect(lambda _c, i=mid: self._toggle_flag(i, "saved"))
         flags.addWidget(star)
@@ -712,8 +754,7 @@ class InboxScreen(BaseScreen):
             "Mark as important" if not important else "Unmark important")
         bang.setAccessibleDescription(
             f"Message {'is' if important else 'is not'} marked important.")
-        bang.setStyleSheet(
-            f"color: {'#ef4444' if important else '#4a5468'}; font-size: 13px;")
+        style_text(bang, TOKENS["danger"] if important else TOKENS["faint"], 13)
         bang.clicked.connect(
             lambda _c, i=mid: self._toggle_flag(i, "important"))
         flags.addWidget(bang)
@@ -722,16 +763,14 @@ class InboxScreen(BaseScreen):
         right = QVBoxLayout()
         right.setSpacing(1)
         d_lbl = QLabel(_date_label(m))
-        d_lbl.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(d_lbl, "muted2", 12)
         d_lbl.setAlignment(Qt.AlignRight)
         right.addWidget(d_lbl)
         if bool(getattr(m, "requires_response", False)) or bool(
                 safe_call(lambda: m.is_overdue(), False,
                           context="inbox/row_overdue")):
             pill = QLabel("Action needed")
-            pill.setStyleSheet(
-                "color: #ef4444; border: 1px solid #ef4444; border-radius: 8px;"
-                " padding: 1px 6px; font-size: 11px;")
+            style_text(pill, "danger", 11, None, extra=f"border: 1px solid {TOKENS['danger']}; border-radius: 8px; padding: 1px 6px;")
             pill.setAlignment(Qt.AlignRight)
             right.addWidget(pill)
         h.addLayout(right)
@@ -770,7 +809,7 @@ class InboxScreen(BaseScreen):
         # not masquerade as "no unread messages".
         ok, msgs = _try_all_messages(self.game)
         if not ok:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Mark all read",
                 "Could not load messages. Please try again.")
             return
@@ -780,10 +819,10 @@ class InboxScreen(BaseScreen):
         except Exception:
             unread = []
         if not unread:
-            QMessageBox.information(
+            modal.information(
                 self, "Mark all read", "No unread messages.")
             return
-        confirm = QMessageBox.question(
+        confirm = modal.question(
             self, "Mark all read",
             f"Mark {len(unread)} message{'s' if len(unread) != 1 else ''} "
             "as read?",
@@ -808,13 +847,13 @@ class InboxScreen(BaseScreen):
         try:
             inbox.mark_all_read()
         except Exception as exc:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Mark all read failed",
                 f"Could not mark messages as read: {exc}")
             return
         self._mark_all_undo = snapshot
         self._set_undo_enabled(True)
-        QMessageBox.information(
+        modal.information(
             self, "Mark all read",
             f"{len(unread)} message{'s' if len(unread) != 1 else ''} "
             "marked as read. You can undo this (Ctrl+Z).")
@@ -823,6 +862,10 @@ class InboxScreen(BaseScreen):
     def _set_undo_enabled(self, enabled):
         if self._undo_btn is not None:
             self._undo_btn.setEnabled(bool(enabled))
+            self._undo_btn.setToolTip(
+                "Undo mark-all-read (Ctrl+Z)" if enabled else
+                "Nothing to undo yet — Undo lights up after "
+                "Mark all read")
 
     def _on_undo_mark_all_read(self):
         """B-UX3: restore the exact pre-mark-all-read read/unread state.
@@ -989,18 +1032,18 @@ class InboxScreen(BaseScreen):
                 card = QGroupBox()
                 cl = QVBoxLayout(card)
                 title = QLabel(f"{s.get('icon', '📰')}  {s.get('title', '')}")
-                title.setStyleSheet("font-weight: bold; font-size: 14px;")
+                style_text(title, None, 14, "bold")
                 title.setWordWrap(True)
                 cl.addWidget(title)
                 desc = QLabel(s.get("desc", ""))
-                desc.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(desc, "muted", 12)
                 desc.setWordWrap(True)
                 cl.addWidget(desc)
                 self._story_layout.addWidget(card)
         else:
             empty = QLabel("No storylines yet — check back as the season "
                            "develops.")
-            empty.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(empty, "muted2", 13)
             self._story_layout.addWidget(empty)
 
         h2 = QLabel("STORY FEED")
@@ -1011,7 +1054,7 @@ class InboxScreen(BaseScreen):
             for m in feed:
                 row = QPushButton()
                 row.setFlat(True)
-                row.setStyleSheet("text-align: left; padding: 6px;")
+                style_text(row, None, None, None, extra="text-align: left; padding: 6px;")
                 sender = str(getattr(m, "sender", "") or "")
                 subject = str(getattr(m, "subject", "") or "")
                 snip = _snippet(m, 90)
@@ -1019,8 +1062,8 @@ class InboxScreen(BaseScreen):
                     if not bool(getattr(m, "is_read", False)) else ""
                 row.setText(
                     f'<div style="{bold}">{sender} — {subject}'
-                    f' <span style="color:#8b95ab">— {snip}</span></div>'
-                    f'<div style="color:#8b95ab; font-size:11px">'
+                    f' <span style="color:{TOKENS["muted2"]}">— {snip}</span></div>'
+                    f'<div style="color:{TOKENS["muted2"]}; font-size:11px">'
                     f'{_date_label(m)}</div>')
                 mid = _msg_id(m)
                 row.clicked.connect(
@@ -1028,7 +1071,7 @@ class InboxScreen(BaseScreen):
                 self._story_layout.addWidget(row)
         else:
             empty = QLabel("No media or league messages yet.")
-            empty.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(empty, "muted2", 13)
             self._story_layout.addWidget(empty)
         self._story_layout.addStretch()
 
@@ -1072,8 +1115,7 @@ class InboxScreen(BaseScreen):
 
     def _ia_section(self, layout, title):
         head = QLabel(title.upper())
-        head.setStyleSheet("color: #9aa4b8; font-size: 12px; "
-                           "font-weight: bold; letter-spacing: 1px;")
+        style_text(head, "muted", 12, "bold", extra="letter-spacing: 1px;")
         layout.addWidget(head)
         box = QWidget()
         bl = QVBoxLayout(box)
@@ -1085,13 +1127,13 @@ class InboxScreen(BaseScreen):
     def _ia_note(self, layout, text):
         lab = QLabel(text)
         lab.setWordWrap(True)
-        lab.setStyleSheet("color: #9aa4b8; font-size: 12px; font-style: italic;")
+        style_text(lab, "muted", 12, None, italic=True)
         layout.addWidget(lab)
 
     def _ia_line(self, layout, text):
         lab = QLabel(text)
         lab.setWordWrap(True)
-        lab.setStyleSheet("font-size: 13px;")
+        style_text(lab, None, 13)
         layout.addWidget(lab)
 
     def _build_actions(self, layout, m):
@@ -1175,7 +1217,7 @@ class InboxScreen(BaseScreen):
         dec = QPushButton(decline_label)
         dec.clicked.connect(_decline)
         row.addWidget(dec)
-        review = QPushButton("Review & Adjust")
+        review = QPushButton("Review && Adjust")
         review.clicked.connect(lambda: self.navigate_to("trades"))
         row.addWidget(review)
         layout.addLayout(row)
@@ -1238,6 +1280,8 @@ class InboxScreen(BaseScreen):
                         and len(answered) >= len(questions)
                         and all(answered))
         if not all_answered and questions:
+            self._ia_btn(sec, "🤖 Auto-answer all (1 click)",
+                         lambda: self._presser_auto(m))
             self._ia_btn(sec, "⏩ Skip presser", lambda: self._presser_skip(m))
         if d.get("presser_skipped"):
             self._ia_note(sec, "✓ Skipped — no comment for the press today.")
@@ -1284,7 +1328,7 @@ class InboxScreen(BaseScreen):
                 sec.addWidget(btn)
                 note = QLabel(f"“{opt.get('text', '')}”")
                 note.setWordWrap(True)
-                note.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(note, "muted", 12)
                 sec.addWidget(note)
 
     def _gameday_instruction(self, layout, m, d):
@@ -1306,7 +1350,7 @@ class InboxScreen(BaseScreen):
                 sec.addWidget(btn)
                 note = QLabel(f"“{o.get('text', '')}”")
                 note.setWordWrap(True)
-                note.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(note, "muted", 12)
                 sec.addWidget(note)
 
     def _gameday_play_options(self, layout, m):
@@ -1348,8 +1392,15 @@ class InboxScreen(BaseScreen):
     def _presser_answer(self, m, q, a):
         try:
             self.game._answer_bundle_presser(m, int(q), int(a))
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[inbox] presser answer failed: {e}")
+        self._after_action()
+
+    def _presser_auto(self, m):
+        try:
+            self.game._auto_bundle_presser(m)
+        except Exception as e:
+            print(f"[inbox] presser auto failed: {e}")
         self._after_action()
 
     def _presser_skip(self, m):
@@ -1437,6 +1488,9 @@ class InboxScreen(BaseScreen):
         questions = d.get("questions") or []
         answered = d.get("answered") or []
         reactions = d.get("reactions") or {}
+        if questions and not done and not (answered and all(answered)):
+            self._ia_btn(layout, "🤖 Auto-answer all (1 click)",
+                         lambda: self._postmatch_auto(m))
         for qi, q in enumerate(questions):
             is_a = qi < len(answered) and bool(answered[qi])
             self._ia_line(layout, f"Q{qi + 1}: {q.get('question', '')}")
@@ -1460,11 +1514,18 @@ class InboxScreen(BaseScreen):
         if done or (answered and all(answered)):
             self._ia_note(layout, "Presser complete — the story is filed.")
 
+    def _postmatch_auto(self, m):
+        try:
+            self.game._auto_postmatch_presser(m)
+        except Exception as e:
+            print(f"[inbox] postmatch auto failed: {e}")
+        self._after_action()
+
     def _postmatch_answer(self, m, q, a):
         try:
             self.game._answer_postmatch_presser(m, int(q), int(a))
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[inbox] postmatch answer failed: {e}")
         self._after_action()
 
     # -- RFA qualifying -----------------------------------------------------

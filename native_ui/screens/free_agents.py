@@ -38,14 +38,16 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from .contract_negotiation import offer_outcome_text
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 from .contracts import (
     _fmt_money, _pid, _player_name, _pos_str, _live_cap,
     _resolve_gm, _user_team, _user_league, _salary_bounds, _cap_state,
     _clause_info, _offer_extras, submit_offer, NegotiationDialog,
 )
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -102,7 +104,7 @@ def _find_fa(game, pid):
     return None
 
 
-def _fa_ask(game, p):
+def _fa_ask(game, p, _ctx=None):
     """Read-only replica of the agent's ask from
     HockeyManagerGUI.handle_contract_offer: cap-relative base ask via
     salary_cap_system.base_ask_dollars -> demand_for with the live UFA
@@ -110,36 +112,68 @@ def _fa_ask(game, p):
     protection and none is offered. Never raises."""
     try:
         from game_classes import to_100_scale
-        from salary_cap_system import (base_ask_dollars, fa_market_scarcity)
-        league = _user_league(game)
-        cap_sys = safe_call(lambda: getattr(league, "salary_cap_system", None), context="free_agents/fa_ask_cap_system")
-        cap = _live_cap(game)
-        ovr100 = int(to_100_scale(p.overall_rating()))
+        from salary_cap_system import (base_ask_cap_pct, fa_market_scarcity)
+        # Beta9 perf: refresh() asks for ~1,200 FAs; league/cap/
+        # scarcity-by-position/season/floor/team are identical for
+        # every row in one pass. _ctx memoises them (exact values,
+        # computed once); single-player callers pass no ctx.
+        if _ctx is None:
+            _ctx = {}
+        league = _ctx.get("league")
+        if league is None:
+            league = _ctx["league"] = _user_league(game)
+        if "cap_sys" not in _ctx:
+            _ctx["cap_sys"] = safe_call(
+                lambda: getattr(league, "salary_cap_system", None),
+                context="free_agents/fa_ask_cap_system")
+        cap_sys = _ctx["cap_sys"]
+        if "cap" not in _ctx:
+            _ctx["cap"] = _live_cap(game)
+        cap = _ctx["cap"]
+        # Beta11 lane A: replica must price off perceived value like
+        # the real ask, or the screen leaks truth the ask no longer does.
+        from salary_cap_system import market_pricing_overall
+        ovr100 = int(market_pricing_overall(p))
         pos = getattr(p, "primary_position", "")
         pos_name = pos.value if hasattr(pos, "value") else str(pos)
         age = int(getattr(p, "age", 27) or 27)
         contract = safe_call(lambda: getattr(p, "contract", None), context="free_agents/fa_ask_contract")
         on_elc = bool(safe_call(lambda: getattr(contract, "entry_level", False),
                             False, context="free_agents/fa_ask_entry_level"))
-        base_pct = base_ask_dollars(ovr100, age, on_elc, pos_name) / cap
-        sc = safe_call(lambda: fa_market_scarcity(league, pos_name), {}, context="free_agents/fa_ask_scarcity") or {}
-        scarcity = float(safe_call(lambda: sc.get("multiplier", 1.0), 1.0, context="free_agents/fa_ask_scarcity_mult"))
-        season = safe_call(lambda: int(getattr(league, "season_year", 0) or 0), 0, context="free_agents/fa_ask_season")
+        base_pct = base_ask_cap_pct(ovr100, age, on_elc, pos_name, cap)
+        scarcity_by_pos = _ctx.setdefault("scarcity", {})
+        if pos_name not in scarcity_by_pos:
+            sc = safe_call(lambda: fa_market_scarcity(league, pos_name), {}, context="free_agents/fa_ask_scarcity") or {}
+            scarcity_by_pos[pos_name] = float(safe_call(
+                lambda: sc.get("multiplier", 1.0), 1.0,
+                context="free_agents/fa_ask_scarcity_mult"))
+        scarcity = scarcity_by_pos[pos_name]
+        if "season" not in _ctx:
+            _ctx["season"] = safe_call(
+                lambda: int(getattr(league, "season_year", 0) or 0), 0,
+                context="free_agents/fa_ask_season")
+        season = _ctx["season"]
         if cap_sys is not None:
             asking = cap_sys.demand_for(base_pct, ovr100, pos_name, age,
                                         season, scarcity=scarcity)
         else:
             asking = int(base_pct * cap)
         # Floor at the season-aware league minimum (not a hardcoded $750k).
-        try:
-            from salary_cap_system import league_minimum_salary as _lms2
-            _ask_floor2 = int(safe_call(lambda: _lms2(season), 750_000, context="free_agents/fa_ask_league_minimum") or 750_000)
-        except Exception:
-            _ask_floor2 = 750_000
+        if "floor" not in _ctx:
+            try:
+                from salary_cap_system import league_minimum_salary as _lms2
+                _ctx["floor"] = int(safe_call(
+                    lambda: _lms2(season), 750_000,
+                    context="free_agents/fa_ask_league_minimum") or 750_000)
+            except Exception:
+                _ctx["floor"] = 750_000
+        _ask_floor2 = _ctx["floor"]
         asking = max(int(asking), _ask_floor2)
         try:
             import trade_engine as _te
-            team = _user_team(game)
+            if "team" not in _ctx:
+                _ctx["team"] = _user_team(game)
+            team = _ctx["team"]
             if _te.clause_demand_score(p, team, league) >= 0.65:
                 asking = int(asking * 1.08)
         except Exception:
@@ -149,24 +183,21 @@ def _fa_ask(game, p):
         return safe_call(lambda: int(getattr(p, "salary", 0) or 0), 0, context="free_agents/fa_ask_fallback_salary")
 
 
-def _player_ovr(p):
+def _player_ovr(p, team=None):
+    """User club's scout-belief overall -- never sealed true OVR, and
+    fail-closed to the prior centre (pass-2 lane C: FA rows, market
+    top-10, analysis comparables and the frenzy sort/tiers all read
+    true overall_rating, leaking the exact ranking)."""
     try:
-        fn = getattr(p, "overall_rating", None)
-        if callable(fn):
-            v = fn()
-            if v:
-                return int(v)
-        v = getattr(p, "overall", None)
-        if v:
-            return int(v)
+        from scouting_profiles import belief_overall_fail_closed
+        return int(round(belief_overall_fail_closed(p, team=team)))
     except Exception:
-        pass
-    return 0
+        return 70
 
 
-def _fa_row(game, p):
+def _fa_row(game, p, _ctx=None):
     """One free agent's row data (ask computed once). Never raises."""
-    ask = _fa_ask(game, p)
+    ask = _fa_ask(game, p, _ctx)
     return {
         "player": p,
         "id": _pid(p),
@@ -175,7 +206,7 @@ def _fa_row(game, p):
         "pos_short": _pos_str(p),
         "fa_type": _fa_type(p),
         "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="free_agents/fa_row_age"),
-        "overall": _player_ovr(p),
+        "overall": _player_ovr(p, _user_team(game)),
         "ask": ask,
     }
 
@@ -269,10 +300,17 @@ def _fa_demands(game, p, years=0, aav=0):
 def _fa_analysis(game, p):
     """Market analysis for one player: value, comparables, projection."""
     try:
-        mv = int(safe_call(lambda: game.calculate_player_value(p), 0, context="free_agents/analysis_market_value") or 0)
+        # Audit2 #4: belief-priced value; game.calculate_player_value
+        # read sealed true OVR + bare grade (A+ priced as C-).
+        from market_value import calculate_player_value as _cpv
+        mv = int(safe_call(
+            lambda: _cpv(p, team=_user_team(game),
+                         live_cap=_live_cap(game) or None),
+            0, context="free_agents/analysis_market_value") or 0)
     except Exception:
         mv = 0
-    ovr = _player_ovr(p)
+    _ut = _user_team(game)
+    ovr = _player_ovr(p, _ut)
     age = safe_call(lambda: int(getattr(p, "age", 28) or 28), 28, context="free_agents/analysis_age")
     ask = _fa_ask(game, p)
     if not mv:
@@ -294,10 +332,10 @@ def _fa_analysis(game, p):
                 continue
             if _fa_pos_label(q) != pos:
                 continue
-            if abs(_player_ovr(q) - ovr) > 3:
+            if abs(_player_ovr(q, _ut) - ovr) > 3:
                 continue
             comps.append({
-                "name": _player_name(q), "overall": _player_ovr(q),
+                "name": _player_name(q), "overall": _player_ovr(q, _ut),
                 "age": safe_call(lambda: int(getattr(q, "age", 0) or 0), 0, context="free_agents/analysis_comp_age"),
                 "ask": _fa_ask(game, q),
             })
@@ -334,7 +372,9 @@ def _compare_rows(game, pids):
         attrs = {}
         for a in _COMPARE_ATTRS:
             try:
-                attrs[a] = int(getattr(p, a, 0) or 0)
+                from scouting_profiles import displayed_attribute
+                attrs[a] = int(round(displayed_attribute(
+                    p, a, _user_team(game))))
             except Exception:
                 pass
         row["compare_attrs"] = attrs
@@ -403,14 +443,16 @@ def _frenzy_data(game):
             from attribute_composites import talent_tier as _tt
         except Exception:
             _tt = None
-        top = sorted(pool,
-                     key=lambda p: safe_call(lambda: float(p.overall_rating()),
-                                         0.0, context="free_agents/frenzy_sort_rating") or 0.0,
+        # Sort/tier by the USER club's scout belief, never true OVR:
+        # inclusion, order and tier were an exact-ranking leak even
+        # with the numbers hidden (fresh audit lane C #4).
+        _ut = _user_team(game)
+        top = sorted(pool, key=lambda p: _player_ovr(p, _ut),
                      reverse=True)[:8]
         cards = []
         for i, p in enumerate(top, 1):
             try:
-                ovr = safe_call(lambda: float(p.overall_rating()), 0.0, context="free_agents/frenzy_card_rating") or 0.0
+                ovr = float(_player_ovr(p, _ut))
                 cards.append({
                     "rank": i,
                     "id": _pid(p),
@@ -694,7 +736,7 @@ class OfferDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
 
-        self._build_header(layout)
+        self._build_fa_header(layout)
         self._build_term_section(layout)
         self._build_aav_section(layout)
         self._build_clause_section(layout)
@@ -713,7 +755,7 @@ class OfferDialog(QDialog):
 
     # -- dialog sections (extracted from __init__) ---------------------
 
-    def _build_header(self, layout):
+    def _build_fa_header(self, layout):  # Lane C: BaseScreen clash, screen never constructed
         title = QLabel("Sign free agent")
         title.setObjectName("dialog-title")
         layout.addWidget(title)
@@ -755,7 +797,7 @@ class OfferDialog(QDialog):
         layout.addLayout(aav_row)
         self._aav_hint = QLabel("")
         self._aav_hint.setWordWrap(True)
-        self._aav_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._aav_hint, "muted2", 12)
         layout.addWidget(self._aav_hint)
 
     def _build_clause_section(self, layout):
@@ -769,7 +811,7 @@ class OfferDialog(QDialog):
         layout.addLayout(clause_row)
         self._clause_hint = QLabel("")
         self._clause_hint.setWordWrap(True)
-        self._clause_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._clause_hint, "muted2", 12)
         layout.addWidget(self._clause_hint)
 
         # M-NTC team-list size (revealed only for mntc)
@@ -800,7 +842,7 @@ class OfferDialog(QDialog):
         layout.addLayout(sb_row)
         self._sb_hint = QLabel("Sweetens the offer for the player.")
         self._sb_hint.setWordWrap(True)
-        self._sb_hint.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._sb_hint, "muted2", 12)
         layout.addWidget(self._sb_hint)
 
     def _build_cap_note(self, layout):
@@ -810,7 +852,7 @@ class OfferDialog(QDialog):
 
         self._note_lbl = QLabel("")
         self._note_lbl.setWordWrap(True)
-        self._note_lbl.setStyleSheet("color: #e5484d;")
+        style_text(self._note_lbl, "danger")
         layout.addWidget(self._note_lbl)
 
     def _build_actions(self, layout):
@@ -935,12 +977,12 @@ class OfferDialog(QDialog):
             f"Agent's ask: {_fmt_money(d['ask'])}/yr")
         c = d["cap"]
         fits = c["fits"] and bool(c["live_cap"])
-        fit_color = "#3fb950" if fits else "#e5484d"
+        fit_color = TOKENS["good"] if fits else TOKENS["danger"]
         self._cap_lbl.setText(
             f"Cap space: {_fmt_money(c['current_space'])} → "
             f"<b style='color:{fit_color}'>{_fmt_money(c['space_after'])} "
             f"after</b> "
-            f"<span style='color:#8b95ab'>(charge "
+            f"<span style='color:{TOKENS["muted2"]}'>(charge "
             f"{_fmt_money(c['projected_charge'])} / "
             f"{_fmt_money(c['live_cap'])})</span>")
         reason = d["valid_reason"] or ""
@@ -950,7 +992,7 @@ class OfferDialog(QDialog):
             reason = d["eligibility"]["reason"]
         can = d["valid"] and fits
         self._submit_btn.setEnabled(bool(can))
-        self._note_lbl.setStyleSheet("color: #e5484d;")
+        style_text(self._note_lbl, "danger")
         self._note_lbl.setText(
             d["note"] if can else
             (reason or "These terms do not fit under the cap."))
@@ -1002,7 +1044,7 @@ class OfferDialog(QDialog):
         st = submit_offer(game, p, "sign", t["years"], t["aav"], extras)
         status = st.get("status")
         if status == "accepted":
-            self._note_lbl.setStyleSheet("color: #3fb950;")
+            style_text(self._note_lbl, "good")
             self._note_lbl.setText(offer_outcome_text("accepted"))
             QTimer.singleShot(900, self.accept)
         elif status in ("countered", "awaiting_agent"):
@@ -1010,13 +1052,13 @@ class OfferDialog(QDialog):
             # then hand the open talks to the negotiation dialog after a
             # short delay — same delayed-handoff pattern as the accepted
             # path, so the player sees what happened before the handoff.
-            self._note_lbl.setStyleSheet("color: #eab308;")
+            style_text(self._note_lbl, "warn")
             self._note_lbl.setText(offer_outcome_text(status))
             self._submit_btn.setEnabled(False)
             self._submit_btn.setText("Sending…")
             QTimer.singleShot(1200, self._hand_off_negotiation)
         else:
-            self._note_lbl.setStyleSheet("color: #e5484d;")
+            style_text(self._note_lbl, "danger")
             self._note_lbl.setText(
                 offer_outcome_text("rejected") + " " +
                 (st.get("note") or ""))
@@ -1057,8 +1099,8 @@ class AnalysisDialog(QDialog):
             tabs.addTab(QLabel("Analysis unavailable."), "Value")
         else:
             v = d["value"]
-            vcolor = {"green": "#3fb950", "red": "#e5484d"}.get(v["color"],
-                                                               "#3B82F6")
+            vcolor = {"green": TOKENS["good"], "red": TOKENS["danger"]}.get(v["color"],
+                                                               TOKENS["accent"])
             value_w = QWidget()
             vl = QVBoxLayout(value_w)
             vl.setSpacing(8)
@@ -1066,8 +1108,7 @@ class AnalysisDialog(QDialog):
                 f"Market value: {_fmt_money(v['market_value'])}"))
             vl.addWidget(QLabel(f"Asking: {_fmt_money(v['ask'])}"))
             verdict = QLabel(v["verdict"])
-            verdict.setStyleSheet(
-                f"color: {vcolor}; font-weight: 700; font-size: 15px;")
+            style_text(verdict, vcolor, 15, 700)
             vl.addWidget(verdict)
             vl.addStretch()
             tabs.addTab(value_w, "Value")
@@ -1177,12 +1218,12 @@ class HireDialog(QDialog):
 
         self._budget_lbl = QLabel("")
         self._budget_lbl.setWordWrap(True)
-        self._budget_lbl.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._budget_lbl, "muted2", 12)
         layout.addWidget(self._budget_lbl)
 
         self._conflict_lbl = QLabel("")
         self._conflict_lbl.setWordWrap(True)
-        self._conflict_lbl.setStyleSheet("color: #e5484d;")
+        style_text(self._conflict_lbl, "danger")
         layout.addWidget(self._conflict_lbl)
 
         # --- years picker ---
@@ -1277,8 +1318,8 @@ class HireDialog(QDialog):
         offer = self._salary()
         if offer > 0:
             chance = _staff_offer_chance(game, s, offer)
-            color = "#3fb950" if chance >= 0.75 else (
-                "#eab308" if chance >= 0.45 else "#e5484d")
+            color = TOKENS["good"] if chance >= 0.75 else (
+                TOKENS["warn"] if chance >= 0.45 else TOKENS["danger"])
             self._chance_lbl.setText(
                 f"Estimated acceptance chance: "
                 f"<b style='color:{color}'>{int(round(chance * 100))}%</b>")
@@ -1292,13 +1333,13 @@ class HireDialog(QDialog):
             self._result_lbl.setText("Enter an offer amount.")
             return
         self._submit_btn.setEnabled(False)
-        self._result_lbl.setStyleSheet("")
+        style_text(self._result_lbl)
         self._result_lbl.setText("Making offer…")
         res = _hire_staff(self._game, self._staff_row["id"], offer,
                           self._years,
                           self._asg_combo.currentText())
         if res.get("ok"):
-            color = "#3fb950" if res.get("accepted") else "#eab308"
+            color = TOKENS["good"] if res.get("accepted") else TOKENS["warn"]
             self._result_lbl.setText(
                 f"<b style='color:{color}'>{res.get('text', '')}</b>")
             if res.get("accepted"):
@@ -1312,7 +1353,7 @@ class HireDialog(QDialog):
             else:
                 self._submit_btn.setEnabled(True)
         else:
-            self._result_lbl.setStyleSheet("color: #e5484d;")
+            style_text(self._result_lbl, "danger")
             self._result_lbl.setText(
                 f"Could not send: {res.get('error') or 'unknown error'}")
             self._submit_btn.setEnabled(True)
@@ -1350,6 +1391,8 @@ class FreeAgentsScreen(BaseScreen):
         self._sort = "overall"
         self._cmp = []  # compare selection, max 3 player ids
         self._staff_rows = []
+        self._fa_shown = 60       # paginate: was ~3,400 buttons/render
+        self._refresh_fp = None   # epoch fingerprint of last render
         super().__init__(game, main_window, parent)
 
     # -- build ----------------------------------------------------------
@@ -1404,7 +1447,7 @@ class FreeAgentsScreen(BaseScreen):
         cmp_row.addWidget(self._cmp_btn)
         pl.addLayout(cmp_row)
         self._cmp_note = QLabel("")
-        self._cmp_note.setStyleSheet("color: #eab308; font-size: 12px;")
+        style_text(self._cmp_note, "warn", 12)
         pl.addWidget(self._cmp_note)
 
         self._fa_scroll = QScrollArea()
@@ -1477,12 +1520,7 @@ class FreeAgentsScreen(BaseScreen):
             b.setCheckable(True)
             b.setChecked(key == "ALL")
             b.setProperty("pill_key", key)
-            b.setStyleSheet(
-                "QPushButton { padding: 4px 12px; border-radius: 12px; "
-                "border: 1px solid #2a3350; background: #141b2e; "
-                "color: #9aa4b8; }"
-                "QPushButton:checked { background: #3B82F6; color: white; "
-                "border: 1px solid #3B82F6; font-weight: 700; }")
+            b.setObjectName("chip-btn")
             b.toggled.connect(
                 lambda checked, k=key: on_change(k) if checked else None)
             group.addButton(b)
@@ -1496,23 +1534,23 @@ class FreeAgentsScreen(BaseScreen):
         return card
 
     def _card_body(self, card):
-        while card.layout().count():
-            child = card.layout().takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        clear_layout(card.layout())
 
     # -- players tab ----------------------------------------------------
 
     def _on_pos_filter(self, key):
         self._pos_filter = key
+        self._fa_shown = 60
         self._render_players()
 
     def _on_type_filter(self, key):
         self._type_filter = key
+        self._fa_shown = 60
         self._render_players()
 
     def _on_sort(self, _i):
         self._sort = self._sort_combo.currentData()
+        self._fa_shown = 60
         self._render_players()
 
     def _matches_pos(self, short):
@@ -1538,8 +1576,8 @@ class FreeAgentsScreen(BaseScreen):
         return rows
 
     def _ovr_badge(self, ovr):
-        color = "#3fb950" if ovr >= 80 else ("#eab308" if ovr >= 60
-                                            else "#e5484d")
+        color = TOKENS["good"] if ovr >= 80 else (TOKENS["warn"] if ovr >= 60
+                                            else TOKENS["danger"])
         lab = QLabel(str(ovr))
         lab.setMinimumWidth(52)
         lab.setAlignment(Qt.AlignCenter)
@@ -1547,26 +1585,34 @@ class FreeAgentsScreen(BaseScreen):
         f.setPointSize(20)
         f.setBold(True)
         lab.setFont(f)
-        lab.setStyleSheet(f"color: {color};")
+        style_text(lab, color)
         return lab
 
     def _render_players(self):
-        while self._fa_list.count():
-            child = self._fa_list.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        clear_layout(self._fa_list)
         rows = self._filtered_rows()
         n = len(rows)
+        shown = rows[:self._fa_shown]
         self._count_lbl.setText(
-            f"{n} player{'s' if n != 1 else ''} available")
+            f"{n} player{'s' if n != 1 else ''} available"
+            + (f" (showing {len(shown)})" if n > len(shown) else ""))
         if not rows:
             empty = QLabel("No free agents match the current filters.")
-            empty.setStyleSheet("color: #8b95ab;")
+            style_text(empty, "muted2")
             self._fa_list.addWidget(empty)
-        for r in rows:
+        for r in shown:
             self._fa_list.addWidget(self._player_card(r))
+        if n > len(shown):
+            more = QPushButton(
+                f"Show more ({n - len(shown)} more free agents)")
+            more.clicked.connect(self._show_more_fa)
+            self._fa_list.addWidget(more)
         self._fa_list.addStretch()
         self._paint_cmp()
+
+    def _show_more_fa(self):
+        self._fa_shown += 60
+        self._render_players()
 
     def _player_card(self, r):
         card = QWidget()
@@ -1577,11 +1623,19 @@ class FreeAgentsScreen(BaseScreen):
         info = QVBoxLayout()
         info.setSpacing(2)
         name = QLabel(f"{r['name']}  [{r['fa_type']}]")
-        name.setStyleSheet("font-weight: 700; font-size: 14px;")
+        style_text(name, None, 14, 700)
+        name.setToolTip("Click for player profile")
+        name.setCursor(Qt.PointingHandCursor)
+        from .base import left_click
+        _pl = r.get("player")
+        if _pl is not None:
+            name.mousePressEvent = left_click(
+                lambda pl=_pl: self.main_window.show_player(pl)
+                if self.main_window else None)
         info.addWidget(name)
         sub = QLabel(f"{r['position']} · Age {r['age']} · Asking "
                      f"{_fmt_money(r['ask'])}/yr")
-        sub.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(sub, "muted2", 12)
         info.addWidget(sub)
         row.addLayout(info, 1)
         offer = QPushButton("Offer")
@@ -1619,12 +1673,15 @@ class FreeAgentsScreen(BaseScreen):
         n = len(self._cmp)
         self._cmp_btn.setText(f"Compare Selected ({n})")
         self._cmp_btn.setEnabled(n > 0)
+        self._cmp_btn.setToolTip(
+            "Compare the ticked players side by side" if n else
+            "Tick Compare on up to 3 players first")
 
     def _open_compare(self):
         if not self._cmp:
             return
         dlg = CompareDialog(self.game, list(self._cmp), self)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     # -- staff tab ------------------------------------------------------
 
@@ -1632,10 +1689,7 @@ class FreeAgentsScreen(BaseScreen):
         self._render_staff()
 
     def _render_staff(self):
-        while self._staff_list.count():
-            child = self._staff_list.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        clear_layout(self._staff_list)
         q = self._staff_search.text().strip().lower()
         dept = self._staff_dept.currentData()
         rows = []
@@ -1645,9 +1699,10 @@ class FreeAgentsScreen(BaseScreen):
             if q and q not in s["name"].lower():
                 continue
             rows.append(s)
+        rows = rows[:60]  # paginate (widget-storm class)
         if not rows:
             empty = QLabel("No free-agent staff found.")
-            empty.setStyleSheet("color: #8b95ab;")
+            style_text(empty, "muted2")
             self._staff_list.addWidget(empty)
         for s in rows:
             card = QWidget()
@@ -1658,11 +1713,11 @@ class FreeAgentsScreen(BaseScreen):
             info = QVBoxLayout()
             info.setSpacing(2)
             name = QLabel(s["name"])
-            name.setStyleSheet("font-weight: 700; font-size: 14px;")
+            style_text(name, None, 14, 700)
             info.addWidget(name)
             sub = QLabel(f"{s['role']} · {s['department']} · "
                          f"{s['experience']} yrs exp · Age {s['age']}")
-            sub.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(sub, "muted2", 12)
             info.addWidget(sub)
             row.addLayout(info, 1)
             hire = QPushButton("Hire")
@@ -1676,7 +1731,7 @@ class FreeAgentsScreen(BaseScreen):
     def _open_hire(self, staff_row):
         dlg = HireDialog(self.game, staff_row,
                          on_done=self.refresh, parent=self)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     # -- market tab -----------------------------------------------------
 
@@ -1732,14 +1787,14 @@ class FreeAgentsScreen(BaseScreen):
         """Open the offer dialog for a free agent."""
         p = _find_fa(self.game, pid)
         if p is None:
-            QMessageBox.warning(self, "Free agents",
+            modal.warning(self, "Free agents",
                                 "That player is no longer a free agent.")
             self.refresh()
             return
         dlg = OfferDialog(self.game, _pid(p), self)
         dlg.negotiation_requested.connect(self._open_negotiation)
         dlg.finished.connect(lambda _r: self.refresh())
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def set_offer_player(self, player_id):
         """Deep-link equivalent of the web ?offer=<id>: open the offer
@@ -1749,12 +1804,12 @@ class FreeAgentsScreen(BaseScreen):
 
     def _open_analysis(self, pid):
         dlg = AnalysisDialog(self.game, pid, self)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _open_negotiation(self, pid):
         dlg = NegotiationDialog(self.game, pid, self)
         dlg.finished.connect(lambda _r: self.refresh())
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _open_frenzy(self):
         # Single path: the registered FA Frenzy screen (fa_frenzy).
@@ -1767,8 +1822,25 @@ class FreeAgentsScreen(BaseScreen):
     def refresh(self):
         """Reload pools from the game object. Called on navigation."""
         try:
-            self._fa_rows = [_fa_row(self.game, p)
-                             for p in _fa_pool(self.game)]
+            pool = _fa_pool(self.game)
+            gm = getattr(self.game, "game_manager", None) or self.game
+            team = _user_team(self.game)
+            # Beta9 perf: epoch-skip below only skipped the widget
+            # rebuild; asks for the whole pool recomputed first.
+            # Reuse rows when date/pool/user-roster/cap are unchanged
+            # (signings/trades/day-advance all move the key).
+            rows_key = (
+                str(getattr(gm, "current_date", "")),
+                hash(tuple(_pid(p) for p in pool)),
+                id(team),
+                hash(tuple(_pid(p) for p in
+                           (getattr(team, "roster", None) or []))),
+                _live_cap(self.game),
+            )
+            if rows_key != getattr(self, "_fa_rows_key", None):
+                ctx = {}
+                self._fa_rows = [_fa_row(self.game, p, ctx) for p in pool]
+                self._fa_rows_key = rows_key
         except Exception:
             self._fa_rows = []
         try:
@@ -1781,6 +1853,21 @@ class FreeAgentsScreen(BaseScreen):
             self._banner_btn.setVisible(_frenzy_active(self.game))
         except Exception:
             self._banner_btn.setVisible(False)
+        # Epoch skip: revisiting with unchanged pool/date must not
+        # rebuild thousands of widgets (3.22s revisit). Fingerprint is
+        # cheap row identity, not rendered widgets.
+        try:
+            gm = getattr(self.game, "game_manager", None) or self.game
+            fp = (id(self.game),
+                  str(getattr(gm, "current_date", "")),
+                  hash(tuple((r["id"], r["ask"], r["overall"])
+                             for r in self._fa_rows)),
+                  hash(tuple(s["name"] for s in self._staff_rows)))
+        except Exception:
+            fp = None
+        if fp is not None and fp == self._refresh_fp:
+            return
+        self._refresh_fp = fp
         self._render_players()
         self._render_staff()
         self._render_market()

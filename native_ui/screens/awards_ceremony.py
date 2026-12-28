@@ -22,8 +22,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 def _gm(game):
@@ -226,33 +227,30 @@ class AwardsCeremonyScreen(BaseScreen):
         scroll.setWidget(inner)
 
         self._kicker = QLabel("")
-        self._kicker.setStyleSheet(
-            "color: #9aa4b8; font-size: 12px; letter-spacing: 2px;")
+        style_text(self._kicker, "muted", 12, None, extra="letter-spacing: 2px;")
         self._kicker.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._kicker)
 
         self._progress = QLabel("")
-        self._progress.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._progress, "muted", 13)
         self._progress.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._progress)
 
         self._dots = QLabel("")
         self._dots.setAlignment(Qt.AlignCenter)
-        self._dots.setStyleSheet("font-size: 14px;")
+        style_text(self._dots, None, 14)
         layout.addWidget(self._dots)
 
         self._trophy = QLabel("")
         self._trophy.setAlignment(Qt.AlignCenter)
-        self._trophy.setStyleSheet(
-            "font-size: 24px; font-weight: 800; color: #e8b34b;")
+        style_text(self._trophy, "gold", 24, 800)
         self._trophy.setWordWrap(True)
         layout.addWidget(self._trophy)
 
         self._flavor = QLabel("")
         self._flavor.setAlignment(Qt.AlignCenter)
         self._flavor.setWordWrap(True)
-        self._flavor.setStyleSheet(
-            "color: #cdd6e4; font-size: 14px; font-style: italic;")
+        style_text(self._flavor, "text_soft", 14, None, italic=True)
         layout.addWidget(self._flavor)
 
         self._body = QFrame()
@@ -282,8 +280,9 @@ class AwardsCeremonyScreen(BaseScreen):
         self._idx = 0
         self._revealed = False
         self._season = ""
-
-        self.refresh()
+        self._script_key = None
+        # Beta9 perf: no refresh here -- show_screen refreshes on
+        # construct (ceremony script compute ran twice first visit).
 
     # -- data ---------------------------------------------------------
     def refresh(self):
@@ -292,7 +291,32 @@ class AwardsCeremonyScreen(BaseScreen):
             self._render_empty("No league data.")
             return
         self._season = _season_label(league)
-        self._script = _ceremony_script(self.game, league) or []
+        # Beta9 perf: ceremony script recomputed every refresh
+        # (~2s: every award race over every roster player). Cache
+        # keyed on everything the races read that sim/trades change:
+        # date, season, league GP/points totals, roster membership.
+        # Player stats only move when games sim (GP/points move) --
+        # same key, same script, exact render.
+        gm = _gm(self.game)
+        teams = safe_call(lambda: list(league.teams), [],
+                          context="awards_ceremony/cache_key") or []
+        key = (
+            id(league),
+            safe_call(lambda: int(getattr(league, "season_year", 0) or 0), 0,
+                      context="awards_ceremony/cache_key"),
+            str(safe_call(lambda: getattr(gm, "current_date", None),
+                          context="awards_ceremony/cache_key")),
+            sum(int(getattr(t, "games_played", 0) or 0) for t in teams),
+            sum(int(getattr(t, "points", 0) or 0) for t in teams),
+            hash(tuple(
+                (getattr(t, "team_name", ""),
+                 tuple(getattr(p, "id", None)
+                       for p in (getattr(t, "roster", None) or [])))
+                for t in teams)),
+        )
+        if key != getattr(self, "_script_key", None):
+            self._script = _ceremony_script(self.game, league) or []
+            self._script_key = key
         self._idx = 0
         self._revealed = False
         if not self._script:
@@ -303,11 +327,7 @@ class AwardsCeremonyScreen(BaseScreen):
 
     # -- rendering ----------------------------------------------------
     def _clear_body(self):
-        while self._body_layout.count():
-            item = self._body_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._body_layout)
 
     def _render_empty(self, text):
         self._kicker.setText("")
@@ -317,9 +337,12 @@ class AwardsCeremonyScreen(BaseScreen):
         self._flavor.setText("")
         self._clear_body()
         lbl = QLabel(text)
-        lbl.setStyleSheet("color: #6b7488; font-size: 16px;")
+        style_text(lbl, "faint", 16)
         lbl.setAlignment(Qt.AlignCenter)
         self._body_layout.addWidget(lbl)
+        from .base import empty_state_panels
+        self._body_layout.addWidget(empty_state_panels(
+            self.game, "The club chasing those trophies:"))
         self._reveal_btn.setVisible(False)
         self._next_btn.setVisible(False)
         self._all_btn.setVisible(False)
@@ -337,11 +360,11 @@ class AwardsCeremonyScreen(BaseScreen):
         dots = []
         for i in range(len(script)):
             if i < idx:
-                dots.append('<span style="color:#22c55e">●</span>')
+                dots.append(f'<span style="color:{TOKENS["good"]}">●</span>')
             elif i == idx:
-                dots.append('<span style="color:#e8b34b">●</span>')
+                dots.append(f'<span style="color:{TOKENS["gold"]}">●</span>')
             else:
-                dots.append('<span style="color:#3a4356">●</span>')
+                dots.append(f'<span style="color:{TOKENS["border_strong"]}">●</span>')
         self._dots.setText(" ".join(dots))
         self._trophy.setText(str(e.get("trophy", "")))
         self._flavor.setText(str(e.get("flavor", "")))
@@ -350,8 +373,7 @@ class AwardsCeremonyScreen(BaseScreen):
 
         # Finalists (winner stays hidden until revealed)
         ftitle = QLabel("The finalists are…")
-        ftitle.setStyleSheet(
-            "font-size: 15px; font-weight: 700; color: #f2f4f8;")
+        style_text(ftitle, "text", 15, 700)
         ftitle.setAlignment(Qt.AlignCenter)
         self._body_layout.addWidget(ftitle)
 
@@ -360,7 +382,7 @@ class AwardsCeremonyScreen(BaseScreen):
         finals = e.get("finalists", []) or []
         if not finals:
             none_lbl = QLabel("Finalists to be announced.")
-            none_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(none_lbl, "muted", 13)
             none_lbl.setAlignment(Qt.AlignCenter)
             self._body_layout.addWidget(none_lbl)
         for f in finals[:3]:
@@ -368,13 +390,12 @@ class AwardsCeremonyScreen(BaseScreen):
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             nl = QLabel(str(f.get("name", "?")))
-            nl.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #f2f4f8;")
+            style_text(nl, "text", 14, 700)
             nl.setAlignment(Qt.AlignCenter)
             nl.setWordWrap(True)
             cl.addWidget(nl)
             sub = QLabel(f"{f.get('team', '')} · {f.get('stats', '')}")
-            sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(sub, "muted", 13)
             sub.setAlignment(Qt.AlignCenter)
             sub.setWordWrap(True)
             cl.addWidget(sub)
@@ -385,8 +406,7 @@ class AwardsCeremonyScreen(BaseScreen):
 
         if self._revealed:
             wtitle = QLabel("AND THE WINNER IS…")
-            wtitle.setStyleSheet(
-                "font-size: 15px; font-weight: 800; color: #e8b34b;")
+            style_text(wtitle, "gold", 15, 800)
             wtitle.setAlignment(Qt.AlignCenter)
             self._body_layout.addWidget(wtitle)
             w = e.get("winner", {})
@@ -394,17 +414,16 @@ class AwardsCeremonyScreen(BaseScreen):
             wcard.setObjectName("tile")
             wcl = QVBoxLayout(wcard)
             glyph = QLabel("🏆")
-            glyph.setStyleSheet("font-size: 44px;")
+            style_text(glyph, None, 44)
             glyph.setAlignment(Qt.AlignCenter)
             wcl.addWidget(glyph)
             wname = QLabel(str(w.get("name", "")))
-            wname.setStyleSheet(
-                "font-size: 22px; font-weight: 800; color: #e8b34b;")
+            style_text(wname, "gold", 22, 800)
             wname.setAlignment(Qt.AlignCenter)
             wname.setWordWrap(True)
             wcl.addWidget(wname)
             wsub = QLabel(f"{w.get('team', '')} · {w.get('stats', '')}")
-            wsub.setStyleSheet("color: #cdd6e4; font-size: 14px;")
+            style_text(wsub, "text_soft", 14)
             wsub.setAlignment(Qt.AlignCenter)
             wsub.setWordWrap(True)
             wcl.addWidget(wsub)
@@ -413,8 +432,7 @@ class AwardsCeremonyScreen(BaseScreen):
                 vs = QLabel(story)
                 vs.setWordWrap(True)
                 vs.setAlignment(Qt.AlignCenter)
-                vs.setStyleSheet(
-                    "color: #9aa4b8; font-size: 13px; font-style: italic;")
+                style_text(vs, "muted", 13, None, italic=True)
                 wcl.addWidget(vs)
             self._body_layout.addWidget(wcard)
 
@@ -456,6 +474,11 @@ class AwardsCeremonyScreen(BaseScreen):
     # -- controls -----------------------------------------------------
     def _reveal(self):
         self._revealed = True
+        try:
+            from native_ui.sound_hooks import play
+            play("crowd")
+        except Exception:
+            pass
         self._render_step()
 
     def _next(self):

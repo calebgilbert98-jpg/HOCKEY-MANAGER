@@ -54,7 +54,8 @@ MAX_PER_FAMILY = 2
 
 DEFAULT_RUMOR_COUNT = 8
 
-_cache = {}          # (date_iso, count) -> list[str]
+_cache = {}          # (date_iso, count, seed, nonce) -> list[str];
+# bounded: prior dates evicted on store, hard cap 32 (lane D)
 _fresh_nonce = [0]   # bumped by fresh=True so Refresh files new stories
 
 
@@ -892,7 +893,13 @@ def generate_rumors(deadline_manager=None, game_manager=None, league=None,
         game_manager=gm, league=league, deadline_manager=deadline_manager,
         count=count, seed=seed, fresh=fresh, date_iso=iso)]
     if not fresh and seed is None:
+        # Date eviction + hard cap (fresh-audit lane D): only the
+        # current in-game day's batch is ever read back.
+        for _k in [k for k in _cache if k[0] != iso]:
+            del _cache[_k]
         _cache[key] = list(out)
+        while len(_cache) > 32:  # bound: one entry per day/count
+            _cache.pop(next(iter(_cache)))
     return out
 
 

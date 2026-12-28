@@ -3,8 +3,16 @@
 Native Qt port of the mainline ``sim_progress.py`` and ``day_sim_loading.py``.
 
 Two progress surfaces:
-  * ``SimProgressDialog`` -- modal dialog with a determinate progress bar
-    and Cancel button. Two modes:
+  * ``SimProgressDialog`` -- modal dialog with a progress bar and Cancel
+    button. PROGRESS TRUTH (pass5, beta24 footage: modal showed 0% for a
+    whole ~240s single-day advance -- a human-trust fail): the bar is
+    INDETERMINATE (no percent claimed) until a caller reports an actual
+    work fraction via ``update(fraction, ...)``; only then does it show
+    that fraction as a percent. A worker that never reports (single-day
+    Continue: simulate_day is monolithic, no fraction exists) therefore
+    shows an honest indeterminate bar + elapsed clock, never a frozen
+    lying 0%. ``update(None, status)`` is a status-only heartbeat. Two
+    modes:
       - synchronous: caller pumps ``dlg.update(fraction, status)`` between
         sim steps so the app shows live progress instead of freezing;
       - threaded (``run_threaded``): the sim runs in a worker thread while
@@ -23,6 +31,7 @@ must never block the sim itself.
 """
 import os
 import queue
+import time
 import threading
 from datetime import datetime
 
@@ -33,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -82,25 +92,42 @@ class SimProgressDialog(QDialog):
         self._status_lbl = QLabel(status)
         self._status_lbl.setWordWrap(True)
         self._status_lbl.setAlignment(Qt.AlignCenter)
-        self._status_lbl.setStyleSheet("color: #E8ECF1; font-size: 13px;")
+        style_text(self._status_lbl, "text", 13)
         layout.addWidget(self._status_lbl)
 
+        # Pass5 laneD modal-truth fix (beta24 footage: Continue modal
+        # sat at 0% for a whole advance -- the single-day worker
+        # reports no fraction, so a determinate 0% was a lying label
+        # and a human-trust fail). Start INDETERMINATE with no percent
+        # claim; only a real update(fraction) from the worker makes
+        # it determinate. An elapsed ticker proves liveness honestly.
+        self._determinate = False
+        self._fraction = None  # no work fraction reported: claim none
+        self._started = time.monotonic()
         self._bar = QProgressBar()
-        self._bar.setRange(0, 100)
-        self._bar.setValue(0)
-        self._bar.setTextVisible(True)
+        self._bar.setRange(0, 0)
+        self._bar.setTextVisible(False)
         self._bar.setStyleSheet(
-            "QProgressBar { border: 1px solid #2a2f3a; border-radius: 4px;"
-            " background: #1a1d24; height: 22px; text-align: center;"
-            " color: #E8ECF1; font-size: 12px; }"
-            "QProgressBar::chunk { background: #3B82F6; border-radius: 3px; }"
+            f"QProgressBar {{ border: 1px solid {TOKENS["border_strong"]}; border-radius: 4px;"
+            f" background: {TOKENS["panel"]}; height: 22px; text-align: center;"
+            f" color: {TOKENS["text"]}; font-size: 12px; }}"
+            f"QProgressBar::chunk {{ background: {TOKENS["accent"]}; border-radius: 3px; }}"
         )
         layout.addWidget(self._bar)
+
+        self._elapsed_lbl = QLabel("Elapsed 0:00 \u2014 working\u2026")
+        self._elapsed_lbl.setAlignment(Qt.AlignCenter)
+        style_text(self._elapsed_lbl, "muted", 11)
+        layout.addWidget(self._elapsed_lbl)
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(500)
+        self._elapsed_timer.timeout.connect(self._tick_elapsed)
+        self._elapsed_timer.start()
 
         warn_lbl = QLabel(warning)
         warn_lbl.setWordWrap(True)
         warn_lbl.setAlignment(Qt.AlignCenter)
-        warn_lbl.setStyleSheet("color: #8B93A5; font-size: 11px;")
+        style_text(warn_lbl, "muted", 11)
         layout.addWidget(warn_lbl)
 
         if self._cancelable:
@@ -112,6 +139,20 @@ class SimProgressDialog(QDialog):
             btn_row.addWidget(cancel_btn)
             btn_row.addStretch()
             layout.addLayout(btn_row)
+
+    def _tick_elapsed(self):
+        try:
+            secs = int(time.monotonic() - self._started)
+            self._elapsed_lbl.setText(
+                f"Elapsed {secs // 60}:{secs % 60:02d} \u2014 working\u2026")
+        except Exception:
+            pass
+
+    @property
+    def fraction(self):
+        """Last actual work fraction reported, or None if none was.
+        None means the bar is (honestly) indeterminate."""
+        return self._fraction
 
     def _on_cancel(self):
         """User hit Cancel: the worker finishes the current step, then stops."""
@@ -129,12 +170,23 @@ class SimProgressDialog(QDialog):
     def was_cancelled(self):
         return self._cancel_event.is_set()
 
-    def update(self, fraction, status=None):
+    def update(self, fraction=None, status=None):
         """Advance the bar (0.0-1.0) and pump the UI. Safe to call often."""
         if self._closed:
             return
         try:
-            pct = max(0.0, min(1.0, float(fraction))) * 100.0
+            if fraction is None:
+                # Status-only heartbeat: stay indeterminate, claim no %.
+                if status is not None:
+                    self._status_lbl.setText(str(status))
+                self._tick_elapsed()
+                return
+            self._fraction = max(0.0, min(1.0, float(fraction)))
+            pct = self._fraction * 100.0
+            if not self._determinate:
+                self._determinate = True
+                self._bar.setRange(0, 100)
+                self._bar.setTextVisible(True)
             self._bar.setValue(int(pct))
             if status is not None:
                 self._status_lbl.setText(str(status))
@@ -150,6 +202,10 @@ class SimProgressDialog(QDialog):
             return
         self._closed = True
         try:
+            self._elapsed_timer.stop()
+        except Exception:
+            pass
+        try:
             super().close()
         except Exception:
             pass
@@ -157,6 +213,10 @@ class SimProgressDialog(QDialog):
     # QDialog.closeEvent -> mark closed so update() becomes a no-op.
     def closeEvent(self, event):
         self._closed = True
+        try:
+            self._elapsed_timer.stop()
+        except Exception:
+            pass
         super().closeEvent(event)
 
 
@@ -193,9 +253,11 @@ def run_threaded(parent, title, worker, on_done=None,
 
     q = queue.Queue()
 
-    def progress(fraction, status_text=None):
+    def progress(fraction=None, status_text=None):
         try:
-            q.put(("progress", float(fraction), status_text))
+            q.put(("progress",
+                   None if fraction is None else float(fraction),
+                   status_text))
         except Exception:
             pass
 
@@ -347,9 +409,7 @@ class DaySimLoadingOverlay(QWidget):
         self.setWindowFlags(
             Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setStyleSheet(
-            "background: #1e1e24; border: 1px solid #2a2f3a;"
-            " border-radius: 8px;")
+        style_text(self, None, None, None, extra=f"background: {TOKENS['panel']}; border: 1px solid {TOKENS['border_strong']}; border-radius: 8px;")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
@@ -358,8 +418,7 @@ class DaySimLoadingOverlay(QWidget):
         self._status_lbl = QLabel("Starting...")
         self._status_lbl.setWordWrap(True)
         self._status_lbl.setAlignment(Qt.AlignCenter)
-        self._status_lbl.setStyleSheet(
-            "color: #E8ECF1; font-size: 13px; border: none;")
+        style_text(self._status_lbl, "text", 13, None, extra="border: none;")
         layout.addWidget(self._status_lbl)
 
         self._bar = QProgressBar()
@@ -367,9 +426,9 @@ class DaySimLoadingOverlay(QWidget):
         self._bar.setTextVisible(False)
         self._bar.setFixedHeight(10)
         self._bar.setStyleSheet(
-            "QProgressBar { border: none; background: #2a2f3a;"
+            f"QProgressBar {{ border: none; background: {TOKENS["border_strong"]};"
             " border-radius: 5px; }"
-            "QProgressBar::chunk { background: #3B82F6; border-radius: 5px; }"
+            f"QProgressBar::chunk {{ background: {TOKENS["accent"]}; border-radius: 5px; }}"
         )
         layout.addWidget(self._bar)
 
@@ -411,8 +470,7 @@ class DaySimLoadingOverlay(QWidget):
             if on and self._hint_lbl is None:
                 self._hint_lbl = QLabel("Auto-advancing \u2014 press ESC to stop")
                 self._hint_lbl.setAlignment(Qt.AlignCenter)
-                self._hint_lbl.setStyleSheet(
-                    "color: #8B93A5; font-size: 11px; border: none;")
+                style_text(self._hint_lbl, "muted", 11, None, extra="border: none;")
                 self.layout().addWidget(self._hint_lbl)
                 self.setFixedSize(self._W, self._H_AUTO)
             elif not on and self._hint_lbl is not None:

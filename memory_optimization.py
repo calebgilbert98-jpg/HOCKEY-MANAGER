@@ -105,10 +105,13 @@ class MemoryMonitor:
         self.monitor_thread: Optional[threading.Thread] = None
         self.last_error_time = 0  # Track last error to prevent spam
         self.error_cooldown = 60  # Only show errors every 60 seconds
-        self.thresholds = {
-            'warning': 80.0,  # Warning at 80% memory usage
-            'critical': 90.0  # Critical at 90% memory usage
-        }
+        # Process RSS budget (MB), NOT system %: on a shared VM/other
+        # apps, system 97% fired critical x10 while this process was
+        # fine and GC-thrashed. System % only counts if we are a major
+        # contributor (>25% of RAM) AND over budget.
+        self.rss_budget_mb = 2500.0
+        self.thresholds = {'warning': 80.0, 'critical': 90.0}
+        self._level = None; self._last_warn = 0.0
         self.callbacks = {
             'warning': [],
             'critical': []
@@ -162,31 +165,65 @@ class MemoryMonitor:
                     memory_percent=virtual_memory.percent
                 )
             else:
-                # Fallback memory stats (basic estimation for Windows)
+                # Fallback (no psutil): measure, don't invent. The old
+                # fallback assumed 8GB total and multiplied process RSS
+                # by 10 for "used", so a 3.8GB peak reported 460%
+                # "usage" and fired aggressive GC every 30s forever
+                # (ru_maxrss is a peak -- it can never come back down).
+                # Now: current RSS from /proc, system total/available
+                # from /proc/meminfo, percent is the real system
+                # figure clamped to 0-100, exactly like the psutil path.
                 import os
-                
-                # Try to get memory usage from resource module (Unix-like systems only)
-                python_memory_mb = 0
+
+                python_memory_mb = 0.0
                 try:
-                    import resource
-                    python_memory_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                    # On Linux, ru_maxrss is in KB, on macOS it's in bytes
-                    if os.name == 'posix':
-                        python_memory_mb = python_memory_kb / 1024
-                    else:
-                        python_memory_mb = python_memory_kb / (1024 * 1024)
-                except ImportError:
-                    # Windows doesn't have resource module, use basic estimation
-                    python_memory_mb = 100  # Basic estimate
+                    with open("/proc/self/status") as _fh:
+                        for _line in _fh:
+                            if _line.startswith("VmRSS:"):
+                                python_memory_mb = \
+                                    int(_line.split()[1]) / 1024
+                                break
                 except Exception:
-                    python_memory_mb = 0
-                
-                # Estimate system memory (basic fallback)
-                total_memory_mb = 8192  # Assume 8GB default
-                used_memory_mb = max(python_memory_mb * 10, 1024)  # Rough estimate
-                available_memory_mb = total_memory_mb - used_memory_mb
-                memory_percent = (used_memory_mb / total_memory_mb) * 100
-                
+                    pass
+                if not python_memory_mb:
+                    try:
+                        import resource
+                        _kb = resource.getrusage(
+                            resource.RUSAGE_SELF).ru_maxrss
+                        # Linux: KB; macOS: bytes. Peak, not current --
+                        # only a last resort when /proc is unavailable.
+                        python_memory_mb = (_kb / 1024 if os.name == "posix"
+                                            and _kb < 10_000_000
+                                            else _kb / (1024 * 1024))
+                    except Exception:
+                        python_memory_mb = 100.0
+
+                total_memory_mb = 0.0
+                available_memory_mb = 0.0
+                try:
+                    _info = {}
+                    with open("/proc/meminfo") as _fh:
+                        for _line in _fh:
+                            _k, _, _v = _line.partition(":")
+                            _info[_k.strip()] = int(_v.split()[0]) / 1024
+                    total_memory_mb = _info.get("MemTotal", 0.0)
+                    available_memory_mb = _info.get(
+                        "MemAvailable", _info.get("MemFree", 0.0))
+                except Exception:
+                    pass
+                if total_memory_mb <= 0:
+                    # Unknown system (e.g. Windows without psutil):
+                    # report the process against an assumed 8GB with
+                    # NO multiplier, so percent stays honest and <=100.
+                    total_memory_mb = 8192.0
+                    available_memory_mb = max(
+                        0.0, total_memory_mb - python_memory_mb)
+                used_memory_mb = max(
+                    0.0, total_memory_mb - available_memory_mb)
+                memory_percent = max(0.0, min(
+                    100.0, (used_memory_mb / total_memory_mb) * 100
+                    if total_memory_mb else 0.0))
+
                 return MemoryStats(
                     total_memory_mb=total_memory_mb,
                     used_memory_mb=used_memory_mb,
@@ -203,11 +240,19 @@ class MemoryMonitor:
             return MemoryStats(0, 0, 0, 0, 0)
     
     def _check_thresholds(self, stats: MemoryStats):
-        """Check if memory usage exceeds thresholds"""
-        if stats.memory_percent >= self.thresholds['critical']:
-            self._trigger_callbacks('critical', stats)
-        elif stats.memory_percent >= self.thresholds['warning']:
-            self._trigger_callbacks('warning', stats)
+        rss = stats.python_memory_mb or 0.0
+        share = (rss/stats.total_memory_mb*100) if stats.total_memory_mb else 0.0
+        if rss >= self.rss_budget_mb*1.4 or (rss>=self.rss_budget_mb and share>=25):
+            level='critical'
+        elif rss >= self.rss_budget_mb:
+            level='warning'
+        else:
+            level=None
+        # Hysteresis + rate limit: one warning per level change / 10 min.
+        now=time.time()
+        if level and (level!=self._level or now-self._last_warn>600):
+            self._last_warn=now; self._trigger_callbacks(level, stats)
+        self._level=level
     
     def _trigger_callbacks(self, level: str, stats: MemoryStats):
         """Trigger callbacks for memory threshold events"""
@@ -299,13 +344,13 @@ class MemoryOptimizer:
     
     def _on_memory_warning(self, stats: MemoryStats):
         """Handle memory warning threshold"""
-        print(f"Memory warning: {stats.memory_percent:.1f}% usage")
+        print(f"Memory warning: process RSS {stats.python_memory_mb:.0f} MB (system {stats.memory_percent:.1f}%)")
         if self.auto_optimize:
             self.optimize_memory(aggressive=False)
     
     def _on_memory_critical(self, stats: MemoryStats):
         """Handle memory critical threshold"""
-        print(f"Memory critical: {stats.memory_percent:.1f}% usage")
+        print(f"Memory critical: process RSS {stats.python_memory_mb:.0f} MB (system {stats.memory_percent:.1f}%)")
         if self.auto_optimize:
             self.optimize_memory(aggressive=True)
     
@@ -313,8 +358,12 @@ class MemoryOptimizer:
         """Run memory optimization strategies"""
         current_time = time.time()
         
-        # Avoid too frequent optimizations
-        if current_time - self.last_optimization < self.optimization_interval and not aggressive:
+        # Avoid too frequent optimizations. Aggressive runs get a
+        # longer leash, not a bypass: while memory stayed critical the
+        # monitor fired a full GC + cache clear every 30s tick, which
+        # thrashes without freeing anything the first pass didn't.
+        _interval = 300 if aggressive else self.optimization_interval
+        if current_time - self.last_optimization < _interval:
             return
         
         print(f"Running {'aggressive' if aggressive else 'normal'} memory optimization...")

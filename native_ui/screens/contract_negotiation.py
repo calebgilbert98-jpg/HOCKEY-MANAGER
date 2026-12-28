@@ -25,6 +25,8 @@ from PySide6.QtCore import Qt
 
 from .base import BaseScreen
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 #: Contract-term widget limits. These are LAST-RESORT fallbacks only (used
@@ -153,20 +155,18 @@ class ContractNegotiationScreen(BaseScreen):
     def _build_body(self):
         # Player header
         self._player_label = QLabel("No player selected")
-        self._player_label.setStyleSheet(
-            "font-size: 20px; font-weight: 800; color: #ffffff;")
+        style_text(self._player_label, "text_strong", 20, 800)
         self._layout.addWidget(self._player_label)
 
         self._mode_label = QLabel("")
-        self._mode_label.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._mode_label, "muted2", 13)
         self._layout.addWidget(self._mode_label)
 
         # Agent demand display
         self._demand_box = QGroupBox("Agent's Demand")
         demand_layout = QVBoxLayout(self._demand_box)
         self._demand_label = QLabel("—")
-        self._demand_label.setStyleSheet(
-            "font-size: 16px; color: #fbbf24; font-weight: 700;")
+        style_text(self._demand_label, "warn", 16, 700)
         demand_layout.addWidget(self._demand_label)
         self._layout.addWidget(self._demand_box)
 
@@ -235,8 +235,7 @@ class ContractNegotiationScreen(BaseScreen):
 
         # Cap fit preview
         self._preview_label = QLabel("")
-        self._preview_label.setStyleSheet(
-            "color: #8b95ab; font-size: 13px;")
+        style_text(self._preview_label, "muted2", 13)
         self._preview_label.setWordWrap(True)
         self._layout.addWidget(self._preview_label)
 
@@ -254,15 +253,23 @@ class ContractNegotiationScreen(BaseScreen):
         btn_row.addWidget(self._accept_btn)
 
         walk_btn = QPushButton("Walk Away")
-        walk_btn.setStyleSheet(
-            "color: #ef4444; background: transparent; border: 1px solid #ef4444;"
-            " border-radius: 6px; padding: 10px 20px;")
+        style_text(walk_btn, "danger", None, None, extra=f"background: transparent; border: 1px solid {TOKENS['danger']}; border-radius: 6px; padding: 10px 20px;")
         walk_btn.setCursor(Qt.PointingHandCursor)
         walk_btn.clicked.connect(self._on_walk)
         btn_row.addWidget(walk_btn)
 
         btn_row.addStretch()
         self._layout.addLayout(btn_row)
+        # Lane E density: idle negotiation was ~84% blank with dead
+        # controls; club/cap context panels fill and inform the offer.
+        try:
+            from .base import empty_state_panels
+            self._layout.addWidget(empty_state_panels(
+                self.game,
+                "Pick a player from Contracts or Free Agents to "
+                "negotiate. Your club context:"))
+        except Exception:
+            pass
         self._layout.addStretch()
 
     def _apply_engine_limits(self):
@@ -305,7 +312,7 @@ class ContractNegotiationScreen(BaseScreen):
                 bd = cap_breakdown(team)
                 space = bd.get("space", 0) / 1e6
                 fits = aav <= space
-                color = "#22c55e" if fits else "#ef4444"
+                color = TOKENS["good"] if fits else TOKENS["danger"]
                 self._preview_label.setText(
                     f"Total: ${total:.2f}M over {years} years. "
                     f"Cap space: ${space:.2f}M. "
@@ -351,7 +358,7 @@ class ContractNegotiationScreen(BaseScreen):
                     extension=self._is_extension),
                 (True, ""))
             if not ok:
-                QMessageBox.warning(
+                modal.warning(
                     self, "Invalid Terms", str(reason or "Invalid terms."))
                 return
             # The engine reads offer terms from person.salary and
@@ -385,7 +392,7 @@ class ContractNegotiationScreen(BaseScreen):
                     except Exception:
                         pass
         except Exception as e:
-            QMessageBox.warning(self, "Offer", f"Failed: {e}")
+            modal.warning(self, "Offer", f"Failed: {e}")
 
     def _set_bonus_rows_visible(self, visible):
         """Signing/performance bonuses only exist on ELCs (the engine's
@@ -446,14 +453,14 @@ class ContractNegotiationScreen(BaseScreen):
         """
         name = getattr(self._player, "full_name", "Player")
         if self._offer_accepted(result):
-            QMessageBox.information(
+            modal.information(
                 self, signed_title,
                 signed_text if signed_text is not None
                 else offer_outcome_text("accepted"))
             self.navigate_to("contracts")
             return True
         if result == "consideration":
-            QMessageBox.information(
+            modal.information(
                 self, "Under Consideration",
                 offer_outcome_text("consideration"))
             return False
@@ -464,10 +471,10 @@ class ContractNegotiationScreen(BaseScreen):
                 self._show_counter(counter)
                 return False
             note = result.get("note") or offer_outcome_text("rejected")
-            QMessageBox.information(self, "Rejected", str(note))
+            modal.information(self, "Rejected", str(note))
             return False
         # Falsy or unrecognized: the engine refused or blocked the offer.
-        QMessageBox.information(
+        modal.information(
             self, "Offer Not Accepted",
             offer_outcome_text("rejected") +
             " Your negotiation is still open.")
@@ -490,7 +497,7 @@ class ContractNegotiationScreen(BaseScreen):
                     min(max_sal / 1_000_000, aav)))
             self._years_slider.setValue(
                 max(min_y, min(max_y, years)))
-            QMessageBox.information(
+            modal.information(
                 self, "Counter-Offer",
                 offer_outcome_text("countered") +
                 f"\n${aav:.2f}M × {years} years.\n"
@@ -500,7 +507,7 @@ class ContractNegotiationScreen(BaseScreen):
 
     def _on_accept(self):
         if not self._player or not self._agent_ask:
-            QMessageBox.information(
+            modal.information(
                 self, "Accept",
                 "No agent offer to accept yet. Make an offer first.")
             return
@@ -533,7 +540,7 @@ class ContractNegotiationScreen(BaseScreen):
                     extension=self._is_extension),
                 (True, ""))
             if not ok:
-                QMessageBox.warning(
+                modal.warning(
                     self, "Invalid Terms", str(reason or "Invalid terms."))
                 return
             # Same contract as _on_counter: the engine reads the terms from
@@ -563,10 +570,10 @@ class ContractNegotiationScreen(BaseScreen):
                     except Exception:
                         pass
         except Exception as e:
-            QMessageBox.warning(self, "Accept", f"Failed: {e}")
+            modal.warning(self, "Accept", f"Failed: {e}")
 
     def _on_walk(self):
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Walk Away",
             "Walk away from this negotiation?",
             QMessageBox.Yes | QMessageBox.No)

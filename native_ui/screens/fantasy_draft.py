@@ -37,8 +37,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 
 # ---------------------------------------------------------------------------
@@ -583,7 +585,7 @@ class FantasyDraftScreen(BaseScreen):
     # ------------------------------------------------------------------
     def _build_body(self):
         sub = QLabel("League Event · snake-style redistribution")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(sub, "muted", 13)
         self._layout.addWidget(sub)
 
         # Status block (draft clock + turn state).
@@ -592,18 +594,17 @@ class FantasyDraftScreen(BaseScreen):
         sl = QVBoxLayout(self._status_wrap)
         sl.setSpacing(2)
         self._count_lbl = QLabel("")
-        self._count_lbl.setStyleSheet("color: #8a93a8; font-size: 12px;")
+        style_text(self._count_lbl, "muted", 12)
         sl.addWidget(self._count_lbl)
         self._kicker_lbl = QLabel("")
-        self._kicker_lbl.setStyleSheet("color: #8a93a8; font-size: 11px; "
-                                       "letter-spacing: 2px;")
+        style_text(self._kicker_lbl, "muted", 11, None, extra="letter-spacing: 2px;")
         sl.addWidget(self._kicker_lbl)
         self._big_lbl = QLabel("")
-        self._big_lbl.setStyleSheet("font-size: 18px; font-weight: bold;")
+        style_text(self._big_lbl, None, 18, "bold")
         self._big_lbl.setWordWrap(True)
         sl.addWidget(self._big_lbl)
         self._dim_lbl = QLabel("")
-        self._dim_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._dim_lbl, "muted", 13)
         self._dim_lbl.setWordWrap(True)
         sl.addWidget(self._dim_lbl)
         self._layout.addWidget(self._status_wrap)
@@ -616,7 +617,7 @@ class FantasyDraftScreen(BaseScreen):
                       "and redistributed snake-style over 40 rounds. "
                       "A safety checkpoint is taken first.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(note, "muted", 13)
         bl.addWidget(note)
         self._btn_begin = QPushButton("Begin Draft")
         self._btn_begin.setObjectName("primary-btn")
@@ -711,11 +712,7 @@ class FantasyDraftScreen(BaseScreen):
 
     @staticmethod
     def _clear(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
 
     def _current_pos_filter(self):
         btn = self._pos_group.checkedButton()
@@ -819,22 +816,22 @@ class FantasyDraftScreen(BaseScreen):
         h.setSpacing(12)
         main = QVBoxLayout()
         nm = QLabel(name)
-        nm.setStyleSheet("font-weight: bold; font-size: 14px;")
+        style_text(nm, None, 14, "bold")
         nm.setWordWrap(True)
         main.addWidget(nm)
         if sub:
             sb = QLabel(sub)
-            sb.setStyleSheet("color: #8a93a8; font-size: 12px;")
+            style_text(sb, "muted", 12)
             sb.setWordWrap(True)
             main.addWidget(sb)
         h.addLayout(main, 1)
         ov = QLabel(f"{ovr}\novr")
         ov.setAlignment(Qt.AlignCenter)
-        ov.setStyleSheet("font-weight: bold; font-size: 14px;")
+        style_text(ov, None, 14, "bold")
         h.addWidget(ov)
         if extra:
             ex = QLabel(extra)
-            ex.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(ex, "muted", 13)
             h.addWidget(ex)
         if can_pick and pid is not None:
             btn = QPushButton("Draft")
@@ -846,7 +843,7 @@ class FantasyDraftScreen(BaseScreen):
 
     def _empty_note(self, text):
         lbl = QLabel(text)
-        lbl.setStyleSheet("color: #8a93a8; font-size: 13px;")
+        style_text(lbl, "muted", 13)
         lbl.setAlignment(Qt.AlignCenter)
         return lbl
 
@@ -903,7 +900,7 @@ class FantasyDraftScreen(BaseScreen):
 
     # -- actions ----------------------------------------------------------
     def _on_begin(self):
-        confirm = QMessageBox.question(
+        confirm = modal.question(
             self, "Begin fantasy draft",
             "Begin the fantasy draft? Every NHL roster will be emptied "
             "into one draft pool (a safety checkpoint is taken first).",
@@ -916,7 +913,7 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_begin.setEnabled(True)
         self._btn_begin.setText("Begin Draft")
         if err:
-            QMessageBox.warning(self, "Draft failed", str(err))
+            modal.warning(self, "Draft failed", str(err))
         self.refresh()
         # Start polling (AI picks may need to run before the user's turn).
         st = self._state or {}
@@ -927,5 +924,5 @@ class FantasyDraftScreen(BaseScreen):
     def _on_draft(self, pid):
         err = make_fantasy_pick(self.game, pid)
         if err:
-            QMessageBox.warning(self, "Pick failed", str(err))
+            modal.warning(self, "Pick failed", str(err))
         self.refresh()

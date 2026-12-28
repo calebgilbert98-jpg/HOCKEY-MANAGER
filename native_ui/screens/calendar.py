@@ -25,9 +25,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from native_ui.theme import TOKENS, style_text
 from .schedule import _game_played_state, _results_by_date
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 
 
 def _gm(game):
@@ -135,7 +137,7 @@ class _DayDetailDialog(QDialog):
         layout.addWidget(self._title_label)
 
         self._date_label = QLabel(self._format_date(self._iso))
-        self._date_label.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._date_label, "muted2", 13)
         layout.addWidget(self._date_label)
 
         for ev in events or []:
@@ -151,9 +153,9 @@ class _DayDetailDialog(QDialog):
                 btn.setCursor(Qt.PointingHandCursor)
                 btn.setStyleSheet(
                     "QPushButton { font-size: 13px; font-weight: 700; "
-                    "color: #e8b34b; background: transparent; border: none; "
+                    f"color: {TOKENS["gold"]}; background: transparent; border: none; "
                     "text-align: left; padding: 2px; } "
-                    "QPushButton:hover { color: #f5c86e; "
+                    f"QPushButton:hover {{ color: {TOKENS["gold"]}; "
                     "text-decoration: underline; }")
                 btn.clicked.connect(
                     lambda _c=False, t=target: self._goto(t))
@@ -161,8 +163,7 @@ class _DayDetailDialog(QDialog):
                 self._event_labels.append(btn)
             else:
                 el = QLabel(f"{icon} {label}")
-                el.setStyleSheet(
-                    "font-size: 13px; font-weight: 700; color: #e8b34b;")
+                style_text(el, "gold", 13, 700)
                 el.setWordWrap(True)
                 layout.addWidget(el)
                 self._event_labels.append(el)
@@ -181,8 +182,7 @@ class _DayDetailDialog(QDialog):
         if not games:
             self._empty_label = QLabel("No games scheduled")
             self._empty_label.setAlignment(Qt.AlignCenter)
-            self._empty_label.setStyleSheet(
-                "color: #6b7488; font-size: 14px;")
+            style_text(self._empty_label, "faint", 14)
             games_layout.addWidget(self._empty_label)
         else:
             for g in games:
@@ -241,9 +241,9 @@ class _DayDetailDialog(QDialog):
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet(
             "QPushButton { font-size: 15px; font-weight: 700; "
-            "color: #ffffff; background: transparent; border: none; "
+            f"color: {TOKENS["text_strong"]}; background: transparent; border: none; "
             "padding: 0px; } "
-            "QPushButton:hover { color: #3B82F6; "
+            f"QPushButton:hover {{ color: {TOKENS["accent"]}; "
             "text-decoration: underline; }")
         btn.clicked.connect(
             lambda _c=False, t=str(team_name or ""): self._open_team(t))
@@ -367,21 +367,19 @@ class _DayDetailDialog(QDialog):
         bl.setContentsMargins(14, 10, 14, 10)
         bl.setSpacing(2)
         fh = QLabel("Team Form (Last 5)")
-        fh.setStyleSheet("font-size: 13px; font-weight: 800; color: #e8b34b;")
+        style_text(fh, "gold", 13, 800)
         bl.addWidget(fh)
         for line in self._recent_form_lines():
             fl = QLabel(line)
-            fl.setStyleSheet("font-size: 12px; color: #cdd6e4;")
+            style_text(fl, "text_soft", 12)
             bl.addWidget(fl)
         sh = QLabel(f"Season Series vs {opponent}")
-        sh.setStyleSheet(
-            "font-size: 13px; font-weight: 800; color: #e8b34b; "
-            "margin-top: 6px;")
+        style_text(sh, "gold", 13, 800, extra="margin-top: 6px;")
         sh.setWordWrap(True)
         bl.addWidget(sh)
         for line in self._season_series_lines(opponent):
             sl = QLabel(line)
-            sl.setStyleSheet("font-size: 12px; color: #cdd6e4;")
+            style_text(sl, "text_soft", 12)
             sl.setWordWrap(True)
             bl.addWidget(sl)
         return box
@@ -400,13 +398,13 @@ class _DayDetailDialog(QDialog):
         matchup_row.setContentsMargins(0, 0, 0, 0)
         away_btn = self._team_link(g.get("away", "?"))
         at_lbl = QLabel("@")
-        at_lbl.setStyleSheet("font-size: 15px; color: #9aa4b8;")
+        style_text(at_lbl, "muted", 15)
         home_btn = self._team_link(g.get("home", "?"))
         if mine:
             for b in (away_btn, home_btn):
                 b.setStyleSheet(
                     "QPushButton { font-size: 15px; font-weight: 700; "
-                    "color: #3B82F6; background: transparent; border: none; "
+                    f"color: {TOKENS["accent"]}; background: transparent; border: none; "
                     "padding: 0px; } "
                     "QPushButton:hover { text-decoration: underline; }")
         matchup_row.addWidget(away_btn)
@@ -422,7 +420,7 @@ class _DayDetailDialog(QDialog):
         else:
             score_txt = status
         score = QLabel(score_txt)
-        score.setStyleSheet("font-size: 13px; color: #9aa4b8;")
+        style_text(score, "muted", 13)
         layout.addWidget(score)
 
         self._cards.append(
@@ -445,11 +443,9 @@ class CalendarScreen(BaseScreen):
         self._banner.setObjectName("tile")
         bl = QHBoxLayout(self._banner)
         self._banner_tag = QLabel("")
-        self._banner_tag.setStyleSheet(
-            "font-size: 13px; font-weight: 800; color: #e8b34b;")
+        style_text(self._banner_tag, "gold", 13, 800)
         self._banner_text = QLabel("")
-        self._banner_text.setStyleSheet(
-            "color: #cdd6e4; font-size: 13px;")
+        style_text(self._banner_text, "text_soft", 13)
         self._banner_text.setWordWrap(True)
         self._banner_btn = QPushButton("Open Deadline Center →")
         self._banner_btn.clicked.connect(self._open_deadline)
@@ -469,12 +465,10 @@ class CalendarScreen(BaseScreen):
         self._next_btn.clicked.connect(lambda: self._shift_month(1))
         self._title_lbl = QLabel("—")
         self._title_lbl.setAlignment(Qt.AlignCenter)
-        self._title_lbl.setStyleSheet(
-            "font-size: 24px; font-weight: 800;")
+        style_text(self._title_lbl, None, 24, 800)
         kicker = QLabel("SEASON")
         kicker.setAlignment(Qt.AlignCenter)
-        kicker.setStyleSheet(
-            "color: #9aa4b8; font-size: 12px; letter-spacing: 2px;")
+        style_text(kicker, "muted", 12, None, extra="letter-spacing: 2px;")
         titlebox = QVBoxLayout()
         titlebox.addWidget(kicker)
         titlebox.addWidget(self._title_lbl)
@@ -485,23 +479,22 @@ class CalendarScreen(BaseScreen):
 
         self._sub_lbl = QLabel("")
         self._sub_lbl.setAlignment(Qt.AlignCenter)
-        self._sub_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._sub_lbl, "muted", 13)
         self._layout.addWidget(self._sub_lbl)
 
         # legend
         legend = QHBoxLayout()
         legend.addStretch()
-        for dot_color, txt in (("#3B82F6", "Your team"),
-                              ("#e8b34b", "Today")):
+        for dot_color, txt in ((TOKENS["accent"], "Your team"),
+                              (TOKENS["gold"], "Today")):
             dl = QLabel(f'<span style="color:{dot_color}">●</span> {txt}')
-            dl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(dl, "muted", 12)
             legend.addWidget(dl)
-        pre = QLabel('<span style="color:#9aa4b8">PRE</span> Preseason')
-        pre.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        pre = QLabel(f'<span style="color:{TOKENS["muted"]}">PRE</span> Preseason')
+        style_text(pre, "muted", 12)
         legend.addWidget(pre)
         hint = QLabel("Click a day for details")
-        hint.setStyleSheet(
-            "color: #6b7488; font-size: 12px; font-style: italic;")
+        style_text(hint, TOKENS['faint'], 12, None, italic=True)
         legend.addWidget(hint)
         legend.addStretch()
         self._layout.addLayout(legend)
@@ -509,11 +502,12 @@ class CalendarScreen(BaseScreen):
         # weekday header
         wd_row = QGridLayout()
         wd_row.setSpacing(4)
+        for i in range(7):
+            wd_row.setColumnStretch(i, 1)
         for i, d_ in enumerate(_WEEKDAYS):
             wl = QLabel(d_)
             wl.setAlignment(Qt.AlignCenter)
-            wl.setStyleSheet(
-                "color: #9aa4b8; font-size: 12px; font-weight: 700;")
+            style_text(wl, TOKENS['muted'], 12, 700)
             wd_row.addWidget(wl, 0, i)
         self._layout.addLayout(wd_row)
 
@@ -524,6 +518,8 @@ class CalendarScreen(BaseScreen):
         self._grid_host = QWidget()
         self._grid = QGridLayout(self._grid_host)
         self._grid.setSpacing(4)
+        for i in range(7):  # equal day columns at every width
+            self._grid.setColumnStretch(i, 1)
         self._grid.setAlignment(Qt.AlignTop)
         scroll.setWidget(self._grid_host)
         self._layout.addWidget(scroll, 1)
@@ -876,11 +872,7 @@ class CalendarScreen(BaseScreen):
 
     def _render_grid(self):
         # clear grid
-        while self._grid.count():
-            item = self._grid.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._grid)
         year, month = self._view_year, self._view_month
         self._title_lbl.setText(f"{_MONTHS[month]} {year}")
         prefix = f"{year:04d}-{month + 1:02d}-"
@@ -924,11 +916,11 @@ class CalendarScreen(BaseScreen):
                                    self._today_iso, parent=self,
                                    main_window=self.main_window,
                                    games_by_date=self._games_by_date)
-            dlg.exec()
+            modal.exec_dialog(dlg)
         except Exception as e:
             print(f"[calendar] day detail failed: {e}")
             try:
-                QMessageBox.warning(
+                modal.warning(
                     self, "Day Details",
                     f"Could not open the day details: {e}")
             except Exception:
@@ -997,15 +989,15 @@ class CalendarScreen(BaseScreen):
         cl.setContentsMargins(6, 6, 6, 6)
         cl.setSpacing(2)
         dl = QLabel(str(day_num))
-        style = "font-size: 13px; font-weight: 700; color: #cdd6e4;"
+        style = f"font-size: 13px; font-weight: 700; color: {TOKENS["text_soft"]};"
         if iso == self._today_iso:
-            style = ("font-size: 13px; font-weight: 800; color: #111827; "
-                     "background: #e8b34b; border-radius: 10px; "
+            style = (f"font-size: 13px; font-weight: 800; color: {TOKENS["surface_alt"]}; "
+                     f"background: {TOKENS["gold"]}; border-radius: 10px; "
                      "padding: 1px 6px;")
             dl.setAlignment(Qt.AlignLeft)
         if iso == self._selected_iso:
-            style = ("font-size: 13px; font-weight: 800; color: #111827; "
-                     "background: #3B82F6; border-radius: 10px; "
+            style = (f"font-size: 13px; font-weight: 800; color: {TOKENS["surface_alt"]}; "
+                     f"background: {TOKENS["accent"]}; border-radius: 10px; "
                      "padding: 1px 6px;")
             dl.setAlignment(Qt.AlignLeft)
         dl.setStyleSheet(style)
@@ -1017,9 +1009,7 @@ class CalendarScreen(BaseScreen):
         mine = [g for g in games if g["mine"]]
         if mine:
             badge = QLabel(marker)  # HOME or AWAY
-            badge.setStyleSheet(
-                "font-size: 10px; font-weight: 800; color: "
-                f"{'#3B82F6' if emphasis == 'home' else '#0ea5b7'};")
+            style_text(badge, TOKENS["accent"] if emphasis == 'home' else TOKENS["teal"], 10, 800)
             cl.addWidget(badge)
             for g in mine[:2]:
                 opp = g['opponent'] or g['away']
@@ -1028,16 +1018,18 @@ class CalendarScreen(BaseScreen):
                 row.setSpacing(2)
                 row.setContentsMargins(0, 0, 0, 0)
                 pre_lbl = QLabel(pre + (" (PRE)" if g["preseason"] else ""))
-                pre_lbl.setStyleSheet("font-size: 10px; color: #9aa4b8;")
+                style_text(pre_lbl, "muted", 10)
                 row.addWidget(pre_lbl)
                 if opp:
                     ob = QPushButton(opp)
+                    ob.setToolTip(opp)
+                    ob.setMinimumWidth(0)
                     ob.setCursor(Qt.PointingHandCursor)
                     ob.setStyleSheet(
-                        "QPushButton { font-size: 10px; color: #9aa4b8; "
+                        f"QPushButton {{ font-size: 10px; color: {TOKENS["muted"]}; "
                         "background: transparent; border: none; padding: 0px; "
                         "text-align: left; } "
-                        "QPushButton:hover { color: #3B82F6; "
+                        f"QPushButton:hover {{ color: {TOKENS["accent"]}; "
                         "text-decoration: underline; }")
                     ob.clicked.connect(
                         lambda _c=False, t=opp: self._open_team_page(t))
@@ -1048,13 +1040,12 @@ class CalendarScreen(BaseScreen):
                 cl.addWidget(cw)
         elif games:
             gl = QLabel(f"{len(games)} league")
-            gl.setStyleSheet("font-size: 11px; color: #6b7488;")
+            style_text(gl, "faint", 11)
             cl.addWidget(gl)
         elif marker:
             # Event-day badge (ASG/TDL/DRAFT/FA/XMAS/RETIRE/WC/OLY/BREAK/!).
             badge = QLabel(marker)
-            badge.setStyleSheet(
-                "font-size: 10px; font-weight: 800; color: #e8b34b;")
+            style_text(badge, "gold", 10, 800)
             cl.addWidget(badge)
         # Event markers are clickable (E-15): deadline/draft markers
         # navigate straight to the Deadline Center / Draft Day Central;
@@ -1076,9 +1067,9 @@ class CalendarScreen(BaseScreen):
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
                 "QPushButton { font-size: 10px; font-weight: 700; "
-                "color: #e8b34b; background: transparent; border: none; "
+                f"color: {TOKENS["gold"]}; background: transparent; border: none; "
                 "padding: 0px; text-align: left; } "
-                "QPushButton:hover { color: #f5c86e; "
+                f"QPushButton:hover {{ color: {TOKENS["gold"]}; "
                 "text-decoration: underline; }")
             if target:
                 btn.setToolTip(f"Open {full}")

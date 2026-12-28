@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from native_ui.theme import TOKENS, style_text
 
 
 def _fmt_money(v):
@@ -55,11 +56,10 @@ class FaFrenzyScreen(BaseScreen):
         head = QHBoxLayout()
         title_box = QVBoxLayout()
         kicker = QLabel("PUCK DYNASTY · EVENT DAY")
-        kicker.setStyleSheet("color: #8a93a8; font-size: 11px; "
-                             "letter-spacing: 2px;")
+        style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
         title_box.addWidget(kicker)
         self._tagline = QLabel("FREE AGENT FRENZY")
-        self._tagline.setStyleSheet("color: #e8ecf4; font-size: 13px;")
+        style_text(self._tagline, "text", 13)
         self._tagline.setWordWrap(True)
         title_box.addWidget(self._tagline)
         head.addLayout(title_box, 1)
@@ -82,9 +82,13 @@ class FaFrenzyScreen(BaseScreen):
             "The market opens on July 1 — check the calendar.")
         self._empty.setAlignment(Qt.AlignCenter)
         self._empty.setWordWrap(True)
-        self._empty.setStyleSheet("color: #8a93a8; font-size: 16px;")
+        style_text(self._empty, "muted", 16)
         self._empty.setVisible(False)
-        self._layout.addWidget(self._empty, 1)
+        self._layout.addWidget(self._empty)
+        self._empty_host = QWidget()
+        self._empty_lay = QVBoxLayout(self._empty_host)
+        self._empty_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._empty_host, 1)
 
         # Three-column hub (web: frenzy-cols).
         self._cols = QSplitter(Qt.Horizontal)
@@ -148,11 +152,7 @@ class FaFrenzyScreen(BaseScreen):
 
     @staticmethod
     def _clear(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
 
     def _auto_refresh(self):
         # The wire streams live during the frenzy (web parity). Guard
@@ -180,6 +180,12 @@ class FaFrenzyScreen(BaseScreen):
         active = bool(data and data.get("cards"))
         self._empty.setVisible(not active)
         self._cols.setVisible(active)
+        self._empty_host.setVisible(not active)
+        if not active:
+            from .base import clear_layout as _cl, empty_state_panels
+            _cl(self._empty_lay)
+            self._empty_lay.addWidget(empty_state_panels(
+                self.game, "Cap picture and core while the market sleeps:"))
         self._tagline.setText("FREE AGENT FRENZY" if active
                               else "FREE AGENT FRENZY")
         if active:
@@ -214,7 +220,7 @@ class FaFrenzyScreen(BaseScreen):
         for line in lines:
             lbl = QLabel(line if line else " ")
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: #c7cede; font-size: 13px;")
+            style_text(lbl, "text_soft", 13)
             self._wire_list.addWidget(lbl)
 
     def _render_ufas(self, data):
@@ -222,7 +228,7 @@ class FaFrenzyScreen(BaseScreen):
         cards = data.get("cards") or []
         if not cards:
             note = QLabel("No free agents on the market.")
-            note.setStyleSheet("color: #8a93a8; font-size: 13px;")
+            style_text(note, "muted", 13)
             self._ufas_list.addWidget(note)
             return
         for c in cards:
@@ -232,31 +238,31 @@ class FaFrenzyScreen(BaseScreen):
             fl.setSpacing(4)
             top = QHBoxLayout()
             rank = QLabel(f"#{c['rank']}")
-            rank.setStyleSheet("font-weight: bold; color: #e8b93c;")
+            style_text(rank, "gold", None, "bold")
             top.addWidget(rank)
             name = QLabel(str(c["name"]))
-            name.setStyleSheet("font-weight: bold; font-size: 14px;")
+            style_text(name, None, 14, "bold")
             name.setWordWrap(True)
             top.addWidget(name, 1)
             meta = QLabel(f"{c['position']} · Age {c['age']} · "
                           f"{c.get('fa_type', '')}")
-            meta.setStyleSheet("color: #8a93a8; font-size: 12px;")
+            style_text(meta, "muted", 12)
             top.addWidget(meta)
             fl.addLayout(top)
 
             mid = QHBoxLayout()
             tier = QLabel(str(c.get("tier") or "—"))
-            tier.setStyleSheet("color: #7cc4ff; font-size: 12px;")
+            style_text(tier, "accent_light", 12)
             mid.addWidget(tier)
             season = QLabel(str(c.get("season_line") or ""))
-            season.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(season, "muted", 12)
             season.setWordWrap(True)
             mid.addWidget(season, 1)
             fl.addLayout(mid)
 
             bot = QHBoxLayout()
             ask = QLabel(f"Ask: {_fmt_money(c.get('ask'))}/yr")
-            ask.setStyleSheet("font-size: 13px;")
+            style_text(ask, None, 13)
             bot.addWidget(ask, 1)
             offer = QPushButton("Make offer")
             offer.setObjectName("primary-btn")
@@ -272,7 +278,7 @@ class FaFrenzyScreen(BaseScreen):
         for story in (data.get("deals") or []):
             lbl = QLabel(f"• {story}")
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: #c7cede; font-size: 13px;")
+            style_text(lbl, "text_soft", 13)
             self._deals_list.addWidget(lbl)
 
     def _render_cap(self, data):
@@ -285,14 +291,14 @@ class FaFrenzyScreen(BaseScreen):
         for label, val, emph in rows:
             row = QHBoxLayout()
             lab = QLabel(label)
-            lab.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(lab, "muted", 13)
             row.addWidget(lab, 1)
             v = QLabel(_fmt_money(val))
-            v.setStyleSheet("font-weight: bold; font-size: 14px;")
+            style_text(v, None, 14, "bold")
             if emph:
                 v.setStyleSheet("font-weight: bold; font-size: 14px; "
                                 "color: %s;" % (
-                                    "#43d17c" if val >= 0 else "#e05252"))
+                                    TOKENS["good"] if val >= 0 else TOKENS["danger"]))
             row.addWidget(v)
             wrap = QWidget()
             wrap.setLayout(row)

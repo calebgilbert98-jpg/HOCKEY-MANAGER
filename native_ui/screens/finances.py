@@ -29,7 +29,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -360,9 +362,9 @@ class FinancesScreen(BaseScreen):
                           ("Salary Cap", "cap")):
             box = QVBoxLayout()
             t = QLabel(name)
-            t.setStyleSheet("color: #6b7488; font-size: 11px;")
+            style_text(t, "faint", 11)
             v = QLabel("--")
-            v.setStyleSheet("font-size: 20px; font-weight: 700;")
+            style_text(v, None, 20, 700)
             box.addWidget(t)
             box.addWidget(v)
             nums.addLayout(box, 1)
@@ -372,7 +374,7 @@ class FinancesScreen(BaseScreen):
         self._gauge.setRange(0, 100)
         hl.addWidget(self._gauge)
         self._gauge_lbl = QLabel("")
-        self._gauge_lbl.setStyleSheet("color: #6b7488; font-size: 11px;")
+        style_text(self._gauge_lbl, "faint", 11)
         hl.addWidget(self._gauge_lbl)
         self._layout.addWidget(hero)
 
@@ -430,14 +432,14 @@ class FinancesScreen(BaseScreen):
                         ("Projected space", self._proj_space)):
             box = QVBoxLayout()
             t = QLabel(name)
-            t.setStyleSheet("color: #6b7488; font-size: 11px;")
-            w.setStyleSheet("font-size: 18px; font-weight: 700;")
+            style_text(t, "faint", 11)
+            style_text(w, None, 18, 700)
             box.addWidget(t)
             box.addWidget(w)
             stats.addLayout(box, 1)
         l.addLayout(stats)
         self._proj_note = QLabel("")
-        self._proj_note.setStyleSheet("color: #6b7488; font-size: 11px;")
+        style_text(self._proj_note, "faint", 11)
         l.addWidget(self._proj_note)
         self._proj_table = _make_table(
             ["Player", "Pos", "Age", "Status", "Current", "Est. Ask"], [])
@@ -541,10 +543,10 @@ class FinancesScreen(BaseScreen):
             "2× remaining term. A bought-out player becomes a free agent and "
             "cannot be re-signed for one year.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #6b7488; font-size: 11px;")
+        style_text(note, "faint", 11)
         l.addWidget(note)
         self._buyout_window_lbl = QLabel("")
-        self._buyout_window_lbl.setStyleSheet("color: #b8860b; font-size: 11px;")
+        style_text(self._buyout_window_lbl, "warn2", 11)
         l.addWidget(self._buyout_window_lbl)
 
         split = QSplitter(Qt.Horizontal)
@@ -566,7 +568,7 @@ class FinancesScreen(BaseScreen):
         dl.addWidget(self._buyout_sched, 1)
         self._buyout_warn = QLabel("")
         self._buyout_warn.setWordWrap(True)
-        self._buyout_warn.setStyleSheet("color: #c0392b; font-size: 12px;")
+        style_text(self._buyout_warn, "danger", 12)
         dl.addWidget(self._buyout_warn)
         self._buyout_exec = QPushButton("Execute Buyout")
         self._buyout_exec.setObjectName("primary-btn")
@@ -579,7 +581,7 @@ class FinancesScreen(BaseScreen):
         l.addWidget(split)
 
         self._buyout_active_lbl = QLabel("")
-        self._buyout_active_lbl.setStyleSheet("color: #6b7488; font-size: 11px;")
+        style_text(self._buyout_active_lbl, "faint", 11)
         l.addWidget(QLabel("Active buyout cap hits:"))
         l.addWidget(self._buyout_active_lbl)
         self._layout.addWidget(box)
@@ -651,7 +653,7 @@ class FinancesScreen(BaseScreen):
             [(k, _fmt_money(v)) for k, v in rows]))
         if bd.get("retention_slots"):
             rs = QLabel(f"Retention slots: {bd.get('retention_slots')}")
-            rs.setStyleSheet("color: #6b7488; font-size: 11px;")
+            style_text(rs, "faint", 11)
             self._breakdown_l.addWidget(rs)
 
         # owner budget
@@ -661,7 +663,7 @@ class FinancesScreen(BaseScreen):
         remaining = safe_call(lambda: int(team.player_budget_remaining()),
                           budget - spent, context="finances/get_player_budget_remaining")
         left = QLabel(_fmt_money(remaining))
-        left.setStyleSheet("font-size: 20px; font-weight: 700;")
+        style_text(left, None, 20, 700)
         self._budget_l.addWidget(QLabel("Cash Remaining"))
         self._budget_l.addWidget(left)
         gauge = QProgressBar()
@@ -670,7 +672,7 @@ class FinancesScreen(BaseScreen):
             int(100 * (budget - remaining) / budget) if budget else 0)
         self._budget_l.addWidget(gauge)
         meta = QLabel(f"Spent {_fmt_money(spent)} · Budget {_fmt_money(budget)}")
-        meta.setStyleSheet("color: #6b7488; font-size: 11px;")
+        style_text(meta, "faint", 11)
         self._budget_l.addWidget(meta)
 
     def _load_hits(self):
@@ -824,7 +826,7 @@ class FinancesScreen(BaseScreen):
             ("Cap space", _fmt_money(cap - payroll)),
         ]))
         hdr = QLabel("Spending by position group")
-        hdr.setStyleSheet("font-weight: 700; margin-top: 8px;")
+        style_text(hdr, None, None, 700, extra="margin-top: 8px;")
         self._cap_pos_l.addWidget(hdr)
         self._cap_pos_l.addWidget(_kv_rows([
             (f"{k} ({d['count']})",
@@ -835,13 +837,16 @@ class FinancesScreen(BaseScreen):
                     [], context="finances/load_ahl_roster") or []
         ahl_payroll = sum(_contract_salary(p) for p in ahl)
         try:
-            from salary_cap_system import BURY_THRESHOLD as _bt
+            # BURY_EXEMPTION is the real name; BURY_THRESHOLD never
+            # existed, so this always fell through to the hardcoded
+            # fallback (beta11 lane F import sweep).
+            from salary_cap_system import BURY_EXEMPTION as _bt
             bury_cap = int(_bt)
         except Exception:
             bury_cap = 1_150_000
         buried = sum(max(0, _contract_salary(p) - bury_cap) for p in ahl)
         hdr2 = QLabel("AHL payroll")
-        hdr2.setStyleSheet("font-weight: 700; margin-top: 8px;")
+        style_text(hdr2, None, None, 700, extra="margin-top: 8px;")
         self._cap_pos_l.addWidget(hdr2)
         self._cap_pos_l.addWidget(_kv_rows([
             ("AHL players", str(len(ahl))),
@@ -1045,7 +1050,7 @@ class FinancesScreen(BaseScreen):
         self._report_l.addWidget(title)
         for label, widget in data["widgets"]:
             hdr = QLabel(label)
-            hdr.setStyleSheet("font-weight: 700; margin-top: 8px;")
+            style_text(hdr, None, None, 700, extra="margin-top: 8px;")
             self._report_l.addWidget(hdr)
             self._report_l.addWidget(widget)
         self._report_l.addStretch()
@@ -1113,19 +1118,18 @@ class FinancesScreen(BaseScreen):
             recs.append(("ok",
                 "Your financial situation looks stable. Continue monitoring "
                 "contract expirations and cap space."))
-        colors = {"urgent": "#c0392b", "warning": "#b8860b", "info": "#2471a3",
-                  "ok": "#1e8449"}
+        colors = {"urgent": TOKENS["danger"], "warning": TOKENS["warn2"], "info": "#2471a3",
+                  "ok": TOKENS["good"]}
         summary = QLabel(f"Payroll {_fmt_money(payroll)} / cap "
                          f"{_fmt_money(cap)} ({pct:.1f}% used)")
-        summary.setStyleSheet("font-weight: 700;")
+        style_text(summary, None, None, 700)
         self._mgmt_box.addWidget(summary)
         for lvl, txt in recs:
             icon = {"urgent": "🚨", "warning": "⚠️", "info": "ℹ️",
                     "ok": "✅"}.get(lvl, "•")
             lbl = QLabel(f"{icon}  {txt}")
             lbl.setWordWrap(True)
-            lbl.setStyleSheet(f"color: {colors.get(lvl, '#000')}; "
-                              "font-size: 13px; padding: 4px 0;")
+            style_text(lbl, colors.get(lvl, '#000'), 13, None, extra="padding: 4px 0;")
             self._mgmt_box.addWidget(lbl)
         self._auto_btn.setEnabled(bool(expiring))
         self._fa_btn.setEnabled(space > 1_000_000)
@@ -1141,7 +1145,7 @@ class FinancesScreen(BaseScreen):
         game = self.game
         team = self._team or _user_team(game)
         if team is None:
-            QMessageBox.warning(self, "Auto-Negotiate", "No team loaded.")
+            modal.warning(self, "Auto-Negotiate", "No team loaded.")
             return
         players = []
         for lst in ("roster", "ahl_roster"):
@@ -1156,10 +1160,10 @@ class FinancesScreen(BaseScreen):
                      0, context="finances/get_contract_years") == 1]
         n = len(expiring_players) + len(expiring_staff)
         if n == 0:
-            QMessageBox.information(
+            modal.information(
                 self, "Auto-Negotiate", "No expiring contracts found.")
             return
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Auto-Negotiate",
             f"Auto-negotiate extensions with {n} expiring contract(s)? "
             "Results will arrive in your inbox.")
@@ -1206,7 +1210,7 @@ class FinancesScreen(BaseScreen):
                         "\n".join(f"\u2022 {r}" for r in results)))
         except Exception:
             pass
-        QMessageBox.information(
+        modal.information(
             self, "Auto-Negotiate",
             "Auto-negotiation complete — check your inbox for results.")
         self.refresh()
@@ -1300,12 +1304,12 @@ class FinancesScreen(BaseScreen):
             return
         win_ok, win_msg = _buyout_window_ok(self.game)
         if not win_ok:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Buyout",
                 f"Buyout window is closed: {win_msg or 'not open'}.")
             return
         player = c["player"]
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Confirm Buyout",
             f"Buy out {c['name']}?\n\n"
             f"Cap hit removed: {_fmt_money(c['cap_hit'])}\n"
@@ -1324,10 +1328,10 @@ class FinancesScreen(BaseScreen):
             from buyout_window import execute_buyout
             execute_buyout(league, team, player)
         except Exception as e:
-            QMessageBox.critical(
+            modal.critical(
                 self, "Buyout", f"Buyout failed: {e}")
             return
-        QMessageBox.information(
+        modal.information(
             self, "Buyout",
             f"{c['name']} has been bought out.")
         self.refresh()

@@ -12,9 +12,11 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView,
 )
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QFont
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, SortItem
 from native_ui.safe import safe_call
+from native_ui.theme import style_text
 
 
 def _gm(game):
@@ -123,25 +125,18 @@ class AhIScreen(BaseScreen):
 
     @staticmethod
     def _clear_layout(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                AhIScreen._clear_layout(sub)
+        clear_layout(layout)
 
     def _empty(self, text):
         lbl = QLabel(text)
         lbl.setWordWrap(True)
         lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
+        style_text(lbl, "faint", 14)
         return lbl
 
     def _note_label(self):
         lbl = QLabel("")
-        lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(lbl, "muted", 13)
         lbl.setWordWrap(True)
         return lbl
 
@@ -162,8 +157,18 @@ class AhIScreen(BaseScreen):
         hdr = self._stand_table.horizontalHeader()
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         hdr.setSectionResizeMode(10, QHeaderView.Stretch)
+        self._stand_table.cellClicked.connect(self._on_stand_click)
         layout.addWidget(self._stand_table)
         return scroll
+
+    def _on_stand_click(self, row, col):
+        # NHL Affiliate column routes to that club's page.
+        if col != 10:
+            return
+        item = self._stand_table.item(row, col)
+        name = item.text().strip() if item else ""
+        if name and self.main_window:
+            self.main_window.open_team(name)
 
     def _load_standings(self):
         league = _league(self.game)
@@ -205,14 +210,16 @@ class AhIScreen(BaseScreen):
         for i, r in enumerate(rows):
             cells = [str(i + 1)] + [str(v) for v in r]
             for col, txt in enumerate(cells):
-                item = QTableWidgetItem(txt)
+                item = SortItem(txt)
                 if col not in (1, 10):
                     try:
-                        item.setData(Qt.UserRole, float(txt))
+                        item._sort_key = float(txt); item.setData(Qt.UserRole, item._sort_key)
                     except Exception:
                         pass
                 if col == 6:
-                    item.setStyleSheet("font-weight: 700;")
+                    # QTableWidgetItem has no setStyleSheet (that call
+                    # crashed every standings refresh); bold via font.
+                    _f = QFont(); _f.setBold(True); item.setFont(_f)
                 table.setItem(i, col, item)
         table.setSortingEnabled(True)
         if not rows:
@@ -228,13 +235,13 @@ class AhIScreen(BaseScreen):
         self._scores_note = self._note_label()
         layout.addWidget(self._scores_note)
         h = QLabel("Recent Finals")
-        h.setObjectName("section-header")
+        h.setObjectName("section-subheader")
         layout.addWidget(h)
         self._recent_table = self._score_table(
             ["Date", "Away", "Final", "Home"])
         layout.addWidget(self._recent_table)
         h2 = QLabel("Upcoming")
-        h2.setObjectName("section-header")
+        h2.setObjectName("section-subheader")
         layout.addWidget(h2)
         self._upcoming_table = self._score_table(
             ["Date", "Away", "", "Home"])
@@ -311,7 +318,7 @@ class AhIScreen(BaseScreen):
             made = True
             season = str(bracket.get("season", "") or "")
             h = QLabel("Bracket" + (f" — {season}" if season else ""))
-            h.setObjectName("section-header")
+            h.setObjectName("section-subheader")
             layout.addWidget(h)
             round_names = ["First Round", "Second Round",
                            "Conference Finals", "Calder Cup Final"]
@@ -319,8 +326,7 @@ class AhIScreen(BaseScreen):
                 rn = (round_names[ri] if ri < len(round_names)
                       else f"Round {ri + 1}")
                 rl = QLabel(rn)
-                rl.setStyleSheet(
-                    "font-size: 15px; font-weight: 700; color: #e8b34b;")
+                style_text(rl, "gold", 15, 700)
                 layout.addWidget(rl)
                 for s in rnd:
                     try:
@@ -337,8 +343,7 @@ class AhIScreen(BaseScreen):
                         else:
                             line += "TBD"
                         sl = QLabel(line)
-                        sl.setStyleSheet(
-                            "color: #cdd6e4; font-size: 13px;")
+                        style_text(sl, "text_soft", 13)
                         layout.addWidget(sl)
                     except Exception:
                         continue
@@ -346,13 +351,12 @@ class AhIScreen(BaseScreen):
             if ci is not None:
                 cl = QLabel(f"\U0001F3C6 {_tname(teams, ci)} — "
                             "Calder Cup Champions")
-                cl.setStyleSheet(
-                    "font-size: 17px; font-weight: 800; color: #e8b34b;")
+                style_text(cl, "gold", 17, 800)
                 layout.addWidget(cl)
         if champs:
             made = True
             h = QLabel("Past Champions")
-            h.setObjectName("section-header")
+            h.setObjectName("section-subheader")
             layout.addWidget(h)
             table = QTableWidget()
             table.setColumnCount(4)
@@ -389,7 +393,7 @@ class AhIScreen(BaseScreen):
         scroll, _inner, layout = self._scroll_host()
         ctl = QHBoxLayout()
         ctl_lbl = QLabel("Farm Club")
-        ctl_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(ctl_lbl, "muted", 13)
         ctl.addWidget(ctl_lbl)
         self._team_picker = QComboBox()
         self._team_picker.currentIndexChanged.connect(
@@ -433,7 +437,7 @@ class AhIScreen(BaseScreen):
         except Exception:
             pass
         head = QLabel(tname)
-        head.setObjectName("section-header")
+        head.setObjectName("section-subheader")
         self._team_body_layout.addWidget(head)
         r = rec
         parent = getattr(team, "parent_team", None)
@@ -443,12 +447,12 @@ class AhIScreen(BaseScreen):
             f"{int(r.get('otl', 0) or 0)} — "
             f"{int(r.get('pts', 0) or 0)} PTS"
             + (f" · NHL affiliate: {aff}" if aff else ""))
-        sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(sub, "muted", 13)
         self._team_body_layout.addWidget(sub)
 
         # roster
         rh = QLabel("Roster")
-        rh.setObjectName("section-header")
+        rh.setObjectName("section-subheader")
         self._team_body_layout.addWidget(rh)
         roster_rows = []
         try:
@@ -484,10 +488,10 @@ class AhIScreen(BaseScreen):
         rtable.setRowCount(len(roster_rows))
         for i, r_ in enumerate(roster_rows):
             for col, txt in enumerate(r_):
-                item = QTableWidgetItem(txt)
+                item = SortItem(txt)
                 if col >= 2:
                     try:
-                        item.setData(Qt.UserRole, int(txt))
+                        item._sort_key = int(txt); item.setData(Qt.UserRole, item._sort_key)
                     except Exception:
                         pass
                 rtable.setItem(i, col, item)
@@ -496,7 +500,7 @@ class AhIScreen(BaseScreen):
 
         # schedule
         sh = QLabel("Upcoming Schedule")
-        sh.setObjectName("section-header")
+        sh.setObjectName("section-subheader")
         self._team_body_layout.addWidget(sh)
         sched = []
         try:
@@ -610,7 +614,7 @@ class AhIScreen(BaseScreen):
 
     def _prospect_section(self, layout, title, headers, rows):
         h = QLabel(title)
-        h.setObjectName("section-header")
+        h.setObjectName("section-subheader")
         layout.addWidget(h)
         t = QTableWidget()
         t.setColumnCount(len(headers))
@@ -626,10 +630,10 @@ class AhIScreen(BaseScreen):
         t.setRowCount(len(rows))
         for i, r_ in enumerate(rows):
             for col, txt in enumerate(r_):
-                item = QTableWidgetItem(txt)
+                item = SortItem(txt)
                 if col not in (1, 2, 3):
                     try:
-                        item.setData(Qt.UserRole, float(txt))
+                        item._sort_key = float(txt); item.setData(Qt.UserRole, item._sort_key)
                     except Exception:
                         pass
                 t.setItem(i, col, item)

@@ -26,6 +26,8 @@ from PySide6.QtCore import Qt
 from .base import BaseScreen
 from native_ui.safe import safe_call
 from ..widgets.player_table import PlayerTable
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 
 def _resolve_gm(game):
@@ -51,7 +53,7 @@ class DressingRoomScreen(BaseScreen):
         hier_note = QLabel(
             "The captain and alternates carry extra influence; "
             "veteran voices outrank fringe players.")
-        hier_note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(hier_note, "muted2", 12)
         hier_note.setWordWrap(True)
         hier_layout.addWidget(hier_note)
         self._hier_table = PlayerTable()
@@ -67,7 +69,7 @@ class DressingRoomScreen(BaseScreen):
         groups_note = QLabel(
             "FM24-style affinity groups. High spirits loosen circles; "
             "a sour room closes ranks. Players with no group are floaters.")
-        groups_note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(groups_note, "muted2", 12)
         groups_note.setWordWrap(True)
         groups_layout.addWidget(groups_note)
         self._groups_list = QListWidget()
@@ -101,8 +103,7 @@ class DressingRoomScreen(BaseScreen):
 
         self._talk_result = QLabel("")
         self._talk_result.setWordWrap(True)
-        self._talk_result.setStyleSheet(
-            "color: #9aa4b8; font-size: 13px;")
+        style_text(self._talk_result, "muted", 13)
         talk_layout.addWidget(self._talk_result)
         talk_layout.addStretch()
         self.tabs.addTab(talk_page, "Team Talks")
@@ -127,7 +128,7 @@ class DressingRoomScreen(BaseScreen):
                     f"Talk given in a {tone} tone. The room is listening.")
             self.refresh()
         except Exception as e:
-            QMessageBox.warning(self, "Team Talk", f"Failed: {e}")
+            modal.warning(self, "Team Talk", f"Failed: {e}")
 
     def refresh(self):
         team = _user_team(self.game)

@@ -36,11 +36,14 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from ..widgets.attribute_bar import AttributeBar
 
 # --- hoisted: formerly function-level imports (PyInstaller-safe) ---
+import logging
 import re
+
+_logger = logging.getLogger(__name__)
 import random as _random
 import draft_night as _dn
 import draft_stories as _ds
@@ -49,6 +52,8 @@ import draft_day_trades as _ddt
 import scouting as _scmod
 from game_classes import DraftPick
 from PySide6.QtGui import QBrush, QColor
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 
@@ -78,19 +83,25 @@ def _team_name(t):
     return safe_call(lambda: getattr(t, "team_name", str(t)), "?", context="draft/get_team_name") or "?"
 
 
-def _player_ovr(p):
+def _player_ovr(p, team=None):
+    """Scout-belief overall for the perceiving (user) club -- never the
+    sealed true overall, and fail-closed to the prior centre on error
+    (pass-2 lane C: the draft board sorted/displayed true OVR)."""
     try:
-        fn = getattr(p, "overall_rating", None)
-        if callable(fn):
-            v = fn()
-            if v:
-                return int(v)
-        v = getattr(p, "overall", None)
-        if v:
-            return int(v)
+        from scouting_profiles import belief_overall_fail_closed
+        return int(round(belief_overall_fail_closed(p, team=team)))
     except Exception:
-        pass
-    return 0
+        return 70
+
+
+def _perceived_grade(p, team=None):
+    """User club's potential-grade belief (own report/entry, else
+    public consensus; never sealed truth)."""
+    try:
+        from scouting_profiles import perceived_potential_grade
+        return perceived_potential_grade(p, team=team) or "?"
+    except Exception:
+        return str(getattr(p, "potential_grade", "?") or "?")
 
 
 def _prospect_pos(p):
@@ -175,7 +186,7 @@ def get_draft_state(game):
             "name": safe_call(lambda: getattr(p, "full_name", "?"), context="draft/get_full_name"),
             "position": _prospect_pos(p),
             "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), context="draft/get_age"),
-            "overall": _player_ovr(p),
+            "overall": _player_ovr(p, team),
         }
 
     board = []
@@ -235,6 +246,7 @@ def available_prospects(game):
                 pass
     prospects = safe_call(lambda: list(getattr(league, "draft_prospects",
                                           None) or []), [], context="draft/load_draft_prospects") or []
+    _ut = _user_team(game)
     out = []
     for p in prospects:
         try:
@@ -246,9 +258,8 @@ def available_prospects(game):
                 "name": safe_call(lambda: getattr(p, "full_name", "?"), "?", context="draft/get_full_name"),
                 "position": _prospect_pos(p),
                 "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="draft/get_age"),
-                "overall": _player_ovr(p),
-                "potential": safe_call(lambda: str(getattr(
-                    p, "potential_grade", "?") or "?"), "?", context="draft/get_potential_grade"),
+                "overall": _player_ovr(p, _ut),
+                "potential": _perceived_grade(p, _ut),
             })
         except Exception:
             continue
@@ -287,14 +298,15 @@ def scout_report(game, pid):
             break
     if target is None:
         return {"error": "prospect not found"}
+    _ut = _user_team(game)
     attrs = {}
     for a in ("shooting_accuracy", "shooting_power", "passing", "skating",
               "checking", "defensive_awareness", "offensive_awareness",
               "strength", "hockey_iq"):
         try:
-            v = getattr(target, a, None)
-            if v is not None:
-                attrs[a] = int(v)
+            # Scout-belief attribute read, not the sealed true value.
+            from scouting_profiles import displayed_attribute
+            attrs[a] = int(round(displayed_attribute(target, a, _ut)))
         except Exception:
             pass
     return {
@@ -302,9 +314,8 @@ def scout_report(game, pid):
         "name": safe_call(lambda: getattr(target, "full_name", "?"), "?", context="draft/get_full_name"),
         "position": _prospect_pos(target),
         "age": safe_call(lambda: int(getattr(target, "age", 0) or 0), 0, context="draft/get_age"),
-        "overall": _player_ovr(target),
-        "potential": safe_call(lambda: str(getattr(target, "potential_grade",
-                                              "?") or "?"), "?", context="draft/get_potential_grade"),
+        "overall": _player_ovr(target, _ut),
+        "potential": _perceived_grade(target, _ut),
         "attributes": attrs,
         "report": safe_call(lambda: getattr(target, "scout_report", "") or "",
                         "", context="draft/get_scout_report"),
@@ -385,8 +396,31 @@ def do_draft_pick(game, pid):
         return False, f"Draft failed: {e}"
 
 
+def _ranked_available(avail):
+    """Available prospects best-first.  ``draft_ranking`` is
+    higher=better (draft_night conductor + buzz board both sort
+    descending); a missing ranking sorts last, never first."""
+    def _key(q):
+        try:
+            return float(getattr(q, "draft_ranking", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    return sorted(avail, key=_key, reverse=True)
+
+
 def do_sim_pick(game):
-    """AI auto-picks for the current slot (port of the draft_sim_pick op)."""
+    """AI auto-picks for the current slot (port of the draft_sim_pick op).
+
+    Fresh-audit lane B: this sorted ``draft_ranking`` ASCENDING and
+    passed ``team_board=None, needs=None, round_num=1``, so
+    ai_select_prospect's top-12 candidate pool was the WORST twelve
+    available in every round -- AI inflow was the bottom of the class.
+    Now: descending ranking, the slot's real round, the club's needs
+    (trade_engine.team_needs, as the conductor does), its cached draft
+    board when one exists (else ai_select_prospect's documented
+    consensus fallback), franchise priority, and the dynamic-need
+    ``drafted`` list from picks already made.
+    """
     try:
         league = _league(game)
         session = _session(game)
@@ -396,13 +430,26 @@ def do_sim_pick(game):
         overall = cur + 1
         slots = list(getattr(session, "slots", None) or [])
         owner = None
+        round_num = None
+        slot_round = {}
         for s in slots:
             try:
+                slot_round[int(s.get("overall", 0))] = int(
+                    s.get("round", 0) or 0)
                 if int(s.get("overall", 0)) == overall:
                     owner = s.get("owner")
-                    break
+                    round_num = int(s.get("round", 0) or 0) or None
             except Exception:
                 continue
+        if not round_num:
+            # No round on the slot: derive from pick number and the
+            # league size rather than pretending it is round 1.
+            try:
+                per_round = max(1, len(list(
+                    getattr(league, "teams", None) or [])) or 32)
+            except Exception:
+                per_round = 32
+            round_num = min(7, (overall - 1) // per_round + 1)
         picked = set()
         for p in list(getattr(session, "picks", None) or []):
             try:
@@ -422,23 +469,67 @@ def do_sim_pick(game):
         if oteam is None:
             return False, "Owning team not found."
         pick = None
+        avail_sorted = _ranked_available(avail)
         try:
-            avail_sorted = sorted(
-                avail,
-                key=lambda q: int(getattr(q, "draft_ranking", 9999) or 9999))
+            # Club context, mirroring the draft_night conductor.
+            needs = []
+            try:
+                needs = _te.team_needs(oteam) or []
+            except Exception:
+                _logger.exception(
+                    "do_sim_pick: team_needs failed for %s", owner)
+            board = None
+            for _src in (session, league):
+                for _attr in ("draft_boards", "team_boards", "boards"):
+                    _boards = getattr(_src, _attr, None)
+                    if isinstance(_boards, dict) and _boards.get(owner):
+                        board = _boards[owner]
+                        break
+                if board:
+                    break
+            priority = None
+            try:
+                priority = _ddt._priority_of(
+                    oteam, getattr(game, "ai_manager", None)
+                    or getattr(_resolve_gm(game), "ai_manager", None))
+            except Exception:
+                priority = None
+            # Dynamic need pivot: (position, round) this club already
+            # drafted, from the session's made picks.
+            drafted = []
+            try:
+                _idx = _prospect_index(league)
+                for p in list(getattr(session, "picks", None) or []):
+                    if str(p.get("team") or p.get("owner") or "") != owner:
+                        continue
+                    _pl = _idx.get(p.get("player_id")) or _idx.get(
+                        str(p.get("player_id")))
+                    if _pl is None:
+                        continue
+                    drafted.append((
+                        _prospect_pos(_pl),
+                        slot_round.get(int(p.get("overall", 0) or 0),
+                                       round_num)))
+            except Exception:
+                _logger.exception("do_sim_pick: drafted list failed")
+                drafted = []
             rnd = _random.Random()
             # Returns (selected, reach, steal) -- the web op assigned the
             # raw tuple and recorded an empty player_id; unpack it like
             # the desktop conductor does.
-            res = _dn.ai_select_prospect(oteam, avail_sorted, None, None,
-                                        1, None, rnd, overall=overall)
+            res = _dn.ai_select_prospect(
+                oteam, avail_sorted, board, needs, round_num,
+                priority, rnd, overall=overall, drafted=drafted or None)
             pick = res[0] if isinstance(res, tuple) else res
         except Exception:
+            _logger.exception(
+                "do_sim_pick: ai_select_prospect failed for %s #%d; "
+                "falling back to best-ranked available", owner, overall)
             pick = None
         if pick is None:
-            avail.sort(key=lambda q: int(getattr(q, "overall", 0) or 0),
-                       reverse=True)
-            pick = avail[0] if avail else None
+            # Best consensus ranking -- never the sealed true overall
+            # the old fallback sorted by.
+            pick = avail_sorted[0] if avail_sorted else None
         if pick is None:
             return False, "No prospects available."
         pid = str(getattr(pick, "id", ""))
@@ -454,6 +545,20 @@ def do_sim_pick(game):
                 oteam.prospects = []
                 plist = oteam.prospects
             plist.append(pick)
+        except Exception:
+            _logger.exception("do_sim_pick: adding pick to prospects "
+                              "failed for %s", owner)
+        # Mirror the user-pick/conductor path: stamp draft rights and
+        # clear re-entry, or the prospect is invisible to the planner
+        # and signing logic that key off rights_team.
+        try:
+            league.stamp_draft_rights(
+                pick, owner, int(getattr(session, "year", 0) or 0))
+        except Exception:
+            _logger.exception("do_sim_pick: stamp_draft_rights failed "
+                              "for %s", owner)
+        try:
+            pick.draft_reentry_from = ""
         except Exception:
             pass
         return True, f"{owner} select " \
@@ -1217,9 +1322,7 @@ def ddt_build_call(game):
             "position": _ddt._pos_of(prosp),
             "age": safe_call(lambda: int(getattr(prosp, "age", 0) or 0), 0, context="draft/get_age"),
             "potential": str(tpot),
-            "potential_grade": str(
-                safe_call(lambda: getattr(prosp, "potential_grade", "?"),
-                      "?", context="draft/get_potential_grade")),
+            "potential_grade": _perceived_grade(prosp, user_team),
         },
         "you_send": ser_gets,     # gets: the user's pick going out
         "you_receive": ser_gives,  # gives: the caller's assets coming in
@@ -1357,14 +1460,14 @@ def ddt_answer(game, action):
 
 def _ovr_color(v):
     if v >= 75:
-        return "#4CAF50"
+        return TOKENS["good"]
     if v >= 60:
-        return "#8BC34A"
+        return TOKENS["good_light"]
     if v >= 45:
-        return "#FFC107"
+        return TOKENS["warn"]
     if v >= 30:
-        return "#FF9800"
-    return "#F44336"
+        return TOKENS["warn2"]
+    return TOKENS["danger"]
 
 
 class ScoutDialog(QDialog):
@@ -1425,9 +1528,7 @@ class ProspectRow(QWidget):
         ovr.setFixedSize(44, 44)
         ovr.setAlignment(Qt.AlignCenter)
         c = _ovr_color(prospect.get("overall", 0))
-        ovr.setStyleSheet(
-            f"background: {c}; color: #101418; font-weight: bold; "
-            "font-size: 16px; border-radius: 6px;")
+        style_text(ovr, "panel", 16, "bold", extra=f"background: {c}; border-radius: 6px;")
         layout.addWidget(ovr)
 
         info = QVBoxLayout()
@@ -1435,9 +1536,7 @@ class ProspectRow(QWidget):
         name_btn = QPushButton(prospect.get("name", "?"))
         name_btn.setFlat(True)
         name_btn.setCursor(Qt.PointingHandCursor)
-        name_btn.setStyleSheet(
-            "text-align: left; font-weight: bold; font-size: 14px; "
-            "color: #7cc4ff; padding: 0;")
+        style_text(name_btn, "accent_light", 14, "bold", extra="text-align: left; padding: 0;")
         if on_name is not None:
             name_btn.clicked.connect(
                 lambda _=False: on_name(prospect))
@@ -1445,7 +1544,7 @@ class ProspectRow(QWidget):
         sub = QLabel(f"{prospect.get('position', '')} · "
                      f"Age {prospect.get('age', 0)} · "
                      f"Potential {prospect.get('potential', '?')}")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub, "muted", 12)
         info.addWidget(sub)
         layout.addLayout(info, 1)
 
@@ -1580,7 +1679,7 @@ class IncomingCallDialog(QDialog):
         layout = QVBoxLayout(self)
 
         kicker = QLabel("\U0001f4de Incoming call")
-        kicker.setStyleSheet("color: #e8b93c; font-weight: bold;")
+        style_text(kicker, "gold", None, "bold")
         layout.addWidget(kicker)
 
         caller = QLabel(f"<b>{call.get('caller', '?')}</b>"
@@ -1627,7 +1726,7 @@ class IncomingCallDialog(QDialog):
 
         if call.get("value_label"):
             vlab = QLabel(call["value_label"])
-            vlab.setStyleSheet("color: #9aa4b8; font-style: italic;")
+            style_text(vlab, "muted", None, None, italic=True)
             layout.addWidget(vlab)
 
         self._note = QLabel("")
@@ -1681,7 +1780,7 @@ class DraftScreen(BaseScreen):
         # Summary line
         self._summary = QLabel("")
         self._summary.setWordWrap(True)
-        self._summary.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._summary, "muted", 13)
         self._layout.addWidget(self._summary)
 
         # Draft clock + pace
@@ -1838,7 +1937,7 @@ class DraftScreen(BaseScreen):
                 pass
         rep = scout_report(self.game, pid)
         if not rep.get("error"):
-            ScoutDialog(rep, self).exec()
+            modal.exec_dialog(ScoutDialog(rep, self))
 
     # -- lifecycle -------------------------------------------------------
     def showEvent(self, event):
@@ -1923,11 +2022,7 @@ class DraftScreen(BaseScreen):
             self._reload_grades()
 
     def _clear_layout(self, layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
 
     def _refresh_board(self, state):
         inner = self._tab_inner(self._board_tab)
@@ -1935,7 +2030,12 @@ class DraftScreen(BaseScreen):
         self._clear_layout(layout)
         layout.setAlignment(Qt.AlignTop)
         if not state.get("active"):
-            layout.addWidget(QLabel("No draft in progress."))
+            from .base import empty_state_panels
+            layout.addWidget(empty_state_panels(
+                self.game,
+                "No draft in progress. The entry draft appears here "
+                "once the season reaches draft day. Your club and "
+                "division heading there:"))
             return
         last_round = None
         for b in state.get("board", []):
@@ -1948,7 +2048,7 @@ class DraftScreen(BaseScreen):
             row = QHBoxLayout()
             num = QLabel(f"#{b['overall']}")
             num.setFixedWidth(56)
-            num.setStyleSheet("font-weight: bold;")
+            style_text(num, None, None, "bold")
             row.addWidget(num)
             owner = QLabel(b.get("owner", "")
                            + (" \u2b50" if b.get("is_user_pick") else ""))
@@ -1960,24 +2060,21 @@ class DraftScreen(BaseScreen):
             pr = b.get("prospect") or {}
             if b.get("made"):
                 pl = QLabel(f"{pr.get('name', '?')}  "
-                            f"<span style='color:#9aa4b8'>"
+                            f"<span style='color:{TOKENS["muted"]}'>"
                             f"{pr.get('position', '')}"
                             f"{' · ' + str(pr['age']) + ' yrs' if pr.get('age') else ''}"
                             f"{' · OVR ' + str(pr['overall']) if pr.get('overall') else ''}"
                             f"</span>")
             else:
                 pl = QLabel("<i>To be selected...</i>")
-                pl.setStyleSheet("color: #9aa4b8;")
+                style_text(pl, "muted")
             row.addWidget(pl, 1)
             wrap = QWidget()
             wrap.setLayout(row)
             if b.get("is_current"):
-                wrap.setStyleSheet(
-                    "background: #24314d; border: 1px solid #3B82F6; "
-                    "border-radius: 6px;")
+                style_text(wrap, None, None, None, extra=f"background: {TOKENS['border']}; border: 1px solid {TOKENS['accent']}; border-radius: 6px;")
             elif b.get("is_user_pick"):
-                wrap.setStyleSheet(
-                    "background: #1c2438; border-radius: 6px;")
+                style_text(wrap, None, None, None, extra=f"background: {TOKENS['border']}; border-radius: 6px;")
             layout.addWidget(wrap)
 
     # -- Available tab ---------------------------------------------------
@@ -2017,7 +2114,7 @@ class DraftScreen(BaseScreen):
             self._ask_draft_confirm(p)
 
     def _ask_draft_confirm(self, p):
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Confirm Draft Pick",
             f"Draft {p['name']} ({p['position']}, {p['overall']} OVR)? "
             "This cannot be undone.",
@@ -2027,7 +2124,17 @@ class DraftScreen(BaseScreen):
             return
         ok, msg = do_draft_pick(self.game, p["id"])
         if not ok:
-            QMessageBox.warning(self, "Draft", msg)
+            modal.warning(self, "Draft", msg)
+        else:
+            # Celebration/feedback: pick landed (was a silent refresh).
+            try:
+                from native_ui.sound_hooks import play
+                play("confirm")
+                self.main_window.statusBar().showMessage(
+                    f"🎉 Drafted {p['name']} ({p['position']}, "
+                    f"{p['overall']} OVR)", 6000)
+            except Exception:
+                pass
         self.set_pace("off")
         self.refresh()
 
@@ -2038,14 +2145,14 @@ class DraftScreen(BaseScreen):
     def _on_scout(self):
         p = self._selected
         if not p:
-            QMessageBox.information(self, "Scout Report",
+            modal.information(self, "Scout Report",
                                     "Select a prospect first.")
             return
         rep = scout_report(self.game, p["id"])
         if rep.get("error"):
-            QMessageBox.warning(self, "Scout Report", rep["error"])
+            modal.warning(self, "Scout Report", rep["error"])
             return
-        ScoutDialog(rep, self).exec()
+        modal.exec_dialog(ScoutDialog(rep, self))
 
     def _on_shortlist_add(self):
         if self._selected:
@@ -2055,12 +2162,12 @@ class DraftScreen(BaseScreen):
     def _on_trade_pick(self):
         info = trade_pick_info(self.game)
         if not info.get("can_trade"):
-            QMessageBox.warning(self, "Trade This Pick",
+            modal.warning(self, "Trade This Pick",
                                 info.get("reason",
                                          "Cannot trade this pick."))
             return
         dlg = TradePickDialog(self.game, info, self)
-        if dlg.exec() == QDialog.Accepted:
+        if modal.exec_dialog(dlg) == QDialog.Accepted:
             self.refresh()
 
     # -- Shortlist tab ---------------------------------------------------
@@ -2072,7 +2179,7 @@ class DraftScreen(BaseScreen):
         rows = shortlist_get(self.game)
         note = QLabel("Your war-room shortlist -- prospects you're "
                       "watching. Capped at 8.")
-        note.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(note, "muted", 12)
         layout.addWidget(note)
         if not rows:
             layout.addWidget(QLabel("Shortlist is empty. Select a "
@@ -2118,7 +2225,7 @@ class DraftScreen(BaseScreen):
                 txt = f"#{b['overall']}  Round {b['round']}  -- Available"
             lab = QLabel(txt)
             if not b.get("made"):
-                lab.setStyleSheet("font-weight: bold;")
+                style_text(lab, None, None, "bold")
             layout.addWidget(lab)
 
     # -- Buzz tab --------------------------------------------------------
@@ -2138,8 +2245,7 @@ class DraftScreen(BaseScreen):
             bl = QVBoxLayout(box)
             top = QHBoxLayout()
             kind = QLabel(_BUZZ_KINDS.get(it.get("kind"), "Pick"))
-            kind.setStyleSheet("color: #7cc4ff; font-weight: bold; "
-                               "font-size: 12px;")
+            style_text(kind, "accent_light", 12, "bold")
             top.addWidget(kind)
             if it.get("overall"):
                 top.addWidget(QLabel(f"Pick #{it['overall']}"))
@@ -2147,8 +2253,7 @@ class DraftScreen(BaseScreen):
                 tb = QPushButton(it["team"])
                 tb.setFlat(True)
                 tb.setCursor(Qt.PointingHandCursor)
-                tb.setStyleSheet("color: #7cc4ff; text-align: left; "
-                                 "padding: 0;")
+                style_text(tb, "accent_light", None, None, extra="text-align: left; padding: 0;")
                 tb.clicked.connect(
                     lambda _=False: self._navigate("team"))
                 top.addWidget(tb)
@@ -2159,14 +2264,13 @@ class DraftScreen(BaseScreen):
             bl.addWidget(title)
             text = QLabel(it.get("text", ""))
             text.setWordWrap(True)
-            text.setStyleSheet("color: #c7cede;")
+            style_text(text, "text_soft")
             bl.addWidget(text)
             if it.get("prospect_id"):
                 sb = QPushButton("View scout report \u2192")
                 sb.setFlat(True)
                 sb.setCursor(Qt.PointingHandCursor)
-                sb.setStyleSheet("color: #7cc4ff; text-align: left; "
-                                 "padding: 0;")
+                style_text(sb, "accent_light", None, None, extra="text-align: left; padding: 0;")
                 pid = it["prospect_id"]
                 sb.clicked.connect(
                     lambda _=False, _pid=pid: self._open_scout(_pid))
@@ -2176,9 +2280,9 @@ class DraftScreen(BaseScreen):
     def _open_scout(self, pid):
         rep = scout_report(self.game, pid)
         if rep.get("error"):
-            QMessageBox.warning(self, "Scout Report", rep["error"])
+            modal.warning(self, "Scout Report", rep["error"])
             return
-        ScoutDialog(rep, self).exec()
+        modal.exec_dialog(ScoutDialog(rep, self))
 
     # -- Trade feed tab --------------------------------------------------
     def _reload_trades(self):
@@ -2198,9 +2302,9 @@ class DraftScreen(BaseScreen):
             top = QHBoxLayout()
             kind = QLabel("Rumor" if d["kind"] == "rumor" else "Deal")
             kind.setStyleSheet(
-                "color: #e8b93c; font-weight: bold;"
+                f"color: {TOKENS["gold"]}; font-weight: bold;"
                 if d["kind"] == "rumor"
-                else "color: #46c93a; font-weight: bold;")
+                else f"color: {TOKENS["good"]}; font-weight: bold;")
             top.addWidget(kind)
             if d.get("year"):
                 top.addWidget(QLabel(str(d["year"])))
@@ -2215,7 +2319,7 @@ class DraftScreen(BaseScreen):
                     tb = QPushButton(tn)
                     tb.setFlat(True)
                     tb.setCursor(Qt.PointingHandCursor)
-                    tb.setStyleSheet("color: #7cc4ff; padding: 0;")
+                    style_text(tb, "accent_light", None, None, extra="padding: 0;")
                     tb.clicked.connect(
                         lambda _=False: self._navigate("team"))
                     chips.addWidget(tb)
@@ -2244,7 +2348,7 @@ class DraftScreen(BaseScreen):
         if data.get("note"):
             note = QLabel(data["note"])
             note.setWordWrap(True)
-            note.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(note, "muted", 12)
             layout.addWidget(note)
         tree = QTreeWidget()
         tree.setHeaderLabels(["Team", "Grade", "Score"])
@@ -2274,9 +2378,9 @@ class DraftScreen(BaseScreen):
     @staticmethod
     def _grade_bg(color):
         try:
-            return QBrush(QColor(str(color or "#666666")))
+            return QBrush(QColor(str(color or TOKENS["faint"])))
         except Exception:
-            return QBrush(QColor("#666666"))
+            return QBrush(QColor(TOKENS["faint"]))
 
     # -- pace / clock ----------------------------------------------------
     def set_pace(self, mode):
@@ -2339,7 +2443,7 @@ class DraftScreen(BaseScreen):
     def _on_sim_pick(self):
         ok, msg = do_sim_pick(self.game)
         if not ok:
-            QMessageBox.warning(self, "Sim Pick", msg)
+            modal.warning(self, "Sim Pick", msg)
         self.refresh()
 
     # -- incoming calls --------------------------------------------------
@@ -2360,7 +2464,7 @@ class DraftScreen(BaseScreen):
 
     def _show_call(self, call):
         dlg = IncomingCallDialog(call, self)
-        dlg.exec()
+        modal.exec_dialog(dlg)
         action = dlg.action
         self._parked_call = None
         if action is None:
@@ -2375,7 +2479,7 @@ class DraftScreen(BaseScreen):
         ok, msg, deeplink = ddt_answer(self.game, action)
         if action == "counter":
             self._parked_call = None
-            QMessageBox.information(
+            modal.information(
                 self, "Counter Offer",
                 "Their offer is staged in the Trade Center.\n"
                 f"{(deeplink or {}).get('note', '')}\n\n"
@@ -2383,7 +2487,7 @@ class DraftScreen(BaseScreen):
             self._navigate("trades")
         elif action == "accept":
             if ok:
-                QMessageBox.information(self, "Trade Accepted", msg)
+                modal.information(self, "Trade Accepted", msg)
             else:
-                QMessageBox.warning(self, "Trade Failed", msg)
+                modal.warning(self, "Trade Failed", msg)
         self.refresh()

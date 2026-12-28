@@ -16,6 +16,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from .base import BaseScreen
+from native_ui.theme import TOKENS, style_text
 
 try:
     import reputation_system as _rs
@@ -26,10 +27,10 @@ except Exception:
 _TREND_ARROW = {"warming": "\u2191", "cooling": "\u2193", "steady": "\u2192"}
 
 _TIER_COLORS = {
-    "warm": "#4CAF50",      # green
-    "cordial": "#8BC34A",   # light green
-    "wary": "#FF9800",      # orange
-    "cold": "#F44336",      # red
+    "warm": TOKENS["good"],      # green
+    "cordial": TOKENS["good_light"],   # light green
+    "wary": TOKENS["warn2"],      # orange
+    "cold": TOKENS["danger"],      # red
 }
 
 _TIER_BLURBS = {
@@ -64,7 +65,7 @@ class _NumericItem(QTableWidgetItem):
         try:
             return self.data(Qt.UserRole) < other.data(Qt.UserRole)
         except Exception:
-            return super().__lt__(other)
+            return self.text() < other.text()
 
 
 class GmRelationshipsScreen(BaseScreen):
@@ -82,11 +83,10 @@ class GmRelationshipsScreen(BaseScreen):
             "\u2193 cooling, \u2192 steady).\n"
             "Respect decays toward your stature baseline over time.")
         explainer.setWordWrap(True)
-        explainer.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(explainer, "muted", 12)
         top.addWidget(explainer, 1)
         self._own_stature_lbl = QLabel("")
-        self._own_stature_lbl.setStyleSheet(
-            "color: #e8b34b; font-size: 13px; font-weight: 700;")
+        style_text(self._own_stature_lbl, "gold", 13, 700)
         top.addWidget(self._own_stature_lbl)
         self._layout.addLayout(top)
 
@@ -115,14 +115,13 @@ class GmRelationshipsScreen(BaseScreen):
         self._detail.setMinimumWidth(260)
         detail_layout = QVBoxLayout(self._detail)
         self._detail_title = QLabel("Select a GM")
-        self._detail_title.setStyleSheet(
-            "font-size: 15px; font-weight: 700;")
+        style_text(self._detail_title, None, 15, 700)
         self._detail_title.setWordWrap(True)
         detail_layout.addWidget(self._detail_title)
         self._detail_body = QLabel("")
         self._detail_body.setWordWrap(True)
         self._detail_body.setAlignment(Qt.AlignTop)
-        self._detail_body.setStyleSheet("font-size: 12px;")
+        style_text(self._detail_body, None, 12)
         detail_layout.addWidget(self._detail_body, 1)
         splitter.addWidget(self._detail)
         splitter.setSizes([700, 300])
@@ -188,6 +187,9 @@ class GmRelationshipsScreen(BaseScreen):
             league = getattr(self.game, "league", None)
             user_team = getattr(self.game, "user_team", None)
             teams = list(getattr(league, "teams", []) or [])
+            # NHL clubs only: AHL shells made this 63 rows (standings class)
+            from .standings import _is_nhl_team
+            teams = [t for t in teams if _is_nhl_team(t)]
         except Exception:
             return rows
         user_id = getattr(user_team, "id", None)
@@ -235,12 +237,12 @@ class GmRelationshipsScreen(BaseScreen):
         self._table.setSortingEnabled(False)
         self._table.setRowCount(len(self._rows))
         for row, r in enumerate(self._rows):
-            tier_color = _TIER_COLORS.get(r["tier"], "#9aa4b8")
-            respect_color = ("#4CAF50" if r["respect"] >= 50
-                             else "#F44336" if r["respect"] <= -25
+            tier_color = _TIER_COLORS.get(r["tier"], TOKENS["muted"])
+            respect_color = (TOKENS["good"] if r["respect"] >= 50
+                             else TOKENS["danger"] if r["respect"] <= -25
                              else None)
-            heat_color = ("#F44336" if r["heat"] >= 60
-                          else "#4CAF50" if r["heat"] <= 20
+            heat_color = (TOKENS["danger"] if r["heat"] >= 60
+                          else TOKENS["good"] if r["heat"] <= 20
                           else None)
             items = [
                 QTableWidgetItem(r["team"]),
@@ -251,6 +253,10 @@ class GmRelationshipsScreen(BaseScreen):
                 _NumericItem(str(r["heat"]), r["heat"]),
                 QTableWidgetItem(r["arrow"]),
             ]
+            # Row identity rides on the item: headers are sortable, so
+            # currentRow() no longer indexes self._rows after a sort
+            # (beta11 lane F: detail panel showed the wrong GM).
+            items[0].setData(Qt.UserRole + 1, r)
             if respect_color:
                 items[3].setForeground(QColor(respect_color))
             if heat_color:
@@ -267,9 +273,14 @@ class GmRelationshipsScreen(BaseScreen):
     # ------------------------------------------------------------------
     def _on_row_selected(self):
         row = self._table.currentRow()
-        if not (0 <= row < len(self._rows)):
+        if row < 0:
             return
-        r = self._rows[row]
+        item = self._table.item(row, 0)
+        r = item.data(Qt.UserRole + 1) if item is not None else None
+        if not isinstance(r, dict):
+            if not (0 <= row < len(self._rows)):
+                return
+            r = self._rows[row]
         tier = r["tier"]
         self._detail_title.setText(f"{r['gm']}\n{r['team']}")
         own = ""
@@ -293,5 +304,4 @@ class GmRelationshipsScreen(BaseScreen):
             "Respect decays toward your stature baseline over time.",
         ]
         self._detail_body.setText("\n".join(lines))
-        self._detail_body.setStyleSheet(
-            f"font-size: 12px; color: #d5dbe7;")
+        style_text(self._detail_body, "text_soft", 12)

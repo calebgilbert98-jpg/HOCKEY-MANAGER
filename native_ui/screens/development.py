@@ -24,8 +24,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from ..widgets.attribute_bar import AttributeBar
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 class DevelopmentScreen(BaseScreen):
@@ -96,7 +98,7 @@ class DevelopmentScreen(BaseScreen):
         self._programs = []
         self._all_players = []  # (player, squad) for dropdowns
         self._status = QLabel("")
-        self._status.setStyleSheet("color: #eab308; font-size: 13px;")
+        style_text(self._status, "warn", 13)
         self._status.setWordWrap(True)
         self._layout.addWidget(self._status)
 
@@ -109,7 +111,7 @@ class DevelopmentScreen(BaseScreen):
         lay.addWidget(head)
         if sub:
             note = QLabel(sub)
-            note.setStyleSheet("color: #6b7488; font-size: 12px;")
+            style_text(note, "faint", 12)
             lay.addWidget(note)
         self._content.addWidget(grp)
         return grp
@@ -126,15 +128,11 @@ class DevelopmentScreen(BaseScreen):
 
     @staticmethod
     def _clear(lay):
-        while lay.count():
-            item = lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(lay)
 
     def _dim(self, text, size=13):
         lbl = QLabel(text)
-        lbl.setStyleSheet(f"color: #9aa4b8; font-size: {size}px;")
+        style_text(lbl, "muted", size)
         lbl.setWordWrap(True)
         return lbl
 
@@ -366,20 +364,17 @@ class DevelopmentScreen(BaseScreen):
             lay = QHBoxLayout(card)
             info = QVBoxLayout()
             nm = QLabel(entry["name"])
-            nm.setStyleSheet(
-                "color: #ffffff; font-size: 14px; font-weight: 700;")
+            style_text(nm, "text_strong", 14, 700)
             info.addWidget(nm)
             tags = QLabel(f"{entry['focus']} · {entry['intensity']}"
                           + (f" · since {entry['assigned']}"
                              if entry["assigned"] else ""))
-            tags.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(tags, "muted", 12)
             tags.setWordWrap(True)
             info.addWidget(tags)
             lay.addLayout(info, 1)
             cancel = QPushButton("Cancel Program")
-            cancel.setStyleSheet(
-                "background-color: #7f1d1d; color: #fca5a5; "
-                "border: none; border-radius: 6px; padding: 8px 14px;")
+            style_text(cancel, "danger_light", None, None, extra=f"background-color: {TOKENS['danger_bg']}; border: none; border-radius: 6px; padding: 8px 14px;")
             cancel.setCursor(Qt.PointingHandCursor)
             cancel.clicked.connect(
                 lambda _c=False, pid=entry["pid"]:
@@ -413,7 +408,7 @@ class DevelopmentScreen(BaseScreen):
                     removed = True
         player = self._find_player(pid)
         name = getattr(player, "full_name", "?") if player else "?"
-        QMessageBox.information(
+        modal.information(
             self, "Training Program",
             f"{name}'s training program "
             f"{'cancelled' if removed else 'was not active'}.")
@@ -489,7 +484,7 @@ class DevelopmentScreen(BaseScreen):
         _assign_training_confirmed)."""
         player = self._assign_player.currentData()
         if player is None:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 "Pick a player first.")
             return
         focus = self.DEV_FOCUSES[self._focus_btns.checkedId()] \
@@ -497,7 +492,7 @@ class DevelopmentScreen(BaseScreen):
         intensity_label = self.DEV_INTENSITIES[self._int_btns.checkedId()] \
             if self._int_btns.checkedId() >= 0 else "Standard"
         if not focus:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 "Pick a training focus.")
             return
         try:
@@ -505,32 +500,32 @@ class DevelopmentScreen(BaseScreen):
             INTENSITY_LABEL_TO_ENUM = importlib.import_module("enhanced_practice_system").INTENSITY_LABEL_TO_ENUM
             ACTIVE_TRAINING_PROGRAMS = importlib.import_module("enhanced_practice_system").ACTIVE_TRAINING_PROGRAMS
         except Exception as e:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 f"Training system unavailable: {e}")
             return
         if focus not in FOCUS_TO_PRACTICE_TYPE:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 f"Unknown focus: {focus}")
             return
         if intensity_label not in INTENSITY_LABEL_TO_ENUM:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 f"Unknown intensity: {intensity_label}")
             return
         ptype = FOCUS_TO_PRACTICE_TYPE[focus]
         pint = INTENSITY_LABEL_TO_ENUM[intensity_label]
         engine = self._engine()
         if engine is None:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 "Practice engine unavailable.")
             return
         try:
             can, why = engine.can_practice(player, ptype, pint)
         except Exception as e:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 f"Cannot check eligibility: {e}")
             return
         if not can:
-            QMessageBox.warning(self, "Cannot Assign", str(why))
+            modal.warning(self, "Cannot Assign", str(why))
             return
         gm, _team = self._gm_team()
         try:
@@ -550,14 +545,14 @@ class DevelopmentScreen(BaseScreen):
             # First session runs immediately (legacy flat trainer,
             # 60 min, quality 12) -- desktop parity.
             session = engine.execute_practice(player, ptype, pint, 60, 12)
-            QMessageBox.information(
+            modal.information(
                 self, "Training Program Assigned",
                 f"{getattr(player, 'full_name', 'Player')} assigned to "
                 f"{focus} ({intensity_label}).\nFirst session: "
                 f"+{getattr(session, 'skill_gain', 0):.2f} skill, "
                 f"+{getattr(session, 'fatigue_cost', 0)}% fatigue.")
         except Exception as e:
-            QMessageBox.warning(self, "Assign Program",
+            modal.warning(self, "Assign Program",
                                 f"Failed: {e}")
         self.refresh()
 
@@ -589,7 +584,7 @@ class DevelopmentScreen(BaseScreen):
         prev.addWidget(self._prac_cost, 1, 1)
         prev.addWidget(QLabel("Eligibility"), 2, 0)
         self._prac_elig = QLabel("")
-        self._prac_elig.setStyleSheet("font-size: 13px; font-weight: 700;")
+        style_text(self._prac_elig, None, 13, 700)
         self._prac_elig.setWordWrap(True)
         prev.addWidget(self._prac_elig, 2, 1)
         lay.addLayout(prev)
@@ -616,13 +611,9 @@ class DevelopmentScreen(BaseScreen):
         self._prac_run.setCursor(Qt.PointingHandCursor)
         self._prac_sched = QPushButton("Start Schedule")
         self._prac_stop = QPushButton("Stop Schedule")
-        self._prac_stop.setStyleSheet(
-            "background-color: #7f1d1d; color: #fca5a5; "
-            "border: none; border-radius: 6px; padding: 8px 14px;")
+        style_text(self._prac_stop, "danger_light", None, None, extra=f"background-color: {TOKENS['danger_bg']}; border: none; border-radius: 6px; padding: 8px 14px;")
         self._prac_coach = QPushButton("Coach Runs Practice")
-        self._prac_coach.setStyleSheet(
-            "background-color: #3B82F6; color: #ffffff; "
-            "border: none; border-radius: 6px; padding: 8px 14px;")
+        style_text(self._prac_coach, "text_strong", None, None, extra=f"background-color: {TOKENS['accent']}; border: none; border-radius: 6px; padding: 8px 14px;")
         for b in (self._prac_run, self._prac_sched, self._prac_stop,
                   self._prac_coach):
             b.setCursor(Qt.PointingHandCursor)
@@ -707,8 +698,7 @@ class DevelopmentScreen(BaseScreen):
         if not engine_ok:
             self._prac_elig.setText(
                 "Practice engine unavailable in this environment.")
-            self._prac_elig.setStyleSheet(
-                "color: #eab308; font-size: 13px;")
+            style_text(self._prac_elig, "warn", 13)
 
     def _update_practice_preview(self, _idx=None):
         """Live eligibility indicator (check/cross) on every change --
@@ -760,41 +750,39 @@ class DevelopmentScreen(BaseScreen):
             f"fatigue (now {fatigue}%)")
         if can:
             self._prac_elig.setText(f"✓ {why or 'Ready to practice'}")
-            self._prac_elig.setStyleSheet(
-                "color: #22c55e; font-size: 13px; font-weight: 700;")
+            style_text(self._prac_elig, "good", 13, 700)
         else:
             self._prac_elig.setText(f"✗ {why or 'Unavailable.'}")
-            self._prac_elig.setStyleSheet(
-                "color: #ef4444; font-size: 13px; font-weight: 700;")
+            style_text(self._prac_elig, "danger", 13, 700)
 
     def _practice_run(self):
         """Web parity: run_practice_session op -- one real per-player
         drill through the engine with coaching staff."""
         player = self._prac_player.currentData()
         if player is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Pick a player first.")
             return
         eng = self._engine()
         PracticeType, PracticeIntensity = self._enums()
         if eng is None or PracticeType is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Practice engine unavailable.")
             return
         try:
             drill = PracticeType(str(self._prac_drill.currentData()))
             pint = PracticeIntensity(str(self._prac_intensity.currentData()))
         except Exception as e:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 f"Unknown drill/intensity: {e}")
             return
         try:
             can, why = eng.can_practice(player, drill, pint)
         except Exception as e:
-            QMessageBox.warning(self, "Practice", f"Cannot check: {e}")
+            modal.warning(self, "Practice", f"Cannot check: {e}")
             return
         if not can:
-            QMessageBox.warning(self, "Cannot Practice", str(why))
+            modal.warning(self, "Cannot Practice", str(why))
             return
         try:
             gm, team = self._gm_team()
@@ -808,7 +796,7 @@ class DevelopmentScreen(BaseScreen):
                 gains = f" ({coach} ran it)" if coach else ""
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Practice Complete",
                 f"{getattr(player, 'full_name', 'Player')}: "
                 f"{drill.value.replace('_', ' ').title()} "
@@ -816,7 +804,7 @@ class DevelopmentScreen(BaseScreen):
                 f"+{getattr(session, 'skill_gain', 0):.2f} skill, "
                 f"+{getattr(session, 'fatigue_cost', 0)}% fatigue.")
         except Exception as e:
-            QMessageBox.warning(self, "Practice", f"Failed: {e}")
+            modal.warning(self, "Practice", f"Failed: {e}")
         self.refresh()
 
     def _practice_schedule(self):
@@ -824,18 +812,18 @@ class DevelopmentScreen(BaseScreen):
         PracticeType, PracticeIntensity = self._enums()
         player = self._prac_player.currentData()
         if player is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Pick a player first.")
             return
         if eng is None or PracticeType is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Practice engine unavailable.")
             return
         try:
             drill = PracticeType(str(self._prac_drill.currentData()))
             pint = PracticeIntensity(str(self._prac_intensity.currentData()))
         except Exception as e:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 f"Unknown drill/intensity: {e}")
             return
         total = max(1, min(84, self._prac_per_week.value()
@@ -843,14 +831,14 @@ class DevelopmentScreen(BaseScreen):
         try:
             result = eng.schedule_practice(player, drill, pint, total)
         except Exception as e:
-            QMessageBox.warning(self, "Practice", f"Failed: {e}")
+            modal.warning(self, "Practice", f"Failed: {e}")
             return
         if getattr(result, "success", False):
-            QMessageBox.information(self, "Practice Scheduled",
+            modal.information(self, "Practice Scheduled",
                                     str(getattr(result, "message",
                                                 "Schedule started.")))
         else:
-            QMessageBox.warning(self, "Schedule Failed",
+            modal.warning(self, "Schedule Failed",
                                 str(getattr(result, "message",
                                             "Unknown error")))
         self.refresh()
@@ -862,12 +850,12 @@ class DevelopmentScreen(BaseScreen):
             return
         try:
             eng.stop_practice_schedule(player)
-            QMessageBox.information(
+            modal.information(
                 self, "Practice Stopped",
                 f"{getattr(player, 'full_name', 'Player')}'s practice "
                 "schedule stopped.")
         except Exception as e:
-            QMessageBox.warning(self, "Practice", f"Failed: {e}")
+            modal.warning(self, "Practice", f"Failed: {e}")
         self.refresh()
 
     def _coach_runs_practice(self):
@@ -876,23 +864,23 @@ class DevelopmentScreen(BaseScreen):
         point -- the same call PracticeCenterScreen uses."""
         gm, team = self._gm_team()
         if team is None:
-            QMessageBox.warning(self, "Coach Runs Practice",
+            modal.warning(self, "Coach Runs Practice",
                                 "No game loaded.")
             return
         try:
             from auto_resolve import auto_run_practice
         except Exception as e:
-            QMessageBox.warning(self, "Coach Runs Practice",
+            modal.warning(self, "Coach Runs Practice",
                                 f"Coach logic unavailable: {e}")
             return
         try:
             sessions, err = auto_run_practice(team, self.game)
         except Exception as e:
-            QMessageBox.warning(self, "Coach Runs Practice",
+            modal.warning(self, "Coach Runs Practice",
                                 f"Coach run failed: {e}")
             return
         if err:
-            QMessageBox.warning(self, "Coach Runs Practice", str(err))
+            modal.warning(self, "Coach Runs Practice", str(err))
         else:
             try:
                 self.game.add_news(
@@ -900,7 +888,7 @@ class DevelopmentScreen(BaseScreen):
                     "(weakness-targeted drills, fatigue-aware intensity).")
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Coach Runs Practice",
                 f"Coach assigned {sessions} practice sessions.\n\n"
                 "Drills target each player's weakest role-relevant "
@@ -993,8 +981,7 @@ class DevelopmentScreen(BaseScreen):
             bar = AttributeBar("", v)
             rl.addWidget(bar, 1)
             badge = QLabel("TRAINING" if target == pos else "")
-            badge.setStyleSheet(
-                "color: #3B82F6; font-size: 11px; font-weight: 700;")
+            style_text(badge, "accent", 11, 700)
             rl.addWidget(badge)
             self._pos_fam_lay.addWidget(row)
 
@@ -1004,29 +991,29 @@ class DevelopmentScreen(BaseScreen):
         player.position_familiarity."""
         player = self._pos_player.currentData()
         if player is None:
-            QMessageBox.warning(self, "Positional Training",
+            modal.warning(self, "Positional Training",
                                 "Pick a player first.")
             return
         btn = self._pos_target_btns.checkedButton()
         target = btn.text() if btn is not None else ""
         if not target:
-            QMessageBox.warning(self, "Positional Training",
+            modal.warning(self, "Positional Training",
                                 "Pick a target position.")
             return
         try:
             import position_training as _pt
         except Exception as e:
-            QMessageBox.warning(self, "Positional Training",
+            modal.warning(self, "Positional Training",
                                 f"Position training unavailable: {e}")
             return
         try:
             eligible = _pt.eligible_training_positions(player)
         except Exception as e:
-            QMessageBox.warning(self, "Positional Training",
+            modal.warning(self, "Positional Training",
                                 f"Could not check eligibility: {e}")
             return
         if target.upper() not in [str(x).upper() for x in eligible]:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Positional Training",
                 f"{target} is not a trainable position for this player.")
             return
@@ -1039,13 +1026,13 @@ class DevelopmentScreen(BaseScreen):
                 player.position_training_target = target
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Positional Training",
                 f"{getattr(player, 'full_name', 'Player')}: {target} "
                 f"familiarity {old_fam:.0f} → {new_fam:.0f} "
                 f"(+{gain:.1f} this session).")
         except Exception as e:
-            QMessageBox.warning(self, "Positional Training",
+            modal.warning(self, "Positional Training",
                                 f"Failed: {e}")
         self.refresh()
 
@@ -1114,9 +1101,7 @@ class DevelopmentScreen(BaseScreen):
         assign.clicked.connect(
             lambda: self._offseason_assign(_osp))
         clear = QPushButton("Clear Program")
-        clear.setStyleSheet(
-            "background-color: #7f1d1d; color: #fca5a5; "
-            "border: none; border-radius: 6px; padding: 8px 14px;")
+        style_text(clear, "danger_light", None, None, extra=f"background-color: {TOKENS['danger_bg']}; border: none; border-radius: 6px; padding: 8px 14px;")
         clear.setCursor(Qt.PointingHandCursor)
         clear.clicked.connect(lambda: self._offseason_clear(_osp))
         btns.addWidget(assign)
@@ -1145,7 +1130,7 @@ class DevelopmentScreen(BaseScreen):
     def _offseason_assign(self, _osp):
         player = self._off_player.currentData()
         if player is None:
-            QMessageBox.warning(self, "Offseason Program",
+            modal.warning(self, "Offseason Program",
                                 "Pick a player first.")
             return
         gm, _team = self._gm_team()
@@ -1153,9 +1138,23 @@ class DevelopmentScreen(BaseScreen):
                      or getattr(gm, "current_date", None)
                      or date.today())
         if not _osp.is_offseason(game_date):
-            QMessageBox.warning(
+            modal.warning(
                 self, "Offseason Program",
                 "Offseason programs can only be assigned June–August.")
+            return
+        try:  # MP client: host applies it (S2-2)
+            if self._mp_route("set_offseason_program", {
+                    "player_id": str(getattr(player, "id", "")),
+                    "focus": self._off_focus.currentText(),
+                    "intensity": self._off_int.currentText()},
+                    team=_team):
+                modal.information(
+                    self, "Offseason Program",
+                    "Sent to the host — applies after the next sync.")
+                return
+        except Exception as exc:
+            modal.warning(self, "Offseason Program",
+                                f"Could not send to host: {exc}")
             return
         try:
             ok, msg = _osp.assign_offseason_program(
@@ -1164,9 +1163,9 @@ class DevelopmentScreen(BaseScreen):
         except Exception as e:
             ok, msg = False, str(e)
         if ok:
-            QMessageBox.information(self, "Offseason Program", str(msg))
+            modal.information(self, "Offseason Program", str(msg))
         else:
-            QMessageBox.warning(self, "Offseason Program",
+            modal.warning(self, "Offseason Program",
                                 str(msg or "Failed."))
         self.refresh()
 
@@ -1174,14 +1173,27 @@ class DevelopmentScreen(BaseScreen):
         player = self._off_player.currentData()
         if player is None:
             return
+        try:  # MP client: host applies it (S2-2)
+            _gm2, _team2 = self._gm_team()
+            if self._mp_route("set_offseason_program", {
+                    "player_id": str(getattr(player, "id", "")),
+                    "clear": True}, team=_team2):
+                modal.information(
+                    self, "Offseason Program",
+                    "Sent to the host — clears after the next sync.")
+                return
+        except Exception as exc:
+            modal.warning(self, "Offseason Program",
+                                f"Could not send to host: {exc}")
+            return
         try:
             _osp.clear_offseason_program(player)
-            QMessageBox.information(
+            modal.information(
                 self, "Offseason Program",
                 f"{getattr(player, 'full_name', 'Player')}'s summer "
                 "program cleared.")
         except Exception as e:
-            QMessageBox.warning(self, "Offseason Program",
+            modal.warning(self, "Offseason Program",
                                 f"Failed: {e}")
         self.refresh()
 
@@ -1394,11 +1406,10 @@ class DevelopmentScreen(BaseScreen):
                          (o.get("avg_potential", 0), "Average potential")):
             stat = QVBoxLayout()
             v = QLabel(str(val))
-            v.setStyleSheet(
-                "color: #ffffff; font-size: 22px; font-weight: 800;")
+            style_text(v, "text_strong", 22, 800)
             v.setAlignment(Qt.AlignCenter)
             l = QLabel(lbl)
-            l.setStyleSheet("color: #9aa4b8; font-size: 11px;")
+            style_text(l, "muted", 11)
             l.setAlignment(Qt.AlignCenter)
             stat.addWidget(v)
             stat.addWidget(l)
@@ -1425,7 +1436,7 @@ class DevelopmentScreen(BaseScreen):
         q = (self._an_search.text() or "").lower()
         squad = self._an_squad.currentData() or "all"
         only_recs = self._an_recs.isChecked()
-        prio_colors = {"HIGH": "#F44336", "MED": "#FFC107", "LOW": "#3B82F6"}
+        prio_colors = {"HIGH": TOKENS["danger"], "MED": TOKENS["warn"], "LOW": TOKENS["accent"]}
         shown = 0
         for p in d["players"]:
             if q and q not in (p["name"] or "").lower():
@@ -1443,8 +1454,7 @@ class DevelopmentScreen(BaseScreen):
             head = QLabel(
                 f"{p['name']} · {p['position']} · Age {p['age']} · "
                 f"OVR {p['overall']} · {p['squad']}")
-            head.setStyleSheet(
-                "color: #ffffff; font-size: 14px; font-weight: 700;")
+            style_text(head, "text_strong", 14, 700)
             head.setWordWrap(True)
             cl.addWidget(head)
             for a in p["key_attributes"]:
@@ -1454,17 +1464,14 @@ class DevelopmentScreen(BaseScreen):
             if p["recommendations"]:
                 recs = QVBoxLayout()
                 rt = QLabel("Development Focus Recommendations")
-                rt.setStyleSheet(
-                    "color: #3B82F6; font-size: 12px; font-weight: 700;")
+                style_text(rt, "accent", 12, 700)
                 recs.addWidget(rt)
                 for r in p["recommendations"]:
-                    c = prio_colors.get(r["priority"], "#9aa4b8")
+                    c = prio_colors.get(r["priority"], TOKENS["muted"])
                     recs.addWidget(self._dim(
                         f"[{r['priority']}] {r['area']}: {r['reason']}",
                         12))
-                    recs.itemAt(recs.count() - 1).widget().setStyleSheet(
-                        f"color: #c8d1e0; font-size: 12px; "
-                        f"border-left: 3px solid {c}; padding-left: 6px;")
+                    recs.itemAt(recs.count() - 1).style_text(widget(), "text_soft", 12, None, extra=f"border-left: 3px solid {c}; padding-left: 6px;")
                 rw = QWidget()
                 rw.setLayout(recs)
                 cl.addWidget(rw)
@@ -1504,18 +1511,14 @@ class DevelopmentScreen(BaseScreen):
             squad = "AHL" if pid in ahl_ids else "NHL"
             row = QHBoxLayout()
             badge = QLabel(f"{squad}")
-            badge.setStyleSheet(
-                "background-color: #1e3a5f; color: #7fb3e8; "
-                "font-size: 10px; font-weight: 700; border-radius: 4px; "
-                "padding: 3px 8px;")
+            style_text(badge, "accent_light", 10, 700, extra=f"background-color: {TOKENS['selection']}; border-radius: 4px; padding: 3px 8px;")
             nm = QLabel(f"{getattr(p, 'full_name', '?')} "
                         f"({self._pos_str(p)}) · Age {getattr(p, 'age', '?')} "
                         f"· OVR {self._ovr(p)}")
-            nm.setStyleSheet("color: #e6ebf4; font-size: 13px;")
+            style_text(nm, "text", 13)
             prog = QLabel("IN PROGRAM" if str(
                 getattr(p, "id", None)) in in_program else "")
-            prog.setStyleSheet(
-                "color: #22c55e; font-size: 11px; font-weight: 700;")
+            style_text(prog, "good", 11, 700)
             row.addWidget(badge)
             row.addWidget(nm, 1)
             row.addWidget(prog)

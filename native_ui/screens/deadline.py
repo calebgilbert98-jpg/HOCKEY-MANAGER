@@ -44,6 +44,8 @@ from PySide6.QtCore import Qt, QTimer
 
 from .base import BaseScreen
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -677,7 +679,7 @@ class _QuickTradeDialog(QDialog):
         lay.addLayout(cols)
 
         self._eval_label = QLabel("Incomplete")
-        self._eval_label.setStyleSheet("font-weight: bold; font-size: 13px;")
+        style_text(self._eval_label, None, 13, "bold")
         lay.addWidget(self._eval_label)
         self._eval_detail = QLabel("")
         self._eval_detail.setWordWrap(True)
@@ -685,7 +687,7 @@ class _QuickTradeDialog(QDialog):
 
         btns = QHBoxLayout()
         send_btn = QPushButton("SEND PROPOSAL")
-        send_btn.setStyleSheet("font-weight: bold;")
+        style_text(send_btn, None, None, "bold")
         send_btn.clicked.connect(self._send_proposal)
         btns.addWidget(send_btn)
         full_btn = QPushButton("FULL TRADE CENTER")
@@ -813,13 +815,11 @@ class _QuickTradeDialog(QDialog):
                                              self.partner_team,
                                              self.user_assets,
                                              self.partner_assets)
-        colors = {"Fair deal": "#10b981", "You overpay": "#e5484d",
-                  "They overpay": "#d4a017", "Incomplete": "#9ca3af",
-                  "Unavailable": "#9ca3af"}
+        colors = {"Fair deal": TOKENS["good"], "You overpay": TOKENS["danger"],
+                  "They overpay": TOKENS["warn2"], "Incomplete": TOKENS["muted"],
+                  "Unavailable": TOKENS["muted"]}
         self._eval_label.setText(label)
-        self._eval_label.setStyleSheet(
-            f"font-weight: bold; font-size: 13px; color: "
-            f"{colors.get(key, '#ffffff')};")
+        style_text(self._eval_label, colors.get(key, TOKENS["text_strong"]), 13, "bold")
         self._eval_detail.setText(detail)
 
     def _open_full_trade_center(self):
@@ -831,29 +831,29 @@ class _QuickTradeDialog(QDialog):
                 return
         except Exception:
             pass
-        QMessageBox.information(self, "Trade Center",
+        modal.information(self, "Trade Center",
                                 "The full Trade Center is unavailable "
                                 "right now.")
 
     def _send_proposal(self):
         """Send the proposal through the real negotiation machinery."""
         if self.gm is None or self.user_team is None:
-            QMessageBox.warning(self, "No League",
+            modal.warning(self, "No League",
                                 "No league loaded — cannot send a proposal.")
             return
         dm = _deadline_manager(self.game)
         if dm is not None and safe_call(
                 lambda: dm.is_deadline_passed(), False,
                 context="deadline/quicktrade/deadline_passed"):
-            QMessageBox.warning(self, "Deadline passed",
+            modal.warning(self, "Deadline passed",
                                 "The deadline has passed — deals are locked.")
             return
         if self.partner_team is None:
-            QMessageBox.warning(self, "No Partner",
+            modal.warning(self, "No Partner",
                                 "Select a trading partner first.")
             return
         if not self.user_assets or not self.partner_assets:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Incomplete",
                 "Add at least one asset to each side of the deal first.")
             return
@@ -872,7 +872,7 @@ class _QuickTradeDialog(QDialog):
             names = ", ".join(
                 str(getattr(v.get("player"), "full_name", "?"))
                 for v in vetoes[:3])
-            QMessageBox.warning(
+            modal.warning(
                 self, "No-trade protection",
                 f"{names} cannot be moved to "
                 f"{getattr(self.partner_team, 'team_name', 'them')} "
@@ -889,7 +889,7 @@ class _QuickTradeDialog(QDialog):
                                          self.partner_assets), True,
                 context="deadline/quicktrade/cap_check")
             if not cap_ok:
-                QMessageBox.warning(
+                modal.warning(
                     self, "Cap check",
                     "The deal no longer fits under the salary cap — "
                     "your roster moved since the proposal was built. "
@@ -903,7 +903,7 @@ class _QuickTradeDialog(QDialog):
                                 list(self.user_assets),
                                 list(self.partner_assets))
         except Exception as e:
-            QMessageBox.warning(self, "Send failed",
+            modal.warning(self, "Send failed",
                                 f"Could not send the proposal: {e}")
             return
         self._sent = True  # consume-once: the deal is in the inbox now
@@ -935,7 +935,7 @@ class _QuickTradeDialog(QDialog):
             body = (f"Your offer is with {pname}'s front office.\n\n"
                     f"YOU SEND: {you}\nYOU GET: {them}\n\n"
                     "The reply will land in your inbox.")
-        QMessageBox.information(self, title, body)
+        modal.information(self, title, body)
         self.accept()
 
 
@@ -977,9 +977,7 @@ class _MarketAnalyticsDialog(QDialog):
         lay = QVBoxLayout(self)
         disclaimer = QLabel(self.DISCLAIMER_TEXT)
         disclaimer.setWordWrap(True)
-        disclaimer.setStyleSheet(
-            "font-style: italic; color: #fbbf24; "
-            "background: #3a2f10; padding: 6px; border: 1px solid #b45309;")
+        style_text(disclaimer, "warn", None, None, italic=True, extra=f"background: #3a2f10; padding: 6px; border: 1px solid {TOKENS['warn2']};")
         lay.addWidget(disclaimer)
         tabs = QTabWidget()
         lay.addWidget(tabs)
@@ -1010,21 +1008,21 @@ class _MarketAnalyticsDialog(QDialog):
         """Per-section label for numbers backed by real league state."""
         text = ("Live league data — drawn from your league's current "
                 "state." + (f" {extra}" if extra else ""))
-        return f"<br><i style='color:#9ca3af'>{text}</i>"
+        return f"<br><i style='color:{TOKENS["muted"]}'>{text}</i>"
 
     @staticmethod
     def _estimate_note():
         """Per-section label for the one genuinely speculative section
         (trade predictions)."""
-        return ("<br><i style='color:#9ca3af'>Projections — speculative "
+        return (f"<br><i style='color:{TOKENS["muted"]}'>Projections — speculative "
                 "estimates from live league state, not reported "
                 "deals.</i>")
 
     def _overview_tab(self, temp, intel):
         overall = temp.get("overall", "warm") if temp else "warm"
-        colors = {"cold": "#60a5fa", "warm": "#fbbf24",
-                  "hot": "#f87171", "blazing": "#dc2626"}
-        color = colors.get(overall, "#fbbf24")
+        colors = {"cold": TOKENS["accent_light"], "warm": TOKENS["warn"],
+                  "hot": TOKENS["danger_light"], "blazing": TOKENS["danger"]}
+        color = colors.get(overall, TOKENS["warn"])
         trends = (intel.get("deadline_trends", {}) or {}) if intel else {}
         rental = (trends.get("rental_vs_futures", {}) or {}).get(
             "rental", "--")
@@ -1058,7 +1056,7 @@ class _MarketAnalyticsDialog(QDialog):
     def _buyers_sellers_tab(self, intel):
         buyers = (intel.get("buyer_teams", []) or [])[:6] if intel else []
         sellers = (intel.get("seller_teams", []) or [])[:6] if intel else []
-        lines = ["<h3 style='color:#10b981'>ACTIVE BUYERS</h3>",
+        lines = [f"<h3 style='color:{TOKENS["good"]}'>ACTIVE BUYERS</h3>",
                  self._live_note("Buyers/sellers classified from current "
                                  "standings by points.")]
         if buyers:
@@ -1070,7 +1068,7 @@ class _MarketAnalyticsDialog(QDialog):
                     f"{b.get('assets', '')}")
         else:
             lines.append("No active buyers identified.")
-        lines.append("<br><h3 style='color:#e5484d'>ACTIVE SELLERS</h3>")
+        lines.append(f"<br><h3 style='color:{TOKENS["danger"]}'>ACTIVE SELLERS</h3>")
         lines.append(self._live_note())
         if sellers:
             for s in sellers:
@@ -1103,8 +1101,8 @@ class _MarketAnalyticsDialog(QDialog):
         if preds:
             for p in preds:
                 like = p.get("likelihood", 0)
-                color = ("#10b981" if like >= 70 else "#fbbf24"
-                         if like >= 50 else "#9ca3af")
+                color = (TOKENS["good"] if like >= 70 else TOKENS["warn"]
+                         if like >= 50 else TOKENS["muted"])
                 teams = " ↔ ".join(p.get("teams_involved", []) or [])
                 lines.append(
                     f"• <b style='color:{color}'>{like}%</b> — "
@@ -1169,7 +1167,7 @@ class DeadlineScreen(BaseScreen):
         count_row = QHBoxLayout()
         self._days_num = QLabel("—")
         self._days_num.setObjectName("section-header")
-        self._days_num.setStyleSheet("font-size: 42px;")
+        style_text(self._days_num, None, 42)
         count_row.addWidget(self._days_num)
         self._count_lbl = QLabel("")
         self._count_lbl.setWordWrap(True)
@@ -1210,7 +1208,7 @@ class DeadlineScreen(BaseScreen):
         tg = QVBoxLayout(tools_group)
         tools_row = QHBoxLayout()
         self._quick_trade_btn = QPushButton("QUICK TRADE")
-        self._quick_trade_btn.setStyleSheet("font-weight: bold;")
+        style_text(self._quick_trade_btn, None, None, "bold")
         self._quick_trade_btn.clicked.connect(self._on_quick_trade)
         tools_row.addWidget(self._quick_trade_btn)
         self._fire_sale_btn = QPushButton("FIRE SALE")
@@ -1234,13 +1232,13 @@ class DeadlineScreen(BaseScreen):
         tk = QVBoxLayout(tracker_group)
         stats_row = QHBoxLayout()
         self._move_players_lbl = QLabel("—")
-        self._move_players_lbl.setStyleSheet("font-weight: bold;")
+        style_text(self._move_players_lbl, None, None, "bold")
         stats_row.addWidget(self._move_players_lbl)
         self._move_trades_lbl = QLabel("—")
-        self._move_trades_lbl.setStyleSheet("font-weight: bold;")
+        style_text(self._move_trades_lbl, None, None, "bold")
         stats_row.addWidget(self._move_trades_lbl)
         self._move_biggest_lbl = QLabel("—")
-        self._move_biggest_lbl.setStyleSheet("font-weight: bold;")
+        style_text(self._move_biggest_lbl, None, None, "bold")
         stats_row.addWidget(self._move_biggest_lbl)
         stats_row.addStretch()
         tk.addLayout(stats_row)
@@ -1392,7 +1390,7 @@ class DeadlineScreen(BaseScreen):
         try:
             res = dm.advance_clock()  # +30 min default
         except Exception as e:
-            QMessageBox.warning(self, "Deadline clock",
+            modal.warning(self, "Deadline clock",
                                 f"Could not advance the clock: {e}")
             return
         self._paint_clock()
@@ -1409,7 +1407,7 @@ class DeadlineScreen(BaseScreen):
         verdict = s.get("verdict", "")
         cls = ("BUYER" if verdict == "BUYER"
                else "SELLER" if verdict == "SELLER" else "")
-        color = {"BUYER": "#3fb950", "SELLER": "#e5484d"}.get(cls, "")
+        color = {"BUYER": TOKENS["good"], "SELLER": TOKENS["danger"]}.get(cls, "")
         self._verdict_lbl.setText(
             f"<b style='color:{color}'>{verdict}</b> — {s.get('reason', '')}"
             + (f"<br>{s.get('record', '')}"
@@ -1448,14 +1446,14 @@ class DeadlineScreen(BaseScreen):
             for v, b in self._stance_btns.items():
                 b.setChecked(v == prev)
             self._declared = prev
-            QMessageBox.warning(self, "Deadline stance",
+            modal.warning(self, "Deadline stance",
                                 f"Could not save stance: {msg}")
 
     # -- deadline tools --------------------------------------------------
 
     def _on_quick_trade(self):
         dlg = _QuickTradeDialog(self, self.game)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _on_fire_sale(self):
         res = _fire_sale(self.game)
@@ -1473,7 +1471,7 @@ class DeadlineScreen(BaseScreen):
 
     def _on_market_analytics(self):
         dlg = _MarketAnalyticsDialog(self, self.game)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _paint_tracker(self, m):
         if not m:

@@ -21,6 +21,8 @@ from PySide6.QtGui import QColor
 # ----------------------------------------------------------------------
 
 from native_ui.safe import safe_call
+from native_ui.screens.base import clear_layout
+from native_ui.theme import TOKENS, style_text
 
 
 def _team_name(t):
@@ -373,7 +375,54 @@ def _box_team_stats(r, by_id, home_name, away_name):
         {"label": "Short-handed Goals",
          "away": _val(a_ts, "short_handed_goals"),
          "home": _val(h_ts, "short_handed_goals")},
+        {"label": "Expected Goals (xG)",
+         "away": _xg(a_ts, r, by_id, away_name),
+         "home": _xg(h_ts, r, by_id, home_name)},
+        {"label": "xG Share",
+         "away": _xg_share(a_ts, h_ts, r, by_id, away_name, home_name),
+         "home": _xg_share(h_ts, a_ts, r, by_id, home_name, away_name)},
     ]
+
+
+
+def _xg(ts, r, by_id, team_name):
+    """Recorded xG only: team_stats.expected_goals_for, else summed
+    per-player chance-grade counts x canonical grade xG. '—' when the
+    engine recorded neither (never fabricated from shots)."""
+    v = ts.get("expected_goals_for", ts.get("expected_goals")) \
+        if isinstance(ts, dict) else None
+    if isinstance(v, (int, float)) and v > 0:
+        return f"{float(v):.2f}"
+    try:
+        from mesh_system import grade_xg_value
+        total, seen = 0.0, False
+        for pid, gs in (r.get("game_stats") or {}).items():
+            if not isinstance(gs, dict):
+                continue
+            pl = gs.get("player") or by_id.get(pid)
+            if pl is None or getattr(pl, "team_name", "") != team_name:
+                continue
+            for grade in ("a", "b", "c"):
+                n = gs.get(f"grade_{grade}_shots")
+                if isinstance(n, (int, float)) and n:
+                    total += n * grade_xg_value(grade.upper())
+                    seen = True
+        if seen:
+            return f"{total:.2f}"
+    except Exception:
+        pass
+    return "—"
+
+
+def _xg_share(ts, opp_ts, r, by_id, team_name, opp_name):
+    try:
+        a = float(_xg(ts, r, by_id, team_name))
+        b = float(_xg(opp_ts, r, by_id, opp_name))
+        if a + b > 0:
+            return f"{100.0 * a / (a + b):.0f}%"
+    except Exception:
+        pass
+    return "—"
 
 
 def _box_three_stars(r, by_id):
@@ -511,18 +560,18 @@ class BoxscoreDialog(QDialog):
         layout.addWidget(self._header)
         self._meta = QLabel("")
         self._meta.setAlignment(Qt.AlignCenter)
-        self._meta.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._meta, "muted2", 13)
         layout.addWidget(self._meta)
         self._stars = QLabel("")
         self._stars.setAlignment(Qt.AlignCenter)
         self._stars.setWordWrap(True)
-        self._stars.setStyleSheet("color: #e8b923; font-size: 13px;")
+        style_text(self._stars, "gold", 13)
         layout.addWidget(self._stars)
 
         # Error label (shown when no result is found)
         self._error = QLabel("")
         self._error.setAlignment(Qt.AlignCenter)
-        self._error.setStyleSheet("color: #e5484d; font-size: 14px;")
+        style_text(self._error, "danger", 14)
         self._error.hide()
         layout.addWidget(self._error)
 
@@ -580,17 +629,13 @@ class BoxscoreDialog(QDialog):
 
     def _clear_pane(self, pane):
         layout = pane._layout
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
 
     @staticmethod
     def _empty(msg):
         lbl = QLabel(msg)
         lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px; padding: 24px;")
+        style_text(lbl, "faint", 14, None, extra="padding: 24px;")
         return lbl
 
     # -- public --------------------------------------------------------
@@ -656,19 +701,15 @@ class BoxscoreDialog(QDialog):
             self._clear_pane(pane)
 
     def _clear_header_row(self):
-        while self._header_row.count():
-            item = self._header_row.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._header_row)
 
     def _team_header_btn(self, label, team_name):
         btn = QPushButton(label)
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet(
             "QPushButton { font-size: 20px; font-weight: 800; "
-            "color: #ffffff; background: transparent; border: none; } "
-            "QPushButton:hover { color: #3B82F6; "
+            f"color: {TOKENS["text_strong"]}; background: transparent; border: none; }} "
+            f"QPushButton:hover {{ color: {TOKENS["accent"]}; "
             "text-decoration: underline; }")
         btn.clicked.connect(
             lambda _c=False, t=team_name: self._open_team(t))
@@ -704,8 +745,7 @@ class BoxscoreDialog(QDialog):
         self._header_row.addWidget(
             self._team_header_btn(a["abbr"], a["name"]))
         score_lbl = QLabel(f"  {a['score']}  @  {h['score']}  ")
-        score_lbl.setStyleSheet(
-            "font-size: 20px; font-weight: 800; color: #ffffff;")
+        style_text(score_lbl, "text_strong", 20, 800)
         self._header_row.addWidget(score_lbl)
         self._header_row.addWidget(
             self._team_header_btn(h["abbr"], h["name"]))
@@ -774,14 +814,14 @@ class BoxscoreDialog(QDialog):
             else:
                 scorer += "  (unassisted)"
             left = QLabel(scorer)
-            left.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: 700;")
+            style_text(left, "text_strong", 14, 700)
             sub_bits = [g["time_str"]]
             if g["strength"] and g["strength"] != "EV":
                 sub_bits.append(g["strength"])
             if g["goal_type"]:
                 sub_bits.append(g["goal_type"])
             sub = QLabel(" · ".join(b for b in sub_bits if b))
-            sub.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(sub, "muted2", 12)
             vbox = QVBoxLayout()
             vbox.addWidget(left)
             vbox.addWidget(sub)
@@ -790,24 +830,18 @@ class BoxscoreDialog(QDialog):
             strength = g["strength"]
             if strength and strength != "EV":
                 badge = QLabel(strength)
-                color = "#3b82f6" if strength == "PP" else "#e8b923"
-                badge.setStyleSheet(
-                    f"background: {color}; color: #fff; font-weight: 700; "
-                    f"font-size: 12px; padding: 2px 8px; border-radius: 4px;")
+                color = TOKENS["accent"] if strength == "PP" else TOKENS["gold"]
+                style_text(badge, None, 12, 700, extra=f"background: {color}; color: #fff; padding: 2px 8px; border-radius: 4px;")
                 cl.addWidget(badge)
             running = QLabel(
                 f"{a['abbr']} {g['away_running']} – {g['home_running']} {h['abbr']}")
-            running.setStyleSheet("color: #ffffff; font-size: 14px; font-weight: 700;")
+            style_text(running, "text_strong", 14, 700)
             cl.addWidget(running)
             layout.addWidget(card)
         layout.addStretch()
 
     def _build_team_toggle(self, toggle_layout, names, current, on_pick):
-        while toggle_layout.count():
-            item = toggle_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(toggle_layout)
         btns = []
         for n in names:
             b = QPushButton(n)
@@ -868,7 +902,7 @@ class BoxscoreDialog(QDialog):
                 item = QTableWidgetItem(str(val))
                 if j == 0 and s.get("pid") is not None:
                     item.setData(Qt.UserRole, s["pid"])
-                    item.setForeground(QColor("#3B82F6"))
+                    item.setForeground(QColor(TOKENS["accent"]))
                 sk.setItem(i, j, item)
         sk.cellClicked.connect(self._on_player_cell_clicked)
         layout.addWidget(sk)
@@ -891,7 +925,7 @@ class BoxscoreDialog(QDialog):
                     item = QTableWidgetItem(str(val))
                     if j == 0 and gg.get("pid") is not None:
                         item.setData(Qt.UserRole, gg["pid"])
-                        item.setForeground(QColor("#3B82F6"))
+                        item.setForeground(QColor(TOKENS["accent"]))
                     gl.setItem(i, j, item)
             gl.cellClicked.connect(self._on_player_cell_clicked)
             layout.addWidget(gl)
@@ -939,7 +973,7 @@ class BoxscoreDialog(QDialog):
             toggle_wrap.layout(), names, self._lines_team,
             lambda n: (setattr(self, "_lines_team", n), self._render_lines()))
         legend = QLabel("5.0 = average game · 7.0+ = great")
-        legend.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(legend, "muted2", 12)
         layout.addWidget(legend)
         units = lines[self._lines_team] or []
         if not units or not any((u.get("players") or []) for u in units):
@@ -949,16 +983,14 @@ class BoxscoreDialog(QDialog):
         for u in units:
             head = QHBoxLayout()
             lbl = QLabel(u["label"])
-            lbl.setStyleSheet(
-                "color: #ffffff; font-size: 14px; font-weight: 700;")
+            style_text(lbl, "text_strong", 14, 700)
             head.addWidget(lbl)
             head.addStretch()
             r = u.get("rating")
             rlbl = QLabel(f"Rating {'–' if r is None else f'{r:.1f}'}")
-            color = "#34d399" if r is not None and r >= 7.0 else \
-                ("#e8b923" if r is not None and r >= 5.5 else "#e5484d")
-            rlbl.setStyleSheet(
-                f"color: {color}; font-size: 13px; font-weight: 700;")
+            color = TOKENS["good"] if r is not None and r >= 7.0 else \
+                (TOKENS["gold"] if r is not None and r >= 5.5 else TOKENS["danger"])
+            style_text(rlbl, color, 13, 700)
             head.addWidget(rlbl)
             layout.addLayout(head)
             players = u.get("players") or []
@@ -976,8 +1008,8 @@ class BoxscoreDialog(QDialog):
                 for j, val in enumerate(vals):
                     item = QTableWidgetItem(str(val))
                     if j == 5 and p["grade"] is not None:
-                        col = "#34d399" if p["grade"] >= 7.0 else \
-                            ("#e8b923" if p["grade"] >= 5.5 else "#e5484d")
+                        col = TOKENS["good"] if p["grade"] >= 7.0 else \
+                            (TOKENS["gold"] if p["grade"] >= 5.5 else TOKENS["danger"])
                         item.setForeground(QColor(col))
                     tbl.setItem(i, j, item)
             layout.addWidget(tbl)

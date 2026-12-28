@@ -21,13 +21,15 @@ from datetime import date
 
 from PySide6.QtWidgets import (
     QVBoxLayout, QLabel, QPushButton, QComboBox,
-    QFrame, QMessageBox, QSizePolicy,
+    QFrame, QMessageBox, QSizePolicy, QInputDialog,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
 from .base import BaseScreen
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # Same labels/keys as mainline GAME_MODE_LABELS.
@@ -72,7 +74,7 @@ class GMOptionsScreen(BaseScreen):
     # ------------------------------------------------------------------
     def _build_body(self):
         sub = QLabel("Executive Management Tools")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(sub, "muted", 13)
         self._layout.addWidget(sub)
 
         self._build_section("Player Management", [
@@ -89,6 +91,12 @@ class GMOptionsScreen(BaseScreen):
         self._build_section("Quick Actions", [
             ("Auto-Negotiate Extensions", self.auto_negotiate_extensions),
             ("Check Inbox", lambda: self._go("inbox")),
+        ])
+        self._build_section("League Office (Commissioner)", [
+            ("Expansion Team\u2026", self.league_office_expansion),
+            ("Relocate Team\u2026", self.league_office_relocation),
+            ("Scoring Era\u2026", self.league_office_scoring_era),
+            ("Cap Era\u2026", self.league_office_cap_era),
         ])
         self._build_presentation_section()
 
@@ -112,14 +120,14 @@ class GMOptionsScreen(BaseScreen):
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
                 "QPushButton#action-btn {"
-                " background-color: #162032; color: #e8edf5;"
-                " border: 1px solid #2a3550; border-radius: 6px;"
+                f" background-color: {TOKENS["surface"]}; color: {TOKENS["text"]};"
+                f" border: 1px solid {TOKENS["border_strong"]}; border-radius: 6px;"
                 " font-size: 14px; font-weight: 700;"
                 " padding: 10px 16px; text-align: left; }"
                 "QPushButton#action-btn:hover {"
-                " background-color: #1a2740; border-color: #3B82F6; }"
+                f" background-color: {TOKENS["surface"]}; border-color: {TOKENS["accent"]}; }}"
                 "QPushButton#action-btn:pressed {"
-                " background-color: #132034; }")
+                f" background-color: {TOKENS["surface"]}; }}")
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             btn.clicked.connect(command)
             layout.addWidget(btn)
@@ -141,7 +149,7 @@ class GMOptionsScreen(BaseScreen):
         layout.addWidget(head)
 
         sub = QLabel("Your games:")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(sub, "muted", 13)
         layout.addWidget(sub)
 
         self._mode_combo = QComboBox()
@@ -159,7 +167,7 @@ class GMOptionsScreen(BaseScreen):
         note = QLabel(
             "Quick Sim resolves instantly. Watch Live opens the real-time "
             "rink. Ask Each Game lets you choose on game day.")
-        note.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(note, "muted", 12)
         note.setWordWrap(True)
         layout.addWidget(note)
 
@@ -189,7 +197,7 @@ class GMOptionsScreen(BaseScreen):
         return None
 
     def _shortlist_unavailable(self):
-        QMessageBox.information(
+        modal.information(
             self, "Shortlist",
             "The shortlist screen is not registered yet.")
 
@@ -254,15 +262,157 @@ class GMOptionsScreen(BaseScreen):
     def _persist_settings(settings):
         import json
         import os
-        try:
-            _main = importlib.import_module("main")
-            base = os.path.dirname(os.path.abspath(_main.__file__))
-        except Exception:
-            base = os.path.dirname(os.path.abspath(__file__))
-            base = os.path.dirname(os.path.dirname(base))
+        # S1: settings.json lives at the app root (two levels up from
+        # native_ui/screens/). The old code imported legacy Tk "main"
+        # to find that root -- main.py is excluded from the native
+        # bundle, so resolve from __file__ directly (same path the
+        # guarded fallback always produced in the bundle).
+        base = os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__))))
         path = os.path.join(base, "settings.json")
         with open(path, "w") as f:
             json.dump(settings, f, indent=2)
+
+
+    # ------------------------------------------------------------------
+    # league office (lane F): expansion / relocation / era presets.
+    # Engine: expansion_live + commissioner_era via
+    # revolutionary_systems.apply_commissioner; cap era rides the live
+    # SalaryCapSystem.era. Previously engine-only, no native entry.
+    # ------------------------------------------------------------------
+    def _league(self):
+        app = self._app()
+        league = getattr(app, "league", None)
+        if league is None:
+            gm = getattr(app, "game_manager", None)
+            league = getattr(gm, "league", None) if gm else None
+        return league
+
+    def _league_or_warn(self):
+        league = self._league()
+        if league is None:
+            modal.information(
+                self, "League Office", "No career league is loaded.")
+        return league
+
+    def league_office_expansion(self):
+        league = self._league_or_warn()
+        if league is None:
+            return
+        city, ok = modal.get_text(
+            self, "Expansion Team", "City (e.g. Quebec City):")
+        if not ok or not city.strip():
+            return
+        name, ok = modal.get_text(
+            self, "Expansion Team", "Team name (e.g. Nordiques):")
+        if not ok or not name.strip():
+            return
+        try:
+            import expansion_live as ex
+            result = ex.run_expansion(
+                league, [{"city": city.strip(), "name": name.strip()}],
+                mode="auto")
+        except Exception as e:
+            modal.warning(self, "Expansion Team", str(e))
+            return
+        queued = isinstance(result, dict) and result.get("queued")
+        modal.information(
+            self, "Expansion Team",
+            "%s %s %s." % (city.strip(), name.strip(),
+                           "queued for next season rollover"
+                           if queued else "joined the league"))
+
+    def league_office_relocation(self):
+        league = self._league_or_warn()
+        if league is None:
+            return
+        try:
+            import expansion_live as ex
+            names = [t.team_name for t in ex.nhl_teams(league)]
+        except Exception as e:
+            modal.warning(self, "Relocate Team", str(e))
+            return
+        team, ok = modal.get_item(
+            self, "Relocate Team", "Team:", names, 0, False)
+        if not ok:
+            return
+        city, ok = modal.get_text(
+            self, "Relocate Team", "New city:")
+        if not ok or not city.strip():
+            return
+        name, ok = modal.get_text(
+            self, "Relocate Team",
+            "New name (blank keeps the nickname):")
+        if not ok:
+            return
+        try:
+            result = ex.relocate_live(
+                league, team, city.strip(),
+                new_name=name.strip() or None)
+        except Exception as e:
+            modal.warning(self, "Relocate Team", str(e))
+            return
+        modal.information(
+            self, "Relocate Team",
+            "%s is now %s." % (team, result["record"]["to"]))
+
+    def league_office_scoring_era(self):
+        league = self._league_or_warn()
+        if league is None:
+            return
+        import commissioner_era as ce
+        keys = [k for k in ce.ERA_PRESETS if k != "custom"]
+        labels = ["%s (%.0f%% scoring)" % (
+            ce.ERA_PRESETS[k]["label"],
+            ce.ERA_PRESETS[k]["multiplier"] * 100) for k in keys]
+        label, ok = modal.get_item(
+            self, "Scoring Era", "Era for this career:", labels, 2, False)
+        if not ok:
+            return
+        era = keys[labels.index(label)]
+        try:
+            import revolutionary_systems as rs
+            settings = rs.commissioner_settings(league)
+            settings.era = era
+            rs.apply_commissioner(league, settings)
+        except Exception as e:
+            modal.warning(self, "Scoring Era", str(e))
+            return
+        modal.information(
+            self, "Scoring Era",
+            "%s applied: league scoring rate %.2f."
+            % (ce.ERA_PRESETS[era]["label"], league.scoring_rate))
+
+    def league_office_cap_era(self):
+        league = self._league_or_warn()
+        if league is None:
+            return
+        labels = ["Flat cap era (0%/yr)", "Steady growth era (2-4%/yr)",
+                  "Inflation era (6%/yr)"]
+        keys = ["flat", "growth", "inflation"]
+        label, ok = modal.get_item(
+            self, "Cap Era", "Cap era for this career:", labels, 1, False)
+        if not ok:
+            return
+        era = keys[labels.index(label)]
+        cap_sys = getattr(league, "salary_cap_system", None)
+        if cap_sys is None:
+            modal.warning(
+                self, "Cap Era", "This league has no salary cap system.")
+            return
+        cap_sys.era = era
+        # Keep the shadow cap-ecosystem state in agreement.
+        try:
+            import revolutionary_systems as rs
+            eco = rs.cap_ecosystem(league)
+            eco.era = era
+            rs.save_cap(league, eco)
+        except Exception:
+            pass
+        modal.information(
+            self, "Cap Era",
+            "%s applied from next cap year (announced caps still "
+            "honoured)." % label)
 
     # ------------------------------------------------------------------
     # auto-negotiate extensions (port of mainline's version)
@@ -308,12 +458,12 @@ class GMOptionsScreen(BaseScreen):
         expiring = self._find_expiring()
 
         if not expiring:
-            QMessageBox.information(
+            modal.information(
                 self, "No Extensions Needed",
                 "No expiring contracts found.")
             return
 
-        confirm = QMessageBox.question(
+        confirm = modal.question(
             self, "Confirm Auto-Negotiate",
             f"Automatically negotiate extensions with "
             f"{len(expiring)} expiring contract(s)?",
@@ -348,7 +498,7 @@ class GMOptionsScreen(BaseScreen):
 
         # One inbox digest instead of a popup (FM24 style).
         self._send_negotiation_digest(results)
-        QMessageBox.information(
+        modal.information(
             self, "Auto-Negotiate Complete",
             "Automatic extension negotiations complete. "
             "A digest was sent to your inbox.")

@@ -13,7 +13,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, SortItem
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 
 class CaptainsScreen(BaseScreen):
@@ -30,12 +32,10 @@ class CaptainsScreen(BaseScreen):
             layout = QVBoxLayout(frame)
             layout.setContentsMargins(18, 12, 18, 12)
             letter_lbl = QLabel(letter)
-            letter_lbl.setStyleSheet(
-                "color: #3B82F6; font-size: 36px; font-weight: 800;")
+            style_text(letter_lbl, "accent", 36, 800)
             letter_lbl.setAlignment(Qt.AlignCenter)
             name_lbl = QLabel("—")
-            name_lbl.setStyleSheet(
-                "color: #ffffff; font-size: 15px; font-weight: 700;")
+            style_text(name_lbl, "text_strong", 15, 700)
             name_lbl.setAlignment(Qt.AlignCenter)
             name_lbl.setWordWrap(True)
             layout.addWidget(letter_lbl)
@@ -58,7 +58,7 @@ class CaptainsScreen(BaseScreen):
             wrap_layout = QVBoxLayout(wrap)
             wrap_layout.setContentsMargins(0, 0, 0, 0)
             lab = QLabel(label)
-            lab.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(lab, "muted", 13)
             combo = QComboBox()
             combo.setMinimumWidth(220)
             wrap_layout.addWidget(lab)
@@ -75,7 +75,7 @@ class CaptainsScreen(BaseScreen):
         save_btn.clicked.connect(self._save)
         btn_row.addWidget(save_btn)
         self._status = QLabel("")
-        self._status.setStyleSheet("color: #eab308; font-size: 13px;")
+        style_text(self._status, "warn", 13)
         self._status.setWordWrap(True)
         btn_row.addWidget(self._status, 1)
         self._layout.addLayout(btn_row)
@@ -84,8 +84,9 @@ class CaptainsScreen(BaseScreen):
         cand_head = QLabel("CANDIDATES")
         cand_head.setObjectName("section-header")
         self._layout.addWidget(cand_head)
-        note = QLabel("Ranked by leadership, then overall.")
-        note.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        note = QLabel("Ranked by leadership, then overall. "
+                      "Goaltenders cannot wear a letter (NHL Rule 6.1).")
+        style_text(note, "muted", 13)
         self._layout.addWidget(note)
 
         self._cand_table = QTableWidget()
@@ -141,6 +142,21 @@ class CaptainsScreen(BaseScreen):
                 return 50
 
     @staticmethod
+    def _is_goalie(p):
+        """NHL Rule 6.1: goaltenders cannot wear a letter. Mirrors
+        GameManager._cap_letter_is_goalie (primary_position == GOALIE)
+        plus the string shapes other UI code accepts."""
+        pos = getattr(p, "primary_position", None)
+        if pos is None:
+            pos = getattr(p, "position", None)
+        val = getattr(pos, "value", None)
+        if val is None:
+            val = getattr(pos, "name", None)
+        if val is None:
+            val = pos
+        return str(val or "").strip().upper() in ("G", "GOALIE", "GOALTENDER")
+
+    @staticmethod
     def _pos_str(p):
         pos = getattr(p, "position", getattr(p, "primary_position", "?"))
         return getattr(pos, "value", str(pos))
@@ -166,25 +182,40 @@ class CaptainsScreen(BaseScreen):
             p = cur[slot_id]
             name_lbl.setText(getattr(p, "full_name", "—") if p else "—")
 
-        # Dropdowns (leadership-sorted, current holders preselected)
-        ordered = sorted(roster,
-                         key=lambda p: (-self._leadership(p),
-                                        -self._overall(p),
-                                        getattr(p, "full_name", "") or ""))
+        # Dropdowns (leadership-sorted, current holders preselected).
+        # Beta22 footage: the prefilled Alternate was the goalie and
+        # "Set captains" rejected its own default (Rule 6.1). Goalies
+        # are not letter-eligible, so they are not picker candidates
+        # at all; defaults are three DISTINCT eligible skaters even
+        # when some slots already have (valid or invalid) holders.
+        ordered = sorted(
+            (p for p in roster if not self._is_goalie(p)),
+            key=lambda p: (-self._leadership(p),
+                           -self._overall(p),
+                           getattr(p, "full_name", "") or ""))
+        used = set()
         for slot_id, combo in self._combos.items():
             combo.blockSignals(True)
             combo.clear()
-            selected = 0
-            for i, p in enumerate(ordered):
+            for p in ordered:
                 label = getattr(p, "full_name", "?") or "?"
                 letter = (getattr(p, "captaincy", "") or "").strip()
                 if letter in ("C", "A"):
                     label = f"{label} ({letter})"
                 combo.addItem(label, p)
-                if cur[slot_id] is not None and p is cur[slot_id]:
-                    selected = i
-            if ordered:
-                combo.setCurrentIndex(selected)
+            pick = None
+            holder = cur[slot_id]
+            if (holder is not None and not self._is_goalie(holder)
+                    and id(holder) not in used):
+                pick = holder
+            else:
+                for p in ordered:
+                    if id(p) not in used:
+                        pick = p
+                        break
+            if pick is not None:
+                used.add(id(pick))
+                combo.setCurrentIndex(ordered.index(pick))
             combo.blockSignals(False)
 
         # Candidate table
@@ -198,10 +229,10 @@ class CaptainsScreen(BaseScreen):
                 str(self._leadership(p)),
             ]
             for col, val in enumerate(vals):
-                item = QTableWidgetItem(val)
+                item = SortItem(val)
                 if col >= 2:
                     try:
-                        item.setData(Qt.UserRole, int(val))
+                        item._sort_key = int(val); item.setData(Qt.UserRole, item._sort_key)
                     except (ValueError, TypeError):
                         pass
                 self._cand_table.setItem(row, col, item)
@@ -294,8 +325,12 @@ class CaptainsScreen(BaseScreen):
         except Exception:
             pass
 
-        self._status.setText("")
-        QMessageBox.information(
+        self._status.setText(
+            f"Captaincy set: C — {names[0]}, A — {names[1]}, "
+            f"A — {names[2]}")
+        # Refresh BEFORE the success modal: footage showed the C/A
+        # cards still "—" behind it because refresh ran after.
+        self.refresh()
+        modal.information(
             self, "Captains",
             f"Captaincy set:\nC — {names[0]}\nA — {names[1]}\nA — {names[2]}")
-        self.refresh()

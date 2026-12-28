@@ -25,9 +25,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
+from native_ui.theme import style_text
 
 
 class DraftCentralScreen(BaseScreen):
@@ -43,11 +44,10 @@ class DraftCentralScreen(BaseScreen):
         head = QHBoxLayout()
         title_box = QVBoxLayout()
         kicker = QLabel("PUCK DYNASTY · EVENT DAY")
-        kicker.setStyleSheet("color: #8a93a8; font-size: 11px; "
-                             "letter-spacing: 2px;")
+        style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
         title_box.addWidget(kicker)
         self._tagline = QLabel("DRAFT DAY CENTRAL")
-        self._tagline.setStyleSheet("color: #e8ecf4; font-size: 13px;")
+        style_text(self._tagline, "text", 13)
         self._tagline.setWordWrap(True)
         title_box.addWidget(self._tagline)
         head.addLayout(title_box, 1)
@@ -72,7 +72,7 @@ class DraftCentralScreen(BaseScreen):
             "The entry draft runs June 23-25 — check the calendar.")
         self._empty.setAlignment(Qt.AlignCenter)
         self._empty.setWordWrap(True)
-        self._empty.setStyleSheet("color: #8a93a8; font-size: 16px;")
+        style_text(self._empty, "muted", 16)
         self._empty.setVisible(False)
         self._layout.addWidget(self._empty, 1)
 
@@ -124,6 +124,12 @@ class DraftCentralScreen(BaseScreen):
         self._cols.setStretchFactor(0, 1)
         self._cols.setStretchFactor(1, 2)
         self._cols.setStretchFactor(2, 1)
+        # Default splitter sizes came from sizeHints: rails collapsed
+        # to ~110px and clipped their text at 1024. Seed proportions.
+        self._cols.setChildrenCollapsible(False)
+        for i, w in enumerate((230, 520, 230)):
+            self._cols.widget(i).setMinimumWidth(170 if i != 1 else 300)
+        self._cols.setSizes([230, 520, 230])
 
         # Auto-refresh (Tkinter: after(4000, _live_tick)).
         self._timer = QTimer(self)
@@ -212,11 +218,7 @@ class DraftCentralScreen(BaseScreen):
 
     @staticmethod
     def _clear(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
 
     def _auto_refresh(self):
         # The wire streams live while the draft runs. Guard against the
@@ -384,11 +386,11 @@ class DraftCentralScreen(BaseScreen):
         self._clear(self._clock_list)
         team, info = self._clock_data()
         t = QLabel(team)
-        t.setStyleSheet("color: #e8ecf4; font-size: 16px; font-weight: bold;")
+        style_text(t, "text", 16, "bold")
         t.setWordWrap(True)
         self._clock_list.addWidget(t)
         i = QLabel(info)
-        i.setStyleSheet("color: #8a93a8; font-size: 12px;")
+        style_text(i, "muted", 12)
         i.setWordWrap(True)
         self._clock_list.addWidget(i)
 
@@ -397,7 +399,7 @@ class DraftCentralScreen(BaseScreen):
         cards = self._prospect_rows(6)
         if not cards:
             note = QLabel("No draft class generated yet.")
-            note.setStyleSheet("color: #8a93a8; font-size: 13px;")
+            style_text(note, "muted", 13)
             self._prosp_list.addWidget(note)
             return
         for rank, p in enumerate(cards, 1):
@@ -407,23 +409,22 @@ class DraftCentralScreen(BaseScreen):
             fl.setSpacing(4)
             top = QHBoxLayout()
             r = QLabel(f"#{rank}")
-            r.setStyleSheet("font-weight: bold; color: #e8b93c;")
+            style_text(r, "gold", None, "bold")
             top.addWidget(r)
             name = QLabel(str(p.get("name") or "?"))
-            name.setStyleSheet("font-weight: bold; font-size: 14px;")
+            style_text(name, None, 14, "bold")
             name.setWordWrap(True)
             top.addWidget(name, 1)
             meta = QLabel(f"{p.get('position') or '?'} · "
                           f"Age {p.get('age') or '?'} · "
                           f"OVR {p.get('overall') or '?'}")
-            meta.setStyleSheet("color: #8a93a8; font-size: 12px;")
+            style_text(meta, "muted", 12)
             top.addWidget(meta)
             fl.addLayout(top)
 
             mid = QHBoxLayout()
             pot = QLabel(f"POT {p.get('potential') or '—'}")
-            pot.setStyleSheet("color: #7cc4ff; font-size: 12px; "
-                              "font-weight: bold;")
+            style_text(pot, "accent_light", 12, "bold")
             mid.addWidget(pot)
             fl.addLayout(mid)
 
@@ -440,7 +441,7 @@ class DraftCentralScreen(BaseScreen):
         for line in self._wire_lines():
             lbl = QLabel(line if line else " ")
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: #c7cede; font-size: 13px;")
+            style_text(lbl, "text_soft", 13)
             self._wire_list.addWidget(lbl)
 
     def _render_deals(self):
@@ -448,7 +449,7 @@ class DraftCentralScreen(BaseScreen):
         for line in self._deals_lines():
             lbl = QLabel(line if line else " ")
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("color: #c7cede; font-size: 13px;")
+            style_text(lbl, "text_soft", 13)
             self._deals_list.addWidget(lbl)
 
     def _render_snapshot(self):
@@ -456,13 +457,13 @@ class DraftCentralScreen(BaseScreen):
         for label, value in self._snapshot_rows():
             row = QHBoxLayout()
             lab = QLabel(label)
-            lab.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(lab, "muted", 13)
             row.addWidget(lab, 1)
             v = QLabel(value)
-            v.setStyleSheet("color: #e8b93c; font-size: 13px; "
-                            "font-weight: bold;")
+            style_text(v, "gold", 13, "bold")
             v.setWordWrap(True)
-            row.addWidget(v)
+            v.setAlignment(Qt.AlignRight)
+            row.addWidget(v, 1)
             wrap = QWidget()
             wrap.setLayout(row)
             self._snap_list.addWidget(wrap)

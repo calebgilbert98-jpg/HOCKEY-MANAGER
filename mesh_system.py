@@ -626,6 +626,11 @@ def assist_weight(candidate, scorer, team=None, is_playoff=False) -> float:
     try:
         _pm = max(5.0, secondary_assist_score(candidate))
         try:
+            from player_archetypes import get_tendency as _gt_aw
+            _pm *= _gt_aw(candidate, "pass") ** 0.7
+        except Exception:
+            pass
+        try:
             _chem = mesh_chance_factor(candidate, [scorer], team,
                                        is_playoff=is_playoff)
         except Exception:
@@ -640,8 +645,7 @@ def assist_weight(candidate, scorer, team=None, is_playoff=False) -> float:
 def record_assist_pair(ledger, passer, scorer, team_name):
     """Append (passer_id, scorer_id, team_name) to a bounded assist-pairs
     ledger (a collections.deque with a maxlen, owned by the engine).
-    Feeds the analytics_hub / advanced_stats_analytics line-combination
-    views. Never raises.
+    Feeds the analytics_hub line-combination views. Never raises.
     """
     try:
         if ledger is not None and passer is not None and scorer is not None:
@@ -1285,50 +1289,15 @@ def takeaway_prob(defender, carrier) -> float:
 
 
 def hit_puck_win_prob(hitter, target) -> float:
-    """Probability the hitter wins the puck on contact (0-1).
-
-    Hitter: strength 0.40 + balance 0.30 (drive through) + aggressiveness
-    0.30 (commit). Target: balance 0.50 (stay up) + strength 0.50 (absorb).
-    This is NOT the big-hit rate (impact_system.py, Muck's 33.9% FLAG) --
-    only who comes up with the puck.
-    """
+    """P(hitter wins puck on contact). Shared hitting_model: attribute
+    composite primary, bounded size modifier, target resistance
+    (balance/strength/awareness/agility + smaller size term). NOT the
+    big-hit rate (impact_system enforcer calibration untouched)."""
     try:
-        _hit = (float(getattr(hitter, "strength", 10)) * 0.40
-                + float(getattr(hitter, "balance", 10)) * 0.30
-                + float(getattr(hitter, "aggressiveness", 10)) * 0.30)
-        _tgt = (float(getattr(target, "balance", 10)) * 0.50
-                + float(getattr(target, "strength", 10)) * 0.50)
-        _edge = _hit - _tgt
-        return max(0.05, min(0.95, 0.50 + _edge * 0.015))
+        import hitting_model as _hm
+        return _hm.hit_win_probability(hitter, target)
     except Exception:
         return 0.50
-
-
-def shot_block_prob(defender, shooter) -> float:
-    """Probability defender blocks the shot attempt (0-1).
-
-    Defender: positioning 0.50 (be in the lane) + shot_blocking 0.50
-    (commit). Shooter: offensive_awareness 0.50 (find the lane) +
-    composure 0.50 (get it through). Ties into defensive_contest_mult
-    (the per-shot conversion effect); this is the discrete block event.
-
-    Base recalibrated 2026-09-29 (per Muck: shot-volume truthfulness):
-    the discrete block event targets ~8%. The sim generates ~38 attempts
-    (not NHL's 60), so the VISIBLE SOG (~29) is the truth target -- the
-    per-attempt block rate is calibrated to the sim's attempt volume,
-    while the grade-aware miss below carries the truthful structure
-    (clean looks rarely miss, perimeter prayers often do).
-    """
-    try:
-        _blk = (defensive_positioning(defender) * 0.50
-                + float(getattr(defender, "shot_blocking", 10)) * 0.50)
-        _sht = (float(getattr(shooter, "offensive_awareness", 10)) * 0.50
-                + float(getattr(shooter, "composure", 10)) * 0.50)
-        _edge = _blk - _sht
-        # Base ~8%, +/- by matchup
-        return max(0.01, min(0.30, 0.08 + _edge * 0.004))
-    except Exception:
-        return 0.08
 
 
 # --- Shared shot-fate decision (2026-09-29, per Muck: shot-volume truthfulness) ---
@@ -1343,26 +1312,25 @@ def shot_block_prob(defender, shooter) -> float:
 # (A<B<C miss ordering, accuracy scaling) is the truthful part; the
 # absolute level is calibrated to the sim's attempt volume.
 #
-# D11 CONSOLIDATION (2026-09-30, per Muck: CONSOLIDATE, sequenced first
-# in the re-tune): the genuinely-differing block/miss formulas lived in
-# three places -- GameSim._check_shot_blocking/_check_shot_miss
-# (location-based, system/tactic/pressure-aware), quick_sim's legacy
-# _check_shot_blocking/_check_shot_blocking_coordinate (flat gates),
-# and these shared helpers (attribute battle + grade-aware miss).
-# There is now ONE decision: shot_fate(), composed of the shared arms
-# shot_block_prob() (with resolve_blocker) and shot_miss_prob().
-# GameSim calls it DIRECTLY; AdvGS calls approx_shot_fate(), the
-# speed-optimized approximation of this same formula (one decision,
-# two fidelities). All of GameSim's live situational modifiers fold in
-# as `situation` INPUTS -- none dropped (see SHOT_FATE_SITUATION_KEYS).
+# D11 CONSOLIDATION (2026-09-30, per Muck: CONSOLIDATE; landed
+# 2026-12-23): shot_fate() below is the ONE live block/miss decision.
+# GameSim calls it directly (proximity candidate pool, live sys/dz/
+# pressure/tactics situation inputs); AdvGS calls it directly (on-ice
+# D corps, shift-fatigue input, cached tendency/composite of the
+# resolved blocker). The old bespoke paths (GameSim location-table
+# block + quality-bucket miss, AdvGS approx_shot_fate) are deleted.
 #
-# CRITICAL INVARIANT: fate never changes P(goal|attempt). Goals are
-# decided at the attempt level by the conversion pipeline; fate only
-# decides whether a non-goal attempt is recorded as a save (on net) or
-# a miss/block (off net). Scoring volume is therefore preserved
-# exactly while the visible shot count becomes truthful. Both engines
-# consume this one decision (one decision, two fidelities).
-
+# LEVEL calibration: the formula/structure is shared; the absolute
+# level is an explicit per-engine input (block_level / miss_level)
+# because the engines generate different attempt volumes and the
+# visible SOG/block/miss rates are the calibrated truth (see
+# calibration note above). GameSim's levels preserve its measured
+# pre-consolidation rates (~23% of attempts blocked, ~12% of
+# non-blocked attempts missed, 128g same-seed sample 2026-12-23);
+# AdvGS runs at the reference level 1.0/1.0. Changing a level is a
+# scoring change: fate culls attempts before the goal roll in both
+# engines, so re-measure GPG/SOG after touching one.
+#
 # Location lane availability (D11): GameSim's live location block table
 # (CREASE 0.4 ... wings 0.1), NORMALIZED to a mean of 1.0 over GameSim's
 # _determine_shot_location mix (weighted mean of the table = 0.200) so
@@ -1380,6 +1348,24 @@ SHOT_BLOCK_LANE_MULT = {
     "right_wing": 0.50,
     "behind_net": 0.50,
 }
+
+# Per-engine fate level calibration (see D11 note above). GameSim
+# levels fitted 2026-12-23 to preserve its pre-consolidation block/
+# miss rates under the shared formula (measured after: 22.0% of
+# attempts blocked, 256g). AdvGS block is the reference level; its
+# miss level 0.62 is part of the AdvGS scoring-parity calibration
+# (with the 0.285 shot-volume gate in quick_sim): AdvGS 2.641 GPG /
+# 26.3 SOG vs GameSim 2.672 / 28.5, 256g same league/game seeds at
+# slider 100% (qa_advgs_parity.py --calibrate).
+GAMESIM_BLOCK_LEVEL = 2.10
+GAMESIM_MISS_LEVEL = 0.43
+# Slice C shape parity (2026-12-23): AdvGS block/miss SPLIT was
+# 13.0%/19.0% of attempts vs GameSim 22.0%/10.0% at the same ~32%
+# total cull. Levels redistributed toward GameSim's split (block
+# up, miss down, total cull ~unchanged) with the AdvGS volume gate
+# (0.310) and conversion level (0.94) carrying attempts/GPG parity.
+ADVGS_BLOCK_LEVEL = 1.65
+ADVGS_MISS_LEVEL = 0.36
 
 # Canonical situation-modifier keys for shot_block_prob(). Every engine
 # folds its live situational modifiers in as INPUTS under these keys
@@ -1456,10 +1442,14 @@ def resolve_blocker(defenders, weights=None):
         return None
 
 
-def shot_block_prob(defender, shooter, location=None, situation=None) -> float:
-    """Probability defender blocks the shot attempt (0-1). THE shared
-    block decision -- both engines consume it (GameSim directly, AdvGS
-    via its speed-optimized approximation of this same formula).
+def shot_block_prob(defender, shooter, location=None, situation=None,
+                    level=1.0) -> float:
+    """Probability defender blocks the shot attempt (0-1). The shared
+    block decision both engines consume via shot_fate() (D11 landed
+    2026-12-23). level is the per-engine absolute-level calibration
+    (see GAMESIM_BLOCK_LEVEL); structure/attributes are shared.
+    Situation values may be floats or callables defender->float
+    (tendency/composite of the resolved blocker).
 
     Defender: defensive_positioning 0.50 (be in the lane, split-aware)
     + shot_blocking 0.50 (commit). Shooter: offensive_awareness 0.50
@@ -1490,9 +1480,13 @@ def shot_block_prob(defender, shooter, location=None, situation=None) -> float:
         if situation:
             for _k in SHOT_FATE_SITUATION_KEYS:
                 try:
-                    _p *= float(situation.get(_k, 1.0))
+                    _v = situation.get(_k, 1.0)
+                    if callable(_v):
+                        _v = _v(defender)
+                    _p *= float(_v)
                 except Exception:
                     pass
+        _p *= max(0.0, float(level))
         return max(0.01, min(0.50, _p))
     except Exception:
         return 0.08
@@ -1508,7 +1502,7 @@ SHOT_MISS_BY_GRADE = {
 }
 
 
-def shot_miss_prob(shooter, grade="B", distance=None) -> float:
+def shot_miss_prob(shooter, grade="B", distance=None, level=1.0) -> float:
     """Probability a non-blocked attempt misses the net entirely.
 
     Grade-aware base (clean looks rarely miss) scaled by the shooter's
@@ -1536,7 +1530,8 @@ def shot_miss_prob(shooter, grade="B", distance=None) -> float:
         _acc_n = max(0.0, min(1.0, _acc_n))
         # Elite (0.9) -> x0.75 miss; average (0.7) -> ~x1.0; poor (0.5) -> x1.2
         _mult = max(0.65, min(1.30, 1.65 - _acc_n))
-        return max(0.02, min(0.75, _base * _mult))
+        # level: per-engine absolute-level calibration (D11 note above)
+        return max(0.02, min(0.75, _base * _mult * max(0.0, float(level))))
     except Exception:
         return 0.32
 
@@ -1549,18 +1544,18 @@ class ShotFate(NamedTuple):
 
 def shot_fate(shooter, defenders=None, grade="B", location=None,
               distance=None, situation=None, weights=None,
-              _rng=None) -> ShotFate:
-    """One shared decision: does the attempt get blocked, miss, or reach
-    the net? (D11, per Muck: CONSOLIDATE.)
+              block_level=1.0, miss_level=1.0, _rng=None) -> ShotFate:
+    """THE shared shot-fate decision, live in both engines (D11).
 
     Block rolls first: the best blocker is resolved from the defending
     unit by attributes (resolve_blocker -- the candidate pool is the
-    caller's honest input), then the attribute lane battle rolls with
-    the location and situational inputs. Then the grade-aware miss
-    (with distance). Both engines consume this decision: GameSim calls
-    it directly; AdvGS calls its speed-optimized approximation of this
-    same formula (one decision, two fidelities). The goal roll happens
-    independently at the attempt level in each engine.
+    caller's honest input: GameSim passes proximity-filtered skaters,
+    AdvGS its on-ice D corps), then the attribute lane battle rolls
+    with location + situational inputs. Then the grade-aware miss
+    (with distance). A blocked/missed attempt never reaches either
+    engine's goal roll. block_level/miss_level are the per-engine
+    absolute-level calibration (structure shared, level fitted to
+    each engine's attempt volume -- see D11 note above).
 
     _rng: optional random.Random for seeded/paired use (testing).
     Never raises.
@@ -1570,9 +1565,11 @@ def shot_fate(shooter, defenders=None, grade="B", location=None,
         _blocker = resolve_blocker(defenders, weights) if defenders else None
         if _blocker is not None:
             if _rand() < shot_block_prob(_blocker, shooter,
-                                         location, situation):
+                                         location, situation,
+                                         level=block_level):
                 return ShotFate("blocked", _blocker)
-        if _rand() < shot_miss_prob(shooter, grade, distance):
+        if _rand() < shot_miss_prob(shooter, grade, distance,
+                                    level=miss_level):
             return ShotFate("missed", None)
         return ShotFate("on_net", None)
     except Exception:
@@ -2249,8 +2246,9 @@ def ceiling_scenario_mult(player, linemates=None) -> float:
 
 
 def personal_grade_ceiling(player, grade, shot_tool=None, scenario_mult=1.0):
-    """(lo, hi): the shooter's personal conversion ceiling for a graded
-    chance. lo is the league floor for the grade; hi is the league
+    """(lo, hi): the shooter's personal conversion bounds for a graded
+    chance. lo is the league floor scaled by finishing (E4, see below);
+    hi is the league
     ceiling scaled by finishing_ceiling_fraction(finishing_rating),
     lifted by scenario_mult (heat, linemates, chemistry, scheme relief)
     up to the envelope max. League max unchanged (95+ finishing -> the
@@ -2284,6 +2282,95 @@ def personal_grade_ceiling(player, grade, shot_tool=None, scenario_mult=1.0):
         return (_plo, _phi)
     except Exception:
         return chance_grade_clamp(grade)
+
+
+def goalie_clamp_factor(goalie):
+    """Scale personal grade bounds by goalie quality (beta10 laneB).
+
+    The personal clamp was goalie-blind: an elite goalie pushed goal
+    probability below the shooter's floor and the clamp handed it
+    back, so elite-goalie factor arms measured ~0.00 GPG in GameSim
+    vs -0.41 bulk, while weak goalies (ceiling side) still showed.
+    Bounds now scale around the generated starter mean (skill blend
+    81.6, sd 5.4, league seed 20261224): average goalie = 1.0
+    exactly, elite 95 -> ~0.89, weak 30 -> 1.35 cap. The protected
+    envelope is preserved against an average goalie; it is the
+    matchup, not the shooter alone, that owns the bound. Never
+    raises; missing goalie/attrs -> 1.0.
+    """
+    try:
+        skill = (float(goalie.goaltending) * 0.4
+                 + float(goalie.reflexes) * 0.2
+                 + float(goalie.positioning) * 0.15
+                 + float(goalie.rebound_control) * 0.1
+                 + float(goalie.composure) * 0.1
+                 + float(goalie.anticipation) * 0.05)
+    except Exception:
+        return 1.0
+    return max(0.72, min(1.35, 1.0 - (skill - 81.6) * 0.008))
+
+
+# ---------------------------------------------------------------------------
+# Consistency (2026-12-23): EHM's signature variance attribute, wired.
+# `consistency` (generated 50-90) existed on every player, scout-visible,
+# read by neither engine. ONE shared decision, two fidelities: each
+# engine rolls ONE per-player per-game factor at puck drop via
+# roll_consistency_factors() and applies it pre-personal-clamp on
+# conversion (shooter factor / sqrt(goalie factor) -- goalie variance
+# counts, at half weight so two variance draws don't double-tax a shot).
+# Mean 1.0 at every consistency level: this redistributes WHEN a player
+# produces (metronome vs streaky), it does not move league scoring.
+# ---------------------------------------------------------------------------
+
+def consistency_sd(player) -> float:
+    """Per-game factor sd from the consistency attribute.
+
+    consistency 90+ -> sd 0.02 (metronome: same player every night);
+    70 (league average) -> sd 0.07; 50 -> sd 0.12 (invisible or
+    dominant). Missing/garbage attribute -> average. Never raises.
+    """
+    try:
+        c = float(getattr(player, "consistency", 70) or 70)
+    except (TypeError, ValueError):
+        c = 70.0
+    c = max(30.0, min(100.0, c))
+    return max(0.02, min(0.14, 0.02 + (90.0 - c) * 0.0025))
+
+
+def roll_consistency_factor(player, _rng=None) -> float:
+    """One player's form factor for one game: gauss(1, sd), railed
+    [0.70, 1.30] so no single roll mints or erases a star. Never raises."""
+    try:
+        gauss = _rng.gauss if _rng is not None else random.gauss
+        return max(0.70, min(1.30, gauss(1.0, consistency_sd(player))))
+    except Exception:
+        return 1.0
+
+
+def roll_consistency_factors(players, _rng=None) -> dict:
+    """{player_id: factor} for a roster -- rolled once per game per
+    engine at construction. Never raises."""
+    out = {}
+    for p in players or ():
+        try:
+            out[p.id] = roll_consistency_factor(p, _rng=_rng)
+        except Exception:
+            continue
+    return out
+
+
+def consistency_conversion_mult(factors, shooter, goalie=None) -> float:
+    """Conversion multiplier from pre-rolled per-game factors:
+    shooter factor / sqrt(goalie factor). Missing -> 1.0. Never raises."""
+    try:
+        f = float((factors or {}).get(getattr(shooter, "id", None), 1.0))
+        if goalie is not None:
+            g = float((factors or {}).get(getattr(goalie, "id", None), 1.0))
+            if g > 0:
+                f /= g ** 0.5
+        return max(0.60, min(1.50, f))
+    except Exception:
+        return 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -2323,6 +2410,42 @@ def situational_goalie_skill(goalie, situation: str = "clean") -> float:
                 + float(getattr(goalie, "composure", 10)) * _w[4])
     except Exception:
         return 67.5
+
+
+def netfront_finish_chance(finisher, goalie, goalie_skill=None) -> float:
+    """Rebound / net-front finish conversion -- THE shared decision.
+
+    Beta11 laneB: this function was referenced by quick_sim as the
+    shared decision but never existed in mesh_system, so the import
+    raised and quick silently fell back to a flat 0.22 -- the same
+    flat 0.22 GameSim hardcoded. Rebound goals therefore bypassed
+    goalie quality, finisher talent, fatigue, the level anchor and
+    the scoring slider in BOTH event engines, while the main shot
+    path runs through the personal grade clamp x goalie_clamp_factor
+    x anchor. That bypass is part of GameSim's EV excess vs bulk
+    (EV 2.08-2.12 vs 1.78) and its SV .908.
+
+    Mean ~0.185 for an average finisher vs an average goalie (was
+    0.22 flat): second chances are high-danger but the goalie is
+    set and the finisher is shooting through traffic. Elite goalie
+    (clamp factor 0.89) and weak goalie (1.35 cap) move it the same
+    way they move main-path bounds. Never raises.
+    """
+    try:
+        p = 0.175
+        try:
+            p *= 1.0 + (finishing_rating(finisher) - 72.0) * 0.006
+        except Exception:
+            pass
+        p *= goalie_clamp_factor(goalie)
+        try:
+            from condition_system import get_game_energy as _gge_nf
+            p *= 0.85 + 0.15 * (_gge_nf(finisher) / 100.0)
+        except Exception:
+            pass
+        return max(0.05, min(0.40, p))
+    except Exception:
+        return 0.185
 
 
 def rebound_chance(goalie) -> float:
@@ -2417,11 +2540,14 @@ def coach_instruction_effects(instruction):
 
 
 def _coach_attr(coach, name, default=10.0):
+    """Staff attrs are 1-100; thresholds here are 1-20. Normalize
+    (>20 -> /5); <=20 passes through so 1-20 mocks/defaults work."""
     try:
         _v = getattr(coach, name, default)
-        return float(_v) if _v is not None else float(default)
+        _v = float(_v) if _v is not None else float(default)
     except (TypeError, ValueError):
         return float(default)
+    return _v / 5.0 if _v > 20.0 else _v
 
 
 def coach_style_tag(coach):
@@ -2472,8 +2598,10 @@ def instruction_penalty_mult(instruction, player=None, coach=None):
         _disc = 10.0
         try:
             if player is not None:
-                _disc = (float(getattr(player, "discipline", 10) or 10)
-                         + float(getattr(player, "composure", 10) or 10)) / 2.0
+                _disc = (float(getattr(player, "discipline", 50) or 50)
+                         + float(getattr(player, "composure", 50) or 50)) / 2.0
+                if _disc > 20.0:
+                    _disc /= 5.0  # player attrs 1-100, mediation is 1-20
         except Exception:
             pass
         # 0.7 (undisciplined) .. 1.3 (composed) mediation on the delta.

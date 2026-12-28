@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QWidget, QFrame,
 )
 from PySide6.QtCore import Qt
+from native_ui.theme import style_text
 
 
 class DailyResultsDialog(QDialog):
@@ -26,7 +27,7 @@ class DailyResultsDialog(QDialog):
         layout.addWidget(title)
 
         self._date_label = QLabel("")
-        self._date_label.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._date_label, "muted2", 13)
         layout.addWidget(self._date_label)
 
         # Scrollable game list
@@ -40,17 +41,39 @@ class DailyResultsDialog(QDialog):
         self._games_layout.setSpacing(8)
         scroll.setWidget(self._games_widget)
 
-        # Close button
+        # Close button. Beta22 footage: labelled "Continue", users (and
+        # the footage driver) read it as the hub's Continue Season --
+        # dismissing results must never look like advancing another
+        # day. It only closes this dialog; advancing stays on the hub.
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        close_btn = QPushButton("Continue")
+        close_btn = QPushButton("Close")
         close_btn.setObjectName("primary-btn")
         close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setDefault(True)
+        close_btn.setAutoDefault(True)
         close_btn.clicked.connect(self.accept)
         btn_row.addWidget(close_btn)
         layout.addLayout(btn_row)
+        self._close_btn = close_btn
 
         self._load_results()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Keyboard dismissal must be deterministic: focus the Close
+        # button so Enter/Space close, Escape rejects (keyPressEvent).
+        try:
+            self._close_btn.setFocus()
+        except Exception as e:
+            print(f"[daily-results] focus failed: {e}")
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.reject()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def _load_results(self):
         """Load today's game results from the game object."""
@@ -65,7 +88,7 @@ class DailyResultsDialog(QDialog):
             games = self._get_todays_games(gm)
             if not games:
                 lbl = QLabel("No games played today.")
-                lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
+                style_text(lbl, "faint", 14)
                 lbl.setAlignment(Qt.AlignCenter)
                 self._games_layout.addWidget(lbl)
                 return
@@ -115,8 +138,7 @@ class DailyResultsDialog(QDialog):
         aws = game_info.get("away_score", "?")
 
         label = QLabel(f"{away}  {aws}  —  {hs}  {home}")
-        label.setStyleSheet(
-            "color: #ffffff; font-size: 15px; font-weight: 700;")
+        style_text(label, "text_strong", 15, 700)
         layout.addWidget(label)
         layout.addStretch()
         return card

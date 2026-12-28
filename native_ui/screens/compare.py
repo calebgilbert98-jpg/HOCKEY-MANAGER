@@ -12,9 +12,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 try:
     import game_classes as _gc
@@ -115,9 +117,9 @@ _STAT_DEFS_GOALIE = [
 STAT_ORDER = ["GP", "G", "A", "PTS", "+/-", "PIM", "HIT", "BLK", "SOG",
               "W", "SV%", "GAA", "SO", "SA"]
 
-WIN_STYLE = ("QFrame { border: 2px solid #4CAF50; border-radius: 6px; "
+WIN_STYLE = (f"QFrame {{ border: 2px solid {TOKENS["good"]}; border-radius: 6px; "
              "background-color: rgba(76, 175, 80, 0.10); }")
-LOSE_STYLE = ("QFrame { border: 2px solid #F44336; border-radius: 6px; "
+LOSE_STYLE = (f"QFrame {{ border: 2px solid {TOKENS["danger"]}; border-radius: 6px; "
               "background-color: rgba(244, 67, 54, 0.08); }")
 NEUTRAL_STYLE = "QFrame { border: 2px solid transparent; border-radius: 6px; }"
 
@@ -182,8 +184,14 @@ class CompareScreen(BaseScreen):
             safe_call(lambda: getattr(p, "primary_position", ""), "", context="compare/_is_goalie")).upper()
 
     def _overall(self, p):
-        raw = safe_call(lambda: getattr(p, "overall", 50), 50, context="compare/_overall")
-        return int(_to100(raw))
+        # Lane E: belief OVR (own exact, others JPA-noisy); p.overall
+        # is stale (MAE ~10 vs truth) and overall_rating is the answer.
+        try:
+            from scouting_profiles import displayed_overall
+            return int(round(displayed_overall(p, self._user_team())))
+        except Exception:
+            raw = safe_call(lambda: getattr(p, "overall", 50), 50, context="compare/_overall")
+            return int(_to100(raw))
 
     def _pos_str(self, p):
         pos = safe_call(lambda: getattr(p, "primary_position", None), context="compare/_pos_str")
@@ -234,7 +242,7 @@ class CompareScreen(BaseScreen):
     def _build_body(self):
         hint = QLabel("Add up to 4 players. Best value in each row is "
                       "highlighted green, worst red.")
-        hint.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(hint, "muted", 13)
         self._layout.addWidget(hint)
 
         # slots
@@ -267,8 +275,7 @@ class CompareScreen(BaseScreen):
         # empty state
         self._empty = QLabel("Select at least two players to start comparing.")
         self._empty.setAlignment(Qt.AlignCenter)
-        self._empty.setStyleSheet("color: #6b7488; font-size: 15px; "
-                                  "padding: 40px;")
+        style_text(self._empty, "faint", 15, None, extra="padding: 40px;")
         self._layout.addWidget(self._empty)
 
         # comparison table
@@ -287,29 +294,24 @@ class CompareScreen(BaseScreen):
     def _render_slots(self):
         for i, frame in enumerate(self._slot_frames):
             lay = frame.layout()
-            while lay.count():
-                child = lay.takeAt(0).widget()
-                if child is not None:
-                    child.deleteLater()
+            clear_layout(lay)
             if i < len(self._players):
                 p = self._players[i]
                 name = safe_call(lambda: getattr(p, "full_name", "?"), "?", context='compare/_render_slots')
                 meta = (f"{safe_call(lambda: str(getattr(p, 'team_name', '')), '', context='compare/_render_slots')} · "
                         f"{self._pos_str(p)} · {self._overall(p)} OVR")
                 name_l = QLabel(str(name))
-                name_l.setStyleSheet("font-weight: 700; font-size: 14px;")
+                style_text(name_l, None, 14, 700)
                 name_l.setWordWrap(True)
                 meta_l = QLabel(meta)
-                meta_l.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(meta_l, "muted", 12)
                 rm = QPushButton("Remove")
                 rm.setProperty("slot", i)
                 rm.clicked.connect(self._on_remove_slot)
                 lay.addWidget(name_l)
                 lay.addWidget(meta_l)
                 lay.addWidget(rm)
-                frame.setStyleSheet(
-                    "QFrame#tile { border: 1px solid #2a3a5f; "
-                    "border-radius: 8px; background: #141c30; }")
+                frame.setStyleSheet("")  # shared theme tile style
             else:
                 btn = QPushButton("+  Add player")
                 btn.setProperty("slot", i)
@@ -318,11 +320,11 @@ class CompareScreen(BaseScreen):
                 lay.addWidget(btn)
                 if i == self._active_slot:
                     frame.setStyleSheet(
-                        "QFrame#tile { border: 2px solid #3B82F6; "
-                        "border-radius: 8px; background: #141c30; }")
+                        f"QFrame#tile {{ border: 2px solid {TOKENS["accent"]}; "
+                        f"border-radius: 8px; background: {TOKENS["panel_alt"]}; }}")
                 else:
                     frame.setStyleSheet(
-                        "QFrame#tile { border: 1px dashed #3a4a6e; "
+                        f"QFrame#tile {{ border: 1px dashed {TOKENS['border_strong']}; "
                         "border-radius: 8px; background: transparent; }")
 
     def _on_slot_clicked(self):
@@ -381,7 +383,7 @@ class CompareScreen(BaseScreen):
         if p is None:
             return
         if len(self._players) >= self.MAX_PLAYERS:
-            QMessageBox.information(self, "Compare",
+            modal.information(self, "Compare",
                                     "You can compare at most 4 players.")
             return
         ids = {str(safe_call(lambda: getattr(q, "id", ""), "", context="compare/_on_result_chosen"))
@@ -607,9 +609,9 @@ class CompareScreen(BaseScreen):
         for c, d in enumerate(datas, start=1):
             head = QLabel(
                 f"<b style='font-size:14px'>{d['name']}</b><br>"
-                f"<span style='color:#9aa4b8'>{d['team']} · {d['position']} "
+                f"<span style='color:{TOKENS["muted"]}'>{d['team']} · {d['position']} "
                 f"· Age {d['age']}</span><br>"
-                f"<b style='color:#3B82F6'>{d['overall']} OVR</b>")
+                f"<b style='color:{TOKENS["accent"]}'>{d['overall']} OVR</b>")
             head.setAlignment(Qt.AlignCenter)
             head.setWordWrap(True)
             t.setCellWidget(0, c, head)

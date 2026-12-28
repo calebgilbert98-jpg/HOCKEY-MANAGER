@@ -51,6 +51,16 @@ Design notes (from the SI playbook):
   types (dict/list/str/int/float/bool/bytes/None) -- a malicious peer
   cannot execute code via the wire protocol. Do NOT expose the host port
   to the open internet regardless.
+* STATE_SYNC ``save_bytes`` is a signed data-only snapshot envelope
+  (multiplayer/snapshot.py), NOT pickle: a fake host cannot execute
+  code on a joining client. Unsigned envelopes and legacy pickle
+  snapshots are rejected outright -- no trusted-host override.
+  Hosts generate a pairing code by default when no join secret is
+  configured, so the signature key always exists.
+* HOST_HANDOFF carries the signed acting-host bundle
+  (multiplayer/acting_host.py): lineage/epoch/successor metadata
+  for everyone, full async/reservation state only for the
+  designated successor, so host process death is survivable.
 * ACTION messages carry *intent* ("sign free agent X to 2yr deal"),
   never mutated state. The host is the only writer of truth.
 """
@@ -71,7 +81,11 @@ HEADER_FMT = ">I"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
 
 #: Refuse any single message larger than this (corrupt-stream guard).
-MAX_MESSAGE_SIZE = 256 * 1024 * 1024  # 256 MB
+#: The largest legitimate frame is a STATE_SYNC carrying the gzipped
+#: save blob -- "a few MB" (see design notes above). 64 MB leaves
+#: >10x headroom for late-game saves while bounding how much a corrupt
+#: or hostile stream can make a peer buffer before rejection.
+MAX_MESSAGE_SIZE = 64 * 1024 * 1024  # 64 MB
 
 # Message types: handshake / lobby
 HELLO = "hello"
@@ -131,6 +145,48 @@ FANTASY_DRAFT_CLOCK = "fantasy_draft_clock"  # host -> client {clock_id,
                                    #  available_ids: [id], shortlist:
                                    #  [{id, name, pos, ovr}]}
 
+# Deferred rejoin-token presentation: when a join secret is configured
+# the client withholds its rejoin token from HELLO (a fake host must not
+# harvest the credential that reclaims a reserved club) and sends it
+# only after verifying the host's WELCOME proof.
+REJOIN_TOKEN = "rejoin_token"    # client -> host   {rejoin_token}
+
+# Acting-host handoff: signed PDSS envelope (acting_host.py) with
+# lineage/epoch/successor order; full state only for the successor.
+HOST_HANDOFF = "host_handoff"    # host -> client   {envelope: bytes}
+
+# Authenticated endpoint discovery over TCP (primary; UDP broadcast
+# in acting_host is the fallback when the acting host's address is
+# unknown). Probe carries no credential; the reply is an HMAC proof.
+DISCOVERY_PROBE = "discovery_probe"  # client -> host {nonce, lineage_id}
+DISCOVERY_REPLY = "discovery_reply"  # host -> client {proof, epoch...}
+
+# Message types: async (play-by-mail) league submissions. The payload
+# rides inside a signed data-only PDSS envelope (multiplayer/snapshot.py,
+# HMAC with the join secret when one is configured) in the ``envelope``
+# field -- the frame itself only carries bytes. The host is the only
+# authority: it stamps the submitting team from the peer session, never
+# from the envelope. Capability "async-1" is advertised in HELLO/WELCOME
+# so old builds are warned instead of silently dropping submissions.
+ASYNC_SUBMIT = "async_submit"  # client -> host {envelope: bytes}
+ASYNC_ACK = "async_ack"        # host -> client {envelope: bytes}
+ASYNC_STATE = "async_state"    # host -> client {envelope: bytes}
+ASYNC_DIGEST = "async_digest"  # host -> all    {envelope: bytes}
+
+# Spectator PBP/event stream (multiplayer/spectator.py): signed PDSS
+# envelope batches host -> all; subscribe carries the last feed_seq
+# applied so a reconnecting spectator replays what it missed (or gets
+# a signed spectator_gap and resyncs via REQUEST_STATE -- no softlock).
+SPECTATOR_EVENT = "spectator_event"        # host -> all {envelope: bytes}
+SPECTATOR_SUBSCRIBE = "spectator_subscribe"  # client -> host {since_seq}
+
+#: Capability flags exchanged in HELLO/WELCOME.
+CAP_SNAPSHOT = "pd-snapshot-1"
+CAP_ASYNC = "async-1"
+CAP_ACTING_HOST = "acting-host-1"
+CAP_SPECTATOR = "spectator-1"
+CAPABILITIES = [CAP_SNAPSHOT, CAP_ASYNC, CAP_ACTING_HOST, CAP_SPECTATOR]
+
 # Message types: utility
 CHAT = "chat"
 PING = "ping"
@@ -148,6 +204,9 @@ ALL_TYPES = {
     DRAFT_CLOCK,
     FANTASY_DRAFT_CLOCK,
     DRAFT_UPDATE,
+    REJOIN_TOKEN, HOST_HANDOFF, DISCOVERY_PROBE, DISCOVERY_REPLY,
+    ASYNC_SUBMIT, ASYNC_ACK, ASYNC_STATE, ASYNC_DIGEST,
+    SPECTATOR_EVENT, SPECTATOR_SUBSCRIBE,
     CHAT, PING, PONG, ERROR, GOODBYE,
 }
 
@@ -216,6 +275,10 @@ SUPPORTED_ACTIONS = {
     "offer_sheet_trade_alt",  # params: {team_id, message_id, accept: bool}
     "arbitration_walkaway",   # params: {team_id, message_id, walk_away: bool}
     # Manager-hub decisions (host-authoritative; team-scoped effects).
+    "set_offseason_program",  # params: {team_id, player_id, focus,
+                              #          intensity} or {player_id, clear}
+    "set_season_goal",  # params: {team_id, player_id, type, target}
+                        # or {player_id, clear: true}
     "coach_checkin",    # params: {team_id, fields: {...}}
     "emergency_fill",   # params: {team_id} -- summon league fill-ins
     "owner_meeting",    # params: {team_id} -- patience request + morale
@@ -287,20 +350,44 @@ class MessageReader:
 
     def __init__(self) -> None:
         self._buf = bytearray()
+        # Read offset into _buf. Consuming a frame advances the offset
+        # instead of deleting from the front of the bytearray (which
+        # memmoves the whole remainder per frame -- quadratic when a
+        # multi-MB STATE_SYNC arrives in many small recv chunks with
+        # further frames queued behind it). The consumed prefix is
+        # dropped in bulk by _compact().
+        self._off = 0
+
+    def _compact(self) -> None:
+        if not self._off:
+            return
+        if self._off >= len(self._buf):
+            self._buf.clear()
+            self._off = 0
+        elif self._off >= 65536:
+            del self._buf[:self._off]
+            self._off = 0
 
     def feed(self, data: bytes) -> Iterator[Dict[str, Any]]:
         if data:
             self._buf.extend(data)
         while True:
-            if len(self._buf) < HEADER_SIZE:
+            available = len(self._buf) - self._off
+            if available < HEADER_SIZE:
+                self._compact()
                 return
-            (length,) = struct.unpack_from(HEADER_FMT, self._buf)
+            (length,) = struct.unpack_from(HEADER_FMT, self._buf, self._off)
             if length > MAX_MESSAGE_SIZE:
                 raise ProtocolError(f"frame too large: {length} bytes")
-            if len(self._buf) < HEADER_SIZE + length:
+            if available < HEADER_SIZE + length:
+                self._compact()
                 return  # wait for more bytes
-            blob = bytes(self._buf[HEADER_SIZE:HEADER_SIZE + length])
-            del self._buf[:HEADER_SIZE + length]
+            start = self._off + HEADER_SIZE
+            blob = bytes(self._buf[start:start + length])
+            # Advance past the frame BEFORE yielding, so the buffer
+            # state stays consistent even if the caller stops
+            # iterating this generator mid-feed.
+            self._off = start + length
             try:
                 msg = _safe_loads(blob)
             except Exception as exc:  # corrupt frame -> drop connection
@@ -311,6 +398,7 @@ class MessageReader:
 
     def reset(self) -> None:
         self._buf.clear()
+        self._off = 0
 
 
 # ---------------------------------------------------------------------------
@@ -318,21 +406,82 @@ class MessageReader:
 # ---------------------------------------------------------------------------
 
 def hello(name: str, version: int,
-          rejoin_token: str = "") -> Dict[str, Any]:
+          rejoin_token: str = "",
+          auth_nonce: str = "",
+          client_proof: str = "",
+          known_lineage_id: str = "",
+          known_host_epoch: int = 0) -> Dict[str, Any]:
     """HELLO payload. ``rejoin_token`` is the client's stable identity
     (persisted locally across sessions); a host that remembers it
-    restores the client's team claim instead of requiring a re-claim."""
+    restores the client's team claim instead of requiring a re-claim.
+    With a join secret configured the token is withheld here and sent
+    via REJOIN_TOKEN after the host's WELCOME proof verifies;
+    ``auth_nonce``/``client_proof`` carry the join-secret handshake."""
     return {"type": HELLO, "name": name, "version": version,
-            "rejoin_token": rejoin_token or ""}
+            "rejoin_token": rejoin_token or "",
+            "auth_nonce": auth_nonce or "",
+            "client_proof": client_proof or "",
+            # Acting-host split-brain guard: the newest host
+            # incarnation this client has seen for its league.
+            "known_lineage_id": known_lineage_id or "",
+            "known_host_epoch": int(known_host_epoch or 0),
+            "snapshot_formats": ["pd-snapshot-1"],
+            "capabilities": list(CAPABILITIES)}
 
 
 def welcome(session_id: str, game_date: str, teams_taken: Dict[str, str],
-            teams: Optional[List[Dict[str, str]]] = None) -> Dict[str, Any]:
+            teams: Optional[List[Dict[str, str]]] = None,
+            host_proof: str = "",
+            lineage_id: str = "", host_epoch: int = 1,
+            host_team_id: str = "", game_started: bool = False,
+            endpoint_port: int = 0,
+            successor_order: Optional[List[str]] = None
+            ) -> Dict[str, Any]:
     """WELCOME payload. ``teams`` is the full claimable roster
-    (additive optional field -- older hosts simply omit it)."""
+    (additive optional field -- older hosts simply omit it).
+    ``host_proof`` proves join-secret knowledge to the client.
+    Lineage/epoch identify this host incarnation (acting-host
+    recovery); clients refuse a lower epoch than one already seen."""
     return {"type": WELCOME, "session_id": session_id,
             "game_date": game_date, "teams_taken": teams_taken,
-            "teams": teams or []}
+            "teams": teams or [], "host_proof": host_proof or "",
+            "lineage_id": lineage_id or "",
+            "host_epoch": int(host_epoch or 1),
+            "host_team_id": host_team_id or "",
+            "game_started": bool(game_started),
+            "endpoint_port": int(endpoint_port or 0),
+            "successor_order": list(successor_order or []),
+            "capabilities": list(CAPABILITIES)}
+
+
+# ---------------------------------------------------------------------------
+# Join-secret proofs (host authentication)
+# ---------------------------------------------------------------------------
+
+def _proof(secret, message: str) -> str:
+    import hashlib
+    import hmac as _hmac
+    key = secret if isinstance(secret, bytes) \
+        else str(secret).encode("utf-8")
+    return _hmac.new(key, message.encode("utf-8"),
+                     hashlib.sha256).hexdigest()
+
+
+def client_proof(secret, nonce: str, name: str) -> str:
+    """Client -> host proof of join-secret knowledge (in HELLO)."""
+    return _proof(secret, f"pd-hello:{nonce}:{name}")
+
+
+def host_proof(secret, nonce: str, session_id: str) -> str:
+    """Host -> client proof of join-secret knowledge (in WELCOME),
+    bound to the client's nonce and the assigned session id."""
+    return _proof(secret, f"pd-welcome:{nonce}:{session_id}")
+
+
+def proof_matches(secret, expected: str, presented) -> bool:
+    import hmac as _hmac
+    return bool(presented) and _hmac.compare_digest(
+        str(presented), expected)
 
 
 def claim_team(team_id: str) -> Dict[str, Any]:
@@ -343,17 +492,28 @@ def team_claimed(team_id: str, manager_name: str) -> Dict[str, Any]:
     return {"type": TEAM_CLAIMED, "team_id": team_id, "manager_name": manager_name}
 
 
-def lobby_state(managers: List[Dict[str, str]]) -> Dict[str, Any]:
-    return {"type": LOBBY_STATE, "managers": managers}
+def lobby_state(managers: List[Dict[str, str]],
+                successor_order: Optional[List[str]] = None,
+                lineage_id: str = "",
+                host_epoch: int = 1) -> Dict[str, Any]:
+    return {"type": LOBBY_STATE, "managers": managers,
+            "successor_order": list(successor_order or []),
+            "lineage_id": lineage_id or "",
+            "host_epoch": int(host_epoch or 1)}
 
 
 def action(action_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
     return {"type": ACTION, "action": action_name, "params": params}
 
 
-def state_sync(save_bytes: bytes, game_date: str, label: str) -> Dict[str, Any]:
+def state_sync(save_bytes: bytes, game_date: str, label: str,
+               snapshot_format: str = "pd-snapshot-1") -> Dict[str, Any]:
+    """STATE_SYNC payload. ``save_bytes`` is a signed data-only
+    snapshot envelope (multiplayer/snapshot.py). There is no legacy
+    fallback format on the wire any more."""
     return {"type": STATE_SYNC, "save_bytes": save_bytes,
-            "game_date": game_date, "label": label}
+            "game_date": game_date, "label": label,
+            "snapshot_format": snapshot_format}
 
 
 def continue_day(game_date: str) -> Dict[str, Any]:
@@ -369,12 +529,22 @@ def chat_msg(from_name: str, text: str) -> Dict[str, Any]:
 
 
 def advance_status(ready: List[str], waiting: List[str],
-                   host_ready: bool, all_ready: bool = False) -> Dict[str, Any]:
-    """ADVANCE_STATUS payload: who has readied for the day's advance."""
+                   host_ready: bool, all_ready: bool = False,
+                   day_paused: bool = False,
+                   next_phase: str = "") -> Dict[str, Any]:
+    """ADVANCE_STATUS payload: who has readied for the day's advance.
+
+    day_paused/next_phase (Slice C host-authoritative cancel): the
+    host parked the advance at a checkpoint; ready votes stand and
+    the host re-readying resumes it. Additive fields -- old clients
+    ignore them.
+    """
     return {"type": ADVANCE_STATUS, "ready": ready, "waiting": waiting,
             "ready_count": len(ready) + (1 if host_ready else 0),
             "needed_count": len(ready) + len(waiting) + 1,
-            "host_ready": host_ready, "all_ready": all_ready}
+            "host_ready": host_ready, "all_ready": all_ready,
+            "day_paused": bool(day_paused),
+            "next_phase": str(next_phase or "")[:120]}
 
 
 def trade_offer_msg(offer_id: str, from_team: str, from_manager: str,
@@ -411,6 +581,30 @@ def fantasy_draft_clock_msg(clock_id: str, team_id: str, overall: int,
             "team_id": team_id, "overall": overall, "round_num": round_num,
             "available_ids": available_ids, "shortlist": shortlist,
             "board": board or []}
+
+
+def async_envelope_msg(msg_type: str, envelope: bytes) -> Dict[str, Any]:
+    """Async-league frame: signed PDSS envelope bytes only."""
+    if msg_type not in (ASYNC_SUBMIT, ASYNC_ACK, ASYNC_STATE,
+                        ASYNC_DIGEST):
+        raise ProtocolError(f"not an async message type: {msg_type!r}")
+    return {"type": msg_type, "envelope": bytes(envelope)}
+
+
+def spectator_event_msg(envelope: bytes) -> Dict[str, Any]:
+    """SPECTATOR_EVENT frame: signed spectator batch/gap bytes only."""
+    return {"type": SPECTATOR_EVENT, "envelope": bytes(envelope)}
+
+
+def spectator_subscribe_msg(since_seq: int = 0) -> Dict[str, Any]:
+    """SPECTATOR_SUBSCRIBE: 0 = live+latest, >0 = replay after seq,
+    <0 = replay all buffered."""
+    return {"type": SPECTATOR_SUBSCRIBE, "since_seq": int(since_seq)}
+
+
+def host_handoff_msg(envelope: bytes) -> Dict[str, Any]:
+    """HOST_HANDOFF frame: signed acting-host bundle bytes only."""
+    return {"type": HOST_HANDOFF, "envelope": bytes(envelope)}
 
 
 def error_msg(message: str) -> Dict[str, Any]:

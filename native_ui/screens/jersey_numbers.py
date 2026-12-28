@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from .base import BaseScreen
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 try:
     import immortality as _im
@@ -38,7 +40,7 @@ class _NumericItem(QTableWidgetItem):
         try:
             return self.data(Qt.UserRole) < other.data(Qt.UserRole)
         except Exception:
-            return super().__lt__(other)
+            return self.text() < other.text()
 
 
 class JerseyNumbersScreen(BaseScreen):
@@ -52,7 +54,7 @@ class JerseyNumbersScreen(BaseScreen):
             "number. Numbers 1-98 only. Retired numbers stay retired, "
             "goalie numbers (1, 30) stay with goalies, duplicates blocked.")
         explainer.setWordWrap(True)
-        explainer.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(explainer, "muted", 12)
         self._layout.addWidget(explainer)
 
         self._table = QTableWidget()
@@ -85,7 +87,7 @@ class JerseyNumbersScreen(BaseScreen):
 
         self._retired_lbl = QLabel("")
         self._retired_lbl.setWordWrap(True)
-        self._retired_lbl.setStyleSheet("color: #9aa4b8; font-size: 11px;")
+        style_text(self._retired_lbl, "muted", 11)
         self._layout.addWidget(self._retired_lbl)
 
         self._players = []
@@ -174,13 +176,13 @@ class JerseyNumbersScreen(BaseScreen):
     def _on_reassign(self, *args):
         p = self._selected_player()
         if p is None:
-            QMessageBox.information(
+            modal.information(
                 self, "Jersey Numbers", "Select a player first.")
             return
         name = getattr(p, "full_name", "?")
         current = int(getattr(p, "jersey_number", 0) or 0)
         # Client-side validation: 1-98 enforced by the dialog bounds.
-        new_number, ok = QInputDialog.getInt(
+        new_number, ok = modal.get_int(
             self, "Assign Jersey Number",
             f"Enter a new jersey number for {name}:",
             value=current if current else 1, min=1, max=98)
@@ -213,7 +215,7 @@ class JerseyNumbersScreen(BaseScreen):
             except Exception:
                 pass
         if blocked_reason:
-            QMessageBox.warning(self, blocked_reason[0], blocked_reason[1])
+            modal.warning(self, blocked_reason[0], blocked_reason[1])
             return
         try:
             p.jersey_number = int(new_number)
@@ -223,11 +225,11 @@ class JerseyNumbersScreen(BaseScreen):
                             "season_year", 2026))
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Jersey Numbers",
                 f"{name} now wears No. {new_number}.")
         except Exception as exc:
-            QMessageBox.warning(self, "Jersey Numbers",
+            modal.warning(self, "Jersey Numbers",
                                 f"Could not assign: {exc}")
             return
         self.refresh()

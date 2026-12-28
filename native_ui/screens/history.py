@@ -12,8 +12,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, SortItem
 from native_ui.safe import safe_call
+from native_ui.theme import style_text
 
 
 _HISTORY_CATS = ["points", "goals", "assists", "wins", "shutouts", "save_pct"]
@@ -91,11 +92,8 @@ class HistoryScreen(BaseScreen):
         return scroll, inner, layout
 
     def _empty_label(self, text):
-        lbl = QLabel(text)
-        lbl.setWordWrap(True)
-        lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
-        return lbl
+        from .base import empty_state_panels
+        return empty_state_panels(self.game, text)
 
     # --- champions ------------------------------------------------------
     def _make_champions_page(self):
@@ -105,7 +103,7 @@ class HistoryScreen(BaseScreen):
 
     def _load_champions(self):
         hist = _hist(self.game)
-        seasons = safe_call(lambda: hist.champions_list(), [], context="history/champions_list") or []
+        seasons = (hist.champions_list() if hist is not None else []) or []
         layout = self._champions_layout
         self._clear_layout(layout)
         if not seasons:
@@ -120,11 +118,9 @@ class HistoryScreen(BaseScreen):
                 card.setObjectName("tile")
                 cl = QVBoxLayout(card)
                 year = QLabel(str(s.get("year", "")))
-                year.setStyleSheet(
-                    "font-size: 16px; font-weight: 700; color: #e8b34b;")
+                style_text(year, "gold", 16, 700)
                 champ = QLabel("\U0001F3C6 " + str(s.get("champion", "") or ""))
-                champ.setStyleSheet(
-                    "font-size: 18px; font-weight: 700; color: #f2f4f8;")
+                style_text(champ, "text", 18, 700)
                 cl.addWidget(year)
                 cl.addWidget(champ)
                 detail = []
@@ -140,7 +136,7 @@ class HistoryScreen(BaseScreen):
                         "Presidents' Trophy: " + str(s["presidents_trophy"]))
                 for d in detail:
                     dl = QLabel(d)
-                    dl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+                    style_text(dl, "muted", 13)
                     cl.addWidget(dl)
                 layout.addWidget(card)
             except Exception:
@@ -151,7 +147,7 @@ class HistoryScreen(BaseScreen):
         scroll, _inner, layout = self._scroll_host()
         ctl = QHBoxLayout()
         ctl_lbl = QLabel("Season")
-        ctl_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(ctl_lbl, "muted", 13)
         ctl.addWidget(ctl_lbl)
         self._awards_year = QComboBox()
         self._awards_year.currentIndexChanged.connect(
@@ -210,16 +206,16 @@ class HistoryScreen(BaseScreen):
             rl = QHBoxLayout(row)
             rl.setContentsMargins(14, 10, 14, 10)
             nl = QLabel(str(name))
-            nl.setStyleSheet("font-size: 14px; font-weight: 700;")
+            style_text(nl, None, 14, 700)
             wl = QLabel(str(winner))
-            wl.setStyleSheet("font-size: 14px; color: #e8b34b;")
+            style_text(wl, "gold", 14)
             wl.setAlignment(Qt.AlignRight)
             rl.addWidget(nl, 1)
             rl.addWidget(wl, 1)
             self._awards_layout.addWidget(row)
         if season.get("runner_up"):
             note = QLabel("Final: " + str(season.get("series_score") or ""))
-            note.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(note, "muted", 13)
             self._awards_layout.addWidget(note)
 
     # --- career leaders -------------------------------------------------
@@ -227,7 +223,7 @@ class HistoryScreen(BaseScreen):
         scroll, _inner, layout = self._scroll_host()
         ctl = QHBoxLayout()
         ctl_lbl = QLabel("Category")
-        ctl_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(ctl_lbl, "muted", 13)
         ctl.addWidget(ctl_lbl)
         self._leaders_cats = QComboBox()
         for c in _HISTORY_CATS:
@@ -280,10 +276,10 @@ class HistoryScreen(BaseScreen):
                     vstr,
                 ]
                 for col, txt in enumerate(row):
-                    item = QTableWidgetItem(txt)
+                    item = SortItem(txt)
                     if col in (0, 3):
                         try:
-                            item.setData(Qt.UserRole, int(txt))
+                            item._sort_key = int(txt); item.setData(Qt.UserRole, item._sort_key)
                         except Exception:
                             pass
                     table.setItem(i, col, item)
@@ -296,7 +292,7 @@ class HistoryScreen(BaseScreen):
     def _make_hof_page(self):
         scroll, _inner, layout = self._scroll_host()
         self._hof_bar = QLabel("")
-        self._hof_bar.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._hof_bar, "muted", 13)
         self._hof_bar.setWordWrap(True)
         layout.addWidget(self._hof_bar)
         self._hof_layout = layout
@@ -334,25 +330,24 @@ class HistoryScreen(BaseScreen):
                 card.setObjectName("tile")
                 cl = QVBoxLayout(card)
                 name = QLabel(f"{ind.get('name', '?')} ({pos})")
-                name.setStyleSheet(
-                    "font-size: 15px; font-weight: 700; color: #e8b34b;")
+                style_text(name, "gold", 15, 700)
                 year = QLabel(f"Inducted {ind.get('year_inducted', '?')}")
-                year.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+                style_text(year, "muted", 13)
                 stat = QLabel(line)
-                stat.setStyleSheet("color: #cdd6e4; font-size: 13px;")
+                style_text(stat, "text_soft", 13)
                 cl.addWidget(name)
                 cl.addWidget(year)
                 cl.addWidget(stat)
                 if ind.get("cups"):
                     cups = QLabel(
                         f"\U0001F3C6 {ind.get('cups')}\u00d7 Stanley Cup")
-                    cups.setStyleSheet("color: #f2f4f8; font-size: 13px;")
+                    style_text(cups, "text", 13)
                     cl.addWidget(cups)
                 if ind.get("awards"):
                     aw = QLabel(" · ".join(
                         str(a) for a in ind["awards"]))
                     aw.setWordWrap(True)
-                    aw.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                    style_text(aw, "muted", 12)
                     cl.addWidget(aw)
                 self._hof_layout.addWidget(card)
             except Exception:
@@ -365,7 +360,7 @@ class HistoryScreen(BaseScreen):
         hdr.setObjectName("section-header")
         layout.addWidget(hdr)
         self._adv_note = QLabel("")
-        self._adv_note.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._adv_note, "muted", 13)
         layout.addWidget(self._adv_note)
         self._adv_table = QTableWidget()
         self._adv_table.setColumnCount(9)
@@ -421,10 +416,11 @@ class HistoryScreen(BaseScreen):
         self._adv_table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             for col, val in enumerate(r):
-                item = QTableWidgetItem(str(val))
+                item = SortItem(str(val))
                 if col > 0:
                     try:
-                        item.setData(Qt.UserRole, float(val))
+                        item._sort_key = float(val)
+                        item.setData(Qt.UserRole, item._sort_key)
                     except Exception:
                         pass
                 self._adv_table.setItem(i, col, item)
@@ -451,12 +447,12 @@ class HistoryScreen(BaseScreen):
                 card.setObjectName("tile")
                 cl = QVBoxLayout(card)
                 h = QLabel(label)
-                h.setStyleSheet("font-size: 14px; font-weight: 700;")
+                style_text(h, None, 14, 700)
                 h.setToolTip(str(GLOSSARY.get(label, "")))
                 cl.addWidget(h)
                 for j, (nm, vs) in enumerate(rows_l):
                     rl = QLabel(f"{j + 1}. {nm} ({vs})")
-                    rl.setStyleSheet("color: #cdd6e4; font-size: 13px;")
+                    style_text(rl, "text_soft", 13)
                     cl.addWidget(rl)
                 if not rows_l:
                     cl.addWidget(self._empty_label("—"))
@@ -474,11 +470,10 @@ class HistoryScreen(BaseScreen):
             row.setObjectName("tile")
             rl = QVBoxLayout(row)
             term = QLabel(str(k))
-            term.setStyleSheet(
-                "font-size: 13px; font-weight: 700; color: #e8b34b;")
+            style_text(term, "gold", 13, 700)
             defin = QLabel(str(v))
             defin.setWordWrap(True)
-            defin.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(defin, "muted", 13)
             rl.addWidget(term)
             rl.addWidget(defin)
             self._adv_gloss_layout.addWidget(row)
@@ -488,14 +483,14 @@ class HistoryScreen(BaseScreen):
         scroll, _inner, layout = self._scroll_host()
         ctl = QHBoxLayout()
         club_lbl = QLabel("Club")
-        club_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(club_lbl, "muted", 13)
         ctl.addWidget(club_lbl)
         self._reviews_team = QComboBox()
         self._reviews_team.currentIndexChanged.connect(
             lambda _i: self._load_reviews(init=False))
         ctl.addWidget(self._reviews_team)
         yr_lbl = QLabel("Season")
-        yr_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(yr_lbl, "muted", 13)
         ctl.addWidget(yr_lbl)
         self._reviews_year = QComboBox()
         self._reviews_year.currentIndexChanged.connect(
@@ -510,8 +505,7 @@ class HistoryScreen(BaseScreen):
         layout.addLayout(ctl)
         self._review_card = QLabel("")
         self._review_card.setWordWrap(True)
-        self._review_card.setStyleSheet(
-            "color: #cdd6e4; font-size: 14px;")
+        style_text(self._review_card, "text_soft", 14)
         layout.addWidget(self._review_card)
         self._reviews_page_inner = layout
         return scroll
@@ -591,12 +585,11 @@ class HistoryScreen(BaseScreen):
                 card.setObjectName("tile")
                 cl = QVBoxLayout(card)
                 l = QLabel(label)
-                l.setStyleSheet("font-size: 14px; font-weight: 700;")
+                style_text(l, None, 14, 700)
                 n = QLabel(str(records))
-                n.setStyleSheet(
-                    "font-size: 28px; font-weight: 700; color: #e8b34b;")
+                style_text(n, "gold", 28, 700)
                 f = QLabel(f"{franchises} franchises")
-                f.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+                style_text(f, "muted", 13)
                 cl.addWidget(l)
                 cl.addWidget(n)
                 cl.addWidget(f)
@@ -634,14 +627,7 @@ class HistoryScreen(BaseScreen):
 
     @staticmethod
     def _clear_layout(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                HistoryScreen._clear_layout(sub)
+        clear_layout(layout)
 
     def _clear_from(self, layout, start):
         # keep the first `start` items (controls row), clear the rest
@@ -652,6 +638,7 @@ class HistoryScreen(BaseScreen):
         for i in items[start:]:
             w = i.widget()
             if w is not None:
+                w.setParent(None)
                 w.deleteLater()
             sub = i.layout()
             if sub is not None:

@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, SortItem
+from native_ui.theme import style_text
 
 # Training camp window (training_camp.py CAMP_START=(9,12), runs Sep 12-30).
 CAMP_LABEL = "Sep 12 – 30"
@@ -37,11 +38,11 @@ class CampScreen(BaseScreen):
         tl_layout.setContentsMargins(0, 8, 0, 0)
 
         window_lbl = QLabel(f"Camp window: {CAMP_LABEL}")
-        window_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(window_lbl, "muted", 13)
         tl_layout.addWidget(window_lbl)
 
         self._note = QLabel("")
-        self._note.setStyleSheet("color: #cdd6e4; font-size: 14px;")
+        style_text(self._note, "text_soft", 14)
         self._note.setWordWrap(True)
         tl_layout.addWidget(self._note)
 
@@ -60,7 +61,7 @@ class CampScreen(BaseScreen):
         rt_layout.setContentsMargins(0, 8, 0, 0)
 
         self._ratings_status = QLabel("")
-        self._ratings_status.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._ratings_status, "muted", 13)
         rt_layout.addWidget(self._ratings_status)
 
         self._ratings_table = QTableWidget()
@@ -86,7 +87,7 @@ class CampScreen(BaseScreen):
         sc_layout.setContentsMargins(0, 8, 0, 0)
 
         self._scrims_status = QLabel("")
-        self._scrims_status.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._scrims_status, "muted", 13)
         sc_layout.addWidget(self._scrims_status)
 
         self._scrims_table = QTableWidget()
@@ -201,11 +202,7 @@ class CampScreen(BaseScreen):
 
     # --- timeline ---------------------------------------------------------
     def _clear_timeline(self):
-        while self._timeline_layout.count():
-            item = self._timeline_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._timeline_layout)
 
     def _story_card(self, date_str, text):
         card = QFrame()
@@ -215,7 +212,7 @@ class CampScreen(BaseScreen):
         date_lbl = QLabel(date_str)
         date_lbl.setObjectName("tile-title")
         story_lbl = QLabel(text)
-        story_lbl.setStyleSheet("color: #cdd6e4; font-size: 14px;")
+        style_text(story_lbl, "text_soft", 14)
         story_lbl.setWordWrap(True)
         layout.addWidget(date_lbl)
         layout.addWidget(story_lbl)
@@ -244,8 +241,7 @@ class CampScreen(BaseScreen):
                 "Training camp runs Sep 12–30 during new-season setup. "
                 "Start or load a season that went through camp to see "
                 "the storylines here.")
-            empty.setStyleSheet(
-                "color: #6b7488; font-size: 14px; font-weight: 700;")
+            style_text(empty, "faint", 14, 700)
             empty.setAlignment(Qt.AlignCenter)
             empty.setWordWrap(True)
             self._timeline_layout.addWidget(empty)
@@ -331,13 +327,14 @@ class CampScreen(BaseScreen):
                 vals.append(self._condition_str(p))
                 vals.append(self._note_for(p, ratings, avg, standout))
                 for col, v in enumerate(vals):
-                    item = QTableWidgetItem(v)
+                    item = SortItem(v)
                     if col == 0:
                         item.setData(Qt.UserRole + 1, p)
                     # Numeric columns sort numerically
                     if col in (1, 4 + n_games):  # Age, Avg
                         try:
-                            item.setData(Qt.UserRole, float(v))
+                            item._sort_key = float(v)
+                            item.setData(Qt.UserRole, item._sort_key)
                         except (ValueError, TypeError):
                             pass
                     table.setItem(row, col, item)

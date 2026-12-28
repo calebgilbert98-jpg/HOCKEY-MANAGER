@@ -21,8 +21,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 def _ckm():
@@ -465,10 +466,13 @@ class CoachCheckinScreen(BaseScreen):
         self._empty = QLabel("")
         self._empty.setAlignment(Qt.AlignCenter)
         self._empty.setWordWrap(True)
-        self._empty.setStyleSheet("color: #6b7488; font-size: 15px; "
-                                  "padding: 40px;")
+        style_text(self._empty, "faint", 15, None, extra="padding: 40px;")
         self._empty.hide()
         self._layout.addWidget(self._empty)
+        self._empty_panels_host = QWidget()
+        self._empty_panels_lay = QVBoxLayout(self._empty_panels_host)
+        self._empty_panels_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._empty_panels_host, 1)
 
         splitter = QSplitter(Qt.Horizontal)
         self._splitter = splitter
@@ -479,7 +483,7 @@ class CoachCheckinScreen(BaseScreen):
         cl.setContentsMargins(0, 0, 8, 0)
 
         self._sub = QLabel("")
-        self._sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._sub, "muted", 13)
         cl.addWidget(self._sub)
 
         self._transcript = QTextEdit()
@@ -497,7 +501,7 @@ class CoachCheckinScreen(BaseScreen):
         fl.setContentsMargins(0, 0, 0, 0)
         self._summary = QLabel("")
         self._summary.setWordWrap(True)
-        self._summary.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._summary, "muted", 13)
         self._wrap_btn = QPushButton("Wrap Up the Check-In")
         self._wrap_btn.setObjectName("primary-btn")
         self._wrap_btn.clicked.connect(self._on_wrap_up)
@@ -517,16 +521,15 @@ class CoachCheckinScreen(BaseScreen):
         side.setFixedWidth(280)
         sl = QVBoxLayout(side)
         side_title = QLabel("THE CHECK-IN SO FAR")
-        side_title.setStyleSheet("color: #9aa4b8; font-size: 11px; "
-                                 "font-weight: 700; letter-spacing: 1px;")
+        style_text(side_title, "muted", 11, 700, extra="letter-spacing: 1px;")
         sl.addWidget(side_title)
 
         trust_row = QHBoxLayout()
         trust_lbl = QLabel("Coach trust")
-        trust_lbl.setStyleSheet("color: #c7d0e0; font-size: 13px;")
+        style_text(trust_lbl, "text_soft", 13)
         trust_row.addWidget(trust_lbl)
         self._trust_val = QLabel("—")
-        self._trust_val.setStyleSheet("font-weight: 700; font-size: 14px;")
+        style_text(self._trust_val, None, 14, 700)
         trust_row.addWidget(self._trust_val)
         trust_row.addStretch()
         sl.addLayout(trust_row)
@@ -542,7 +545,7 @@ class CoachCheckinScreen(BaseScreen):
         note = QLabel("Leave any time — the check-in waits for you here. "
                       "Nothing here blocks the day.")
         note.setWordWrap(True)
-        note.setStyleSheet("color: #6b7488; font-size: 12px; margin-top: 8px;")
+        style_text(note, "faint", 12, None, extra="margin-top: 8px;")
         sl.addWidget(note)
         sl.addStretch()
 
@@ -570,8 +573,14 @@ class CoachCheckinScreen(BaseScreen):
                                 "No check-in is due right now.")
             self._empty.show()
             self._splitter.hide()
+            from .base import clear_layout as _cl, empty_state_panels
+            _cl(self._empty_panels_lay)
+            self._empty_panels_lay.addWidget(empty_state_panels(
+                self.game, "While you wait — the club at a glance:"))
+            self._empty_panels_host.show()
             return
         self._empty.hide()
+        self._empty_panels_host.hide()
         self._splitter.show()
 
         self._sub.setText(f"Game {s['game']} · mandate: {s['mandate']} · "
@@ -593,10 +602,7 @@ class CoachCheckinScreen(BaseScreen):
         sb.setValue(sb.maximum())
 
         # beats checklist
-        while self._beats_checklist.count():
-            child = self._beats_checklist.takeAt(0).widget()
-            if child is not None:
-                child.deleteLater()
+        clear_layout(self._beats_checklist)
         self._beat_rows = {}
         deltas = {r.get("beat"): r.get("delta") for r in s["transcript"]}
         for b in BEAT_ORDER:
@@ -606,21 +612,17 @@ class CoachCheckinScreen(BaseScreen):
                 d = deltas.get(b) or 0
                 txt = (f"✓  {title}   "
                        f"({'+' if d >= 0 else ''}{d})")
-                color = "#4CAF50"
+                color = TOKENS["good"]
             else:
                 txt = f"○  {title}"
-                color = "#6b7488"
+                color = TOKENS["faint"]
             lbl = QLabel(txt)
-            lbl.setStyleSheet(f"color: {color}; font-size: 13px; "
-                              f"padding: 4px 0;")
+            style_text(lbl, color, 13, None, extra="padding: 4px 0;")
             self._beats_checklist.addWidget(lbl)
             self._beat_rows[b] = lbl
 
         # current beat or wrap-up
-        while self._beat_layout.count():
-            child = self._beat_layout.takeAt(0).widget()
-            if child is not None:
-                child.deleteLater()
+        clear_layout(self._beat_layout)
 
         if s["all_done"]:
             self._beat_box.hide()
@@ -640,25 +642,24 @@ class CoachCheckinScreen(BaseScreen):
 
     def _render_beat(self, beat, spec):
         head = QLabel(spec["title"].upper())
-        head.setStyleSheet("color: #c7d0e0; font-size: 13px; "
-                           "font-weight: 700; letter-spacing: 1px;")
+        style_text(head, "text_soft", 13, 700, extra="letter-spacing: 1px;")
         if spec.get("mandatory"):
             head.setText(head.text() + "   •  BRING IT UP")
         self._beat_layout.addWidget(head)
         intro = QLabel(f"You open on {spec['title'].lower()}: "
                        f"{spec['intro']}")
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(intro, "muted", 13)
         self._beat_layout.addWidget(intro)
         for opt in spec["options"]:
             btn = QPushButton(f"{opt['label']}\n{opt['line']}")
-            btn.setStyleSheet("text-align: left; padding: 10px 12px;")
+            style_text(btn, None, None, None, extra="text-align: left; padding: 10px 12px;")
             btn.setProperty("beat", beat)
             btn.setProperty("framing", opt["key"])
             btn.clicked.connect(self._on_option)
             self._beat_layout.addWidget(btn)
         hint = QLabel("Pick the approach that fits the room.")
-        hint.setStyleSheet("color: #6b7488; font-size: 12px;")
+        style_text(hint, "faint", 12)
         self._beat_layout.addWidget(hint)
 
     # ------------------------------------------------------------------
@@ -667,28 +668,26 @@ class CoachCheckinScreen(BaseScreen):
     def _append_gm(self, text):
         self._transcript.append(
             f"<div style='margin:8px 0 2px 0'>"
-            f"<b style='color:#7fb3ff'>You:</b> "
-            f"<span style='color:#e6ebf5'>{html.escape(text or '')}</span>"
+            f"<b style='color:{TOKENS["accent_light"]}'>You:</b> "
+            f"<span style='color:{TOKENS["text"]}'>{html.escape(text or '')}</span>"
             f"</div>")
 
     def _append_coach(self, name, text):
         self._transcript.append(
             f"<div style='margin:2px 0 8px 0'>"
-            f"<b style='color:#ffd27f'>{html.escape(name)}:</b> "
-            f"<span style='color:#e6ebf5'>{html.escape(text or '')}</span>"
+            f"<b style='color:{TOKENS["gold"]}'>{html.escape(name)}:</b> "
+            f"<span style='color:{TOKENS["text"]}'>{html.escape(text or '')}</span>"
             f"</div>")
 
     def _append_note(self, text):
         self._transcript.append(
-            f"<div style='color:#8a93a8;font-size:12px;margin:0 0 8px 0'>"
+            f"<div style='color:{TOKENS["muted"]};font-size:12px;margin:0 0 8px 0'>"
             f"{html.escape(text)}</div>")
 
     def _show_result(self, ok, text):
         self._result.setText(text or "")
-        color = "#4CAF50" if ok else "#F44336"
-        self._result.setStyleSheet(f"color: {color}; font-size: 13px; "
-                                   f"padding: 8px; border: 1px solid {color}; "
-                                   f"border-radius: 6px;")
+        color = TOKENS["good"] if ok else TOKENS["danger"]
+        style_text(self._result, color, 13, None, extra=f"padding: 8px; border: 1px solid {color}; border-radius: 6px;")
         self._result.show()
 
     # ------------------------------------------------------------------

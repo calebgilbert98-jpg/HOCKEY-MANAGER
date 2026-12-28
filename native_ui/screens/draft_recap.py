@@ -22,9 +22,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 def _gm(game):
@@ -47,7 +48,7 @@ def _grade_color(grade):
         from draft_night import grade_color
         return grade_color(grade)
     except Exception:
-        return "#e8ecf4"
+        return TOKENS["text"]
 
 
 class DraftRecapScreen(BaseScreen):
@@ -60,14 +61,14 @@ class DraftRecapScreen(BaseScreen):
         # -- controls ------------------------------------------------
         ctl = QHBoxLayout()
         d_lbl = QLabel("Draft")
-        d_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(d_lbl, "muted", 13)
         ctl.addWidget(d_lbl)
         self._draft_combo = QComboBox()
         self._draft_combo.currentIndexChanged.connect(
             lambda _i: self._on_draft_changed())
         ctl.addWidget(self._draft_combo)
         r_lbl = QLabel("Round")
-        r_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(r_lbl, "muted", 13)
         ctl.addWidget(r_lbl)
         self._round_combo = QComboBox()
         self._round_combo.currentIndexChanged.connect(
@@ -78,9 +79,13 @@ class DraftRecapScreen(BaseScreen):
 
         self._empty = QLabel("")
         self._empty.setWordWrap(True)
-        self._empty.setStyleSheet("color: #6b7488; font-size: 15px;")
+        style_text(self._empty, "faint", 15)
         self._empty.setAlignment(Qt.AlignCenter)
         self._layout.addWidget(self._empty)
+        self._empty_panels_host = QWidget()
+        self._empty_panels_lay = QVBoxLayout(self._empty_panels_host)
+        self._empty_panels_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._empty_panels_host, 1)
 
         self._content = QWidget()
         self._content_layout = QVBoxLayout(self._content)
@@ -146,22 +151,17 @@ class DraftRecapScreen(BaseScreen):
 
     def _clear_content(self):
         layout = self._content_layout
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
 
     def _section_title(self, text):
         lab = QLabel(text.upper())
-        lab.setStyleSheet("color: #9aa4b8; font-size: 12px; font-weight: bold;"
-                          " letter-spacing: 1px;")
+        style_text(lab, "muted", 12, "bold", extra="letter-spacing: 1px;")
         self._content_layout.addWidget(lab)
 
     def _sep(self):
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
-        line.setStyleSheet("color: #2a3142;")
+        style_text(line, "border")
         self._content_layout.addWidget(line)
 
     @staticmethod
@@ -228,9 +228,15 @@ class DraftRecapScreen(BaseScreen):
                 "No draft recaps yet.\nComplete a fantasy draft or an entry "
                 "draft and the full round-by-round recap will appear here.")
             self._empty.setVisible(True)
+            from .base import clear_layout as _cl, empty_state_panels
+            _cl(self._empty_panels_lay)
+            self._empty_panels_lay.addWidget(empty_state_panels(
+                self.game, "Your club heading into the next draft:"))
+            self._empty_panels_host.show()
             self._content.setVisible(False)
             return
         self._empty.setVisible(False)
+        self._empty_panels_host.hide()
         self._content.setVisible(True)
 
         picks = recap["picks"]
@@ -245,10 +251,10 @@ class DraftRecapScreen(BaseScreen):
                f"{recap.get('num_teams', 0)} teams - "
                f"{recap.get('num_rounds', 0)} rounds")
         h = QLabel(head)
-        h.setStyleSheet("font-size: 20px; font-weight: bold;")
+        style_text(h, None, 20, "bold")
         self._content_layout.addWidget(h)
         s = QLabel(sub)
-        s.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(s, "muted", 13)
         self._content_layout.addWidget(s)
         self._sep()
 
@@ -265,9 +271,7 @@ class DraftRecapScreen(BaseScreen):
             f"Your picks{(' -- grade ' + my_grade) if my_grade else ''}")
         if my_grade:
             gl = QLabel(f"Draft grade: {my_grade}")
-            gl.setStyleSheet(
-                f"font-size: 18px; font-weight: bold; "
-                f"color: {_grade_color(my_grade)};")
+            style_text(gl, _grade_color(my_grade), 18, "bold")
             self._content_layout.addWidget(gl)
         mine = [p for p in picks if p["team_name"] == user] if user else []
         if mine:
@@ -275,7 +279,7 @@ class DraftRecapScreen(BaseScreen):
                 self.PICK_COLS, [self._pick_row(p) for p in mine]))
         else:
             nl = QLabel("No picks found for your club in this draft.")
-            nl.setStyleSheet("color: #6b7488; font-size: 13px;")
+            style_text(nl, "faint", 13)
             self._content_layout.addWidget(nl)
         self._sep()
 
@@ -294,8 +298,7 @@ class DraftRecapScreen(BaseScreen):
                 self.PICK_COLS, [self._pick_row(p) for p in reach]))
         note = QLabel("Value = drafted value vs pick-slot expectation "
                       "(>1.00x is a steal, <1.00x is a reach).")
-        note.setStyleSheet("color: #6b7488; font-size: 12px; "
-                           "font-style: italic;")
+        style_text(note, "faint", 12, None, italic=True)
         self._content_layout.addWidget(note)
         self._sep()
 
@@ -304,7 +307,7 @@ class DraftRecapScreen(BaseScreen):
         self._section_title("Positional breakdown")
         bl = QLabel("   ".join(
             f"{pos}: {bd.get(pos, 0)}" for pos in ("C", "W", "D", "G")))
-        bl.setStyleSheet("font-size: 15px;")
+        style_text(bl, None, 15)
         self._content_layout.addWidget(bl)
         self._sep()
 
@@ -320,18 +323,14 @@ class DraftRecapScreen(BaseScreen):
         if not hasattr(self, "_board_layout") or self._recap is None:
             return
         layout = self._board_layout
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(layout)
         rnd = self._round_combo.currentData()
         if rnd is None:
             return
         picks = [p for p in (self._recap.get("picks") or [])
                  if int(p.get("round") or 0) == int(rnd)]
         rl = QLabel(f"Round {rnd} -- {len(picks)} picks")
-        rl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(rl, "muted", 13)
         layout.addWidget(rl)
         layout.addWidget(self._make_table(
             self.PICK_COLS, [self._pick_row(p) for p in picks]))
