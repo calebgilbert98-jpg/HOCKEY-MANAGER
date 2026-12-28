@@ -2768,6 +2768,7 @@ class MainWindow(QMainWindow):
                 "player": ("native_ui.screens.player_profile", "PlayerProfileScreen"),
                 "lines": ("native_ui.screens.lines", "LinesScreen"),
                 "setup": ("native_ui.screens.setup", "SetupScreen"),
+                "main_menu": ("native_ui.screens.main_menu", "MainMenuScreen"),
                 "multiplayer": ("native_ui.screens.multiplayer", "MultiplayerScreen"),
                 "practice_center": ("native_ui.screens.practice_center", "PracticeCenterScreen"),
                 "camp": ("native_ui.screens.camp", "CampScreen"),
@@ -4216,7 +4217,8 @@ class MainWindow(QMainWindow):
     # that don't exist ("New Career"/"Load Game") and omitted
     # "Setup Wizard", graying it out pre-career -- exactly when a new
     # player needs it.
-    _PRE_CAREER_LABELS = {"Setup Wizard", "Settings",
+    _PRE_CAREER_LABELS = {"Main Menu", "New Game", "Load Game",
+                          "Setup Wizard", "Settings",
                           "Multiplayer", "Save / Load",
                           # Onboarding is designed for pre-career
                           # (gated tasks); greying its only menu entry
@@ -4224,7 +4226,7 @@ class MainWindow(QMainWindow):
                           "Getting Started"}
 
     # Screens reachable before a career exists (show_screen guard).
-    _PRE_CAREER_SCREENS = {"hub", "setup", "save", "settings",
+    _PRE_CAREER_SCREENS = {"hub", "main_menu", "setup", "save", "settings",
                            "multiplayer", "onboarding"}
 
     def _refresh_menu_gating(self):
@@ -4407,6 +4409,9 @@ class MainWindow(QMainWindow):
            lambda _c=False: self.show_screen("systems_condition"))
 
         game = _menu_for("GAME")
+        mi(game, "Main Menu", lambda _c=False: self.show_screen("main_menu"))
+        mi(game, "New Game", lambda _c=False: self.show_screen("setup"))
+        mi(game, "Load Game", lambda _c=False: self.show_screen("save"))
         mi(game, "Setup Wizard", lambda _c=False: self.show_screen("setup"))
         mi(game, "Save / Load", lambda _c=False: self.show_screen("save"))
         mi(game, "Player Profile",
@@ -4567,14 +4572,14 @@ def run(game=None, app=None, splash=None):
     # (fresh GameManager from launcher has user_team=None -- V-A1 fix)
     if game is None or getattr(game, "user_team", None) is None:
         try:
-            window.show_screen("setup")
+            window.show_screen("main_menu")
         except Exception as e:
-            _nav_error(f"[nav] setup wizard failed on launch: {e}")
+            _nav_error(f"[nav] main menu failed on launch: {e}")
         # Verify the setup screen actually became visible; if the screen
         # module failed to register (e.g. missing from the bundle), the
         # user would otherwise be stranded on an empty hub with no error.
         cur = window.stack.currentWidget()
-        is_setup = cur is window._screens.get("setup")
+        is_setup = cur is window._screens.get("main_menu")
         if not is_setup:
             detail = "registered screens: " + ", ".join(
                 sorted(window._screen_classes.keys())[:8]) + "..."

@@ -207,6 +207,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.records",
     "native_ui.screens.replay",
     "native_ui.screens.roster",
+    "native_ui.screens.main_menu",
     "native_ui.screens.save",
     "native_ui.screens.schedule",
     "native_ui.screens.scouting",

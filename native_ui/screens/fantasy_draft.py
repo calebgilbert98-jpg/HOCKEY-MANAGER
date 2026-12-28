@@ -136,6 +136,16 @@ def _get_manager(game, create=False):
     if league is None:
         return None, "no league loaded"
     mgr = _fd.get_fantasy_draft_manager(gm)
+    # Empty-pool session (created before rosters populated / league_name
+    # mismatch) is not resumable: drop it so create can rebuild the pool
+    # instead of showing an empty draft forever.
+    if mgr is not None and not getattr(mgr, "all_players", None) \
+            and not getattr(mgr, "draft_started", False):
+        try:
+            league.fantasy_draft_manager = None
+        except Exception:
+            pass
+        mgr = None
     if mgr is not None and _fd.fantasy_session_valid(mgr, league):
         try:
             mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
@@ -165,7 +175,17 @@ def _get_manager(game, create=False):
                   or [])
                  if safe_call(lambda: getattr(t, "league_name", ""), "", context="fantasy_draft/_get_manager")
                  == "National Hockey League"]
+    if not nhl_teams:
+        # league_name variant ("NHL") in some builds/saves: fall back to
+        # every league team rather than an empty pool.
+        nhl_teams = list(safe_call(
+            lambda: list(getattr(league, "teams", None)), [],
+            context="fantasy_draft/_get_manager") or [])
     all_players = _collect_players(nhl_teams, gm)
+    if not nhl_teams or not all_players:
+        return None, ("Fantasy draft pool is empty -- no NHL players "
+                      "found. No draft was started -- your rosters are "
+                      "untouched.")
     mgr = _fd.FantasyDraftManager(nhl_teams, all_players)
     try:
         mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
@@ -231,6 +251,9 @@ def begin_fantasy_draft(game):
                 gm.pending_fantasy_draft = True
         except Exception:
             pass
+        _run_ai(mgr)
+        if mgr.is_draft_complete():
+            _complete_draft(game, mgr)
         return ""
     try:
         for team in getattr(mgr, "teams", None) or []:
@@ -256,6 +279,11 @@ def begin_fantasy_draft(game):
         mgr.draft_started = True
     except Exception as e:
         return f"could not start draft: {e}"
+    # AI clubs ahead of the user pick immediately (Tk/headless builds
+    # run the chain on start; native only polled, so no picks happened).
+    _run_ai(mgr)
+    if mgr.is_draft_complete():
+        _complete_draft(game, mgr)
     return ""
 
 
@@ -397,6 +425,38 @@ def _complete_draft(game, mgr):
             league.fantasy_draft_manager = None
     except Exception:
         pass
+
+
+def advance_fantasy_draft(game, whole=False):
+    """Advance AI picks: to the user's next pick, or sim the rest
+    (user club auto-picks too). Returns "" or an error message."""
+    mgr, err = _get_manager(game, create=False)
+    if mgr is None:
+        return err or "no live draft session"
+    if not getattr(mgr, "all_players", None):
+        return "Fantasy draft pool is empty -- no picks can be made."
+    if whole:
+        n = 0
+        while not mgr.is_draft_complete() and n < 4000:
+            cur = mgr.get_current_pick()
+            if cur is None:
+                break
+            try:
+                pick = mgr.make_ai_pick(cur.team)
+            except Exception:
+                break
+            if pick is None or not mgr.make_pick(pick):
+                break
+            try:
+                mgr.assign_drafted_player(cur.team, pick)
+            except Exception:
+                pass
+            n += 1
+    else:
+        _run_ai(mgr)
+    if mgr.is_draft_complete():
+        _complete_draft(game, mgr)
+    return ""
 
 
 def make_fantasy_pick(game, player_id):
@@ -625,6 +685,27 @@ class FantasyDraftScreen(BaseScreen):
         bl.addWidget(self._btn_begin, 0, Qt.AlignLeft)
         self._layout.addWidget(self._begin_wrap)
 
+        # Advance / sim / leave controls (active draft only).
+        self._controls_wrap = QWidget()
+        cl = QHBoxLayout(self._controls_wrap)
+        cl.setContentsMargins(0, 0, 0, 0)
+        self._btn_advance = QPushButton("Advance to My Pick")
+        self._btn_advance.clicked.connect(
+            lambda: self._on_advance(False))
+        cl.addWidget(self._btn_advance)
+        self._btn_sim_rest = QPushButton("Sim Rest of Draft")
+        self._btn_sim_rest.clicked.connect(
+            lambda: self._on_advance(True))
+        cl.addWidget(self._btn_sim_rest)
+        self._btn_leave = QPushButton("Leave Draft")
+        self._btn_leave.setToolTip(
+            "Draft stays saved; return any time from Transactions")
+        self._btn_leave.clicked.connect(lambda: self._navigate("hub"))
+        cl.addWidget(self._btn_leave)
+        cl.addStretch()
+        self._controls_wrap.setVisible(False)
+        self._layout.addWidget(self._controls_wrap)
+
         # Tabs.
         self._tabs = QTabWidget()
         self._tabs.setVisible(False)
@@ -738,6 +819,9 @@ class FantasyDraftScreen(BaseScreen):
         st = self._state
         self._poll.stop()
         self._btn_roster.setVisible(False)
+        self._controls_wrap.setVisible(bool(
+            st.get("active") and st.get("started")
+            and not st.get("complete")))
 
         if not st.get("active"):
             self._begin_wrap.setVisible(bool(st.get("pending")))
@@ -920,6 +1004,19 @@ class FantasyDraftScreen(BaseScreen):
         cur = (st.get("current") or {}).get("is_user_pick", False)
         if st.get("active") and not cur and not st.get("complete"):
             self._poll.start()
+
+    def _on_advance(self, whole):
+        if whole:
+            confirm = modal.question(
+                self, "Sim rest of draft",
+                "Sim the rest of the draft? Your club will auto-pick.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if confirm != QMessageBox.Yes:
+                return
+        err = advance_fantasy_draft(self.game, whole=whole)
+        if err:
+            modal.warning(self, "Draft failed", str(err))
+        self.refresh()
 
     def _on_draft(self, pid):
         err = make_fantasy_pick(self.game, pid)
