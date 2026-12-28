@@ -169,7 +169,7 @@ class TopBar(QWidget):
         self.setStyleSheet(
             "QToolButton#nav-btn { background: transparent; border: none;"
             f" color: {TOKENS['muted']}; font-size: 13px; font-weight: 700;"
-            " letter-spacing: 1px; padding: 7px 4px 7px 10px; }"
+            " letter-spacing: 1px; padding: 7px 34px 7px 10px; }"
             "QToolButton#nav-btn:hover { color: #ffffff;"
             " background-color: #162032; }"
             "QToolButton#nav-btn:checked { color: #ffffff;"
@@ -181,6 +181,17 @@ class TopBar(QWidget):
             # Wider, visibly separated arrow target.
             "QToolButton#nav-btn::menu-button { border: none;"
             " border-left: 1px solid #2a3a56; width: 26px; }")
+        # Responsive labels (Chris dynamic screen sizes): full at
+        # >=1600, short 1400-1599, shorter <1400.  Section keys
+        # (routing/tooltips) always stay the full name.
+        self._nav_labels = {
+            "CLUB": ("CLUB", "CLUB", "CLUB"),
+            "FRONT OFFICE": ("FRONT OFFICE", "FRONT OFF.", "STAFF"),
+            "LEAGUE": ("LEAGUE", "LEAGUE", "LEAGUE"),
+            "TRANSACTIONS": ("TRANSACTIONS", "TRANS.", "TRADES"),
+            "FINANCES": ("FINANCES", "FINANCES", "MONEY"),
+            "SYSTEMS": ("SYSTEMS", "SYSTEMS", "SYS."),
+        }
         self._nav_buttons = {}
         for name in ["CLUB", "FRONT OFFICE", "LEAGUE", "TRANSACTIONS",
                      "FINANCES", "SYSTEMS"]:
@@ -268,6 +279,14 @@ class TopBar(QWidget):
         self.shortcuts_btn.clicked.connect(
             lambda: self._main.show_shortcuts_dialog())
         layout.addWidget(self.shortcuts_btn)
+        self._apply_nav_labels(self.width())
+
+    def _apply_nav_labels(self, width):
+        idx = 0 if width >= 1600 else 1 if width >= 1400 else 2
+        for name, btn in self._nav_buttons.items():
+            label = self._nav_labels[name][idx]
+            if btn.text() != label:
+                btn.setText(label)
 
     def refresh_degraded(self):
         """Render safe_call degraded count; injected fault -> visible."""
@@ -331,9 +350,7 @@ class TopBar(QWidget):
             self.layout().setContentsMargins(
                 6 if compact else 8 if narrow else 16, 8,
                 6 if compact else 8 if narrow else 16, 8)
-            for name, btn in self._nav_buttons.items():
-                btn.setText(self._SHORT_LABELS.get(name, name)
-                            if compact else name)
+            self._apply_nav_labels(w)
             self.game_btn.setText("GAME")
             pad = "QPushButton#nav-btn { padding: 6px 5px; }" if compact \
                 else ""
