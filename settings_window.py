@@ -1,8 +1,26 @@
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 # settings_window.py
 # Settings & preferences — modern dark UI matching the rest of Puck Dynasty.
 
-import tkinter as tk
 try:
     from scroll_manager import register_scrollable
     from scroll_manager import install_global_handler as _install_sw
@@ -11,10 +29,8 @@ except Exception:
     def register_scrollable(canvas):
         pass
 from popup_system import messagebox, InGamePopup, confirm_card, ask_card
-from tkinter import ttk
 import json
 import os
-import customtkinter as ctk
 
 from modern_ui import AppColors, AppFonts, AppCard, AppButton
 
@@ -60,83 +76,10 @@ except Exception:
     pass
 
 
-def default_settings():
-    """Built-in settings defaults.
-
-    Kept at module level so headless callers (e.g. main.get_settings)
-    can read settings without constructing the SettingsWindow GUI.
-    """
-    return {
-        'game_results': {
-            'show_user_team_only': True,
-            'default_leagues': ['National Hockey League'],
-            'max_games_display': '50',
-            'max_news_display': '10',
-            'default_news_categories': ['Team News', 'League News',
-                                        'Trades', 'Injuries']
-        },
-        'ui_preferences': {
-            'theme': 'Dark (Current)',
-            'font_size': 'Default',
-            'auto_close_settings': False,
-            'remember_window_positions': True
-        },
-        'simulation': {
-            'simulation_speed': 'Fast (Current)',
-            'auto_continue_non_game_days': False,
-            'always_show_daily_results': True,
-            'use_game_viewer': False,
-            'game_viewer_mode': 'Full Game',
-            'draft_class_quality': 'Normal',
-            'scoring_level': 'Low (Current)'
-        },
-        'notifications': {
-            'email_notifications': {
-                'Trade Offers': True,
-                'Contract Expiring Soon': True,
-                'Injury Reports': True,
-                'Player Milestones': False,
-                'League News': False,
-                'Draft Updates': True
-            },
-            'enable_sounds': True,
-            'sound_volume': 'Medium'
-        },
-        'career': {
-            # Muck's flag: user can choose whether the GM can be sacked.
-            # True = board can sack you at 0 confidence (default, classic FM).
-            # False = job is safe; confidence still affects budgets/morale.
-            'gm_can_be_sacked': True,
-        },
-    }
-
-
-def _merge_settings(defaults, loaded):
-    """Recursively merge loaded settings into defaults (in place)."""
-    for key, value in loaded.items():
-        if key in defaults:
-            if isinstance(value, dict) and isinstance(defaults[key], dict):
-                _merge_settings(defaults[key], value)
-            else:
-                defaults[key] = value
-
-
-def load_settings(path=None):
-    """Load settings.json merged over defaults — no GUI involved.
-
-    Used by main.get_settings() so reading settings never constructs
-    (and flashes) a SettingsWindow.
-    """
-    settings_file = path or os.path.join(os.path.dirname(__file__),
-                                         'settings.json')
-    settings = default_settings()
-    try:
-        if os.path.exists(settings_file):
-            with open(settings_file, 'r') as f:
-                _merge_settings(settings, json.load(f))
-    except Exception as e:
-        print(f"Error loading settings: {e}")
-    return settings
+# Pass5 lane D: logic extracted verbatim to settings_store (Tk-free);
+# re-exported here so legacy callers are unchanged.
+from settings_store import (  # noqa: E402,F401
+    _merge_settings, default_settings, load_settings)
 
 
 class ModernCheck(tk.Frame):

@@ -37,10 +37,9 @@ Design rules:
 """
 
 from __future__ import annotations
+import importlib  # R18 deferred Tk-module imports
 
 import math
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 import random
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -99,6 +98,7 @@ def qualifying_offer_amount(prior_salary: int,
 # the signing club's OWN picks in the next draft.)
 # AAV for compensation = total compensation / years; deals >5 years are
 # divided by 5.
+OFFER_SHEET_COMPENSATION_BASE_CAP = 88_000_000  # 2025 cap when bands were set
 OFFER_SHEET_COMPENSATION: List[Tuple[int, str, List[int]]] = [
     (1_544_424, "No compensation", []),
     (2_340_037, "3rd-round pick", [3]),
@@ -257,37 +257,28 @@ def rfa_rights_at_impasse(player) -> bool:
 # Offer-sheet compensation
 # ---------------------------------------------------------------------------
 
-OFFER_SHEET_COMPENSATION_BASE_CAP = 88_000_000  # 2025 cap when bands were set
-
-def _scaled_offer_sheet_bands(cap: int = 0):
-    """Scale compensation bands by current cap vs 2025 base."""
-    base = OFFER_SHEET_COMPENSATION_BASE_CAP
-    try:
-        cap = int(cap or 0)
-        if cap <= 0:
-            return OFFER_SHEET_COMPENSATION
-        scale = cap / base
-        return [
-            (int(upper * scale), label, picks)
-            for upper, label, picks in OFFER_SHEET_COMPENSATION
-        ]
-    except Exception:
-        return OFFER_SHEET_COMPENSATION
-
-def offer_sheet_compensation(aav: int, cap: int = 0) -> Tuple[str, List[int]]:
+def offer_sheet_compensation(aav: int, cap: int = 0,
+                             years: int = 1) -> Tuple[str, List[int]]:
     """(label, picks) for an offer sheet at the given AAV.
 
+    CBA term divisor: compensation is priced on total compensation
+    divided by 5 when the term exceeds 5 years (a 7yr x $6.8M sheet
+    prices as $9.52M), so a long term cannot buy a lower pick band.
     Returns ([], "No compensation") below the first band.
-    Bands scale with the salary cap (2025 base: $88M).
     """
     a = int(aav or 0)
-    bands = _scaled_offer_sheet_bands(cap)
-    for upper, label, picks in bands:
+    try:
+        _yrs = int(years or 1)
+    except (TypeError, ValueError):
+        _yrs = 1
+    if _yrs > 5:
+        a = a * _yrs // 5
+    for upper, label, picks in _scaled_offer_sheet_bands(cap):
         if a <= upper:
             return label, list(picks)
     # Above the top band: the maximum compensation.
-    if bands:
-        label, picks = bands[-1][1], bands[-1][2]
+    if OFFER_SHEET_COMPENSATION:
+        label, picks = OFFER_SHEET_COMPENSATION[-1][1], OFFER_SHEET_COMPENSATION[-1][2]
         return label, list(picks)
     return "No compensation", []
 
@@ -387,7 +378,7 @@ def arbitrator_award(player, player_ask: int, team_offer: int,
     [floor, max(ask, comparables)] range — the arbitrator "splits" toward
     the comparables, as real awards do.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     prior = int(getattr(getattr(player, "contract", None), "salary", 0) or 0)
     floor = int(prior * ARBITRATION_FLOOR_PCT)
     ask = int(player_ask or 0)
@@ -435,7 +426,7 @@ def settle_arbitration(player_ask: int, team_offer: int,
     (Robertson 2025: asked $2.25M vs $1.2M -> settled $1.825M, just above
     the $1.725M midpoint). Term 1-3 years; real settlements skew multi-year.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     midpoint = (int(player_ask or 0) + int(team_offer or 0)) // 2
     # Slight player lean: up to +4% above midpoint.
     aav = int(midpoint * (1.0 + r.random() * 0.04))
@@ -464,19 +455,54 @@ def _is_user_team(team) -> bool:
         return bool(getattr(team, "is_user_team", False))
 
 
-def _market_value(player) -> int:
-    """Best-effort market AAV using the game's own estimator when present."""
+def _belief_ovr(player, team=None) -> float:
+    """Overall the perceiving club may read: scout belief (exact own
+    players, league book when team=None), fail-closed to prior."""
     try:
-        ContractNegotiationView = importlib.import_module("windows").ContractNegotiationView
-        v = ContractNegotiationView._estimate_market_value(player)
-        return int(v or 0)
+        from scouting_profiles import belief_overall_fail_closed
+        return float(belief_overall_fail_closed(player, team=team))
     except Exception:
-        pass
+        return 70.0
+
+
+def _market_value(player, team=None) -> int:
+    """Market AAV from the perceiver's belief only (pass-2 lane C).
+
+    Same curve shape as the old windows estimator, but priced off
+    scout-belief overall + the perceiver's potential-grade belief
+    (full 12-rung ladder) instead of sealed true overall + global
+    bare-letter grade. team=None = league-book belief."""
+    ovr = _belief_ovr(player, team)
+    base_value = max(750_000, (ovr - 60) * 250_000)
+    age = _age(player)
+    if 23 <= age <= 29:
+        age_modifier = 1.2
+    elif age >= 30:
+        age_modifier = max(0.5, 1.0 - ((age - 30) * 0.05))
+    else:
+        age_modifier = 1.0
+    pos = getattr(player, "primary_position", None)
+    pos_name = getattr(pos, "value", str(pos))
+    position_modifier = 1.15 if pos_name == "C" else (
+        1.1 if pos_name in ("LD", "RD") else 1.0)
+    potential_modifier = 1.0
+    if age <= 25:
+        try:
+            from scouting_profiles import perceived_potential_grade
+            from grade_ladder import grade_value
+            potential_modifier = grade_value(
+                perceived_potential_grade(player, team=team),
+                {"A": 1.5, "B": 1.3, "C": 1.1, "D": 1.0, "F": 0.9}, 1.0)
+        except Exception:
+            potential_modifier = 1.0
     try:
-        ovr = float(player.overall_rating())
+        performance_bonus = (player.stats.goals * 50_000
+                             + player.stats.assists * 30_000)
     except Exception:
-        ovr = 75.0
-    return int(max(750_000, (ovr - 60) * 250_000))
+        performance_bonus = 0
+    return max(750_000, int(base_value * age_modifier
+                            * position_modifier * potential_modifier)
+               + int(performance_bonus or 0))
 
 
 def _sign_player(team, player, aav: int, years: int) -> bool:
@@ -490,10 +516,25 @@ def _sign_player(team, player, aav: int, years: int) -> bool:
             return False
     except Exception:
         pass
+    # Root terms validation (lane2 round 3): negative AAV / 99-year
+    # terms signed fine through every offer-sheet/arbitration path
+    # that funnels here. Refuse, don't corrupt.
+    try:
+        aav_i, years_i = int(aav), int(years)
+    except (TypeError, ValueError):
+        return False
+    if aav_i <= 0 or not (1 <= years_i <= 7):
+        return False
+    aav, years = aav_i, years_i
     c = getattr(player, "contract", None)
     if c is not None:
         c.salary = int(aav)
+        c.signing_bonus = 0  # new deal: no stale bonus rides along
         c.years_remaining = int(years)
+        # A fresh SPC kills any parked extension from the old deal.
+        c.pending_extension_salary = 0
+        c.pending_extension_years = 0
+        c.pending_extension_base_salary = 0
     try:
         player.contract_years = int(years)
     except Exception:
@@ -517,14 +558,9 @@ def _register_market_signing(league, player, aav: int) -> None:
             return
         pname = getattr(player, "full_name", getattr(player, "name",
                                                      "Unknown"))
-        try:
-            from game_classes import to_100_scale as _t100
-            _ovr100 = int(_t100(player.overall_rating()))
-        except Exception:
-            try:
-                _ovr100 = int(player.overall_rating() * 2)
-            except Exception:
-                _ovr100 = 75
+        # Register at league-book belief: comparable asks must not
+        # encode sealed truth (pass-2 lane C).
+        _ovr100 = int(round(_belief_ovr(player)))
         _pos = getattr(player, "primary_position", "")
         _pos_name = _pos.value if hasattr(_pos, "value") else str(_pos)
         _cap_sys.register_signing(
@@ -548,7 +584,9 @@ def apply_offer_sheet_matched(league, offering_team, original_team, player,
     heat (the sheet was signed -- the rivalry fallout exists either way).
     The player does not move and no picks change hands on a match.
     """
-    _sign_player(original_team, player, aav, years)
+    if not _sign_player(original_team, player, aav, years):
+        return {"ok": False, "reason": "illegal_terms",
+                "detail": f"${aav:,}/yr x {years}y is not a legal deal."}
     try:
         player.offer_sheet_match_no_trade_until = int(
             getattr(league, "season_year", 2026) or 2026) + 1
@@ -576,16 +614,15 @@ def apply_offer_sheet_matched(league, offering_team, original_team, player,
 
 def _move_to_free_agents(league, player) -> None:
     for team in getattr(league, "teams", []) or []:
-        roster = getattr(team, "roster", None)
-        if roster is not None and player in roster:
-            try:
-                player.last_team_name = _team_name(team)
-            except Exception:
-                pass
-            try:
-                roster.remove(player)
-            except Exception:
-                pass
+        for _attr in ("roster", "ahl_roster", "prospects"):
+            roster = getattr(team, _attr, None)
+            if roster is not None and player in roster:
+                try:
+                    player.last_team_name = _team_name(team)
+                except Exception:
+                    pass
+                while player in roster:
+                    roster.remove(player)
     pool = getattr(league, "free_agents", None)
     if pool is not None and player not in pool:
         pool.append(player)
@@ -595,12 +632,9 @@ def _ai_qualify_decision(team, player, qo_amount: int) -> bool:
     """Would an AI club extend the qualifying offer? Real clubs qualify
     anyone who is a plausible NHL contributor and non-tender fringe/
     replacement-level RFAs (who then become UFAs)."""
-    try:
-        ovr = float(player.overall_rating())
-    except Exception:
-        ovr = 70.0
+    ovr = _belief_ovr(player, team)
     age = _age(player)
-    core = _is_core_keep(player)
+    core = _is_core_keep(player, team)
     contributor = core or (age <= 24 and ovr >= 74) or ovr >= 77 or ovr >= 72
     if not contributor:
         return False  # fringe: non-tender, he walks
@@ -707,7 +741,7 @@ def _run_ufa_resign_window(league, app=None, rng=None) -> Dict[str, Any]:
 
     Returns {team_name: {"pending": [names]}}. Never raises.
     """
-    r = rng or __import__("random").Random()
+    r = rng or random  # career stream (rng_state.py)
     result = {}
     try:
         teams = list(getattr(league, "teams", None) or [])
@@ -791,7 +825,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
     user RFAs that draw offer sheets arrive as "offer_sheet_match"
     messages. Returns a summary dict for the offseason report.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     # The pass models July mechanics while the stamped game date is still
     # late June: offer sheets are judged on July 1 of the new league year.
     from datetime import date as _date
@@ -1058,7 +1092,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
             if r.random() > OFFER_SHEET_BASE_RATE * score:
                 continue
             years = r.choice([1, 2, 3, 4, 5])
-            label, picks = offer_sheet_compensation(aav)
+            label, picks = offer_sheet_compensation(aav, years=years)
             # --- the PLAYER's side: he must agree to sign the sheet --------
             # Loyalty and bad blood are the classic vetoes (nobody signs
             # with a hated rival lightly -- especially a fan favourite who
@@ -1112,12 +1146,16 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
     # Rare club-elected cases (0-2 per summer league-wide).
     _club_elected_arbitration(league, ai_teams, app, r, summary)
 
-    # --- 6b. July signings: unsigned AI RFAs who filed nothing sign -------
+    # --- 6b. July signings: most unsigned AI RFAs sign, a slice holds
+    # out unsigned into July -- signing ALL of them here left the
+    # user's offer-sheet window permanently empty (0 targets).
     for original_team, player, qo in offer_sheet_targets:
         if contract_expired(player) is False:
             continue
         if bool(getattr(player, "arbitration_filed", False)):
             continue
+        if r.random() < 0.45:
+            continue  # holdout: offer-sheet / late-signing pool
         budget = _spending_budget(original_team,
                                     core=_is_core_keep(player))
         if budget < LEAGUE_MIN_SALARY:
@@ -1482,8 +1520,42 @@ def execute_offer_sheet(league, offering_team, original_team, player,
             return {"ok": False, "reason": "window_closed", "detail": _why}
     except Exception:
         pass
-    r = rng or random.Random()
-    label, picks = offer_sheet_compensation(aav)
+    # Root legality (lane2 round 3): the mutation trusted callers --
+    # 50-year / negative-AAV / >20%-of-cap sheets, sheets on
+    # under-contract UFAs, and self-sheets all executed, and an
+    # AHL-listed RFA ended up on two clubs at once.
+    try:
+        aav, years = int(aav), int(years)
+    except (TypeError, ValueError):
+        return {"ok": False, "reason": "illegal_terms"}
+    try:
+        from salary_cap_system import (league_minimum_salary as _lms,
+                                       MAX_TERM_EXTERNAL as _mte)
+        _min_sal = int(_lms(getattr(league, "season_year", None)))
+        _cap = int(getattr(offering_team, "salary_cap", 0) or 0) or 104_000_000
+        _max_sal = int(0.20 * _cap)
+    except Exception:
+        _min_sal, _mte, _max_sal = 850_000, 6, 20_800_000
+    if aav < _min_sal or aav > _max_sal or not (1 <= years <= _mte):
+        return {"ok": False, "reason": "illegal_terms",
+                "detail": (f"${aav:,}/yr x {years}y breaks the CBA "
+                           f"term/salary limits.")}
+    if offering_team is original_team or (
+            _team_name(offering_team)
+            and _team_name(offering_team) == _team_name(original_team)):
+        return {"ok": False, "reason": "same_team"}
+    if not is_rfa(player):
+        return {"ok": False, "reason": "not_rfa",
+                "detail": "Offer sheets are for unsigned RFAs only."}
+    if bool(getattr(player, "arbitration_filed", False)):
+        return {"ok": False, "reason": "arbitration_filed"}
+    _in_orig = any(player in (getattr(original_team, _a, None) or [])
+                   for _a in ("roster", "ahl_roster", "prospects"))
+    if not _in_orig:
+        return {"ok": False, "reason": "not_owned",
+                "detail": "That club doesn't hold his rights."}
+    r = rng or random  # career stream (rng_state.py)
+    label, picks = offer_sheet_compensation(aav, years=years)
     year = int(getattr(league, "season_year", 2026) or 2026) + 1
     # Atomic compensation: gather every required pick FIRST and only
     # transfer once all are found. A shortfall fails the whole sheet
@@ -1559,20 +1631,29 @@ def execute_offer_sheet(league, offering_team, original_team, player,
         _transfer_pick(pk, offering_team, original_team)
         transferred.append(pk)
 
-    # Move the player.
+    # Move the player (all org lists -- an AHL/prospect-listed RFA
+    # must not stay behind on the original club).
     for t in getattr(league, "teams", []) or []:
-        roster = getattr(t, "roster", None)
-        if roster is not None and player in roster:
-            try:
-                player.last_team_name = _team_name(t)
-            except Exception:
-                pass
-            try:
-                roster.remove(player)
-            except Exception:
-                pass
+        for _attr in ("roster", "ahl_roster", "prospects"):
+            roster = getattr(t, _attr, None)
+            if roster is not None and player in roster:
+                try:
+                    player.last_team_name = _team_name(t)
+                except Exception:
+                    pass
+                while player in roster:
+                    roster.remove(player)
+    _pool = getattr(league, "free_agents", None)
+    if isinstance(_pool, list):
+        while player in _pool:
+            _pool.remove(player)
     try:
-        getattr(offering_team, "roster").append(player)
+        if player not in offering_team.roster:
+            offering_team.roster.append(player)
+    except Exception:
+        pass
+    try:
+        player.team_name = _team_name(offering_team)
     except Exception:
         pass
     _sign_player(offering_team, player, aav, years)
@@ -1663,7 +1744,7 @@ def consider_offer_sheet_trade_alternative(app, league, offering_team,
         return d
 
     try:
-        comp_label, _bands = offer_sheet_compensation(aav)
+        comp_label, _bands = offer_sheet_compensation(aav, years=years)
         comp_value = sum(_te.pick_trade_value(pk)
                          for pk in (compensation_picks or []))
         if comp_value <= 0:
@@ -1685,7 +1766,7 @@ def consider_offer_sheet_trade_alternative(app, league, offering_team,
             except Exception:
                 pass
             try:
-                v = int(_te.asset_value(p))
+                v = int(_te.asset_value(p, perceiver_team=offering_team))
             except Exception:
                 continue
             candidates.append((v, p))
@@ -1975,7 +2056,7 @@ def apply_offer_sheet_trade_alt(app, league, player_id, accept: bool,
     if the trade can no longer complete). Decline: the compensation
     executes exactly as today. Either way the queued message is closed.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     msg = _find_trade_alt_message(app, player_id)
     if msg is None:
         return {"ok": False, "reason": "no_pending_trade_alt"}
@@ -2035,14 +2116,12 @@ def apply_offer_sheet_trade_alt(app, league, player_id, accept: bool,
 
 def ai_offer_sheet_target_score(offering_team, player, aav: int) -> float:
     """0..1 — how attractive this unsigned RFA is as an offer-sheet target."""
-    try:
-        ovr = float(player.overall_rating())
-    except Exception:
-        ovr = 75.0
+    # Another club's player: offering club's scout belief only.
+    ovr = _belief_ovr(player, offering_team)
     age = _age(player)
     if ovr < 78 or age >= 27:
         return 0.0
-    market = _market_value(player)
+    market = _market_value(player, team=offering_team)
     # Overpay appetite: only elite young RFAs justify the picks + premium.
     premium = aav / max(1, market)
     if premium > 1.35:
@@ -2064,19 +2143,16 @@ def ai_match_decision(original_team, player, aav: int,
     """Would the AI club match? Real clubs match unless the AAV is far
     above the player's worth to them or the cap makes it impossible."""
     if aav > _spending_budget(original_team,
-                                core=_is_core_keep(player)):
+                                core=_is_core_keep(player, original_team)):
         # Can't match inside the plan: take the picks. (The rational
         # version of the Carolina/Aho outcome.)
         return False
-    market = _market_value(player)
+    market = _market_value(player, team=original_team)
     if aav > market * 1.45:
         # Walk away and take the picks — the Carolina/Aho exception in
         # reverse; real clubs do this when the overpay is absurd.
         return False
-    try:
-        ovr = float(player.overall_rating())
-    except Exception:
-        ovr = 76.0
+    ovr = _belief_ovr(player, original_team)
     # Core young players are virtually always matched.
     if ovr >= 84 and _age(player) <= 26:
         return True
@@ -2107,8 +2183,9 @@ def comparable_salaries(league, player, n: int = 5) -> List[int]:
             if abs(_age(p) - age) > 2:
                 continue
             try:
-                comps.append((abs(float(p.overall_rating())
-                                  - float(player.overall_rating())),
+                # Belief-OVR distance (league book), never exact
+                # true-OVR ranking of the whole league.
+                comps.append((abs(_belief_ovr(p) - _belief_ovr(player)),
                                int(c.salary or 0)))
             except Exception:
                 continue
@@ -2128,7 +2205,7 @@ def resolve_arbitration(league, team, player, filed_by: str = "player",
     well above the player's market value. No walk-away from club-elected
     awards, ever.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     market = _market_value(player)
     # Filings: player asks above market, team offers below -- the real shape.
     ask = int(market * (1.10 + r.random() * 0.15))
@@ -2201,7 +2278,7 @@ def apply_qualifying_decision(app, league, team, player_id,
     resolve_user_rfa. qualify=False: non-tendered -- the player becomes a
     UFA and moves to the free-agent pool.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     player = _find_player(league, team, player_id)
     if player is None:
         return {"ok": False, "reason": "player_not_found"}
@@ -2246,7 +2323,7 @@ def resolve_user_rfa(app, league, team, player, rng=None) -> Dict[str, Any]:
     Returns what happened; queues interactive inbox messages for the
     decisions that are the user's (match/take picks, walk-away).
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     out: Dict[str, Any] = {"offer_sheet": None, "arbitration": None}
     pname = getattr(player, "full_name", getattr(player, "name", "Unknown"))
 
@@ -2264,7 +2341,7 @@ def resolve_user_rfa(app, league, team, player, rng=None) -> Dict[str, Any]:
             if r.random() > OFFER_SHEET_BASE_RATE * score:
                 continue
             years = r.choice([1, 2, 3, 4, 5])
-            label, _picks = offer_sheet_compensation(aav)
+            label, _picks = offer_sheet_compensation(aav, years=years)
             # the player's side: he must want to sign the sheet (loyalty /
             # bad blood vetoes apply to the user's RFAs too)
             try:
@@ -2481,7 +2558,7 @@ def apply_offer_sheet_match(app, league, player_id, match: bool,
     out, the decision is moot: the sheet resolves as a decline (player
     goes to the offering club at the sheet terms), exactly the real rule.
     """
-    r = rng or random.Random()
+    r = rng or random  # career stream (rng_state.py)
     msg = _find_offer_sheet_message(app, player_id)
     if msg is None:
         return {"ok": False, "reason": "no_pending_offer_sheet"}
@@ -2532,14 +2609,10 @@ def _cap_room(team) -> float:
     property if the cap module is unavailable.
     """
     try:
-        from salary_cap_system import cap_breakdown
-        bd = cap_breakdown(team)
-        return float(bd.get("space", 0) or 0)
+        from salary_cap_system import cap_headroom
+        return float(cap_headroom(team))
     except Exception:
-        try:
-            return float(getattr(team, "cap_space", 0) or 0)
-        except Exception:
-            return 0.0
+        return 0.0  # fail closed: roster-only fallback overshoots gate
 
 
 # --- Cap consciousness: how real GMs think about the cap -----------------
@@ -2563,12 +2636,10 @@ def _reserve_amount(team) -> float:
     return cap * CAP_RESERVE_PCT
 
 
-def _is_core_keep(player) -> bool:
-    """Players a real GM spends into the reserve to keep."""
-    try:
-        ovr = float(player.overall_rating())
-    except Exception:
-        ovr = 70.0
+def _is_core_keep(player, team=None) -> bool:
+    """Players a real GM spends into the reserve to keep, on the
+    perceiving club's belief (exact for its own players)."""
+    ovr = _belief_ovr(player, team)
     return ovr >= 82 or (_age(player) <= 24 and ovr >= 78)
 
 
@@ -2728,28 +2799,56 @@ def _is_two_way(player) -> bool:
 
 
 def _ai_cap_compliance_sweep(team) -> int:
-    """Demote until cap-compliant. Returns number of paper moves made."""
+    """Demote until gate-compliant. Returns number of paper moves made.
+
+    Gate target (cap + LTIR relief, fillers exempt), worst-first
+    dress-safe demotions with real relief -- the old raw-over_cap /
+    biggest-hit order exiled stars and shed on LTIR-compliant clubs.
+    Buyout-grade residue is daily_compliance's job, not this sweep's.
+    """
     try:
-        from salary_cap_system import cap_breakdown
+        from salary_cap_system import (gate_charge, effective_ceiling,
+                                       player_aav,
+                                       minor_league_cap_charge)
+        import roster_limits as _rl
     except Exception:
         return 0
     moves = 0
     for _ in range(30):  # hard guard
         try:
-            bd = cap_breakdown(team)
+            over = gate_charge(team) - effective_ceiling(team)
         except Exception:
             break
-        if not bd.get("over_cap"):
+        if over <= 0:
             break
-        roster = list(getattr(team, "roster", []) or [])
-        if not roster:
+        cands = []
+        for p in list(getattr(team, "roster", None) or []):
+            c = getattr(p, "contract", None)
+            if c is None or bool(getattr(p, "emergency_filler", False)):
+                continue
+            if bool(getattr(c, "no_movement_clause", False)):
+                continue
+            if str(getattr(p, "ir_status", "None") or "None") in (
+                    "IR", "LTIR"):
+                continue
+            relief = player_aav(p) - minor_league_cap_charge(p)
+            if relief <= 0:
+                continue
+            if _rl.would_break_dress_minimum(team, [p]):
+                continue
+            cands.append((p, relief))
+        if not cands:
             break
-        # Two-ways first (fully exempt in the minors), then the biggest
-        # remaining hits -- the standard paper-move order.
-        roster.sort(key=lambda p: (0 if _is_two_way(p) else 1,
-                                   -float(getattr(getattr(p, "contract", None),
-                                                  "salary", 0) or 0)))
-        p = roster[0]
+        def _ovr(p):
+            try:
+                return float(p.overall_rating())
+            except Exception:
+                return 0.0
+        covering = [(p, r) for p, r in cands if r >= over]
+        if covering:
+            p, _r = min(covering, key=lambda pr: _ovr(pr[0]))
+        else:
+            p, _r = max(cands, key=lambda pr: (pr[1], -_ovr(pr[0])))
         try:
             getattr(team, "roster").remove(p)
             ahl = getattr(team, "ahl_roster", None)
@@ -2759,3 +2858,19 @@ def _ai_cap_compliance_sweep(team) -> int:
         except Exception:
             break
     return moves
+
+# --- Native-line hooks preserved in Dec23-24 port (Lane B) ---
+def _scaled_offer_sheet_bands(cap: int = 0):
+    """Scale compensation bands by current cap vs 2025 base."""
+    base = OFFER_SHEET_COMPENSATION_BASE_CAP
+    try:
+        cap = int(cap or 0)
+        if cap <= 0:
+            return OFFER_SHEET_COMPENSATION
+        scale = cap / base
+        return [
+            (int(upper * scale), label, picks)
+            for upper, label, picks in OFFER_SHEET_COMPENSATION
+        ]
+    except Exception:
+        return OFFER_SHEET_COMPENSATION

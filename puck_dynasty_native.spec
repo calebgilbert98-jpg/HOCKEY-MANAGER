@@ -17,17 +17,22 @@ import os as _os
 block_cipher = None
 
 _spec_dir = _os.path.dirname(_os.path.abspath(SPEC))
-# R18: explicit engine allowlist.  Replaces the old glob that collected
-# EVERY root .py (including ~70 tkinter-dependent modules).  This list is
-# the exact static-import closure of the entry script (puck_dynasty_native)
-# + native_ui: no module here has any static (top-level or deferred)
-# tkinter/customtkinter import, so nothing bundled triggers the spec's
-# tkinter/customtkinter hard-excludes.  Tkinter-dependent modules are
-# reached only via importlib.import_module (invisible to PyInstaller's
-# analysis) and are excluded from the bundle.  Regenerate with the r18
-# closure analyzer (tests/test_r18_bundle_hygiene.py asserts completeness).
+# R18/S1-2: explicit engine allowlist.  This list is the exact closure of
+# the entry script (puck_dynasty_native) + native_ui over BOTH static
+# imports and literal dynamic imports (importlib.import_module("x") /
+# __import__("x")) -- dynamic targets such as popup_system (day-gate
+# pending items), playoff_system, fantasy_draft,
+# enhanced_practice_system, shortlist_system and windows were previously
+# absent from the bundle, so those features silently died in the exe.
+# Every module here imports cleanly with tkinter/customtkinter blocked
+# (guarded Tk imports + stub widget bases; the spec hard-excludes both
+# libraries).  The one excluded dynamic target is the legacy Tk "main"
+# module (guarded optional fallback only).  Regenerate with the r18
+# closure analyzer (tests/test_r18_bundle_hygiene.py asserts completeness
+# and bundle-simulation imports of every dynamic target).
 _ENGINE_ALLOWLIST = [
     "accolades",
+    "adaptive_personalities",
     "adaptive_rivals",
     "advanced_metrics",
     "ahl_league",
@@ -35,33 +40,48 @@ _ENGINE_ALLOWLIST = [
     "ahl_system",
     "ai_extension_planning",
     "ai_gm_identity",
+    "ai_squad_planner",
     "ai_team_management",
     "all_star",
     "analytics",
-    "analytics_hub",
     "analytics_scouting",
     "arena_atmosphere",
     "assistant_coaches",
+    "assistant_gm_explain",
+    "async_mp_league",
+    "async_trade_assets",
     "attribute_composites",
     "auto_resolve",
     "automated_season_flow",
+    "awards_ceremony",
     "awards_race",
+    "branding",
     "buyout_math",
     "buyout_window",
+    "cap_ecosystem",
     "captaincy_change",
     "captaincy_growth",
+    "category_overall",
     "clutch",
     "coach_checkins",
+    "coach_meeting_window",
     "coach_practice",
     "coach_records",
     "coach_season_meeting",
+    "commentary_micro_events",
+    "commissioner_era",
     "condition_system",
     "condition_ui",
     "controversy_system",
     "coordinate_simulation",
+    "crash_report",
+    "csv_roster_importer",
+    "ctk_theme",
     "daily_news",
     "database_generator",
     "database_manager",
+    "day_sim_loading",
+    "definitions_ledger",
     "deployment_policy",
     "draft_day_trades",
     "draft_generator",
@@ -70,41 +90,64 @@ _ENGINE_ALLOWLIST = [
     "draft_recap",
     "draft_stories",
     "drama_events",
+    "dressing_room",
+    "ehm_world",
+    "engine_contract",
+    "enhanced_practice_system",
     "euro_free_agents",
+    "event_day_hubs",
+    "expansion_live",
     "fan_narratives",
     "fan_sentiment",
+    "fantasy_draft",
+    "fog_integrity",
     "franchise_records_seed",
     "game_classes",
     "game_manager",
     "goalie_personality",
     "goalie_pull",
+    "grade_ladder",
     "headlines",
+    "history_engine",
+    "hitting_model",
     "iconic_games",
     "immortality",
     "impact_system",
     "injury_data",
     "international",
+    "invariant_checker",
     "ir_system",
     "league_digest",
     "league_history",
+    "league_memory",
+    "league_rule_sheets",
+    "league_structure_validator",
     "line_chemistry",
     "manager_career",
+    "manager_hub_window",
+    "market_value",
     "matchups",
     "media_engine",
     "media_rumors",
     "media_system",
     "mesh_system",
     "milestones",
+    "modern_ui",
+    "modern_widgets",
     "momentum",
     "mp_routes",
     "multiplayer",
+    "multiplayer.async_bridge",
     "multiplayer.net_client",
     "multiplayer.net_host",
     "multiplayer.protocol",
+    "multiplayer.snapshot",
     "name_safety",
     "narrative_incidents",
     "narrative_ledger",
     "native_ui",
+    "native_ui.degraded",
+    "native_ui.depth_registration",
     "native_ui.dialogs",
     "native_ui.dialogs.boxscore",
     "native_ui.dialogs.daily_results",
@@ -113,10 +156,13 @@ _ENGINE_ALLOWLIST = [
     "native_ui.dialogs.shortcuts",
     "native_ui.dialogs.sim_progress",
     "native_ui.main_window",
+    "native_ui.palette",
     "native_ui.safe",
     "native_ui.screens",
     "native_ui.screens.ahl",
+    "native_ui.screens.almanac",
     "native_ui.screens.analytics",
+    "native_ui.screens.async_mp",
     "native_ui.screens.awards_ceremony",
     "native_ui.screens.base",
     "native_ui.screens.calendar",
@@ -127,6 +173,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.contract_negotiation",
     "native_ui.screens.contracts",
     "native_ui.screens.deadline",
+    "native_ui.screens.depth_common",
     "native_ui.screens.development",
     "native_ui.screens.draft",
     "native_ui.screens.draft_central",
@@ -135,6 +182,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.fa_frenzy",
     "native_ui.screens.fantasy_draft",
     "native_ui.screens.finances",
+    "native_ui.screens.fog_display",
     "native_ui.screens.free_agents",
     "native_ui.screens.gm_options",
     "native_ui.screens.gm_relationships",
@@ -150,6 +198,8 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.news",
     "native_ui.screens.offer_sheets",
     "native_ui.screens.offseason_programs",
+    "native_ui.screens.onboarding",
+    "native_ui.screens.player_editor",
     "native_ui.screens.player_profile",
     "native_ui.screens.playoffs",
     "native_ui.screens.practice_center",
@@ -163,7 +213,9 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.season_flow",
     "native_ui.screens.season_goals",
     "native_ui.screens.season_meeting",
+    "native_ui.screens.season_meeting_helpers",
     "native_ui.screens.season_summary",
+    "native_ui.screens.season_wrapped",
     "native_ui.screens.settings",
     "native_ui.screens.setup",
     "native_ui.screens.shortlist",
@@ -186,12 +238,19 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.trades",
     "native_ui.screens.waivers",
     "native_ui.screens.watch",
+    "native_ui.sound_hooks",
+    "native_ui.team_colors",
     "native_ui.theme",
+    "native_ui.watch_ledger",
     "native_ui.utils",
     "native_ui.widgets",
     "native_ui.widgets.attribute_bar",
     "native_ui.widgets.context_menu",
+    "native_ui.widgets.name_actions",
     "native_ui.widgets.player_table",
+    "native_ui.widgets.scoring_slider",
+    "native_ui.widgets.visualizer_qt",
+    "new_game_config",
     "nhl_records",
     "nhl_schedule_rules",
     "nhl_teams",
@@ -199,40 +258,63 @@ _ENGINE_ALLOWLIST = [
     "ot_drama",
     "outdoor_games",
     "parity_engine",
+    "pbp_sound",
+    "pbp_visual_sim",
+    "people_systems",
     "performance_optimizations",
     "physicality",
+    "pipeline_leagues",
+    "pipeline_live",
+    "pipeline_world",
     "player_archetypes",
+    "player_browser",
+    "player_context_menu",
     "player_decision",
     "player_development_system",
     "player_generator",
     "player_traits",
     "player_views",
+    "playoff_system",
+    "popup_system",
     "position_specific_attributes",
     "position_training",
+    "positional_rules",
     "possession_model",
+    "potential_bands",
+    "progress_window",
     "prospect_accolades",
     "prospect_development",
     "quick_sim",
     "real_cap_data",
     "real_ntc_data",
     "reputation_system",
+    "revolutionary_systems",
     "rfa_system",
+    "rng_state",
     "roster_limits",
     "salary_cap_system",
+    "save_load_system",
     "save_realism",
+    "save_repair",
     "scenario_composites",
     "scoring_balance",
     "scout_perception",
     "scout_tiering",
     "scouting",
     "scouting_profiles",
+    "scouting_window_helpers",
     "season_goals",
     "season_intensity",
     "season_review",
+    "settings_store",
     "shift_engine",
+    "shortlist_system",
     "shot_charts",
+    "sim_detail_levels",
+    "sim_progress",
     "simulation",
     "six_on_five",
+    "spatial_hockey_engine",
     "staff_morale",
     "staff_poaching",
     "staff_renewals",
@@ -245,6 +327,7 @@ _ENGINE_ALLOWLIST = [
     "team_fatigue",
     "team_identity_system",
     "telemetry",
+    "trade_brain",
     "trade_deadline_manager",
     "trade_engine",
     "trade_market",
@@ -253,7 +336,13 @@ _ENGINE_ALLOWLIST = [
     "training_camp",
     "transaction_windows",
     "ufa_consideration",
+    "ui_scale",
+    "ui_theme_system",
+    "visual_identity_system",
+    "visualizer_engine",
     "waiver_logic",
+    "waiver_system",
+    "world_event_scheduler",
 ]
 _first_party = _ENGINE_ALLOWLIST
 
@@ -290,11 +379,28 @@ a = Analysis(
     # dropped in v0.26.29).
     pathex=[_spec_dir],
     binaries=[],
+    # Datas trimmed 2026-12-25 (perf/data/onboarding lane): icons/ and
+    # the Tk-era banners/logo/background (~23MB) have no native-UI
+    # reader; only portraits + theme are loaded at runtime. VERSION +
+    # player docs added so packaged crash reports carry the real
+    # version and testers actually receive the quickstart.
     datas=[
-        ('*.png', '.'),
-        ('icons', 'icons'),
-        ('assets', 'assets'),
+        ('PUCKDYNASTYRINKCOMPLETE.png', '.'),
+        ('hockey_rink.png', '.'),
+        ('assets/portraits', 'assets/portraits'),
+        ('assets/web_portraits', 'assets/web_portraits'),
+        ('assets/puck_dynasty_theme.json', 'assets'),
         ('puck_dynasty_icon.ico', '.'),
+        ('VERSION', '.'),
+        ('QUICKSTART.md', '.'),
+        ('CRASH_REPORTING.md', '.'),
+        # Tester packet docs: a packaged build must carry the same
+        # docs the source zip ships (lane D: these were absent).
+        ('TESTER_PACKET.md', '.'),
+        ('KNOWN_ISSUES.md', '.'),
+        ('SAVE_COMPATIBILITY.md', '.'),
+        ('CHANGELOG.md', '.'),
+        ('BETA_CHECKLIST.md', '.'),
     ],
     hiddenimports=[
         'PIL', 'PIL.Image', 'PIL.ImageDraw',
@@ -311,7 +417,8 @@ a = Analysis(
         # (deferred), which PyInstaller's static analysis can miss.
         # R17: native_ui/utils.py is only imported inside functions too
         # (to_web_team / TEAM_ABBR / _clean_position), so force it here.
-        'native_ui.utils',
+        'native_ui.utils', 'native_ui.palette',
+        'native_ui.sound_hooks',
         'native_ui.dialogs', 'native_ui.dialogs.modal',
         'native_ui.dialogs.sim_progress', 'native_ui.dialogs.daily_results',
         'native_ui.dialogs.boxscore', 'native_ui.dialogs.recall_picker',
@@ -324,6 +431,53 @@ a = Analysis(
     excludes=[
         'flask', 'werkzeug', 'jinja2',
         'tkinter', 'customtkinter',
+        # Quarantined from the package (fresh-audit lane D + fix2
+        # lane B, 2026-12-27): legacy Tk entry + dead engines/views
+        # with NO live closure importer. Source stays in tree;
+        # PyInstaller must never pull them in via a stray static
+        # import. ui_components left the closure in fix2 lane B
+        # (shortlist_system's unreachable PlayerProfileWindow fallback
+        # removed); player_faces' only importer is quarantined main.
+        # NOT quarantined (still shipped): ctk_theme,
+        # modern_ui, modern_widgets,
+        # coordinate_simulation, pbp_visual_sim -- each still has
+        # importers inside the closure, so excluding them now would
+        # silently kill features; caller migration must come first.
+        # Exact importer census is a CI ratchet:
+        # tests/test_struct6_laneD_architecture.py RED_LIST_IMPORTERS
+        # (struct6 lane D, 2026-12-28; blockers in
+        # qa_struct6_laneD/REPORT.md). No native_ui module imports
+        # any red-list module; remaining importers are engine/Tk-dual
+        # modules owned outside the UI lane.
+        # Pass4 lane D quarantined after caller migration:
+        # analytics_hub (manager screen -> native analytics ports),
+        # new_game_setup + roster_import_wizard + ehm_roster_importer
+        # (native setup -> new_game_config; Tk wizard/EHM-db import
+        # were unreachable in the native bundle). Closure 323 -> 320.
+        'main',
+        'player_agency', 'development_uncertainty',
+        'advanced_stats_analytics', 'rink_geometry', 'bulk_ai_club',
+        'ui_components', 'player_faces',
+        'analytics_hub', 'new_game_setup', 'roster_import_wizard',
+        'ehm_roster_importer',
+        # Pass5 lane D quarantined after caller migration:
+        # windows + staff_management_window + trade_deadline_center
+        # (fantasy_draft/event_day_hubs host-provided Tk views,
+        # trade_deadline_center mp_routes, dead deadline import
+        # removed) and their exclusive deps player_filters /
+        # player_view_ui / ui_widgets. Closure 320 -> 315.
+        # settings_store extracted from settings_window (native
+        # settings screen no longer imports the Tk module;
+        # settings_window remains via game_manager only).
+        'windows', 'staff_management_window', 'trade_deadline_center',
+        'player_filters', 'player_view_ui', 'ui_widgets',
+        # Pass6 lane D quarantined after caller migration:
+        # GAME_VIEWER (game_manager.launch_game_viewer_with_sim takes
+        # a host-provided viewer; legacy main passes its own import)
+        # + settings_window (game_manager.get_settings ->
+        # settings_store, the verbatim extract it re-exports) and
+        # exclusive dep scroll_manager. Closure 315 -> 312.
+        'GAME_VIEWER', 'settings_window', 'scroll_manager',
     ],
     win_no_prefer_redirects=False,
     win_private_assemblies=False,

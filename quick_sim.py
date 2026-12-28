@@ -2,9 +2,12 @@
 """quick_sim.py -- the fast ("quick") simulation engine.
 
 DEPRECATION NOTICE (2026-10-04): Production code now uses GameSim
-(simulation.py) as the single unified engine. AdvancedGameSim is retained
-for backward compatibility with QA scripts and as a reference implementation.
-New code should use GameSim directly.
+(simulation.py) as the single unified engine (main.py's game dispatch
+constructs GameSim for watched and quick-simmed games alike).
+AdvancedGameSim is retained for backward compatibility with QA scripts
+and as a reference implementation; it is NOT the production quick-sim
+path. New code should use GameSim directly. Parity fixes here keep the
+reference honest; they do not change production outcomes by themselves.
 
 Extracted verbatim from main.py (2026-09-28) to shrink the main.py god-file,
 the #1 merge-collision surface for two parallel developers. No logic changed.
@@ -13,18 +16,17 @@ Contents:
   roll_game_injury / best_lines / flatten_lineup -- lineup helpers shared with
       the GUI (re-exported through main.py, so `from main import best_lines`
       keeps working).
-  AdvancedGameSim -- the quick-sim engine used for AI-vs-AI games and the
-      user's Quick Sim choice (~95% of simmed games). Takes a GameManager at
+  AdvancedGameSim -- the retained quick-sim reference engine. Takes the
+      two teams (plus optional atmosphere/league/is_playoff) at
       construction; has no dependency on main.py itself.
 
 Ownership: the quick-sim engine. Coordinate with the tactics/mesh owners
 before changing scoring-affecting code here -- balance changes must be made
 in BOTH engines (see docs/TACTICS_REWORK_GUIDE.md).
 """
+import importlib  # R18 deferred Tk-module imports
 import math
 import random
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 from typing import NamedTuple
 
 from collections import deque
@@ -63,7 +65,10 @@ def best_lines(team):
         eligible = [p for p in players
                     if not getattr(p, 'is_injured', False)
                     and not (getattr(p, 'suspension_games_remaining', 0)
-                             or 0)]
+                             or 0)
+                    and not getattr(p, 'season_ineligible', False)
+                    and str(getattr(p, 'ir_status', 'None') or 'None')
+                    not in ('IR', 'LTIR')]
         return eligible if eligible else players
     # Select top 13 forwards, 8 defensemen, 2 goalies by position and rating
     forwards = _healthy([p for p in team.roster if p.primary_position in [PlayerPosition.LEFT_WING, PlayerPosition.CENTER, PlayerPosition.RIGHT_WING]])
@@ -71,13 +76,18 @@ def best_lines(team):
     goalies = _healthy([p for p in team.roster if p.primary_position == PlayerPosition.GOALIE])
 
     # Sort by talent tier (Muck 2026-10-01): the AI dresses what the human
-    # sees -- tier bands, not 1-point overall differences.
+    # sees -- tier bands, not 1-point overall differences. Gate D
+    # (2026-12-25): tier alone left within-tier order to roster order,
+    # so a club's best forward could be cut from the dressed 13 by
+    # same-tier depth. Own-roster overall is exact information the
+    # human also sees for his own club, so it is the within-tier
+    # tiebreak (tier still dominates across bands).
     try:
         from attribute_composites import talent_tier_for_player as _ttf
         from attribute_composites import tier_index as _tix
-        _tkey = lambda p: _tix(_ttf(p))
+        _tkey = lambda p: (_tix(_ttf(p)), -float(p.overall_rating()))
     except Exception:
-        _tkey = lambda p: 0
+        _tkey = lambda p: (0, -float(p.overall_rating()))
     forwards = sorted(forwards, key=_tkey)[:13]  # Changed to 13 to ensure line 4 gets players
     # NOTE: do NOT truncate defensemen here. The 3-pair loop below picks
     # position-aware; truncating to 6 first can cut a natural RD/LD and leave
@@ -494,6 +504,15 @@ def resolve_game_lineup(team, context=None):
         base = best_lines(team)
         for k in missing:
             lineup[k] = base[k]
+    # Stale-slot scrub (followup 2026-12-24): a stored lineup was
+    # dressed all season however invalid it became (injured/traded/
+    # demoted/duplicated slots). Valid slots keep order (GM law where
+    # legal); invalid slots take best available undressed roster cover.
+    try:
+        from roster_limits import scrub_team_lineup as _scrub
+        lineup, _fixed = _scrub(team, lineup)
+    except Exception:
+        pass
     # Hot-hand audition (2026-09-30, Muck): form is first-class in coach
     # selection. Heaters earn a one-line look (bounded, talent-guarded,
     # never changes who dresses); sustained auditions earn the spot,
@@ -608,6 +627,11 @@ def apply_play_hurt_management(team, lineup, context=None):
                     if getattr(_p, "is_injured", False):
                         continue
                     if getattr(_p, "suspension_games_remaining", 0) or 0:
+                        continue
+                    if getattr(_p, "season_ineligible", False):
+                        continue
+                    if str(getattr(_p, "ir_status", "None") or "None") in (
+                            "IR", "LTIR"):
                         continue
                     if _p.primary_position.name == "GOALIE":
                         continue
@@ -741,45 +765,28 @@ def apply_play_hurt_management(team, lineup, context=None):
         return lineup
 
 # ---------------------------------------------------------------------------
-# D11 (2026-09-30, per Muck: CONSOLIDATE): AdvGS speed-optimized
-# approximation of the ONE shared shot-fate decision
-# (mesh_system.shot_fate). Same inputs, same formula -- the ONLY
-# differences are computational:
-#   1. The defending unit's best blocker is resolved ONCE PER UNIT (not
-#      per shot) and cached as (blocker, unit_battle, unit_tendency,
-#      unit_composite). The D corps does not change within a QS shift,
-#      so this is exact while the unit is unchanged; the cache key is
-#      the unit's composition.
-#   2. Per shot, only the shooter's two battle attributes are read; the
-#      defender side comes from the cache. No per-attribute lookups over
-#      the D corps per shot.
-# What is NOT approximated: the formula itself. This computes literally
-# mesh_system.shot_block_prob's math (0.08 + battle*0.004, lane mult,
-# situation mults, 0.01-0.50 rails) and mesh_system.shot_miss_prob's
-# math. Proof: qa_d11_parity.py feeds identical contexts to both paths
-# and reports the agreement rate.
-# Engine-fidelity INPUT differences (documented, not formula
-# differences -- AdvGS genuinely lacks this state):
-#   - location: derived from the shooter's rink coordinates via the
-#     shared _SHOT_SPOTS geometry (nearest spot in the attacking
-#     orientation). GameSim passes its live ShotLocation.
-#   - distance: coordinate distance to the goal mouth. GameSim passes
-#     its location-based distance.
-#   - situation: AdvGS has no defensive-system / DZ-tactic / pressure /
-#     installed-tactics state (the deployment layer is GameSim-only;
-#     queued parity work) -> neutral 1.0 for sys/dz/pressure/tactics.
-#     tendency + composite come from the cached best blocker (the
-#     composite WITHOUT energy, exactly as GameSim's block path calls
-#     it); fatigue is the live shift-fatigue curve value.
+# D11 (landed 2026-12-23): AdvGS calls mesh_system.shot_fate DIRECTLY --
+# the ONE shared block/miss decision GameSim also calls. The old
+# approx_shot_fate/approx_block_prob speed approximation is deleted;
+# the per-unit cache (_block_unit) now only supplies the resolved
+# blocker's tendency/composite situation inputs (resolve_blocker is
+# deterministic on the same corps+weights, so they match the blocker
+# shot_fate resolves). Engine-fidelity INPUT differences (documented,
+# not formula differences):
+#   - location: nearest _SHOT_SPOTS spot to the shooter's rink
+#     coordinates. GameSim passes its live ShotLocation.
+#   - distance: GameSim's location distance map for that spot (the
+#     shooter's static shift coordinates are not a shot distance --
+#     wings stand up to ~75 ft from the goal mouth on the coordinate
+#     model, which inflated the shared miss term far past GameSim's
+#     6-50 ft location distances).
+#   - situation: no defensive-system / DZ-tactic / pressure /
+#     installed-tactics state at this fidelity -> neutral 1.0 for
+#     sys/dz/pressure/tactics; tendency + composite from the cached
+#     unit; fatigue is the live shift-fatigue curve value.
+#   - levels: reference 1.0/1.0 (mesh ADVGS_*_LEVEL); GameSim's levels
+#     preserve its higher attempt-volume block/miss rates.
 # ---------------------------------------------------------------------------
-class ApproxFate(NamedTuple):
-    """Result of approx_shot_fate. fate/blocker mirror mesh ShotFate;
-    p_block/p_miss expose the probabilities for the equivalence proof."""
-    fate: str
-    blocker: object
-    p_block: float
-    p_miss: float
-
 
 def _qs_shot_spots():
     """GameSim's _SHOT_SPOTS geometry (single source of truth, lazy to
@@ -814,105 +821,61 @@ def qs_shot_location(shooter_x, shooter_y, attacking_plus_x=True):
         return None
 
 
+# GameSim's location->distance map (simulation._calculate_shot_distance),
+# mirrored here so the shared miss decision reads the same distance
+# scale in both engines.
+_QS_LOCATION_DISTANCE = {
+    "crease": 6, "low_slot": 15, "high_slot": 25,
+    "left_circle": 30, "right_circle": 30,
+    "left_wing": 35, "right_wing": 35,
+    "point": 50, "behind_net": 10,
+}
+
+
 def qs_shot_distance(shooter_x, shooter_y, attacking_plus_x=True):
-    """Coordinate distance (feet) from the shooter to the goal mouth.
-    AdvGS's documented proxy for GameSim's location-based distance.
-    Never raises; None when coordinates are unusable."""
+    """Shot distance (feet) for the shared miss decision: GameSim's
+    location distance for the nearest spot. Never raises; None when
+    the location is unusable."""
     try:
-        _gx = 189.0 if attacking_plus_x else 11.0
-        return float(math.hypot(float(shooter_x) - _gx,
-                                float(shooter_y) - 42.5))
+        _loc = qs_shot_location(shooter_x, shooter_y,
+                                attacking_plus_x=attacking_plus_x)
+        if _loc is None:
+            return None
+        return float(_QS_LOCATION_DISTANCE.get(_loc, 30))
     except Exception:
         return None
 
 
-def approx_block_prob(shooter, unit, location=None, situation=None,
-                      _rng=None):
-    """The block arm of approx_shot_fate: the SAME math as
-    mesh_system.shot_block_prob (0.08 + battle*0.004, lane mult,
-    situation mults, 0.01-0.50 rails), with the defender's battle half
-    arriving pre-resolved in `unit` = (blocker, unit_battle,
-    unit_tendency, unit_composite). Returns (blocked, blocker, p_block).
-    An explicitly passed situation tendency/composite wins over the
-    unit's cached values. Never raises."""
-    try:
-        from mesh_system import (_lane_mult as _lm,
-                                 SHOT_FATE_SITUATION_KEYS as _KEYS)
-        _rand = _rng.random if _rng is not None else random.random
-        _blocker, _ubattle, _utend, _ucomp = unit
-        if _blocker is None or _ubattle is None:
-            return (False, None, 0.0)
-        _sht = (float(getattr(shooter, "offensive_awareness", 10)) * 0.50
-                + float(getattr(shooter, "composure", 10)) * 0.50)
-        _battle = _ubattle - _sht
-        _p = 0.08 + _battle * 0.004
-        _p *= _lm(location)
-        _sit = dict(situation or {})
-        _sit.setdefault("tendency", _utend)
-        _sit.setdefault("composite", _ucomp)
-        for _k in _KEYS:
-            try:
-                _p *= float(_sit.get(_k, 1.0))
-            except Exception:
-                pass
-        _p = max(0.01, min(0.50, _p))
-        return (_rand() < _p, _blocker, _p)
-    except Exception:
-        return (False, None, 0.0)
-
-
-def approx_shot_fate(shooter, defenders, grade="B", location=None,
-                     distance=None, situation=None, weights=None,
-                     unit=None, _rng=None) -> ApproxFate:
-    """Speed-optimized approximation of mesh_system.shot_fate: the SAME
-    decision, with the defending unit pre-resolved.
-
-    unit: optional (blocker, unit_battle, unit_tendency, unit_composite)
-    tuple from the per-unit cache -- skips the per-shot blocker
-    resolution and per-attribute lookups. When None, the blocker is
-    resolved exactly (same as the shared path); the equivalence proof
-    uses this mode against mesh_system.shot_fate.
-    situation: same keys as the shared decision; sys/dz/pressure/
-    tactics default to 1.0. tendency/composite default to 1.0 unless
-    supplied by `unit` or `situation`.
-    Never raises.
-    """
-    try:
-        from mesh_system import (resolve_blocker as _rb,
-                                 defensive_positioning as _dp,
-                                 shot_miss_prob as _smp)
-        _rand = _rng.random if _rng is not None else random.random
-        _blocker, _ubattle, _utend, _ucomp = None, None, 1.0, 1.0
-        if unit is not None:
-            _blocker, _ubattle, _utend, _ucomp = unit
-        else:
-            _blocker = _rb(defenders, weights) if defenders else None
-        _unit2 = (_blocker, _ubattle, _utend, _ucomp)
-        if _blocker is not None and _ubattle is None:
-            # Exact-resolution mode: the defender's battle HALF from the
-            # resolved blocker (approx_block_prob subtracts the
-            # shooter's live half itself) -- same math as the shared
-            # path's full battle.
-            _unit2 = (_blocker,
-                      _dp(_blocker) * 0.50
-                      + float(getattr(_blocker, "shot_blocking", 10)) * 0.50,
-                      _utend, _ucomp)
-        _blocked, _blocker2, _p_block = approx_block_prob(
-            shooter, _unit2, location, situation, _rng=_rng)
-        if _blocked:
-            return ApproxFate("blocked", _blocker2, _p_block, 0.0)
-        _p_miss = _smp(shooter, grade, distance)
-        if _rand() < _p_miss:
-            return ApproxFate("missed", None, _p_block, _p_miss)
-        return ApproxFate("on_net", None, _p_block, _p_miss)
-    except Exception:
-        return ApproxFate("on_net", None, 0.0, 0.0)
+# AdvGS per-attempt conversion level (Slice C, 2026-12-23): fitted
+# with the 0.310 volume gate + fate levels in mesh_system so AdvGS
+# matches GameSim attempts/SOG/GPG shape, not just GPG level.
+ADVGS_CONVERSION_LEVEL = 0.63
+ADVGS_SHOT_VOLUME_GATE = 0.290  # beta11 laneB: SOG 32.6->~30 parity recal
+# PARITY RERUN 2026-12-25: quick PP 28.4% at PPO 3.14/tg after PP
+# units started dressing; PP shot volume 0.90 -> 0.80 (level anchor
+# cut in scoring_balance carries GPG, this carries PP composition).
+ADVGS_PP_VOLUME_MULT = 0.74  # beta11 laneB: PP 23.2%/PPG 0.74 vs bulk 19.8%/0.56
+# OT-parity knobs (named so qa_ot_parity can sweep them): per-shift
+# puck tilt sd/cap, score-state volume damping exponent, home
+# puck-share edge. Recalibrated 2026-12-24 (qa_ot_parity sweeps,
+# n=800/variant): Slice C values (0.65/0.55/0.0) had drifted to
+# OT 30.7% / GPG 2.54 vs GameSim 18.2% / 2.53 -- AdvGS possession
+# coin-flips produce excess regulation ties. Tilt 1.4/0.9 + home
+# edge 0.02 + anchor 1.10 (scoring_balance) measured OT 22.8%,
+# GPG 2.59, home/away 2.56/2.62.
+ADVGS_TILT_SD = 1.4
+ADVGS_TILT_CAP = 0.9
+ADVGS_SS_EXP = 0.30
+# Beta8 parity: 0.02 still measured a negative home edge (-0.184 GPG,
+# away SOG/PPO higher) on paired rosters; last-change puck share is
+# the volume channel that survives the grade clamp.
+ADVGS_HOME_PUCK_EDGE = 0.05
 
 
 class AdvancedGameSim:
     """Simulates a hockey game and produces a structured event log for visualization."""
 
-    def __init__(self, home_team, away_team, atmosphere=None, league=None, is_playoff=False):
+    def __init__(self, home_team, away_team, atmosphere=None, league=None, is_playoff=False, scoring_rate=None):
         self.home_team = home_team
         self.away_team = away_team
         # League passthrough (ot_drama): enables rivalry heat, which reads
@@ -924,6 +887,15 @@ class AdvancedGameSim:
         # quick_sim passed nothing, making D24 playoff load-management dead
         # on the quick-sim path. One decision, two fidelities.
         self.is_playoff = bool(is_playoff)
+        # Scoring Rate slider: same league rule GameSim reads, applied
+        # once post-grade-clamp at shot resolution below.
+        try:
+            from simulation import resolve_engine_scoring_rate as _resr
+            self.scoring_rate = _resr(scoring_rate, league)
+        except Exception:
+            from scoring_balance import normalize_scoring_rate as _nsr
+            self.scoring_rate = _nsr(scoring_rate)
+        self.scoring_multiplier = self.scoring_rate
         # §5.1 (2026-09-30, Muck): converge on ONE rivalry mechanism. The
         # shared circumstance_shift read resolves sim.rivalries — expose it
         # here from the league passthrough (the same source the mesh path
@@ -1022,42 +994,9 @@ class AdvancedGameSim:
             home_team.team_name: ensure_lineup(home_team),
             away_team.team_name: ensure_lineup(away_team)
         }
-        # R2 (2026-10-13): backup-goalie rotation. NHL backups start
-        # ~20-25% of games; without it the #2 goalie never dresses and
-        # there is no starter-vs-backup SV% spread at all. Per-game coin
-        # flip -- the stateless fast approximation of the streak-based
-        # rotation game_manager runs for season sims (same average
-        # share). Coach-managed teams only: the GM's set lines are law,
-        # and the stored lineup dict is never mutated in place (shallow
-        # copy before the swap).
-        # Team names whose #2 goalie got the start (for SV% spread reads).
-        self._goalie_rotated = set()
-        for _tm in (home_team, away_team):
-            try:
-                if user_controlled_lines(_tm) is not None:
-                    continue
-                _lu0 = self.lineups.get(_tm.team_name) or {}
-                _gs = list(_lu0.get("Goalies") or [])
-                if len(_gs) >= 2 and random.random() < 0.22:
-                    _lu = dict(_lu0)
-                    _new_order = [_gs[1], _gs[0]] + _gs[2:]
-                    _lu["Goalies"] = _new_order
-                    # Keep the flat G1/G2 keys consistent with the rotated
-                    # order -- deployment_policy prefers the flat keys, so
-                    # a stale G1 would credit TOI to the wrong goalie.
-                    if "G1" in _lu:
-                        _lu["G1"] = _new_order[0]
-                    if "G2" in _lu and len(_new_order) > 1:
-                        _lu["G2"] = _new_order[1]
-                    self.lineups[_tm.team_name] = _lu
-                    self._goalie_rotated.add(_tm.team_name)
-            except Exception:
-                pass
-        # WS1 parity: the canonical per-game energy pool starts at 100 for
-        # both clubs -- the shared reset_game_fatigue GameSim calls on its
-        # first tick (simulation._update_fatigue). Without it, a previous
-        # watched game's drained pool would leak into a quick-simmed game.
-        # Never raises.
+        # The shared per-game energy pool (condition_system.game_energy,
+        # unified with GameSim 2026-12-23) starts at 100 for both clubs;
+        # reset prevents a previous game's drained pool leaking in.
         try:
             from condition_system import reset_game_fatigue as _rgf
             for _t in (home_team, away_team):
@@ -1066,6 +1005,15 @@ class AdvancedGameSim:
         except Exception:
             pass
         self.score = {home_team.team_name: 0, away_team.team_name: 0}
+        # Consistency (2026-12-23): shared per-game variance factor,
+        # rolled once here, applied pre-personal-clamp on conversion
+        # in _apply_chance_grade (same decision/point as GameSim).
+        try:
+            from mesh_system import roll_consistency_factors as _rcf_qs
+            self._consistency_factors = _rcf_qs(
+                list(home_team.roster) + list(away_team.roster))
+        except Exception:
+            self._consistency_factors = {}
         self.events = []
         # Analytics integration (2026-10-01): lightweight per-shot log
         # for the Analytics Hub -- grade, xg (from grade), outcome, and
@@ -1082,17 +1030,36 @@ class AdvancedGameSim:
         for team in [home_team, away_team]:
             for p in team.roster:
                 self.stats[team.team_name][p.id] = {
-                    'goals': 0, 'assists': 0, 'shots': 0, 'saves': 0, 'penalties': 0, 'toi': 0, 'fatigue': 0
+                    'goals': 0, 'assists': 0, 'shots': 0, 'shots_on_goal': 0,
+                    'saves': 0, 'penalties': 0, 'toi': 0, 'fatigue': 0
                 }
         self.puck_pos = 'neutral'
         self.time = 0
         self.period = 1
+        # SIM TRUTH lane: period ends at 4 even in regulation wins
+        # (_advance_time increments past the horn), so period>3 is not
+        # an OT indicator. These flags are the truth.
+        self.went_to_overtime = False
+        self.went_to_shootout = False
         self.on_ice = {
             home_team.team_name: {'Forwards': [], 'Defense': [], 'Goalie': None},
             away_team.team_name: {'Forwards': [], 'Defense': [], 'Goalie': None}
         }
         self.pp_team = None
         self.pk_team = None
+        # Audit capture (#6/#7): AdvGS emitted no team PP stats.
+        self.team_stats = {
+            t.team_name: {'power_play_opportunities': 0,
+                          'power_play_goals': 0,
+                          'penalty_kill_opportunities': 0,
+                          'penalty_kill_goals_against': 0,
+                          'shots_on_goal': 0,
+                          'goals_by_period': {},
+                          'goals_by_strength': {'pp': 0, 'pk': 0,
+                                                'ev': 0, 'en': 0},
+                          'goals_for': 0, 'goals_against': 0,
+                          'hits': 0}
+            for t in (home_team, away_team)}
         self.pp_end_time = None  # When the current power play expires (penalty clock)
         # Goalie pulls / 6-on-5 (parity with GameSim): team names with the
         # net empty. Checked once per shift in period 3; goalies return on
@@ -1110,9 +1077,17 @@ class AdvancedGameSim:
         # EHM shift-fatigue: continuous seconds the current on-ice unit has
         # been out. Most shifts rotate; stuck units accumulate and degrade.
         self._shift_age = {home_team.team_name: 0.0, away_team.team_name: 0.0}
-        # D11: per-unit cached block resolution for approx_shot_fate --
-        # keyed on the D corps' composition (blocker, unit_battle,
-        # unit_tendency, unit_composite). Cleared per game in run().
+        # Deployment-weighted rotation (blocker 7 parity): index of the
+        # unit currently on the ice per team/side, so the weighted pick
+        # can exclude it exactly like shift_engine._policy_next_line
+        # ("a change means a change"). None until the first pick.
+        self._rotation_current = {
+            home_team.team_name: {'F': None, 'D': None},
+            away_team.team_name: {'F': None, 'D': None},
+        }
+        # D11: per-unit cache of the resolved blocker's tendency/
+        # composite situation inputs for shot_fate -- keyed on the D
+        # corps' composition. Cleared per game in run().
         self._block_unit_cache = {}
         # Last-change edge: home responds to the away line declaration.
         # Recomputed per shift; 1.0 when the home coach just rolls.
@@ -1555,10 +1530,9 @@ class AdvancedGameSim:
         (_condition_governor_mult) x the shared injury-risk governor
         (_injury_risk_governor_mult), all read off the same binding skater
         (max game TOI) GameSim's soft_cap_adjust_shares binds on. AdvGS
-        tracks per-shift TOI and per-shift canonical energy (see
-        _apply_shift_energy) instead of per-tick readings -- same decision,
-        speed-optimized approximation. Fresh legs -> 1.0 x 1.0 x 1.0, so
-        today's behavior is byte-identical when nobody is tired."""
+        tracks per-shift TOI instead of per-tick readings -- same
+        governor decision, speed-optimized approximation. Fresh legs
+        -> 1.0 x 1.0 x 1.0."""
         try:
             from deployment_policy import (
                 _smoothstep as _ss,
@@ -1596,22 +1570,18 @@ class AdvancedGameSim:
             return 1.0
 
     def _apply_shift_energy(self, team_name, fw, df, shift_s=45.0):
-        """WS1 parity: per-shift canonical energy accounting.
+        """Per-shift energy accounting on the shared game_energy pool.
 
-        Speed-optimized approximation of GameSim's per-tick energy loop
-        (simulation._update_fatigue): on-ice skaters drain through the
-        shared shift_energy_drain (same base rate, stamina term, PK/PP
-        terms as the tick loop); benched skaters recover
-        BENCH_RECOVERY_PER_S x fatigue_recovery_mult -- the D23 0.22/s
-        bench regen at shift granularity. Both sides sync the canonical
-        game_energy pool both fidelities' governors read. Goalies are
-        excluded (own pool, never drained on this path). Never raises.
+        Same decisions GameSim applies per tick (fatigue unification
+        2026-12-23): on-ice skaters drain through condition_system
+        .shift_energy_drain (zone folded neutral at this fidelity);
+        benched skaters recover bench_recovery_per_s at shift
+        granularity. Goalies excluded (own pool). Never raises.
         """
         try:
             from condition_system import (
                 shift_energy_drain as _drain,
-                BENCH_RECOVERY_PER_S as _brs,
-                fatigue_recovery_mult as _rec,
+                bench_recovery_per_s as _bench,
                 get_game_energy as _ge,
                 sync_game_energy as _sync,
             )
@@ -1638,60 +1608,131 @@ class AdvancedGameSim:
                         new = max(0.0, cur - _drain(p, shift_s,
                                                    on_pk=pk, on_pp=pp))
                     else:
-                        new = min(100.0,
-                                  cur + _brs * _rec(p) * shift_s)
+                        # Beta11 laneB: condition ceiling, not 100.
+                        new = min(float(getattr(p, "_energy_ceiling",
+                                                100.0) or 100.0),
+                                  cur + _bench(p) * shift_s)
                     _sync(p, new)
                 except Exception:
                     continue
         except Exception:
             pass
 
-    def _select_lines_idx(self, team_name):
-        """Least-fatigued unit. Returns (fw, df, goalie, fw_idx, df_idx).
+    def _deployment_shares(self, team_name):
+        """Shared deployment-policy shares for this team, right now.
 
-        Wave A: the gradient governor deprioritizes (not hard-skips) units
-        whose binding skater is deep in the gradient -- a unit at full
-        bite skates as if ~2 shifts more tired (the same +6 scale as the
-        matchup veto below). Only the pathological backstop zeroes a
-        unit, and then the least-fatigued fallback still dresses a shift.
+        Blocker-7 parity: GameSim's rotation (shift_engine
+        ._policy_next_line) picks by deployment_policy shares -- coach
+        style/concentration, talent, form, morale, attitude, archetype
+        fit, coach relationships, team direction, honored GM advice,
+        score state, and the D17 condition mult (already inside
+        _player_deployment_score). AdvGS used to ignore all of it and
+        rotate least-fatigued, compressing star TOI to exactly even.
+
+        deployment_policy reads GameSim-shaped state (home_score /
+        away_score / clock-seconds-remaining); AdvGS tracks score as a
+        dict and time as elapsed seconds, so sync those read-only
+        adapter attributes before delegating. Nothing in AdvGS reads
+        them back. Returns the weights dict, or None on any failure
+        (caller falls back to least-fatigued rotation).
+        """
+        try:
+            from deployment_policy import deployment_weights_for_game
+            team = (self.home_team
+                    if team_name == self.home_team.team_name
+                    else self.away_team)
+            self.home_score = self.score.get(self.home_team.team_name, 0)
+            self.away_score = self.score.get(self.away_team.team_name, 0)
+            if self.period <= 3:
+                _elapsed = self.time - 1200 * (self.period - 1)
+                self.clock = max(0.0, min(1200.0, 1200.0 - _elapsed))
+            else:
+                self.clock = max(0.0, 300.0 - (self.time - 3600.0))
+            return deployment_weights_for_game(self, team)
+        except Exception:
+            return None
+
+    def _select_lines_idx(self, team_name):
+        """Deployment-weighted unit pick. Returns (fw, df, goalie, fw_idx, df_idx).
+
+        Same decision as GameSim's shift_engine._policy_next_line:
+        shared deployment shares (see _deployment_shares), scaled by
+        the Wave A gradient-governor factor for each unit's binding
+        skater (the AdvGS mirror of soft_cap_adjust_shares -- TOI
+        gradient x condition governor x injury-risk governor, read off
+        per-shift TOI), then a weighted pick excluding the unit
+        currently on the ice ("a change means a change").
+
+        Deliberately NOT mirrored here: GameSim's stoppage-only
+        chase/protect candidate restriction and zone-leverage picks.
+        AdvGS has no stoppage/zone-draw model -- every 45s shift is a
+        rotation pick -- so applying those every shift would bench
+        units wholesale; score state already moves concentration
+        inside the shares. That residual gap is a design call.
+
+        Fallback (policy unavailable / degenerate shares): the old
+        least-fatigued rotation, governor-deprioritized, with the
+        line's mean condition_deployment_mult scaling the score
+        (in the weighted path that mult is already inside the shares,
+        so applying it again would double-count condition).
         """
         lineup = self.lineups[team_name]
         fw_lines = lineup['Forwards']
         df_pairs = lineup['Defense']
         goalies = lineup['Goalies']
         _gov = self._governor_state(team_name)
+        _current = getattr(self, "_rotation_current", {}).setdefault(
+            team_name, {'F': None, 'D': None})
 
-        # WS1 parity: the shared D17 condition->deployment read. GameSim's
-        # _player_deployment_score multiplies every skater's weight by
-        # condition_deployment_mult (gassed 0.85 / worn 0.94 / fresh 1.03,
-        # playing hurt x0.90); AdvGS's quantity decision is the rotation
-        # pick, so the line's mean shared mult scales its pick score the
-        # same direction (worse condition -> picked later). Cached per
-        # player id for the call -- persistent condition only moves between
-        # games. Never raises.
-        try:
-            from condition_system import condition_deployment_mult as _cdm
-        except Exception:
-            _cdm = None
-        _cdm_cache = {}
+        def _pick_weighted(lines, shares, side):
+            """Weighted pick by share x governor factor, or None."""
+            try:
+                from deployment_policy import pick_weighted_line
+                n = len(lines)
+                if n == 0 or not shares:
+                    return None
+                adj = []
+                for i, _line in enumerate(lines):
+                    if not [p for p in _line or [] if p]:
+                        adj.append(0.0)  # empty unit never dresses
+                        continue
+                    _share = float(shares[i]) if i < len(shares) else 0.0
+                    _g = self._line_governor_factor(team_name, _line, _gov)
+                    adj.append(max(0.0, _share) * _g)
+                if sum(adj) <= 0:
+                    return None
+                _cur = _current.get(side)
+                _exclude = (_cur + 1) if (
+                    isinstance(_cur, int) and 0 <= _cur < n and n > 1
+                    and sum(adj) - adj[_cur] > 0) else None
+                return pick_weighted_line(adj, n, exclude=_exclude) - 1
+            except Exception:
+                return None
 
-        def _line_cdm(_line):
-            if _cdm is None:
-                return 1.0
-            _vals = []
-            for _p in _line or []:
-                if not _p:
-                    continue
-                _pid = getattr(_p, "id", None)
-                if _pid not in _cdm_cache:
-                    try:
-                        _cdm_cache[_pid] = float(_cdm(_p))
-                    except Exception:
-                        _cdm_cache[_pid] = 1.0
-                _vals.append(_cdm_cache[_pid])
-            return sum(_vals) / len(_vals) if _vals else 1.0
+        def _pick_least_fatigued(lines):
+            """Pre-parity rotation, kept as the never-raise fallback."""
+            try:
+                from condition_system import condition_deployment_mult as _cdm
+            except Exception:
+                _cdm = None
+            _cdm_cache = {}
 
-        def _pick(lines):
+            def _line_cdm(_line):
+                if _cdm is None:
+                    return 1.0
+                _vals = []
+                for _p in _line or []:
+                    if not _p:
+                        continue
+                    _pid = getattr(_p, "id", None)
+                    if _pid not in _cdm_cache:
+                        try:
+                            _cdm_cache[_pid] = float(_cdm(_p))
+                        except Exception:
+                            _cdm_cache[_pid] = 1.0
+                    _vals.append(_cdm_cache[_pid])
+                return sum(_vals) / len(_vals) if _vals else 1.0
+
             _best, _best_f = None, float("inf")
             _fb, _fb_f = None, float("inf")
             for i, _line in enumerate(lines):
@@ -1704,8 +1745,14 @@ class AdvancedGameSim:
                     _best_f, _best = _score, i
             return _best if _best is not None else _fb
 
-        fw_idx = _pick(fw_lines)
-        df_idx = _pick(df_pairs)
+        _weights = self._deployment_shares(team_name) or {}
+        fw_idx = _pick_weighted(fw_lines, _weights.get("F"), 'F')
+        if fw_idx is None:
+            fw_idx = _pick_least_fatigued(fw_lines)
+        df_idx = _pick_weighted(df_pairs, _weights.get("D"), 'D')
+        if df_idx is None:
+            df_idx = _pick_least_fatigued(df_pairs)
+        _current['F'], _current['D'] = fw_idx, df_idx
         goalie = goalies[0] if goalies and goalies[0] else None
         return fw_lines[fw_idx], df_pairs[df_idx], goalie, fw_idx, df_idx
 
@@ -1726,9 +1773,17 @@ class AdvancedGameSim:
     def _select_home_lines(self, team_name, away_f_idx):
         """Last change: answer the away declaration, with a fatigue veto.
 
-        A coach won't send out dead legs for a matchup -- if the preferred
-        unit is ~2 shifts more tired than the fresh pick, roll the fresh
-        unit instead. Returns (fw, df, goalie, fw_idx, df_idx, directed).
+        A coach won't send out dead legs for a matchup -- if the
+        preferred unit is ~2 shifts (6 fatigue units) more tired than
+        the freshest available unit, roll fresh legs instead. The veto
+        compares against the freshest unit, not the rotation pick:
+        since the rotation became deployment-weighted the pick itself
+        may be the tired matchup unit, and it must not ride just
+        because the weighted dice landed on it. (GameSim's stoppage
+        matching has no fatigue veto at all; this AdvGS guard is kept
+        because AdvGS re-picks every 45s shift, so an unvetoed matchup
+        unit would be re-sent far more often than at GameSim stoppages.)
+        Returns (fw, df, goalie, fw_idx, df_idx, directed).
         """
         fw, df, goalie, fresh_f, fresh_d = self._select_lines_idx(team_name)
         want_f, want_d = self._last_change_response(away_f_idx, fresh_f,
@@ -1741,22 +1796,38 @@ class AdvancedGameSim:
         df_pairs = lineup['Defense']
         use_f, use_d, directed = fresh_f, fresh_d, False
         _gov = self._governor_state(team_name)
-        if 0 <= want_f < len(fw_lines):
-            if want_f == fresh_f:
-                if act_f:
-                    directed = True  # rotation already had the matchup unit
-            elif (self._line_governor_factor(team_name, fw_lines[want_f], _gov) > 0.0
-                    and self._line_fatigue(team_name, fw_lines[want_f])
-                    <= self._line_fatigue(team_name, fw_lines[fresh_f]) + 6):
-                use_f, directed = want_f, True
-        if 0 <= want_d < len(df_pairs):
-            if want_d == fresh_d:
-                if act_d:
-                    directed = True
-            elif (self._line_governor_factor(team_name, df_pairs[want_d], _gov) > 0.0
-                    and self._line_fatigue(team_name, df_pairs[want_d])
-                    <= self._line_fatigue(team_name, df_pairs[fresh_d]) + 6):
-                use_d, directed = want_d, True
+
+        def _resolve(lines, want, fresh, active):
+            """(idx, directed) for one side, fatigue veto applied."""
+            if not (0 <= want < len(lines)):
+                return fresh, False
+            _fat = [self._line_fatigue(team_name, _l) for _l in lines]
+            _freshest = min(_fat) if _fat else float("inf")
+            _vetoed = (
+                self._line_governor_factor(team_name, lines[want], _gov) <= 0.0
+                or _fat[want] > _freshest + 6)
+            if not _vetoed:
+                # Directed only if matching actually called for this
+                # unit; a plain rotation roll that coincides with the
+                # roll response is not a directed matchup.
+                return want, bool(active)
+            if want != fresh and _fat[fresh] <= _freshest + 6:
+                return fresh, False
+            # Rotation pick is the vetoed unit (or also gassed): dress
+            # the freshest unit the governor still allows.
+            _order = sorted(range(len(lines)), key=lambda i: _fat[i])
+            for _i in _order:
+                if self._line_governor_factor(
+                        team_name, lines[_i], _gov) > 0.0:
+                    return _i, False
+            return _order[0] if _order else fresh, False
+
+        use_f, _dir_f = _resolve(fw_lines, want_f, fresh_f, act_f)
+        use_d, _dir_d = _resolve(df_pairs, want_d, fresh_d, act_d)
+        directed = _dir_f or _dir_d
+        _current = getattr(self, "_rotation_current", {}).setdefault(
+            team_name, {'F': None, 'D': None})
+        _current['F'], _current['D'] = use_f, use_d
         return fw_lines[use_f], df_pairs[use_d], goalie, use_f, use_d, directed
 
     # -- Goalie pull / 6-on-5 (parity with GameSim) --------------------------
@@ -1901,19 +1972,14 @@ class AdvancedGameSim:
             if old_period in (1, 2):
                 try:
                     from condition_system import (
-                        INTERMISSION_RECOVERY as _ir,
-                        fatigue_recovery_mult as _rec,
-                        get_game_energy as _ge,
-                        sync_game_energy as _sync,
-                    )
+                        apply_intermission_recovery as _air_qs)
                     for _t in (self.home_team, self.away_team):
                         for _p in getattr(_t, "roster", None) or []:
                             try:
                                 _pos = getattr(_p, "primary_position", None)
                                 if getattr(_pos, "name", "") == "GOALIE":
                                     continue
-                                _sync(_p, min(100.0,
-                                              _ge(_p) + _ir * _rec(_p)))
+                                _air_qs(_p)
                             except Exception:
                                 continue
                 except Exception:
@@ -1962,6 +2028,49 @@ class AdvancedGameSim:
         }
         self.state_history.append(state)
 
+    def _special_unit_lines(self, team_name):
+        """(fw, df) from the PP/PK unit that should dress this shift, or
+        None at even strength. Differentiation gate 2026-12-24: the
+        PP1/PP2/PK1/PK2 units were built into the lineup but never
+        dressed -- EV lines played the power play, so PP identity was
+        cosmetic in this engine. Same rotation decision as GameSim
+        (shift_engine.special_unit_for): unit 1 holds its deployment
+        share of each 120s cycle, unit 2 takes the rest; a fresh
+        manpower state starts with unit 1. Shifts here are 45s, so a
+        minor is typically PP1, PP1, PP2.
+        """
+        if getattr(self, "_ot_3v3", False):
+            return None
+        if getattr(self, "pp_team", None) == team_name:
+            mode = "PP"
+        elif getattr(self, "pk_team", None) == team_name:
+            mode = "PK"
+        else:
+            state = getattr(self, "_st_elapsed", None)
+            if isinstance(state, dict):
+                state.pop(team_name, None)
+            return None
+        state = getattr(self, "_st_elapsed", None)
+        if not isinstance(state, dict):
+            state = self._st_elapsed = {}
+        prev_mode, elapsed = state.get(team_name, (None, 0.0))
+        if prev_mode != mode:
+            elapsed = 0.0
+        state[team_name] = (mode, elapsed + 45.0)
+        try:
+            shares = (self._deployment_shares(team_name) or {}).get(mode) or []
+            share1 = float(shares[0]) if shares else 0.62
+        except Exception:
+            share1 = 0.62 if mode == "PP" else 0.57
+        share1 = max(0.50, min(0.80, share1))
+        unit_idx = 1 if (elapsed % 120.0) < share1 * 120.0 else 2
+        unit = (self.lineups.get(team_name) or {}).get(f"{mode}{unit_idx}") or {}
+        fw = [p for p in (unit.get("Forwards") or []) if p]
+        df = [p for p in (unit.get("Defense") or []) if p]
+        if not fw and not df:
+            return None
+        return fw, df
+
     def _simulate_shift(self):
         # Enhanced shift simulation for realistic hockey flow.
         # Last change: the away team declares its line first, the home
@@ -1988,6 +2097,11 @@ class AdvancedGameSim:
             else:
                 fw, df, g, away_f_idx, _di = self._select_lines_idx(team_name)
                 self._shift_age[team_name] = random.uniform(30, 50)
+            # Special teams dress their units (PP1/PP2/PK1/PK2 rotation),
+            # overriding the EV rotation pick above.
+            _st_lines = self._special_unit_lines(team_name)
+            if _st_lines is not None:
+                fw, df = _st_lines
             if team_name in self.goalie_pulled:
                 g = None  # net empty: six attackers, no goalie on the ice
             # 3v3 overtime (divergence #3): two forwards + one defenseman,
@@ -2108,6 +2222,48 @@ class AdvancedGameSim:
                         target_x = current_pos[0] + random.randint(-15, 15)
                         target_y = current_pos[1] + random.randint(-8, 8)
                     
+                    # Archetype ice: PF/grinder crease, sniper circle,
+                    # playmaker half-boards, two-way high safety, OFD
+                    # walks in, shutdown D holds back (home orientation,
+                    # mirrored for away). Shot location reads x/y, so
+                    # this is also the quick engine's shot map.
+                    try:
+                        from player_archetypes import get_archetype as _ga_q
+                        _arch_q = _ga_q(p)
+                        _spot_q = {
+                            "Power Forward": (random.randint(168, 184),
+                                              random.randint(34, 51)),
+                            "Grinder": (random.randint(160, 182),
+                                        random.choice([random.randint(14, 26),
+                                                       random.randint(59, 71),
+                                                       random.randint(34, 51)])),
+                            "Enforcer": (random.randint(165, 183),
+                                         random.randint(33, 52)),
+                            "Sniper": (random.randint(156, 172),
+                                       random.choice([random.randint(22, 34),
+                                                      random.randint(51, 63)])),
+                            "Playmaker": (random.randint(148, 168),
+                                          random.choice([random.randint(14, 26),
+                                                         random.randint(59, 71)])),
+                            "Two-Way Forward": (random.randint(138, 156),
+                                                random.randint(34, 51)),
+                            "Offensive Defenseman": (random.randint(140, 160),
+                                                     random.randint(24, 61)),
+                            "Puck-Moving Defenseman": (random.randint(132, 150),
+                                                       random.randint(24, 61)),
+                            "Two-Way Defenseman": (random.randint(126, 142),
+                                                   random.randint(26, 59)),
+                            "Defensive Defenseman": (random.randint(116, 132),
+                                                     random.randint(28, 57)),
+                            "Physical Defenseman": (random.randint(120, 136),
+                                                    random.randint(26, 59)),
+                        }.get(_arch_q)
+                        if _spot_q is not None:
+                            target_x, target_y = _spot_q
+                            if not is_home_team:
+                                target_x = 200 - target_x
+                    except Exception:
+                        pass
                     # Ensure target is within rink bounds
                     target_x = max(5, min(195, target_x))
                     target_y = max(5, min(80, target_y))
@@ -2135,11 +2291,22 @@ class AdvancedGameSim:
         # possession), spreading the goal distribution and reducing ties.
         # Mean-zero, so long-run puck share stays 50/50; GPG unchanged.
         try:
-            _tilt = random.gauss(0, 0.25)
-            self._shift_tilt = max(-0.4, min(0.4, _tilt))
+            # Slice C: sd 0.25 -> 0.65 (cap raised 0.4 -> 0.55). Score-state volume (shared,
+            # below) compresses AdvGS margins further; a streakier
+            # per-shift tilt spreads them back so OT% converges on
+            # GameSim/NHL instead of overshooting.
+            _tilt = random.gauss(0, ADVGS_TILT_SD)
+            self._shift_tilt = max(-ADVGS_TILT_CAP,
+                                   min(ADVGS_TILT_CAP, _tilt))
         except Exception:
             self._shift_tilt = 0.0
         for _ in range(num_events):
+            # SIM TRUTH lane: sudden death -- a second OT goal in the
+            # same shift was booked to player/team ledgers then
+            # truncated from the score, breaking every sum.
+            if (getattr(self, 'period', 1) >= 4
+                    and self.score[home_name] != self.score[away_name]):
+                break
             self._simulate_event()
             # Slightly larger time increments between events
             self._advance_time(random.randint(8, 15))  # 8-15 seconds between events
@@ -2153,7 +2320,7 @@ class AdvancedGameSim:
     def _simulate_event(self):
         # OT-parity: per-shift tilt (set by _simulate_shift); 0.0 if unset.
         _tilt = getattr(self, "_shift_tilt", 0.0) or 0.0
-        _p_home = max(0.1, min(0.9, 0.5 + _tilt))
+        _p_home = max(0.1, min(0.9, 0.5 + ADVGS_HOME_PUCK_EDGE + _tilt))
         puck_team_name = self.home_team.team_name if random.random() < _p_home else self.away_team.team_name
         # 6-on-5 (workstream B, 2026-09-30): the pulled-goalie unit camps in
         # the zone -- the shared OZ-sustenance fidelity for this engine
@@ -2277,6 +2444,28 @@ class AdvancedGameSim:
         elif event_type == "DEFLECTION":
             self._resolve_deflection_event(shooter, shooters, goalie, puck_team_name, opp_team_name)
             
+        # --- Body checks: the defending unit finishes on the carrier.
+        # ~0.18/event lands near NHL ~22 hits/team/game at this engine's
+        # event rate; WHO throws it is archetype-weighted (PF/grinder/
+        # physical D), same shared tendency GameSim selects with.
+        try:
+            if random.random() < 0.18:
+                _opp_unit = [p for p in (
+                    self.on_ice[opp_team_name]['Forwards']
+                    + self.on_ice[opp_team_name]['Defense']) if p]
+                if _opp_unit:
+                    from player_archetypes import get_tendency as _gt_hit
+                    _hw = [max(0.05, self._tendency(p, "hit"))
+                           * (0.7 + (getattr(p, "checking", 70) or 70)
+                              / 200.0) for p in _opp_unit]
+                    _hitter = random.choices(_opp_unit, weights=_hw, k=1)[0]
+                    _hst = self.stats[opp_team_name].setdefault(
+                        _hitter.id, {'goals': 0, 'assists': 0, 'shots': 0,
+                                     'saves': 0, 'penalties': 0, 'toi': 0,
+                                     'fatigue': 0})
+                    _hst['hits'] = _hst.get('hits', 0) + 1
+        except Exception:
+            pass
         # --- Random penalty check with improved logic ---
         self._check_for_penalty(shooters, puck_team_name, opp_team_name, fatigue_factor)
         
@@ -2296,37 +2485,36 @@ class AdvancedGameSim:
 
 
     def _calculate_fatigue_factor(self, player, team_name):
-        """Calculate comprehensive fatigue factor.
+        """Shared fatigue performance curve on the shared pool.
 
-        E7 fix (Muck 2026-10-02): reads the canonical per-game energy pool
-        from condition_system (what GameSim drains each tick), not the old
-        local fatigue counter. One decision, two fidelities.
+        Fatigue unification (2026-12-23): condition_system
+        .energy_performance_mult -- the same curve GameSim applies,
+        reading the same game_energy pool both engines drain/recover.
+        Replaces AdvGS's old 1-min(0.6, drained/resistance) curve
+        (floor 0.4), which taxed volume far harder than GameSim's
+        curve for identical legs. Never raises.
         """
         try:
-            from condition_system import get_game_energy as _gge
-            from condition_system import fatigue_resistance as _fr
-            # Energy 0-100; convert to fatigue 0-100 (100-energy).
-            _energy = _gge(player)
-            player_fatigue = 100.0 - _energy
-            fatigue_resistance = _fr(player)
+            from condition_system import energy_performance_mult as _epm
+            return _epm(player)
         except Exception:
-            # Fallback to legacy local read if condition_system unavailable.
-            player_fatigue = self.stats[team_name][player.id].get('fatigue', 0)
-            endurance = getattr(player, 'endurance', 10)
-            stamina = getattr(player, 'stamina', 10)
-            durability = getattr(player, 'durability', 10)
-            fatigue_resistance = (endurance + stamina + durability) / 3
+            return 1.0
 
-        # Better players with high endurance/stamina maintain performance longer
-        fatigue_factor = 1.0 - min(0.6, player_fatigue / max(1, fatigue_resistance))
-        return max(0.4, fatigue_factor)  # Never go below 40% performance
-    
     def _calculate_pressure_modifier(self, player):
-        """Calculate how player performs under pressure"""
-        pressure_rating = getattr(player, 'pressure_player', 10)
-        composure = getattr(player, 'composure', 10)
-        confidence = getattr(player, 'confidence', 10)
-        determination = getattr(player, 'determination', 10)
+        """Calculate how player performs under pressure.
+
+        Attributes are 1-100 (live range ~55-90); the old formula read
+        them on a 1-20 scale ((skill - 10) * 0.02), so every real
+        player saturated the 1.4 clamp and the modifier was a constant.
+        Centered at 70 (league-average): average player -> 1.0.
+        NOTE: _resolve_shot_event currently accepts but does not apply
+        this modifier, so fixing the scale changes no outcomes until
+        someone wires it in deliberately (with re-calibration).
+        """
+        pressure_rating = getattr(player, 'pressure_player', 70)
+        composure = getattr(player, 'composure', 70)
+        confidence = getattr(player, 'confidence', 70)
+        determination = getattr(player, 'determination', 70)
         
         # Close games and late periods increase pressure
         score_diff = abs(self.score[self.home_team.team_name] - self.score[self.away_team.team_name])
@@ -2340,19 +2528,77 @@ class AdvancedGameSim:
             pressure_level = 1.1
             
         pressure_skill = (pressure_rating + composure + confidence + determination) / 4
-        pressure_modifier = 1.0 + (pressure_skill - 10) * 0.02 * pressure_level
+        pressure_modifier = 1.0 + (pressure_skill - 70) * 0.004 * pressure_level
         return max(0.7, min(1.4, pressure_modifier))
     
     def _calculate_position_factor(self, player, team_name):
-        """Calculate positional advantage/disadvantage"""
-        off_the_puck = getattr(player, 'off_the_puck', 10)
-        anticipation = getattr(player, 'anticipation', 10)
-        hockey_iq = getattr(player, 'hockey_iq', 10)
-        
+        """Calculate positional advantage/disadvantage.
+
+        1-100 attributes centered at 70 (see pressure modifier): the
+        old (skill - 10) * 0.03 read them on a 1-20 scale and returned
+        ~2.7 for every real player. Also currently unapplied by
+        _resolve_shot_event; scale fixed so wiring it later is sane.
+        """
+        off_the_puck = getattr(player, 'off_the_puck', 70)
+        anticipation = getattr(player, 'anticipation', 70)
+        hockey_iq = getattr(player, 'hockey_iq', 70)
+
         # Players with better off-the-puck movement get better opportunities
         position_skill = (off_the_puck + anticipation + hockey_iq) / 3
-        return 1.0 + (position_skill - 10) * 0.03
+        return 1.0 + (position_skill - 70) * 0.006
     
+    # --- Beta9 exact per-game caches -----------------------------------
+    # pp_zone_sustenance / pk_denial_factor / finishing / tendencies
+    # are pure functions of unit membership + static attributes.
+    # line_chemistry.unit_efficiency already caches per unit per game
+    # on that basis, but pp_zone_sustenance calls it with detail=True,
+    # bypassing the cache and recomputing _pp_fit on every event.
+    # Caching the exact float per unit-id tuple preserves every value
+    # and the RNG draw sequence bit-for-bit.
+    def _pp_sustenance_cached(self, unit, team):
+        c = self.__dict__.setdefault("_pp_sus_cache", {})
+        # _pp_fit reads morale (room) + mesh_form: key on them so a
+        # mid-game morale/form change recomputes exactly as before.
+        k = tuple((p.id, getattr(p, "morale", None),
+                   getattr(p, "mesh_form", None)) for p in unit)
+        v = c.get(k)
+        if v is None:
+            from line_chemistry import pp_zone_sustenance as _pzs
+            v = float(_pzs(unit, sim=self, team=team))
+            c[k] = v
+        return v
+
+    def _pk_denial_cached(self, unit, team_name):
+        c = self.__dict__.setdefault("_pk_denial_cache", {})
+        # _pk_fit reads morale (room): key on it (see pp cache).
+        k = tuple((p.id, getattr(p, "morale", None)) for p in unit)
+        v = c.get(k)
+        if v is None:
+            from line_chemistry import pk_denial_factor as _lkdf
+            v = _lkdf(unit, sim=self, team=team_name)
+            c[k] = v
+        return v
+
+    def _finishing(self, shooter, base):
+        c = self.__dict__.setdefault("_finishing_cache", {})
+        k = (shooter.id, base)
+        v = c.get(k)
+        if v is None:
+            from mesh_system import shooter_skill_composite as _ssc
+            v = _ssc(shooter, base)
+            c[k] = v
+        return v
+
+    def _tendency(self, p, key):
+        c = self.__dict__.setdefault("_tendency_cache", {})
+        k = (getattr(p, 'id', None) or id(p), key)  # id-less fakes must not silently lose archetype mix (beta11 integration)
+        v = c.get(k)
+        if v is None:
+            from player_archetypes import get_tendency as _gt
+            v = _gt(p, key)
+            c[k] = v
+        return v
+
     def _pp_forecheck_sustenance(self):
         """Shared PP zone-sustenance for the WS4 zone hooks (fast fidelity).
 
@@ -2366,7 +2612,6 @@ class AdvancedGameSim:
             _pp_tn = getattr(self, "pp_team", None)
             if _pp_tn is None:
                 return 1.0
-            from line_chemistry import pp_zone_sustenance as _pzs_h
             _onice = getattr(self, "on_ice", {}).get(_pp_tn, {}) or {}
             _unit = []
             for _slot, _pl in _onice.items():
@@ -2381,49 +2626,55 @@ class AdvancedGameSim:
                 return 1.0
             _tm = (self.home_team
                    if _pp_tn == self.home_team.team_name else self.away_team)
-            return float(_pzs_h(_unit, sim=self, team=_tm))
+            return self._pp_sustenance_cached(_unit, _tm)
         except Exception:
             return 1.0
 
     def _determine_event_type(self, player, shooters, fatigue_factor, team=None,
                                 opp_team_name=None):
         """Determine what type of event occurs based on player attributes"""
-        creativity = getattr(player, 'creativity', 10)
-        decision_making = getattr(player, 'decision_making', 10)
-        stickhandling = getattr(player, 'stickhandling', 10)
-        passing = getattr(player, 'passing', 10)
+        creativity = getattr(player, 'creativity', 70)
+        decision_making = getattr(player, 'decision_making', 70)
+        stickhandling = getattr(player, 'stickhandling', 70)
+        passing = getattr(player, 'passing', 70)
         
-        # Base probabilities - tuned for realistic NHL game flow
-        # Target: ~58 shot attempts/team/game from ~225 events (~52% of
-        # team events are shots after the tactic/pace multipliers below),
-        # yielding ~28-30 SOG and ~3.0 GPG/team at ~.897 SV%.
-        # Calibrated 2026-10-13 (R2): the 2026-10-04 cut to 0.24 (meant to
-        # "align with GameSim") actually DIVERGED the engines -- GameSim
-        # produces ~3.0 GPG/team while the quick sim fell to ~2.06 on
-        # ~17.5 SOG. Restoring volume here re-converges the fidelities on
-        # real NHL volume. Hockey is still mostly passing and puck
-        # battles; the gate below (tactics/pace/PP) keeps team-to-team
-        # spread. (R2 2026-10-13: recalibrated against VARIED fixtures,
-        # not just Carolina/Columbus -- the league-average system mix
-        # generates ~18% fewer shots than that pair, so the base moves
-        # 0.40 -> 0.51 to hold ~28 SOG / ~3.0 GPG on average.)
-        shot_prob = 0.51
+        # Base probabilities - tuned for realistic NHL game flow.
+        # AdvGS parity calibration (2026-12-23): 0.24 -> 0.285. After
+        # fatigue unification + D11 fate wiring AdvGS produced 32.7
+        # attempts/team vs GameSim's 43.1 and 2.01 GPG vs ~2.65; the
+        # gap is volume, not conversion (AdvGS already converts a
+        # higher share of on-net shots), so the level is restored on
+        # the volume gate, not by inflating shot_chance past the
+        # protected grade clamps. Empirical: qa_advgs_parity.py
+        # --calibrate (same league/game seeds both engines).
+        # Slice C shape parity (2026-12-23): 0.285 -> 0.310.
+        # Attempts ran 38.7/team vs GameSim 41.9 with the same ~32%
+        # total fate cull; volume carries attempts/SOG to parity
+        # while ADVGS_CONVERSION_LEVEL (below) holds GPG.
+        shot_prob = ADVGS_SHOT_VOLUME_GATE
         pass_prob = 0.40 if len(shooters) > 1 else 0.0
         deke_prob = 0.08
         battle_prob = 0.12
         screen_prob = 0.05
         deflection_prob = 0.03
         
-        # Modify based on attributes
-        if creativity > 15:
-            deke_prob *= 1.5
-            pass_prob *= 1.2
-        if decision_making > 15:
-            pass_prob *= 1.3
-        if stickhandling > 15:
-            deke_prob *= 1.4
-        if passing > 15:
-            pass_prob *= 1.3
+        # Modify based on attributes. These are 1-100 attributes (live
+        # range ~55-90); the old `> 15` thresholds were a 1-20-scale
+        # leftover and always true, so the multipliers below were
+        # constants baked into the event-mix calibration. Continuous
+        # and mean-preserving instead: a 70-rated (league-average)
+        # player gets exactly the old constant multiplier, an 87 gets
+        # ~20% more of it, a 55 ~18% less -- separation by probability
+        # without shifting the calibrated average event mix the way a
+        # rescaled binary threshold (e.g. > 75, which ~90% of players
+        # fail) would.
+        def _attr_scale(_v):
+            return max(0.75, min(1.25, 1.0 + 0.012 * (float(_v) - 70.0)))
+        deke_prob *= 1.5 * _attr_scale(creativity)
+        pass_prob *= 1.2 * _attr_scale(creativity)
+        pass_prob *= 1.3 * _attr_scale(decision_making)
+        deke_prob *= 1.4 * _attr_scale(stickhandling)
+        pass_prob *= 1.3 * _attr_scale(passing)
             
         # Fatigue reduces creative plays -- and, per the unified channel
         # decision (GameSim canonical), shot VOLUME, not conversion.
@@ -2452,11 +2703,18 @@ class AdvancedGameSim:
         # raises the league to real NHL volume (~29.5 SOG/team/game).
         #
         # 3v3 overtime (divergence #3, workstream B(e)): the open ice is
-        # worth 2.00x shot volume -- the same decision GameSim's
-        # THREE_ON_THREE branch makes in _apply_situation_modifiers.
-        # The live lever for (e), with the ot_3v3_tilt on grade below.
+        # worth 2.50x shot volume here. NOT the same number as GameSim,
+        # whose THREE_ON_THREE situation modifier is 1.25x
+        # (simulation._apply_situation_modifiers) -- a known unresolved
+        # calibration divergence, left untouched here because changing
+        # either number re-opens OT-rate tuning. The live lever for
+        # (e), with the ot_3v3_tilt on grade below.
         if getattr(self, "_ot_3v3", False):
-            shot_prob *= 2.50
+            # SIM TRUTH lane: 2.50x decided 87.5% of OT games (SO 3.1%
+            # of all games) vs NHL ~65% OT-decided / ~8% SO. NHL OT
+            # volume is ~1.4x regulation pace per minute, not 2.5x;
+            # the open-ice grade tilt below carries chance quality.
+            shot_prob *= 1.45
         # 6-on-5 (divergence #13, workstream B, 2026-09-30): the pulled-goalie
         # extra attacker. The flat 2.2x is replaced by the shared
         # generation-side 6v5 model (six_on_five.six_on_five_volume): the
@@ -2535,7 +2793,6 @@ class AdvancedGameSim:
             _pp_tn = getattr(self, "pp_team", None)
             if (_pp_tn is not None and team is not None
                     and getattr(team, "team_name", "") == _pp_tn):
-                from line_chemistry import pp_zone_sustenance as _pzs_qs
                 _onice_qs = getattr(self, "on_ice", {}).get(_pp_tn, {})
                 _unit_qs = []
                 for _slot, _pl in _onice_qs.items():
@@ -2548,7 +2805,7 @@ class AdvancedGameSim:
                         _unit_qs.append(_pl)
                 if _unit_qs:
                     _tm_qs = self.home_team if _pp_tn == self.home_team.team_name else self.away_team
-                    shot_prob *= _pzs_qs(_unit_qs, sim=self, team=_tm_qs)
+                    shot_prob *= self._pp_sustenance_cached(_unit_qs, _tm_qs)
         except Exception:
             pass
 
@@ -2586,33 +2843,71 @@ class AdvancedGameSim:
         except Exception:
             pass
 
-        # Home-ice volume edge (R2, 2026-10-13): the home coach's last-
-        # change matchup wins real ice time. NOTE (adversarial review):
-        # this partially compensates a PRE-EXISTING fatigue asymmetry --
-        # home skaters measure ~9% more fatigued than away (the directed
-        # matchup in _select_home_lines favors matchup over freshness),
-        # which suppresses home volume through the fatigue gate. The
-        # +5%/-2% here nets to roughly neutral ice plus a small true home
-        # edge. If the fatigue asymmetry is ever root-caused, re-tune
-        # this -- it will double-count. Lives on the volume gate (not
-        # conversion) because grade ceilings absorb conversion-side edges.
+        # Score-state volume (Slice C, shared decision): leading
+        # shell / trailing push / tied-late protect-the-point, same
+        # function GameSim applies on its OZ gate.
         try:
-            _htn = getattr(self.home_team, "team_name", "")
-            if team is not None and getattr(team, "team_name", "") == _htn:
-                shot_prob *= 1.05
-            else:
-                shot_prob *= 0.98
+            import scoring_balance as _sbal_ssq
+            _tn_ss = getattr(team, "team_name", "") if team is not None else ""
+            _opp_ss = (self.away_team.team_name
+                       if _tn_ss == self.home_team.team_name
+                       else self.home_team.team_name)
+            _diff_ss = (self.score.get(_tn_ss, 0)
+                        - self.score.get(_opp_ss, 0))
+            # self.time is elapsed game seconds; only the 3rd-period
+            # clock matters to the shared function (tied-late window).
+            _per_ss = int(getattr(self, "period", 1) or 1)
+            _secs_ss = (max(0.0, 3600.0 - float(getattr(self, "time", 0) or 0))
+                        if _per_ss == 3 else 1200.0)
+            # Fidelity damping: AdvGS possession is a per-event coin
+            # flip, so a volume multiplier lands undiluted, where
+            # GameSim's sticky possession absorbs part of it.
+            # Measured undamped: AdvGS OT 35% vs GameSim 19.5%.
+            # Exponent 0.30 on the shared decision converges OT.
+            shot_prob *= _sbal_ssq.score_state_volume_mult(
+                int(getattr(self, "period", 1) or 1), _secs_ss,
+                _diff_ss) ** ADVGS_SS_EXP
+        except Exception:
+            pass
+        # PP shot volume (Slice C): GameSim's PP OZ gate is 2.0x;
+        # AdvGS had NO PP volume term (possession forcing only), so
+        # PP SOG/opp lagged. 1.35x on the event gate (possession is
+        # already forced to the PP team, hence < GameSim's 2.0).
+        try:
+            if (getattr(self, "pp_team", None) is not None and team is not None
+                    and getattr(team, "team_name", "") == self.pp_team):
+                shot_prob *= ADVGS_PP_VOLUME_MULT
         except Exception:
             pass
 
-        # R2 (2026-10-13): clamp the volume gate. Stacked multipliers (OT
-        # 2.5x, 6v5 ~1.9x, SHOT_LIFT, home edge) can push shot_prob past
-        # 1.0, collapsing the event-type chain to all-SHOT (no passes,
-        # dekes, or battles in OT/6v5). Cap at 0.90 -- those states stay
-        # shot-heavy by design, but the gate remains a valid probability.
-        if shot_prob > 0.90:
-            shot_prob = 0.90
-
+        # Archetype decision mix (shared table with GameSim): snipers
+        # shoot, playmakers pass, skill carriers deke, grinders battle
+        # and screen, power forwards live on screens/deflections.
+        try:
+            from player_archetypes import get_tendency as _gt_ev
+            shot_prob *= self._tendency(player, "shoot_bias") ** 0.45 / 0.985
+            pass_prob *= self._tendency(player, "pass") ** 0.7
+            deke_prob *= self._tendency(player, "deke")
+            battle_prob *= ((self._tendency(player, "cycle")
+                             + self._tendency(player, "hit")) / 2.0) ** 0.7
+            screen_prob *= self._tendency(player, "net_front")
+            deflection_prob *= self._tendency(player, "net_front") ** 0.7
+        except Exception:
+            pass
+        # Renormalize the non-shot branches into the probability left
+        # after the shot. Previously shot+pass alone exceeded 1.0 for
+        # skilled players, so DEKE/PUCK_BATTLE/SCREEN were unreachable
+        # dead branches; P(shot) is preserved exactly, the rest share
+        # the remainder by relative weight (GameSim OZ split shape).
+        shot_prob = max(0.0, min(0.85, shot_prob))
+        _rest = pass_prob + deke_prob + battle_prob + screen_prob \
+            + deflection_prob
+        _left = 1.0 - shot_prob
+        if _rest > _left and _rest > 0:
+            _scale = _left / _rest
+            pass_prob *= _scale; deke_prob *= _scale
+            battle_prob *= _scale; screen_prob *= _scale
+            deflection_prob *= _scale
         # Random selection based on probabilities
         rand = random.random()
         if rand < shot_prob:
@@ -2629,7 +2924,17 @@ class AdvancedGameSim:
             return "DEFLECTION"
 
     def run(self):
-        # NHL rules: 5-minute 3v3 sudden-death OT, then shootout
+        # Exact perf: prime deployment direction cache for this game
+        # (see shift_engine.prime_team_directions); removed before
+        # return. In-body (no wrapper frame): an extra stack frame
+        # was observed to flip a watched-game deployment threshold.
+        try:
+            from shift_engine import prime_team_directions as _prime_dir
+            _added_dir = _prime_dir(self)
+        except Exception:
+            _added_dir = None
+        # NHL rules: regular season 5-minute 3v3 sudden-death OT, then
+        # shootout; playoffs continuous full-strength OT, no shootout.
         overtime_limit = 300  # 5 minutes OT (NHL regular season)
         shootout_rounds = 3  # Initial shootout rounds, then sudden death
         # D11: fresh game -> fresh per-unit block cache.
@@ -2639,9 +2944,9 @@ class AdvancedGameSim:
             pass
 
         # OT drama (ot_drama, additive): the live levers (pull aggression,
-        # OT matchup tilt, shootout edge) read this context. OT itself is
-        # always the flat NHL 300 seconds -- drama moves who wins it, not
-        # how long it lasts. No league -> exactly today's behavior.
+        # OT matchup tilt, shootout edge) read this context. Regular-
+        # season OT is the flat NHL 300 seconds -- drama moves who wins
+        # it, not how long it lasts. No league -> no drama nudge.
         _ot_ctx = None
         if getattr(self, "league", None) is not None:
             try:
@@ -2665,14 +2970,20 @@ class AdvancedGameSim:
         while self.time < 3600:
             self._simulate_shift()
 
-        # Overtime: 3v3 sudden death - first goal wins (divergence #3:
-        # GameSim skates 3v3; this engine used to run full-strength OT).
+        # Overtime: regular season 3v3 sudden death, then shootout.
+        # Playoffs: continuous full-strength sudden-death OT and NO
+        # shootout ever -- GameSim._handle_overtime's rule. AdvGS used
+        # to run the regular-season format (3v3 + shootout) in playoff
+        # games too, so a quick-simmed playoff game could be decided
+        # by a shootout that cannot happen.
         if self.score[self.home_team.team_name] == self.score[self.away_team.team_name]:
+            self.went_to_overtime = True
             ot_start = self.time
             ot_home_start = self.score[self.home_team.team_name]
             ot_away_start = self.score[self.away_team.team_name]
             self.period = 4
-            self._ot_3v3 = True
+            _is_playoff = bool(getattr(self, "is_playoff", False))
+            self._ot_3v3 = not _is_playoff
             # OT drama, live lever (ot_drama): 3v3 matchup choices. The
             # coach's personnel acumen + room/crowd edge tilt OT finishing
             # a touch, on the existing matchup channel (shot_chance mult).
@@ -2685,11 +2996,27 @@ class AdvancedGameSim:
             except Exception:
                 self._ot_tilt = 0.0
             try:
-                while (self.time < ot_start + overtime_limit and
-                       self.score[self.home_team.team_name] == self.score[self.away_team.team_name]):
-                    self._simulate_shift()
-                    # Sudden death: stop immediately on goal
-                    # (The loop condition checks the tie each iteration)
+                if _is_playoff:
+                    # Continuous OT: shift until someone scores. The
+                    # shift cap (~10 OT periods, mirroring GameSim's
+                    # marathon guard) only prevents an infinite loop;
+                    # the strength-weighted golden goal below resolves
+                    # the practically-impossible still-tied case.
+                    _ot_shifts = 0
+                    while (self.score[self.home_team.team_name]
+                           == self.score[self.away_team.team_name]
+                           and _ot_shifts < 800):
+                        self._simulate_shift()
+                        _ot_shifts += 1
+                        # Period label advances every ~20 min of OT
+                        # shifts for event/box-score consumers.
+                        self.period = 4 + _ot_shifts // 27
+                else:
+                    while (self.time < ot_start + overtime_limit and
+                           self.score[self.home_team.team_name] == self.score[self.away_team.team_name]):
+                        self._simulate_shift()
+                        # Sudden death: stop immediately on goal
+                        # (The loop condition checks the tie each iteration)
             finally:
                 self._ot_3v3 = False
                 self._ot_tilt = 0.0
@@ -2702,16 +3029,39 @@ class AdvancedGameSim:
                 self.score[self.home_team.team_name] = ot_home_start + 1
             if away_ot_goals > 1:
                 self.score[self.away_team.team_name] = ot_away_start + 1
+            # Marathon guard (playoffs only): still tied after the
+            # shift cap -- strength-weighted golden goal, the same
+            # resolution GameSim._resolve_marathon_golden_goal uses.
+            # Never a shootout, never a home auto-win.
+            if (_is_playoff
+                    and self.score[self.home_team.team_name]
+                    == self.score[self.away_team.team_name]):
+                def _ot_strength(_team):
+                    _sk = [q for q in (_team.roster or [])
+                           if getattr(getattr(q, "primary_position", None),
+                                      "name", "") != "GOALIE"][:18]
+                    if not _sk:
+                        return 75.0
+                    return sum((getattr(q, "shooting_accuracy", 70)
+                                + getattr(q, "offensive_awareness", 70)
+                                + getattr(q, "skating", 70)) / 3.0
+                               for q in _sk) / len(_sk)
+                _hs, _as = _ot_strength(self.home_team), _ot_strength(self.away_team)
+                if random.random() < _hs / max(1e-9, _hs + _as):
+                    self.score[self.home_team.team_name] += 1
+                else:
+                    self.score[self.away_team.team_name] += 1
             # Structured drama (workstream B, 2026-09-30, additive): OT was
-            # decided live in 3v3 sudden death (regular season here).
+            # decided live in sudden death.
             try:
                 from drama_events import record_ot_result as _rot_q
                 if (self.score[self.home_team.team_name] > ot_home_start
                         or self.score[self.away_team.team_name] > ot_away_start):
+                    _kind = "ot_sudden_death" if _is_playoff else "3v3"
                     if self.score[self.home_team.team_name] > self.score[self.away_team.team_name]:
-                        _rot_q(self, "3v3", self.home_team.team_name, self.away_team.team_name)
+                        _rot_q(self, _kind, self.home_team.team_name, self.away_team.team_name)
                     else:
-                        _rot_q(self, "3v3", self.away_team.team_name, self.home_team.team_name)
+                        _rot_q(self, _kind, self.away_team.team_name, self.home_team.team_name)
             except Exception:
                 pass
         # If still tied after OT, do shootout
@@ -2728,25 +3078,75 @@ class AdvancedGameSim:
         home_goalie = get_goalie(self.home_team, self.lineups[self.home_team.team_name])
         away_goalie = get_goalie(self.away_team, self.lineups[self.away_team.team_name])
 
-        if self.score[self.home_team.team_name] == self.score[self.away_team.team_name]:
-            # Shootout: 3 rounds, then sudden-death rounds until winner
-            # NHL rule: shootout winner is credited with +1 goal
+        if (self.score[self.home_team.team_name] == self.score[self.away_team.team_name]
+                and not bool(getattr(self, "is_playoff", False))):
+            self.went_to_overtime = True
+            self.went_to_shootout = True
+            # Shootout parity with GameSim._handle_shootout:
+            #  * pool = every dressed skater (forwards AND defensemen),
+            #    shuffled, no repeats until the whole bench has gone.
+            #    AdvGS used to cycle forwards only, in lineup order --
+            #    the same three forwards every shootout. (GameSim pools
+            #    the full roster incl. scratches; dressed-only is the
+            #    NHL-correct pool and the one deliberate difference.)
+            #  * Rule 84.4: home elects to shoot first or second
+            #    (coin flip, as GameSim). AdvGS always shot home first.
+            #  * sudden death capped at 15 extra rounds (GameSim's cap;
+            #    AdvGS used 20), then a FAIR COIN FLIP. AdvGS used to
+            #    award the game to the home team -- a competitive-
+            #    integrity bug, however rare (~1 in 10^6 shootouts).
+            #  * attempts resolve through the shared player_traits core
+            #    with the ot_drama edge. NOTE: GameSim's
+            #    _resolve_shootout_attempt does not pass the edge yet,
+            #    so with a league context the two engines still differ
+            #    by that nudge (max +/-0.06) until simulation.py wires
+            #    it -- outside this file's scope.
+            # NHL rule: shootout winner is credited with +1 goal.
             home_goals = 0
             away_goals = 0
-            
-            # Get shooters (cycle through forwards if needed for sudden death)
-            home_forwards = [p for line in self.lineups[self.home_team.team_name].get('Forwards', []) for p in line if p]
-            away_forwards = [p for line in self.lineups[self.away_team.team_name].get('Forwards', []) for p in line if p]
-            
+
+            def _shootout_pool(team):
+                _lu = self.lineups.get(team.team_name, {}) or {}
+                _seen, _pool = set(), []
+                for _unit in (_lu.get('Forwards', []) or []) + (_lu.get('Defense', []) or []):
+                    for _q in _unit or []:
+                        if _q and getattr(_q, "id", None) not in _seen:
+                            _seen.add(getattr(_q, "id", None))
+                            _pool.append(_q)
+                if not _pool:
+                    _pool = [q for q in (team.roster or [])
+                             if getattr(getattr(q, "primary_position", None),
+                                        "name", "") != "GOALIE"]
+                random.shuffle(_pool)
+                return _pool
+
+            home_pool = _shootout_pool(self.home_team)
+            away_pool = _shootout_pool(self.away_team)
+            home_used, away_used = [], []
+
+            def _next_shooter(pool, used):
+                if not pool:
+                    return None
+                if len(used) >= len(pool):
+                    used.clear()
+                    random.shuffle(pool)
+                for _q in pool:
+                    if _q not in used:
+                        used.append(_q)
+                        return _q
+                used.append(pool[0])
+                return pool[0]
+
             def shootout_attempt(shooter, goalie, team_name):
                 """Single shootout attempt. Returns True if goal scored.
 
                 ONE decision: the shared player_traits core -- the same
-                skill-roll + traits resolution GameSim uses. The old
-                0.33 + linear formula is retired. ot_drama may add a small
-                edge via the optional parameter (default 0.0 = today's
-                behavior exactly).
+                skill-roll + traits resolution GameSim uses. ot_drama
+                may add a small edge via the optional parameter
+                (default 0.0 = no context, no nudge).
                 """
+                if shooter is None:
+                    return False
                 from player_traits import resolve_shootout_attempt as _so
                 _edge = 0.0
                 if _ot_ctx is not None:
@@ -2761,53 +3161,49 @@ class AdvancedGameSim:
                     self.events.append({'time': self.time, 'period': 5, 'team': team_name, 'player': shooter, 'event': 'Shootout Goal'})
                     return True
                 return False
-            
-            # Initial 3 rounds
-            round_num = 0
-            for i in range(shootout_rounds):
-                round_num += 1
-                if i < len(home_forwards):
-                    if shootout_attempt(home_forwards[i], away_goalie, self.home_team.team_name):
-                        home_goals += 1
-                if i < len(away_forwards):
-                    if shootout_attempt(away_forwards[i], home_goalie, self.away_team.team_name):
-                        away_goals += 1
-            
-            # Sudden death rounds if tied (NHL rule)
-            sudden_death_round = 0
-            while home_goals == away_goals and sudden_death_round < 20:  # Safety cap
-                sudden_death_round += 1
-                # Cycle through shooters
-                home_shooter = home_forwards[(shootout_rounds + sudden_death_round - 1) % max(1, len(home_forwards))] if home_forwards else None
-                away_shooter = away_forwards[(shootout_rounds + sudden_death_round - 1) % max(1, len(away_forwards))] if away_forwards else None
-                
-                home_scored = shootout_attempt(home_shooter, away_goalie, self.home_team.team_name) if home_shooter else False
-                away_scored = shootout_attempt(away_shooter, home_goalie, self.away_team.team_name) if away_shooter else False
-                
-                if home_scored:
-                    home_goals += 1
-                if away_scored:
-                    away_goals += 1
-                
-                # In sudden death, if one scores and the other doesn't, it's over
-                # (both scored or both missed = continue)
-                if home_scored != away_scored:
-                    break
-            
-            # Determine winner (no more auto-win for away on tie - sudden death ensures a winner)
+
+            home_first = random.random() < 0.5
+
+            def _one_round():
+                nonlocal home_goals, away_goals
+                _order = [(away_pool, away_used, home_goalie,
+                           self.away_team.team_name, 'away'),
+                          (home_pool, home_used, away_goalie,
+                           self.home_team.team_name, 'home')]
+                if home_first:
+                    _order.reverse()
+                for _pool, _used, _goalie, _tname, _side in _order:
+                    if shootout_attempt(_next_shooter(_pool, _used),
+                                        _goalie, _tname):
+                        if _side == 'home':
+                            home_goals += 1
+                        else:
+                            away_goals += 1
+
+            for _ in range(shootout_rounds):
+                _one_round()
+            extra_rounds = 0
+            while home_goals == away_goals and extra_rounds < 15:
+                extra_rounds += 1
+                _one_round()
+
             if home_goals > away_goals:
                 winner, loser = self.home_team, self.away_team
-                # NHL: shootout winner credited with +1 goal
                 self.score[self.home_team.team_name] += 1
             elif away_goals > home_goals:
                 winner, loser = self.away_team, self.home_team
                 self.score[self.away_team.team_name] += 1
             else:
-                # Extremely rare: still tied after 20 sudden death rounds
-                # Home team wins coin flip (better than auto-away-win)
-                winner, loser = self.home_team, self.away_team
-                self.score[self.home_team.team_name] += 1
-            
+                # Marathon shootout still tied after 3 + 15 rounds:
+                # fair coin flip (GameSim's resolution). Never a
+                # home auto-win.
+                if random.random() < 0.5:
+                    winner, loser = self.home_team, self.away_team
+                    self.score[self.home_team.team_name] += 1
+                else:
+                    winner, loser = self.away_team, self.home_team
+                    self.score[self.away_team.team_name] += 1
+
             scores = (self.score[self.home_team.team_name], self.score[self.away_team.team_name])
             notable_events = [e for e in self.events if e['event'] == 'Goal' or e['event'] == 'Shootout Goal']
             # Structured drama (workstream B, 2026-09-30, additive).
@@ -2817,9 +3213,15 @@ class AdvancedGameSim:
             except Exception:
                 pass
             self._record_mesh_performances()
+            self._finalize_team_stats(scores)
             # Shootout => the game went past regulation.
             self._record_parity_result(winner, scores, went_ot=True)
             self._persist_analytics_game(scores)
+            try:
+                from shift_engine import unprime_team_directions as _unprime_dir
+                _unprime_dir(_added_dir)
+            except Exception:
+                pass
             return winner, loser, scores, self.events, notable_events
         if self.score[self.home_team.team_name] > self.score[self.away_team.team_name]:
             winner, loser = self.home_team, self.away_team
@@ -2830,12 +3232,118 @@ class AdvancedGameSim:
         
         # Gameplay injuries: small chance per game (NHL: ~1 injury per 3-4 games)
         self._process_gameplay_injuries()
+        self._finalize_team_stats(scores)
         self._record_mesh_performances()
         self._record_parity_result(winner, scores,
-                                   went_ot=self.period > 3)
+                                   went_ot=bool(getattr(self, 'went_to_overtime', False)))
         self._persist_analytics_game(scores)
 
+        try:
+            from shift_engine import unprime_team_directions as _unprime_dir
+            _unprime_dir(_added_dir)
+        except Exception:
+            pass
         return winner, loser, scores, self.events, notable_events
+
+    def _book_team_goal(self, puck_team_name, opp_team_name,
+                        empty_net=False):
+        """Book one in-play goal into team_stats (GF/GA, by period,
+        by strength, PPG/PKGA). SIM TRUTH lane: the main shot path
+        booked inline while rebound/deflection goals bypassed the
+        ledger entirely (goals_by_period summed to the score in only
+        124/256 team-games). One booking point for every goal path.
+        Shootout winner's goal is booked in _finalize_team_stats
+        (period 5, no strength), matching bulk/watched. Never raises.
+        """
+        try:
+            _tsq = self.team_stats[puck_team_name]
+            _tsq['goals_for'] = _tsq.get('goals_for', 0) + 1
+            _otsq = self.team_stats[opp_team_name]
+            _otsq['goals_against'] = _otsq.get('goals_against', 0) + 1
+            _bpq = _tsq.setdefault('goals_by_period', {})
+            _pkq = str(int(getattr(self, 'period', 1) or 1))
+            _bpq[_pkq] = _bpq.get(_pkq, 0) + 1
+            _bsq = _tsq.setdefault('goals_by_strength',
+                                   {'pp': 0, 'pk': 0, 'ev': 0, 'en': 0})
+            if empty_net:
+                _bsq['en'] = _bsq.get('en', 0) + 1
+            elif getattr(self, 'pp_team', None) == puck_team_name:
+                _bsq['pp'] = _bsq.get('pp', 0) + 1
+                _tsq['power_play_goals'] = \
+                    _tsq.get('power_play_goals', 0) + 1
+                _otsq['penalty_kill_goals_against'] = \
+                    _otsq.get('penalty_kill_goals_against', 0) + 1
+            elif getattr(self, 'pk_team', None) == puck_team_name:
+                _bsq['pk'] = _bsq.get('pk', 0) + 1
+            else:
+                _bsq['ev'] = _bsq.get('ev', 0) + 1
+        except Exception:
+            pass
+
+    def _finalize_team_stats(self, scores):
+        """Sync team_stats with the final score + player ledgers.
+
+        SIM TRUTH lane: team hits stayed 0 and goals_for/against missed
+        OT/SO-deciding goals (124/256 team-games matched the score).
+        Team GF includes the shootout winner's goal (standings rule);
+        player/goalie ledgers correctly do not. Never raises."""
+        try:
+            hn, an = self.home_team.team_name, self.away_team.team_name
+            for name, gf, ga in ((hn, scores[0], scores[1]),
+                                 (an, scores[1], scores[0])):
+                ts = self.team_stats.setdefault(name, {})
+                ts['goals_for'] = int(gf)
+                ts['goals_against'] = int(ga)
+                ts['hits'] = sum(int(v.get('hits', 0) or 0)
+                                 for v in (self.stats.get(name, {}) or {}).values()
+                                 if isinstance(v, dict))
+                # Goalie shots_against = saves + GA (SIM TRUTH lane:
+                # quick goalie SA read 0; EN goals excluded via GA).
+                for _v in (self.stats.get(name, {}) or {}).values():
+                    if isinstance(_v, dict) and (
+                            _v.get('saves') or _v.get('goals_against')):
+                        _v['shots_against'] = int(
+                            _v.get('saves', 0) or 0) + int(
+                            _v.get('goals_against', 0) or 0)
+                _blk = sum(int(v.get('blocked_shots', 0) or 0)
+                           for v in (self.stats.get(name, {}) or {}).values()
+                           if isinstance(v, dict))
+                ts['blocked_shots_by_team'] = _blk
+                ts['shots_blocked'] = _blk
+                ts['blocked_shots'] = _blk
+            # Shootout winner's goal: period 5 in goals_by_period, no
+            # strength bucket (bulk/watched convention; SIM TRUTH).
+            if getattr(self, 'went_to_shootout', False) and scores[0] != scores[1]:
+                _wn = hn if scores[0] > scores[1] else an
+                _bp = self.team_stats[_wn].setdefault(
+                    'goals_by_period', {})
+                _bp['5'] = _bp.get('5', 0) + 1
+            # Faceoff ledger (SIM TRUTH lane: quick had no faceoffs at
+            # all -- box score read 0-0). Shared per-game model, same
+            # as bulk; dressed skaters only (toi > 0).
+            try:
+                from game_classes import roll_faceoff_game_stats as _rfo_q
+                def _dressed(_team):
+                    _st = self.stats.get(_team.team_name, {}) or {}
+                    return [q for q in (_team.roster or [])
+                            if (_st.get(q.id, {}) or {}).get('toi', 0)
+                            and getattr(getattr(q, 'primary_position', None),
+                                        'name', '') != 'GOALIE']
+                _fo_h, _fo_a = _rfo_q(_dressed(self.home_team),
+                                      _dressed(self.away_team))
+                for _tn, _fomap in ((hn, _fo_h), (an, _fo_a)):
+                    for _pid, (_w, _l) in _fomap.items():
+                        _pd = self.stats[_tn].setdefault(_pid, {})
+                        _pd['faceoffs_won'] = _w
+                        _pd['faceoffs_lost'] = _l
+                    self.team_stats[_tn]['faceoffs_won'] = sum(
+                        v[0] for v in _fomap.values())
+                    self.team_stats[_tn]['faceoffs_lost'] = sum(
+                        v[1] for v in _fomap.values())
+            except Exception:
+                pass
+        except Exception:
+            pass
 
     def _persist_analytics_game(self, scores):
         """Persist the lightweight shot log for the Analytics Hub
@@ -3109,6 +3617,17 @@ class AdvancedGameSim:
                                           (0.95 - float(contest_mult)) / 0.05))
             except Exception:
                 _contest01 = 0.5
+            # PP chance quality (Slice C, shared PP_CONTEST_MULT):
+            # same discount GameSim applies to its PP grade contest.
+            if getattr(self, "pp_team", None) == puck_team_name:
+                try:
+                    import scoring_balance as _sbal_ppc
+                    # sqrt: AdvGS contest01 is already compressed
+                    # (0.90-0.95 mult band); full discount graded
+                    # 25% of AdvGS attempts A vs GameSim 20-22%.
+                    _contest01 *= _sbal_ppc.PP_CONTEST_MULT ** 0.5
+                except Exception:
+                    pass
             # -- defending D pair + their fatigue -----------------------
             _def_team = (self.away_team
                          if puck_team_name == self.home_team.team_name
@@ -3305,7 +3824,7 @@ class AdvancedGameSim:
                 # defending PK unit's denial applies when the attack is on
                 # the PP ("pp"), not when the attack is shorthanded.
                 if _sit_lc == "pp":
-                    _deny = _lkdf(_d_unit, sim=self, team=opp_team_name)
+                    _deny = self._pk_denial_cached(_d_unit, opp_team_name)
                     if _deny != 1.0:
                         shot_chance *= _deny
             except Exception:
@@ -3347,6 +3866,16 @@ class AdvancedGameSim:
                     shot_chance *= _cf
                 except Exception:
                     pass
+            # Consistency: tonight's form factor (shared mesh
+            # decision, rolled per game; shooter / sqrt(goalie)),
+            # pre-clamp like every situational multiplier.
+            try:
+                from mesh_system import consistency_conversion_mult as _ccm_qs
+                shot_chance *= _ccm_qs(
+                    getattr(self, "_consistency_factors", {}),
+                    shooter, goalie)
+            except Exception:
+                pass
             _lo, _hi = _cgc(_grade)
             # Personal finishing ceiling (2026-10-01, Muck): the
             # shooter's finishing scales his grade ceiling WITHIN the
@@ -3372,8 +3901,17 @@ class AdvancedGameSim:
                 except Exception:
                     pass
                 _sm = _csm(shooter, linemates=_mates)
+                if getattr(self, "pp_team", None) == puck_team_name:
+                    try:
+                        import scoring_balance as _sbal_pplq
+                        _sm = min(1.5, _sm * _sbal_pplq.PP_SCENARIO_LIFT)
+                    except Exception:
+                        pass
                 _lo, _hi = _pgc(shooter, _grade, shot_tool=shot_tool,
                                 scenario_mult=_sm)
+                from mesh_system import goalie_clamp_factor as _gcf_qs
+                _gf_qs = _gcf_qs(goalie)
+                _lo, _hi = _lo * _gf_qs, _hi * _gf_qs
             except Exception:
                 pass
             shot_chance = max(_lo, min(_hi, shot_chance))
@@ -3420,10 +3958,11 @@ class AdvancedGameSim:
             _ot_prob *= _otg(shooter) * _oaf(shooter)
         except Exception:
             pass
-        if self.pp_team and random.random() < 0.3:  # More one-timers on PP
+        if (self.pp_team == puck_team_name
+                and random.random() < 0.3):  # PP one-timers (shooting team only)
             shooting_base = one_timer_val
             shot_type = "one-timer"
-        elif (not self.pp_team and random.random() < _ot_prob
+        elif (self.pp_team != puck_team_name and random.random() < _ot_prob
               and shooter.primary_position in [
                   PlayerPosition.LEFT_WING, PlayerPosition.RIGHT_WING,
                   PlayerPosition.CENTER]):
@@ -3451,8 +3990,7 @@ class AdvancedGameSim:
         # Fatigue is a VOLUME channel (unified decision, divergence #7):
         # tired legs shoot less often; they don't finish worse per shot.
         # Conversion-side fatigue lives in the impact tier below.
-        from mesh_system import shooter_skill_composite as _ssc
-        shooter_skill = _ssc(shooter, shooting_base)
+        shooter_skill = self._finishing(shooter, shooting_base)
 
         # Situational goalie (2026-09-28, per Muck): the situation
         # re-weights the goalie composite (screened -> positioning+composure,
@@ -3618,9 +4156,7 @@ class AdvancedGameSim:
             pass
 
         # -- Scoring-balance tune (additive): the shared BASE_SAVE_TUNE both
-        # engines apply ("slight" SV% nudge toward .900), plus tie-game late
-        # tightening ("protect the point": tied in the 3rd under 10:00 left,
-        # both teams trade chances for structure). Same shared decisions as
+        # engines apply ("slight" SV% nudge toward .900). Same shared decision as
         # GameSim (scoring_balance); this engine applies them on shot_chance.
         # Own channel, never overrides the agreed math above.
         try:
@@ -3628,13 +4164,14 @@ class AdvancedGameSim:
             _tune = float(_sbal.BASE_SAVE_TUNE)
             if _tune != 1.0:
                 shot_chance *= _tune
-            _secs_left = 3600.0 - float(getattr(self, "time", 0) or 0)
-            _tlf = _sbal.tie_late_factor(
-                int(getattr(self, "period", 1) or 1), _secs_left,
-                self.score.get(self.home_team.team_name, 0),
-                self.score.get(self.away_team.team_name, 0))
-            if _tlf != 1.0:
-                shot_chance = min(0.45, max(0.005, shot_chance * _tlf))
+            # AdvGS conversion level (Slice C shape parity): the
+            # volume gate rose to GameSim attempt/SOG parity, so
+            # per-attempt conversion comes down to hold GPG --
+            # AdvGS converted 10.0% of SOG vs GameSim 9.4%.
+            shot_chance *= ADVGS_CONVERSION_LEVEL
+            # Tie-late tightening is on the volume gate now (Slice C,
+            # score_state_volume_mult in _determine_event_type) --
+            # the conversion factor was clamp-absorbed, as in GameSim.
         except Exception:
             pass
 
@@ -3802,6 +4339,13 @@ class AdvancedGameSim:
                     self._pp_forecheck_sustenance() - 1.0)
                 if _entry_q != 1.0:
                     shot_chance *= _entry_q
+            # Entry style: controlled carriers create cleaner looks than
+            # dump-and-chase units (GameSim _determine_zone_entry_type,
+            # fast fidelity on the conversion channel).
+            from player_archetypes import get_tendency as _gt_entry
+            shot_chance *= max(0.94, min(1.06, 1.0
+                + (self._tendency(shooter, "carry") - 1.0) * 0.06
+                - (self._tendency(shooter, "dump") - 1.0) * 0.03))
         except Exception:
             pass
         # WS4 H4 -- 5v4 rush defense (GameSim simulation.py:3173, fast
@@ -3833,18 +4377,15 @@ class AdvancedGameSim:
         # Last change: the home coach got his matchup this shift.
         shot_chance *= self._matchup_edge.get(puck_team_name, 1.0)
 
-        # Shot fate, block arm -- D11 (2026-09-30, Muck: CONSOLIDATE):
-        # AdvGS's speed-optimized approximation of the ONE shared block
-        # decision (approx_block_prob -- the same formula as
-        # mesh_system.shot_block_prob; the unit's best blocker resolves
-        # once per unit via _block_unit, not per shot). Location is the
-        # nearest-spot proxy from the shooter's rink coordinates;
-        # fatigue is the live shift-fatigue curve. sys/dz/pressure/
-        # tactics are neutral -- AdvGS has no deployment-layer state
-        # (documented fidelity gap, not a formula difference). A blocked
-        # shot never reaches the goal roll. The miss arm (D11/RC1) rolls
-        # BEFORE the goal roll below -- fate changes P(goal|attempt),
-        # the same decision GameSim makes.
+        # Shot fate -- D11 landed (2026-12-23): the ONE shared
+        # block/miss decision (mesh_system.shot_fate), called directly
+        # exactly as GameSim calls it. Candidate pool is the on-ice D
+        # corps; tendency/composite come from the per-unit cache
+        # (same deterministic blocker); fatigue is the live
+        # shift-fatigue curve; sys/dz/pressure/tactics neutral (no
+        # deployment-layer state at this fidelity). Grade from
+        # _apply_chance_grade; distance is the location-map distance.
+        # A blocked/missed attempt never reaches the goal roll.
         _fate_missed = False
         _blocked_now = False
         _defender = None
@@ -3856,23 +4397,55 @@ class AdvancedGameSim:
                                     getattr(shooter, "y", 42.5),
                                     attacking_plus_x=_plus_x)
         try:
+            from mesh_system import (shot_fate as _sf_qs,
+                                     ADVGS_BLOCK_LEVEL as _bl_qs,
+                                     ADVGS_MISS_LEVEL as _ml_qs)
             _def_team = (self.away_team if puck_team_name == self.home_team.team_name
                          else self.home_team)
             _dtn = _def_team.team_name
-            _was_blocked, _pdef, _p_block = approx_block_prob(
-                shooter, self._block_unit(_dtn), location=_qs_loc,
-                situation={"fatigue": self._shift_fatigue_mult(_dtn)})
-            _blocked_now, _defender = _was_blocked, _pdef
+            _corps = [d for d in (self.on_ice.get(_dtn, {})
+                                  or {}).get("Defense", []) if d]
+            _unit = self._block_unit(_dtn)
+            try:
+                from player_archetypes import get_tendency as _gt_qs
+                _weights = {d: max(0.05, self._tendency(d, "block"))
+                            for d in _corps}
+            except Exception:
+                _weights = None
+            _fate = _sf_qs(
+                shooter, _corps,
+                grade=str(getattr(self, "_last_chance_grade", "B")
+                          or "B"),
+                location=_qs_loc, distance=_qs_dist,
+                situation={"fatigue": self._shift_fatigue_mult(_dtn),
+                           "tendency": _unit[2],
+                           "composite": _unit[3]},
+                weights=(_weights.get if _weights else None),
+                block_level=_bl_qs, miss_level=_ml_qs)
+            _blocked_now = (_fate.fate == "blocked")
+            _fate_missed = (_fate.fate == "missed")
+            _defender = _fate.blocker
             if _blocked_now:
                 self.events.append({
                     'time': self.time, 'period': self.period,
                     'team': opp_team_name, 'player': _defender,
                     'event': 'Shot Blocked'})
+                # SIM TRUTH lane: blocked shots were never credited to
+                # the blocker (player/team blocks read 0 in quick).
+                if _defender is not None:
+                    try:
+                        _bd = self.stats[opp_team_name].setdefault(
+                            _defender.id, {})
+                        _bd['blocked_shots'] = _bd.get(
+                            'blocked_shots', 0) + 1
+                    except Exception:
+                        pass
         except Exception:
             _blocked_now = False
+            _fate_missed = False
             _defender = None
         shot_blocked = bool(_blocked_now)
-        
+
         # Position shooter and determine result
         shot_start = (shooter.x, shooter.y)
         duration = random.uniform(1.0, 1.7)
@@ -3904,26 +4477,23 @@ class AdvancedGameSim:
         _empty_net = (not shot_blocked
                       and opp_team_name in self.goalie_pulled
                       and random.random() < _en_prob)
-        # D11 miss arm, RC1 parity (2026-10-01): the ONE shared miss
-        # decision (mesh_system.shot_miss_prob), rolled BEFORE the goal
-        # roll -- a miss is off-net and can never be a goal, the same
-        # decision GameSim makes (simulation.py:5058, miss -> return
-        # before _resolve_shot_on_goal). Grade-aware via _last_chance_grade
-        # (set in _apply_chance_grade above); distance is AdvGS's
-        # coordinate proxy for GameSim's location-based distance. Blocked
-        # shots never reach here; empty-net shots skip the miss roll (the
-        # EN auto-goal is its own decision, same as GameSim's
-        # turnover-gated EN which never rolls a miss).
-        _fate_missed = False
-        if not shot_blocked and not _empty_net:
+        # Empty-net auto-goals are their own decision: an EN shot that
+        # fate called missed still resolves on the EN zone roll above
+        # (GameSim's turnover-gated EN likewise never rolls a miss).
+        if _empty_net:
+            _fate_missed = False
+        # Scoring Rate slider: exactly once, after the personal grade
+        # clamp (explicit user override of the envelope, same as
+        # GameSim). Empty-net auto-goals are their own decision.
+        if not _empty_net:
+            _sr = getattr(self, "scoring_rate", 1.0)
             try:
-                from mesh_system import shot_miss_prob as _smp0
-                _miss_grade0 = str(getattr(self, "_last_chance_grade", "B")
-                                   or "B")
-                _fate_missed = (random.random()
-                                < _smp0(shooter, _miss_grade0, _qs_dist))
+                import scoring_balance as _sbal_anchor_q
+                _sr = _sr * _sbal_anchor_q.ADVGS_LEVEL_ANCHOR
             except Exception:
-                _fate_missed = False
+                pass
+            if _sr != 1.0:
+                shot_chance = max(0.0, min(0.98, shot_chance * _sr))
         if shot_blocked:
             shot_result = 'BLOCKED'
         elif _fate_missed:
@@ -3936,6 +4506,8 @@ class AdvancedGameSim:
         elif _empty_net or random.random() < shot_chance:
             shot_result = 'GOAL'
             self.score[puck_team_name] += 1
+            self._book_team_goal(puck_team_name, opp_team_name,
+                                 empty_net=_empty_net)
             # Structured drama (workstream B, 2026-09-30, additive):
             # detect the empty-net conversion and the late equalizer while
             # the pulled state is still live (before _return_all_goalies).
@@ -3969,6 +4541,7 @@ class AdvancedGameSim:
             self._crowd_on_goal(puck_team_name)
             # Update stats
             self.stats[puck_team_name][shooter.id]['goals'] = self.stats[puck_team_name][shooter.id].get('goals', 0) + 1
+            self._credit_plus_minus(puck_team_name, opp_team_name)
             # Charge the goal to the beaten goalie's game line (empty-netters
             # don't count) -- feeds the last-10 performance grade ledger.
             if not _empty_net and goalie is not None:
@@ -3995,6 +4568,24 @@ class AdvancedGameSim:
             # (tracked as assist_potential on passes); secondary = a random
             # on-ice teammate, the way real scoring works.
             assist_ids, assist_players = self._credit_assists(shooter, puck_team_name)
+            # Player PP ledger (SIM TRUTH lane: team PPG existed, player
+            # PPG was never recorded in quick -- 122/256 team-games
+            # mismatched the team ledger).
+            # EN goals book as 'en' in the team ledger even on the PP
+            # (watched convention), so player PPG excludes them too --
+            # otherwise player PPG != team PPG (SIM TRUTH lane).
+            if (getattr(self, 'pp_team', None) == puck_team_name
+                    and not _empty_net):
+                try:
+                    _sd = self.stats[puck_team_name][shooter.id]
+                    _sd['power_play_goals'] = _sd.get('power_play_goals', 0) + 1
+                    for _aid in (assist_ids or []):
+                        _ad = self.stats[puck_team_name].get(_aid)
+                        if _ad is not None:
+                            _ad['power_play_assists'] = \
+                                _ad.get('power_play_assists', 0) + 1
+                except Exception:
+                    pass
             # Add goal event
             self.events.append({'time': self.time, 'period': self.period, 'team': puck_team_name,
                                 'player': shooter, 'event': 'Goal', 'assists': assist_players})
@@ -4045,8 +4636,19 @@ class AdvancedGameSim:
             # Add missed shot event
             self.events.append({'time': self.time, 'period': self.period, 'team': puck_team_name, 'player': shooter, 'event': 'Shot'})
             
-        # Update shot stats
+        # Update shot stats. 'shots' is ATTEMPTS (incl. blocked/missed);
+        # shots_on_goal is the NHL SOG ledger -- production flush was
+        # labelling attempts as SOG (42.7/team vs 26.1 on-goal, SIM
+        # TRUTH lane). Team SOG likewise was never incremented (0).
         self.stats[puck_team_name][shooter.id]['shots'] = self.stats[puck_team_name][shooter.id].get('shots', 0) + 1
+        if shot_result in ('GOAL', 'SAVE'):
+            _sdq = self.stats[puck_team_name][shooter.id]
+            _sdq['shots_on_goal'] = _sdq.get('shots_on_goal', 0) + 1
+            try:
+                _tsq2 = self.team_stats[puck_team_name]
+                _tsq2['shots_on_goal'] = _tsq2.get('shots_on_goal', 0) + 1
+            except Exception:
+                pass
         # Chance-grade analytics (2026-09-28, per Muck): record the grade
         # on every shot attempt -- the xG backbone. grade_a/b/c_shots and
         # grade_a/b/c_goals per player; expected goals falls out as
@@ -4153,7 +4755,7 @@ class AdvancedGameSim:
         # deflected_away < cp, weak < cp + (1-cp)*0.7, else dangerous.
         _rc = float(getattr(goalie, "rebound_control", 69.0) or 69.0) \
             if goalie is not None else 69.0
-        _base = min(0.97, max(0.50, 0.80 + (_rc - 69.0) * 0.008))
+        _base = min(0.97, max(0.50, 0.87 + (_rc - 69.0) * 0.008))  # beta11 laneB: mirror GameSim
         # PROXY (documented): quick_sim does not model save types, so the
         # GameSim save-type modifier (0.4-1.3 across glove/chest/stick/
         # pad/blocker/desperation/diving) is replaced by its expected
@@ -4246,12 +4848,28 @@ class AdvancedGameSim:
                 pass
             _nf_p = float(_nffc(_finisher, goalie, _gs))
         except Exception:
-            _nf_p = 0.22
+            _nf_p = 0.185
+        # Beta11 laneB: rebound conversion respects the level anchor
+        # and scoring slider like the main shot path (was bypassed).
+        try:
+            import scoring_balance as _sbal_reb_q
+            _nf_p *= (_sbal_reb_q.ADVGS_LEVEL_ANCHOR
+                      * getattr(self, "scoring_rate", 1.0))
+        except Exception:
+            pass
         _reb_goal = random.random() < _nf_p
 
         # --- the rebound is its own shot: grade A by the hard gate -----
         _fst = self.stats[puck_team_name].setdefault(_finisher.id, {})
         _fst['shots'] = _fst.get('shots', 0) + 1
+        # SIM TRUTH lane: rebound attempt is on goal (net-front finish
+        # vs goalie) -- credit player + team SOG like the main path.
+        _fst['shots_on_goal'] = _fst.get('shots_on_goal', 0) + 1
+        try:
+            _rts = self.team_stats[puck_team_name]
+            _rts['shots_on_goal'] = _rts.get('shots_on_goal', 0) + 1
+        except Exception:
+            pass
         _fst['grade_a_shots'] = _fst.get('grade_a_shots', 0) + 1
         self.events.append({'time': self.time, 'period': self.period,
                             'team': puck_team_name, 'player': _finisher,
@@ -4260,9 +4878,17 @@ class AdvancedGameSim:
         if _reb_goal:
             # Rebound goal -- credited exactly as the quick_sim goal path.
             _fst['goals'] = _fst.get('goals', 0) + 1
+            self._credit_plus_minus(puck_team_name, opp_team_name)
             _fst['grade_a_goals'] = _fst.get('grade_a_goals', 0) + 1
             _fst['rebounds_scored'] = _fst.get('rebounds_scored', 0) + 1
             self.score[puck_team_name] += 1
+            # SIM TRUTH lane: rebound goals bypassed the team ledger
+            # (goals_by_period/strength/PPG), so team sums missed
+            # ~half of team-games.
+            self._book_team_goal(puck_team_name, opp_team_name)
+            if getattr(self, 'pp_team', None) == puck_team_name:
+                _fst['power_play_goals'] = _fst.get(
+                    'power_play_goals', 0) + 1
             # The net is never empty across a goal: both goalies return.
             self._return_all_goalies()
             # Crowd: the building swings on every goal.
@@ -4399,13 +5025,13 @@ class AdvancedGameSim:
         return max(5, base_skill)
     
     def _block_unit(self, defending_team_name):
-        """D11: resolve the defending unit's block components ONCE per unit
-        composition: (blocker, unit_battle, unit_tendency, unit_composite)
-        for approx_shot_fate. The D corps does not change within a QS
-        shift, so the cached resolution is exact while the unit is
-        unchanged; any lineup change produces a new cache key (self-
-        invalidating). The composite is called WITHOUT energy, exactly
-        as GameSim's block path calls it. Never raises; returns
+        """D11: cache the defending unit's block situation inputs ONCE
+        per unit composition: (blocker, unit_battle, unit_tendency,
+        unit_composite). shot_fate resolves the blocker itself from
+        the same corps+weights (deterministic, so it is this blocker);
+        tendency/composite ride as situation inputs. The D corps does
+        not change within a QS shift; any lineup change produces a new
+        cache key (self-invalidating). Never raises; returns
         (None, None, 1.0, 1.0) when unusable.
         """
         try:
@@ -4785,6 +5411,11 @@ class AdvancedGameSim:
             try:
                 _ds = self.stats[puck_team_name][deflector.id]
                 _ds['grade_a_shots'] = _ds.get('grade_a_shots', 0) + 1
+                # SIM TRUTH lane: tip attempt counts as shot + SOG.
+                _ds['shots'] = _ds.get('shots', 0) + 1
+                _ds['shots_on_goal'] = _ds.get('shots_on_goal', 0) + 1
+                _dts = self.team_stats[puck_team_name]
+                _dts['shots_on_goal'] = _dts.get('shots_on_goal', 0) + 1
             except Exception:
                 pass
             # Stage 2: the tip itself (screen bonus if a screen is active)
@@ -4827,21 +5458,24 @@ class AdvancedGameSim:
 
             if random.random() < goal_chance:
                 self.score[puck_team_name] += 1
+                # SIM TRUTH lane: deflection goals bypassed the team
+                # ledger, plus/minus, PP-end and the Goal event name.
+                self._book_team_goal(puck_team_name, opp_team_name)
+                self._credit_plus_minus(puck_team_name, opp_team_name)
+                if getattr(self, 'pp_team', None) == puck_team_name:
+                    _ppd = self.stats[puck_team_name].setdefault(
+                        deflector.id, {})
+                    _ppd['power_play_goals'] = _ppd.get(
+                        'power_play_goals', 0) + 1
+                    self.pp_team = None
+                    self.pk_team = None
+                    self.pp_end_time = None
                 # D1: tip goals move benches too (same shared decision).
                 try:
                     self._refresh_coach_instructions(
                         flags_by_team={opp_team_name: {"goal_against"}})
                 except Exception:
                     pass
-                # R2 (2026-10-13): a deflected goal beats the goalie -- it
-                # must charge his GA like any other goal. (Empty net is
-                # possible here via 6v5 -- goalie=None skips the charge.)
-                if goalie is not None:
-                    try:
-                        _gd = self.stats[opp_team_name][goalie.id]
-                        _gd['goals_against'] = _gd.get('goals_against', 0) + 1
-                    except Exception:
-                        pass
                 self.stats[puck_team_name][deflector.id]['goals'] = self.stats[puck_team_name][deflector.id].get('goals', 0) + 1
                 # Net-front goals are a tracked category (QA: netfront_goals)
                 try:
@@ -4854,11 +5488,43 @@ class AdvancedGameSim:
                 self.events.append({
                     'time': self.time, 'period': self.period,
                     'team': puck_team_name, 'player': deflector,
-                    'event': 'Deflection Goal'
+                    'event': 'Goal', 'goal_type': 'deflection'
                 })
+                # SIM TRUTH lane: beaten goalie charged (was missing,
+                # so quick GA/SA undercounted deflection goals).
+                if goalie is not None:
+                    _gd = self.stats[opp_team_name].setdefault(
+                        goalie.id, {})
+                    _gd['goals_against'] = _gd.get(
+                        'goals_against', 0) + 1
+            elif goalie is not None:
+                # Tip stopped: save credit (attempt counted as SOG).
+                _gd = self.stats[opp_team_name].setdefault(goalie.id, {})
+                _gd['saves'] = _gd.get('saves', 0) + 1
         except Exception:
             pass
     
+    def _credit_plus_minus(self, scoring_team_name, opp_team_name):
+        """NHL plus/minus: EV/SH/EN goals credit on-ice skaters.
+
+        PP goals never count. AdvGS previously tracked no plus/minus
+        at all, so quick-sim seasons read permanent 0."""
+        try:
+            if getattr(self, 'pp_team', None) == scoring_team_name:
+                return
+            for _tn, _sign in ((scoring_team_name, 1),
+                               (opp_team_name, -1)):
+                _oi = (getattr(self, 'on_ice', {}) or {}).get(_tn) or {}
+                for _p in list(_oi.get('Forwards') or []) + list(
+                        _oi.get('Defense') or []):
+                    if _p is None:
+                        continue
+                    _d = self.stats[_tn].setdefault(_p.id, {})
+                    _d['plus_minus'] = int(
+                        _d.get('plus_minus', 0) or 0) + _sign
+        except Exception:
+            pass
+
     def _check_for_penalty(self, players, puck_team_name, opp_team_name, fatigue_factor):
         """Penalty checking tuned to NHL rates (~3-4 penalties per team per game).
 
@@ -4869,18 +5535,30 @@ class AdvancedGameSim:
         if not players:
             return
 
-        penalized = random.choice(players)
-        discipline_rating = getattr(penalized, 'discipline', 10)
-        aggressiveness = getattr(penalized, 'aggressiveness', 10)
+        # SIM TRUTH lane: culprit weighted by indiscipline (uniform
+        # choice gave discipline/PIM correlation +0.06, wrong sign;
+        # same shape as GameSim's background call).
+        penalized = random.choices(
+            players,
+            weights=[max(1.0, (100 - float(
+                getattr(q, 'discipline', 70) or 70)) * 0.2)
+                for q in players])[0]
+        discipline_rating = getattr(penalized, 'discipline', 70)
+        aggressiveness = getattr(penalized, 'aggressiveness', 70)
 
-        # Base ~4.0% per check (~225 checks/game -> ~6-7 penalties/game
-        # after the discipline/aggressiveness/system discounts, NHL rate);
-        # tired/undisciplined/aggressive players foul more.
-        # R2 (2026-10-13): was 0.022, measured only ~3.2 penalties/game
-        # (half the NHL ~6) -- the stated intent above never materialized.
-        base = 0.040 * (2.0 - fatigue_factor)
-        discipline_mod = (10 - discipline_rating) * 0.001
-        aggr_mod = (aggressiveness - 10) * 0.0008
+        # Base ~2.2% per check (~250 checks/game -> ~6 penalties/game,
+        # NHL rate, matching GameSim's ~3.4 PP opps/team); tired/
+        # undisciplined/aggressive players foul more. Attributes are
+        # 1-100 (generated 50-90): the old (10 - discipline) term was a
+        # 1-20-scale leftover that subtracted ~0.06 from every check
+        # and pinned the rate near its floor (~1.4 PP opps/team).
+        # Centered at 70: average player -> no mod (2026-12-23).
+        # Slice C: 0.022 -> 0.027. PP opps ran 2.58/team vs
+        # GameSim 3.67 (both converging on NHL ~3.1: GameSim's
+        # background rate came down, this one goes up).
+        base = 0.025 * (2.0 - fatigue_factor)
+        discipline_mod = (70 - discipline_rating) * 0.0002
+        aggr_mod = (aggressiveness - 70) * 0.00015
         penalty_chance = min(0.06, max(0.005, base + discipline_mod + aggr_mod))
         # Installed systems: undisciplined teams (swarm forecheck,
         # net-front crash) foul more; trap/box teams stay out of the box.
@@ -4942,6 +5620,11 @@ class AdvancedGameSim:
             pass
         self.pp_team = opp_team_name
         self.pk_team = puck_team_name
+        try:
+            self.team_stats[opp_team_name]['power_play_opportunities'] += 1
+            self.team_stats[puck_team_name]['penalty_kill_opportunities'] += 1
+        except Exception:
+            pass
         # 2-minute minor; on a 5-on-3 the PP lasts until the later expiry
         new_expiry = self.time + 120
         self.pp_end_time = new_expiry if not self.pp_end_time else max(self.pp_end_time, new_expiry)

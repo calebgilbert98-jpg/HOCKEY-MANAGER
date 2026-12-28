@@ -9,12 +9,14 @@ import random
 from typing import Dict, List, Optional
 
 
-GRADE_ORDER = ['F', 'D', 'C-', 'C', 'C+', 'B-', 'B', 'B+', 'A-', 'A', 'A+']
+# Audit2 #6: D+ rung was missing (sorted/defaulted as C-ish).
+from grade_ladder import LADDER as _GRADE_LADDER
+GRADE_ORDER = list(_GRADE_LADDER)
 GRADE_COLORS = {
     'A+': '#46c93a', 'A': '#46c93a', 'A-': '#7bd747',
     'B+': '#a3d84b', 'B': '#c9d44b', 'B-': '#e8d44b',
     'C+': '#e8b93c', 'C': '#e09a3c', 'C-': '#d97f3c',
-    'D': '#d96a4b', 'F': '#e74c3c',
+    'D+': '#d97f3c', 'D': '#d96a4b', 'F': '#e74c3c',
 }
 
 SCOUT_REGIONS = ['CHL', 'USHL / NCAA', 'Europe', 'International', 'Top 50 Prospects']
@@ -26,12 +28,24 @@ SCOUT_REGIONS = ['CHL', 'USHL / NCAA', 'Europe', 'International', 'Top 50 Prospe
 PRO_BEATS = ['AHL', 'SHL', 'Liiga', 'KHL', 'NL']
 ALL_SCOUT_REGIONS = SCOUT_REGIONS + PRO_BEATS
 
-# Default beat by role for pro scouts that have no assignment yet.
+# Default beat by role for scouts that have no assignment yet.
 # EUROPEAN_SCOUT cycles the four European pro leagues; PROFESSIONAL_SCOUT
 # and ADVANCE_SCOUT default to the AHL (trade targets + call-up watch).
-# HEAD_SCOUT manages the department (no auto beat); AMATEUR_SCOUT keeps
-# the existing user-assigned amateur flow (no default).
+# AMATEUR_SCOUT cycles the amateur regions and HEAD_SCOUT takes the
+# Top 50 beat (lane A: amateur scouts had no default region, so the
+# draft puzzle never turned on for anyone who didn't micromanage --
+# 62-66 reports after 2 years, accuracy F on ~all of them).
 _EURO_BEAT_CYCLE = ['SHL', 'Liiga', 'KHL', 'NL']
+_AMATEUR_BEAT_CYCLE = ['CHL', 'USHL / NCAA', 'Europe', 'International']
+
+# Deepening: a tick used to always pick from the 40 thinnest reports,
+# so it filed on new players forever and viewings stayed at 1.
+# Now a tick deepens an existing thin report with this probability
+# (when one exists in the pool) and opens a new file otherwise.
+DEEPEN_PROBABILITY = 0.55
+# Reports at/above this many viewings are deep enough (accuracy B/A
+# territory with skill bonus); ticks stop deepening them by default.
+DEEPEN_VIEWINGS_CAP = 12
 
 def scout_roles():
     """All StaffRole values that count as scouts."""
@@ -92,8 +106,12 @@ def report_potential_display(report, player) -> str:
     if report is None:
         return "?"
     true = grade_index(getattr(player, 'potential_grade', 'C'))
-    spread = {'A': 0, 'B': 0, 'C': 1, 'D': 2, 'F': 3}.get(
-        getattr(report, 'accuracy', 'F'), 3)
+    # Report-accuracy spread (not potential grade): A/B exact,
+    # C +-1, D +-2, F/unknown +-3.  First letter only, so an
+    # accuracy of 'A-'/'D+' cannot fall through a bare table.
+    _acc = str(getattr(report, 'accuracy', 'F') or 'F').strip().upper()[:1]
+    spread = (0 if _acc in ('A', 'B') else 1 if _acc == 'C'
+              else 2 if _acc == 'D' else 3)
     if spread == 0:
         return grade_at(true)
     # Scouted estimate may be off-center when accuracy is low
@@ -138,12 +156,43 @@ def set_scout_region(gm, scout, region: Optional[str]):
         gm.scout_region_assignments.pop(getattr(scout, 'id', None), None)
 
 
+def pick_scout_target(pool, reports, rng=None):
+    """Choose who a scout files on this tick: deepen or open new.
+
+    Existing reports below DEEPEN_VIEWINGS_CAP are revisit
+    candidates (thinnest first, so F reports climb toward D/C);
+    unseen players are new files. With both available, deepen
+    with DEEPEN_PROBABILITY. Returns None for an empty pool."""
+    rng = rng or random
+    if not pool:
+        return None
+    reports = reports or {}
+    deepen = [p for p in pool
+              if p.id in reports
+              and getattr(reports[p.id], 'viewings', 0)
+              < DEEPEN_VIEWINGS_CAP]
+    unseen = [p for p in pool if p.id not in reports]
+    if deepen and unseen and rng.random() < DEEPEN_PROBABILITY:
+        deepen.sort(key=lambda p: getattr(reports[p.id], 'viewings', 0))
+        return rng.choice(deepen[:40])
+    if unseen:
+        return rng.choice(unseen[:40])
+    if deepen:
+        deepen.sort(key=lambda p: getattr(reports[p.id], 'viewings', 0))
+        return rng.choice(deepen[:40])
+    # Every report in the pool is already deep: thinnest wins.
+    pool = sorted(pool, key=lambda p: reports.get(p.id).viewings
+                  if p.id in reports else -1)
+    return rng.choice(pool[:40])
+
+
 def process_regional_scouting(gm):
     """Each region-assigned scout files viewings on prospects from that region."""
     from game_classes import ScoutingReport
     prospects = getattr(getattr(gm, 'league', None), 'draft_prospects', [])
     if not prospects:
         return
+    ensure_default_pro_beats(gm)
     regions: Dict[str, list] = getattr(gm, 'scout_region_assignments', {})
     if not regions:
         return
@@ -170,10 +219,9 @@ def process_regional_scouting(gm):
             pool = [p for p in prospects if prospect_region(p) == region]
         if not pool:
             continue
-        # Prefer prospects with thin reports
-        pool = sorted(pool, key=lambda p: reports.get(p.id).viewings
-                      if p.id in reports else -1)
-        player = random.choice(pool[:40])
+        player = pick_scout_target(pool, reports)
+        if player is None:
+            continue
         if player.id not in reports:
             reports[player.id] = ScoutingReport(player=player, scout=scout)
         reports[player.id].update_report(player, scout)
@@ -213,21 +261,27 @@ def pro_beat_pool(league, region):
     return []
 
 
-def _default_beat_for_role(role, euro_slot):
-    """Sensible default beat for a pro-role scout with no assignment."""
+def _default_beat_for_role(role, euro_slot, amateur_slot=0):
+    """Sensible default beat for a scout with no assignment."""
     from game_classes import StaffRole
     if role == StaffRole.EUROPEAN_SCOUT:
         return _EURO_BEAT_CYCLE[euro_slot % len(_EURO_BEAT_CYCLE)]
     if role in (StaffRole.PROFESSIONAL_SCOUT, StaffRole.ADVANCE_SCOUT):
         return 'AHL'
-    return None  # HEAD_SCOUT / AMATEUR_SCOUT: no auto beat
+    if role == StaffRole.AMATEUR_SCOUT:
+        return _AMATEUR_BEAT_CYCLE[amateur_slot % len(_AMATEUR_BEAT_CYCLE)]
+    if role == StaffRole.HEAD_SCOUT:
+        return 'Top 50 Prospects'
+    return None
 
 
 def ensure_default_pro_beats(gm):
-    """Idempotent: every pro-role scout with no region assignment gets a
-    sensible default beat. Covers new games, old saves, and hired scouts
-    without touching the hiring flows -- the default is in place from the
-    scout's first day on staff, i.e. from hire."""
+    """Idempotent: every scout with no region assignment gets a
+    sensible default beat (pro, amateur and head scout alike).
+    Covers new games, old saves, and hired scouts without touching
+    the hiring flows -- the default is in place from the scout's
+    first day on staff, i.e. from hire. A user assignment always
+    wins: only unassigned scouts are touched."""
     from game_classes import StaffRole
     user_team = getattr(gm, 'user_team', None)
     if user_team is None:
@@ -236,18 +290,21 @@ def ensure_default_pro_beats(gm):
     if regions is None:
         gm.scout_region_assignments = regions = {}
     euro_slot = 0
+    amateur_slot = 0
     for s in getattr(user_team, 'staff', None) or []:
         try:
             if not is_scout(s):
                 continue
-            if getattr(s, 'id', None) in regions:
-                continue
             role = getattr(s, 'role', None)
-            if role in (StaffRole.HEAD_SCOUT, StaffRole.AMATEUR_SCOUT):
-                continue
-            beat = _default_beat_for_role(role, euro_slot)
+            # Slots advance over every scout of the role (assigned or
+            # not) so defaults stay spread across regions.
+            beat = _default_beat_for_role(role, euro_slot, amateur_slot)
             if role == StaffRole.EUROPEAN_SCOUT:
                 euro_slot += 1
+            elif role == StaffRole.AMATEUR_SCOUT:
+                amateur_slot += 1
+            if getattr(s, 'id', None) in regions:
+                continue
             if beat:
                 regions[getattr(s, 'id')] = beat
         except Exception:
@@ -289,11 +346,11 @@ def process_pro_scouting(gm):
         pool = pro_beat_pool(league, region)
         if not pool:
             continue
-        # Prefer players with thin reports; one report per player, first
-        # scout to file owns it.
-        pool = sorted(pool, key=lambda p: reports.get(p.id).viewings
-                      if p.id in reports else -1)
-        player = random.choice(pool[:40])
+        # Deepen thin reports or open new files (pick_scout_target);
+        # one report per player, first scout to file owns it.
+        player = pick_scout_target(pool, reports)
+        if player is None:
+            continue
         if player.id not in reports:
             reports[player.id] = ScoutingReport(player=player, scout=scout)
         reports[player.id].update_report(player, scout)

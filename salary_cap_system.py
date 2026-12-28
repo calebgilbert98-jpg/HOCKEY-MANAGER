@@ -32,10 +32,45 @@ DEFAULT_CAP = 104_000_000          # 2026-27 NHL cap (modern day)
 #: day-advance gate (_floor_compliance_blocker) and AI auto-compliance
 #: enforce it. D46 (Wave B).
 SALARY_CAP_FLOOR = 78_000_000
+#: Floor as a fraction of the ceiling (78/104; cap_ecosystem agrees).
+#: The floor must track the ceiling: a fixed $78M floor is impossible
+#: under a $70M custom cap (floor above ceiling = no legal payroll)
+#: and stale once the cap rises to $113.5M. A cap above MAX_CAP is
+#: the cap-disabled sentinel (main.py sets 999,999,999) -- no floor.
+FLOOR_RATIO = 0.75
+
+
+def salary_floor_for_cap(cap) -> int:
+    """Salary floor for a given ceiling. 0 when the cap is disabled."""
+    try:
+        cap = int(cap or 0)
+    except Exception:
+        cap = 0
+    if cap <= 0:
+        cap = DEFAULT_CAP
+    if cap > MAX_CAP:
+        return 0
+    return int(round(cap * FLOOR_RATIO))
+
+
+def salary_floor_for_team(team) -> int:
+    """This club's floor, from its own (league-synced) ceiling."""
+    try:
+        return salary_floor_for_cap(
+            int(getattr(team, "salary_cap", DEFAULT_CAP) or DEFAULT_CAP))
+    except Exception:
+        return int(SALARY_CAP_FLOOR)
 MIN_CAP = 70_000_000              # Floor sanity bound
 MAX_CAP = 200_000_000             # Ceiling sanity bound
 MIN_GROWTH = 0.02                 # 2% minimum annual growth
 MAX_GROWTH = 0.04                 # 4% maximum annual growth
+
+# Cap eras (lane F): annual ceiling growth by commissioner preset,
+# matching cap_ecosystem.ERA_PRESETS. "growth" is the historical
+# behaviour (2-4% random, 10% flat year); flat/inflation are
+# deterministic so the preset effect is legible in the cap path.
+CAP_ERAS = ("flat", "growth", "inflation")
+CAP_ERA_GROWTH = {"flat": 0.0, "inflation": 0.06}
 
 # Announced future caps (league + NHLPA, Jan 2025): season_year -> cap.
 # advance_cap_year() honors these before falling back to 2-4% growth.
@@ -135,9 +170,10 @@ class SalaryCapSystem:
     """
 
     def __init__(self, initial_cap: int = DEFAULT_CAP,
-                 seed: Optional[int] = None):
+                 seed: Optional[int] = None, era: str = "growth"):
         self.current_cap: int = max(MIN_CAP, min(MAX_CAP, int(initial_cap)))
         self.initial_cap: int = self.current_cap
+        self.era: str = era if era in CAP_ERAS else "growth"
         self.cap_history: List[Dict] = []   # [{season, cap, growth_pct}]
         self.market_comps: List[MarketComp] = []
         self._rng = random.Random(seed)
@@ -160,6 +196,21 @@ class SalaryCapSystem:
                 "season": season_year,
                 "cap": new_cap,
                 "growth_pct": round(actual_growth * 100, 2),
+            })
+        elif getattr(self, "era", "growth") in CAP_ERA_GROWTH:
+            # Commissioner cap era overrides the growth draw (but not
+            # an announced cap above: that is a signed league path).
+            growth = CAP_ERA_GROWTH[self.era]
+            new_cap = int(self.current_cap * (1 + growth))
+            new_cap = max(MIN_CAP, min(MAX_CAP, new_cap))
+            new_cap = round(new_cap / 100_000) * 100_000
+            actual_growth = (new_cap - self.current_cap) / self.current_cap
+            self.current_cap = new_cap
+            self.cap_history.append({
+                "season": season_year,
+                "cap": new_cap,
+                "growth_pct": round(actual_growth * 100, 2),
+                "era": self.era,
             })
         else:
             roll = self._rng.random()
@@ -297,6 +348,7 @@ class SalaryCapSystem:
             "current_cap": self.current_cap,
             "initial_cap": self.initial_cap,
             "cap_history": list(self.cap_history),
+            "era": getattr(self, "era", "growth"),
             "market_comps": [c.to_dict() for c in self.market_comps],
         }
 
@@ -306,6 +358,8 @@ class SalaryCapSystem:
         obj = cls(initial_cap=int(d.get("current_cap", DEFAULT_CAP)))
         obj.initial_cap = int(d.get("initial_cap", obj.current_cap))
         obj.cap_history = list(d.get("cap_history", []))
+        # Old saves have no era: growth = historical behaviour.
+        obj.era = d.get("era") if d.get("era") in CAP_ERAS else "growth"
         obj.market_comps = [MarketComp.from_dict(c)
                             for c in d.get("market_comps", [])]
         return obj
@@ -459,26 +513,42 @@ def base_ask_dollars(ovr100: int, age: int, on_elc: bool = False,
     # (~$0.41-0.46M/point) keeps every ovr-adjacent step inside the
     # $0.6M budget at every age, goalie nudge included.
     base = core
-    if age <= 25 and ovr100 < 89:
+    if ovr100 < 89:
+        # Gate D (2026-12-25): age bands blended, not stepped. The hard
+        # edges doubled a 75 OVR ask on his 26th birthday ($3.4M at 25
+        # -> $7.0M at 27, C) and halved it at 33 -- extension timing
+        # around a birthday was worth millions. Youth anchor holds
+        # through 24, blends to prime by 28; prime holds through 31,
+        # blends to veteran by 34. Band formulas unchanged.
         if ovr100 <= 74:
-            f = (ovr100 - 62) / 28
-            f = max(0.0, min(1.0, f))
-            base = 1_200_000 + 3_800_000 * f
+            f = max(0.0, min(1.0, (ovr100 - 62) / 28))
+            _youth = 1_200_000 + 3_800_000 * f
+            try:
+                _vlo = int(league_minimum_salary())
+            except Exception:
+                _vlo = 775_000
+            _vet = _vlo + (3_750_000 - _vlo) * f
         else:
             _y74 = 1_200_000 + 3_800_000 * (12 / 28)
-            base = _y74 + (ovr100 - 74) * (9_000_000 - _y74) / 15
-    elif age >= 33 and ovr100 < 89:
-        try:
-            _vlo = int(league_minimum_salary())
-        except Exception:
-            _vlo = 775_000
-        if ovr100 <= 74:
-            f = (ovr100 - 62) / 28
-            f = max(0.0, min(1.0, f))
-            base = _vlo + (3_750_000 - _vlo) * f
-        else:
+            _youth = _y74 + (ovr100 - 74) * (9_000_000 - _y74) / 15
+            try:
+                _vlo = int(league_minimum_salary())
+            except Exception:
+                _vlo = 775_000
             _v74 = _vlo + (3_750_000 - _vlo) * (12 / 28)
-            base = _v74 + (ovr100 - 74) * (9_000_000 - _v74) / 15
+            _vet = _v74 + (ovr100 - 74) * (9_000_000 - _v74) / 15
+        if age <= 24:
+            base = _youth
+        elif age < 28:
+            _t = (age - 24) / 4.0
+            base = _youth * (1 - _t) + core * _t
+        elif age <= 31:
+            base = core
+        elif age < 34:
+            _t = (age - 31) / 3.0
+            base = core * (1 - _t) + _vet * _t
+        else:
+            base = _vet
 
     # Generation is position-blind; the established estimate carries a
     # small positional nudge and the ask matches it.
@@ -488,6 +558,478 @@ def base_ask_dollars(ovr100: int, age: int, on_elc: bool = False,
     elif _pos.startswith("C"):
         base *= 1.05
     return int(base)
+
+
+def base_ask_cap_pct(ovr100: int, age: int, on_elc: bool = False,
+                     position: str = "", current_cap: int = None) -> float:
+    """Base ask as a fraction of the cap, for demand_for().
+
+    S2 clear miss: every caller divided base_ask_dollars by the LIVE
+    cap and demand_for multiplied by the live cap again -- the two
+    cancelled, so asks were frozen at 2026 dollars while the cap grew
+    104->126.8M by 2031 (+22%) and the 75% floor outran payrolls.
+    Bands are calibrated to the 2026 $104M cap, so divide by that;
+    demand_for then scales the ask with the live cap. ELC-band asks
+    are already season-scheduled dollars, so they divide by the live
+    cap (no double inflation)."""
+    dollars = base_ask_dollars(ovr100, age, on_elc, position)
+    try:
+        age_i = int(age)
+    except Exception:
+        age_i = 27
+    if age_i <= 22 and not on_elc and current_cap:
+        return dollars / int(current_cap)
+    return dollars / _ASK_BAND_CAP
+
+
+# ---------------------------------------------------------------------------
+# Perceived-value pricing (beta11 lane A, 2026-12-26; Caleb delegated the
+# salary/ironman taste calls to the lead dev -- reversible constants below).
+#
+# Before: every ask priced off the player's TRUE overall, so salary was a
+# side channel for sealed talent (qa_beta10_laneC: partial r(salary,true |
+# displayed,age) .473 pooled midband, salary-residual quartile spread
+# 6.37 ovr). Now asks price off a PUBLIC perceived value:
+#
+#   perceived = 75 + MARKET_SHRINK * (public_belief - 75) + performance_adj
+#   pricing   = perceived + agent_noise        (seeded per player+age)
+#
+# public_belief is the market consensus read: scouting_profiles belief at
+# JPA 9 (the league-book eye -- worse than a typical club head scout,
+# mean JPA ~13), never own-team exact, so an extension ask cannot leak
+# truth to a rival scout either. performance_adj is public production
+# (points/GP or SV%), bounded and sample-shrunk. agent_noise is the
+# idiosyncratic part of a real market (agent, timing, comparables,
+# bidding): seeded-stable within a player's age-year so the ask does not
+# flicker or re-roll between calls, fresh next year.
+#
+# Calibration (qa_beta11_laneA/calib.py on 20,719 lane-C rows +
+# paired_salary.py same-league trial, seed 9999, 736 NHL roster players,
+# JPA13 display): perceived~true R2 .52 (target .50-.70), log-ask ~
+# perceived+age R2 .69, partial r .713 (ask off truth) -> .394, quartile
+# spread 8.81 -> 4.56 ovr; mean roster ask $5.43M -> $4.88M (top-end
+# compression is the honest cost of fog pricing; FA-pool mean ask rises
+# as depth is no longer priced at sealed replacement level).
+# Generation-time slot salaries are NOT repriced here
+# (roster generation is another lane); they roll off as new deals sign.
+# ---------------------------------------------------------------------------
+MARKET_BELIEF_JPA = 9          # public consensus eye (1-20 scale)
+MARKET_SHRINK = 0.85           # shrink belief deviation toward 75
+MARKET_AGENT_NOISE_SD = 3.5    # ovr points, seeded per player+age
+MARKET_PERF_MAX = 2.5          # bound on performance adjustment (ovr)
+
+_market_scout = None
+_agent_noise_cache = {}
+
+
+def _public_belief_overall(player) -> float:
+    """Market consensus overall: JPA-7 belief, never exact."""
+    global _market_scout
+    try:
+        from scouting_profiles import belief_overall
+        if _market_scout is None:
+            from types import SimpleNamespace
+            _market_scout = SimpleNamespace(
+                full_name="Market Consensus", role="PROFESSIONAL_SCOUT",
+                judging_player_ability=MARKET_BELIEF_JPA * 5)
+        # Market eye keeps the prime-age centre: an agent's ask must
+        # not collapse because his client is currently unsigned (the
+        # GM scout prior in scouting_profiles is pool-conditional).
+        return float(belief_overall(player, scout=_market_scout,
+                                    prior_mu=75.0))
+    except Exception:
+        # Fail closed + loud (pass-2 lane C): market prior centre,
+        # never sealed truth -- a belief failure used to price the
+        # ask exactly off true overall.
+        import logging
+        logging.getLogger(__name__).exception(
+            "_public_belief_overall failed for %s; using prior centre",
+            getattr(player, "full_name", "?"))
+        return 75.0
+
+
+def _performance_adj(player) -> float:
+    """Public production vs positional expectation, in ovr points.
+
+    Bounded +/-MARKET_PERF_MAX and shrunk by sample size; 0 with no
+    meaningful sample (prospects, season start). This is information
+    every club and the user can see on the stats page -- pricing it in
+    is not a fog leak."""
+    try:
+        pos = str(getattr(getattr(player, "primary_position", None),
+                          "value", "") or "").upper()
+        st = getattr(player, "stats", None)
+        # Authoritative season totals live on the flat Player fields;
+        # .stats is the secondary store (advanced_metrics mirror).
+        gp = max(int(getattr(player, "games_played", 0) or 0),
+                 int(getattr(st, "games_played", 0) or 0))
+        if pos.startswith("G"):
+            if gp < 10:
+                return 0.0
+            sv = float(getattr(st, "save_percentage", 0) or 0)
+            if sv <= 0:
+                sa = float(getattr(st, "shots_against", 0) or 0)
+                sv = (float(getattr(st, "saves", 0) or 0) / sa
+                      if sa > 0 else 0.0)
+            if sv <= 0:
+                return 0.0
+            adj = (sv - 0.905) * 120.0
+            return max(-MARKET_PERF_MAX, min(
+                MARKET_PERF_MAX, adj * gp / (gp + 20.0)))
+        if gp < 10:
+            return 0.0
+        pts = max(int(getattr(player, "points", 0) or 0),
+                  int(getattr(st, "points", 0) or 0))
+        ppg = float(pts) / gp
+        if pos in ("D", "LD", "RD"):
+            adj = (ppg - 0.32) * 5.0
+        else:
+            adj = (ppg - 0.55) * 4.0
+        return max(-MARKET_PERF_MAX, min(
+            MARKET_PERF_MAX, adj * gp / (gp + 25.0)))
+    except Exception:
+        return 0.0
+
+
+def perceived_value_overall(player) -> float:
+    """What the market believes this player is (public belief +
+    performance), on the 1-100 scale. The pricing input for asks --
+    NOT the sealed true overall."""
+    belief = _public_belief_overall(player)
+    return 75.0 + MARKET_SHRINK * (belief - 75.0) + _performance_adj(player)
+
+
+def _agent_noise(player) -> float:
+    """Seeded-stable market idiosyncrasy for this player this age-year."""
+    try:
+        pid = getattr(player, "id", None) or getattr(
+            player, "full_name", "?")
+        age = int(getattr(player, "age", 27) or 27)
+        key = (str(pid), age)
+        v = _agent_noise_cache.get(key)
+        if v is None:
+            v = random.Random(
+                f"market-ask|{pid}|{age}").gauss(
+                    0.0, MARKET_AGENT_NOISE_SD)
+            # Seeded-pure memo; cap lowered 65536->16384 (pass-3
+            # RSS slope) with oldest-half eviction.  Bit-identical.
+            if len(_agent_noise_cache) >= 16384:
+                for _old in list(_agent_noise_cache)[:8192]:
+                    del _agent_noise_cache[_old]
+            _agent_noise_cache[key] = v
+        return v
+    except Exception:
+        return 0.0
+
+
+def market_pricing_overall(player) -> int:
+    """Overall fed to the ask curve: perceived value + agent noise,
+    clamped to the curve's sane range. Same player, same age-year ->
+    same ask on every path (user talks, AI FA, extensions, UI)."""
+    try:
+        v = perceived_value_overall(player) + _agent_noise(player)
+    except Exception:
+        v = 75.0
+    return int(round(max(40.0, min(99.0, v))))
+
+
+def salary_prior_weight(player, perceiver_team=None) -> float:
+    """Bounded weight an AI valuation may put on the salary signal.
+
+    Salary now mostly encodes public belief + performance, so it is a
+    legitimate market prior -- but capped at 15% and decaying with how
+    much the perceiver actually knows: filed-report viewings and games
+    played this season both shrink it toward 0. Own players: exact
+    knowledge, no prior. Never raises."""
+    try:
+        from scouting_profiles import is_own_player, _report_viewings
+        if perceiver_team is not None and is_own_player(
+                player, perceiver_team):
+            return 0.0
+        viewings = _report_viewings(player, perceiver_team)
+    except Exception:
+        viewings = 0
+    try:
+        gp = max(int(getattr(player, "games_played", 0) or 0),
+                 int(getattr(getattr(player, "stats", None),
+                             "games_played", 0) or 0))
+    except Exception:
+        gp = 0
+    w = 0.15 / (1.0 + viewings / 3.0) / (1.0 + gp / 40.0)
+    return max(0.0, min(0.15, w))
+
+
+# ---------------------------------------------------------------------------
+# Generation-stock perceived pricing (prompt-pack lane C second pass,
+# 2026-12-27; supersedes the first-pass idiosyncrasy noise).
+#
+# Root cause of the remaining salary leak (partial r(salary,true|
+# displayed,age) .527/.513 at JPA13 after sd=0.35 noise): day-one
+# salary was truth-priced twice over -- determine_contract_info gated
+# category/factor on player.overall_rating(), and slot generation
+# best-of-12 selected/steered candidates by that truth-priced salary
+# fit, erasing contract idiosyncrasy. Noise on a truth price only
+# dilutes the side channel; it does not close it.
+#
+# Now generation salary derives from PERCEIVED/public inputs only:
+#   pricing_ovr = mu + GEN_PRICING_EXPAND*(perceived - mu)
+#                 + agent_noise + pedigree_adj
+# where mu/perceived use the card-visible age/status prior
+# (scouting_profiles.belief_prior_mu) through the market-consensus
+# eye, perceived adds public performance, agent_noise is the seeded
+# market idiosyncrasy asks already use, pedigree_adj reads the
+# public draft_position label, and a position multiplier mirrors
+# base_ask_dollars. The CONTRACT_VALUES gates then price that
+# perceived overall (determine_contract_info pricing_overall=, which
+# never reads sealed truth), term/two-way/AHL money/clauses follow
+# the same perceived category, and each NHL club's non-ELC money is
+# rescaled to its PUBLIC payroll posture (real_cap_data target x
+# GEN_PAYROLL_TARGET_SCALE, calibrated to the pre-change payroll
+# mean) -- not to the truth-priced slot sum. FA/org/draft pools price
+# raw perceived. Slot generation no longer selects/steers/commits by
+# salary fit (database_generator), so no truth-priced salary feeds
+# back into who is generated.
+#
+# GEN_PRICING_EXPAND=1.10 partially undoes belief shrinkage
+# (k~0.78 x MARKET_SHRINK 0.85) so salary dispersion/star-money
+# shape survives perceived pricing -- the first-pass probe's
+# ask-curve reprice destroyed it (max $11.2M, zero >=$14M) because
+# the ask curve, not perceived pricing itself, compresses the top.
+# Probe: qa_promptpack_laneC/probe_secondpass.py (both census seeds).
+# ---------------------------------------------------------------------------
+GEN_PRICING_EXPAND = 1.10
+GEN_PAYROLL_TARGET_SCALE = 0.96
+
+
+def _pedigree_adj(player) -> float:
+    """Public draft pedigree in pricing-ovr points (draft_position
+    label / draft_round only; generation deals it age-only)."""
+    try:
+        rnd = int(getattr(player, "draft_round", 0) or 0)
+    except Exception:
+        rnd = 0
+    if not rnd:
+        import re as _re
+        label = str(getattr(player, "draft_position", "") or "")
+        m = _re.search(r"Round\s*(\d+)", label)
+        if m:
+            rnd = int(m.group(1))
+        elif "Undrafted" in label:
+            return -1.0
+        else:
+            return 0.0
+    return {1: 1.5, 2: 0.75, 3: 0.25}.get(rnd, -0.5)
+
+
+def generation_pricing_overall(player) -> float:
+    """Perceived overall a day-one contract is priced from.
+
+    Public inputs only: age/status prior centre, market-consensus
+    belief, observed performance, draft pedigree, seeded agent
+    noise. On belief-machinery failure it falls back to the prior
+    centre -- never to sealed truth."""
+    try:
+        from scouting_profiles import belief_overall, belief_prior_mu
+        mu = float(belief_prior_mu(player))
+        global _market_scout
+        if _market_scout is None:
+            from types import SimpleNamespace
+            _market_scout = SimpleNamespace(
+                full_name="Market Consensus", role="PROFESSIONAL_SCOUT",
+                judging_player_ability=MARKET_BELIEF_JPA * 5)
+        belief = float(belief_overall(player, scout=_market_scout,
+                                      prior_mu=mu))
+    except Exception:
+        mu, belief = 75.0, 75.0
+    perceived = mu + MARKET_SHRINK * (belief - mu) + _performance_adj(player)
+    return (mu + GEN_PRICING_EXPAND * (perceived - mu)
+            + _agent_noise(player) + _pedigree_adj(player))
+
+
+def _gen_position_mult(player) -> float:
+    pos = str(getattr(getattr(player, "primary_position", None),
+                      "value", "") or "").upper()
+    if pos.startswith("G"):
+        return 1.10
+    if pos.startswith("C"):
+        return 1.05
+    return 1.0
+
+
+def _gen_contract_terms(player, skill_tier="NHL_DEPTH"):
+    """(pricing_ovr, raw_salary, years_remaining, two_way, ahl_salary)
+    priced perceived-only, seeded-stable per player+age."""
+    from player_generator import PlayerGenerator, aged_years_remaining
+    age = int(getattr(player, "age", 27) or 27)
+    pid = getattr(player, "id", None) or getattr(player, "full_name", "?")
+    pricing = generation_pricing_overall(player)
+    rng = random.Random(f"gen-perceived|{pid}|{age}")
+    sal, yrs, two_way, ahl_sal = PlayerGenerator().determine_contract_info(
+        player, skill_tier, pricing_overall=pricing, rng=rng)
+    if age > 24 and "AHL" not in str(skill_tier):
+        sal = int(sal * _gen_position_mult(player))
+    years = aged_years_remaining(
+        yrs, age, sal,
+        rng=random.Random(f"gen-perceived-term|{pid}|{age}"))
+    return pricing, int(sal), int(years), bool(two_way), int(ahl_sal)
+
+
+def _assign_gen_contract(player, terms, salary, with_clause=False) -> None:
+    pricing, _raw, years, two_way, ahl_sal = terms
+    c = getattr(player, "contract", None)
+    if c is None:
+        return
+    age = int(getattr(player, "age", 27) or 27)
+    try:
+        floor_sal = int(league_minimum_salary())
+    except Exception:
+        floor_sal = 850_000
+    ceil_sal = int(DEFAULT_CAP * 0.20)
+    if age <= 24:
+        try:
+            ceil_sal = min(ceil_sal, int(elc_max_salary(3 if age <= 21 else 2)))
+        except Exception:
+            pass
+    sal = int(round(float(salary) / 25_000.0) * 25_000)
+    c.salary = max(floor_sal, min(ceil_sal, sal))
+    c.years_remaining = years
+    c.two_way = two_way
+    c.ahl_salary = ahl_sal
+    # Clauses follow perceived leverage + public UFA eligibility,
+    # never the truth-gated clause_demand_score generation used to
+    # stamp in _generate_contract.
+    c.no_trade_clause = False
+    c.no_movement_clause = False
+    c.modified_ntc_teams = 0
+    c.no_trade_list = []
+    c.ntc_waiver_for = ""
+    if with_clause:
+        try:
+            svc = int(getattr(player, "seasons_played", 0) or 0)
+        except Exception:
+            svc = 0
+        if age >= 27 or svc >= 7:
+            demand = 0.45 if pricing >= 85 else (
+                0.25 if pricing >= 80 else 0.10)
+            if age >= 32:
+                demand += 0.25
+            elif age >= 29:
+                demand += 0.15
+            pid = getattr(player, "id", None) or getattr(
+                player, "full_name", "?")
+            rng = random.Random(f"gen-perceived-clause|{pid}|{age}")
+            if rng.random() < demand * 0.95:
+                if pricing >= 86 and rng.random() < 0.35:
+                    c.no_movement_clause = True
+                elif rng.random() < 0.55:
+                    c.no_trade_clause = True
+                    c.modified_ntc_teams = rng.choice(
+                        [8, 10, 12, 15, 16, 20])
+                else:
+                    c.no_trade_clause = True
+
+
+def _public_payroll_target(team):
+    """Day-one payroll target from public club posture, or None for
+    a club real_cap_data does not know (synthetic callers only;
+    generated NHL clubs are all known)."""
+    try:
+        import real_cap_data as _rcd
+        key = _rcd._team_key(team)
+        if key not in _rcd.DEAD_CAP_2026_27:
+            return None
+        return int(GEN_PAYROLL_TARGET_SCALE * (
+            DEFAULT_CAP - _rcd.total_dead_cap(key)
+            - _rcd.target_cap_room(key)))
+    except Exception:
+        return None
+
+
+def _reprice_roster(team) -> None:
+    roster = list(getattr(team, "roster", None) or [])
+    rows = [(p, _gen_contract_terms(p)) for p in roster]
+    if not rows:
+        return
+    target = _public_payroll_target(team)
+    if target is None:
+        # Unknown/synthetic club: no public posture exists, preserve
+        # its current payroll total (first-pass behaviour). Generated
+        # NHL clubs never take this branch.
+        target = sum(int(getattr(getattr(p, "contract", None),
+                                 "salary", 0) or 0) for p in roster)
+    elc = [(p, t) for p, t in rows if int(getattr(p, "age", 27) or 27) <= 24]
+    non = [(p, t) for p, t in rows if int(getattr(p, "age", 27) or 27) > 24]
+    for p, t in elc:
+        _assign_gen_contract(p, t, t[1], with_clause=True)
+    if not non:
+        return
+    elc_total = sum(int(p.contract.salary) for p, _t in elc)
+    non_target = max(0, target - elc_total)
+    try:
+        floor_sal = int(league_minimum_salary())
+    except Exception:
+        floor_sal = 850_000
+    ceil_sal = int(DEFAULT_CAP * 0.20)
+    scaled = [float(t[1]) for _p, t in non]
+    for _ in range(3):
+        cur = sum(scaled)
+        if cur <= 0:
+            break
+        f = non_target / cur
+        scaled = [max(floor_sal, min(ceil_sal, v * f)) for v in scaled]
+    rounded = [max(floor_sal, min(ceil_sal,
+                   int(round(v / 25_000.0) * 25_000))) for v in scaled]
+    residual = non_target - sum(rounded)
+    for i in sorted(range(len(rounded)), key=lambda i: -rounded[i]):
+        if not residual:
+            break
+        room = (ceil_sal - rounded[i]) if residual > 0 else (
+            rounded[i] - floor_sal)
+        step = max(-room, min(room, residual))
+        rounded[i] += step
+        residual -= step
+    for (p, t), sal in zip(non, rounded):
+        _assign_gen_contract(p, t, sal, with_clause=True)
+
+
+def apply_generation_perceived_salaries(teams, free_agents=None,
+                                        draft_prospects=None) -> None:
+    """Price every day-one contract from perceived/public inputs.
+
+    NHL roster (rescaled to public club posture), org AHL/prospect
+    pools, free agents and draft prospects (raw perceived). Talent
+    quotas are untouched -- this runs after assembly/rarity and
+    reads no sealed truth beyond the scout-belief channel itself.
+    Raises on failure so the generation call site can log it rather
+    than silently leaving truth-priced deals in place."""
+    for team in teams or []:
+        if getattr(team, "league_name", "") not in (
+                "", "National Hockey League"):
+            continue
+        _reprice_roster(team)
+        for p in list(getattr(team, "ahl_roster", None) or []):
+            t = _gen_contract_terms(p, "AHL_VETERAN")
+            _assign_gen_contract(p, t, t[1])
+        for p in list(getattr(team, "prospects", None) or []):
+            t = _gen_contract_terms(p)
+            _assign_gen_contract(p, t, t[1])
+    for p in list(free_agents or []):
+        t = _gen_contract_terms(p)
+        _assign_gen_contract(p, t, t[1], with_clause=True)
+    for p in list(draft_prospects or []):
+        # Unsigned draft pool: reprice the ELC-band salary perceived,
+        # keep the generated term structure (age-only ELC table).
+        _yrs = getattr(getattr(p, "contract", None),
+                       "years_remaining", None)
+        t = _gen_contract_terms(p)
+        _assign_gen_contract(p, t, t[1])
+        if _yrs is not None:
+            p.contract.years_remaining = _yrs
+
+
+# Back-compat name (first-pass idiosyncrasy pass; semantics are now
+# perceived pricing above).
+apply_generation_salary_idiosyncrasy = apply_generation_perceived_salaries
 
 
 def elc_max_salary(contract_years=3, season_year=None) -> int:
@@ -536,6 +1078,10 @@ AHL_CHL_FIRST_ROUND_ONLY = True
 
 def _season_year_or_current(season_year=None) -> int:
     """Normalize a season_year; None infers from today's date."""
+    if type(season_year) is int:
+        # Pass8 laneC perf: int(int) is identity; bool (type is not
+        # int) and other numerics keep the conversion path below.
+        return season_year
     if season_year is not None:
         try:
             return int(season_year)
@@ -822,6 +1368,47 @@ def max_contract_term(is_extension: bool) -> int:
     return MAX_TERM_RESIGN if is_extension else MAX_TERM_EXTERNAL
 
 
+def apply_extension_terms(contract, salary, years):
+    """Record an agreed extension WITHOUT rewriting the current deal.
+
+    Real NHL: an extension signed in the final year starts when the
+    current contract expires -- the current cap hit stands until then.
+    The old immediate rewrite let a club extend an expiring $10M star
+    at 7x$6M in October and spend the freed $4M that same season
+    (exploit lane 2026-12-25). With >=1 year remaining the new terms
+    park as pending_* on the contract (save/load dumps contract
+    __dict__, so they persist) and age_one_year activates them at
+    expiry. An already-expired deal (years_remaining<=0, e.g. unsigned
+    RFA) takes the new terms immediately. Returns "pending"/"immediate".
+    """
+    salary, years = int(salary), int(years)
+    # Root terms validation (lane2 round 3): callers validated, the
+    # mutation didn't -- negative salary / 99-year terms parked fine.
+    if salary <= 0 or not (1 <= years <= MAX_TERM_RESIGN):
+        raise ValueError(
+            f"illegal extension terms: ${salary:,} x {years}y")
+    if int(getattr(contract, "pending_extension_years", 0) or 0) > 0:
+        raise ValueError("an extension is already signed")
+    if int(getattr(contract, "years_remaining", 0) or 0) >= 1:
+        contract.pending_extension_salary = salary
+        contract.pending_extension_years = years
+        contract.pending_extension_base_salary = int(
+            getattr(contract, "salary", 0) or 0)
+        return "pending"
+    contract.salary = salary
+    contract.years_remaining = years
+    contract.pending_extension_salary = 0
+    contract.pending_extension_years = 0
+    contract.pending_extension_base_salary = 0
+    return "immediate"
+
+
+def has_pending_extension(player) -> bool:
+    c = getattr(player, "contract", None)
+    return bool(c is not None
+                and int(getattr(c, "pending_extension_years", 0) or 0) > 0)
+
+
 def _on_waiver_wire(p) -> bool:
     """True while a player sits on the waiver wire awaiting clearing."""
     try:
@@ -862,9 +1449,29 @@ def _contract_aav(p) -> int:
         contract = getattr(p, "contract", None)
         if contract is None:
             return 0
-        hit = int(getattr(contract, "salary", 0) or 0)
-        hit += int(getattr(contract, "signing_bonus", 0) or 0)
-        hit -= int(getattr(p, "retained_amount", 0) or 0)
+        # An expired deal (years_remaining <= 0: unsigned RFA holdout,
+        # non-tendered farm hand) is not a cap charge -- real NHL, and
+        # the old read billed clubs for dead contracts (VAN 2033: its
+        # entire $1.12M buried charge was one expired AHL deal). A
+        # missing years field (synthetic/test players) reads active.
+        _yrs = getattr(contract, "years_remaining", None)
+        if _yrs is not None:
+            # Pass9 laneC perf: int fast paths; bool/float/str keep
+            # the int(x or 0) conversion exactly (microbench -32%).
+            if type(_yrs) is int:
+                if _yrs <= 0:
+                    return 0
+            elif int(_yrs or 0) <= 0:
+                return 0
+        _sal = getattr(contract, "salary", 0)
+        hit = _sal if type(_sal) is int and _sal > 0 \
+            else max(0, int(_sal or 0))
+        _bon = getattr(contract, "signing_bonus", 0)
+        hit += _bon if type(_bon) is int and _bon > 0 \
+            else max(0, int(_bon or 0))
+        _ret = getattr(p, "retained_amount", 0)
+        hit -= _ret if type(_ret) is int and _ret > 0 \
+            else max(0, int(_ret or 0))
         return max(0, hit)
     except Exception:
         return 0
@@ -905,8 +1512,10 @@ def _expected_wire_charge(p) -> int:
             return 0
         if bool(getattr(contract, "two_way", False)):
             return 0
-        hit = int(getattr(contract, "salary", 0) or 0)
-        hit -= int(getattr(p, "retained_amount", 0) or 0)
+        # AAV (salary + signing bonus - retained), same as the minor-
+        # league charge: salary-only undercounted bonus-heavy deals
+        # and let an over-cap club pass the day gate on the wire.
+        hit = _contract_aav(p)
         try:
             _bury = burial_exemption()
         except Exception:
@@ -914,6 +1523,17 @@ def _expected_wire_charge(p) -> int:
         return max(0, hit - _bury)
     except Exception:
         return 0
+
+
+def _unique_roster_players(team):
+    """(roster, ahl) de-duped by identity, roster wins: one body
+    listed twice is charged once, not twice."""
+    # Pass8 laneC perf: dict-comp identity dedupe, identical to the
+    # seen-set loop (first-occurrence order, roster wins over AHL).
+    roster_d = {id(p): p for p in (getattr(team, "roster", None) or [])}
+    ahl_d = {id(p): p for p in (getattr(team, "ahl_roster", None) or [])
+             if id(p) not in roster_d}
+    return list(roster_d.values()), list(ahl_d.values())
 
 
 def compliance_charge(team) -> int:
@@ -927,13 +1547,14 @@ def compliance_charge(team) -> int:
     """
     try:
         total = 0
-        for p in (getattr(team, "roster", None) or []):
+        _roster, _ahl = _unique_roster_players(team)
+        for p in _roster:
             try:
                 total += (_expected_wire_charge(p) if _on_waiver_wire(p)
                           else _active_roster_hit(p))
             except Exception:
                 continue
-        for p in (getattr(team, "ahl_roster", None) or []):
+        for p in _ahl:
             try:
                 total += minor_league_cap_charge(p)
             except Exception:
@@ -943,10 +1564,61 @@ def compliance_charge(team) -> int:
         return 0
 
 
+def player_aav(p) -> int:
+    """Public AAV: salary + signing bonus - retained (the cap hit).
+
+    Every AI signing/promotion/trade affordability check must price a
+    player at this, never at bare contract.salary: the bonus is cap
+    money too, and a salary-only read understates the charge the day
+    gate will enforce."""
+    return _contract_aav(p)
+
+
+def gate_charge(team) -> int:
+    """The exact charge the day gate enforces: compliance_charge minus
+    the cap-exempt emergency-filler charge. AI affordability checks
+    that compare against anything else (roster salaries only, raw
+    total) systematically overshoot by the buried + dead-cap money
+    they ignored -- by 2033 in the native soak that was $10-26M of
+    buyout dead cap per club, and clubs signed to the cap on a
+    roster-salary basis landed $10M+ over at the gate."""
+    try:
+        filler = 0
+        for p in (getattr(team, "roster", None) or []):
+            if getattr(p, "emergency_filler", False):
+                filler += _contract_aav(p)
+        return max(0, int(compliance_charge(team) or 0) - filler)
+    except Exception:
+        return int(compliance_charge(team) or 0)
+
+
+def effective_ceiling(team) -> int:
+    """Cap + LTIR relief pool: the ceiling gate_charge must fit under."""
+    try:
+        cap = int(getattr(team, "salary_cap", DEFAULT_CAP) or DEFAULT_CAP)
+    except Exception:
+        cap = DEFAULT_CAP
+    try:
+        import ir_system as _irs
+        return cap + int(_irs.ltir_relief(team) or 0)
+    except Exception:
+        return cap
+
+
+def cap_headroom(team) -> int:
+    """Dollars a club can still add at the day gate (negative = over).
+
+    THE affordability number for AI signings, recalls, claims and
+    trade bids: effective_ceiling - gate_charge, i.e. buried one-way
+    money, buyout/retained dead cap and signing bonuses are already
+    spent. Roster-payroll arithmetic is not a substitute."""
+    return effective_ceiling(team) - gate_charge(team)
+
+
 def floor_space(team) -> int:
     """Cap payroll above the salary floor (negative when under it). D46."""
     try:
-        return int(total_cap_charge(team) or 0) - int(SALARY_CAP_FLOOR)
+        return int(total_cap_charge(team) or 0) - salary_floor_for_team(team)
     except Exception:
         return 0
 
@@ -993,9 +1665,10 @@ def roster_cap_charge(team) -> int:
     """
     try:
         total = 0
-        for p in (getattr(team, "roster", None) or []):
+        _roster, _ahl = _unique_roster_players(team)
+        for p in _roster:
             total += _active_roster_hit(p)
-        for p in (getattr(team, "ahl_roster", None) or []):
+        for p in _ahl:
             total += minor_league_cap_charge(p)
         return max(0, total)
     except Exception:
@@ -1006,9 +1679,20 @@ def in_game_buyout_charge(team, season_year=None) -> int:
     """Current-season buyout cap hits created by in-game buyouts."""
     try:
         hits = getattr(team, "buyout_cap_hits", None) or {}
+        norm = {}
+        for k, v in hits.items():
+            try:
+                norm[int(k)] = int(v or 0)
+            except Exception:
+                continue
+        if not norm:
+            return 0
         if season_year is None:
-            return int(sum(hits.values()))
-        return int(hits.get(season_year, 0) or 0)
+            season_year = int(getattr(team, "_cap_season_year", 0) or 0) \
+                or min(norm)
+        # Only THIS season's hit counts -- summing every future year
+        # charged a 6-year buyout six times over in year one.
+        return max(0, int(norm.get(int(season_year), 0) or 0))
     except Exception:
         return 0
 
@@ -1016,7 +1700,7 @@ def in_game_buyout_charge(team, season_year=None) -> int:
 def seeded_buyout_charge(team) -> int:
     """Seeded real-life 2026-27 buyout penalties (0 if cleared/expired)."""
     try:
-        return int(getattr(team, "real_buyout_cap", 0) or 0)
+        return max(0, int(getattr(team, "real_buyout_cap", 0) or 0))
     except Exception:
         return 0
 
@@ -1024,7 +1708,7 @@ def seeded_buyout_charge(team) -> int:
 def seeded_retained_charge(team) -> int:
     """Seeded real-life 2026-27 retained-salary penalties."""
     try:
-        return int(getattr(team, "real_retained_salary", 0) or 0)
+        return max(0, int(getattr(team, "real_retained_salary", 0) or 0))
     except Exception:
         return 0
 
@@ -1032,7 +1716,7 @@ def seeded_retained_charge(team) -> int:
 def seeded_overage_charge(team) -> int:
     """Seeded real-life 2026-27 bonus-overage penalties."""
     try:
-        return int(getattr(team, "real_bonus_overage", 0) or 0)
+        return max(0, int(getattr(team, "real_bonus_overage", 0) or 0))
     except Exception:
         return 0
 
@@ -1045,7 +1729,8 @@ def retained_charge(team) -> int:
     """
     try:
         ledger = getattr(team, "retained_salary", None) or []
-        return int(sum(int(e.get("amount", 0) or 0)
+        # Negative entries are corrupt/exploit data, never cap relief.
+        return int(sum(max(0, int(e.get("amount", 0) or 0))
                        for e in ledger
                        if int(e.get("seasons_remaining", 0) or 0) > 0))
     except Exception:
@@ -1057,7 +1742,8 @@ def retention_slots_used(team) -> int:
     try:
         ledger = getattr(team, "retained_salary", None) or []
         return sum(1 for e in ledger
-                   if int(e.get("seasons_remaining", 0) or 0) > 0)
+                   if int(e.get("seasons_remaining", 0) or 0) > 0
+                   and int(e.get("amount", 0) or 0) > 0)
     except Exception:
         return 0
 
@@ -1109,7 +1795,7 @@ def cap_breakdown(team, season_year=None) -> Dict:
     # (it is already included in the roster charge above).
     try:
         buried = sum(minor_league_cap_charge(p)
-                     for p in (getattr(team, "ahl_roster", None) or []))
+                     for p in _unique_roster_players(team)[1])
     except Exception:
         buried = 0
     # Cap dollars temporarily shed by players sitting on the waiver wire.
@@ -1143,11 +1829,97 @@ def cap_breakdown(team, season_year=None) -> Dict:
         "over_cap": (cap - total) < 0,
         # D46: salary-floor keys. under_floor mirrors over_cap so the
         # day-advance floor gate reads one dict.
-        "floor": int(SALARY_CAP_FLOOR),
-        "floor_space": total - int(SALARY_CAP_FLOOR),
-        "under_floor": total < int(SALARY_CAP_FLOOR),
+        "floor": salary_floor_for_cap(cap),
+        "floor_space": total - salary_floor_for_cap(cap),
+        "under_floor": total < salary_floor_for_cap(cap),
     }
 
+
+
+def planner_horizon_charges(team, season_year=0, horizon=3):
+    """Full-money committed charge per horizon year (fresh-audit lane D).
+
+    The planner previously summed roster contract.salary only, ignoring
+    buried one-way money, buyout/retained/seeded dead cap, signing and
+    performance bonuses, and signed-prospect commitments -- so its cap
+    horizon understated pressure exactly where clubs get squeezed.
+    This is THE planner money helper; components reuse the central
+    accounting above (player_aav / minor_league_cap_charge /
+    retained ledger / buyout ledger), never a parallel formula.
+
+    Returns a list (index = years ahead, 0..horizon) of dicts:
+    roster (AAV incl. signing bonus, net of retained_amount),
+    buried (AHL one-way charge), signed_prospects (full AAV of signed
+    prospects not already on roster/AHL -- a commitment, even though
+    central cap charge excludes prospects until they dress),
+    bonus (performance_bonus exposure: cushion/overage risk money,
+    excluded from central AAV), buyout (in-game ledger by season),
+    retained (in-game ledger by seasons_remaining), seeded (seeded
+    real-life buyout+retained+overage, current year only -- no term
+    fields exist, rollover clears them), total.
+
+    A contract counts in year h iff years_remaining > h. Defensive:
+    odd/missing fields read as 0, never raises.
+    """
+    def _yrs(p):
+        try:
+            return int(getattr(getattr(p, "contract", None),
+                               "years_remaining", 0) or 0)
+        except Exception:
+            return 0
+
+    def _perf(p):
+        try:
+            return max(0, int(getattr(getattr(p, "contract", None),
+                                      "performance_bonus", 0) or 0))
+        except Exception:
+            return 0
+
+    roster, ahl = _unique_roster_players(team)
+    seen = {id(p) for p in roster + ahl}
+    signed_prospects = []
+    for p in (getattr(team, "prospects", None) or []):
+        if id(p) not in seen and _yrs(p) > 0:
+            seen.add(id(p))
+            signed_prospects.append(p)
+    # Buyout ledger keyed by season-start year; resolve base year the
+    # same way in_game_buyout_charge does when caller passes none.
+    buyouts = {}
+    try:
+        for k, v in (getattr(team, "buyout_cap_hits", None) or {}).items():
+            buyouts[int(k)] = max(0, int(v or 0))
+    except Exception:
+        buyouts = {}
+    base_year = int(season_year or 0) or int(
+        getattr(team, "_cap_season_year", 0) or 0) or (
+        min(buyouts) if buyouts else 0)
+    retained_ledger = []
+    try:
+        for e in (getattr(team, "retained_salary", None) or []):
+            retained_ledger.append((
+                max(0, int(e.get("amount", 0) or 0)),
+                int(e.get("seasons_remaining", 0) or 0)))
+    except Exception:
+        retained_ledger = []
+    seeded = (seeded_buyout_charge(team) + seeded_retained_charge(team)
+              + seeded_overage_charge(team))
+    out = []
+    for h in range(max(0, int(horizon)) + 1):
+        row = {
+            "roster": sum(player_aav(p) for p in roster if _yrs(p) > h),
+            "buried": sum(minor_league_cap_charge(p)
+                          for p in ahl if _yrs(p) > h),
+            "signed_prospects": sum(
+                player_aav(p) for p in signed_prospects if _yrs(p) > h),
+            "bonus": sum(_perf(p) for p in roster + ahl + signed_prospects
+                         if _yrs(p) > h),
+            "buyout": buyouts.get(base_year + h, 0) if base_year else 0,
+            "retained": sum(a for a, yrs in retained_ledger if yrs > h),
+            "seeded": seeded if h == 0 else 0,
+        }
+        row["total"] = sum(row.values())
+        out.append(row)
+    return out
 
 # ---------------------------------------------------------------------------
 # UFA/RFA market scarcity pricing (2026-10-01, Chris's ask)
@@ -1178,7 +1950,59 @@ _SCARCITY_NEED_TO_GROUP = {
 # dozens of times per day (once per FA candidate per AI team). Cache by
 # (league, position group, date) -- the market doesn't move within a day.
 # (Muck 2026-10-03: playthrough perf fix)
-_SCARCITY_CACHE = {}
+# Retention (fresh-audit lane D): hard size cap with LRU eviction, prior
+# dates for a league evicted on access (only today's market is read), and
+# NO bare id(league) key -- a freed league's id can be reused by a new
+# league after load, which returned the old league's market. Each live
+# league gets a unique token held via weakref; freeing the league drops
+# its token and every cache entry under it. Leagues that cannot be
+# weak-referenced are not cached at all (correct over fast).
+from collections import OrderedDict as _OrderedDict
+import weakref as _weakref
+
+_SCARCITY_CACHE = _OrderedDict()
+_SCARCITY_CACHE_MAX = 64
+_SCARCITY_LEAGUE_TOKENS = {}   # id(league) -> (weakref, token)
+_SCARCITY_TOKEN_SEQ = [0]
+
+
+def _scarcity_league_token(league):
+    """Unique token per live league object, or None if uncacheable."""
+    # Stable id if the object carries one (async MP leagues do).
+    stable = getattr(league, "league_id", None)
+    if stable:
+        return ("id", str(stable))
+    key = id(league)
+    entry = _SCARCITY_LEAGUE_TOKENS.get(key)
+    if entry is not None and entry[0]() is league:
+        return entry[1]
+    _SCARCITY_TOKEN_SEQ[0] += 1
+    token = ("obj", _SCARCITY_TOKEN_SEQ[0])
+
+    def _drop(_ref, _key=key, _token=token):
+        _SCARCITY_LEAGUE_TOKENS.pop(_key, None)
+        for ck in [k for k in _SCARCITY_CACHE if k[0] == _token]:
+            del _SCARCITY_CACHE[ck]
+
+    try:
+        ref = _weakref.ref(league, _drop)
+    except TypeError:
+        return None
+    _SCARCITY_LEAGUE_TOKENS[key] = (ref, token)
+    return token
+
+
+def _scarcity_cache_put(cache_key, value):
+    token, _group, date_key = cache_key
+    # Date eviction: prior-date entries for this league are dead weight.
+    if date_key:
+        for ck in [k for k in _SCARCITY_CACHE
+                   if k[0] == token and k[2] and k[2] != date_key]:
+            del _SCARCITY_CACHE[ck]
+    _SCARCITY_CACHE[cache_key] = dict(value)
+    _SCARCITY_CACHE.move_to_end(cache_key)
+    while len(_SCARCITY_CACHE) > _SCARCITY_CACHE_MAX:
+        _SCARCITY_CACHE.popitem(last=False)
 
 
 def fa_market_scarcity(league, position):
@@ -1203,10 +2027,13 @@ def fa_market_scarcity(league, position):
         _date_key = str(getattr(_gm, "current_date", "") or "")
     except Exception:
         _date_key = ""
-    _cache_key = (id(league), group, _date_key)
-    _cached = _SCARCITY_CACHE.get(_cache_key)
-    if _cached is not None:
-        return dict(_cached)
+    _token = _scarcity_league_token(league)
+    _cache_key = (_token, group, _date_key) if _token is not None else None
+    if _cache_key is not None:
+        _cached = _SCARCITY_CACHE.get(_cache_key)
+        if _cached is not None:
+            _SCARCITY_CACHE.move_to_end(_cache_key)
+            return dict(_cached)
     try:
         pool = list(getattr(league, "free_agents", None) or [])
     except Exception:
@@ -1219,7 +2046,10 @@ def fa_market_scarcity(league, position):
                     getattr(p, "primary_position", ""), "value",
                     str(getattr(p, "primary_position", "")))) != group:
                 continue
-            if float(p.overall_rating()) < SCARCITY_QUALITY_OVR:
+            # Supply counts MARKET-BELIEF quality, not sealed truth:
+            # ask multipliers must not encode hidden pool quality
+            # (fresh audit lane C #8).
+            if _public_belief_overall(p) < SCARCITY_QUALITY_OVR:
                 continue
             try:
                 from draft_generator import player_locked_by_draft as _locked
@@ -1272,12 +2102,10 @@ def fa_market_scarcity(league, position):
         out["signal"] = "buyers_market"
     else:
         out["signal"] = "balanced"
-    # Store in day-cache before returning.
+    # Store in day-cache before returning (bounded; see cache header).
     try:
-        _SCARCITY_CACHE[_cache_key] = dict(out)
-        if len(_SCARCITY_CACHE) > 50:
-            _oldest = next(iter(_SCARCITY_CACHE))
-            del _SCARCITY_CACHE[_oldest]
+        if _cache_key is not None:
+            _scarcity_cache_put(_cache_key, out)
     except Exception:
         pass
     return out

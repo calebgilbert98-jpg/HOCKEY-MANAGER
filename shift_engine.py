@@ -20,6 +20,48 @@ via deployment_policy's accumulator.
 
 import random
 from dataclasses import dataclass, field
+
+def prime_team_directions(sim):
+    """Fill deployment_policy's direction cache for this game's teams.
+
+    _team_direction() falls back to _direction_from_roster() -- a full
+    roster overall/age scan -- on EVERY _player_deployment_score call
+    when the app has not primed the cache (set_team_direction). Roster
+    overall/age do not change during a game, so computing the same
+    roster heuristic once per team per game is exact. Only absent
+    entries are filled (an app-primed stance always wins); returns the
+    names added so the caller can remove exactly those after the game
+    (no stale direction can leak into a later game/roster).
+    """
+    added = []
+    try:
+        import deployment_policy as _dp
+        cache = _dp._DIRECTION_CACHE
+        for team in (getattr(sim, "home_team", None),
+                     getattr(sim, "away_team", None)):
+            if team is None:
+                continue
+            name = getattr(team, "team_name", None)
+            if name is not None and name not in cache:
+                cache[name] = _dp._direction_from_roster(team)
+                added.append((name, cache[name]))
+    except Exception:
+        pass
+    return added
+
+
+def unprime_team_directions(added):
+    """Remove direction entries prime_team_directions added (only if
+    nobody overwrote them meanwhile)."""
+    try:
+        import deployment_policy as _dp
+        cache = _dp._DIRECTION_CACHE
+        for name, val in added or ():
+            if cache.get(name) == val:
+                del cache[name]
+    except Exception:
+        pass
+
 from typing import Any, Dict, List, Optional, Tuple
 
 
@@ -108,6 +150,57 @@ def get_shift_state(sim: Any, team: Any) -> ShiftState:
 
 def _next_in_rotation(current: int, max_n: int) -> int:
     return (current % max_n) + 1
+
+
+# Special-teams unit rotation (differentiation gate 2026-12-24: pp_unit/
+# pk_unit were initialized to 1 and NEVER advanced -- PP2/PK2 never
+# dressed in GameSim, PP1 took 100% of PP deployment, and TOI credit
+# alternated by clock phase to a unit that wasn't on the ice).
+# One decision, read by both the dressing code (simulation._get_on_ice)
+# and the TOI credit (deployment_policy._special_teams_state):
+# a manpower state starts with unit 1; within each 120s cycle unit 1
+# holds its deployment share (coach style + unit talent, ~58-70% PP)
+# and unit 2 takes the rest. A minor that ends early on a goal is
+# mostly PP1, as in real hockey; a major repeats the cycle.
+ST_CYCLE_S = 120.0
+
+
+def special_unit_for(sim: Any, team: Any, st: ShiftState,
+                     mode: str) -> int:
+    """1 or 2: which PP/PK unit dresses now. mode is 'PP' or 'PK'.
+
+    Stateful only in anchoring the manpower state's start clock (and
+    caching the share); the unit itself is a pure function of elapsed
+    time in the state, so dressing and TOI credit always agree.
+    """
+    clock = float(getattr(sim, "clock", 0) or 0)
+    period = getattr(sim, "period", 1)
+    if (getattr(st, "_st_mode", None) != mode
+            or getattr(st, "_st_period", None) != period
+            or clock > getattr(st, "_st_start_clock", clock)):
+        st._st_mode = mode
+        st._st_period = period
+        st._st_start_clock = clock
+        st.st_shift_start = clock
+        try:
+            from deployment_policy import deployment_weights_for_game
+            shares = deployment_weights_for_game(sim, team).get(mode) or []
+            share1 = float(shares[0]) if shares else 0.62
+        except Exception:
+            share1 = 0.62 if mode == "PP" else 0.57
+        st._st_share1 = max(0.50, min(0.80, share1))
+    elapsed = max(0.0, st._st_start_clock - clock)
+    unit = 1 if (elapsed % ST_CYCLE_S) < st._st_share1 * ST_CYCLE_S else 2
+    if mode == "PP":
+        st.pp_unit = unit
+    else:
+        st.pk_unit = unit
+    return unit
+
+
+def note_even_strength(st: ShiftState) -> None:
+    """Manpower is even: the next PP/PK starts fresh with unit 1."""
+    st._st_mode = None
 
 
 

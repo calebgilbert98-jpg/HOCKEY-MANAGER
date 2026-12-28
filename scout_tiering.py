@@ -12,11 +12,9 @@ Tiers (by true overall_rating):
     AHL  : 68-77
     Euro : <68  (depth / European-league bound)
 
-Perception noise (deterministic per player+scout, so reports don't flicker):
-    JPA 16-20 (elite)   : +/- 2
-    JPA 11-15 (solid)   : +/- 5
-    JPA  6-10 (suspect) : +/- 8
-    JPA  1-5  (guesswork): +/- 12
+Perception: the shared scout-belief model (scouting_profiles.
+belief_overall) -- JPA-scaled shrinkage/bias/noise, seeded-stable per
+player+scout so tiering doesn't flicker.
 """
 
 import hashlib
@@ -82,22 +80,26 @@ def _deterministic_seed(player, scout) -> int:
 
 
 def perceived_overall(player, scout) -> int:
-    """What this scout THINKS the player's overall is. Never raises."""
+    """What this scout THINKS the player's overall is. Never raises.
+
+    Delegates to the shared scout-belief model (scouting_profiles.
+    belief_overall): JPA-scaled shrinkage toward the league mean plus
+    the scout's persistent bias and seeded noise -- the same belief the
+    card displays and AI valuation prices, so tier tags cannot leak a
+    second, cleaner read of true value.
+    """
     try:
-        true_ovr = int(player.overall_rating())
+        from scouting_profiles import belief_overall
+        return max(30, min(99, int(round(belief_overall(player, scout=scout)))))
+    except Exception:
+        pass
+    try:
+        return max(30, min(99, int(player.overall_rating())))
     except Exception:
         try:
-            true_ovr = int(getattr(player, "overall", 50) or 50)
+            return max(30, min(99, int(getattr(player, "overall", 50) or 50)))
         except Exception:
-            true_ovr = 50
-    try:
-        jpa = _scout_jpa(scout)
-        half = _noise_half_width(jpa)
-        rng = _random.Random(_deterministic_seed(player, scout))
-        noise = rng.randint(-half, half)
-        return max(30, min(99, true_ovr + noise))
-    except Exception:
-        return true_ovr
+            return 50
 
 
 def scout_tier_for(player, scout) -> str:

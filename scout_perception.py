@@ -17,9 +17,22 @@ Noise model (ported from ScoutingReport._scout_attributes, 1-20 -> 1-100):
     The report's accuracy grade already folds viewings + scout skill
     (effective_viewings = viewings + (JPA+JPP)//10 in update_report).
 
-    perceived_center = clamp(true + Uniform(-spread, +spread), 1, 100)
+    perceived_center = clamp(true + Uniform(-k*spread, +k*spread), 1, 100)
     display = point value when spread == 0, else (lo, hi) with
     lo/hi = clamp(center -/+ spread).
+
+    k > 1 (grade-dependent, _CENTER_OFFSET_FACTOR): with k == 1 the
+    interval bracketed the truth by construction (lane C: D-grade
+    coverage 99.9%, width 28.2 -- the midpoint was the leak). Coverage
+    now lands materially below 100% at every grade (fresh-audit lane C
+    fix, qa_fresh_fix_laneC: A ~87%, B-primary ~83%, F ~70%; bands
+    round inward -- round() had widened spread-2 bands back to 100%
+    coverage), so a scout can be wrong-side, more often when his
+    report is thin. Lane4: A-grade and B-primary reads were
+    exact-truth point values (7320/7320 exact at A); spread now
+    floors at +/-2 so no external read is ever exact, matching
+    belief_overall. The legacy ScoutingReport band path shares this
+    construction via band_string().
 
 "How often they're right": the scout's graded tip_record (the same data
 behind analytics_scouting.scout_record_line) modulates the spread:
@@ -49,9 +62,18 @@ import random
 # Noise bands: A-F half-spread on the 1-100 scale.
 # ---------------------------------------------------------------------------
 
-_GRADE_SPREAD = {'A': 0, 'B': 5, 'C': 10, 'D': 15, 'F': 20}
+_GRADE_SPREAD = {'A': 2, 'B': 5, 'C': 10, 'D': 15, 'F': 20}
 _PRIMARY_TIGHTEN = 5          # one band tighter on position primaries
+_MIN_SPREAD = 2               # lane4: never an exact-truth point read
+                              # for an external player -- A-grade was
+                              # 7320/7320 exact and B primaries exact,
+                              # while belief_overall never goes exact.
+                              # Best read is now a +/-2 interval.
 _MAX_SPREAD = 25              # hard cap after the hit-rate modulator
+# Center offset as a multiple of the interval half-width, by grade.
+# Coverage ~= 1/k. A is a point read (spread 0), k is moot there.
+_CENTER_OFFSET_FACTOR = {'A': 1.15, 'B': 1.20, 'C': 1.25, 'D': 1.35,
+                         'F': 1.45}
 
 # Position-primary attribute sets. Mirror ScoutingReport._scout_attributes'
 # focus lists (game_classes.py) so the "reads his position well" behavior
@@ -163,7 +185,8 @@ _GOALIE_COMPOSITES = ("goalie_save", "skating", "discipline")
 def _seeded_rng(player, scout, viewings):
     """Stable RNG for one scout's read of one player at N viewings."""
     pid = str(getattr(player, 'id', '') or '')
-    sid = str(getattr(scout, 'id', '') or '')
+    from rng_state import scout_key as _scout_key
+    sid = _scout_key(scout)  # uuid ids differ per process (rng_state)
     key = f"scout-perception|{pid}|{sid}|{int(viewings or 0)}"
     digest = hashlib.sha256(key.encode('utf-8')).hexdigest()
     return random.Random(digest)
@@ -206,8 +229,53 @@ def _hit_rate_modulator(scout):
 def _spread(grade, is_primary, scout):
     base = _GRADE_SPREAD.get((grade or 'F').upper(), 20)
     if is_primary:
-        base = max(0, base - _PRIMARY_TIGHTEN)
-    return min(_MAX_SPREAD, base * _hit_rate_modulator(scout))
+        base = max(_MIN_SPREAD, base - _PRIMARY_TIGHTEN)
+    return min(_MAX_SPREAD,
+               max(_MIN_SPREAD, base * _hit_rate_modulator(scout)))
+
+
+def band_string(true_value, grade, is_primary=False, rng=None,
+                scout=None):
+    """One scouted-attribute display string: "lo-hi", never exact.
+
+    This is the shared band construction for the legacy
+    ``ScoutingReport._scout_attributes`` path (fresh audit lane C: it
+    built ``lower=true-randint(0,var)``, ``upper=true+randint(0,var)``,
+    so bands bracketed truth by construction and A-grade primaries
+    were exact 900/900). Same model as ``perceived_attributes``:
+    offset centre (k x spread, k>1 so coverage <100% materially),
+    min half-spread +/-2 even at A-grade, primaries one band tighter.
+    """
+    import random as _random
+    rng = rng if rng is not None else _random
+    true = max(1.0, min(100.0, float(true_value)))
+    spread = _spread(grade, is_primary, scout)
+    k = _CENTER_OFFSET_FACTOR.get((grade or 'F').upper(), 1.25)
+    center = max(1.0, min(100.0, true + rng.uniform(-k * spread,
+                                                    k * spread)))
+    # Round INWARD (ceil lo / floor hi): round() widened the narrow
+    # A/B-primary bands (spread 2) enough to bracket truth 100% of the
+    # time despite the offset centre -- measured in qa_fresh_fix_laneC.
+    import math as _math
+    lo = int(_math.ceil(max(1.0, min(100.0, center - spread))))
+    hi = int(_math.floor(max(1.0, min(100.0, center + spread))))
+    if lo >= hi:  # clamp collapse at the 1/100 rails: widen, never point
+        lo = max(1, hi - 2 * _MIN_SPREAD)
+        hi = min(100, lo + 2 * _MIN_SPREAD)
+        lo = max(1, hi - 2 * _MIN_SPREAD)
+    return f"{lo}-{hi}"
+
+
+def perceived_potential_grade(player, report=None, perceiver_key=None,
+                              team=None):
+    """One perceiver's potential-grade belief. Delegates to the single
+    adapter in scouting_profiles (explicit report -> perceiving team's
+    filed report -> scout_belief_grades[team_name] -> public consensus;
+    never the sealed true grade). Wrapper so scout-facing surfaces have
+    a single import for fog reads."""
+    from scouting_profiles import perceived_potential_grade as _ppg
+    return _ppg(player, team=team, report=report,
+                perceiver_key=perceiver_key)
 
 
 def _true_attr(player, attr):
@@ -246,9 +314,14 @@ def perceived_attributes(player, scout, report=None):
         if spread <= 0:
             out[attr] = int(round(true))
             continue
-        center = max(1.0, min(100.0, true + rng.uniform(-spread, spread)))
-        lo = int(round(max(1.0, min(100.0, center - spread))))
-        hi = int(round(max(1.0, min(100.0, center + spread))))
+        k = _CENTER_OFFSET_FACTOR.get((grade or 'F').upper(), 1.25)
+        center = max(1.0, min(100.0,
+                              true + rng.uniform(-k * spread, k * spread)))
+        # Round inward: round() widened spread-2 (A/B-primary) bands to
+        # 100% truth coverage despite the offset centre (lane C fix).
+        import math as _math
+        lo = int(_math.ceil(max(1.0, min(100.0, center - spread))))
+        hi = int(_math.floor(max(1.0, min(100.0, center + spread))))
         if lo >= hi:
             out[attr] = int(round(center))
         else:
@@ -322,6 +395,40 @@ def perceived_composites(player, scout, report=None):
         else:
             out[k] = (round(lo[k], 1), round(hi[k], 1))
     return out
+
+
+def perceived_composites_for_team(player, team):
+    """{composite: float} as the perceiving club sees them.
+
+    Own players / fog off: exact true composites (daily knowledge).
+    Everyone else: the perceiving club's scout read through
+    perceived_composites (interval midpoints) -- the relative shape is
+    the scout's belief shape, not the true shape shifted by one scalar
+    (the old profile leak). No scout on staff / any failure: {} --
+    fail closed, the UI shows no composite bars rather than truth.
+    """
+    try:
+        from scouting_profiles import is_own_player, FOG_OF_WAR_OVERRIDE
+        if FOG_OF_WAR_OVERRIDE is False or is_own_player(player, team):
+            import attribute_composites as ac
+            return dict(ac.get_composite_ratings(player))
+        scout, report = resolve_tab_scout(team, player)
+        if scout is None:
+            return {}
+        raw = perceived_composites(player, scout, report)
+        out = {}
+        for k, v in (raw or {}).items():
+            if isinstance(v, (tuple, list)):
+                out[k] = round((float(v[0]) + float(v[1])) / 2.0, 1)
+            else:
+                out[k] = float(v)
+        return out
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "perceived_composites_for_team failed for %s",
+            getattr(player, "full_name", "?"))
+        return {}
 
 
 def perceived_strengths_weaknesses(player, scout, report=None,

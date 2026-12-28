@@ -101,3 +101,52 @@ class QPainter:
 
     def end(self):
         self.ops.append(("end",))
+
+
+# --- Beta11 integration: import-chain stubs (see QtCore note).
+class QPixmap:
+    def __init__(self, *a, **k):
+        pass
+
+    def isNull(self):
+        return True
+
+    def width(self):
+        return 0
+
+    def height(self):
+        return 0
+
+
+class QFontMetrics:
+    def __init__(self, *a, **k):
+        pass
+
+    def horizontalAdvance(self, text):
+        return len(str(text)) * 7
+
+    def width(self, text):
+        return self.horizontalAdvance(text)
+
+
+class QKeySequence:
+    def __init__(self, *a, **k):
+        pass
+
+
+class QShortcut:
+    def __init__(self, *a, **k):
+        self.activated = _Signal()
+
+
+class QPainterPath:
+    def __init__(self, *a, **k):
+        pass
+
+
+class QTextCursor:
+    End = 1
+    Start = 2
+
+    def __init__(self, *a, **k):
+        pass

@@ -9,13 +9,32 @@ A comprehensive player shortlist system for tracking:
 - Draft prospects
 - Players of interest with custom categories and notes
 """
+# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
+# native bundle; this module's non-UI core must still import there.
+# Widget classes subclass stub bases when Tk is absent and are simply
+# never instantiated by the native UI.
+class _TkStubModule:
+    _cache = {}
+    def __getattr__(self, _name):
+        if _name not in self._cache:
+            self._cache[_name] = type(_name, (object,), {})
+        return self._cache[_name]
+try:
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+except Exception:  # pragma: no cover - bundle without Tk
+    tk = ttk = filedialog = _TkStubModule()
+try:
+    import customtkinter as ctk
+except Exception:  # pragma: no cover - bundle without Tk
+    ctk = _TkStubModule()
 
-import tkinter as tk
-from tkinter import ttk
 from popup_system import messagebox, InGamePopup
 from player_context_menu import PlayerContextMenu
-import customtkinter as ctk
-from ctk_theme import BG, CARD
+# fix2 lane B: pinned ctk_theme values; importing the Tk theme
+# module dragged it into the native bundle for two colors.
+BG = "#0e0e11"
+CARD = "#1e1e24"
 from dataclasses import dataclass, field
 from typing import (List, Optional)
 from datetime import datetime
@@ -512,8 +531,14 @@ class ShortlistView(ctk.CTkFrame):
                 if hasattr(self.app, "open_player_profile"):
                     self.app.open_player_profile(player)
                 else:
-                    from ui_components import PlayerProfileWindow
-                    profile_window = PlayerProfileWindow(self.app, player)
+                    # fix2 lane B: the ui_components.PlayerProfileWindow
+                    # fallback was unreachable (Tk main app defines
+                    # open_player_profile; native uses its own Qt
+                    # shortlist screen) and dragged the Tk ui_components
+                    # module into the native bundle. Fail loud instead.
+                    messagebox.showwarning(
+                        "Profile Unavailable",
+                        "Player profile is not available in this view.")
             else:
                 messagebox.showwarning("Player Not Found",
                                      f"Could not find player {entry.player_name} in current rosters.")

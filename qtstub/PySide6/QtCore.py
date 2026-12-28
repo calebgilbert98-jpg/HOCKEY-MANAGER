@@ -13,6 +13,56 @@ class QPoint:
         return self._y
 
 
+class QSize:
+    def __init__(self, w=0, h=0):
+        self._w = int(w)
+        self._h = int(h)
+
+    def width(self):
+        return self._w
+
+    def height(self):
+        return self._h
+
+
+class QRect:
+    def __init__(self, x=0, y=0, w=0, h=0):
+        if isinstance(x, QPoint):
+            self._x, self._y = x.x(), x.y()
+            self._w = y.width() if isinstance(y, QSize) else int(y or 0)
+            self._h = y.height() if isinstance(y, QSize) else int(w or 0)
+        else:
+            self._x, self._y, self._w, self._h = int(x), int(y), int(w), int(h)
+
+    def x(self):
+        return self._x
+
+    def y(self):
+        return self._y
+
+    def width(self):
+        return self._w
+
+    def height(self):
+        return self._h
+
+    def right(self):
+        return self._x + self._w - 1
+
+    def bottom(self):
+        return self._y + self._h - 1
+
+    def topLeft(self):
+        return QPoint(self._x, self._y)
+
+    def size(self):
+        return QSize(self._w, self._h)
+
+    def contains(self, p):
+        return (self._x <= p.x() <= self.right()
+                and self._y <= p.y() <= self.bottom())
+
+
 class Qt:
     NoBrush = 0
     Horizontal = 1
@@ -87,3 +137,99 @@ class _Signal:
     def emit(self, *a):
         for cb in list(self._cbs):
             cb(*a)
+
+
+# --- Beta11 integration: classes current screens import that the stub
+# lacked (test_native_team_h import chain). Minimal no-op shapes.
+class QObject:
+    def __init__(self, parent=None):
+        self._parent = parent
+
+
+class _QEventMeta(type):
+    def __getattr__(cls, name):
+        return hash(name) % 10000
+
+
+class QEvent(metaclass=_QEventMeta):
+    def __init__(self, type_=0):
+        self._type = type_
+
+    def type(self):
+        return self._type
+
+
+class QRectF(QRect):
+    pass
+
+
+class QSettings:
+    _store = {}
+
+    def __init__(self, *a, **k):
+        pass
+
+    def value(self, key, default=None, type=None):
+        return self._store.get(key, default)
+
+    def setValue(self, key, value):
+        self._store[key] = value
+
+    def sync(self):
+        pass
+
+
+class QThread(QObject):
+    def start(self):
+        pass
+
+    def quit(self):
+        pass
+
+    def wait(self, *a):
+        return True
+
+    def isRunning(self):
+        return False
+
+
+class QEasingCurve:
+    Linear = 0
+    OutCubic = 1
+    InOutQuad = 2
+
+
+class QPropertyAnimation(QObject):
+    def __init__(self, *a, **k):
+        super().__init__()
+        self.finished = _Signal()
+
+    def setDuration(self, *a):
+        pass
+
+    def setStartValue(self, *a):
+        pass
+
+    def setEndValue(self, *a):
+        pass
+
+    def setEasingCurve(self, *a):
+        pass
+
+    def start(self, *a):
+        pass
+
+    def stop(self):
+        pass
+
+
+def Property(*a, **k):
+    def deco(fn):
+        return fn
+    return deco
+
+
+def Slot(*a, **k):
+    def deco(fn):
+        return fn
+    return deco

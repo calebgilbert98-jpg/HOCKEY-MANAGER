@@ -18,10 +18,9 @@
 #
 # The module is headless-safe (no tkinter) so the sim engine can call it.
 
+import importlib  # R18 deferred Tk-module imports
 import random
 import re
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 from datetime import date
 from typing import List, Dict, Optional, Any, Tuple
 
@@ -209,7 +208,12 @@ def ensure_reputation_fields(entity: Any) -> None:
         # Pedigree floor for old saves: young players get a mild cushion
         # (3 steps below truth); veterans don't need one (evaluation stops
         # at 27 anyway).
-        if not getattr(entity, "pedigree_floor", ""):
+        if not getattr(entity, "pedigree_floor", "") and not (
+                hasattr(entity, "pedigree_floor")
+                and (getattr(entity, "age", 99) or 99) >= 27):
+            # Pass6 perf: veterans' floor is "" by construction; the
+            # falsy check recomputed the ladder on every ensure call.
+            # Young players (floor may still be dealt) keep full path.
             try:
                 import prospect_development as _pd
                 _lad = _pd._ladder()
@@ -222,6 +226,19 @@ def ensure_reputation_fields(entity: Any) -> None:
                     entity.pedigree_floor = ""
             except Exception:
                 entity.pedigree_floor = ""
+        # Potential band (potential_bands.py): old saves have none.
+        # Seeding is deterministic (centre = true-grade ceiling, width
+        # by age/position, no RNG), so backfilling here -- on load, on
+        # an MP client, anywhere -- produces the identical band the
+        # host would seed. Until the first scored growth year it
+        # re-anchors if draft generation is still dealing the true
+        # grade; after that only host-side performance moves it.
+        try:
+            import potential_bands as _pb
+            _pb.ensure_band(entity)
+        except Exception:
+            if not hasattr(entity, "potential_band"):
+                entity.potential_band = None
 
 
 def seed_player_reputation(player: Any) -> int:
@@ -592,6 +609,12 @@ def trade_value_modifier(player: Any, buyer_is_contender: bool = False) -> float
             mod += 0.15
     except Exception:
         pass
+    try:
+        # Recurring-injury memory prices into trade value too.
+        from people_systems import injury_value_multiplier
+        mod *= injury_value_multiplier(player)
+    except Exception:
+        pass
     return round(max(0.4, mod), 3)
 
 
@@ -606,6 +629,12 @@ def contract_ask_modifier(player: Any) -> float:
     try:
         mod += (player.reputation / REPUTATION_MAX) * 0.25
         mod -= (player.controversy / CONTROVERSY_MAX) * 0.10
+    except Exception:
+        pass
+    try:
+        # Flagged body parts: clubs bake missed time into the money.
+        from people_systems import contract_risk_terms
+        mod *= float(contract_risk_terms(player)["offer_mult"])
     except Exception:
         pass
     return round(max(0.7, mod), 3)
@@ -5776,17 +5805,27 @@ def coach_market_appeal(coach: Any, hiring_org: tuple = ()) -> Dict[str, Any]:
                 "vouched": False, "story": "Appeal unavailable."}
 
 
-def volatility_trade_discount(player: Any) -> float:
+def volatility_trade_discount(player: Any, perceived_ovr=None) -> float:
     """Talent-personality-volatility balance for trade value: hotheads cost
     less, but a superstar is worth the headache. Tier-based (Muck
-    2026-10-01): star gradient from the tier, not 1-point overall."""
+    2026-10-01): star gradient from the tier, not 1-point overall.
+
+    Prompt-pack lane C: the tier is the PERCEIVER's valuation overall
+    (perceived_ovr, passed by trade_engine) -- the same number on the
+    perceiver's card. The old read used the league-book belief
+    (displayed_overall with no team), a second perceiver the deciding
+    GM never sees: label-swap with the perceiver's belief frozen still
+    moved trade value +21.2 mean / 122 of 240 (qa_beta17_laneC todo
+    11). Direct callers without a perceiver keep the league book."""
     try:
         c = getattr(player, "controversy", 0) or 0
         try:
             from attribute_composites import talent_tier as _tt_v
             from attribute_composites import tier_index as _tix_v
-            _t = _tix_v(_tt_v(player.overall_rating()
-                              if hasattr(player, "overall_rating") else 40))
+            if perceived_ovr is None:
+                from scouting_profiles import displayed_overall as _disp_v
+                perceived_ovr = _disp_v(player)
+            _t = _tix_v(_tt_v(float(perceived_ovr)))
         except Exception:
             _t = 4
         star = max(0.0, min(1.0, 1.0 - _t / 4.0))

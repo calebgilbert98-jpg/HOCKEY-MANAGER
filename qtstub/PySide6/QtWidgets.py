@@ -40,6 +40,9 @@ class QWidget:
     def setStyleSheet(self, s):
         self._stylesheet = s
 
+    def styleSheet(self):
+        return getattr(self, "_stylesheet", "")
+
     def setMinimumHeight(self, h):
         self._min_height = h
 
@@ -76,6 +79,70 @@ class QWidget:
 
     def property(self, name):
         return getattr(self, "_props", {}).get(name)
+
+    # Beta11 integration: common QWidget surface current screens use.
+    def setToolTip(self, t):
+        self._tooltip = str(t)
+
+    def toolTip(self):
+        return getattr(self, "_tooltip", "")
+
+    def setEnabled(self, b):
+        self._enabled = bool(b)
+
+    def isEnabled(self):
+        return getattr(self, "_enabled", True)
+
+    def show(self):
+        self._visible = True
+
+    def hide(self):
+        self._visible = False
+
+    def setWindowTitle(self, t):
+        self._window_title = str(t)
+
+    def windowTitle(self):
+        return getattr(self, "_window_title", "")
+
+    def resize(self, *a):
+        pass
+
+    def setFixedSize(self, *a):
+        pass
+
+    def setMinimumWidth(self, w):
+        self._min_width = w
+
+    def setMaximumWidth(self, w):
+        self._max_width = w
+
+    def setMaximumHeight(self, h):
+        self._max_height = h
+
+    def setSizePolicy(self, *a):
+        pass
+
+    def setCursor(self, *a):
+        pass
+
+    def setFocus(self, *a):
+        pass
+
+    def raise_(self):
+        pass
+
+    def lower(self):
+        pass
+
+    def close(self):
+        return True
+
+    def parentWidget(self):
+        return self._parent
+
+    def window(self):
+        return self
 
 
 class _BoxLayout:
@@ -440,6 +507,14 @@ class QTextEdit(QWidget):
     pass
 
 
+class QPlainTextEdit(QTextEdit):
+    pass
+
+
+class QLayout(_BoxLayout):
+    pass
+
+
 class QStackedWidget(QWidget):
     pass
 
@@ -540,6 +615,19 @@ class QCheckBox(QWidget):
         return self._checked
 
 
+class QRadioButton(QCheckBox):
+    """Beta11 integration: screens/base.py + development.py import
+    QRadioButton; the stub lacked it, breaking test_native_team_h
+    at import (same class as lane H's QDialogButtonBox note)."""
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self.toggled = _Signal()
+
+    def setChecked(self, b):
+        super().setChecked(b)
+        self.toggled.emit(bool(b))
+
+
 class QButtonGroup:
     def __init__(self, parent=None):
         self._parent = parent
@@ -585,3 +673,80 @@ class QMenu(QWidget):
 
     def exec(self, *a):
         return None
+
+
+# --- Beta11 integration: import-chain stubs (see QtCore note).
+class QAbstractButton(QPushButton):
+    pass
+
+
+class QToolButton(QPushButton):
+    pass
+
+
+class QDialogButtonBox(QWidget):
+    Ok = 1
+    Cancel = 2
+    Yes = 4
+    No = 8
+    Close = 16
+
+    def __init__(self, *a, **k):
+        super().__init__()
+        self.accepted = _Signal()
+        self.rejected = _Signal()
+        self.clicked = _Signal()
+
+    def addButton(self, *a, **k):
+        return QPushButton()
+
+
+class QTextBrowser(QTextEdit):
+    pass
+
+
+class QProgressBar(QWidget):
+    def setValue(self, v):
+        self._value = v
+
+    def value(self):
+        return getattr(self, "_value", 0)
+
+    def setRange(self, *a):
+        pass
+
+    def setFormat(self, *a):
+        pass
+
+
+class QTreeWidget(QWidget):
+    pass
+
+
+class QTreeWidgetItem:
+    def __init__(self, *a, **k):
+        pass
+
+
+class QFileDialog:
+    @staticmethod
+    def getOpenFileName(*a, **k):
+        return ("", "")
+
+    @staticmethod
+    def getSaveFileName(*a, **k):
+        return ("", "")
+
+    @staticmethod
+    def getExistingDirectory(*a, **k):
+        return ""
+
+
+class QInputDialog:
+    @staticmethod
+    def getText(*a, **k):
+        return ("", False)
+
+    @staticmethod
+    def getInt(*a, **k):
+        return (0, False)
