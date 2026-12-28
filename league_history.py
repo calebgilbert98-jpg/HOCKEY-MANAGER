@@ -19,6 +19,45 @@ HOF_GAMES_SKATER = 1200
 HOF_GAMES_GOALIE = 600
 
 
+def career_totals(player: Any) -> Dict[str, float]:
+    """Career reg-season totals for leaderboards/HOF (lane F).
+
+    Real players have no ``career_stats`` dict (only immortality's
+    snapshot proxy sets one), so career_leaders read zeros for every
+    simmed career. Totals = sealed season_history stints + current
+    reg season (stats - playoff_stats), floored at seeded flat
+    career_* fields. An explicit career_stats dict wins per-key.
+    """
+    keys = {"games_played": "gp", "goals": "g", "assists": "a",
+            "wins": "w", "shutouts": "so", "saves": "sv",
+            "shots_against": "sa"}
+    totals = {k: 0 for k in keys}
+    for row in getattr(player, "season_history", None) or []:
+        if isinstance(row, dict):
+            for k, hk in keys.items():
+                totals[k] += row.get(hk, 0) or 0
+    st = getattr(player, "stats", None)
+    ps = getattr(player, "playoff_stats", None)
+    for k in keys:
+        totals[k] += max(0, (getattr(st, k, 0) or 0)
+                         - (getattr(ps, k, 0) or 0))
+    flat = {"games_played": "career_games", "goals": "career_goals",
+            "assists": "career_assists", "wins": "career_wins",
+            "shutouts": "career_shutouts", "saves": "career_saves",
+            "shots_against": "career_shots_against"}
+    for k, attr in flat.items():
+        totals[k] = max(totals[k], getattr(player, attr, 0) or 0)
+    explicit = getattr(player, "career_stats", None)
+    if isinstance(explicit, dict):
+        for k in keys:
+            if explicit.get(k):
+                totals[k] = max(totals[k], explicit[k])
+    totals["points"] = totals["goals"] + totals["assists"]
+    if isinstance(explicit, dict) and explicit.get("points"):
+        totals["points"] = max(totals["points"], explicit["points"])
+    return totals
+
+
 class LeagueHistory:
     """Persistent league archive. Stored on the career, saved via save_load_system."""
 
@@ -106,7 +145,7 @@ class LeagueHistory:
                     continue
                 if category in goalies and not is_goalie:
                     continue
-                career = getattr(p, "career_stats", {}) or {}
+                career = career_totals(p)
                 val = 0
                 if category == "points":
                     val = career.get("points", 0)
@@ -151,7 +190,7 @@ class LeagueHistory:
     def qualifies_for_hof(player: Any) -> bool:
         """Does this retiring player clear the Hall of Fame bar?"""
         try:
-            career = getattr(player, "career_stats", {}) or {}
+            career = career_totals(player)
             pos = getattr(player, "primary_position", None)
             pos_name = getattr(pos, "name", str(pos))
             is_goalie = "GOALIE" in pos_name.upper()
@@ -173,7 +212,7 @@ class LeagueHistory:
         # Avoid double-induction
         if any(h.get("name") == name for h in self.hall_of_fame):
             return None
-        career = getattr(player, "career_stats", {}) or {}
+        career = career_totals(player)
         pos = getattr(player, "primary_position", None)
         record = {
             "name": name,
@@ -313,13 +352,28 @@ class FranchiseRecords:
                    list(getattr(team, "ahl_roster", []) or []))
 
         for p in rosters:
-            # Authoritative season totals live directly on the Player
-            # (add_game_stats); fall back to the .stats sub-object.
-            gp_direct = getattr(p, "games_played", 0) or 0
-            st = p if gp_direct else (
-                getattr(p, "stats", None) or getattr(p, "season_stats", None))
-            if st is None:
+            # Reg-season only (lane F): .stats is playoff-inclusive at
+            # record time (playoff games fold into stats +
+            # playoff_stats, same as history leaders S2); the flat
+            # Player fields are never written (add_game_stats has no
+            # production caller). Subtract the playoff ledger so the
+            # record book matches the leaders/awards basis. AHL-pool
+            # players keep their NHL .stats (ahl_stats is separate),
+            # so both pools still fold exactly once.
+            st0 = (getattr(p, "stats", None)
+                   or getattr(p, "season_stats", None))
+            if st0 is None:
                 continue
+            ps = getattr(p, "playoff_stats", None)
+            class _Reg:
+                pass
+            st = _Reg()
+            for _attr in ("games_played", "goals", "assists", "shots",
+                          "penalty_minutes", "penalties_in_minutes",
+                          "wins", "shutouts", "saves", "shots_against"):
+                _v = getattr(st0, _attr, 0) or 0
+                _pv = getattr(ps, _attr, 0) or 0 if ps is not None else 0
+                setattr(st, _attr, max(0, _v - _pv))
             acc = self._accum(team_name, p)
             gp = getattr(st, "games_played", 0) or 0
             if gp == 0:

@@ -158,7 +158,7 @@ def ensure_media_state(league: Any) -> None:
     if getattr(league, "reporters", None) is None:
         reporters: List[Reporter] = []
         for team_name in MARKET_PROFILES:
-            seed = abs(hash(team_name)) % (2 ** 32)
+            seed = __import__('zlib').crc32(str(team_name).encode()) % (2 ** 32)
             rng = random.Random(seed)
             firsts = rng.sample(_REPORTER_FIRST, 3)
             lasts = rng.sample(_REPORTER_LAST, 3)

@@ -137,6 +137,17 @@ def _pid(p: Any) -> Any:
 
 
 def _role_name(p: Any) -> str:
+    # The stored archetype IS the player's identity (player_archetypes);
+    # get_role() re-derives a coarse label from raw attributes and made
+    # chemistry blind to archetype swaps at identical attributes
+    # (differentiation gate 2026-12-24: complementary == redundant).
+    try:
+        from player_archetypes import get_archetype
+        a = get_archetype(p)
+        if a:
+            return str(a)
+    except Exception:
+        pass
     try:
         r = p.get_role()
         return getattr(r, "value", "") or str(r)

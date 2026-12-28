@@ -15,7 +15,7 @@ import random
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from datetime import date
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -182,6 +182,51 @@ class BoardSystem:
         # -- anti-double-jeopardy: one bad stretch, one punishment -----------
         self._month_key: str = ""       # "YYYY-MM" of tracked deltas
         self._month_delta: int = 0      # signed confidence movement this month
+        self.patience_memory: list = []  # Dec24 board/media memory ledger
+        self.media_heat: float = 0.0
+
+    def _remember(self, kind: str, delta: int, today_iso: str = "",
+                  note: str = ""):
+        """Append to the board's patience memory (capped, plain data)."""
+        try:
+            mem = getattr(self, "patience_memory", None)
+            if not isinstance(mem, list):
+                mem = self.patience_memory = []
+            mem.append({"season": int(getattr(self, "season_number", 1) or 1),
+                        "kind": str(kind or "other"), "delta": int(delta),
+                        "date": str(today_iso or ""), "note": str(note or ""),
+                        "confidence_after": int(self.confidence)})
+            del mem[:-24]
+        except Exception:
+            pass
+    def pressure(self) -> dict:
+        """Board/media pressure index + drivers (people_systems)."""
+        try:
+            from people_systems import board_pressure
+            return board_pressure(self)
+        except Exception:
+            return {"index": 0.0, "label": "Secure", "drivers": []}
+    def apply_media_event(self, kind: str, today_iso: str = "") -> int:
+        """A press-cycle event: moves media heat, and confidence a little
+        through the same monthly anti-pile-on cap as everything else.
+        Kinds: negative_story / fan_unrest / positive_story / quiet_week.
+        Returns the confidence delta applied."""
+        heat_delta, conf_delta = {
+            "negative_story": (18.0, -2), "fan_unrest": (12.0, -1),
+            "positive_story": (-12.0, 1), "quiet_week": (-8.0, 0),
+        }.get(str(kind or ""), (0.0, 0))
+        try:
+            self.media_heat = max(0.0, min(
+                100.0, float(getattr(self, "media_heat", 0.0) or 0.0)
+                + heat_delta))
+        except Exception:
+            pass
+        if conf_delta:
+            return self._apply_delta(conf_delta, today_iso,
+                                     channel=f"media:{kind}")
+        self._remember(f"media:{kind}", 0, today_iso,
+                       note=f"media heat {self.media_heat:.0f}/100")
+        return 0
 
     # -- setup ------------------------------------------------------------
     def set_expectation(self, key: str):
@@ -286,6 +331,10 @@ class BoardSystem:
             allowed = -12 - self._month_delta  # e.g. -5 when -7 banked
             delta = max(delta, allowed)
         self.confidence = max(0, min(100, self.confidence + delta))
+        try:
+            self._remember(channel, delta, today_iso)
+        except Exception:
+            pass
         self._month_delta += delta
         self._check_sack()
         return delta
@@ -306,6 +355,21 @@ class BoardSystem:
             self.season_losses += 1
             self.streak = self.streak - 1 if self.streak <= 0 else -1
         self.last_crisis = ""
+        # Media cycle (beta7 integration): results move press heat --
+        # a skid heats it, wins cool it. Before this, media_heat only
+        # moved via apply_media_event (no production caller), so the
+        # pressure index read a permanently cold cycle.
+        try:
+            _heat = float(getattr(self, "media_heat", 0.0) or 0.0)
+            if won:
+                _heat -= 4.0 if is_playoff else 3.0
+            elif went_ot:
+                _heat -= 1.0
+            else:
+                _heat += 3.0 if is_playoff else 2.0
+            self.media_heat = max(0.0, min(100.0, _heat))
+        except Exception:
+            pass
         delta = 0
         games = self.season_wins + self.season_losses + self.season_otl
 
@@ -407,11 +471,42 @@ class BoardSystem:
             return "Under Pressure"
         return "In Danger"
 
+    def consequence_terms(self) -> Dict[str, Any]:
+        """Machine-readable board consequences (single source of truth).
+
+        Lane C found current_consequences() text claiming a frozen/
+        cut budget and a morale dip with no enforcement caller.
+        These terms are what a signing/staff-hire gate must apply:
+        confidence < 20 -> spending frozen (multiplier 0.0) and a
+        monthly morale tick; < 40 -> budget approval cut to 75%;
+        < 70 -> approval required for new spending. The gate itself
+        lives in game_manager's contract validation (not this
+        module); until it reads these terms the text below is a
+        display of intent, not an applied effect -- do not claim
+        otherwise in UI copy.
+        """
+        c = self.confidence
+        if self.sacked:
+            return {"spending_multiplier": 0.0, "approval_required": True,
+                    "morale_tick": 0.0, "frozen": True}
+        if c < 20:
+            return {"spending_multiplier": 0.0, "approval_required": True,
+                    "morale_tick": -2.0, "frozen": True}
+        if c < 40:
+            return {"spending_multiplier": 0.75, "approval_required": True,
+                    "morale_tick": -0.5, "frozen": False}
+        if c < 70:
+            return {"spending_multiplier": 1.0, "approval_required": True,
+                    "morale_tick": 0.0, "frozen": False}
+        return {"spending_multiplier": 1.0, "approval_required": False,
+                "morale_tick": 0.0, "frozen": False}
+
     def current_consequences(self) -> List[str]:
         """Concrete teeth: what low confidence costs the GM right now.
 
-        Used by the Manager Hub to show stakes, and by main.py to apply
-        budget/morale effects. Empty list = no consequences (Secure).
+        Used by the Manager Hub to show stakes. The numbers behind
+        the text are consequence_terms(); enforcement belongs to
+        the signing/staff-hire gates. Empty list = Secure.
         """
         out = []
         c = self.confidence
@@ -443,8 +538,20 @@ class BoardSystem:
             if points_pct >= min_pct:
                 tone, delta = t, d
                 break
+        # Hot media cycle sting (beta7 integration): a bad month under
+        # a hot press cycle costs extra, capped at -4 and still bound
+        # by the monthly anti-pile-on cap in _apply_delta. The cycle
+        # then cools 20 points -- heat is a cycle, not a ratchet.
+        _sting = 0
+        try:
+            _heat = float(getattr(self, "media_heat", 0.0) or 0.0)
+            if delta < 0 and _heat >= 50.0:
+                _sting = -min(4, 1 + int((_heat - 50.0) // 15))
+            self.media_heat = max(0.0, _heat - 20.0)
+        except Exception:
+            pass
         if delta < 0:
-            delta = self._dampen_negative(delta, today_iso)
+            delta = self._dampen_negative(delta + _sting, today_iso)
         applied = self._apply_delta(delta, today_iso, channel="monthly")
         # If the cap absorbed part of it, say so honestly.
         absorbed = delta - applied
@@ -456,6 +563,9 @@ class BoardSystem:
             f"Expectation: {label}. Current points percentage: {points_pct:.1%}. "
             f"Board confidence is now {self.confidence}/100 ({self.job_status})."
         )
+        if _sting:
+            body += (" The hot media cycle made this review sting "
+                     "more than the results alone would have.")
         if absorbed < 0:
             body += (" The board is already accounting for this stretch — "
                      "it won't punish you twice for the same run of results.")
@@ -535,7 +645,7 @@ class BoardSystem:
             # Patience applies at season's end too — a year-one GM who missed
             # with a rebuild roster doesn't eat the full -20.
             delta = self._dampen_negative(delta)
-        self._apply_delta(delta, "", channel="season")
+        self._apply_delta(delta, "", channel="season_review")
         headline = ("Board delighted: expectations met"
                     if met else "Board disappointed: expectations missed")
         body = (
@@ -584,6 +694,16 @@ class BoardSystem:
             "refusal_hangover_until": self.refusal_hangover_until,
             "patience_refusals": self.patience_refusals,
             "disaster_start_flagged": self.disaster_start_flagged,
+            # Beta7 integration: these were silently dropped, so a
+            # reload forgot the board's memory, the media cycle and
+            # the monthly anti-pile-on cap.
+            "patience_memory": [dict(m) for m in
+                                (getattr(self, "patience_memory", None)
+                                 or []) if isinstance(m, dict)],
+            "media_heat": float(getattr(self, "media_heat", 0.0) or 0.0),
+            "_month_key": getattr(self, "_month_key", ""),
+            "_month_delta": int(getattr(self, "_month_delta", 0) or 0),
+            "_disaster": bool(getattr(self, "_disaster", False)),
         }
 
     @classmethod
@@ -1896,6 +2016,45 @@ def _presser_when_ok(q: dict, ctx: dict) -> bool:
         return False
 
 
+def _memory_question(ctx: dict):
+    """League-memory callback question (lane4).
+
+    ctx["memory_callback"] is a media line from league_memory
+    (revenge / fleecing / blowout / dirty-hit history vs tonight's
+    opponent), supplied by game_manager. Before lane4 the callback
+    lines existed but reached no presser: rivalries were write-only
+    as far as the media path was concerned. Returns one question
+    dict or None. Answers move morale/board/fans like the rest."""
+    line = ""
+    if isinstance(ctx, dict):
+        line = str(ctx.get("memory_callback") or "").strip()
+    if not line:
+        return None
+    return {
+        "id": "memory_callback",
+        "journalist": "Sarah Chen (Hockey Night)",
+        "question": (f"{line} Does that history change how you "
+                     f"approach this one?"),
+        "answers": [
+            {"label": "Lean in: 'We remember. The room knows.'",
+             "tone": "passionate", "morale_effect": 1,
+             "board_effect": 0, "fan_effect": 2,
+             "reaction": ("The fans eat it up and the room tightens. "
+                          "The board says nothing -- yet.")},
+            {"label": "Business: 'History doesn't play tonight.'",
+             "tone": "calm", "morale_effect": 0,
+             "board_effect": 1, "fan_effect": 0,
+             "reaction": ("Professional. The board approves; the "
+                          "talk shows call it boring.")},
+            {"label": "Deflect: 'Ask them about it.'",
+             "tone": "evasive", "morale_effect": -1,
+             "board_effect": 0, "fan_effect": -1,
+             "reaction": ("Nobody buys it. The storyline runs "
+                          "without you.")},
+        ],
+    }
+
+
 def build_prematch_presser(user_team, opponent, ctx: dict) -> List[dict]:
     """Return 2 question dicts: {id, journalist, question, answers[...]}.
 
@@ -1918,7 +2077,8 @@ def build_prematch_presser(user_team, opponent, ctx: dict) -> List[dict]:
         seen = {id(q) for q in pool}
         pool += [q for q in PREMATCH_QUESTIONS
                  if q.get("when") is None and id(q) not in seen]
-    picked = random.sample(pool, min(2, len(pool)))
+    _mem_q = _memory_question(ctx)
+    picked = random.sample(pool, min(1 if _mem_q else 2, len(pool)))
     out = []
     for i, q in enumerate(picked):
         answers = []
@@ -1934,6 +2094,8 @@ def build_prematch_presser(user_team, opponent, ctx: dict) -> List[dict]:
             "question": _fill(q["ask"], ctx),
             "answers": answers,
         })
+    if _mem_q:
+        out.insert(0, _mem_q)
     return out
 
 
@@ -2411,7 +2573,9 @@ def build_postmatch_presser(user_team, opponent, won: bool, drew: bool,
         })
     # The night's flashpoints get asked about first, then the
     # situational questions, then the routine bank.
+    _mem_q = _memory_question(full_ctx)
     return (_drama_questions(full_ctx.get("drama"))
+            + ([_mem_q] if _mem_q else [])
             + _situational_postmatch(user_team, full_ctx, random)
             + out)
 

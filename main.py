@@ -862,7 +862,15 @@ class HockeyManagerGUI(tk.Tk):
                 self.league, self.current_date)
         except Exception:
             teams_by_ranking = list(getattr(self.league, "teams", []) or [])
-        
+
+        def _claim_fits(team, player):
+            """Gate headroom vs AAV (buried/dead spent, LTIR honored)."""
+            try:
+                from salary_cap_system import cap_headroom, player_aav
+                return cap_headroom(team) >= player_aav(player)
+            except Exception:
+                return False
+
         claimed_players = []
         for player in self.waiver_list:
             if player in claimed_players:
@@ -905,13 +913,13 @@ class HockeyManagerGUI(tk.Tk):
                             and _is_host_club))
                     if (_claimed
                             and len(team.roster) < 23
-                            and team.cap_space > player.contract.salary):
+                            and _claim_fits(team, player)):
                         claiming_team = team
                         break
                     continue
                     
                 # Check if team is interested (based on player quality and team needs)
-                if len(team.roster) < 23 and team.cap_space > player.contract.salary:
+                if len(team.roster) < 23 and _claim_fits(team, player):
                     # Calculate team interest based on player quality vs. team needs
                     player_rating = player.overall_rating()
                     position_need = 1.0  # Default need
@@ -1004,7 +1012,8 @@ class HockeyManagerGUI(tk.Tk):
                         if player not in original_team.prospects:
                             original_team.prospects.append(player)
                     else:
-                        original_team.ahl_roster.append(player)
+                        if player not in original_team.ahl_roster:
+                            original_team.ahl_roster.append(player)
                         # Jersey number: the drafted prospect wants his
                         # favorite -- preferred, else second choice, else
                         # first free legal number in the org pool.
@@ -7628,20 +7637,15 @@ class HockeyManagerGUI(tk.Tk):
         return None
 
     def _mp_cap_room(self, team):
-        # Central cap accounting (waiver shed, retention, burial, dead
-        # cap) -- the same number team.cap_space now reports and the
-        # league office enforces.
+        # Day-gate headroom: buried/dead spent, LTIR relief honored,
+        # fillers exempt, negative when over. The old live-cap minus
+        # total-charge read ignored LTIR (blocked legal moves) and
+        # clamped over-cap clubs to 0.
         try:
-            _cap_sys = getattr(getattr(self, 'league', None),
-                               'salary_cap_system', None)
-            _live_cap = _cap_sys.current_cap if _cap_sys else SALARY_CAP
-            from salary_cap_system import total_cap_charge as _tcc
-            return max(0, int(_live_cap) - int(_tcc(team)))
+            from salary_cap_system import cap_headroom as _hr
+            return int(_hr(team))
         except Exception:
-            try:
-                return int(getattr(team, "cap_space", 0) or 0)
-            except Exception:
-                return 0
+            return 0
 
     def _mp_peer_session_for_team(self, team_id):
         """session_id of the client managing team_id, or None."""
@@ -7717,13 +7721,13 @@ class HockeyManagerGUI(tk.Tk):
             return False, err
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        if salary > self._mp_cap_room(team):
-            return False, "Not enough cap space."
         bonus = 0
         try:
             bonus = max(0, int(params.get("signing_bonus", 0) or 0))
         except (TypeError, ValueError):
             pass
+        if salary + bonus > self._mp_cap_room(team):
+            return False, "Not enough cap space."
         ntc = bool(params.get("ntc", False))
         try:
             import trade_engine as te
@@ -8008,9 +8012,14 @@ class HockeyManagerGUI(tk.Tk):
             return False, _block
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        salary = int(getattr(getattr(player, "contract", None),
-                             "salary", 0) or 0)
-        if salary > self._mp_cap_room(team):
+        try:
+            from salary_cap_system import (player_aav as _paav_mp,
+                                           minor_league_cap_charge as _bur_mp)
+            _cost_mp = int(_paav_mp(player) or 0) - int(_bur_mp(player) or 0)
+        except Exception:
+            _cost_mp = int(getattr(getattr(player, "contract", None),
+                                   "salary", 0) or 0)
+        if _cost_mp > self._mp_cap_room(team):
             return False, "Not enough cap space to recall him."
         team.ahl_roster.remove(player)
         team.roster.append(player)
@@ -8115,8 +8124,12 @@ class HockeyManagerGUI(tk.Tk):
             return False, "You can't claim your own player."
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        salary = int(getattr(getattr(player, "contract", None),
-                             "salary", 0) or 0)
+        try:
+            from salary_cap_system import player_aav as _paav_cl
+            salary = int(_paav_cl(player) or 0)
+        except Exception:
+            salary = int(getattr(getattr(player, "contract", None),
+                                 "salary", 0) or 0)
         if salary > self._mp_cap_room(team):
             return False, "Not enough cap space to claim him."
         pending = getattr(player, "mp_claim_teams", None)
@@ -8612,7 +8625,11 @@ class HockeyManagerGUI(tk.Tk):
                                                 extension=True, team=team)
         if not ok:
             return False, err
-        old_salary = int(getattr(contract, "salary", 0) or 0)
+        try:
+            from salary_cap_system import player_aav as _paav_ex
+            old_salary = int(_paav_ex(player) or 0)
+        except Exception:
+            old_salary = int(getattr(contract, "salary", 0) or 0)
         if salary - old_salary > self._mp_cap_room(team):
             return False, "Not enough cap space for that raise."
         kind = str(params.get("clause", "none") or "none").lower()
@@ -8641,6 +8658,7 @@ class HockeyManagerGUI(tk.Tk):
             except Exception as e:
                 return False, f"Clause failed: {e}"
         contract.salary = salary
+        contract.signing_bonus = 0  # no stale bonus rides along
         contract.years_remaining = years
         try:
             contract.ntc_waiver_for = ""
@@ -13008,7 +13026,7 @@ class HockeyManagerGUI(tk.Tk):
                     game_stats[_pid] = {
                         'player': by_id[_pid],
                         'g': _st.get('goals', 0), 'a': _st.get('assists', 0),
-                        'shots_on_goal': _st.get('shots', 0),
+                        'shots_on_goal': _st.get('shots_on_goal', 0),  # attempts != SOG; absent key = 0 on goal (SIM TRUTH)
                         'saves': _st.get('saves', 0),
                         'shots_against': 0,  # derived in the box score
                         'goals_against': 0,
@@ -13422,6 +13440,18 @@ class HockeyManagerGUI(tk.Tk):
 
     def _trim_history_logs(self):
         """Bound game_results/news_log so saves and scans stay O(season)."""
+        try:
+            _cut = len(self.game_results) - 256
+            for _r in self.game_results[:max(0, _cut)]:
+                if isinstance(_r, dict) and "game_stats" in _r:
+                    for _k in ("game_stats", "event_log", "player_toi",
+                               "player_fatigue", "lines",
+                               "player_ratings", "notable_events",
+                               "events", "pbp_events", "shift_chart",
+                               "shot_map", "detail"):
+                        _r.pop(_k, None)
+        except Exception:
+            pass
         if len(self.game_results) > \
                 self.RESULTS_HISTORY_CAP + self.RESULTS_TRIM_BATCH:
             del self.game_results[:self.RESULTS_TRIM_BATCH]
@@ -15189,17 +15219,18 @@ class HockeyManagerGUI(tk.Tk):
         # talent bands. The old thresholds (52/50/47/44) handed nearly
         # every rostered forward the max effect -- a flat +0.4 for all 32
         # teams, the opposite of a hierarchy. Now aligned with the talent
-        # tiers: Generational 92+ -> 0.25, Elite 88+ -> 0.18,
-        # Very good 84+ -> 0.10, Good 80+ -> 0.05.
+        # tiers (RE-ANCHOR 2026-12-24 post-deflation, -4 skaters /
+        # -3 goalies): Generational 88+ -> 0.25, Elite 84+ -> 0.18,
+        # Very good 80+ -> 0.10, Good 76+ -> 0.05.
         for forward in top_forwards:
             rating = forward.overall_rating()
-            if rating >= 92:  # Generational
+            if rating >= 88:  # Generational (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.25
-            elif rating >= 88:  # Elite
+            elif rating >= 84:  # Elite (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.18
-            elif rating >= 84:  # Very good
+            elif rating >= 80:  # Very good (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.10
-            elif rating >= 80:  # Good
+            elif rating >= 76:  # Good (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.05
         
         # Elite defensemen reduce opponent scoring
@@ -15207,17 +15238,17 @@ class HockeyManagerGUI(tk.Tk):
         # (clutch moved to team_clutch.py -- shared dynamic factor)
         for defenseman in top_defense:
             rating = defenseman.overall_rating()
-            if rating >= 93:  # Elite defender (Norris level)
+            if rating >= 89:  # Elite defender (Norris level, RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.25
-            elif rating >= 90:  # Very good defender
+            elif rating >= 86:  # Very good defender (RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.15
-            elif rating >= 87:  # Good defender
+            elif rating >= 83:  # Good defender (RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.08
-            elif rating >= 84:  # Decent defender
+            elif rating >= 80:  # Decent defender (RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.03
         
         # Elite goalies have major defensive impact
-        # (native 1-100 scale: ~82+ is an NHL starter; 91+ is Vezina-tier)
+        # (native 1-100 scale: ~79+ is an NHL starter; 88+ is Vezina-tier)
         # Factor-calibrated 2026-09-29 vs the event sim: the event engine's
         # goalie response is ~2x the old tiers (weak goalie 86->30: +0.37
         # there vs +0.13 here; elite 87->95: -0.30 there vs -0.20 here).
@@ -15226,19 +15257,19 @@ class HockeyManagerGUI(tk.Tk):
         # event sim's continuous (unfloored) goalie skill response.
         for goalie in top_goalies:
             rating = goalie.overall_rating()
-            if rating >= 95:  # Generational goalie
+            if rating >= 92:  # Generational goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.60
-            elif rating >= 91:  # Elite goalie (Vezina level)
+            elif rating >= 88:  # Elite goalie (Vezina level, RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.48
-            elif rating >= 88:  # Very good goalie
+            elif rating >= 85:  # Very good goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.36
-            elif rating >= 85:  # Good goalie
+            elif rating >= 82:  # Good goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.25
-            elif rating >= 82:  # Decent goalie
+            elif rating >= 79:  # Decent goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.16
-            elif rating >= 79:  # Fringe starter
+            elif rating >= 76:  # Fringe starter (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.08
-            elif rating >= 76:  # Replacement level
+            elif rating >= 73:  # Replacement level (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.0
             else:  # Below replacement: actively costs goals
                 effects['defensive_reduction'] -= 0.12
@@ -18227,7 +18258,11 @@ class HockeyManagerGUI(tk.Tk):
                 pos_need = pos_count < 3
                 
                 # Check cap space
-                has_cap_space = team.cap_space > player.contract.salary
+                try:
+                    from salary_cap_system import cap_headroom as _chr_tb, player_aav as _paav_tb
+                    has_cap_space = _chr_tb(team) >= _paav_tb(player)
+                except Exception:
+                    has_cap_space = False
                 
                 # Check if team is looking to improve (based on standings)
                 team_stats = self.league.standings.get(team.team_name, {'Points': 0})
@@ -21301,7 +21336,8 @@ class HockeyManagerGUI(tk.Tk):
             return
         # Exempt: quiet demotion, as before.
         self.user_team.roster.remove(player)
-        self.user_team.ahl_roster.append(player)
+        if player not in self.user_team.ahl_roster:
+            self.user_team.ahl_roster.append(player)
         # New-CBA paper-transaction rule: he must play an AHL game before
         # he can be recalled.
         try:
@@ -21660,17 +21696,18 @@ class HockeyManagerGUI(tk.Tk):
         # burial, dead cap all accounted). Extensions replace the player's
         # existing hit rather than stacking on top of it.
         try:
-            from salary_cap_system import total_cap_charge as _tcc
-            _charge = int(_tcc(_team)) if _team is not None else 0
+            from salary_cap_system import (gate_charge as _gc_v,
+                                           effective_ceiling as _ec_v,
+                                           player_aav as _paav_v)
+            _charge = int(_gc_v(_team)) if _team is not None else 0
+            _ceiling = int(_ec_v(_team)) if _team is not None else _live_cap
             if extension:
-                _cur = getattr(getattr(person, "contract", None),
-                               "salary", 0) or 0
-                _charge -= int(_cur)
-            if _charge + salary > _live_cap:
+                _charge -= int(_paav_v(person) or 0)
+            if _charge + salary > _ceiling:
                 return False, ("This contract would put the club over "
-                               f"the ${_live_cap:,} salary cap.")
+                               f"the ${_ceiling:,} effective cap ceiling.")
         except Exception:
-            pass
+            return False, "Could not verify cap compliance."
 
         # Draft lock: a draft-eligible player can't be signed as a free
         # agent -- that would sidestep the draft. Extensions (already under
@@ -25687,7 +25724,11 @@ class TradeBlockWindow(tk.Frame):
                 # Calculate interest level
                 pos_count = sum(1 for p in team.roster if p.primary_position == player.primary_position)
                 pos_need = pos_count < 3
-                has_cap_space = team.cap_space > player.contract.salary
+                try:
+                    from salary_cap_system import cap_headroom as _chr_tb, player_aav as _paav_tb
+                    has_cap_space = _chr_tb(team) >= _paav_tb(player)
+                except Exception:
+                    has_cap_space = False
                 
                 team_stats = self.parent.league.standings.get(team.team_name, {'Points': 0})
                 try:
@@ -25823,7 +25864,11 @@ class TradeBlockWindow(tk.Frame):
             pos_need = pos_count < 3
             
             # Check cap space
-            has_cap_space = team.cap_space > player.contract.salary
+            try:
+                from salary_cap_system import cap_headroom as _chr_tb, player_aav as _paav_tb
+                has_cap_space = _chr_tb(team) >= _paav_tb(player)
+            except Exception:
+                has_cap_space = False
             
             # Check if team is looking to improve (based on standings)
             team_stats = self.parent.league.standings.get(team.team_name, {'Points': 0})
@@ -27386,7 +27431,7 @@ def test_enhanced_simulation():
     print("-" * 60)
     
     try:
-        launch_game_viewer_with_sim(home_team, away_team)
+        launch_game_viewer_with_sim(home_team, away_team, launch_game_viewer)  # pass6: host-provided Tk viewer
     except Exception as e:
         print(f"Error launching game viewer: {e}")
         print("Running simulation only...")
