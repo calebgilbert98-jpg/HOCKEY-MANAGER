@@ -58,6 +58,102 @@ import threading
 from .base import BaseScreen
 from native_ui.safe import safe_call
 
+# ---------------------------------------------------------------------------
+# Bulk-advance core (P0, 2026-12-24)
+# ---------------------------------------------------------------------------
+import contextlib as _contextlib
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
+
+
+@_contextlib.contextmanager
+def bulk_simming(game):
+    """Set ``game._bulk_simming`` for the duration, restoring the prior
+    value afterwards.
+
+    The old code read ``getattr(game, "_bulk_simming", None)`` and only
+    set the flag ``if _bulk is not None`` -- but GameManager never
+    initializes the attribute (only the Tk GUI did), so bulk advance
+    NEVER set it and every bulk-gated sim path (career prompts, pressers,
+    auto-resolve) behaved as manual play. Set unconditionally.
+    """
+    prev = getattr(game, "_bulk_simming", False)
+    try:
+        game._bulk_simming = True
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        try:
+            game._bulk_simming = prev
+        except Exception:
+            pass
+
+
+def _maybe_prompt_wrapped(screen):
+    """Beta13 lane C: Season Wrapped prompt on EVERY advance path.
+
+    The prompt used to hang only off MainWindow._refresh_after_continue
+    (single Continue), so Skip Week/Month and automation crossing the
+    season-end rollover archived the season silently and the player
+    was never offered their Wrapped. Guarded, once per season (the
+    seen flag lives in season_wrapped), non-modal."""
+    try:
+        mw = getattr(screen, "main_window", None)
+        if mw is None:
+            return
+        from native_ui.screens.season_wrapped import (
+            maybe_prompt_season_wrapped)
+        maybe_prompt_season_wrapped(mw)
+    except Exception as e:
+        print(f"[season_flow] wrapped prompt failed: {e}")
+
+
+def run_bulk_advance(game, days, cancel_event=None, progress=None):
+    """Advance up to ``days`` days in bulk mode. Returns
+    ``(days_done, blockers_or_None)``.
+
+    Stops BEFORE simming a day when ``get_continue_state()`` reports
+    blockers -- Skip Week/Month used to check only once up front and
+    then sim straight past blockers that arose mid-run (season meeting,
+    dress minimum, cap...). The caller surfaces the blockers.
+    """
+    # Beta13 lane C (live drive): count CALENDAR days, not
+    # simulate_day() calls. On trade-deadline day each call is a
+    # 30-minute clock tick that holds the date, so Skip Month
+    # Mar 1 -> Mar 20 (19 calendar days for 30 calls). Loop until
+    # the date has advanced `days`, capped so a date that never
+    # moves cannot spin forever.
+    start = getattr(game, "current_date", None)
+    done = 0
+    with bulk_simming(game):
+        for _i in range(days + 40):
+            if done >= days:
+                break
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            try:
+                _label, blockers = game.get_continue_state()
+            except Exception:
+                blockers = []
+            if blockers:
+                return done, blockers
+            game.simulate_day()
+            now = getattr(game, "current_date", None)
+            if start is not None and now is not None:
+                try:
+                    done = max(done, (now - start).days)
+                except Exception:
+                    done += 1
+            else:
+                done += 1
+            if progress is not None:
+                progress(min(1.0, done / days) if days else 1.0,
+                         f"Day {min(done, days)} of {days}\u2026")
+    return min(done, days), None
+
+
 # The engine module is stdlib-only at import time (datetime/enum/dataclass),
 # so this top-level import is bundling-safe. Its tkinter usage is confined
 # to function bodies we never call (see module docstring).
@@ -179,7 +275,7 @@ class MilestoneDialog(QDialog):
 
         icon = QLabel(_PHASE_ICONS.get(phase_value, "\U0001f3af"))
         icon.setAlignment(Qt.AlignCenter)
-        icon.setStyleSheet("font-size: 40px;")
+        style_text(icon, None, 40)
         layout.addWidget(icon)
 
         title = QLabel(milestone.name)
@@ -191,7 +287,7 @@ class MilestoneDialog(QDialog):
             lambda: milestone.date.strftime("%B %d, %Y"), "",
             context="season_flow:milestone:date"))
         date_lbl.setAlignment(Qt.AlignCenter)
-        date_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(date_lbl, "muted", 13)
         layout.addWidget(date_lbl)
 
         desc = QLabel(milestone.description or "")
@@ -201,7 +297,7 @@ class MilestoneDialog(QDialog):
 
         phase_row = QLabel(f"Season phase: {phase_value}")
         phase_row.setAlignment(Qt.AlignCenter)
-        phase_row.setStyleSheet("color: #9aa4b8;")
+        style_text(phase_row, "muted")
         layout.addWidget(phase_row)
 
         btns = QDialogButtonBox(QDialogButtonBox.Ok)
@@ -352,7 +448,7 @@ class SeasonFlowScreen(BaseScreen):
                 lambda: self.game.league, None,
                 context="season_flow:build:league") is None:
             msg = QLabel("Start or load a career to use automated season flow.")
-            msg.setStyleSheet("color: #9aa4b8; font-size: 14px;")
+            style_text(msg, "muted", 14)
             msg.setAlignment(Qt.AlignCenter)
             self._layout.addWidget(msg)
             self._layout.addStretch()
@@ -459,10 +555,19 @@ class SeasonFlowScreen(BaseScreen):
     # display
     # ------------------------------------------------------------------
     def refresh(self):
+        # Beta13 live drive: identity band (record/date) only
+        # refreshed on showEvent, so staying on this screen through
+        # Skip Month left "45-7-2 · 2030-03-01" up in July.
+        try:
+            self._refresh_identity()
+        except Exception:
+            pass
         if not getattr(self, "_automation", None):
             return
         try:
-            phase = self._automation.update_season_phase()
+            # Pure read: visiting/refreshing this screen must not
+            # mutate phase or fire phase-change hooks (beta7).
+            phase = self._automation.display_phase()
             self._phase_lbl.setText(
                 safe_call(lambda: phase.value, "Unknown",
                           context="season_flow:refresh:phase"))
@@ -483,6 +588,12 @@ class SeasonFlowScreen(BaseScreen):
                     or bool(getattr(self, "_day_worker_in_flight", False)))
             self._start_btn.setEnabled(not busy)
             self._stop_btn.setEnabled(bool(self._running))
+            self._stop_btn.setToolTip(
+                "Stop automation" if self._running else
+                "Automation is not running — Start it first")
+            self._start_btn.setToolTip(
+                "A simulation is already running" if busy else
+                "Start automated day advance")
             self._mode_combo.setEnabled(not busy)
             self._settings_btn.setEnabled(not busy)
             for btn in getattr(self, "_quick_btns", []):
@@ -610,7 +721,7 @@ class SeasonFlowScreen(BaseScreen):
     def _open_settings(self):
         try:
             dlg = AutomationSettingsDialog(self, self._automation)
-            dlg.exec()
+            modal.exec_dialog(dlg)
             self.refresh()
         except Exception as e:
             print(f"[season_flow] settings dialog failed: {e}")
@@ -689,17 +800,8 @@ class SeasonFlowScreen(BaseScreen):
 
             def _worker():
                 try:
-                    _bulk = getattr(game, "_bulk_simming", None)
-                    try:
-                        if _bulk is not None:
-                            game._bulk_simming = True
+                    with bulk_simming(game):
                         game.simulate_day()
-                    finally:
-                        if _bulk is not None:
-                            try:
-                                game._bulk_simming = False
-                            except Exception:
-                                pass
                     result_q.put((False, None))
                 except Exception as e:  # noqa: BLE001 -- reported on UI thread
                     result_q.put((True, e))
@@ -792,7 +894,7 @@ class SeasonFlowScreen(BaseScreen):
         if error is not None:
             print(f"[season_flow] automation day sim failed: {error}")
             self._stop_automation()
-            QMessageBox.critical(
+            modal.critical(
                 self, "Simulation Error",
                 "The day simulation failed and automation was stopped:\n"
                 f"{error}\n\n"
@@ -818,6 +920,7 @@ class SeasonFlowScreen(BaseScreen):
                 hub.refresh(self.game)
         except Exception:
             pass
+        _maybe_prompt_wrapped(self)
 
     # -- non-modal progress indicator for the automation loop --
     def _show_auto_overlay(self):
@@ -889,7 +992,7 @@ class SeasonFlowScreen(BaseScreen):
                         and self._running:
                     self._stop_automation()
                     try:
-                        MilestoneDialog(self, m, self.main_window).exec()
+                        modal.exec_dialog(MilestoneDialog(self, m, self.main_window))
                     except Exception as e:
                         print(f"[season_flow] milestone dialog failed: {e}")
             except Exception as e:
@@ -931,7 +1034,7 @@ class SeasonFlowScreen(BaseScreen):
         if (self._sim_in_progress or self._running
                 or getattr(self, "_day_worker_in_flight", False)
                 or getattr(self, "_quick_dlg", None) is not None):
-            QMessageBox.information(
+            modal.information(
                 self, "Busy",
                 "A simulation is already running. "
                 "Wait for it to finish before advancing again.")
@@ -947,7 +1050,7 @@ class SeasonFlowScreen(BaseScreen):
                     run_threaded, create_fallback_save)
             except Exception as e:
                 print(f"[season_flow] sim progress import failed: {e}")
-                QMessageBox.critical(
+                modal.critical(
                     self, "Error",
                     "Could not start the background sim. Try again.")
                 return
@@ -969,28 +1072,18 @@ class SeasonFlowScreen(BaseScreen):
             self._quick_on_done_fired = False
             self._quick_cleaned = False
             days_completed = [0]
+            stopped_blockers = [None]
 
             def _worker(cancel_event, progress):
                 # Runs OFF the UI thread. Must not touch widgets.
                 done = 0
-                _bulk = getattr(game, "_bulk_simming", None)
                 try:
-                    try:
-                        if _bulk is not None:
-                            game._bulk_simming = True
-                        for i in range(days):
-                            if cancel_event.is_set():
-                                break
-                            game.simulate_day()
-                            done += 1
-                            progress((i + 1) / days,
-                                     f"Day {i + 1} of {days}\u2026")
-                    finally:
-                        if _bulk is not None:
-                            try:
-                                game._bulk_simming = False
-                            except Exception:
-                                pass
+                    # Stops at the first NEW blocker instead of simming
+                    # past it (Skip Week/Month P0); _on_done surfaces it.
+                    done, blockers = run_bulk_advance(
+                        game, days, cancel_event=cancel_event,
+                        progress=progress)
+                    stopped_blockers[0] = blockers
                 finally:
                     # Always report, even on cancel/error: the watchdog
                     # reclaims the guard from this, independent of on_done.
@@ -1014,7 +1107,7 @@ class SeasonFlowScreen(BaseScreen):
                 try:
                     if error is not None:
                         print(f"[season_flow] advance days failed: {error}")
-                        QMessageBox.critical(
+                        modal.critical(
                             self, "Error",
                             f"Failed to advance: {error}\n\n"
                             f"Advanced {done} of {days} days "
@@ -1026,15 +1119,24 @@ class SeasonFlowScreen(BaseScreen):
                                 hub.refresh(self.game)
                         except Exception:
                             pass
-                        if not cancelled:
-                            QMessageBox.information(
+                        if stopped_blockers[0]:
+                            # Stopped early on a blocker that arose
+                            # mid-run: surface it, don't claim success.
+                            try:
+                                self.main_window.show_blockers(
+                                    stopped_blockers[0])
+                            except Exception as e:
+                                print(f"[season_flow] show_blockers "
+                                      f"failed: {e}")
+                        elif not cancelled:
+                            modal.information(
                                 self, "Advanced",
                                 f"Advanced {days} day"
                                 f"{'s' if days != 1 else ''}.")
                         else:
                             # FIX-2 (root cause): report the ACTUAL days the
                             # worker completed, never the requested count.
-                            QMessageBox.information(
+                            modal.information(
                                 self, "Advance Cancelled",
                                 f"Advanced {done} of {days} days "
                                 "(cancelled).")
@@ -1073,7 +1175,7 @@ class SeasonFlowScreen(BaseScreen):
             print(f"[season_flow] advance days failed: {e}")
             self._quick_cleaned = False
             self._finish_quick_advance(update_ui=True)
-            QMessageBox.critical(self, "Error", f"Failed to advance: {e}")
+            modal.critical(self, "Error", f"Failed to advance: {e}")
 
     def _finish_quick_advance(self, update_ui=True):
         """Idempotent quick-advance cleanup (FIX-D1).
@@ -1100,6 +1202,7 @@ class SeasonFlowScreen(BaseScreen):
                 self.refresh()
             except Exception:
                 pass
+            _maybe_prompt_wrapped(self)
 
     def _poll_quick_abandon(self):
         """Watchdog for an X-closed quick-advance dialog (FIX-D1(c)).
@@ -1160,7 +1263,7 @@ class SeasonFlowScreen(BaseScreen):
         try:
             upcoming = self._automation._get_upcoming_user_games(30)
             if not upcoming:
-                QMessageBox.information(
+                modal.information(
                     self, "No Games",
                     "No upcoming user team games found in the next 30 days.")
                 return
@@ -1173,25 +1276,25 @@ class SeasonFlowScreen(BaseScreen):
             if days > 0:
                 self._advance_days(days)
             else:
-                QMessageBox.information(
+                modal.information(
                     self, "Next Game", "The next user game is today.")
         except Exception as e:
             print(f"[season_flow] advance to next game failed: {e}")
-            QMessageBox.critical(self, "Error", f"Failed: {e}")
+            modal.critical(self, "Error", f"Failed: {e}")
 
     def _advance_to_milestone(self):
         try:
             nxt = self._automation.get_next_milestone()
             if not nxt:
-                QMessageBox.information(
+                modal.information(
                     self, "No Milestones", "No upcoming milestones found.")
                 return
             days = (nxt.date - self.game.current_date).days
             if days > 0:
                 self._advance_days(days)
             else:
-                QMessageBox.information(
+                modal.information(
                     self, "Milestone", f"{nxt.name} is today.")
         except Exception as e:
             print(f"[season_flow] advance to milestone failed: {e}")
-            QMessageBox.critical(self, "Error", f"Failed: {e}")
+            modal.critical(self, "Error", f"Failed: {e}")

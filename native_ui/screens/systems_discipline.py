@@ -13,6 +13,7 @@ from .systems_common import (league_of, tone_color, explainer_label,
                              section_title, no_game_label, clear_layout,
                              player_name, systems_nav_bar,
                              add_scroll_content)
+from native_ui.theme import style_text
 
 
 class SystemsDisciplineScreen(BaseScreen):
@@ -77,9 +78,7 @@ class SystemsDisciplineScreen(BaseScreen):
             name = QLabel(a["name"])
             name.setObjectName("tile-title")
             games = QLabel(f"{a['games']} game{'s' if a['games'] != 1 else ''}")
-            games.setStyleSheet(
-                f"color: {tone_color('red')}; font-size: 14px; "
-                "font-weight: 700;")
+            style_text(games, tone_color('red'), 14, 700)
             team_lbl = QLabel(a["team"])
             team_lbl.setObjectName("tile-sub")
             rl.addWidget(name)
@@ -98,6 +97,10 @@ class SystemsDisciplineScreen(BaseScreen):
         if not hist:
             content.addWidget(explainer_label(
                 "No suspension events recorded this season."))
+            if not active:
+                from .base import empty_state_panels
+                content.addWidget(empty_state_panels(
+                    self.game, "Clean sheet league-wide. Club at a glance:"))
         for h in hist:
             card = QFrame()
             card.setObjectName("tile")
@@ -109,8 +112,7 @@ class SystemsDisciplineScreen(BaseScreen):
                 repeat = (f"  \u00d7{e['count']}"
                           if e["count"] > 1 else "")
                 line = QLabel(f"{e['name']}{repeat}")
-                line.setStyleSheet("color: #e8edf5; font-size: 13px; "
-                                   "font-weight: 600;")
+                style_text(line, "text", 13, 600)
                 detail = f"{e['desc']}" + (
                     f"  \u00b7  {e['date']}" if e["date"] else "")
                 dl = QLabel(detail)

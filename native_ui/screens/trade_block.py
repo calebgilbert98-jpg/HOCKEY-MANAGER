@@ -15,7 +15,8 @@ the game object DIRECTLY -- no Flask/HTTP, no command queue, no JSON.
 Game methods used (all real, same as the web bridge called):
   - team.trade_block (list; add/remove by id) — canonical location read by
     trade_market.refresh_trade_blocks
-  - game.calculate_player_value(p)
+  - market_value.calculate_player_value(p, team=user) (belief-priced;
+    game.calculate_player_value read sealed truth -- audit2 #4)
   - game.process_trade_block_offers()
   - trade_market: get_market, add_target, _sync_user_block,
     _find_bidders, _today, deadline_heat, _heat_params
@@ -24,7 +25,8 @@ Game methods used (all real, same as the web bridge called):
 
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
+    QAbstractItemView, QComboBox, QListWidget, QListWidgetItem,
+    QMessageBox, QPushButton, QScrollArea,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
@@ -32,6 +34,7 @@ from PySide6.QtCore import Qt
 from .base import BaseScreen
 
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 
 
 # ---------------------------------------------------------------------------
@@ -66,6 +69,16 @@ def _player_ovr(p):
     except Exception:
         pass
     return safe_call(lambda: int(getattr(p, "overall", 0) or 0), 0, context="trade_block/get_overall")
+
+
+def _player_salary(p):
+    c = safe_call(lambda: getattr(p, "contract", None),
+                  context="trade_block/get_contract")
+    hit = safe_call(lambda: int(getattr(c, "salary", 0) or 0), 0,
+                    context="trade_block/get_contract_salary") if c else 0
+    return hit or safe_call(
+        lambda: int(getattr(p, "salary", 0) or 0), 0,
+        context="trade_block/get_player_salary") or 0
 
 
 def _fmt_money(v):
@@ -279,8 +292,10 @@ def _shop(game, player):
     out = {"player": _player_name(player), "player_id": _pid(player),
            "market_value": 0, "block_value": 0, "interested": []}
     try:
-        base = int(safe_call(lambda: game.calculate_player_value(player), 0,
-                         context="trade_block/calculate_player_value") or 0)
+        from market_value import calculate_player_value as _cpv
+        base = int(safe_call(
+            lambda: _cpv(player, team=_user_team(game)),
+            0, context="trade_block/calculate_player_value") or 0)
     except Exception:
         base = 0
     out["market_value"] = base
@@ -306,8 +321,10 @@ def _shop(game, player):
 
 def _suggest_value(game, player):
     try:
-        base = int(safe_call(lambda: game.calculate_player_value(player), 0,
-                         context="trade_block/calculate_player_value") or 0)
+        from market_value import calculate_player_value as _cpv
+        base = int(safe_call(
+            lambda: _cpv(player, team=_user_team(game)),
+            0, context="trade_block/calculate_player_value") or 0)
     except Exception:
         base = 0
     return {"player": _player_name(player), "market_value": base,
@@ -501,7 +518,7 @@ class _AddPlayersDialog(QDialog):
 
     def _on_add(self):
         if not self._pids:
-            QMessageBox.information(self, "Add to trade block",
+            modal.information(self, "Add to trade block",
                                     "Select at least one player.")
             return
         _block_add(self._game, list(self._pids))
@@ -565,6 +582,12 @@ class TradeBlockScreen(BaseScreen):
         apply_btn = QPushButton("Apply")
         apply_btn.clicked.connect(self._apply_filters)
         filt_row.addWidget(apply_btn)
+        filt_row.addWidget(QLabel("Sort"))  # Lane C: RowList sort parity
+        self._sort_box = QComboBox()
+        self._sort_box.addItems(["OVR", "Age", "Salary", "Name"])
+        self._sort_box.currentTextChanged.connect(
+            lambda _t: self._refresh_mine())
+        filt_row.addWidget(self._sort_box)
         filt_row.addStretch()
         lay.addLayout(filt_row)
 
@@ -572,17 +595,27 @@ class TradeBlockScreen(BaseScreen):
         lay.addWidget(self._block_count)
 
         self._block_list = QListWidget()
+        # Lane C: multi-select (Dec24 RowList) + double-click profile.
+        # Right-click comes from the app-level NameActionFilter.
+        self._block_list.setSelectionMode(
+            QAbstractItemView.ExtendedSelection)
         self._block_list.currentRowChanged.connect(self._on_block_select)
+        self._block_list.itemDoubleClicked.connect(
+            lambda it: self._open_row_player(
+                getattr(self, "_mine_players", []),
+                self._block_list.row(it)))
         lay.addWidget(self._block_list, 1)
 
         act_row = QHBoxLayout()
         add_btn = QPushButton("Add Players")
+        add_btn.setToolTip("Put players from your roster on the block")
         add_btn.clicked.connect(self._on_add)
         act_row.addWidget(add_btn)
         remove_btn = QPushButton("Remove Selected")
         remove_btn.clicked.connect(self._on_remove)
+        self._remove_btn = remove_btn
         act_row.addWidget(remove_btn)
-        self._shop_btn = QPushButton("Shop")
+        self._shop_btn = QPushButton("🛒 Shop to All Clubs")
         self._shop_btn.clicked.connect(self._on_shop)
         act_row.addWidget(self._shop_btn)
         self._value_btn = QPushButton("Suggest Value")
@@ -590,9 +623,11 @@ class TradeBlockScreen(BaseScreen):
         act_row.addWidget(self._value_btn)
         sim_btn = QPushButton("Simulate Offers")
         sim_btn.clicked.connect(self._on_simulate)
+        self._sim_btn = sim_btn
         act_row.addWidget(sim_btn)
         interest_btn = QPushButton("Generate Interest")
         interest_btn.clicked.connect(self._on_generate_interest)
+        self._interest_btn = interest_btn
         act_row.addWidget(interest_btn)
         act_row.addStretch()
         lay.addLayout(act_row)
@@ -626,7 +661,17 @@ class TradeBlockScreen(BaseScreen):
             if self._max_age and age > self._max_age:
                 continue
             entries.append((p, ovr))
-        entries.sort(key=lambda e: e[1], reverse=True)
+        sort = getattr(self, "_sort_box", None)
+        key = sort.currentText() if sort is not None else "OVR"
+        if key == "Age":
+            entries.sort(key=lambda e: safe_call(
+                lambda: int(getattr(e[0], "age", 0) or 0), 0))
+        elif key == "Salary":
+            entries.sort(key=lambda e: -_player_salary(e[0]))
+        elif key == "Name":
+            entries.sort(key=lambda e: _player_name(e[0]))
+        else:
+            entries.sort(key=lambda e: e[1], reverse=True)
         return entries
 
     def _refresh_mine(self):
@@ -634,16 +679,35 @@ class TradeBlockScreen(BaseScreen):
         self._block_list.clear()
         self._mine_players = [p for (p, _o) in entries]
         n = len(entries)
-        self._block_count.setText(
-            f"{n} player{'s' if n != 1 else ''} on your block")
+        total_block = len(_user_block(self.game))
+        if total_block == 0:
+            self._block_count.setText(
+                "Your trade block is empty — click Add Players to "
+                "shop someone, then Shop to All Clubs for offers.")
+        elif n == 0:
+            self._block_count.setText(
+                f"{total_block} player(s) on your block, none match "
+                "the current filters — loosen Pos / Min OVR / Max age.")
+        else:
+            self._block_count.setText(
+                f"{n} player{'s' if n != 1 else ''} on your block "
+                "— select one to Shop or Suggest Value.")
         for p in self._mine_players:
-            sal = safe_call(lambda: int(getattr(p, "salary", 0) or 0), 0, context="trade_block/get_salary")
+            sal = _player_salary(p)
             age = safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="trade_block/get_age")
             item = QListWidgetItem(
                 f"{_player_ovr(p)} OVR  {_player_name(p)}  ·  "
                 f"{_pos_str(p)} · Age {age} · {_fmt_money(sal)}")
             item.setData(Qt.UserRole, _pid(p))
             self._block_list.addItem(item)
+        if not self._mine_players:
+            hint = QListWidgetItem(
+                "No players listed. Next: Add Players (below) puts a "
+                "roster player here; selecting him enables Shop to All "
+                "Clubs and Suggest Value.")
+            hint.setFlags(hint.flags() & ~Qt.ItemIsSelectable
+                          & ~Qt.ItemIsEnabled)
+            self._block_list.addItem(hint)
         self._selected = None
         self._update_shop_state()
 
@@ -655,8 +719,33 @@ class TradeBlockScreen(BaseScreen):
         self._update_shop_state()
 
     def _update_shop_state(self):
-        self._shop_btn.setEnabled(self._selected is not None)
-        self._value_btn.setEnabled(self._selected is not None)
+        # Disabled buttons carry their reason, not just grey.
+        has_sel = self._selected is not None
+        has_block = bool(getattr(self, "_mine_players", None))
+        self._shop_btn.setEnabled(has_sel)
+        self._shop_btn.setToolTip(
+            "Shop the selected player to every club for offers"
+            if has_sel else
+            "Select a player on your block first — Add Players if "
+            "the block is empty")
+        self._value_btn.setEnabled(has_sel)
+        self._value_btn.setToolTip(
+            "Estimate a fair return for the selected player"
+            if has_sel else
+            "Select a player on your block first — Add Players if "
+            "the block is empty")
+        for attr, verb in (("_remove_btn", "remove"),
+                           ("_sim_btn", "simulate offers for"),
+                           ("_interest_btn", "generate interest in")):
+            btn = getattr(self, attr, None)
+            if btn is None:
+                continue
+            btn.setEnabled(has_block)
+            btn.setToolTip(
+                f"{verb.capitalize()} players on your block"
+                if has_block else
+                f"Nothing to {verb} yet — Add Players to put "
+                "someone on the block first")
 
     def _selected_player(self):
         if self._selected is None:
@@ -668,41 +757,149 @@ class TradeBlockScreen(BaseScreen):
 
     def _on_add(self):
         dlg = _AddPlayersDialog(self.game, self)
-        if dlg.exec():
+        if modal.exec_dialog(dlg):
             self._refresh_mine()
 
+    def _open_row_player(self, players, row):
+        if 0 <= row < len(players or []):
+            try:
+                self.main_window.show_player(players[row])
+            except Exception:
+                pass
+
     def _on_remove(self):
-        if self._selected is None:
-            QMessageBox.information(self, "Trade block",
+        # Lane C: remove every selected row, not just the current one.
+        pids = [it.data(Qt.UserRole)
+                for it in self._block_list.selectedItems()]
+        pids = [p for p in pids if p] or (
+            [self._selected] if self._selected else [])
+        if not pids:
+            modal.information(self, "Trade block",
                                     "Select a player first.")
             return
-        _block_remove(self.game, [self._selected])
+        _block_remove(self.game, pids)
         self._refresh_mine()
 
     def _on_shop(self):
+        """Bulk shop (188 clicks -> 2): one action shops the player to
+        every club; ranked buyer-validated offers, Accept Best (or a
+        selected offer) executes. Engine: trade_engine.shop_player /
+        accept_best_shop_offer (Lane B port)."""
         p = self._selected_player()
         if p is None:
             return
+        team, league = _user_team(self.game), _user_league(self.game)
+        # Anti-reroll (exploit lane 2026-12-25): shop_player rerolls
+        # every buyer's greed noise per call, so re-clicking Shop and
+        # keeping the best draw was free value. Same player + same day
+        # + unchanged seller roster returns the same offers; the
+        # market re-shops tomorrow (or when your roster changes).
+        _gm = _resolve_gm(self.game)
+        _cache = getattr(_gm, "_shop_cache", None)
+        if not isinstance(_cache, dict):
+            _cache = {}
+            try:
+                _gm._shop_cache = _cache
+            except Exception:
+                pass
+        _roster_key = frozenset(
+            str(getattr(q, "id", "")) for attr in
+            ("roster", "ahl_roster", "prospects")
+            for q in (getattr(team, attr, None) or []))
+        _key = (str(getattr(p, "id", "")), 
+                str(getattr(_gm, "current_date", "") or ""), _roster_key)
+        _cached = _key in _cache
+        try:
+            if _cached:
+                offers = list(_cache[_key])
+            else:
+                from trade_engine import shop_player
+                offers = shop_player(p, team, league=league)
+                _cache.clear()
+                _cache[_key] = list(offers)
+        except Exception as e:
+            modal.warning(self, "Shop player",
+                                f"Shopping failed: {e}")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Shop {_player_name(p)} — all clubs")
+        dlg.setMinimumWidth(640)
+        lay = QVBoxLayout(dlg)
         d = _shop(self.game, p)
-        lines = [f"Market value: {_fmt_money(d['market_value'])}",
-                 f"Trade-block value (15% discount): "
-                 f"{_fmt_money(d['block_value'])}"]
-        if d["interested"]:
-            lines.append("\nInterested teams:")
-            for i in d["interested"]:
-                lines.append(f"  • {i['team']} — {i['interest']}")
+        lay.addWidget(QLabel(
+            f"Market value {_fmt_money(d['market_value'])} · "
+            f"{len(offers)} club(s) made a validated offer. "
+            "Best for you first; accepting executes immediately."
+            + (" (Same offers as earlier today — the market "
+               "re-shops tomorrow.)" if _cached else "")))
+        lst = QListWidget()
+        for o in offers:
+            lst.addItem(o.summary())
+        if offers:
+            lst.setCurrentRow(0)
         else:
-            lines.append("\nNo teams showing significant interest yet. "
-                         "Try Generate Interest.")
-        QMessageBox.information(self, f"Shop: {d['player']}",
-                                "\n".join(lines))
+            lst.addItem("No club made an acceptable offer. "
+                        "Try Generate Interest, or lower the ask by "
+                        "waiting for deadline heat.")
+        lay.addWidget(lst, 1)
+        row = QHBoxLayout()
+        best_btn = QPushButton("✅ Accept Best Offer")
+        best_btn.setObjectName("primary-btn")
+        sel_btn = QPushButton("Accept Selected")
+        close_btn = QPushButton("Close")
+        best_btn.setEnabled(bool(offers))
+        sel_btn.setEnabled(bool(offers))
+        row.addWidget(best_btn); row.addWidget(sel_btn)
+        row.addStretch(1); row.addWidget(close_btn)
+        lay.addLayout(row)
+        result = {}
+
+        def _accept(chosen):
+            try:
+                from trade_engine import accept_best_shop_offer
+                gm = _resolve_gm(self.game)
+                date_str = str(getattr(gm, "current_date", "") or "")
+                offer, res = accept_best_shop_offer(
+                    p, team, chosen, date_str=date_str, league=league)
+            except Exception as e:
+                modal.warning(dlg, "Shop player",
+                                    f"Accept failed: {e}")
+                return
+            if offer is None:
+                modal.warning(
+                    dlg, "Shop player",
+                    "Every offer was blocked at execution "
+                    "(clause/cap/freeze) — no assets moved.\n"
+                    + str(getattr(res, "summary", "") or ""))
+                return
+            result["offer"] = offer
+            modal.information(
+                dlg, "Trade complete",
+                f"{_player_name(p)} → {offer.team_name}\n"
+                f"Return: {offer.summary()}\n"
+                + str(getattr(res, "summary", "") or ""))
+            dlg.accept()
+
+        best_btn.clicked.connect(lambda: _accept(list(offers)))
+        sel_btn.clicked.connect(
+            lambda: _accept([offers[lst.currentRow()]]
+                            if 0 <= lst.currentRow() < len(offers)
+                            else []))
+        close_btn.clicked.connect(dlg.reject)
+        modal.exec_dialog(dlg)
+        if result:
+            try:
+                _cache.clear()
+            except Exception:
+                pass
+            self.refresh()
 
     def _on_value(self):
         p = self._selected_player()
         if p is None:
             return
         d = _suggest_value(self.game, p)
-        QMessageBox.information(
+        modal.information(
             self, f"Trade value: {d['player']}",
             f"Market value: {_fmt_money(d['market_value'])}\n"
             f"Trade-block value: {_fmt_money(d['block_value'])} "
@@ -711,23 +908,23 @@ class TradeBlockScreen(BaseScreen):
     def _on_simulate(self):
         ok, msg = _simulate_offers(self.game)
         if ok:
-            QMessageBox.information(
+            modal.information(
                 self, "Simulate offers",
                 "Offer simulation complete — check your inbox for "
                 "incoming offers.")
         else:
-            QMessageBox.warning(self, "Simulate offers", msg)
+            modal.warning(self, "Simulate offers", msg)
 
     def _on_generate_interest(self):
         ok, msg = _generate_interest(self.game)
         if ok:
-            QMessageBox.information(
+            modal.information(
                 self, "Generate interest",
                 "Interest generation complete — check the Trade "
                 "Interest tab.")
             self._tabs.setCurrentIndex(1)
         else:
-            QMessageBox.warning(self, "Generate interest", msg)
+            modal.warning(self, "Generate interest", msg)
 
     # -- tab 2: interest --------------------------------------------------
 
@@ -735,6 +932,8 @@ class TradeBlockScreen(BaseScreen):
         tab = QWidget()
         lay = QVBoxLayout(tab)
         self._interest_list = QListWidget()
+        self._interest_list.itemDoubleClicked.connect(
+            lambda _it: self._on_negotiate())
         lay.addWidget(self._interest_list, 1)
         btn_row = QHBoxLayout()
         neg_btn = QPushButton("Negotiate")
@@ -785,7 +984,7 @@ class TradeBlockScreen(BaseScreen):
                 if callable(setter):
                     setter(team_name, player_id)
         except Exception:
-            QMessageBox.information(
+            modal.information(
                 self, "Negotiate",
                 "Open the Trade Center to negotiate this deal.")
 
@@ -794,7 +993,7 @@ class TradeBlockScreen(BaseScreen):
         # preselecting the interested team and player.
         r = self._interest_row()
         if r is None:
-            QMessageBox.information(self, "Negotiate",
+            modal.information(self, "Negotiate",
                                     "Select an interest row first.")
             return
         # r has "team" (name) and "player" (name); resolve the player id
@@ -814,7 +1013,7 @@ class TradeBlockScreen(BaseScreen):
         row = self._others_list.currentRow()
         rows = getattr(self, "_other_rows", [])
         if not (0 <= row < len(rows)):
-            QMessageBox.information(self, "Negotiate",
+            modal.information(self, "Negotiate",
                                     "Select a player first.")
             return
         d = rows[row]
@@ -823,7 +1022,7 @@ class TradeBlockScreen(BaseScreen):
     def _on_decline(self):
         r = self._interest_row()
         if r is None:
-            QMessageBox.information(self, "Decline interest",
+            modal.information(self, "Decline interest",
                                     "Select an interest row first.")
             return
         _decline_interest(self.game, r["player"], r["team"])
@@ -835,6 +1034,8 @@ class TradeBlockScreen(BaseScreen):
         tab = QWidget()
         lay = QVBoxLayout(tab)
         self._others_list = QListWidget()
+        self._others_list.itemDoubleClicked.connect(
+            lambda _it: self._on_negotiate_others())
         lay.addWidget(self._others_list, 1)
         btn_row = QHBoxLayout()
         exp_btn = QPushButton("Express Interest")
@@ -863,7 +1064,7 @@ class TradeBlockScreen(BaseScreen):
         row = self._others_list.currentRow()
         rows = getattr(self, "_other_rows", [])
         if not (0 <= row < len(rows)):
-            QMessageBox.information(self, "Express interest",
+            modal.information(self, "Express interest",
                                     "Select a player first.")
             return
         d = rows[row]

@@ -33,7 +33,7 @@ from datetime import date, datetime
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QComboBox, QTextBrowser, QWidget,
     QGraphicsView, QGraphicsScene, QGraphicsEllipseItem,
-    QGraphicsRectItem,
+    QGraphicsRectItem, QSlider,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
@@ -44,6 +44,8 @@ from .base import BaseScreen
 from ..dialogs.boxscore import BoxscoreDialog
 from native_ui.safe import safe_call
 from .watch import draw_rink, RINK_L, RINK_W
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ----------------------------------------------------------------------
@@ -80,9 +82,9 @@ _SHOT_SPOTS = {
 }
 
 # Dot colors (watch.py parity).
-_HOME_COLOR = QColor("#3b82f6")
-_AWAY_COLOR = QColor("#ef4444")
-_POSS_COLOR = QColor("#ffd700")
+_HOME_COLOR = QColor(TOKENS["accent"])
+_AWAY_COLOR = QColor(TOKENS["danger"])
+_POSS_COLOR = QColor(TOKENS["gold"])
 
 
 def _team_name(t):
@@ -280,11 +282,11 @@ def _event_text(e, by_id):
         d = {}
     period = d.get("period", e.get("period", 1))
     ts = _fmt_ts(e.get("timestamp", 0))
-    pre = (f'<span style="color:#8b95ab">{_period_label(period)} '
+    pre = (f'<span style="color:{TOKENS["muted2"]}">{_period_label(period)} '
            f'{ts}</span> ')
     if "GOAL" in t:
         a = d.get("assist_ids") or []
-        al = (" <span style=\"color:#8b95ab\">(assists: "
+        al = (f" <span style=\"color:{TOKENS["muted2"]}\">(assists: "
               f"{', '.join(_nm(by_id, x) for x in a)})</span>") if a else ""
         who = _nm(by_id, d.get("scorer_id"))
         return pre + f"🚨 <b>GOAL — {who}</b>{al}"
@@ -302,7 +304,7 @@ def _event_text(e, by_id):
         return pre + "🥊 <b>Fight!</b>"
     if "SAVE" in t:
         q = d.get("shot_quality")
-        qd = (f' <span style="color:#8b95ab">({q} danger)</span>'
+        qd = (f' <span style="color:{TOKENS["muted2"]}">({q} danger)</span>'
               if q else "")
         return (pre + f"Save — <b>{_nm(by_id, d.get('goaltender_id'))}</b>"
                 f"{qd}.")
@@ -316,7 +318,7 @@ def _event_text(e, by_id):
         return (pre + f"Hit — <b>{_nm(by_id, hitter)}</b> on "
                 f"<b>{_nm(by_id, target)}</b>.")
     if "FACEOFF" in t:
-        return pre + '<span style="color:#8b95ab">Faceoff.</span>'
+        return pre + f'<span style="color:{TOKENS["muted2"]}">Faceoff.</span>'
     if "PERIOD_START" in t:
         return pre + f"Start of period {period}."
     if "PERIOD_END" in t:
@@ -324,7 +326,7 @@ def _event_text(e, by_id):
     desc = e.get("desc")
     if desc:
         return pre + str(desc)
-    return (pre + '<span style="color:#8b95ab">'
+    return (pre + f'<span style="color:{TOKENS["muted2"]}">'
             f"{str(e.get('type', '')).replace('_', ' ')}.</span>")
 
 
@@ -361,6 +363,13 @@ class ReplayScreen(BaseScreen):
         self._flight = None     # game-clock puck flight
         self._quiet = False     # instant-consume (seek): no flights/holds
         self._logged_goals = 0  # goals present in the stored event log
+        self._checkpoints = {}  # Lane C cold-seek: cursor -> snapshot
+        self._scrub_pending = None
+        # Beta9 perf: exact row-HTML cache + incremental feed state.
+        self._row_html_cache = {}
+        self._feed_anim_rows = None  # rows currently in the feed doc
+        self._feed_placeholder = None
+        self._chrome_text = None
         super().__init__(game, main_window, parent)
 
         self._anim_timer = QTimer(self)
@@ -444,10 +453,25 @@ class ReplayScreen(BaseScreen):
         ctrl.addWidget(self._btn_cam)
         ctrl.addStretch()
         self._clock = QLabel("P1 0:00")
-        self._clock.setStyleSheet("color:#8b95ab; font-size: 13px;")
+        style_text(self._clock, "muted2", 13)
         ctrl.addWidget(self._clock)
         self._layout.addLayout(ctrl)
         self._ctrl_row = ctrl
+        # Lane C: full-game scrubber (Dec23 Tk parity; native had none).
+        # Drag seeks coalesce to <=1 per 60ms, exact landing on release
+        # (Dec23 scrub-jank fix: 200-step drag was 32.6s of UI work).
+        self._scrub = QSlider(Qt.Horizontal)
+        self._scrub.setRange(0, 0)
+        self._scrub.setToolTip("Scrub replay")
+        self._scrub.valueChanged.connect(self._on_scrub)
+        self._scrub.sliderReleased.connect(
+            lambda: self._seek_anim(self._scrub.value(),
+                                    keep_playing=self._playing))
+        self._layout.addWidget(self._scrub)
+        self._scrub_timer = QTimer(self)
+        self._scrub_timer.setSingleShot(True)
+        self._scrub_timer.setInterval(60)
+        self._scrub_timer.timeout.connect(self._flush_scrub)
 
         # Animated rink (reuses watch.py's draw_rink -- one rendering
         # stack, no duplicate rink code).
@@ -459,6 +483,10 @@ class ReplayScreen(BaseScreen):
             print(f"[replay] draw_rink failed: {e}")
         self._view = QGraphicsView(self._scene)
         self._view.setRenderHint(QPainter.Antialiasing)
+        self._view.setViewportUpdateMode(
+            QGraphicsView.SmartViewportUpdate)
+        self._view.setOptimizationFlag(
+            QGraphicsView.DontSavePainterState, True)
         self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._view.setMinimumHeight(300)
@@ -500,7 +528,7 @@ class ReplayScreen(BaseScreen):
         self._layout.addWidget(self._feed, 1)
 
         self._status = QLabel("")
-        self._status.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._status, "muted2", 12)
         self._layout.addWidget(self._status)
         self._mark_mode_btn("animated")
 
@@ -584,13 +612,21 @@ class ReplayScreen(BaseScreen):
             self._scorebug.setText("—")
             self._clock.setText("P1 0:00")
             self._ticker.setText("")
+            self._feed_anim_rows = None
+            self._feed_placeholder = None
+            self._row_html_cache = {}
             self._feed.setHtml(
-                '<div style="color:#6b7488;padding:24px" align="center">'
+                f'<div style="color:{TOKENS["faint"]};padding:24px" align="center">'
                 "No completed games yet — play some games first.</div>")
             self._btn_box.setEnabled(False)
+            self._btn_box.setToolTip(
+                "No completed games yet — play a game first")
             self._update_ctrl_state()
             return
         g = self._games[i]
+        self._row_html_cache = {}
+        self._feed_anim_rows = None
+        self._feed_placeholder = None
         self._meta = g
         r = g["result"]
         self._by_id = _roster_lookup(r)
@@ -600,6 +636,7 @@ class ReplayScreen(BaseScreen):
         self._cursor = 0
         self._build_anim()
         self._btn_box.setEnabled(True)
+        self._btn_box.setToolTip("Open this game's box score")
         self._render_feed()
         self._update_ctrl_state()
         self._start_or_stop()
@@ -633,18 +670,30 @@ class ReplayScreen(BaseScreen):
                 pass
 
     def _row_html(self, e, big, compact):
+        # Beta9 perf: seek re-consumption regenerated every row's
+        # HTML (name lookups + formatting) for events already seen.
+        # Key holds the event object itself, so identity is exact;
+        # cache is cleared when a different game loads (new _by_id).
+        key = (id(e), bool(big), bool(compact))
+        hit = self._row_html_cache.get(key)
+        if hit is not None and hit[0] is e:
+            return hit[1]
         text = _event_text(e, self._by_id)
         if compact:
             style = ("font-size:13px;padding:1px 0;"
-                     "border-bottom:1px solid #1a2233;")
+                     f"border-bottom:1px solid {TOKENS["panel_alt"]};")
         elif big:
             style = ("font-size:14px;font-weight:700;padding:6px 8px;"
-                     "background:#1a2440;border-left:3px solid #e8b923;"
+                     f"background:{TOKENS["surface"]};border-left:3px solid {TOKENS["gold"]};"
                      "margin:2px 0;")
         else:
             style = ("font-size:13px;padding:2px 0;"
-                     "border-bottom:1px solid #1a2233;")
-        return f'<div style="{style}">{text}</div>'
+                     f"border-bottom:1px solid {TOKENS["panel_alt"]};")
+        html = f'<div style="{style}">{text}</div>'
+        if len(self._row_html_cache) > 4096:
+            self._row_html_cache.clear()
+        self._row_html_cache[key] = (e, html)
+        return html
 
     def _render_feed(self):
         if self._mode == "animated":
@@ -654,9 +703,11 @@ class ReplayScreen(BaseScreen):
         if self._mode == "highlights":
             events = [e for e in events if _is_highlight(e)]
         self._big_anchors = []
+        self._feed_anim_rows = None
+        self._feed_placeholder = None
         if not events:
             self._feed.setHtml(
-                '<div style="color:#6b7488;padding:24px" align="center">'
+                f'<div style="color:{TOKENS["faint"]};padding:24px" align="center">'
                 "No events in this view.</div>")
             return
         compact = self._mode == "text"
@@ -719,13 +770,14 @@ class ReplayScreen(BaseScreen):
                 return
             dlg = BoxscoreDialog(self.game)
             dlg.set_game(g["date"], g["home"], g["away"])
-            dlg.exec()
+            modal.exec_dialog(dlg)
         except Exception as e:
             print(f"[replay] open boxscore failed: {e}")
 
     # -- animated playback (mainline pbp_visual_sim playback parity) ----
 
     def _build_anim(self):
+        self._checkpoints = {}  # Lane C: stale snapshots invalid
         """Normalize the stored event log into a game-time event stream.
 
         Stored entries carry timestamp = seconds elapsed within their
@@ -765,17 +817,25 @@ class ReplayScreen(BaseScreen):
 
     def _update_ctrl_state(self):
         ok = self._mode == "animated" and self._has_anim_events()
+        why = ("" if ok else
+               "Pick a completed game with replayable events first"
+               if not self._has_anim_events() else
+               "Playback controls work in Animated mode")
         for w in (self._btn_play, self._btn_restart, self._btn_back,
                   self._btn_fwd, self._btn_end,
-                  self._speed_box, self._btn_cam):
+                  self._speed_box, self._btn_cam, self._scrub):
             try:
                 w.setEnabled(ok)
+                w.setToolTip(why)
             except Exception:
                 pass
         # Next Big Moment works in every mode with events: animated
         # seeks the stream, static modes scroll the feed.
         try:
             self._btn_next.setEnabled(bool(self._events))
+            self._btn_next.setToolTip(
+                "" if self._events else
+                "No events yet — pick a completed game first")
         except Exception:
             pass
         self._sync_play_btn()
@@ -889,29 +949,96 @@ class ReplayScreen(BaseScreen):
         self._follow_puck = bool(checked)
         self._apply_camera(fit=True)
 
+    # -- Lane C checkpointed seek --------------------------------------
+    def _snapshot(self):
+        a = self._anim
+        return {
+            "score": list(a["score"]), "playhead": a["playhead"],
+            "rows": list(self._anim_rows), "puck": self._puck_pos,
+            "dots": {k: (it.pos().x(), it.pos().y(),
+                         it.brush().color().name(),
+                         isinstance(it, QGraphicsRectItem))
+                     for k, it in self._dots.items()},
+        }
+
+    def _maybe_checkpoint(self):
+        a = self._anim
+        if a and a["cursor"] % 64 == 0 and a["cursor"] not in self._checkpoints:
+            try:
+                self._checkpoints[a["cursor"]] = self._snapshot()
+            except Exception:
+                pass
+
+    def _restore_snapshot(self, cursor, snap):
+        a = self._anim
+        self._clear_dots()
+        for key, (x, y, color, goalie) in snap["dots"].items():
+            item = (QGraphicsRectItem(-3, -3, 6, 6) if goalie
+                    else QGraphicsEllipseItem(-2.2, -2.2, 4.4, 4.4))
+            item.setZValue(2)
+            item.setBrush(QBrush(QColor(color)))
+            item.setPen(QPen(QColor(TOKENS["bg"]), 0.8))
+            item.setPos(x, y)
+            self._scene.addItem(item)
+            self._dots[key] = item
+        a["score"] = list(snap["score"])
+        a["cursor"] = cursor
+        a["playhead"] = snap["playhead"]
+        self._anim_rows = list(snap["rows"])
+        self._flight = None
+        self._ensure_puck()
+        self._set_puck(*snap["puck"])
+
+    def _on_scrub(self, value):
+        if self._scrub.isSliderDown():
+            self._scrub_pending = value
+            if not self._scrub_timer.isActive():
+                self._scrub_timer.start()
+
+    def _flush_scrub(self):
+        if self._scrub_pending is not None and self._scrub.isSliderDown():
+            self._seek_anim(self._scrub_pending,
+                            keep_playing=self._playing)
+            self._scrub_pending = None
+
     def _seek_anim(self, k, keep_playing=None):
-        """Rewind-safe seek: rebuild state by re-consuming from the
-        start, so step-back can't drift the score or dots."""
+        """Checkpointed seek (Lane C): forward seeks consume from the
+        current cursor; backward seeks restore the nearest 64-event
+        checkpoint instead of re-consuming from event 0 (cold seek).
+        Garbage input is ignored/clamped (Dec23 visual-break B)."""
         a = self._anim
         if a is None:
             return
+        try:
+            k = int(k)
+        except (TypeError, ValueError):
+            return
+        if k != k:  # NaN guard (int(nan) already raises, belt+braces)
+            return
         evs = a["events"]
         k = max(0, min(k, len(evs)))
-        self._clear_dots()
-        self._anim_rows = []
-        a["score"] = [0, 0]
-        a["cursor"] = 0
-        a["playhead"] = 0.0
-        self._flight = None
-        self._puck_pos = (100.0, 42.5)
-        self._ensure_puck()
-        self._puck_item.setPos(*self._puck_pos)
+        if k < a["cursor"]:
+            cands = [c for c in self._checkpoints if c <= k]
+            if cands:
+                c = max(cands)
+                self._restore_snapshot(c, self._checkpoints[c])
+            else:
+                self._clear_dots()
+                self._anim_rows = []
+                a["score"] = [0, 0]
+                a["cursor"] = 0
+                a["playhead"] = 0.0
+                self._flight = None
+                self._ensure_puck()
+                self._set_puck(100.0, 42.5)
         self._hold_until = 0.0
         self._quiet = True
         try:
             while a["cursor"] < k:
+                self._maybe_checkpoint()
                 self._consume_anim(evs[a["cursor"]])
                 a["cursor"] += 1
+            self._maybe_checkpoint()
         finally:
             self._quiet = False
         if k:
@@ -1024,9 +1151,9 @@ class ReplayScreen(BaseScreen):
     def _ensure_puck(self):
         if self._puck_item is None:
             try:
-                self._puck_item = QGraphicsEllipseItem(-0.9, -0.9, 1.8, 1.8)
-                self._puck_item.setBrush(QBrush(QColor("#111111")))
-                self._puck_item.setPen(QPen(Qt.NoPen))
+                self._puck_item = QGraphicsEllipseItem(-1.1, -1.1, 2.2, 2.2)
+                self._puck_item.setBrush(QBrush(QColor(TOKENS["black"])))
+                self._puck_item.setPen(QPen(QColor(TOKENS["text_strong"]), 0.5))
                 self._puck_item.setZValue(5)
                 self._scene.addItem(self._puck_item)
             except Exception as e:
@@ -1063,11 +1190,15 @@ class ReplayScreen(BaseScreen):
                 print(f"[replay] dot create failed: {e}")
                 return None
         try:
-            item.setBrush(QBrush(_HOME_COLOR if side == 0 else _AWAY_COLOR))
-            if goalie:
-                item.setPen(QPen(QColor("#ffffff"), 1.2))
-            else:
-                item.setPen(QPen(QColor("#0b0f1a"), 0.8))
+            style_key = (side, bool(goalie))
+            if getattr(item, "_dot_style_key", None) != style_key:
+                item._dot_style_key = style_key
+                item.setBrush(QBrush(
+                    _HOME_COLOR if side == 0 else _AWAY_COLOR))
+                if goalie:
+                    item.setPen(QPen(QColor(TOKENS["text_strong"]), 1.2))
+                else:
+                    item.setPen(QPen(QColor(TOKENS["bg"]), 0.8))
         except Exception:
             pass
         return item
@@ -1215,11 +1346,24 @@ class ReplayScreen(BaseScreen):
                 self._view.scale(1.22, 1.22)
                 self._view.centerOn(self._puck_item)
             else:
-                self._view.resetTransform()
-                self._view.fitInView(self._scene.sceneRect(),
-                                     Qt.KeepAspectRatio)
+                sig = (self._view.viewport().size().width(),
+                       self._view.viewport().size().height(),
+                       fit)
+                # fit=True is an explicit request (resize/mode):
+                # always honour it. Per-pump fit=False with the same
+                # viewport is a no-op re-layout of the whole scene.
+                if fit or getattr(self, "_cam_sig", None) != sig[:2]:
+                    self._cam_sig = sig[:2]
+                    self._view.resetTransform()
+                    self._view.fitInView(self._scene.sceneRect(),
+                                         Qt.KeepAspectRatio)
         except Exception as e:
             print(f"[replay] camera failed: {e}")
+
+    def resizeEvent(self, event):
+        # Lane C: fitInView at build time (view unsized) left rink tiny.
+        super().resizeEvent(event)
+        self._apply_camera(fit=True)
 
     def _render_anim_chrome(self):
         """Live scorebug + game clock from the animation state."""
@@ -1235,9 +1379,11 @@ class ReplayScreen(BaseScreen):
             label = (f"{g.get('away_name', '?')}  {s[1]}  @  "
                      f"{s[0]}  {g.get('home_name', '?')}   ·   "
                      f"{_period_label(period)} {_fmt_ts(remaining)}")
-            self._scorebug.setText(label)
-            self._clock.setText(f"{_period_label(period)} "
-                                f"{_fmt_ts(remaining)}")
+            clock = f"{_period_label(period)} {_fmt_ts(remaining)}"
+            if (label, clock) != self._chrome_text:
+                self._chrome_text = (label, clock)
+                self._scorebug.setText(label)
+                self._clock.setText(clock)
         except Exception as e:
             print(f"[replay] chrome failed: {e}")
 
@@ -1248,16 +1394,47 @@ class ReplayScreen(BaseScreen):
             if not rows:
                 a = self._anim
                 total = len(a["events"]) if a else 0
-                self._feed.setHtml(
-                    '<div style="color:#6b7488;padding:24px" align="center">'
-                    "Press Play to start the replay"
-                    f"{f' — {total} events' if total else ''}.</div>")
+                if self._feed_placeholder != total or \
+                        self._feed_anim_rows:
+                    self._feed.setHtml(
+                        f'<div style="color:{TOKENS["faint"]};padding:24px" align="center">'
+                        "Press Play to start the replay"
+                        f"{f' — {total} events' if total else ''}.</div>")
+                self._feed_placeholder = total
+                self._feed_anim_rows = []
             else:
-                self._feed.setHtml("".join(rows))
+                # Beta9 perf: setHtml(join(all rows)) re-parsed and
+                # re-laid-out the entire feed on every seek/refresh
+                # (900 rows in profile). Rows are append-only while
+                # consuming; when the rendered rows are an exact
+                # identity prefix, append only the new suffix.
+                # Backward seeks / restores fall back to full render.
+                prev = self._feed_anim_rows
+                appended = False
+                if prev is not None and len(rows) >= len(prev) and \
+                        all(a is b for a, b in zip(prev, rows)):
+                    if len(rows) > len(prev):
+                        from PySide6.QtGui import QTextCursor
+                        cursor = self._feed.textCursor()
+                        cursor.movePosition(QTextCursor.End)
+                        cursor.insertHtml("".join(rows[len(prev):]))
+                    appended = True
+                if not appended:
+                    self._feed.setHtml("".join(rows))
+                self._feed_anim_rows = list(rows)
+                self._feed_placeholder = None
                 bar = self._feed.verticalScrollBar()
                 bar.setValue(bar.maximum())
             if self._anim is not None:
                 a = self._anim
+                try:
+                    if not self._scrub.isSliderDown():
+                        self._scrub.blockSignals(True)
+                        self._scrub.setRange(0, len(a["events"]))
+                        self._scrub.setValue(a["cursor"])
+                        self._scrub.blockSignals(False)
+                except Exception:
+                    pass
                 self._status.setText(
                     f"Event {a['cursor']} of {len(a['events'])}"
                     f" · {_fmt_ts(a['playhead'])} of game time"

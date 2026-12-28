@@ -32,8 +32,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 def _resolve_gm(game):
@@ -130,33 +131,28 @@ class LotteryScreen(BaseScreen):
 
     def _build_body(self):
         sub = QLabel("The televised reveal \u00b7 picks 16 to 1")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(sub, "muted", 13)
         self._layout.addWidget(sub)
 
         # Stage: the big televised moment
         stage = QVBoxLayout()
         self._stage_pick = QLabel("...")
         self._stage_pick.setAlignment(Qt.AlignCenter)
-        self._stage_pick.setStyleSheet(
-            "font-size: 56px; font-weight: bold; color: #e8ecf4;")
+        style_text(self._stage_pick, "text", 56, "bold")
         stage.addWidget(self._stage_pick)
         self._stage_team = QLabel("The balls are in the machine...")
         self._stage_team.setAlignment(Qt.AlignCenter)
-        self._stage_team.setStyleSheet(
-            "font-size: 26px; font-weight: bold; color: #7cc4ff;")
+        style_text(self._stage_team, "accent_light", 26, "bold")
         self._stage_team.setWordWrap(True)
         stage.addWidget(self._stage_team)
         self._stage_detail = QLabel("")
         self._stage_detail.setAlignment(Qt.AlignCenter)
-        self._stage_detail.setStyleSheet(
-            "font-size: 14px; color: #9aa4b8;")
+        style_text(self._stage_detail, "muted", 14)
         self._stage_detail.setWordWrap(True)
         stage.addWidget(self._stage_detail)
         stage_wrap = QWidget()
         stage_wrap.setLayout(stage)
-        stage_wrap.setStyleSheet(
-            "background: #141b2e; border: 1px solid #2b365c; "
-            "border-radius: 12px; padding: 24px;")
+        style_text(stage_wrap, None, None, None, extra=f"background: {TOKENS['panel_alt']}; border: 1px solid {TOKENS['border_strong']}; border-radius: 12px; padding: 24px;")
         self._layout.addWidget(stage_wrap)
 
         # Controls
@@ -225,11 +221,7 @@ class LotteryScreen(BaseScreen):
         self._done_flag = False
         self._pending_row = None
         self._reveal_timer.stop()
-        while self._board_layout.count():
-            item = self._board_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._board_layout)
         self._finale.setVisible(False)
         if not self._data.get("active"):
             self._stage_pick.setText("...")
@@ -237,6 +229,10 @@ class LotteryScreen(BaseScreen):
             self._stage_detail.setText("")
             self._btn_next.setEnabled(False)
             self._btn_skip.setEnabled(False)
+            why = ("No lottery yet — it runs after the season, "
+                   "before the entry draft")
+            self._btn_next.setToolTip(why)
+            self._btn_skip.setToolTip(why)
             return
         self._btn_next.setEnabled(True)
         self._btn_skip.setEnabled(True)
@@ -273,15 +269,11 @@ class LotteryScreen(BaseScreen):
             f"{row['odds_pct']:.1f}% odds {_mv_text(row['movement'])}"
             f" \u2014 {row['reaction']}")
         if pick <= 2:
-            self._stage_pick.setStyleSheet(
-                "font-size: 72px; font-weight: bold; color: #e8b93c;")
-            self._stage_team.setStyleSheet(
-                "font-size: 30px; font-weight: bold; color: #e8b93c;")
+            style_text(self._stage_pick, "gold", 72, "bold")
+            style_text(self._stage_team, "gold", 30, "bold")
         else:
-            self._stage_pick.setStyleSheet(
-                "font-size: 56px; font-weight: bold; color: #e8ecf4;")
-            self._stage_team.setStyleSheet(
-                "font-size: 26px; font-weight: bold; color: #7cc4ff;")
+            style_text(self._stage_pick, "text", 56, "bold")
+            style_text(self._stage_team, "accent_light", 26, "bold")
         self._add_board_row(row)
         self._idx += 1
         self._pending_row = None
@@ -295,20 +287,18 @@ class LotteryScreen(BaseScreen):
         h = QHBoxLayout()
         num = QLabel(f"#{row['pick']}")
         num.setFixedWidth(60)
-        num.setStyleSheet("font-weight: bold;")
+        style_text(num, None, None, "bold")
         h.addWidget(num)
         team = QLabel(row["team"])
-        team.setStyleSheet("font-weight: bold;")
+        style_text(team, None, None, "bold")
         h.addWidget(team, 1)
         mv = QLabel(_mv_text(row["movement"]))
-        mv.setStyleSheet("color: #9aa4b8;")
+        style_text(mv, "muted")
         h.addWidget(mv)
         wrap = QWidget()
         wrap.setLayout(h)
         if row["pick"] <= 2:
-            wrap.setStyleSheet(
-                "background: #2a2410; border: 1px solid #e8b93c; "
-                "border-radius: 6px;")
+            style_text(wrap, None, None, None, extra=f"background: #2a2410; border: 1px solid {TOKENS['gold']}; border-radius: 6px;")
         self._board_layout.insertWidget(0, wrap)
 
     def _reveal_all(self):
@@ -325,10 +315,8 @@ class LotteryScreen(BaseScreen):
             self._stage_detail.setText(
                 f"{last['odds_pct']:.1f}% odds "
                 f"{_mv_text(last['movement'])} \u2014 {last['reaction']}")
-            self._stage_pick.setStyleSheet(
-                "font-size: 72px; font-weight: bold; color: #e8b93c;")
-            self._stage_team.setStyleSheet(
-                "font-size: 30px; font-weight: bold; color: #e8b93c;")
+            style_text(self._stage_pick, "gold", 72, "bold")
+            style_text(self._stage_team, "gold", 30, "bold")
         self._finish()
 
     def _finish(self):
@@ -338,6 +326,8 @@ class LotteryScreen(BaseScreen):
         self._reveal_timer.stop()
         self._btn_next.setEnabled(False)
         self._btn_skip.setEnabled(False)
+        self._btn_next.setToolTip("All picks revealed")
+        self._btn_skip.setToolTip("All picks revealed")
         self._finale.setVisible(True)
 
     def _clear_and_go(self, target):

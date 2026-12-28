@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QIntValidator
 
 from .base import BaseScreen
+from native_ui.theme import TOKENS, style_text
+from native_ui.dialogs import modal
 
 DEFAULT_MP_PORT = 27107
 
@@ -200,12 +202,15 @@ class MultiplayerScreen(BaseScreen):
         conn_row.addStretch()
         self._layout.addLayout(conn_row)
         self._status = QLabel("Not connected")
-        self._status.setStyleSheet("color: #8b95ab; font-size: 14px;")
+        style_text(self._status, TOKENS['muted2'], 14)
         self._status.setWordWrap(True)
         self._layout.addWidget(self._status)
         lobby_box = QGroupBox("Lobby")
         lobby_layout = QVBoxLayout(lobby_box)
         self._player_list = QListWidget()
+        self._player_list.addItem(
+            "No lobby yet — Host a game or Join one above; "
+            "players who connect will appear here.")
         lobby_layout.addWidget(self._player_list)
         self._layout.addWidget(lobby_box, 1)
         self._claim_box = QGroupBox("Claim a Team")
@@ -227,7 +232,7 @@ class MultiplayerScreen(BaseScreen):
         self._ready_btn.clicked.connect(self._on_ready_toggle)
         ready_layout.addWidget(self._ready_btn)
         self._ready_status = QLabel("")
-        self._ready_status.setStyleSheet("color: #8b95ab;")
+        style_text(self._ready_status, TOKENS['muted2'])
         self._ready_status.setWordWrap(True)
         ready_layout.addWidget(self._ready_status, 1)
         self._ready_box.setVisible(False)
@@ -242,6 +247,8 @@ class MultiplayerScreen(BaseScreen):
         log_layout = QVBoxLayout(log_box)
         self._log = QTextEdit()
         self._log.setReadOnly(True)
+        self._log.setPlaceholderText(
+            "Connection events will appear here once you host or join.")
         self._log.setMaximumHeight(120)
         log_layout.addWidget(self._log)
         self._layout.addWidget(log_box)
@@ -371,29 +378,27 @@ class MultiplayerScreen(BaseScreen):
 
     def _on_host(self):
         dlg = HostDialog(self)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         cfg = dlg.get_config()
         if not cfg["name"]:
-            QMessageBox.warning(self, "Host", "Enter your name.")
+            modal.warning(self, "Host", "Enter your name.")
             return
         game = self._game()
         if game is None:
-            QMessageBox.warning(self, "Host", "No game loaded.")
+            modal.warning(self, "Host", "No game loaded.")
             return
         if getattr(game, "save_manager", None) is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Host",
                 "Save system unavailable -- cannot host without it.")
             return
         self._teardown_session()
 
         def _state_provider():
-            import gzip
-            import pickle
-            blob = gzip.compress(pickle.dumps(
-                game.save_manager.create_save_data(),
-                protocol=pickle.HIGHEST_PROTOCOL))
+            # Lane B PDSS blob (token-stripped, restricted decode on
+            # the client); raw gzip(pickle(...)) is gone.
+            blob = game.save_manager.state_provider_blob()
             return blob, str(getattr(game, "current_date", "")), "host-sync"
 
         def _get_teams():
@@ -412,11 +417,11 @@ class MultiplayerScreen(BaseScreen):
                 get_teams=_get_teams)
             host.start()
         except OSError as e:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Host", f"Could not bind port {cfg['port']}: {e}")
             return
         except Exception as e:
-            QMessageBox.warning(self, "Host", f"Failed to host: {e}")
+            modal.warning(self, "Host", f"Failed to host: {e}")
             return
         self._install_notify_hook()
         try:
@@ -450,15 +455,15 @@ class MultiplayerScreen(BaseScreen):
 
     def _on_join(self):
         dlg = JoinDialog(self)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         cfg = dlg.get_config()
         if not cfg["name"] or not cfg["host"]:
-            QMessageBox.warning(self, "Join", "Enter your name and host IP.")
+            modal.warning(self, "Join", "Enter your name and host IP.")
             return
         game = self._game()
         if game is None:
-            QMessageBox.warning(self, "Join", "No game loaded.")
+            modal.warning(self, "Join", "No game loaded.")
             return
         self._teardown_session()
         try:
@@ -466,11 +471,19 @@ class MultiplayerScreen(BaseScreen):
             client = MultiplayerClient(cfg["name"])
             welcome = client.connect(cfg["host"], cfg["port"])
         except Exception as e:
-            QMessageBox.warning(self, "Join", f"Failed to join: {e}")
+            modal.warning(self, "Join", f"Failed to join: {e}")
             return
         self._install_notify_hook()
         self._client = client
         self._role = "client"
+        # Spectator flow: subscribe on join (claiming a team later
+        # keeps the feed; teamless peers are pure spectators and
+        # never enter the ready gate). Old hosts refuse cleanly.
+        try:
+            client.subscribe_spectator()
+            self._log_msg("Subscribed to spectator event feed")
+        except Exception as e:
+            self._log_msg(f"Spectator feed unavailable: {e}")
         self._welcome = welcome or {}
         game.mp_client = client
         game.mp_host = None
@@ -503,14 +516,14 @@ class MultiplayerScreen(BaseScreen):
             return
         team_id = self._team_combo.currentData()
         if not team_id:
-            QMessageBox.information(self, "Claim Team", "No team selected.")
+            modal.information(self, "Claim Team", "No team selected.")
             return
         try:
             self._client.claim_team(team_id)
             self._status.setText(f"Claimed {team_id} -- waiting for host...")
             self._log_msg(f"Claimed team {team_id}")
         except Exception as e:
-            QMessageBox.warning(self, "Claim Team", f"Failed to claim: {e}")
+            modal.warning(self, "Claim Team", f"Failed to claim: {e}")
 
     def _on_ready_toggle(self):
         game = self._game()
@@ -536,7 +549,7 @@ class MultiplayerScreen(BaseScreen):
             gm = getattr(game, "game_manager", None) or game
             pending_draft = getattr(gm, "pending_fantasy_draft", False)
             if pending_draft:
-                reply = QMessageBox.question(
+                reply = modal.question(
                     self, "Fantasy Draft",
                     "A fantasy draft is pending. Start the draft for all "
                     "players?",
@@ -549,7 +562,7 @@ class MultiplayerScreen(BaseScreen):
             self._start_btn.setVisible(False)
             self._log_msg("Game started")
         except Exception as e:
-            QMessageBox.warning(self, "Start", f"Failed to start: {e}")
+            modal.warning(self, "Start", f"Failed to start: {e}")
 
     def _start_mp_fantasy_draft(self):
         try:
@@ -564,7 +577,7 @@ class MultiplayerScreen(BaseScreen):
             self._status.setText("Fantasy draft starting...")
             self._log_msg("Fantasy draft started")
         except Exception as e:
-            QMessageBox.warning(self, "Draft", f"Failed to start draft: {e}")
+            modal.warning(self, "Draft", f"Failed to start draft: {e}")
 
     def _on_disconnect(self):
         self._teardown_session()
@@ -692,7 +705,7 @@ class MultiplayerScreen(BaseScreen):
         elif kind == "error":
             title = str(args[0]) if len(args) > 0 else "Error"
             msg = str(args[1]) if len(args) > 1 else str(args[0]) if args else ""
-            QMessageBox.warning(self, title, msg)
+            modal.warning(self, title, msg)
             self._log_msg(f"ERROR: {title}: {msg}")
         elif kind == "mp_trade_offer":
             self._show_trade_offer_dialog(args[0] if args else {})
@@ -723,7 +736,7 @@ class MultiplayerScreen(BaseScreen):
         from_manager = payload.get("from_manager", "?")
         offer = payload.get("offer", {})
         detail = str(offer)[:500] if offer else "(no details)"
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Trade Offer",
             f"{from_manager} ({from_team}) offers a trade:\n\n{detail}\n\nAccept?",
             QMessageBox.Yes | QMessageBox.No)
@@ -751,7 +764,7 @@ class MultiplayerScreen(BaseScreen):
             question = (f"{name} has a {clause}.\n\n"
                         f"Ask him to waive it for a move to {dest}?\n\n"
                         f"Yes = ask him | No = remove him | Cancel = stop")
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "No-Trade Clause", question,
             QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
         choice = ("ask" if reply == QMessageBox.Yes
@@ -766,7 +779,7 @@ class MultiplayerScreen(BaseScreen):
         if game is None:
             return
         dlg = DraftPickDialog(payload, self)
-        if dlg.exec() == QDialog.Accepted and dlg.picked_id:
+        if modal.exec_dialog(dlg) == QDialog.Accepted and dlg.picked_id:
             try:
                 game._mp_answer_draft_clock(
                     payload.get("clock_id", ""),
@@ -780,7 +793,7 @@ class MultiplayerScreen(BaseScreen):
             self._log_msg(payload.get("expire_toast", "Draft clock expired."))
 
     def _show_disconnect_dialog(self, reason):
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Disconnected",
             f"Lost connection to the host.\n\n{reason}\n\n"
             f"Your last synced state was kept as a fallback checkpoint.\n"
@@ -792,7 +805,7 @@ class MultiplayerScreen(BaseScreen):
                 try:
                     game._mp_promote_to_host()
                 except Exception as e:
-                    QMessageBox.warning(
+                    modal.warning(
                         self, "Promote Failed",
                         f"Couldn't take over as host:\n{e}")
 
@@ -801,20 +814,18 @@ class MultiplayerScreen(BaseScreen):
         if game is None:
             return
         dlg = HostDialog(self)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         cfg = dlg.get_config()
         if not cfg["name"]:
-            QMessageBox.warning(self, "Host", "Enter your name.")
+            modal.warning(self, "Host", "Enter your name.")
             return
         self._teardown_session()
 
         def _state_provider():
-            import gzip
-            import pickle
-            blob = gzip.compress(pickle.dumps(
-                game.save_manager.create_save_data(),
-                protocol=pickle.HIGHEST_PROTOCOL))
+            # Lane B PDSS blob (token-stripped, restricted decode on
+            # the client); raw gzip(pickle(...)) is gone.
+            blob = game.save_manager.state_provider_blob()
             return blob, str(getattr(game, "current_date", "")), "promoted-host"
 
         def _get_teams():
@@ -847,7 +858,7 @@ class MultiplayerScreen(BaseScreen):
                 pass
             host.start()
         except Exception as e:
-            QMessageBox.warning(self, "Host", f"Failed to host: {e}")
+            modal.warning(self, "Host", f"Failed to host: {e}")
             return
         self._install_notify_hook()
         self._host = host

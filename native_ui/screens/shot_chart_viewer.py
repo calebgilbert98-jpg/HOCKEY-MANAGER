@@ -14,6 +14,7 @@ from PySide6.QtCore import Qt, QPoint
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QPolygon
 
 from .base import BaseScreen
+from native_ui.theme import TOKENS, style_text
 
 
 class RinkWidget(QWidget):
@@ -35,10 +36,10 @@ class RinkWidget(QWidget):
 
         w, h = self.width(), self.height()
         # Rink background
-        p.fillRect(0, 0, w, h, QColor("#0d1626"))
+        p.fillRect(0, 0, w, h, QColor(TOKENS["panel"]))
 
         # Rink outline (rounded rect)
-        pen = QPen(QColor("#e8edf5"), 2)
+        pen = QPen(QColor(TOKENS["text"]), 2)
         p.setPen(pen)
         p.setBrush(QBrush(Qt.NoBrush))
         margin = 10
@@ -46,19 +47,19 @@ class RinkWidget(QWidget):
                           30, 30)
 
         # Center line (red) and blue lines
-        p.setPen(QPen(QColor("#ef4444"), 3))
+        p.setPen(QPen(QColor(TOKENS["danger"]), 3))
         p.drawLine(w // 2, margin, w // 2, h - margin)
-        p.setPen(QPen(QColor("#3B82F6"), 2))
+        p.setPen(QPen(QColor(TOKENS["accent"]), 2))
         p.drawLine(w // 4, margin, w // 4, h - margin)
         p.drawLine(3 * w // 4, margin, 3 * w // 4, h - margin)
 
         # Center circle
-        p.setPen(QPen(QColor("#3B82F6"), 2))
+        p.setPen(QPen(QColor(TOKENS["accent"]), 2))
         p.drawEllipse(w // 2 - 30, h // 2 - 30, 60, 60)
-        p.fillRect(w // 2 - 2, h // 2 - 2, 4, 4, QColor("#3B82F6"))
+        p.fillRect(w // 2 - 2, h // 2 - 2, 4, 4, QColor(TOKENS["accent"]))
 
         # Goals (nets at each end)
-        p.setPen(QPen(QColor("#ef4444"), 3))
+        p.setPen(QPen(QColor(TOKENS["danger"]), 3))
         net_w, net_h = 8, 36
         p.drawRect(margin - net_w, h // 2 - net_h // 2, net_w, net_h)
         p.drawRect(w - margin, h // 2 - net_h // 2, net_w, net_h)
@@ -73,12 +74,12 @@ class RinkWidget(QWidget):
                 side = s.get("side", "home")
                 result = s.get("result", "miss")
                 base = QColor("#00ff9d") if side == "home" \
-                    else QColor("#ff6b6b")
+                    else QColor(TOKENS["danger_light"])
 
                 if result == "goal":
                     # Gold X
                     r = 7
-                    p.setPen(QPen(QColor("#ffd700"), 3))
+                    p.setPen(QPen(QColor(TOKENS["gold"]), 3))
                     p.drawLine(int(px - r), int(py), int(px + r), int(py))
                     p.drawLine(int(px), int(py - r), int(px), int(py + r))
                 elif result == "save":
@@ -139,16 +140,15 @@ class ShotChartViewerScreen(BaseScreen):
 
     def _build_body(self):
         self._title_label = QLabel("Shot Chart")
-        self._title_label.setStyleSheet(
-            "font-size: 18px; font-weight: 800; color: #ffffff;")
+        style_text(self._title_label, "text_strong", 18, 800)
         self._layout.addWidget(self._title_label)
 
         # Legend
         legend = QHBoxLayout()
-        for text, color in [("Goal", "#ffd700"), ("Save", "#00ff9d"),
-                            ("Block", "#ff6b6b"), ("Miss", "#8b95ab")]:
+        for text, color in [("Goal", TOKENS["gold"]), ("Save", "#00ff9d"),
+                            ("Block", TOKENS["danger_light"]), ("Miss", TOKENS["muted2"])]:
             lbl = QLabel(f"● {text}")
-            lbl.setStyleSheet(f"color: {color}; font-size: 12px;")
+            style_text(lbl, color, 12)
             legend.addWidget(lbl)
         legend.addStretch()
         self._layout.addLayout(legend)
@@ -157,7 +157,7 @@ class ShotChartViewerScreen(BaseScreen):
         self._layout.addWidget(self._rink, 1)
 
         self._count_label = QLabel("")
-        self._count_label.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._count_label, "muted2", 12)
         self._layout.addWidget(self._count_label)
 
     def refresh(self):

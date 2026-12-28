@@ -18,8 +18,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 def _gm(game):
@@ -213,7 +214,7 @@ class SeasonSummaryScreen(BaseScreen):
 
     def _build_body(self):
         self._subtitle = QLabel("")
-        self._subtitle.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._subtitle, "muted", 13)
         self._layout.addWidget(self._subtitle)
 
         self._loaded = {}
@@ -246,21 +247,11 @@ class SeasonSummaryScreen(BaseScreen):
 
     @staticmethod
     def _clear_layout(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                SeasonSummaryScreen._clear_layout(sub)
+        clear_layout(layout)
 
     def _empty(self, text):
-        lbl = QLabel(text)
-        lbl.setWordWrap(True)
-        lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
-        return lbl
+        from .base import empty_state_panels
+        return empty_state_panels(self.game, text)
 
     # ------------------------------------------------------------------
     # summary data (loaded once per refresh)
@@ -383,25 +374,23 @@ class SeasonSummaryScreen(BaseScreen):
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             nl = QLabel(str(name))
-            nl.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #e8b34b;")
+            style_text(nl, "gold", 14, 700)
             cl.addWidget(nl)
             if w:
                 wl = QLabel(str(w.get("name", "")))
-                wl.setStyleSheet(
-                    "font-size: 16px; font-weight: 700; color: #f2f4f8;")
+                style_text(wl, "text", 16, 700)
                 cl.addWidget(wl)
                 if w.get("team"):
                     tl = QLabel(str(w["team"]))
-                    tl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+                    style_text(tl, "muted", 13)
                     cl.addWidget(tl)
                 if w.get("stats"):
                     sl = QLabel(str(w["stats"]))
-                    sl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+                    style_text(sl, "muted", 13)
                     cl.addWidget(sl)
             else:
                 tl = QLabel("TBD")
-                tl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+                style_text(tl, "muted", 13)
                 cl.addWidget(tl)
             self._awards_layout.addWidget(card)
 
@@ -423,7 +412,7 @@ class SeasonSummaryScreen(BaseScreen):
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             h = QLabel(str(key))
-            h.setStyleSheet("font-size: 15px; font-weight: 700;")
+            style_text(h, None, 15, 700)
             cl.addWidget(h)
             table = QTableWidget()
             table.setColumnCount(4)
@@ -440,7 +429,7 @@ class SeasonSummaryScreen(BaseScreen):
                         [str(i + 1), str(name), str(team), str(value)]):
                     item = QTableWidgetItem(txt)
                     if col == 3:
-                        item.setStyleSheet("color: #e8b34b;")
+                        style_text(item, "gold")
                     table.setItem(i, col, item)
             cl.addWidget(table)
             self._leaders_layout.addWidget(card)
@@ -465,19 +454,18 @@ class SeasonSummaryScreen(BaseScreen):
         h.setObjectName("section-header")
         cl.addWidget(h)
         rec = QLabel(str(t["record"]))
-        rec.setStyleSheet(
-            "font-size: 22px; font-weight: 700; color: #f2f4f8;")
+        style_text(rec, "text", 22, 700)
         cl.addWidget(rec)
         if t.get("position"):
             pl = QLabel(f"League position: {t['position']} of {t['of_teams']}")
-            pl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(pl, "muted", 13)
             cl.addWidget(pl)
         sh = QLabel("Top scorers")
-        sh.setStyleSheet("font-size: 14px; font-weight: 700; margin-top: 8px;")
+        style_text(sh, None, 14, 700, extra="margin-top: 8px;")
         cl.addWidget(sh)
         for name, line in t.get("top_scorers", []):
             rl = QLabel(f"{name}  —  {line}")
-            rl.setStyleSheet("color: #cdd6e4; font-size: 13px;")
+            style_text(rl, "text_soft", 13)
             cl.addWidget(rl)
         self._team_layout.addWidget(card)
 
@@ -493,34 +481,30 @@ class SeasonSummaryScreen(BaseScreen):
         scroll.setWidget(inner)
 
         self._cer_kicker = QLabel("")
-        self._cer_kicker.setStyleSheet(
-            "color: #9aa4b8; font-size: 12px; letter-spacing: 2px;")
+        style_text(self._cer_kicker, "muted", 12, None, extra="letter-spacing: 2px;")
         self._cer_kicker.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._cer_kicker)
 
         self._cer_progress = QLabel("")
-        self._cer_progress.setStyleSheet(
-            "color: #9aa4b8; font-size: 13px;")
+        style_text(self._cer_progress, "muted", 13)
         self._cer_progress.setAlignment(Qt.AlignCenter)
         layout.addWidget(self._cer_progress)
 
         self._cer_dots = QLabel("")
         self._cer_dots.setAlignment(Qt.AlignCenter)
-        self._cer_dots.setStyleSheet("font-size: 14px;")
+        style_text(self._cer_dots, None, 14)
         layout.addWidget(self._cer_dots)
 
         self._cer_trophy = QLabel("")
         self._cer_trophy.setAlignment(Qt.AlignCenter)
-        self._cer_trophy.setStyleSheet(
-            "font-size: 24px; font-weight: 800; color: #e8b34b;")
+        style_text(self._cer_trophy, "gold", 24, 800)
         self._cer_trophy.setWordWrap(True)
         layout.addWidget(self._cer_trophy)
 
         self._cer_flavor = QLabel("")
         self._cer_flavor.setAlignment(Qt.AlignCenter)
         self._cer_flavor.setWordWrap(True)
-        self._cer_flavor.setStyleSheet(
-            "color: #cdd6e4; font-size: 14px; font-style: italic;")
+        style_text(self._cer_flavor, "text_soft", 14, None, italic=True)
         layout.addWidget(self._cer_flavor)
 
         self._cer_body = QWidget()
@@ -591,11 +575,11 @@ class SeasonSummaryScreen(BaseScreen):
         dots = []
         for i in range(len(script)):
             if i < idx:
-                dots.append('<span style="color:#22c55e">●</span>')
+                dots.append(f'<span style="color:{TOKENS["good"]}">●</span>')
             elif i == idx:
-                dots.append('<span style="color:#e8b34b">●</span>')
+                dots.append(f'<span style="color:{TOKENS["gold"]}">●</span>')
             else:
-                dots.append('<span style="color:#3a4356">●</span>')
+                dots.append(f'<span style="color:{TOKENS["border_strong"]}">●</span>')
         self._cer_dots.setText(" ".join(dots))
         self._cer_trophy.setText(str(e.get("trophy", "")))
         self._cer_flavor.setText(str(e.get("flavor", "")))
@@ -603,45 +587,42 @@ class SeasonSummaryScreen(BaseScreen):
         self._clear_layout(self._cer_body_layout)
         # finalists (winner stays hidden until revealed)
         ftitle = QLabel("Finalists")
-        ftitle.setStyleSheet("font-size: 14px; font-weight: 700;")
+        style_text(ftitle, None, 14, 700)
         self._cer_body_layout.addWidget(ftitle)
         for f in e.get("finalists", []) or []:
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             nl = QLabel(str(f.get("name", "?")))
-            nl.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #f2f4f8;")
+            style_text(nl, "text", 14, 700)
             cl.addWidget(nl)
             sub = QLabel(f"{f.get('team', '')} · {f.get('stats', '')}")
-            sub.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(sub, "muted", 13)
             cl.addWidget(sub)
             self._cer_body_layout.addWidget(card)
 
         if self._cer_revealed:
             wtitle = QLabel("Winner")
-            wtitle.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #e8b34b;")
+            style_text(wtitle, "gold", 14, 700)
             self._cer_body_layout.addWidget(wtitle)
             w = e.get("winner", {})
             wcard = QFrame()
             wcard.setObjectName("tile")
             wcl = QVBoxLayout(wcard)
             wname = QLabel(str(w.get("name", "")))
-            wname.setStyleSheet(
-                "font-size: 20px; font-weight: 800; color: #e8b34b;")
+            style_text(wname, "gold", 20, 800)
             wcl.addWidget(wname)
             wsub = QLabel(f"{w.get('team', '')} · {w.get('stats', '')}")
-            wsub.setStyleSheet("color: #cdd6e4; font-size: 13px;")
+            style_text(wsub, "text_soft", 13)
             wcl.addWidget(wsub)
             if e.get("vote_story"):
                 vs = QLabel(str(e["vote_story"]))
                 vs.setWordWrap(True)
-                vs.setStyleSheet("color: #cdd6e4; font-size: 13px;")
+                style_text(vs, "text_soft", 13)
                 wcl.addWidget(vs)
             if e.get("electorate"):
                 el = QLabel("Decided by: " + str(e["electorate"]))
-                el.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(el, "muted", 12)
                 wcl.addWidget(el)
             self._cer_body_layout.addWidget(wcard)
 

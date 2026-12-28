@@ -25,6 +25,7 @@ from PySide6.QtCore import Qt, QTimer
 
 from .base import BaseScreen
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +465,8 @@ class OfferSheetsScreen(BaseScreen):
         right_layout.addWidget(self._result_lbl)
 
         self._present_btn = QPushButton("Present Offer Sheet")
+        self._present_btn.setToolTip(
+            "Select an unsigned RFA on the left first")
         self._present_btn.setObjectName("primary-btn")
         self._present_btn.setEnabled(False)
         self._present_btn.clicked.connect(self._on_present)
@@ -579,6 +582,9 @@ class OfferSheetsScreen(BaseScreen):
         interest = pv.get("interest") or ""
         self._interest_lbl.setText(f"📣 {interest}" if interest else "")
         self._present_btn.setEnabled(bool(pv.get("valid")))
+        self._present_btn.setToolTip(
+            "Present this offer sheet" if pv.get("valid") else
+            "Fix the failed checks above before presenting")
 
     # -- present ----------------------------------------------------------
 
@@ -588,7 +594,7 @@ class OfferSheetsScreen(BaseScreen):
         player, _team, _market = self._selected
         aav, years = self._current_terms()
         name = _player_name(player)
-        ret = QMessageBox.question(
+        ret = modal.question(
             self, "Present offer sheet",
             f"Present an offer sheet to {name} "
             f"({_fmt_money(aav)}/yr × {years}y)?")

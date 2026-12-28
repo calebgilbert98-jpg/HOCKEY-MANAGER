@@ -46,8 +46,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 
 from ..dialogs import modal as _modal
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.theme import style_text
 
 
 def _resolve_gm(game):
@@ -247,24 +248,24 @@ class InterviewView(QDialog):
                 lambda: journalist.type.value, "?",
                               context="media_center/dialog_journalist_type")
             header = QLabel(f"{name} ({outlet}) — {jtype}")
-            header.setStyleSheet("font-weight: bold; font-size: 14px;")
+            style_text(header, None, 14, "bold")
             layout.addWidget(header)
             rel = safe_call(lambda: int(getattr(journalist, "relationship", 0)),
                         0,
                             context="media_center/dialog_journalist_relationship")
             rel_lbl = QLabel(f"Relationship: {rel:+d}")
-            rel_lbl.setStyleSheet("color: #8b95ab;")
+            style_text(rel_lbl, "muted2")
             layout.addWidget(rel_lbl)
 
         ctx = self._screen._event_context(view)
         if ctx:
             ctx_lbl = QLabel(ctx)
-            ctx_lbl.setStyleSheet("color: #8b95ab; font-style: italic;")
+            style_text(ctx_lbl, "muted2", None, None, italic=True)
             ctx_lbl.setWordWrap(True)
             layout.addWidget(ctx_lbl)
 
         q_lbl = QLabel("Interview Questions")
-        q_lbl.setStyleSheet("font-weight: bold;")
+        style_text(q_lbl, None, None, "bold")
         layout.addWidget(q_lbl)
         self._questions = QTextEdit()
         self._questions.setReadOnly(True)
@@ -289,13 +290,13 @@ class InterviewView(QDialog):
             self._radios.append((value, rb))
             row_l.addWidget(rb)
             desc_lbl = QLabel(f"— {desc}")
-            desc_lbl.setStyleSheet("color: #8b95ab; font-size: 11px;")
+            style_text(desc_lbl, "muted2", 11)
             row_l.addWidget(desc_lbl, 1)
             style_layout.addWidget(row)
         layout.addWidget(style_box)
 
         pv_lbl = QLabel("Answer Preview")
-        pv_lbl.setStyleSheet("font-weight: bold;")
+        style_text(pv_lbl, None, None, "bold")
         layout.addWidget(pv_lbl)
         self._preview = QTextEdit()
         self._preview.setReadOnly(True)
@@ -379,12 +380,12 @@ class MediaCenterScreen(BaseScreen):
         tick_row = QHBoxLayout()
         for label in ("Disabled", "Minimal", "Standard", "Full"):
             lab = QLabel(label)
-            lab.setStyleSheet("color: #8b95ab; font-size: 10px;")
+            style_text(lab, "muted2", 10)
             lab.setAlignment(Qt.AlignCenter)
             tick_row.addWidget(lab, 1)
         eng_layout.addLayout(tick_row)
         self._engagement_desc = QLabel("")
-        self._engagement_desc.setStyleSheet("color: #8b95ab;")
+        style_text(self._engagement_desc, "muted2")
         self._engagement_desc.setWordWrap(True)
         eng_layout.addWidget(self._engagement_desc)
         opts_row = QHBoxLayout()
@@ -398,7 +399,7 @@ class MediaCenterScreen(BaseScreen):
         opts_row.addWidget(self._skip_all_btn)
         eng_layout.addLayout(opts_row)
         self._status_lbl = QLabel("")
-        self._status_lbl.setStyleSheet("color: #8b95ab; font-size: 11px;")
+        style_text(self._status_lbl, "muted2", 11)
         eng_layout.addWidget(self._status_lbl)
         self._layout.addWidget(eng_box)
         self._syncing_engagement = False
@@ -412,7 +413,7 @@ class MediaCenterScreen(BaseScreen):
         j_note = QLabel(
             "The press corps covering your team. Relationships affect "
             "how stories are written.")
-        j_note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(j_note, "muted2", 12)
         j_note.setWordWrap(True)
         j_layout.addWidget(j_note)
         self._journalist_table = QTableWidget()
@@ -754,16 +755,13 @@ class MediaCenterScreen(BaseScreen):
     def _rebuild_event_cards(self, ms):
         for card in self._event_cards:
             try:
+                card["frame"].setParent(None)
                 card["frame"].deleteLater()
             except Exception:
                 pass
         self._event_cards = []
         # Drop the placeholder empty-state label if present
-        while self._events_layout.count():
-            item = self._events_layout.takeAt(0)
-            w = item.widget() if hasattr(item, "widget") else None
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._events_layout)
 
         pending = safe_call(lambda: list(ms.get_pending_media_events()), [], context="media_center/pending_events")
         if not pending:
@@ -773,7 +771,7 @@ class MediaCenterScreen(BaseScreen):
                          "based on your engagement level and recent team "
                          "activities.")
             empty = QLabel(note)
-            empty.setStyleSheet("color: #8b95ab;")
+            style_text(empty, "muted2")
             empty.setWordWrap(True)
             empty.setAlignment(Qt.AlignCenter)
             self._events_layout.addWidget(empty)
@@ -789,15 +787,15 @@ class MediaCenterScreen(BaseScreen):
             event_type = str(view.get("type", "media_event")).replace(
                 "_", " ").title()
             title = QLabel(event_type)
-            title.setStyleSheet("font-weight: bold; font-size: 13px;")
+            style_text(title, None, 13, "bold")
             header_row.addWidget(title)
             header_row.addStretch(1)
             if view.get("optional"):
                 badge = QLabel("OPTIONAL")
-                badge.setStyleSheet("color: #4CAF50; font-weight: bold;")
+                style_text(badge, "good", None, "bold")
             else:
                 badge = QLabel("REQUIRED")
-                badge.setStyleSheet("color: #FF5722; font-weight: bold;")
+                style_text(badge, None, None, "bold", extra="color: #FF5722;")
             header_row.addWidget(badge)
             card_l.addLayout(header_row)
 
@@ -811,17 +809,17 @@ class MediaCenterScreen(BaseScreen):
                                 context="media_center/journalist_relationship")
                 j_lbl = QLabel(f"{jname} ({joutlet})"
                                + (f" — {jtype}" if jtype else ""))
-                j_lbl.setStyleSheet("color: #FFB300;")
+                style_text(j_lbl, "warn")
                 j_lbl.setWordWrap(True)
                 card_l.addWidget(j_lbl)
                 rel_lbl = QLabel(f"Relationship: {rel:+d}")
-                rel_lbl.setStyleSheet("color: #8b95ab; font-size: 11px;")
+                style_text(rel_lbl, "muted2", 11)
                 card_l.addWidget(rel_lbl)
 
             questions = view.get("questions") or []
             if questions:
                 q_head = QLabel("Questions:")
-                q_head.setStyleSheet("color: #8b95ab;")
+                style_text(q_head, "muted2")
                 card_l.addWidget(q_head)
                 for i, q in enumerate(questions[:2], 1):
                     ql = QLabel(f"{i}. {q}")
@@ -829,7 +827,7 @@ class MediaCenterScreen(BaseScreen):
                     card_l.addWidget(ql)
                 if len(questions) > 2:
                     more = QLabel(f"+ {len(questions) - 2} more questions...")
-                    more.setStyleSheet("color: #8b95ab; font-size: 10px;")
+                    style_text(more, "muted2", 10)
                     card_l.addWidget(more)
 
             btn_row = QHBoxLayout()

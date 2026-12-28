@@ -20,8 +20,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, left_click
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 # Backwards-compat alias: staff_detail.py does
 # `from .staff import _safe, ...`. It now points at the shared helper
@@ -72,14 +74,14 @@ def _fmt_money(sal):
 def _rating_color(v):
     """Bar badge color thresholds (staff.js barColor parity)."""
     if v >= 80:
-        return "#4CAF50"
+        return TOKENS["good"]
     if v >= 65:
-        return "#8BC34A"
+        return TOKENS["good_light"]
     if v >= 50:
-        return "#FFC107"
+        return TOKENS["warn"]
     if v >= 35:
-        return "#FF9800"
-    return "#F44336"
+        return TOKENS["warn2"]
+    return TOKENS["danger"]
 
 
 _STAFF_CATEGORIES = [
@@ -268,7 +270,7 @@ class _StaffNegotiationDialog(QDialog):
         title.setObjectName("dialog-title")
         lay.addWidget(title)
         self._round_lbl = QLabel("")
-        self._round_lbl.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._round_lbl, "muted2", 13)
         lay.addWidget(self._round_lbl)
 
         # Demands card (the staffer's stance -- snapshot, survives reload).
@@ -287,19 +289,18 @@ class _StaffNegotiationDialog(QDialog):
         dl.setContentsMargins(12, 8, 12, 8)
         dl.setSpacing(2)
         dh = QLabel("Current Demands")
-        dh.setStyleSheet("font-size: 12px; font-weight: 700;")
+        style_text(dh, None, 12, 700)
         dl.addWidget(dh)
         dd = QLabel(f"Asking salary: {_fmt_money(d_sal)}/yr \u00b7 "
                     f"Contract length: {d_yrs or '?'} year"
                     f"{'s' if d_yrs != 1 else ''}")
-        dd.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(dd, "muted2", 12)
         dl.addWidget(dd)
         lay.addWidget(dcard)
 
         # Offer history (this negotiation's rounds).
         self._history_lbl = QLabel("")
-        self._history_lbl.setStyleSheet(
-            "color: #8b95ab; font-size: 12px;")
+        style_text(self._history_lbl, "muted2", 12)
         self._history_lbl.setWordWrap(True)
         lay.addWidget(self._history_lbl)
 
@@ -322,7 +323,7 @@ class _StaffNegotiationDialog(QDialog):
         lay.addLayout(form)
 
         self._result_lbl = QLabel("")
-        self._result_lbl.setStyleSheet("font-size: 13px;")
+        style_text(self._result_lbl, None, 13)
         self._result_lbl.setWordWrap(True)
         lay.addWidget(self._result_lbl)
 
@@ -386,7 +387,7 @@ class _StaffNegotiationDialog(QDialog):
     def _make_offer(self):
         salary, years = self._parse_offer()
         if salary is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Invalid Offer",
                 "Enter a positive salary and a term of 1\u20135 years.")
             return
@@ -412,8 +413,7 @@ class _StaffNegotiationDialog(QDialog):
         if not accepted:
             self._result_lbl.setText(
                 "Offer rejected. Try adjusting your offer.")
-            self._result_lbl.setStyleSheet(
-                "font-size: 13px; color: #ff8a8a;")
+            style_text(self._result_lbl, "danger_light", 13)
             self._refresh_state()
 
     def mark_resolved(self):
@@ -518,6 +518,11 @@ class StaffScreen(BaseScreen):
         self._staff = []          # raw staff objects
         self._team_name = ""
         self._loaded = {0: False, 1: False, 2: False, 3: False}
+        # Beta9 perf: staff cards (31 x ~11 widgets) were rebuilt on
+        # every refresh. Cache by staff identity + every displayed
+        # field; _clear() only detaches, so a cached card can be
+        # re-added as-is when its fingerprint is unchanged.
+        self._staff_card_cache = {}
 
         self._tabs = QTabWidget()
         self._tabs.setObjectName("staff-tabs")
@@ -542,8 +547,7 @@ class StaffScreen(BaseScreen):
     def _make_list_page(self):
         self._list_scroll, self._list_lay = self._page_scroll()
         self._count_label = QLabel("")
-        self._count_label.setStyleSheet(
-            "color: #8b95ab; font-size: 13px;")
+        style_text(self._count_label, "muted2", 13)
         self._list_lay.addWidget(self._count_label)
         self._list_lay.addStretch()
         return self._list_scroll
@@ -634,7 +638,7 @@ class StaffScreen(BaseScreen):
         lay.addLayout(header)
         if not count:
             empty = QLabel("No staff on the team.")
-            empty.setStyleSheet("color: #6b7488; font-size: 14px;")
+            style_text(empty, "faint", 14)
             empty.setAlignment(Qt.AlignCenter)
             lay.addWidget(empty)
             lay.addStretch()
@@ -652,15 +656,41 @@ class StaffScreen(BaseScreen):
                          reverse=True)
             header = QLabel(
                 f"{role.upper()}  ({len(members)})")
-            header.setObjectName("section-header")
+            header.setObjectName("section-subheader")
             lay.addWidget(header)
 
             grid = QGridLayout()
             grid.setSpacing(10)
             for i, s in enumerate(members):
-                grid.addWidget(self._make_staff_card(s), i // 3, i % 3)
+                grid.addWidget(self._staff_card(s), i // 3, i % 3)
             lay.addLayout(grid)
         lay.addStretch()
+        # Prune cards for staff no longer on the team.
+        live = {id(s) for s in self._staff}
+        self._staff_card_cache = {
+            k: v for k, v in self._staff_card_cache.items()
+            if k in live}
+
+    def _staff_card(self, s):
+        fp = (id(s), _staff_name(s), _staff_role_value(s),
+              safe_call(lambda: getattr(s, "overall_rating", 0), 0,
+                        context='card fp rating'),
+              safe_call(lambda: getattr(s, "age", 0), 0,
+                        context='card fp age'),
+              safe_call(lambda: getattr(s, "nationality", ""), "",
+                        context='card fp nationality'),
+              safe_call(lambda: getattr(s, "morale", "—"), "—",
+                        context='card fp morale'),
+              safe_call(lambda: getattr(s, "experience", "—"), "—",
+                        context='card fp experience'),
+              safe_call(lambda: getattr(s, "salary", 0), 0,
+                        context='card fp salary'))
+        hit = self._staff_card_cache.get(id(s))
+        if hit is not None and hit[0] == fp:
+            return hit[1]
+        card = self._make_staff_card(s)
+        self._staff_card_cache[id(s)] = (fp, card)
+        return card
 
     def _make_staff_card(self, s):
         card = QFrame()
@@ -675,22 +705,18 @@ class StaffScreen(BaseScreen):
         # Header: rating badge + name/sub
         head = QHBoxLayout()
         badge = QLabel(str(rating))
-        badge.setStyleSheet(
-            f"font-size: 26px; font-weight: 900; color: {color};"
-            " min-width: 40px;")
+        style_text(badge, color, 26, 900, extra="min-width: 40px;")
         badge.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         head.addWidget(badge)
 
         name_col = QVBoxLayout()
         name_col.setSpacing(0)
         name_lbl = QLabel(_staff_name(s))
-        name_lbl.setStyleSheet(
-            "font-size: 15px; font-weight: 700; color: #4ea1ff;"
-            " text-decoration: underline;")
+        style_text(name_lbl, "accent_light", 15, 700, extra="text-decoration: underline;")
         name_lbl.setCursor(Qt.PointingHandCursor)
         name_lbl.setToolTip("Open staff profile")
-        name_lbl.mousePressEvent = \
-            lambda e, staff=s: self._open_staff_detail(staff)
+        name_lbl.mousePressEvent = left_click(
+            lambda staff=s: self._open_staff_detail(staff))
         name_col.addWidget(name_lbl)
         age = safe_call(lambda: getattr(s, "age", 0), 0, context='card age') or 0
         nat = safe_call(lambda: getattr(s, "nationality", ""), "", context='card nationality') or ""
@@ -698,7 +724,7 @@ class StaffScreen(BaseScreen):
                          ([f"Age {age}"] if age else []) + ([nat] if nat
                                                            else []))
         sub_lbl = QLabel(sub or _staff_role_value(s))
-        sub_lbl.setStyleSheet("font-size: 12px; color: #8b95ab;")
+        style_text(sub_lbl, "muted2", 12)
         name_col.addWidget(sub_lbl)
         head.addLayout(name_col, 1)
         v.addLayout(head)
@@ -710,7 +736,7 @@ class StaffScreen(BaseScreen):
         bar.setTextVisible(False)
         bar.setFixedHeight(6)
         bar.setStyleSheet(
-            "QProgressBar { background-color: #1a2338; border: none;"
+            f"QProgressBar {{ background-color: {TOKENS['surface']}; border: none;"
             " border-radius: 3px; }"
             f"QProgressBar::chunk {{ background-color: {color};"
             " border-radius: 3px; }")
@@ -721,10 +747,10 @@ class StaffScreen(BaseScreen):
         exp = safe_call(lambda: getattr(s, "experience", "—"), "—", context='card experience')
         sal = _fmt_salary(safe_call(lambda: getattr(s, "salary", 0), 0, context='card salary'))
         meta = QLabel(
-            f"<span style='color:#8b95ab'>Morale</span> <b>{morale}</b>"
-            f" &nbsp; <span style='color:#8b95ab'>Exp</span> <b>{exp}y</b>"
-            f" &nbsp; <span style='color:#8b95ab'>Salary</span> <b>{sal}</b>")
-        meta.setStyleSheet("font-size: 12px; color: #d6dbe6;")
+            f"<span style='color:{TOKENS["muted2"]}'>Morale</span> <b>{morale}</b>"
+            f" &nbsp; <span style='color:{TOKENS["muted2"]}'>Exp</span> <b>{exp}y</b>"
+            f" &nbsp; <span style='color:{TOKENS["muted2"]}'>Salary</span> <b>{sal}</b>")
+        style_text(meta, "text_soft", 12)
         v.addWidget(meta)
 
         # Actions
@@ -743,9 +769,9 @@ class StaffScreen(BaseScreen):
         release_btn = QPushButton("Release")
         release_btn.setCursor(Qt.PointingHandCursor)
         release_btn.setStyleSheet(
-            "QPushButton { background-color: #3a1d22; color: #ff8a8a;"
-            " border: 1px solid #6b2a32; border-radius: 6px; padding: 6px; }"
-            "QPushButton:hover { background-color: #4d2329; }")
+            f"QPushButton {{ background-color: {TOKENS["danger_bg"]}; color: {TOKENS["danger_light"]};"
+            f" border: 1px solid {TOKENS["danger_bg"]}; border-radius: 6px; padding: 6px; }}"
+            f"QPushButton:hover {{ background-color: {TOKENS["danger_bg"]}; }}")
         release_btn.clicked.connect(
             lambda _=False, staff=s: self._release_staff(staff))
         # No "Declare Rival" button here by design: these cards show the
@@ -815,19 +841,18 @@ class StaffScreen(BaseScreen):
         box = QVBoxLayout()
         box.setSpacing(0)
         name_lbl = QLabel(f"<b>{_staff_name(s)}</b>")
-        name_lbl.setStyleSheet(
-            "color: #4ea1ff; text-decoration: underline; font-size: 13px;")
+        style_text(name_lbl, "accent_light", 13, None, extra="text-decoration: underline;")
         name_lbl.setCursor(Qt.PointingHandCursor)
         name_lbl.setToolTip("Open staff profile")
-        name_lbl.mousePressEvent = \
-            lambda e, staff=s: self._open_staff_detail(staff)
+        name_lbl.mousePressEvent = left_click(
+            lambda staff=s: self._open_staff_detail(staff))
         box.addWidget(name_lbl)
         rating = safe_call(lambda: getattr(s, "overall_rating", 0), 0, context='org person overall_rating') or 0
         sal = int(safe_call(lambda: getattr(s, "salary", 0), 0, context='org person salary') or 0)
         money = f" · {_fmt_salary(sal)}" if sal else ""
         dim = QLabel(
             f"{_staff_role_value(s)} · {rating} OVR{money}")
-        dim.setStyleSheet("color: #8b95ab; font-size: 11px;")
+        style_text(dim, "muted2", 11)
         box.addWidget(dim)
         w = QWidget()
         w.setLayout(box)
@@ -839,14 +864,12 @@ class StaffScreen(BaseScreen):
         title = QLabel(
             f"{self._team_name or 'Club'} Organizational Chart"
             .upper())
-        title.setObjectName("section-header")
+        title.setObjectName("section-subheader")
         lay.addWidget(title)
 
         for level, reports in self._org_tree():
             level_lbl = QLabel(level.upper())
-            level_lbl.setStyleSheet(
-                "font-size: 13px; font-weight: 800; color: #8b95ab;"
-                " margin-top: 8px; letter-spacing: 1px;")
+            style_text(level_lbl, "muted2", 13, 800, extra="margin-top: 8px; letter-spacing: 1px;")
             lay.addWidget(level_lbl)
             for role_lbl, kind, payload in reports:
                 frame = QFrame()
@@ -855,14 +878,12 @@ class StaffScreen(BaseScreen):
                 fl.setContentsMargins(12, 8, 12, 8)
                 fl.setSpacing(4)
                 rl = QLabel(role_lbl)
-                rl.setStyleSheet(
-                    "font-size: 12px; font-weight: 700; color: #d6dbe6;")
+                style_text(rl, "text_soft", 12, 700)
                 fl.addWidget(rl)
                 if kind == "person":
                     if payload is None:
                         vacant = QLabel("Vacant")
-                        vacant.setStyleSheet(
-                            "color: #6b7488; font-style: italic;")
+                        style_text(vacant, "faint", None, None, italic=True)
                         fl.addWidget(vacant)
                     else:
                         fl.addWidget(self._org_person_widget(payload))
@@ -882,7 +903,7 @@ class StaffScreen(BaseScreen):
         title = QLabel(
             f"{self._team_name or 'Club'} Staff Analysis Report"
             .upper())
-        title.setObjectName("section-header")
+        title.setObjectName("section-subheader")
         lay.addWidget(title)
 
         staff = self._staff
@@ -932,7 +953,7 @@ class StaffScreen(BaseScreen):
             header = QLabel(
                 f"{cat.upper()} DEPARTMENT  ({len(members)})"
                 f"   avg {avg} · {_fmt_money(sal_sum)}")
-            header.setObjectName("section-header")
+            header.setObjectName("section-subheader")
             lay.addWidget(header)
             for s in members:
                 years = int(safe_call(lambda: getattr(s, "contract_years", 0),
@@ -941,11 +962,10 @@ class StaffScreen(BaseScreen):
                 rl = QHBoxLayout(row)
                 rl.setContentsMargins(0, 2, 0, 2)
                 nm = QLabel(f"<b>{_staff_name(s)}</b>")
-                nm.setStyleSheet(
-                    "color: #4ea1ff; text-decoration: underline;")
+                style_text(nm, "accent_light", None, None, extra="text-decoration: underline;")
                 nm.setCursor(Qt.PointingHandCursor)
-                nm.mousePressEvent = \
-                    lambda e, staff=s: self._open_staff_detail(staff)
+                nm.mousePressEvent = left_click(
+                    lambda staff=s: self._open_staff_detail(staff))
                 rl.addWidget(nm)
                 detail = QLabel(
                     f"{_staff_role_value(s)} · "
@@ -954,7 +974,7 @@ class StaffScreen(BaseScreen):
                     f"{safe_call(lambda: getattr(s, 'experience', '?'), '?', context='report row experience')}y · "
                     f"{_fmt_money(safe_call(lambda: getattr(s, 'salary', 0), 0, context='report row salary'))} "
                     f"· {years}y left · {_staff_status(s)}")
-                detail.setStyleSheet("color: #8b95ab; font-size: 12px;")
+                style_text(detail, "muted2", 12)
                 rl.addWidget(detail, 1)
                 lay.addWidget(row)
 
@@ -963,14 +983,14 @@ class StaffScreen(BaseScreen):
                                  99, context='report expiring filter') or 99) <= 1]
         if expiring:
             header = QLabel("CONTRACT EXPIRATIONS")
-            header.setObjectName("section-header")
+            header.setObjectName("section-subheader")
             lay.addWidget(header)
             for s in expiring:
                 years = int(safe_call(lambda: getattr(s, "contract_years", 0),
                                   0, context='report row contract_years') or 0)
                 row = QLabel(
                     f"• <b>{_staff_name(s)}</b> "
-                    f"<span style='color:#8b95ab'>{_staff_role_value(s)} — "
+                    f"<span style='color:{TOKENS["muted2"]}'>{_staff_role_value(s)} — "
                     f"{years} year{'s' if years != 1 else ''} remaining</span>")
                 lay.addWidget(row)
         lay.addStretch()
@@ -987,7 +1007,7 @@ class StaffScreen(BaseScreen):
     def _release_staff(self, staff):
         """Release with severance -- mirrors web release_staff op."""
         name = _staff_name(staff)
-        confirm = QMessageBox.question(
+        confirm = modal.question(
             self, "Release Staff",
             f"Are you sure you want to release {name}?\n"
             "This ends their contract immediately. "
@@ -998,12 +1018,12 @@ class StaffScreen(BaseScreen):
         try:
             team = self._user_team()
             if team is None:
-                QMessageBox.warning(self, "Release Staff",
+                modal.warning(self, "Release Staff",
                                     "No team loaded.")
                 return
             live = list(getattr(team, "staff", []) or [])
             if staff not in live:
-                QMessageBox.warning(self, "Release Staff",
+                modal.warning(self, "Release Staff",
                                     f"{name} is no longer on the staff.")
                 return
             # Severance + trust shock (game_classes:4373), firing is never free
@@ -1025,7 +1045,7 @@ class StaffScreen(BaseScreen):
             except Exception:
                 pass
         except Exception as e:
-            QMessageBox.warning(self, "Release Staff",
+            modal.warning(self, "Release Staff",
                                 f"Could not release: {e}")
             return
         self.refresh()
@@ -1041,15 +1061,15 @@ class StaffScreen(BaseScreen):
     def _show_reassign(self, staff):
         roles = self._staff_roles()
         if not roles:
-            QMessageBox.warning(self, "Reassign",
+            modal.warning(self, "Reassign",
                                 "Role list unavailable.")
             return
         dlg = _ReassignDialog(self, staff, roles)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         ok, err = self._do_reassign(staff, dlg.role_name)
         if not ok:
-            QMessageBox.warning(self, "Reassign", err or
+            modal.warning(self, "Reassign", err or
                                 "Reassignment failed.")
         self.refresh()
 
@@ -1161,7 +1181,7 @@ class StaffScreen(BaseScreen):
 
     def _asst_empty(self, text):
         lbl = QLabel(text)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
+        style_text(lbl, "faint", 14)
         lbl.setAlignment(Qt.AlignCenter)
         lbl.setWordWrap(True)
         return lbl
@@ -1213,13 +1233,13 @@ class StaffScreen(BaseScreen):
         v.setContentsMargins(12, 10, 12, 10)
         v.setSpacing(8)
         head = QLabel("THE BENCH — RANKED BY EFFECTIVENESS")
-        head.setObjectName("section-header")
+        head.setObjectName("section-subheader")
         v.addWidget(head)
         note = QLabel("Assistants grow players at their position group "
                       "(defense / offense / goalie). Prowess is the resume; "
                       "effectiveness is right now — results, mesh and shelf "
                       "life move it month to month.")
-        note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(note, "muted2", 12)
         note.setWordWrap(True)
         v.addWidget(note)
 
@@ -1261,9 +1281,7 @@ class StaffScreen(BaseScreen):
         drift = r["effect"] - r["prowess"]
         head = QHBoxLayout()
         badge = QLabel(f"{r['effect']:.0f}")
-        badge.setStyleSheet(
-            f"font-size: 26px; font-weight: 900; "
-            f"color: {_rating_color(r['effect'])}; min-width: 40px;")
+        style_text(badge, _rating_color(r['effect']), 26, 900, extra="min-width: 40px;")
         head.addWidget(badge)
         ncol = QVBoxLayout()
         ncol.setSpacing(0)
@@ -1271,14 +1289,13 @@ class StaffScreen(BaseScreen):
         if r["icon"]:
             title += "  ★ franchise icon"
         name_lbl = QLabel(title)
-        name_lbl.setStyleSheet(
-            "font-size: 15px; font-weight: 700; color: #ffffff;")
+        style_text(name_lbl, "text_strong", 15, 700)
         ncol.addWidget(name_lbl)
         sub = (f"Prowess {r['prowess']:.0f} · Effectiveness "
                f"{r['effect']:.0f} · Form {self._asst_form_text(drift)} "
                f"· {r['role']}")
         sub_lbl = QLabel(sub)
-        sub_lbl.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(sub_lbl, "muted2", 12)
         ncol.addWidget(sub_lbl)
         head.addLayout(ncol)
         head.addStretch()
@@ -1288,7 +1305,7 @@ class StaffScreen(BaseScreen):
             none = QLabel("No development terms on the current roster — "
                           "assistants move the needle only for U27 players "
                           "at their position group.")
-            none.setStyleSheet("color: #6b7488; font-size: 12px;")
+            style_text(none, "faint", 12)
             none.setWordWrap(True)
             v.addWidget(none)
             return card
@@ -1298,8 +1315,7 @@ class StaffScreen(BaseScreen):
             f"DEVELOPMENT IMPACT — {len(terms)} player"
             f"{'s' if len(terms) != 1 else ''}, "
             f"{total:+.1f} total development points")
-        dhead.setStyleSheet(
-            "color: #8b95ab; font-size: 12px; font-weight: 700;")
+        style_text(dhead, "muted2", 12, 700)
         v.addWidget(dhead)
         table = QTableWidget(len(terms), 3)
         table.setHorizontalHeaderLabels(
@@ -1316,7 +1332,7 @@ class StaffScreen(BaseScreen):
             delta_item = QTableWidgetItem(f"{pts:+.1f}")
             delta_item.setTextAlignment(Qt.AlignCenter)
             delta_item.setForeground(
-                QColor("#4CAF50") if pts >= 0 else QColor("#F44336"))
+                QColor(TOKENS["good"]) if pts >= 0 else QColor(TOKENS["danger"]))
             why = label.replace(r["name"], "").strip(" :()-") or label
             why_item = QTableWidgetItem(why or label)
             why_item.setToolTip(label)
@@ -1364,7 +1380,7 @@ class StaffScreen(BaseScreen):
             mw.stack.setCurrentWidget(scroll)
             screen.set_staff(staff)
         except Exception as e:
-            QMessageBox.warning(self, "Staff",
+            modal.warning(self, "Staff",
                                 f"Could not open staff profile: {e}")
 
     # --- contract negotiation chain (D-16 port) ---------------------------
@@ -1465,12 +1481,12 @@ class StaffScreen(BaseScreen):
         """Entry point: negotiate a new contract (chain of one)."""
         team = self._user_team()
         if team is None:
-            QMessageBox.warning(self, "Negotiate Contract",
+            modal.warning(self, "Negotiate Contract",
                                 "No team loaded.")
             return
         sid = self._staff_id(staff)
         if not sid or sid not in self._live_staff_by_id():
-            QMessageBox.warning(
+            modal.warning(
                 self, "Negotiate Contract",
                 f"{_staff_name(staff)} is no longer on the staff.")
             return
@@ -1509,7 +1525,7 @@ class StaffScreen(BaseScreen):
 
         dlg = _StaffNegotiationDialog(self, staff, step, _on_draft,
                                       _on_offer, _on_walk_away)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _chain_advance(self, results):
         """Advance the chain past the finished step (mainline
@@ -1679,7 +1695,7 @@ class StaffScreen(BaseScreen):
         resume_btn = box.addButton("Resume", QMessageBox.AcceptRole)
         box.addButton("Discard", QMessageBox.DestructiveRole)
         box.setDefaultButton(resume_btn)
-        box.exec()
+        modal.exec_dialog(box)
         clicked = box.clickedButton()
         if clicked == resume_btn:
             self._resume_asked = False
@@ -1763,14 +1779,14 @@ class StaffScreen(BaseScreen):
             team = self._user_team()
             name = _staff_name(staff)
             if league is None or team is None:
-                QMessageBox.warning(
+                modal.warning(
                     self, "Declare Rival",
                     "No active league to declare a rivalry in.")
                 return
             own_ids = {self._staff_id(s)
                        for s in self._live_staff_by_id().values()}
             if self._staff_id(staff) in own_ids:
-                QMessageBox.information(
+                modal.information(
                     self, "Declare Rival",
                     f"{name} works for your club.\n\n"
                     "Declare rival is for opposing staff -- declare from "
@@ -1784,7 +1800,7 @@ class StaffScreen(BaseScreen):
             except Exception:
                 existing = None
             if existing and existing.get("user_declared"):
-                QMessageBox.information(
+                modal.information(
                     self, "Declare Rival",
                     f"You already declared {name} a personal rival "
                     f"(heat {existing.get('intensity', 0):.0f}).")
@@ -1792,7 +1808,7 @@ class StaffScreen(BaseScreen):
             rec = rs.declare_rivalry(league, rs.gm_persona(team), staff,
                                      kind="gm_coach")
             if not rec:
-                QMessageBox.warning(self, "Declare Rival",
+                modal.warning(self, "Declare Rival",
                                     "Could not register the rivalry.")
                 return
             # Feed + inbox (headlines parity). deliver() always lands the
@@ -1845,13 +1861,13 @@ class StaffScreen(BaseScreen):
                                         "story": story})
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Rival Declared",
                 f"Declared: {name} "
                 f"(heat {rec.get('intensity', 70):.0f}). "
                 "Those games just got personal.")
         except Exception as e:
-            QMessageBox.warning(self, "Declare Rival",
+            modal.warning(self, "Declare Rival",
                                 f"Could not declare rival: {e}")
 
 
@@ -1874,7 +1890,7 @@ class _ReassignDialog(QDialog):
         title.setObjectName("dialog-title")
         lay.addWidget(title)
         sub = QLabel(f"Current role: {current_value}")
-        sub.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(sub, "muted2", 13)
         lay.addWidget(sub)
 
         lay.addWidget(QLabel("New role"))
@@ -1887,7 +1903,7 @@ class _ReassignDialog(QDialog):
         lay.addWidget(self._combo)
 
         self._note = QLabel("")
-        self._note.setStyleSheet("color: #ff8a8a; font-size: 12px;")
+        style_text(self._note, "danger_light", 12)
         self._note.setWordWrap(True)
         lay.addWidget(self._note)
 

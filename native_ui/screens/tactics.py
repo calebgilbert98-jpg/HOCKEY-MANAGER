@@ -49,8 +49,10 @@ from PySide6.QtCore import Qt, QTimer, QEvent
 
 import time
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, FlowLayout
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 try:
     import tactics as _tx
@@ -143,10 +145,10 @@ ENGINE_BADGES = [
     ("pressure", "Pressure", False),
 ]
 
-GOOD = "#4CAF50"
-WARN = "#FFC107"
-BAD = "#F44336"
-DIM = "#9aa4b8"
+GOOD = TOKENS["good"]
+WARN = TOKENS["warn"]
+BAD = TOKENS["danger"]
+DIM = TOKENS["muted"]
 
 # Fallback practice labels if dressing_room can't be imported (it pulls in
 # customtkinter at module scope, which may be absent in some environments).
@@ -282,7 +284,7 @@ class TacticsScreen(BaseScreen):
             "Your game plan shapes sim results in every situation. Seven "
             "whiteboard modules drive the engine — pick each phase's system, "
             "or install a whole identity in one click.")
-        intro.setStyleSheet(f"color: {DIM}; font-size: 13px;")
+        style_text(intro, DIM, 13)
         intro.setWordWrap(True)
         self._layout.addWidget(intro)
 
@@ -301,15 +303,25 @@ class TacticsScreen(BaseScreen):
             scroll.setWidget(body)
             self._tab_widgets[key] = (scroll, body, lay)
             self._tabs.addTab(scroll, label)
-        self._tabs.currentChanged.connect(lambda _i: self.refresh())
+        # Beta9 perf: refresh() rebuilt all 5 tabs and every tab
+        # click re-ran it. Now refresh marks tabs dirty + builds the
+        # visible one; switching builds that tab fresh from current
+        # state (staged/applied changes included, as before).
+        self._tab_keys = ["systems", "identity", "analyst", "coach",
+                          "practice"]
+        self._dirty_tabs = set(self._tab_keys)
+        self._tabs.currentChanged.connect(self._on_tab_changed)
         self._layout.addWidget(self._tabs, 1)
 
-    def refresh(self):
-        team = self._resolve_team()
-        if team is None or _tx is None:
-            return
-        # Practice tab labels refresh (cheap; keep import guarded)
-        self._refresh_practice_labels()
+    def _on_tab_changed(self, idx):
+        key = self._tab_keys[idx]
+        if key in getattr(self, "_dirty_tabs", set()):
+            if self._resolve_team() is None or _tx is None:
+                return
+            self._refresh_practice_labels()
+            self._build_tab(key)
+
+    def _build_tab(self, key):
         builders = {
             "systems": self._rebuild_systems_tab,
             "identity": self._rebuild_identity_tab,
@@ -317,25 +329,28 @@ class TacticsScreen(BaseScreen):
             "coach": self._rebuild_coach_tab,
             "practice": self._rebuild_practice_tab,
         }
-        for key, fn in builders.items():
-            _scroll, _body, lay = self._tab_widgets[key]
-            self._clear_layout(lay)
-            try:
-                fn(lay)
-            except Exception:
-                lay.addWidget(QLabel("Couldn't load this tab."))
-        self._tab_widgets["systems"][2].addStretch(1)
+        _scroll, _body, lay = self._tab_widgets[key]
+        self._clear_layout(lay)
+        try:
+            builders[key](lay)
+        except Exception:
+            lay.addWidget(QLabel("Couldn't load this tab."))
+        if key == "systems":
+            lay.addStretch(1)
+        self._dirty_tabs.discard(key)
+
+    def refresh(self):
+        team = self._resolve_team()
+        if team is None or _tx is None:
+            return
+        # Practice tab labels refresh (cheap; keep import guarded)
+        self._refresh_practice_labels()
+        self._dirty_tabs = set(self._tab_keys)
+        self._build_tab(self._tab_keys[self._tabs.currentIndex()])
 
     @staticmethod
     def _clear_layout(lay):
-        while lay.count():
-            item = lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                TacticsScreen._clear_layout(sub)
+        clear_layout(lay)
 
     @staticmethod
     def _section(title, lay):
@@ -355,19 +370,7 @@ class TacticsScreen(BaseScreen):
 
     @staticmethod
     def _style_pill(btn):
-        btn.setStyleSheet("""
-            QPushButton {
-                background: #1b2230; color: #cfd6e4;
-                border: 1px solid #2c3648; border-radius: 14px;
-                padding: 6px 14px; font-size: 13px;
-            }
-            QPushButton:hover { border-color: #3B82F6; color: #ffffff; }
-            QPushButton:checked {
-                background: #3B82F6; color: #ffffff;
-                border-color: #3B82F6; font-weight: bold;
-            }
-            QPushButton:disabled { color: #6b7488; background: #141a26; }
-        """)
+        btn.setObjectName("chip-btn")  # shared theme pill style
 
     # ------------------------------------------------------------- systems
 
@@ -407,7 +410,7 @@ class TacticsScreen(BaseScreen):
         fam_bar.setTextVisible(False)
         fam_bar.setFixedWidth(90)
         fam_bar.setStyleSheet(
-            f"QProgressBar {{ background: #1b2230; border-radius: 4px; "
+            f"QProgressBar {{ background: {TOKENS["panel_alt"]}; border-radius: 4px; "
             f"height: 8px; }} "
             f"QProgressBar::chunk {{ background: {fam_col}; "
             f"border-radius: 4px; }}")
@@ -430,11 +433,11 @@ class TacticsScreen(BaseScreen):
             "blurb, tradeoffs, roster fit vs current, and NHL exemplars. "
             "While the coach owns the whiteboard, clicks are STAGED — "
             "Suggest, Enforce, or Take Over from the Coach tab.")
-        hint.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(hint, DIM, 12)
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self._systems_out = QLabel(self._systems_msg)
-        self._systems_out.setStyleSheet(f"color: {WARN}; font-size: 12px;")
+        style_text(self._systems_out, WARN, 12)
         self._systems_out.setWordWrap(True)
         self._systems_out.setVisible(bool(self._systems_msg))
         lay.addWidget(self._systems_out)
@@ -443,10 +446,9 @@ class TacticsScreen(BaseScreen):
             catalog = _tx.CATALOGS.get(cat, {})
             current = tk.get(cat) if isinstance(tk, dict) else None
             card = QGroupBox(CATEGORY_LABELS.get(cat, cat))
-            card.setStyleSheet("QGroupBox { font-weight: bold; font-size: 14px; }")
             card_lay = QVBoxLayout(card)
             hint_lab = QLabel(CATEGORY_HINTS.get(cat, ""))
-            hint_lab.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+            style_text(hint_lab, DIM, 12)
             hint_lab.setWordWrap(True)
             card_lay.addWidget(hint_lab)
 
@@ -461,8 +463,7 @@ class TacticsScreen(BaseScreen):
             running.setWordWrap(True)
             card_lay.addWidget(running)
 
-            pill_row = QHBoxLayout()
-            pill_row.setSpacing(6)
+            pill_row = FlowLayout(spacing=6)
             pills_wrap = QWidget()
             pills_wrap.setLayout(pill_row)
 
@@ -470,7 +471,7 @@ class TacticsScreen(BaseScreen):
             detail = QLabel(
                 self._system_detail_text(cat, current, current,
                                          catalog, team))
-            detail.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+            style_text(detail, DIM, 12)
             detail.setWordWrap(True)
 
             for skey, s in catalog.items():
@@ -491,7 +492,6 @@ class TacticsScreen(BaseScreen):
                 pill._detail = detail
                 pill.clicked.connect(self._on_module_pill_clicked)
                 pill_row.addWidget(pill)
-            pill_row.addStretch(1)
             card_lay.addWidget(pills_wrap)
             card_lay.addWidget(detail)
             lay.addWidget(card)
@@ -501,10 +501,10 @@ class TacticsScreen(BaseScreen):
         sub = QLabel(
             "Legacy aggression sliders and home-ice deployment — they still "
             "fold into the engine.")
-        sub.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(sub, DIM, 12)
         lay.addWidget(sub)
         self._legacy_out = QLabel(self._legacy_msg)
-        self._legacy_out.setStyleSheet(f"color: {WARN}; font-size: 12px;")
+        style_text(self._legacy_out, WARN, 12)
         self._legacy_out.setWordWrap(True)
         self._legacy_out.setVisible(bool(self._legacy_msg))
         lay.addWidget(self._legacy_out)
@@ -512,9 +512,9 @@ class TacticsScreen(BaseScreen):
             box = QGroupBox(title)
             box_lay = QVBoxLayout(box)
             desc = QLabel(hint_text)
-            desc.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+            style_text(desc, DIM, 12)
             box_lay.addWidget(desc)
-            row = QHBoxLayout()
+            row = FlowLayout(spacing=6)
             current = safe_call(lambda: getattr(team, attr, default), default,
                                 context="tactics/legacy_attr")
             if not safe_call(lambda: hasattr(team, attr), False,
@@ -532,7 +532,6 @@ class TacticsScreen(BaseScreen):
                 pill.setProperty("tactic_default", default)
                 pill.clicked.connect(self._on_legacy_pill_clicked)
                 row.addWidget(pill)
-            row.addStretch(1)
             wrap = QWidget()
             wrap.setLayout(row)
             box_lay.addWidget(wrap)
@@ -543,9 +542,9 @@ class TacticsScreen(BaseScreen):
         engine = safe_call(lambda: _tx.resolve_team_tactics(team), {},
                            context="tactics/resolve") or {}
         eng_lab = QLabel("Engine multipliers from the seven modules:")
-        eng_lab.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(eng_lab, DIM, 12)
         lay.addWidget(eng_lab)
-        badges = QHBoxLayout()
+        badges = FlowLayout(spacing=6)
         shown = False
         for key, label, invert in ENGINE_BADGES:
             v = engine.get(key)
@@ -557,25 +556,22 @@ class TacticsScreen(BaseScreen):
             col = GOOD if good else BAD if pct != 0 else DIM
             sign = "+" if pct >= 0 else ""
             b = QLabel(f"<b style='color:{col};'>{label} {sign}{pct}%</b>")
-            b.setStyleSheet(
-                "background:#1b2230; border:1px solid #2c3648; "
-                "border-radius:10px; padding:5px 10px; font-size:12px;")
+            style_text(b, None, 12, None, extra=f"background:{TOKENS['panel_alt']}; border:1px solid {TOKENS['border_strong']}; border-radius:10px; padding:5px 10px;")
             badges.addWidget(b)
         if not shown:
             badges.addWidget(QLabel("—"))
-        badges.addStretch(1)
         lay.addLayout(badges)
 
         id_lines = safe_call(lambda: _tx.describe_team_tactics(team), [],
                            context="tactics/describe") or []
         id_lab = QLabel("Identity: " + (" · ".join(id_lines) if id_lines else "—"))
-        id_lab.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(id_lab, DIM, 12)
         id_lab.setWordWrap(True)
         lay.addWidget(id_lab)
 
         for line in self._impact_lines(team):
             il = QLabel(line)
-            il.setStyleSheet("font-size: 13px;")
+            style_text(il, None, 13)
             il.setWordWrap(True)
             lay.addWidget(il)
 
@@ -715,7 +711,7 @@ class TacticsScreen(BaseScreen):
         """
         team = self._team
         if _tx is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Tactics",
                 "The tactics engine is unavailable. No changes were made.")
             return False
@@ -728,7 +724,7 @@ class TacticsScreen(BaseScreen):
             return True
         # Coach owns the whiteboard: stage, don't suggest immediately.
         if _rs is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Tactics",
                 "The coach owns the whiteboard, but the reputation service "
                 "is unavailable, so the change cannot be proposed to the "
@@ -780,12 +776,12 @@ class TacticsScreen(BaseScreen):
         """
         team = self._team
         if team is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Tactics",
                 "No team is loaded. No changes were made.")
             return False
         if _tx is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Tactics",
                 "The tactics engine is unavailable. No changes were made.")
             return False
@@ -862,29 +858,26 @@ class TacticsScreen(BaseScreen):
         sub = QLabel(
             "One click installs a unified identity across all seven modules. "
             "The room has to re-learn its reads — familiarity dips, then rebuilds.")
-        sub.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(sub, DIM, 12)
         sub.setWordWrap(True)
         lay.addWidget(sub)
         active = safe_call(lambda: _tx.matching_identity(team),
                            context="tactics/matching_identity")
         for key, p in _tx.IDENTITY_PRESETS.items():
             box = QGroupBox(p.get("name", key))
-            box.setStyleSheet("QGroupBox { font-weight: bold; font-size: 15px; }")
             bl = QVBoxLayout(box)
             head_row = QHBoxLayout()
             tag = QLabel(p.get("tagline", ""))
-            tag.setStyleSheet(f"color: {DIM}; font-size: 12px; font-style: italic;")
+            style_text(tag, DIM, 12, None, italic=True)
             head_row.addWidget(tag)
             head_row.addStretch(1)
             if active == key:
                 badge = QLabel("INSTALLED")
-                badge.setStyleSheet(
-                    f"color:{GOOD}; border:1px solid {GOOD}; border-radius:8px; "
-                    "padding:2px 8px; font-size:11px; font-weight:bold;")
+                style_text(badge, GOOD, 11, "bold", extra=f"border:1px solid {GOOD}; border-radius:8px; padding:2px 8px;")
                 head_row.addWidget(badge)
             bl.addLayout(head_row)
             blurb = QLabel(p.get("blurb", ""))
-            blurb.setStyleSheet("font-size: 13px;")
+            style_text(blurb, None, 13)
             blurb.setWordWrap(True)
             bl.addWidget(blurb)
             mods = p.get("modules", {})
@@ -894,13 +887,13 @@ class TacticsScreen(BaseScreen):
                 cell = QLabel(
                     f"<span style='color:{DIM};'>{CATEGORY_LABELS.get(c, c)}</span>"
                     f"<br><b>{sname}</b>")
-                cell.setStyleSheet("font-size: 12px;")
+                style_text(cell, None, 12)
                 grid.addWidget(cell, i // 4, i % 4)
             bl.addLayout(grid)
             ex = p.get("exemplars", []) or []
             if ex:
                 ex_lab = QLabel("Exemplars: " + ", ".join(ex))
-                ex_lab.setStyleSheet(f"color:{DIM}; font-size:11px;")
+                style_text(ex_lab, DIM, 11)
                 ex_lab.setWordWrap(True)
                 bl.addWidget(ex_lab)
             btn = QPushButton("Current Identity" if active == key
@@ -963,7 +956,7 @@ class TacticsScreen(BaseScreen):
         sub = QLabel(
             "Analyst suggestions from your roster, your coach, and what's "
             "actually hurting opponents on film.")
-        sub.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(sub, DIM, 12)
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
@@ -1106,19 +1099,19 @@ class TacticsScreen(BaseScreen):
 
         if not cards:
             empty = QLabel("No analyst notes right now. The whiteboard looks sound.")
-            empty.setStyleSheet(f"color: {DIM}; font-size: 13px;")
+            style_text(empty, DIM, 13)
             lay.addWidget(empty)
         for card in cards:
             box = QGroupBox()
             bl = QVBoxLayout(box)
             kind_lab = QLabel(card["kind"].upper())
-            kind_lab.setStyleSheet(f"color: {DIM}; font-size: 11px;")
+            style_text(kind_lab, DIM, 11)
             bl.addWidget(kind_lab)
             title_lab = QLabel(f"<b style='font-size:14px;'>{card['title']}</b>")
             title_lab.setWordWrap(True)
             bl.addWidget(title_lab)
             text_lab = QLabel(card["text"])
-            text_lab.setStyleSheet("font-size: 13px;")
+            style_text(text_lab, None, 13)
             text_lab.setWordWrap(True)
             bl.addWidget(text_lab)
             if card.get("action"):
@@ -1178,14 +1171,14 @@ class TacticsScreen(BaseScreen):
         info = QLabel(
             f"<b>{cname}</b> · {style} · coach-system fit "
             f"{fit * 100:.0f}%." if fit is not None else f"<b>{cname}</b> · {style}.")
-        info.setStyleSheet("font-size: 13px;")
+        style_text(info, None, 13)
         info.setWordWrap(True)
         lay.addWidget(info)
         ctl = QLabel(
             "He owns the whiteboard — he may adjust systems between periods."
             if control == "coach"
             else "You own the whiteboard — he coaches the systems you install.")
-        ctl.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(ctl, DIM, 12)
         ctl.setWordWrap(True)
         lay.addWidget(ctl)
         ctl_row = QHBoxLayout()
@@ -1208,7 +1201,7 @@ class TacticsScreen(BaseScreen):
         sub = QLabel(
             "What your head coach would run, from his coaching style — "
             "against what's on the whiteboard now.")
-        sub.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(sub, DIM, 12)
         sub.setWordWrap(True)
         lay.addWidget(sub)
         table = QTableWidget()
@@ -1238,7 +1231,9 @@ class TacticsScreen(BaseScreen):
             tag.setForeground(Qt.green if r["match"] else Qt.yellow)
             table.setItem(i, 3, tag)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        table.setFixedHeight(min(34 + 30 * len(rows), 280))
+        from .base import scaled
+        table.setFixedHeight(min(scaled(34) + scaled(30) * len(rows),
+                                 scaled(280)))
         lay.addWidget(table)
 
         # Coach actions
@@ -1251,7 +1246,7 @@ class TacticsScreen(BaseScreen):
             "whiteboard PERMANENTLY (his personality decides how he takes "
             "it). <b>Hand Back</b> returns it to him -- your systems stay "
             "on the board as you left them.")
-        act_sub.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(act_sub, DIM, 12)
         act_sub.setWordWrap(True)
         lay.addWidget(act_sub)
         act_row = QHBoxLayout()
@@ -1276,7 +1271,7 @@ class TacticsScreen(BaseScreen):
         lay.addLayout(pref_row)
 
         self._coach_suggest_out = QLabel(self._coach_msg)
-        self._coach_suggest_out.setStyleSheet(f"color: {DIM}; font-size: 13px;")
+        style_text(self._coach_suggest_out, DIM, 13)
         self._coach_suggest_out.setWordWrap(True)
         lay.addWidget(self._coach_suggest_out)
 
@@ -1378,7 +1373,7 @@ class TacticsScreen(BaseScreen):
                     "to overrule.")
                 self.refresh()
                 return
-            ans = QMessageBox.question(
+            ans = modal.question(
                 self, "Enforce Tactics",
                 "Overrule your head coach and enforce these systems?\n"
                 "It works -- and he won't forget it.",
@@ -1485,7 +1480,7 @@ class TacticsScreen(BaseScreen):
         flip, no silent shrug -- the mutation is blocked and the user is
         told what to do.
         """
-        QMessageBox.warning(
+        modal.warning(
             self, "Tactics",
             f"The reputation service is unavailable, so the {action} "
             "cannot be made with the coach's personality consequences "
@@ -1509,7 +1504,7 @@ class TacticsScreen(BaseScreen):
         if _rs is None:
             self._warn_rs_unavailable("takeover")
             return False
-        ans = QMessageBox.question(
+        ans = modal.question(
             self, "Take Over Whiteboard",
             "Take permanent control of tactics from your head coach?\n"
             "His reaction will depend on his personality.",
@@ -1627,14 +1622,14 @@ class TacticsScreen(BaseScreen):
         sub = QLabel(
             "Set the week's focus. The plan repeats every Sunday until you "
             "change it.")
-        sub.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(sub, DIM, 12)
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
         focus_head = QLabel("FOCUS")
         focus_head.setObjectName("section-header")
         lay.addWidget(focus_head)
-        focus_row = QHBoxLayout()
+        focus_row = FlowLayout(spacing=6)
         self._focus_pills = []
         for key, label in self._foci_labels.items():
             pill = self._make_pill(label, active=(key == self._practice_focus))
@@ -1642,13 +1637,12 @@ class TacticsScreen(BaseScreen):
             pill.clicked.connect(self._on_focus_pill)
             self._focus_pills.append(pill)
             focus_row.addWidget(pill)
-        focus_row.addStretch(1)
         lay.addLayout(focus_row)
 
         int_head = QLabel("INTENSITY")
         int_head.setObjectName("section-header")
         lay.addWidget(int_head)
-        int_row = QHBoxLayout()
+        int_row = FlowLayout(spacing=6)
         self._int_pills = []
         for key, label in self._int_labels.items():
             pill = self._make_pill(label, active=(key == self._practice_intensity))
@@ -1656,7 +1650,6 @@ class TacticsScreen(BaseScreen):
             pill.clicked.connect(self._on_intensity_pill)
             self._int_pills.append(pill)
             int_row.addWidget(pill)
-        int_row.addStretch(1)
         lay.addLayout(int_row)
 
         self._bag_check = QCheckBox("Bag skate (punishment skate)")
@@ -1665,7 +1658,7 @@ class TacticsScreen(BaseScreen):
         bag_note = QLabel(
             "May stop a slide now (+2% one-game compete edge). Repeated "
             "punishment erodes trust — every skate is logged.")
-        bag_note.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(bag_note, DIM, 12)
         bag_note.setWordWrap(True)
         lay.addWidget(bag_note)
 
@@ -1675,7 +1668,7 @@ class TacticsScreen(BaseScreen):
         save.clicked.connect(self._on_save_practice)
         lay.addWidget(save)
         self._practice_out = QLabel("")
-        self._practice_out.setStyleSheet(f"color: {DIM}; font-size: 12px;")
+        style_text(self._practice_out, DIM, 12)
         self._practice_out.setWordWrap(True)
         lay.addWidget(self._practice_out)
         lay.addStretch(1)

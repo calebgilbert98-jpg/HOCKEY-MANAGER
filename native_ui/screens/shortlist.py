@@ -22,6 +22,7 @@ from .base import BaseScreen
 from ..widgets.player_table import PlayerTable
 
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 
 
 CATEGORIES = [
@@ -136,6 +137,10 @@ class ShortlistScreen(BaseScreen):
         self._list = QListWidget()
         self._list.itemDoubleClicked.connect(self._view_player)
         self._layout.addWidget(self._list, 1)
+        self._suggest_host = QWidget()
+        self._suggest_lay = QVBoxLayout(self._suggest_host)
+        self._suggest_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._suggest_host, 1)
 
         # Actions
         btn_row = QHBoxLayout()
@@ -167,11 +172,11 @@ class ShortlistScreen(BaseScreen):
 
     def _add_player(self):
         dlg = AddPlayerDialog(self.game, self)
-        if dlg.exec() != QDialog.Accepted:
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
             return
         entry = dlg.get_entry()
         if entry["player"] is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Shortlist", "Select a player first.")
             return
         try:
@@ -185,13 +190,13 @@ class ShortlistScreen(BaseScreen):
                     priority=entry["priority"],
                 )
                 if not ok:
-                    QMessageBox.warning(
+                    modal.warning(
                         self, "Already on Shortlist",
                         f"{getattr(entry['player'], 'full_name', '?')} "
                         f"is already in {entry['category']}.")
             self.refresh()
         except Exception as ex:
-            QMessageBox.warning(self, "Shortlist", f"Failed: {ex}")
+            modal.warning(self, "Shortlist", f"Failed: {ex}")
 
     def _remove_selected(self):
         item = self._list.currentItem()
@@ -207,7 +212,7 @@ class ShortlistScreen(BaseScreen):
                 mgr.save_shortlist()
             self.refresh()
         except Exception as ex:
-            QMessageBox.warning(self, "Shortlist", f"Failed: {ex}")
+            modal.warning(self, "Shortlist", f"Failed: {ex}")
 
     def _view_player(self, item):
         player = item.data(Qt.UserRole + 1)
@@ -217,6 +222,36 @@ class ShortlistScreen(BaseScreen):
             except Exception:
                 pass
 
+    def _fill_suggestions(self):
+        """Empty shortlist still shows who is worth tracking."""
+        try:
+            from .base import (clear_layout as _cl, make_panel, _ovr,
+                               _pos, user_team)
+            from native_ui.team_colors import colors
+            gm = getattr(self.game, "game_manager", None) or self.game
+            league = getattr(gm, "league", None)
+            fa = list(getattr(league, "free_agents", []) or [])
+            fa.sort(key=_ovr, reverse=True)
+            team = user_team(self.game)
+            accent = colors(getattr(team, "team_name", "")
+                            if team else "")["primary"]
+            self._list.setMaximumHeight(150)
+            _cl(self._suggest_lay)
+            row = QHBoxLayout(); row.setSpacing(8)
+            row.addWidget(make_panel(
+                "Top free agents to track",
+                [(f"{getattr(p, 'full_name', '?')} ({_pos(p)})", str(_ovr(p)))
+                 for p in fa[:8]] or [("No free agents listed", "")],
+                accent), 1)
+            from .base import top_player_rows
+            row.addWidget(make_panel(
+                "Your core (protect / extend)", top_player_rows(self.game),
+                accent), 1)
+            self._suggest_lay.addLayout(row)
+            self._suggest_host.show()
+        except Exception as e:
+            print(f"[shortlist] suggestions failed: {e}")
+
     def refresh(self):
         self._list.clear()
         cat_filter = self._cat_filter.currentText()
@@ -224,6 +259,7 @@ class ShortlistScreen(BaseScreen):
             mgr = self._manager()
             if mgr is None:
                 self._list.addItem("Shortlist unavailable.")
+                self._fill_suggestions()
                 return
             entries = list(getattr(mgr, "entries", None) or [])
             # Sort by priority then name
@@ -279,6 +315,10 @@ class ShortlistScreen(BaseScreen):
                 self._list.addItem(item)
                 shown += 1
             if not shown:
-                self._list.addItem("Shortlist is empty.")
+                self._list.addItem(
+                    "Shortlist is empty — Add Player to track targets.")
+                self._fill_suggestions()
+            else:
+                self._suggest_host.hide()
         except Exception as ex:
             self._list.addItem(f"Could not load shortlist: {ex}")

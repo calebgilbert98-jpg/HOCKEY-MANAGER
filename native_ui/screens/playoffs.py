@@ -15,8 +15,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, left_click
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ----------------------------------------------------------------------
@@ -290,7 +292,7 @@ class SeriesDetailDialog(QDialog):
         self._title.setObjectName("dialog-title")
         layout.addWidget(self._title)
         self._sub = QLabel("")
-        self._sub.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._sub, "muted2", 12)
         layout.addWidget(self._sub)
 
         scroll = QScrollArea()
@@ -331,8 +333,7 @@ class SeriesDetailDialog(QDialog):
         self._body.addWidget(self._section_label(d["status"]))
         s_line = QLabel(f"{score['score']}"
                         + (" · final" if score["complete"] else ""))
-        s_line.setStyleSheet(
-            "color: #ffffff; font-size: 20px; font-weight: 800;")
+        style_text(s_line, "text_strong", 20, 800)
         self._body.addWidget(s_line)
 
         # Tale of the tape
@@ -344,22 +345,21 @@ class SeriesDetailDialog(QDialog):
             seed = f" #{t['seed']}" if t["seed"] else ""
             card = QLabel(
                 f"<b>{t['abbr']}</b>{seed}<br>{t['name']}<br>"
-                f"<span style='color:#8b95ab'>{t['record']['w']}-"
+                f"<span style='color:{TOKENS["muted2"]}'>{t['record']['w']}-"
                 f"{t['record']['l']}-{t['record']['otl']} · "
                 f"{t['gf']} GF / {t['ga']} GA</span>")
-            card.setStyleSheet("color: #ffffff; font-size: 13px;")
+            style_text(card, "text_strong", 13)
             card.setTextFormat(Qt.RichText)
             tl.addWidget(card)
             if t is t1:
                 x = QLabel("VS")
-                x.setStyleSheet(
-                    "color: #8b95ab; font-weight: 800; font-size: 14px;")
+                style_text(x, "muted2", 14, 800)
                 tl.addWidget(x)
         self._body.addWidget(tape)
         if d["projected"]:
             note = QLabel("Tale of the tape (regular season). Projection "
                           "only — the real series starts at 0–0.")
-            note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(note, "muted2", 12)
             note.setWordWrap(True)
             self._body.addWidget(note)
 
@@ -386,7 +386,7 @@ class SeriesDetailDialog(QDialog):
             for line in d["storylines"]:
                 lbl = QLabel(f"•  {line}")
                 lbl.setWordWrap(True)
-                lbl.setStyleSheet("color: #ffffff; font-size: 13px;")
+                style_text(lbl, "text_strong", 13)
                 self._body.addWidget(lbl)
 
         # Players to watch
@@ -416,7 +416,7 @@ class SeriesDetailDialog(QDialog):
                 + (f" vs <b>{ra['opponent']}</b>"
                    if ra.get("opponent") and ra["opponent"] != "TBD" else "."))
             lbl.setTextFormat(Qt.RichText)
-            lbl.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(lbl, "muted2", 13)
             lbl.setWordWrap(True)
             self._body.addWidget(lbl)
 
@@ -430,7 +430,7 @@ class SeriesDetailDialog(QDialog):
     def _empty(msg):
         lbl = QLabel(msg)
         lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; font-size: 14px; padding: 24px;")
+        style_text(lbl, "faint", 14, None, extra="padding: 24px;")
         return lbl
 
 
@@ -445,8 +445,7 @@ class PlayoffsScreen(BaseScreen):
 
     def _build_body(self):
         self._status = QLabel("Stanley Cup Playoffs")
-        self._status.setStyleSheet(
-            "color: #8b95ab; font-size: 14px; font-weight: 600;")
+        style_text(self._status, "muted2", 14, 600)
         self._layout.addWidget(self._status)
 
         # Projection banner
@@ -455,10 +454,10 @@ class PlayoffsScreen(BaseScreen):
         pb = QHBoxLayout(self._proj_banner)
         pb.setContentsMargins(14, 8, 14, 8)
         tag = QLabel("PROJECTION")
-        tag.setStyleSheet("color: #e8b923; font-weight: 800; font-size: 12px;")
+        style_text(tag, "gold", 12, 800)
         txt = QLabel("Based on current standings — the real bracket locks in "
                      "when the regular season ends.")
-        txt.setStyleSheet("color: #ffffff; font-size: 13px;")
+        style_text(txt, "text_strong", 13)
         txt.setWordWrap(True)
         pb.addWidget(tag)
         pb.addWidget(txt, 1)
@@ -483,17 +482,16 @@ class PlayoffsScreen(BaseScreen):
         el = QVBoxLayout(self._empty_wrap)
         el.setContentsMargins(24, 32, 24, 32)
         icon = QLabel("🏆")
-        icon.setStyleSheet("font-size: 42px;")
+        style_text(icon, None, 42)
         icon.setAlignment(Qt.AlignCenter)
         el.addWidget(icon)
         h = QLabel("Playoffs begin in April")
-        h.setStyleSheet(
-            "color: #ffffff; font-size: 18px; font-weight: 800;")
+        style_text(h, "text_strong", 18, 800)
         h.setAlignment(Qt.AlignCenter)
         el.addWidget(h)
         p = QLabel("The bracket appears here once the regular season wraps up "
                    "and the playoff field is set.")
-        p.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(p, "muted2", 13)
         p.setAlignment(Qt.AlignCenter)
         p.setWordWrap(True)
         el.addWidget(p)
@@ -515,11 +513,7 @@ class PlayoffsScreen(BaseScreen):
     # -- render --------------------------------------------------------
 
     def _clear_bracket(self):
-        while self._bracket_layout.count():
-            item = self._bracket_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._bracket_layout)
 
     def _render(self, data):
         self._clear_bracket()
@@ -531,6 +525,13 @@ class PlayoffsScreen(BaseScreen):
             self._status.setText(
                 f"🏆 {data.get('champion_name') or data['champion']} "
                 f"win the Stanley Cup")
+            if getattr(self, "_cup_sounded", None) != data["champion"]:
+                self._cup_sounded = data["champion"]
+                try:
+                    from native_ui.sound_hooks import play
+                    play("cup")
+                except Exception:
+                    pass
         elif data["current_round"]:
             self._status.setText(f"Now: {data['current_round']}")
         elif is_projection:
@@ -579,7 +580,7 @@ class PlayoffsScreen(BaseScreen):
         title = QLabel(("● " if is_current else "") + rnd["label"].upper())
         title.setStyleSheet(
             "color: %s; font-size: 14px; font-weight: 800;" %
-            ("#34d399" if is_current else "#8b95ab"))
+            (TOKENS["good"] if is_current else TOKENS["muted2"]))
         title.setAlignment(Qt.AlignCenter)
         cl.addWidget(title)
         for s in rnd["series"]:
@@ -609,8 +610,7 @@ class PlayoffsScreen(BaseScreen):
             winner=t2w, leads=lead2, dim=s["complete"] and not t2w))
         if s["complete"] and s["winner"]:
             note = QLabel(f"🏆 {s['winner']} wins {s['score']}")
-            note.setStyleSheet(
-                "color: #e8b923; font-size: 12px; font-weight: 700;")
+            style_text(note, "gold", 12, 700)
             note.setWordWrap(True)
             cl.addWidget(note)
 
@@ -618,13 +618,13 @@ class PlayoffsScreen(BaseScreen):
             card.setToolTip("Open series detail")
             sid = s["id"]
 
-            def _open(event, sid=sid):
+            def _open(sid=sid):
                 try:
-                    SeriesDetailDialog(self.game, sid, parent=self).exec()
+                    modal.exec_dialog(SeriesDetailDialog(self.game, sid, parent=self))
                 except Exception as e:
                     print(f"[playoffs] series detail failed: {e}")
 
-            card.mousePressEvent = _open
+            card.mousePressEvent = left_click(_open)
         return card
 
     @staticmethod
@@ -636,15 +636,15 @@ class PlayoffsScreen(BaseScreen):
         name.setToolTip(full_name)
         name.setStyleSheet(
             "color: %s; font-size: 15px; font-weight: %s;" %
-            ("#6b7488" if dim else "#ffffff", "800" if winner else "600"))
+            (TOKENS["faint"] if dim else TOKENS["text_strong"], "800" if winner else "600"))
         row.addWidget(name)
         row.addStretch()
         badge = QLabel("★" if winner else ("leads" if leads else ""))
         badge.setStyleSheet(
             "color: %s; font-size: 12px; font-weight: 700;" %
-            ("#e8b923" if winner else "#34d399"))
+            (TOKENS["gold"] if winner else TOKENS["good"]))
         row.addWidget(badge)
         w = QLabel(str(wins))
-        w.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: 800;")
+        style_text(w, "text_strong", 18, 800)
         row.addWidget(w)
         return row

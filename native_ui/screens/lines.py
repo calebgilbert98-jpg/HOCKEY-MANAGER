@@ -15,12 +15,17 @@ Web parity (lines.html/lines.js):
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QFrame, QGridLayout, QScrollArea, QMessageBox, QDialog, QLineEdit,
-    QComboBox, QMenu,
+    QComboBox, QMenu, QSizePolicy,
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, left_click
+from .fog_display import (chemistry, chemistry_word, slot_label,
+                          slot_short, toi_display, unit_title)
 from ..widgets.player_table import PlayerTable
+from ..palette import semantic
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -111,20 +116,26 @@ def _pos_group(player):
 
 
 def _fit_stylesheet(fit):
-    """Border color for a slot based on position fit."""
-    if fit == "green":
-        return "border: 2px solid #22c55e;"
-    if fit == "yellow":
-        return "border: 2px solid #eab308;"
-    if fit == "red":
-        return "border: 2px solid #ef4444;"
-    return ""
+    """Border color for a slot based on position fit (palette-aware)."""
+    sem = {"green": "good", "yellow": "warn", "red": "bad"}.get(fit)
+    return f"border: 2px solid {semantic(sem)};" if sem else ""
+
+
+def gp_played(unit):
+    return any(int(getattr(p, "games_played", 0) or 0) > 0 for p in unit)
+
+
+_FIT_WORD = {"green": ("✓ Natural", "good"),
+             "yellow": ("! Playable", "warn"),
+             "red": ("✕ Out of position", "bad")}
 
 
 class LineSlot(QFrame):
     """Single player slot in a line (click to fill from roster).
 
-    Right-click a filled slot to remove the player.
+    Shows name, position, OVR, age, fit as colour AND words/symbol
+    (never green-only), and TOI (actual when recorded, else labelled
+    projection). Right-click a filled slot to remove the player.
     """
 
     def __init__(self, slot_id, label, parent=None):
@@ -133,50 +144,203 @@ class LineSlot(QFrame):
         self.player = None
         self.setObjectName("tile")
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(56)
+        self.setMinimumHeight(82)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_context_menu)
+        self.setToolTip(f"{slot_label(slot_id)} — click to pick a player, "
+                        "right-click to clear")
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(10, 6, 10, 6)
-        self._label = QLabel(label)
+        layout.setSpacing(2)
+        self._label = QLabel(slot_label(slot_id).upper())
         self._label.setObjectName("tile-title")
         self._name = QLabel("— empty —")
-        self._name.setStyleSheet(
-            "color: #ffffff; font-size: 14px; font-weight: 700;")
+        style_text(self._name, "text_strong", 15, 700)
+        self._meta = QLabel("Click to pick a player")
+        style_text(self._meta, "muted", 12)
+        self._meta2 = QLabel("")
+        style_text(self._meta2, "muted2", 12)
         layout.addWidget(self._label)
         layout.addWidget(self._name)
+        layout.addWidget(self._meta)
+        layout.addWidget(self._meta2)
 
     def _on_context_menu(self, pos):
         if self.player is None:
             return
         menu = QMenu(self)
         remove_action = menu.addAction("Remove player from slot")
+        profile_action = menu.addAction("View profile")
         chosen = menu.exec(self.mapToGlobal(pos))
+        parent = self.parent()
+        while parent and not hasattr(parent, "on_slot_changed"):
+            parent = parent.parent()
         if chosen == remove_action:
             self.clear()
-            # Notify parent tab so it can mark dirty / refresh overview
-            parent = self.parent()
-            while parent and not hasattr(parent, "on_slot_changed"):
-                parent = parent.parent()
             if parent and hasattr(parent, "on_slot_changed"):
                 parent.on_slot_changed()
+        elif chosen == profile_action and parent is not None:
+            opener = getattr(parent, "_open_profile", None)
+            if callable(opener):
+                opener(self.player)
 
     def set_player(self, player):
         self.player = player
         if player:
             self._name.setText(getattr(player, "full_name", "?"))
+            pos = _pos_key(getattr(player, "primary_position", None)
+                           or getattr(player, "position", "?")).upper()
+            ovr = int(round(_player_overall(player)))
+            age = getattr(player, "age", "?")
+            fit = position_fit(player, self.slot_id)
+            word, sem = _FIT_WORD.get(fit, ("", ""))
+            toi, actual = toi_display(player, self.slot_id)
+            gp = int(getattr(player, "games_played", 0) or 0)
+            pts = int(getattr(player, "points", 0) or 0)
+            self._meta.setText(
+                f"{pos} · {ovr} OVR · Age {age} · {word}")
+            style_text(self._meta, semantic(sem) if sem else "muted", 12, 700)
+            toi_label = "TOI" if actual else "Proj. TOI"
+            self._meta2.setText(
+                f"{toi_label} {toi} · GP {gp} · {pts} pts")
         else:
             self._name.setText("— empty —")
+            self._meta.setText("Click to pick a player")
+            style_text(self._meta, "muted", 12)
+            self._meta2.setText("")
         self._update_fit_style()
 
     def _update_fit_style(self):
         fit = position_fit(self.player, self.slot_id)
-        base = ""
-        self.setStyleSheet(base + _fit_stylesheet(fit))
+        self.setStyleSheet(_fit_stylesheet(fit))
 
     def clear(self):
         self.set_player(None)
+
+
+
+def _player_overall(p):
+    """100-scale overall (overall_rating when available; raw overall
+    can be a 0-1 fraction on fresh players)."""
+    try:
+        fn = getattr(p, "overall_rating", None)
+        if callable(fn):
+            v = float(fn())
+            if v:
+                return v
+        v = float(getattr(p, "overall", 0) or 0)
+        return v * 100.0 if 0 < v <= 1.5 else v
+    except Exception:
+        return 0.0
+
+
+def _auto_pick_slots(slot_ids, all_players, used_ids):
+    """{slot_id: player} best-available picks; used_ids mutated.
+
+    Prefer natural position, fall back to best overall; skip players
+    already dressed in the same situation group (used_ids).
+    """
+    def _is_goalie(pl):
+        return _pos_key(getattr(pl, "primary_position", None)
+                        or getattr(pl, "position", "")).upper() == "G"
+
+    skaters = sorted([pl for pl in all_players if not _is_goalie(pl)],
+                     key=_player_overall, reverse=True)
+    goalies = sorted([pl for pl in all_players if _is_goalie(pl)],
+                     key=_player_overall, reverse=True)
+
+    def _pid(pl):
+        return str(getattr(pl, "id", id(pl)))
+
+    def pick_skater(want_pos):
+        want = want_pos.upper()
+
+        def _matches(pl):
+            ppos = _pos_key(getattr(pl, "primary_position", None)
+                            or getattr(pl, "position", "")).upper()
+            if ppos == want:
+                return True
+            if want == "D" and ppos in ("LD", "RD", "D"):
+                return True
+            if want == "F" and ppos in ("LW", "C", "RW", "F"):
+                return True
+            if want in ("LD", "RD") and ppos == "D":
+                return True
+            return False
+
+        for pl in skaters:
+            if _pid(pl) not in used_ids and _matches(pl):
+                used_ids.add(_pid(pl))
+                return pl
+        for pl in skaters:
+            if _pid(pl) not in used_ids:
+                used_ids.add(_pid(pl))
+                return pl
+        return None
+
+    out = {}
+    for slot_id in slot_ids:
+        want = _slot_pos(slot_id)
+        if want == "G":
+            pick = None
+            for pl in goalies:
+                if _pid(pl) not in used_ids:
+                    used_ids.add(_pid(pl))
+                    pick = pl
+                    break
+            out[slot_id] = pick
+        else:
+            out[slot_id] = pick_skater(want)
+    return out
+
+
+def build_auto_lineup(players):
+    """Complete native slot map for a roster (ES + PP + PK + goalies).
+
+    Used to auto-populate lines at career start / first Lines visit so a
+    new GM never lands on four empty lines. Players may repeat across
+    situation groups (ES+PP, PP+PK), never within one.
+    """
+    players = list(players or [])
+    if not players:
+        return {}
+    out = {}
+    for tab_ids in (("line1", "line2", "line3", "line4"),
+                    ("pp1", "pp2"), ("pk1", "pk2")):
+        used = set()
+        for tab_id in tab_ids:
+            slot_ids = [sid for sid, _ in LineEditorTab.SLOTS[tab_id]]
+            out.update(_auto_pick_slots(slot_ids, players, used))
+    return out
+
+
+def auto_populate_team_lines(team):
+    """Fill team.lineup with Auto Best when it is completely empty.
+
+    Returns True when it populated. Never overwrites an existing (even
+    partial) lineup -- that is the GM's own work. Writes both native
+    and sim keys, exactly like LinesScreen._save.
+    """
+    try:
+        if team is None:
+            return False
+        if getattr(team, "_lines_cleared_by_gm", False):
+            return False  # GM emptied the lines on purpose; respect it
+        lineup = getattr(team, "lineup", None)
+        if lineup and any(v is not None for v in lineup.values()):
+            return False
+        players = list(getattr(team, "roster", None) or [])
+        slot_map = build_auto_lineup(players)
+        if not any(slot_map.values()):
+            return False
+        merged = dict(slot_map)
+        merged.update(LinesScreen._to_sim_format(slot_map))
+        team.lineup = merged
+        return True
+    except Exception as e:
+        print(f"[lines] auto-populate failed: {e}")
+        return False
 
 
 class LineEditorTab(QWidget):
@@ -210,40 +374,177 @@ class LineEditorTab(QWidget):
         self.game = game
         self._slots = {}
         self._on_change = None  # callback set by LinesScreen
+        self._roster_provider = None   # () -> roster players
+        self._dressed_provider = None  # () -> ids dressed in this group
+        self._open_profile = None      # (player) -> profile
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        layout.setSpacing(8)
+        layout.setContentsMargins(10, 8, 10, 8)
 
-        header = QLabel(title.upper())
+        header = QLabel(unit_title(tab_id).upper())
         header.setObjectName("section-header")
         layout.addWidget(header)
 
         grid = QGridLayout()
-        grid.setSpacing(10)
+        grid.setSpacing(8)
         for i, (slot_id, label) in enumerate(self.SLOTS.get(tab_id, [])):
             slot = LineSlot(slot_id, label)
-            slot.mousePressEvent = lambda e, s=slot: self._on_slot_click(s)
+            slot.mousePressEvent = left_click(lambda s=slot: self._on_slot_click(s))
             row, col = divmod(i, 3)
             grid.addWidget(slot, row, col)
             self._slots[slot_id] = slot
         layout.addLayout(grid)
 
-        # Position-fit legend (web parity: lines.html .le-legend)
+        # Fit legend: symbol + words, not colour alone.
         legend = QHBoxLayout()
         legend.setSpacing(8)
         legend.addWidget(QLabel("Fit:"))
-        for color, text in (("#22c55e", "Natural position"),
-                            ("#eab308", "Playable"),
-                            ("#ef4444", "Out of position")):
-            dot = QLabel("●")
-            dot.setStyleSheet(f"color: {color}; font-size: 16px;")
-            legend.addWidget(dot)
+        from native_ui.palette import semantic as _sem
+        for color, text in ((_sem("good"), "✓ Natural position"),
+                            (_sem("warn"), "! Playable"),
+                            (_sem("bad"), "✕ Out of position")):
             lbl = QLabel(text)
-            lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(lbl, color, 12, 700)
             legend.addWidget(lbl)
         legend.addStretch()
+        hint = QLabel("Click a slot to pick · right-click to clear/profile")
+        style_text(hint, "faint", 11)
+        legend.addWidget(hint)
         layout.addLayout(legend)
-        layout.addStretch()
+
+        # Unit summary + not-dressed panel fill what was ~35% empty
+        # bottom (defect 9) with chemistry/OVR/TOI and real scratches.
+        panels = QHBoxLayout()
+        panels.setSpacing(8)
+        self._summary_frame = QFrame()
+        self._summary_frame.setObjectName("tile")
+        self._summary_lay = QVBoxLayout(self._summary_frame)
+        self._summary_lay.setContentsMargins(10, 6, 10, 6)
+        panels.addWidget(self._summary_frame, 3)
+        self._scratch_frame = QFrame()
+        self._scratch_frame.setObjectName("tile")
+        self._scratch_lay = QVBoxLayout(self._scratch_frame)
+        self._scratch_lay.setContentsMargins(10, 6, 10, 6)
+        panels.addWidget(self._scratch_frame, 2)
+        layout.addLayout(panels, 1)
+
+    # -- unit summary / scratches -------------------------------------------
+    def _situation(self):
+        if self.tab_id.startswith("pp"):
+            return "pp"
+        if self.tab_id.startswith("pk"):
+            return "pk"
+        return "ev"
+
+    def _unit_players(self):
+        """Skaters who define this unit's chemistry (goalies excluded;
+        on ES tabs the forward line, pair shown separately)."""
+        out = []
+        for sid, slot in self._slots.items():
+            if slot.player is None or sid in ("G1", "G2"):
+                continue
+            if self._situation() == "ev" and sid.startswith("D"):
+                continue
+            out.append(slot.player)
+        return out
+
+    def refresh_summary(self):
+        try:
+            self._refresh_summary()
+        except Exception as e:
+            print(f"[lines] summary failed: {e}")
+
+    def _refresh_summary(self):
+        clear_layout(self._summary_lay)
+        clear_layout(self._scratch_lay)
+        title = QLabel(f"{unit_title(self.tab_id).upper()} — UNIT READ")
+        title.setObjectName("tile-title")
+        self._summary_lay.addWidget(title)
+        unit = self._unit_players()
+        team = getattr(self.game, "user_team", None)
+        score, hook, why = chemistry(unit, self._situation(), team)
+        if unit:
+            avg = round(sum(_player_overall(p) for p in unit) / len(unit))
+            toi_bits = []
+            for sid, slot in self._slots.items():
+                if slot.player is not None and sid not in ("G1", "G2"):
+                    toi, actual = toi_display(slot.player, sid)
+                    toi_bits.append(toi)
+            chem = (f"Chemistry <b>{score}</b> ({chemistry_word(score)}, "
+                    f"{hook})" if score is not None else "Chemistry —")
+            head = QLabel(
+                f"Unit OVR <b>{avg}</b>  ·  {chem}  ·  "
+                f"{'TOI' if toi_bits and gp_played(unit) else 'Proj. TOI'} "
+                f"{' / '.join(toi_bits)}")
+            head.setWordWrap(True)
+            self._summary_lay.addWidget(head)
+            why_lbl = QLabel(why)
+            why_lbl.setWordWrap(True)
+            style_text(why_lbl, "muted", 12)
+            self._summary_lay.addWidget(why_lbl)
+            # Per-player line: name (clickable) · OVR · fit word · TOI
+            for sid, slot in self._slots.items():
+                p = slot.player
+                if p is None:
+                    continue
+                fit = position_fit(p, sid)
+                word = _FIT_WORD.get(fit, ("", ""))[0]
+                toi, actual = toi_display(p, sid)
+                btn = QPushButton(
+                    f"{slot_short(sid)}  {getattr(p, 'full_name', '?')}  ·  "
+                    f"{int(round(_player_overall(p)))} OVR  ·  {word}  ·  "
+                    f"{'TOI' if actual else 'Proj. TOI'} {toi}")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setStyleSheet("text-align:left;")
+                btn.clicked.connect(
+                    lambda _c=False, _p=p: self._open_profile
+                    and self._open_profile(_p))
+                self._summary_lay.addWidget(btn)
+        else:
+            empty = QLabel("No players dressed in this unit yet — "
+                           "click a slot above or use Auto Best.")
+            empty.setWordWrap(True)
+            self._summary_lay.addWidget(empty)
+        self._summary_lay.addStretch()
+
+        stitle = QLabel("NOT DRESSED IN THIS SITUATION")
+        stitle.setObjectName("tile-title")
+        self._scratch_lay.addWidget(stitle)
+        roster = []
+        if self._roster_provider is not None:
+            roster = list(self._roster_provider() or [])
+        dressed = set()
+        if self._dressed_provider is not None:
+            dressed = set(self._dressed_provider() or set())
+        else:
+            dressed = {str(getattr(s.player, "id", ""))
+                       for s in self._slots.values() if s.player}
+        scratches = [p for p in roster
+                     if str(getattr(p, "id", "")) not in dressed]
+        scratches.sort(key=_player_overall, reverse=True)
+        if scratches:
+            for p in scratches[:10]:
+                pos = _pos_key(getattr(p, "primary_position", None)
+                               or getattr(p, "position", "?")).upper()
+                btn = QPushButton(
+                    f"{getattr(p, 'full_name', '?')}  ·  {pos}  ·  "
+                    f"{int(round(_player_overall(p)))} OVR")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setStyleSheet("text-align:left;")
+                btn.clicked.connect(
+                    lambda _c=False, _p=p: self._open_profile
+                    and self._open_profile(_p))
+                self._scratch_lay.addWidget(btn)
+            if len(scratches) > 10:
+                more = QLabel(f"+ {len(scratches) - 10} more on the roster")
+                style_text(more, "faint", 11)
+                self._scratch_lay.addWidget(more)
+        else:
+            none = QLabel("Everyone on the roster is dressed here.")
+            none.setWordWrap(True)
+            self._scratch_lay.addWidget(none)
+        self._scratch_lay.addStretch()
 
     def on_slot_changed(self):
         """Called when a slot is cleared via right-click."""
@@ -266,6 +567,7 @@ class LineEditorTab(QWidget):
     def load_slot_map(self, slot_map):
         for sid, slot in self._slots.items():
             slot.set_player(slot_map.get(sid))
+        self.refresh_summary()
 
     def clear_slots(self):
         """Empty all slots on this tab."""
@@ -275,74 +577,10 @@ class LineEditorTab(QWidget):
             self._on_change()
 
     def auto_best(self, all_players, used_ids):
-        """Fill this tab's slots with the best available players.
-
-        Mirrors web autoBestLine: prefer natural position, fall back to
-        best overall. Skips players already dressed elsewhere.
-        """
-        def _overall(p):
-            try:
-                return float(getattr(p, "overall", 0) or 0)
-            except Exception:
-                return 0
-
-        def _is_goalie(p):
-            return _pos_key(getattr(p, "primary_position", None)
-                            or getattr(p, "position", "")).upper() == "G"
-
-        skaters = sorted(
-            [p for p in all_players if not _is_goalie(p)],
-            key=_overall, reverse=True)
-        goalies = sorted(
-            [p for p in all_players if _is_goalie(p)],
-            key=_overall, reverse=True)
-
-        def _pid(p):
-            return str(getattr(p, "id", id(p)))
-
-        def pick_skater(want_pos):
-            want = want_pos.upper()
-            # For generic 'D' slots, accept LD/RD/D players;
-            # for generic 'F' slots, accept LW/C/RW/F players.
-            def _matches(p):
-                ppos = _pos_key(getattr(p, "primary_position", None)
-                                or getattr(p, "position", "")).upper()
-                if ppos == want:
-                    return True
-                if want == "D" and ppos in ("LD", "RD", "D"):
-                    return True
-                if want == "F" and ppos in ("LW", "C", "RW", "F"):
-                    return True
-                if want in ("LD", "RD") and ppos == "D":
-                    return True
-                return False
-            # Prefer natural position match
-            for p in skaters:
-                if _pid(p) in used_ids:
-                    continue
-                if _matches(p):
-                    used_ids.add(_pid(p))
-                    return p
-            # Fall back to best available
-            for p in skaters:
-                if _pid(p) not in used_ids:
-                    used_ids.add(_pid(p))
-                    return p
-            return None
-
-        def pick_goalie():
-            for p in goalies:
-                if _pid(p) not in used_ids:
-                    used_ids.add(_pid(p))
-                    return p
-            return None
-
+        """Fill this tab's slots with the best available players."""
+        picks = _auto_pick_slots(list(self._slots), all_players, used_ids)
         for slot_id, slot in self._slots.items():
-            want = _slot_pos(slot_id)
-            if want == "G":
-                slot.set_player(pick_goalie())
-            else:
-                slot.set_player(pick_skater(want))
+            slot.set_player(picks.get(slot_id))
         if self._on_change:
             self._on_change()
 
@@ -374,21 +612,37 @@ class LinesScreen(BaseScreen):
         "pk": ("pk1", "pk2"),
     }
 
+    def __init__(self, game, main_window, parent=None):
+        # Defaults before _build_body: tabs.currentChanged fires during
+        # addTab, before the toolbar exists -- _update_toolbar read
+        # _auto_btn off a half-built screen (audit crash). getattr
+        # guard existed; explicit defaults make it structural.
+        self._auto_btn = None
+        self._clear_btn = None
+        self._cancel_btn = None
+        self._line_tabs = {}
+        self._overview_label = None
+        self._saved_snapshot = {}
+        super().__init__(game, main_window, parent)
+
     def _build_body(self):
         self.tabs = QTabWidget()
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self._layout.addWidget(self.tabs, 1)
 
-        # Overview tab (read-only condensed) — scrollable
+        # Overview tab — real widget grid (Qt rich-text tables ignore
+        # cell widths: PP defense cells squeezed to slivers).
         overview_scroll = QScrollArea()
         overview_scroll.setWidgetResizable(True)
+        overview_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff)
+        self._overview_host = QWidget()
+        self._overview_lay = QVBoxLayout(self._overview_host)
+        self._overview_lay.setContentsMargins(10, 8, 10, 8)
+        self._overview_lay.setSpacing(4)
         self._overview_label = QLabel("Loading overview…")
-        self._overview_label.setAlignment(Qt.AlignTop)
-        self._overview_label.setStyleSheet(
-            "color: #e8ecf4; font-size: 14px; padding: 12px;")
-        self._overview_label.setTextFormat(Qt.RichText)
-        self._overview_label.setWordWrap(True)
-        overview_scroll.setWidget(self._overview_label)
+        self._overview_lay.addWidget(self._overview_label)
+        overview_scroll.setWidget(self._overview_host)
         self.tabs.addTab(overview_scroll, "OVERVIEW")
 
         # Editable line tabs
@@ -396,6 +650,12 @@ class LinesScreen(BaseScreen):
         for tab_id, title in self.TAB_ORDER[1:]:
             tab = LineEditorTab(tab_id, title, self.game)
             tab._on_change = self._on_slots_changed
+            tab._roster_provider = lambda: list(
+                getattr(getattr(self.game, "user_team", None),
+                        "roster", None) or [])
+            tab._dressed_provider = (
+                lambda _tid=tab_id: self._group_dressed_ids(_tid))
+            tab._open_profile = self._open_profile
             self.tabs.addTab(tab, title)
             self._line_tabs[tab_id] = tab
 
@@ -440,11 +700,30 @@ class LinesScreen(BaseScreen):
             self._render_overview()
 
     def _update_toolbar(self):
-        """Auto Best / Clear / Cancel only make sense on editable tabs."""
+        """Auto Best works everywhere (Overview = all lines/units).
+        Clear/Cancel are per-tab edits, so on Overview they disable
+        with the reason in the tooltip instead of silently greying."""
         is_overview = self.tabs.currentIndex() == 0
-        self._auto_btn.setEnabled(not is_overview)
-        self._clear_btn.setEnabled(not is_overview)
-        self._cancel_btn.setEnabled(not is_overview)
+        auto = getattr(self, "_auto_btn", None)
+        if auto is not None:
+            auto.setEnabled(True)
+            auto.setText("Auto Best (All Lines)" if is_overview
+                         else "Auto Best")
+            auto.setToolTip(
+                "Fill every line and unit with the best available "
+                "players, then Save Lines" if is_overview else
+                "Fill this tab with the best available players")
+        for attr, verb in (("_clear_btn", "Clear"),
+                           ("_cancel_btn", "Cancel")):
+            btn = getattr(self, attr, None)
+            if btn is None:  # tab signal can fire during build
+                continue
+            btn.setEnabled(not is_overview)
+            btn.setToolTip(
+                f"{verb} edits one tab at a time — open a LINE/PP/PK "
+                "tab first" if is_overview else
+                ("Empty this tab's slots" if verb == "Clear"
+                 else "Revert unsaved changes"))
 
     def _current_tab(self):
         idx = self.tabs.currentIndex()
@@ -453,8 +732,27 @@ class LinesScreen(BaseScreen):
         tab_id = self.TAB_ORDER[idx][0]
         return self._line_tabs.get(tab_id)
 
+    def _group_dressed_ids(self, tab_id):
+        ids = set()
+        for tid in self._group_tab_ids(tab_id):
+            tab = self._line_tabs.get(tid)
+            if tab is None:
+                continue
+            for player in tab.get_slot_map().values():
+                if player is not None:
+                    ids.add(str(getattr(player, "id", id(player))))
+        return ids
+
+    def _open_profile(self, player):
+        try:
+            self.main_window.show_player(player)
+        except Exception:
+            pass
+
     def _on_slots_changed(self):
-        """A slot was filled or cleared — refresh overview if visible."""
+        """A slot was filled or cleared — refresh summaries/overview."""
+        for tab in self._line_tabs.values():
+            tab.refresh_summary()
         if self.tabs.currentIndex() == 0:
             self._render_overview()
 
@@ -527,25 +825,43 @@ class LinesScreen(BaseScreen):
         return None
 
     def _auto_best(self):
-        """Fill the current tab with the best available players."""
-        tab = self._current_tab()
-        if tab is None:
-            return
+        """Fill the current tab — or, from Overview, every tab."""
         try:
             team = getattr(self.game, "user_team", None)
             if not team:
-                QMessageBox.warning(self, "Lines", "No team loaded.")
+                modal.warning(
+                    self, "Lines",
+                    "No team loaded — start or load a career first "
+                    "(Game > Setup Wizard).")
                 return
             players = list(getattr(team, "roster", None) or [])
+            if not players:
+                modal.warning(
+                    self, "Lines",
+                    "Your roster is empty, so there is nobody to dress. "
+                    "Call players up from the AHL or sign free agents.")
+                return
+            tab = self._current_tab()
+            if tab is None:  # Overview: all lines/units, group-aware
+                slot_map = build_auto_lineup(players)
+                for t in self._line_tabs.values():
+                    for sid, slot in t._slots.items():
+                        slot.set_player(slot_map.get(sid))
+                self._render_overview()
+                modal.information(
+                    self, "Lines",
+                    "Auto Best applied to all lines and units — "
+                    "review the fits, then Save Lines.")
+                return
             # Free this tab's own slots so its players are re-pickable
             used = self._all_dressed_ids(exclude_tab=tab.tab_id)
             tab.auto_best(players, used)
-            QMessageBox.information(
+            modal.information(
                 self, "Lines",
-                f"Auto Best applied to {tab.tab_id.upper()} — "
+                f"Auto Best applied to {unit_title(tab.tab_id)} — "
                 "review the fits, then Save Lines.")
         except Exception as e:
-            QMessageBox.warning(self, "Lines", f"Auto Best failed: {e}")
+            modal.warning(self, "Lines", f"Auto Best failed: {e}")
 
     def _clear_tab(self):
         """Empty all slots on the current tab."""
@@ -561,9 +877,9 @@ class LinesScreen(BaseScreen):
                 snap = self._saved_snapshot.get(tab_id, {})
                 tab.load_slot_map(snap)
             self._render_overview()
-            QMessageBox.information(self, "Lines", "Changes reverted.")
+            modal.information(self, "Lines", "Changes reverted.")
         except Exception as e:
-            QMessageBox.warning(self, "Lines", f"Cancel failed: {e}")
+            modal.warning(self, "Lines", f"Cancel failed: {e}")
 
     def _take_snapshot(self):
         """Snapshot current slot assignments for Cancel."""
@@ -580,7 +896,7 @@ class LinesScreen(BaseScreen):
         the slot belongs to (used to scope the duplicate guard).
         """
         dlg = QDialog(self)
-        dlg.setWindowTitle(f"Select player for {slot.slot_id}")
+        dlg.setWindowTitle(f"Select player — {slot_label(slot.slot_id)}")
         dlg.setMinimumSize(760, 560)
         layout = QVBoxLayout(dlg)
 
@@ -599,8 +915,7 @@ class LinesScreen(BaseScreen):
         def _set_filter(f):
             self._picker_filter = f
             for key, btn in filter_btns.items():
-                btn.setStyleSheet(
-                    "font-weight: 700;" if key == f else "")
+                btn.setChecked(key == f)  # chip-btn :checked style
             _apply_filters()
 
         for key, label, tip in [
@@ -612,13 +927,13 @@ class LinesScreen(BaseScreen):
             ("COLD", "❄️", "Scoreless drought"),
         ]:
             btn = QPushButton(label)
+            btn.setObjectName("chip-btn")
             btn.setToolTip(tip)
             btn.setCheckable(True)
             btn.clicked.connect(lambda _c=False, k=key: _set_filter(k))
             filter_row.addWidget(btn)
             filter_btns[key] = btn
         filter_btns["ALL"].setChecked(True)
-        filter_btns["ALL"].setStyleSheet("font-weight: 700;")
         filter_row.addStretch()
         layout.addLayout(filter_row)
 
@@ -702,9 +1017,9 @@ class LinesScreen(BaseScreen):
 
         # Show current slot fit hint
         hint = QLabel(
-            "Tip: green border = natural position, yellow = playable, "
-            "red = out of position.")
-        hint.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            "Tip: fit is shown as colour plus words — ✓ natural, "
+            "! playable, ✕ out of position.")
+        style_text(hint, "muted", 12)
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
@@ -723,10 +1038,10 @@ class LinesScreen(BaseScreen):
                     dup_slot = self._find_dressed_slot(
                         pid, exclude_slot=slot, tab_id=tab_id)
                     if dup_slot:
-                        QMessageBox.warning(
+                        modal.warning(
                             dlg, "Lines",
                             f"{getattr(player, 'full_name', '?')} is already "
-                            f"dressed on {dup_slot} — one player per "
+                            f"dressed at {slot_label(dup_slot)} — one player per "
                             f"situation group.")
                         return
             slot.set_player(player)
@@ -734,7 +1049,7 @@ class LinesScreen(BaseScreen):
             dlg.accept()
 
         table.player_clicked.connect(_pick)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def _save(self):
         """Save the complete slot map (all tabs) so unseen lines are preserved."""
@@ -767,7 +1082,7 @@ class LinesScreen(BaseScreen):
                 details = "; ".join(
                     f"{name} on {a} and {b} ({group})"
                     for name, a, b, group in dupes)
-                QMessageBox.warning(
+                modal.warning(
                     self, "Lines",
                     f"Cannot save: duplicate assignments — {details}. "
                     "One player per situation group.")
@@ -782,11 +1097,15 @@ class LinesScreen(BaseScreen):
                 merged = dict(full_map)
                 merged.update(sim_map)
                 user_team.lineup = merged
+                # Saving a completely empty lineup is a deliberate
+                # clear: don't auto-refill it on the next visit.
+                user_team._lines_cleared_by_gm = not any(
+                    v is not None for v in full_map.values())
             self._take_snapshot()
             self._render_overview()
-            QMessageBox.information(self, "Lines", "Lines saved.")
+            modal.information(self, "Lines", "Lines saved.")
         except Exception as e:
-            QMessageBox.warning(self, "Lines", f"Save failed: {e}")
+            modal.warning(self, "Lines", f"Save failed: {e}")
 
     @staticmethod
     def _to_sim_format(slot_map):
@@ -837,9 +1156,13 @@ class LinesScreen(BaseScreen):
         try:
             user_team = getattr(self.game, "user_team", None)
             if user_team is None:
+                self._render_overview()
                 return
+            # First visit / fresh career: never land on empty lines.
+            self._auto_populated = auto_populate_team_lines(user_team)
             lineup = getattr(user_team, "lineup", None)
             if not lineup:
+                self._render_overview()
                 return
             # Populate slots from saved lineup using the tab's _slots dict
             for tab_id, tab in self._line_tabs.items():
@@ -852,12 +1175,13 @@ class LinesScreen(BaseScreen):
                         native_key = self._sim_to_native_key(slot_id)
                         if native_key:
                             player = lineup.get(native_key)
-                    if player:
-                        try:
-                            slot.set_player(player)
-                        except Exception:
-                            pass
+                    try:
+                        slot.set_player(player)
+                    except Exception:
+                        pass
             self._take_snapshot()
+            for tab in self._line_tabs.values():
+                tab.refresh_summary()
             # Update overview tab
             self._render_overview()
         except Exception:
@@ -881,83 +1205,206 @@ class LinesScreen(BaseScreen):
         return None
 
     def _render_overview(self):
-        """Render the overview tab with current line assignments.
-
-        Condensed read-only grid of every line/unit with position-fit
-        colors (web parity: lines.js renderOverview).
-        """
+        """Overview: every unit with human slot labels, OVR, fit as
+        colour+symbol+word, unit chemistry and TOI (defect 9: slot
+        codes leaked, no overalls/chemistry/TOI, green-only)."""
         try:
-            label = getattr(self, "_overview_label", None)
-            if label is None:
+            lay = getattr(self, "_overview_lay", None)
+            if lay is None:
                 return
-            # Collect current slot assignments from the tabs (live, unsaved)
+            clear_layout(lay)
             slot_map = {}
             for tab in self._line_tabs.values():
                 slot_map.update(tab.get_slot_map())
+            team = getattr(self.game, "user_team", None)
+            try:
+                from native_ui.team_colors import colors
+                tc = colors(getattr(team, "team_name", "") if team else "")
+            except Exception:
+                tc = {"primary": TOKENS["accent"],
+                      "secondary": TOKENS["accent"],
+                      "on_primary": "#fff", "abbr": ""}
 
-            def _chip(slot_id, player):
-                fit = position_fit(player, slot_id)
+            def _section(title):
+                lab = QLabel(title)
+                style_text(lab, "text_strong", 12, 900,
+                           extra=f"border-bottom:2px solid "
+                                 f"{tc['secondary']}; padding:6px 2px 3px 2px;")
+                lay.addWidget(lab)
+
+            def _cell(slot_id, player, compact=False):
+                frame = QFrame()
+                frame.setObjectName("tile")
+                frame.setMinimumWidth(0)
+                frame.setSizePolicy(QSizePolicy.Ignored,
+                                    QSizePolicy.Preferred)
+                fl = QVBoxLayout(frame)
+                fl.setContentsMargins(8, 4, 8, 4)
+                fl.setSpacing(1)
                 if player:
-                    name = getattr(player, "full_name", "?")
-                    color = {"green": "#22c55e", "yellow": "#eab308",
-                             "red": "#ef4444"}.get(fit, "#e8ecf4")
-                    return (f'<span style="color:#9aa4b8;">{slot_id}</span> '
-                            f'<b style="color:{color};">{name}</b>')
-                return (f'<span style="color:#9aa4b8;">{slot_id}</span> '
-                        '<span style="color:#555;">—</span>')
+                    fit = position_fit(player, slot_id)
+                    word, sem = _FIT_WORD.get(fit, ("", ""))
+                    ovr = int(round(_player_overall(player)))
+                    toi, actual = toi_display(player, slot_id)
+                    _name = getattr(player, 'full_name', '?')
+                    if compact:
+                        _name = _name.split()[-1] if _name.split() else _name
+                    btn = QPushButton(
+                        f"{slot_short(slot_id)}  {_name}  ·  {ovr} OVR")
+                    btn.setToolTip(f"{getattr(player, 'full_name', '?')} — "
+                                   "click for profile")
+                    btn.setCursor(Qt.PointingHandCursor)
+                    btn.setMinimumWidth(0)
+                    btn.setSizePolicy(QSizePolicy.Ignored,
+                                      QSizePolicy.Preferred)
+                    btn.setStyleSheet(
+                        "text-align:left; font-weight:700; border:none;")
+                    btn.clicked.connect(
+                        lambda _c=False, _p=player: self._open_profile(_p))
+                    fl.addWidget(btn)
+                    meta = QLabel(
+                        f"{word} · {'TOI' if actual else 'Proj. TOI'} {toi}")
+                    style_text(meta, semantic(sem) if sem else "muted", 11, 700)
+                    fl.addWidget(meta)
+                else:
+                    lab = QLabel(f"{slot_short(slot_id)}  — empty —")
+                    style_text(lab, "faint", 12)
+                    fl.addWidget(lab)
+                return frame
 
-            def _line_avg(slot_ids):
-                vals = []
-                for sid in slot_ids:
-                    p = slot_map.get(sid)
-                    if p is not None:
-                        try:
-                            vals.append(float(getattr(p, "overall", 0) or 0))
-                        except Exception:
-                            pass
-                return round(sum(vals) / len(vals)) if vals else None
+            chem_notes = []
+            def _unit_row(title, sids, situation="ev", chem_sids=None):
+                players = [slot_map.get(sid) for sid in sids
+                           if slot_map.get(sid) is not None]
+                chem_players = [slot_map.get(sid) for sid in
+                                (chem_sids if chem_sids is not None else sids)
+                                if slot_map.get(sid) is not None]
+                avg = (round(sum(_player_overall(p) for p in players)
+                             / len(players)) if players else None)
+                score, hook, why = chemistry(chem_players, situation, team)
+                if score is not None:
+                    chem_notes.append((title, score, hook, why))
+                row = QHBoxLayout()
+                row.setSpacing(4)
+                unit = QFrame()
+                unit.setStyleSheet(
+                    f"QFrame {{ background:{tc['primary']}; "
+                    "border-radius:4px; }")
+                unit.setFixedWidth(168)
+                ul = QVBoxLayout(unit)
+                ul.setContentsMargins(9, 4, 9, 4)
+                ul.setSpacing(1)
+                t = QLabel(title)
+                style_text(t, tc["on_primary"], 13, 900)
+                ul.addWidget(t)
+                meta = []
+                if avg:
+                    meta.append(f"OVR {avg}")
+                if score is not None:
+                    meta.append(f"Chem {score} ({chemistry_word(score)})")
+                if meta:
+                    m = QLabel(" · ".join(meta))
+                    m.setWordWrap(True)
+                    style_text(m, tc["on_primary"], 11)
+                    ul.addWidget(m)
+                row.addWidget(unit)
+                for sid in sids:
+                    row.addWidget(_cell(sid, slot_map.get(sid),
+                                        compact=len(sids) >= 5), 1)
+                lay.addLayout(row)
 
-            html = ['<div style="font-size:13px; line-height:1.9;">']
-            html.append('<h3 style="color:#fff; margin:6px 0;">Even Strength</h3>')
+            filled = sum(1 for v in slot_map.values() if v is not None)
+            if filled == 0:
+                note = QLabel(
+                    "<b>No lines set yet.</b> Click <b>Auto Best "
+                    "(All Lines)</b> below to dress your best lineup "
+                    "instantly, or open a line tab to pick players "
+                    "slot by slot — then Save Lines.")
+                note.setWordWrap(True)
+                style_text(note, "warn2", 13)
+                lay.addWidget(note)
+            elif getattr(self, "_auto_populated", False):
+                note = QLabel(
+                    "Lines were auto-filled with your best available "
+                    "players — tweak any tab, or just Save Lines and play.")
+                note.setWordWrap(True)
+                style_text(note, "muted", 12)
+                lay.addWidget(note)
+
+            _section("EVEN STRENGTH")
             for i in range(1, 5):
-                sids = [f"LW{i}", f"C{i}", f"RW{i}"]
-                avg = _line_avg(sids)
-                avg_txt = f" <span style='color:#9aa4b8;'>(OVR {avg})</span>" if avg else ""
-                chips = " &nbsp;|&nbsp; ".join(_chip(s, slot_map.get(s)) for s in sids)
-                html.append(f"<div><b>Line {i}</b>{avg_txt}: {chips}</div>")
-            html.append('<h3 style="color:#fff; margin:6px 0;">Defense Pairings</h3>')
+                _unit_row(f"Line {i}", [f"LW{i}", f"C{i}", f"RW{i}"])
+            _section("DEFENSE PAIRINGS & GOALIES")
             for n in range(1, 4):
-                sids = [f"D{(n - 1) * 2 + 1}", f"D{(n - 1) * 2 + 2}"]
-                avg = _line_avg(sids)
-                avg_txt = f" <span style='color:#9aa4b8;'>(OVR {avg})</span>" if avg else ""
-                chips = " &nbsp;|&nbsp; ".join(_chip(s, slot_map.get(s)) for s in sids)
-                html.append(f"<div><b>Pair {n}</b>{avg_txt}: {chips}</div>")
-            g_avg = _line_avg(["G1", "G2"])
-            g_txt = f" <span style='color:#9aa4b8;'>(OVR {g_avg})</span>" if g_avg else ""
-            g_chips = " &nbsp;|&nbsp; ".join(
-                _chip(s, slot_map.get(s)) for s in ("G1", "G2"))
-            html.append(f"<div><b>Goalies</b>{g_txt}: {g_chips}</div>")
-
-            html.append('<h3 style="color:#fff; margin:6px 0;">Special Teams</h3>')
-            for unit, sids in [
-                ("PP1", ["PP1_LW", "PP1_C", "PP1_RW", "PP1_D1", "PP1_D2"]),
-                ("PP2", ["PP2_LW", "PP2_C", "PP2_RW", "PP2_D1", "PP2_D2"]),
-                ("PK1", ["PK1_F1", "PK1_F2", "PK1_D1", "PK1_D2"]),
-                ("PK2", ["PK2_F1", "PK2_F2", "PK2_D1", "PK2_D2"]),
+                _unit_row(f"Pair {n}",
+                          [f"D{(n - 1) * 2 + 1}", f"D{(n - 1) * 2 + 2}"])
+            _unit_row("Goalies", ["G1", "G2"], chem_sids=[])
+            _section("SPECIAL TEAMS")
+            for unit, sids, sit in [
+                ("Power Play 1", ["PP1_LW", "PP1_C", "PP1_RW", "PP1_D1", "PP1_D2"], "pp"),
+                ("Power Play 2", ["PP2_LW", "PP2_C", "PP2_RW", "PP2_D1", "PP2_D2"], "pp"),
+                ("Penalty Kill 1", ["PK1_F1", "PK1_F2", "PK1_D1", "PK1_D2"], "pk"),
+                ("Penalty Kill 2", ["PK2_F1", "PK2_F2", "PK2_D1", "PK2_D2"], "pk"),
             ]:
-                chips = " &nbsp;|&nbsp; ".join(_chip(s, slot_map.get(s)) for s in sids)
-                html.append(f"<div><b>{unit}</b>: {chips}</div>")
+                _unit_row(unit, sids, situation=sit)
 
-            html.append(
-                '<p style="color:#9aa4b8; font-size:12px; margin-top:10px;">'
-                "Read-only overview — pick a line or unit tab above to edit. "
-                '<span style="color:#22c55e;">●</span> natural '
-                '<span style="color:#eab308;">●</span> playable '
-                '<span style="color:#ef4444;">●</span> out of position</p>')
-            html.append("</div>")
-            label.setText("".join(html))
-        except Exception:
-            pass
+            # Footer: chemistry notes + scratches (words behind numbers)
+            roster = list(getattr(team, "roster", None) or []) if team else []
+            dressed_es = {str(getattr(slot_map.get(sid), "id", ""))
+                          for sid in slot_map
+                          if slot_map.get(sid) is not None and "_" not in sid}
+            scratches = [p for p in roster
+                         if str(getattr(p, "id", "")) not in dressed_es]
+            scratches.sort(key=_player_overall, reverse=True)
+            foot = QHBoxLayout()
+            foot.setSpacing(4)
+            notes_frame = QFrame(); notes_frame.setObjectName("tile")
+            nl = QVBoxLayout(notes_frame)
+            nl.setContentsMargins(9, 6, 9, 6)
+            nt = QLabel("CHEMISTRY NOTES"); nt.setObjectName("tile-title")
+            nl.addWidget(nt)
+            for title, sc, hook, why in chem_notes:
+                lab = QLabel(f"<b>{title}</b> — chem {sc} "
+                             f"({chemistry_word(sc)}, {hook}): {why}")
+                lab.setWordWrap(True)
+                style_text(lab, "muted", 11)
+                nl.addWidget(lab)
+            nl.addStretch()
+            foot.addWidget(notes_frame, 3)
+            scr_frame = QFrame(); scr_frame.setObjectName("tile")
+            sl = QVBoxLayout(scr_frame)
+            sl.setContentsMargins(9, 6, 9, 6)
+            st = QLabel("NOT DRESSED (EVEN STRENGTH)")
+            st.setObjectName("tile-title")
+            sl.addWidget(st)
+            if scratches:
+                for p in scratches[:8]:
+                    btn = QPushButton(
+                        f"{getattr(p, 'full_name', '?')}  ·  "
+                        f"{_pos_key(getattr(p, 'primary_position', '?')).upper()}"
+                        f"  ·  {int(round(_player_overall(p)))} OVR")
+                    btn.setCursor(Qt.PointingHandCursor)
+                    btn.setStyleSheet("text-align:left; border:none;")
+                    btn.clicked.connect(
+                        lambda _c=False, _p=p: self._open_profile(_p))
+                    sl.addWidget(btn)
+            else:
+                sl.addWidget(QLabel("Everyone is dressed."))
+            sl.addStretch()
+            foot.addWidget(scr_frame, 2)
+            lay.addLayout(foot)
+
+            legend = QLabel(
+                "Click a name for his profile. Fit: ✓ Natural · "
+                "! Playable · ✕ Out of position — colour plus words, "
+                "never colour alone. Proj. TOI is typical deployment "
+                "for the slot until actual ice time is recorded.")
+            legend.setWordWrap(True)
+            style_text(legend, "muted", 11)
+            lay.addWidget(legend)
+            lay.addStretch()
+        except Exception as e:
+            print(f"[lines] overview failed: {e}")
 
     def _get_player_name(self, player):
         """Get display name for a player object or None."""

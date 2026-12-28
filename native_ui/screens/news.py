@@ -28,9 +28,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from ..widgets.attribute_bar import AttributeBar
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -73,14 +74,7 @@ def _esc(s):
 
 
 def _clear_layout(layout):
-    while layout.count():
-        child = layout.takeAt(0)
-        w = child.widget()
-        if w is not None:
-            w.deleteLater()
-        sub = child.layout()
-        if sub is not None:
-            _clear_layout(sub)
+    clear_layout(layout)
 
 
 # ---------------------------------------------------------------------------
@@ -88,15 +82,15 @@ def _clear_layout(layout):
 # ---------------------------------------------------------------------------
 
 CAT_COLORS = {
-    'Prospects': '#3B82F6', 'Coaches': '#a78bfa', 'Rumors': '#f59e0b',
-    'Draft': '#fb923c', 'Milestones': '#fbbf24', 'Players': '#4ade80',
-    'Teams': '#f472b6', 'Injuries': '#f87171', 'Discipline': '#ef4444',
-    'Signings': '#60a5fa', 'League': '#94a3b8',
+    'Prospects': TOKENS["accent"], 'Coaches': TOKENS["violet"], 'Rumors': TOKENS["warn2"],
+    'Draft': TOKENS["orange"], 'Milestones': TOKENS["warn"], 'Players': TOKENS["good_light"],
+    'Teams': TOKENS["pink"], 'Injuries': TOKENS["danger_light"], 'Discipline': TOKENS["danger"],
+    'Signings': TOKENS["accent_light"], 'League': TOKENS["muted"],
 }
 
 
 def _cat_color(c):
-    return CAT_COLORS.get(c, '#94a3b8')
+    return CAT_COLORS.get(c, TOKENS["muted"])
 
 
 # ---------------------------------------------------------------------------
@@ -430,8 +424,8 @@ def _fines_payload(game):
 # ---------------------------------------------------------------------------
 
 _SENT_COLORS = {
-    'Electric': '#fbbf24', 'Happy': '#4ade80', 'Content': '#94a3b8',
-    'Restless': '#f59e0b', 'Disgruntled': '#f87171', 'Toxic': '#ef4444',
+    'Electric': TOKENS["warn"], 'Happy': TOKENS["good_light"], 'Content': TOKENS["muted"],
+    'Restless': TOKENS["warn2"], 'Disgruntled': TOKENS["danger_light"], 'Toxic': TOKENS["danger"],
 }
 
 
@@ -510,9 +504,9 @@ def _fanbuzz_payload(game):
 # ---------------------------------------------------------------------------
 
 _PLAYER_TIER_COLORS = {
-    "Beloved icon": "#fbbf24", "Fan favourite": "#4ade80",
-    "Popular": "#60a5fa", "Known quantity": "#94a3b8",
-    "Anonymous": "#64748b",
+    "Beloved icon": TOKENS["warn"], "Fan favourite": TOKENS["good_light"],
+    "Popular": TOKENS["accent_light"], "Known quantity": TOKENS["muted"],
+    "Anonymous": TOKENS["faint"],
 }
 
 _FAN_FAV_THRESHOLD = 70
@@ -577,9 +571,9 @@ def _playerbuzz_payload(game):
 # =====================================================================
 
 _ARCH_STYLE = {
-    "stirrer": ("Stirrer", "#f87171"),
-    "loyalist": ("Loyalist", "#4ade80"),
-    "neutral": ("Neutral", "#94a3b8"),
+    "stirrer": ("Stirrer", TOKENS["danger_light"]),
+    "loyalist": ("Loyalist", TOKENS["good_light"]),
+    "neutral": ("Neutral", TOKENS["muted"]),
 }
 
 
@@ -623,6 +617,13 @@ class NewsScreen(BaseScreen):
         # 5. fan buzz
         self._buzz_tab = self._scroll_page()
         self._tabs.addTab(self._buzz_tab, "Fan Buzz")
+        # Beta9 perf: refresh() rebuilt all 5 tabs (1747 widgets).
+        # Payloads+tab counts are computed on refresh (labels stay
+        # exact); widget trees build only for the visible tab, other
+        # tabs build from the cached payload on first switch.
+        self._dirty_tabs = set(range(5))
+        self._payloads = {}
+        self._tabs.currentChanged.connect(self._on_tab_changed)
 
     def _scroll_page(self):
         scroll = QScrollArea()
@@ -659,7 +660,7 @@ class NewsScreen(BaseScreen):
         self._wire_refresh_btn.clicked.connect(self._on_wire_refresh)
         toolbar.addWidget(self._wire_refresh_btn)
         self._wire_fresh = QLabel("")
-        self._wire_fresh.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(self._wire_fresh, "muted", 12)
         toolbar.addWidget(self._wire_fresh)
         toolbar.addStretch()
         layout.addLayout(toolbar)
@@ -670,7 +671,7 @@ class NewsScreen(BaseScreen):
         self._chip_scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarAlwaysOff)
         self._chip_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self._chip_scroll.setFixedHeight(40)
+        self._chip_scroll.setFixedHeight(40)  # scale hook below
         chip_host = QWidget()
         self._chip_layout = QHBoxLayout(chip_host)
         self._chip_layout.setContentsMargins(0, 4, 0, 4)
@@ -694,7 +695,7 @@ class NewsScreen(BaseScreen):
 
         self._wire_empty = QLabel("")
         self._wire_empty.setAlignment(Qt.AlignCenter)
-        self._wire_empty.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._wire_empty, "muted2", 13)
         layout.addWidget(self._wire_empty)
 
     def _on_wire_search_changed(self, text):
@@ -733,6 +734,14 @@ class NewsScreen(BaseScreen):
 
     def _render_wire(self):
         items = self._filtered_wire()
+        try:
+            from .settings import get_setting
+            _max = str(get_setting(
+                "game_results", "max_news_display", "All"))
+            if _max.isdigit():
+                items = items[:int(_max)]
+        except Exception:
+            pass
         self._wire_list.clear()
         self._wire_empty.setText(
             "" if self._wire_items else
@@ -751,10 +760,10 @@ class NewsScreen(BaseScreen):
             h.setContentsMargins(4, 6, 4, 6)
             h.setSpacing(8)
             dot = QLabel("●")
-            dot.setStyleSheet(f"color: {color}; font-size: 14px;")
+            style_text(dot, color, 14)
             h.addWidget(dot)
             txt = QLabel(
-                f"{_esc(head)}<br><span style='color:#8b95ab; "
+                f"{_esc(head)}<br><span style='color:{TOKENS["muted2"]}; "
                 f"font-size:11px'>{_esc(cat)} · "
                 f"{_esc(it.get('date_label', ''))}</span>")
             txt.setWordWrap(True)
@@ -785,7 +794,7 @@ class NewsScreen(BaseScreen):
         html = (f"<h3 style='color:{color}'>{_esc(cat)}</h3>"
                 f"<p>{story}</p>"
                 f"{team_html}"
-                f"<p><span style='color:#8b95ab'>Filed: {date_label}</span>"
+                f"<p><span style='color:{TOKENS["muted2"]}'>Filed: {date_label}</span>"
                 f"</p>")
         self._wire_reader.setHtml(html)
 
@@ -812,14 +821,14 @@ class NewsScreen(BaseScreen):
         rising = [r for r in rows
                   if _ON_RISE_THRESHOLD <= r["score"] < _FAN_FAV_THRESHOLD]
         title = QLabel(f"Fan Favourites — {pb['team_name'] or 'Your Team'}")
-        title.setStyleSheet("font-weight: bold; font-size: 16px;")
+        style_text(title, None, 16, "bold")
         layout.addWidget(title)
         sub = QLabel("Player-level buzz, computed from live game state — "
                      "production, tenure, reputation, leadership, the C, "
                      "and the fan-hate ledger. Scores move as the season "
                      "progresses.")
         sub.setWordWrap(True)
-        sub.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(sub, "muted2", 12)
         layout.addWidget(sub)
         self._render_playerbuzz_group(
             layout, "Fan Favourites",
@@ -837,11 +846,11 @@ class NewsScreen(BaseScreen):
 
     def _render_playerbuzz_group(self, layout, heading, subtitle, rows):
         h = QLabel(heading)
-        h.setStyleSheet("font-weight: bold; font-size: 14px;")
+        style_text(h, None, 14, "bold")
         layout.addWidget(h)
         d = QLabel(subtitle)
         d.setWordWrap(True)
-        d.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(d, "muted2", 12)
         layout.addWidget(d)
         for r in rows:
             card = QGroupBox()
@@ -851,20 +860,17 @@ class NewsScreen(BaseScreen):
             head.setSpacing(8)
             pbtn = QPushButton(r["name"])
             pbtn.setFlat(True)
-            pbtn.setStyleSheet("font-weight: bold; font-size: 14px; "
-                               "color: #4ade80; text-align: left;")
+            style_text(pbtn, "good_light", 14, "bold", extra="text-align: left;")
             pbtn.clicked.connect(
                 lambda _c, p=r["player"]: self._open_player(p))
             head.addWidget(pbtn)
-            tcol = _PLAYER_TIER_COLORS.get(r["tier"], "#94a3b8")
+            tcol = _PLAYER_TIER_COLORS.get(r["tier"], TOKENS["muted"])
             tag = QLabel(r["tier"] or "—")
-            tag.setStyleSheet(
-                f"color: {tcol}; border: 1px solid {tcol}; "
-                "border-radius: 8px; padding: 1px 8px; font-size: 11px;")
+            style_text(tag, tcol, 11, None, extra=f"border: 1px solid {tcol}; border-radius: 8px; padding: 1px 8px;")
             head.addWidget(tag)
             head.addStretch()
             val = QLabel(f"{r['score']:.0f}")
-            val.setStyleSheet("font-weight: bold; font-size: 14px;")
+            style_text(val, None, 14, "bold")
             head.addWidget(val)
             cl.addLayout(head)
             cl.addWidget(AttributeBar("Fan Buzz",
@@ -872,30 +878,67 @@ class NewsScreen(BaseScreen):
             for reason in r["reasons"][:3]:
                 why = QLabel(f"• {reason}")
                 why.setWordWrap(True)
-                why.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(why, "muted", 12)
                 cl.addWidget(why)
             layout.addWidget(card)
 
     # -- refresh (all tabs) ----------------------------------------------
 
-    def refresh(self):
-        self._refresh_wire()
-        self._refresh_journalists()
-        self._refresh_narratives()
-        self._refresh_fines()
-        self._refresh_fanbuzz()
+    def _apply_scale_heights(self):
+        from .base import scaled
+        if getattr(self, "_chip_scroll", None) is not None:
+            self._chip_scroll.setFixedHeight(scaled(40))
 
-    def _refresh_wire(self):
+    def refresh(self):
         try:
-            items, cats = _wire_payload(self.game)
+            wire = _wire_payload(self.game)
         except Exception:
-            items, cats = [], []
+            wire = ([], [])
+        markets = _journalists_payload(self.game)
+        narratives, beefs = _narratives_payload(self.game)
+        fines, fines_total = _fines_payload(self.game)
+        teams, summary = _fanbuzz_payload(self.game)
+        self._payloads = {
+            0: wire, 1: markets, 2: (narratives, beefs),
+            3: (fines, fines_total), 4: (teams, summary),
+        }
+        counts = [
+            ("News Wire", len(wire[0])),
+            ("Journalists", sum(len(m["reporters"]) for m in markets)),
+            ("Narratives", len(narratives) + len(beefs)),
+            ("Fines", len(fines)),
+            ("Fan Buzz", len(teams)),
+        ]
+        for i, (label, count) in enumerate(counts):
+            self._tabs.setTabText(i, f"{label} ({count})" if count else label)
+        self._dirty_tabs = set(range(5))
+        self._render_tab(self._tabs.currentIndex())
+
+    def _on_tab_changed(self, idx):
+        if idx in getattr(self, "_dirty_tabs", set()):
+            self._render_tab(idx)
+
+    def _render_tab(self, idx):
+        render = (self._refresh_wire, self._refresh_journalists,
+                  self._refresh_narratives, self._refresh_fines,
+                  self._refresh_fanbuzz)[idx]
+        render(self._payloads.get(idx))
+        self._dirty_tabs.discard(idx)
+
+    def _refresh_wire(self, payload=None):
+        if payload is None:
+            try:
+                payload = _wire_payload(self.game)
+            except Exception:
+                payload = ([], [])
+        items, cats = payload
         self._wire_items = items
         self._wire_categories = cats
         # category chips
         for key in list(self._cat_buttons):
             btn = self._cat_buttons.pop(key)
             self._chip_layout.removeWidget(btn)
+            btn.setParent(None)
             btn.deleteLater()
         for c in ["All"] + cats:
             btn = QPushButton(c)
@@ -922,10 +965,11 @@ class NewsScreen(BaseScreen):
 
     # -- journalists tab ---------------------------------------------------
 
-    def _refresh_journalists(self):
+    def _refresh_journalists(self, payload=None):
         layout = self._host_layout(self._jour_tab)
         _clear_layout(layout)
-        markets = _journalists_payload(self.game)
+        markets = payload if payload is not None else \
+            _journalists_payload(self.game)
         count = sum(len(m["reporters"]) for m in markets)
         self._tabs.setTabText(
             1, f"Journalists ({count})" if count else "Journalists")
@@ -933,7 +977,7 @@ class NewsScreen(BaseScreen):
             lab = QLabel("No press corps — reporters assemble once the "
                          "league media state initializes.")
             lab.setWordWrap(True)
-            lab.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(lab, "muted2", 13)
             layout.addWidget(lab)
             layout.addStretch()
             return
@@ -941,7 +985,7 @@ class NewsScreen(BaseScreen):
                        "Markets ranked by media intensity — the fishbowls "
                        "lead.")
         intro.setWordWrap(True)
-        intro.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(intro, "muted", 13)
         layout.addWidget(intro)
         for mk in markets:
             card = QGroupBox(mk["market"])
@@ -962,23 +1006,21 @@ class NewsScreen(BaseScreen):
                 head = QHBoxLayout()
                 head.setSpacing(8)
                 name = QLabel(r["name"])
-                name.setStyleSheet("font-weight: bold; font-size: 13px;")
+                style_text(name, None, 13, "bold")
                 head.addWidget(name)
                 tag = QLabel(arch_label)
-                tag.setStyleSheet(
-                    f"color: {arch_color}; border: 1px solid {arch_color};"
-                    f" border-radius: 8px; padding: 1px 8px; font-size: 11px;")
+                style_text(tag, arch_color, 11, None, extra=f"border: 1px solid {arch_color}; border-radius: 8px; padding: 1px 8px;")
                 head.addWidget(tag)
                 head.addStretch()
                 rl.addLayout(head)
                 if r["archetype_blurb"]:
                     blurb = QLabel(r["archetype_blurb"])
                     blurb.setWordWrap(True)
-                    blurb.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                    style_text(blurb, "muted", 12)
                     rl.addWidget(blurb)
                 stats = QLabel(f"⭐ Credibility {r['credibility']}   "
                                f"👍 Fan approval {r['fan_approval']}")
-                stats.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(stats, "muted", 12)
                 rl.addWidget(stats)
                 cl.addWidget(rep)
             layout.addWidget(card)
@@ -988,15 +1030,16 @@ class NewsScreen(BaseScreen):
 
     def _heat_color(self, heat):
         if heat >= 70:
-            return "#ef4444"
+            return TOKENS["danger"]
         if heat >= 40:
-            return "#f59e0b"
-        return "#3B82F6"
+            return TOKENS["warn2"]
+        return TOKENS["accent"]
 
-    def _refresh_narratives(self):
+    def _refresh_narratives(self, payload=None):
         layout = self._host_layout(self._narr_tab)
         _clear_layout(layout)
-        narratives, beefs = _narratives_payload(self.game)
+        narratives, beefs = payload if payload is not None else \
+            _narratives_payload(self.game)
         count = len(narratives) + len(beefs)
         self._tabs.setTabText(
             2, f"Narratives ({count})" if count else "Narratives")
@@ -1006,7 +1049,7 @@ class NewsScreen(BaseScreen):
                          "Slumps, controversies and heated losses will "
                          "start them.")
             lab.setWordWrap(True)
-            lab.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(lab, "muted2", 13)
             layout.addWidget(lab)
             layout.addStretch()
             return
@@ -1020,14 +1063,12 @@ class NewsScreen(BaseScreen):
                 top = QHBoxLayout()
                 top.setSpacing(8)
                 kind = QLabel(n["kind_label"])
-                kind.setStyleSheet(
-                    "color: #3B82F6; border: 1px solid #3B82F6;"
-                    " border-radius: 8px; padding: 1px 8px; font-size: 11px;")
+                style_text(kind, "accent", 11, None, extra=f"border: 1px solid {TOKENS['accent']}; border-radius: 8px; padding: 1px 8px;")
                 top.addWidget(kind)
                 if n["team"]:
                     tbtn = QPushButton(n["team"])
                     tbtn.setFlat(True)
-                    tbtn.setStyleSheet("color: #3B82F6; text-align: left;")
+                    style_text(tbtn, "accent", None, None, extra="text-align: left;")
                     tbtn.clicked.connect(
                         lambda _c, name=n["team"]: self._open_team(name))
                     top.addWidget(tbtn)
@@ -1037,13 +1078,13 @@ class NewsScreen(BaseScreen):
                 cl.addLayout(top)
                 title = QLabel(n["title"])
                 title.setWordWrap(True)
-                title.setStyleSheet("font-weight: bold; font-size: 14px;")
+                style_text(title, None, 14, "bold")
                 cl.addWidget(title)
                 subs = n.get("subjects") or []
                 if subs:
                     sub_lab = QLabel("Subjects: " + ", ".join(
                         s["name"] for s in subs))
-                    sub_lab.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                    style_text(sub_lab, "muted", 12)
                     cl.addWidget(sub_lab)
                 heat = max(0.0, min(100.0, n["heat"]))
                 cl.addWidget(AttributeBar("Heat", int(heat)))
@@ -1053,40 +1094,39 @@ class NewsScreen(BaseScreen):
             h.setObjectName("section-header")
             layout.addWidget(h)
             for b in beefs:
-                color = ("#ef4444" if b["level"] >= 3
-                         else "#f59e0b" if b["level"] == 2 else "#94a3b8")
+                color = (TOKENS["danger"] if b["level"] >= 3
+                         else TOKENS["warn2"] if b["level"] == 2 else TOKENS["muted"])
                 card = QGroupBox()
                 cl = QVBoxLayout(card)
                 lvl = QLabel(f"⚔️ {b['level_label']}")
-                lvl.setStyleSheet(
-                    f"color: {color}; border: 1px solid {color};"
-                    f" border-radius: 8px; padding: 1px 8px; font-size: 11px;")
+                style_text(lvl, color, 11, None, extra=f"border: 1px solid {color}; border-radius: 8px; padding: 1px 8px;")
                 cl.addWidget(lvl)
                 title = QLabel(f"{b['coach']}  vs.  {b['reporter']}")
                 title.setWordWrap(True)
-                title.setStyleSheet("font-weight: bold; font-size: 14px;")
+                style_text(title, None, 14, "bold")
                 cl.addWidget(title)
                 if b["team"]:
                     tbtn = QPushButton(b["team"])
                     tbtn.setFlat(True)
-                    tbtn.setStyleSheet("color: #3B82F6; text-align: left;")
+                    style_text(tbtn, "accent", None, None, extra="text-align: left;")
                     tbtn.clicked.connect(
                         lambda _c, name=b["team"]: self._open_team(name))
                     cl.addWidget(tbtn)
                 quiet = (f"{b['days_quiet']} quiet days"
                          if b["days_quiet"] else "Fresh exchange")
                 qlab = QLabel(quiet)
-                qlab.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(qlab, "muted", 12)
                 cl.addWidget(qlab)
                 layout.addWidget(card)
         layout.addStretch()
 
     # -- fines tab ------------------------------------------------------------
 
-    def _refresh_fines(self):
+    def _refresh_fines(self, payload=None):
         layout = self._host_layout(self._fines_tab)
         _clear_layout(layout)
-        fines, total = _fines_payload(self.game)
+        fines, total = payload if payload is not None else \
+            _fines_payload(self.game)
         self._tabs.setTabText(
             3, f"Fines ({len(fines)})" if fines else "Fines")
         if not fines:
@@ -1094,16 +1134,16 @@ class NewsScreen(BaseScreen):
                          "skipped media availabilities land here, with a "
                          "running season total.")
             lab.setWordWrap(True)
-            lab.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(lab, "muted2", 13)
             layout.addWidget(lab)
             layout.addStretch()
             return
         summary = QLabel(f"Season total  ${total:,}")
-        summary.setStyleSheet("font-weight: bold; font-size: 16px;")
+        style_text(summary, None, 16, "bold")
         layout.addWidget(summary)
         cnt = QLabel(f"{len(fines)} fine{'s' if len(fines) != 1 else ''} "
                      "handed down")
-        cnt.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(cnt, "muted", 12)
         layout.addWidget(cnt)
         for f in fines:
             card = QFrame()
@@ -1111,8 +1151,7 @@ class NewsScreen(BaseScreen):
             h = QHBoxLayout(card)
             h.setSpacing(12)
             amt = QLabel(f"${f['amount']:,}")
-            amt.setStyleSheet("font-weight: bold; font-size: 16px; "
-                              "color: #ef4444;")
+            style_text(amt, "danger", 16, "bold")
             amt.setMinimumWidth(110)
             h.addWidget(amt)
             main = QVBoxLayout()
@@ -1121,25 +1160,24 @@ class NewsScreen(BaseScreen):
             if f["role"]:
                 name_text += f"  ({f['role']})"
             name = QLabel(name_text)
-            name.setStyleSheet("font-weight: bold; font-size: 13px;")
+            style_text(name, None, 13, "bold")
             main.addWidget(name)
             reason = QLabel(f["reason"])
             reason.setWordWrap(True)
-            reason.setStyleSheet("font-size: 12px;")
+            style_text(reason, None, 12)
             main.addWidget(reason)
             meta = QHBoxLayout()
             meta.setSpacing(6)
             if f["team"]:
                 tbtn = QPushButton(f["team"])
                 tbtn.setFlat(True)
-                tbtn.setStyleSheet("color: #3B82F6; text-align: left; "
-                                   "font-size: 12px;")
+                style_text(tbtn, "accent", 12, None, extra="text-align: left;")
                 tbtn.clicked.connect(
                     lambda _c, name=f["team"]: self._open_team(name))
                 meta.addWidget(tbtn)
             if f["date_label"]:
                 dl = QLabel(f"· {f['date_label']}")
-                dl.setStyleSheet("color: #8b95ab; font-size: 12px;")
+                style_text(dl, "muted2", 12)
                 meta.addWidget(dl)
             meta.addStretch()
             main.addLayout(meta)
@@ -1149,10 +1187,11 @@ class NewsScreen(BaseScreen):
 
     # -- fan buzz tab ----------------------------------------------------------
 
-    def _refresh_fanbuzz(self):
+    def _refresh_fanbuzz(self, payload=None):
         layout = self._host_layout(self._buzz_tab)
         _clear_layout(layout)
-        teams, summary = _fanbuzz_payload(self.game)
+        teams, summary = payload if payload is not None else \
+            _fanbuzz_payload(self.game)
         self._tabs.setTabText(
             4, f"Fan Buzz ({len(teams)})" if teams else "Fan Buzz")
         # Player-level section first (mainline: TRACK C fan buzz view).
@@ -1162,18 +1201,17 @@ class NewsScreen(BaseScreen):
             # divider between player-level and team-level sections
             if teams:
                 div = QLabel("Team Buzz — League Sentiment")
-                div.setStyleSheet("font-weight: bold; font-size: 16px; "
-                                  "padding-top: 8px;")
+                style_text(div, None, 16, "bold", extra="padding-top: 8px;")
                 layout.addWidget(div)
                 rule = QFrame()
                 rule.setFrameShape(QFrame.HLine)
-                rule.setStyleSheet("color: #2a3350;")
+                style_text(rule, "border_strong")
                 layout.addWidget(rule)
         if not teams:
             lab = QLabel("No fan data — fan sentiment per team will appear "
                          "here once the season is underway.")
             lab.setWordWrap(True)
-            lab.setStyleSheet("color: #8b95ab; font-size: 13px;")
+            style_text(lab, "muted2", 13)
             layout.addWidget(lab)
             layout.addStretch()
             return
@@ -1184,36 +1222,30 @@ class NewsScreen(BaseScreen):
         pills.setSpacing(8)
         for k in order:
             if summary.get(k):
-                color = _SENT_COLORS.get(k, '#94a3b8')
+                color = _SENT_COLORS.get(k, TOKENS["muted"])
                 pill = QLabel(f"{k} · {summary[k]}")
-                pill.setStyleSheet(
-                    f"color: {color}; border: 1px solid {color};"
-                    f" border-radius: 10px; padding: 2px 10px; "
-                    f"font-size: 12px;")
+                style_text(pill, color, 12, None, extra=f"border: 1px solid {color}; border-radius: 10px; padding: 2px 10px;")
                 pills.addWidget(pill)
         pills.addStretch()
         layout.addLayout(pills)
 
         for t in teams:
-            color = _SENT_COLORS.get(t["label"], '#94a3b8')
+            color = _SENT_COLORS.get(t["label"], TOKENS["muted"])
             card = QGroupBox()
             cl = QVBoxLayout(card)
             head = QHBoxLayout()
             head.setSpacing(8)
             tbtn = QPushButton(t["name"])
             tbtn.setFlat(True)
-            tbtn.setStyleSheet("font-weight: bold; font-size: 14px; "
-                               "color: #3B82F6; text-align: left;")
+            style_text(tbtn, "accent", 14, "bold", extra="text-align: left;")
             tbtn.clicked.connect(
                 lambda _c, name=t["name"]: self._open_team(name))
             head.addWidget(tbtn)
             tag = QLabel(t["label"])
-            tag.setStyleSheet(
-                f"color: {color}; border: 1px solid {color};"
-                f" border-radius: 8px; padding: 1px 8px; font-size: 11px;")
+            style_text(tag, color, 11, None, extra=f"border: 1px solid {color}; border-radius: 8px; padding: 1px 8px;")
             head.addWidget(tag)
             val = QLabel(str(t["sentiment"]))
-            val.setStyleSheet("font-weight: bold; font-size: 14px;")
+            style_text(val, None, 14, "bold")
             head.addWidget(val)
             head.addStretch()
             cl.addLayout(head)
@@ -1221,33 +1253,32 @@ class NewsScreen(BaseScreen):
                                       int(max(0, min(100,
                                                     t["sentiment"])))))
             tone = QLabel(f"Media tone: {t['media_tone']}")
-            tone.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(tone, "muted", 12)
             cl.addWidget(tone)
             drivers = t.get("drivers") or []
             if drivers:
                 dl = QLabel("Recent buzz")
-                dl.setStyleSheet("color: #9aa4b8; font-size: 12px; "
-                                 "font-weight: bold;")
+                style_text(dl, "muted", 12, "bold")
                 cl.addWidget(dl)
                 for dr in drivers:
                     delta = dr.get("delta", 0) or 0
                     sign = "+" if delta > 0 else ""
-                    dcol = ("#4ade80" if delta > 0
-                            else "#f87171" if delta < 0 else "#9aa4b8")
+                    dcol = (TOKENS["good_light"] if delta > 0
+                            else TOKENS["danger_light"] if delta < 0 else TOKENS["muted"])
                     row = QLabel(
                         f"<span style='color:{dcol}; font-weight:bold'>"
                         f"{sign}{dr.get('delta')}</span>  "
                         f"{dr.get('reason') or '—'}"
-                        f"<span style='color:#8b95ab'>"
+                        f"<span style='color:{TOKENS["muted2"]}'>"
                         f"{(' · ' + dr['date']) if dr.get('date') else ''}"
                         f"</span>")
                     row.setWordWrap(True)
                     row.setTextFormat(Qt.RichText)
-                    row.setStyleSheet("font-size: 12px;")
+                    style_text(row, None, 12)
                     cl.addWidget(row)
             else:
                 none = QLabel("No recorded buzz drivers.")
-                none.setStyleSheet("color: #8b95ab; font-size: 12px;")
+                style_text(none, "muted2", 12)
                 cl.addWidget(none)
             layout.addWidget(card)
         layout.addStretch()

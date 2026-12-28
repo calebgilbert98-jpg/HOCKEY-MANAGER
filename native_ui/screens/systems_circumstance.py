@@ -21,6 +21,7 @@ from .systems_common import (user_team, league_of, today_of, tone_color,
                              no_game_label, clear_layout, pos_short,
                              player_name, systems_nav_bar,
                              add_scroll_content)
+from native_ui.theme import style_text
 
 _COMPOSITE_LABELS = {
     "chance_creation": "Chance creation",
@@ -215,9 +216,7 @@ class SystemsCircumstanceScreen(BaseScreen):
         my_name = getattr(team, "team_name", "")
         opp_name = str(an) if str(hn) == my_name else str(hn)
         ob = QLabel(f"{opp_name} \u2014 {band}")
-        ob.setStyleSheet(
-            f"color: {tone_color(tone)}; font-size: 14px; "
-            "font-weight: 700;")
+        style_text(ob, tone_color(tone), 14, 700)
         os_ = QLabel("Qualitative only \u2014 their room is their "
                      "business.")
         os_.setObjectName("tile-sub")

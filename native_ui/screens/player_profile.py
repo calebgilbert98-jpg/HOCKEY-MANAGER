@@ -17,12 +17,14 @@ from PySide6.QtWidgets import (
     QHeaderView, QMessageBox, QInputDialog, QSizePolicy,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QColor, QFont, QPixmap
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
 from .roster import _jersey_validation, _clean_position, _fmt_money
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text, style_pill
 
 
 # ---------------------------------------------------------------------------
@@ -38,7 +40,8 @@ _SKATER_TECHNICAL = [
     ("Passing Creativity", "passing_creativity"),
     ("Puck Handling", "puck_handling"), ("Stickhandling", "stickhandling"),
     ("Deking", "deking"), ("Off. Positioning", "offensive_positioning"),
-    ("Faceoffs", "faceoffs"), ("First Pass", "first_pass"),
+    ("Faceoffs", "faceoffs"), ("Faceoff Wins", "faceoff_wins"),
+    ("First Pass", "first_pass"),
     ("Breakout Passes", "breakout_passes"),
     ("Puck Protection", "puck_protection"), ("Loose Puck", "loose_puck"),
     ("Pokecheck", "pokecheck"),
@@ -46,8 +49,14 @@ _SKATER_TECHNICAL = [
 _SKATER_MENTAL = [
     ("Vision", "vision"), ("Hockey IQ", "hockey_iq"),
     ("Anticipation", "anticipation"), ("Decisions", "decision_making"),
-    ("Off. Awareness", "off_the_puck"),
+    # Audit2 #8: "Off. Awareness" displayed off_the_puck while
+    # offensive_awareness (overall/sim input) showed nowhere.
+    ("Off. Awareness", "offensive_awareness"),
+    ("Off The Puck", "off_the_puck"),
     ("Def. Awareness", "defensive_awareness"),
+    ("Consistency", "consistency"),
+    ("Important Matches", "important_matches"),
+    ("Leadership", "leadership"),
     ("Creativity", "creativity"), ("Determination", "determination"),
     ("Composure", "composure"), ("Confidence", "confidence"),
     ("Focus", "focus"), ("Pressure Player", "pressure_player"),
@@ -56,7 +65,8 @@ _SKATER_MENTAL = [
     ("Coachability", "coachability"), ("Adaptability", "adaptability"),
 ]
 _SKATER_PHYSICAL = [
-    ("Skating", "skating"), ("Speed", "speed"), ("Agility", "agility"),
+    ("Skating", "skating"), ("Acceleration", "acceleration"),
+    ("Speed", "speed"), ("Agility", "agility"),
     ("Balance", "balance"), ("Strength", "strength"),
     ("Stamina", "stamina"), ("Endurance", "endurance"),
     ("Durability", "durability"), ("Injury Proneness", "injury_proneness"),
@@ -82,7 +92,8 @@ _GOALIE_MENTAL = [
     ("Adaptability", "adaptability"),
 ]
 _GOALIE_PHYSICAL = [
-    ("Skating", "skating"), ("Speed", "speed"), ("Agility", "agility"),
+    ("Skating", "skating"), ("Acceleration", "acceleration"),
+    ("Speed", "speed"), ("Agility", "agility"),
     ("Balance", "balance"), ("Strength", "strength"),
     ("Stamina", "stamina"), ("Endurance", "endurance"),
     ("Durability", "durability"), ("Injury Proneness", "injury_proneness"),
@@ -100,11 +111,38 @@ _GOALIE_COMPOSITES = [
     ("puck_retrieval", "Puck Retrieval"), ("discipline", "Discipline"),
 ]
 
+# Audit2 #8: shown attributes absent from the generator quality-
+# scaling lists (database_generator._R3_QUALITY_ATTRS + flavour) are
+# constructor dice (50-90 regardless of quality).  Scaling them is a
+# distribution/tuning change (frozen); until then the card marks
+# them flavour (\u25e6) instead of presenting them as scaled skill.
+# Exact per-group census; guard test recomputes it from
+# database_generator and fails on drift.  Phantom puck_control sits
+# in the flavour scaling list but is not a Player field and is shown
+# nowhere here (generator-side removal is a dev-lane file, named open).
+_UNSCALED_FLAVOUR_ATTRS = {
+    "skater": frozenset((
+        "acceleration", "adaptability", "agility", "breakout_passes",
+        "coachability", "confidence", "consistency", "creativity",
+        "decision_making", "deflections", "durability", "first_pass",
+        "focus", "forechecking", "hitting_tendency",
+        "important_matches", "injury_proneness",
+        "offensive_positioning", "puck_handling",
+        "shoot_pass_tendency", "speed", "work_ethic", "work_rate")),
+    "goalie": frozenset((
+        "acceleration", "adaptability", "aggressiveness", "agility",
+        "anticipation", "balance", "decision_making", "determination",
+        "durability", "endurance", "injury_proneness", "passing",
+        "skating", "speed", "strength", "vision", "work_ethic")),
+}
+
 _REPO_ROOT = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def _to100(v):
+    # Failure renders 50 but is counted by safe_call and surfaced by
+    # the topbar degraded badge (audit2 #7) -- no longer silent.
     return safe_call(lambda: __import__("game_classes").to_100_scale(v),
                  50, context='player_profile/_to100') or 50
 
@@ -114,17 +152,25 @@ def _is_goalie(p):
         safe_call(lambda: getattr(p, "primary_position", ""), "", context='player_profile/_is_goalie')).upper()
 
 
+_PORTRAIT_FILES = None
+
+
 def _portrait_path(player_id):
     """md5(player id) -> portrait file in assets/web_portraits/.
 
     (R17 2026-10-16: moved from web_ui/static/img/portraits/ when the dead
     web_ui tree was archived; assets/ is bundled by puck_dynasty_native.spec
     so portraits now work in the shipped build too.)"""
+    global _PORTRAIT_FILES
     try:
         d = os.path.join(_REPO_ROOT, "assets", "web_portraits")
-        files = sorted(
-            f for f in os.listdir(d)
-            if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
+        # Beta9 perf: listdir+sort of the portrait dir on every
+        # profile open; the bundled asset set is static per install.
+        if _PORTRAIT_FILES is None:
+            _PORTRAIT_FILES = sorted(
+                f for f in os.listdir(d)
+                if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
+        files = _PORTRAIT_FILES
         if not files:
             return None
         h = hashlib.md5(str(player_id).encode("utf-8")).hexdigest()
@@ -194,11 +240,10 @@ def _history_season_label(season):
 
 
 class _PillLabel(QLabel):
-    def __init__(self, text, fg="#9aa4b8", parent=None):
+    def __init__(self, text, fg=TOKENS["muted"], parent=None):
         super().__init__(text, parent)
-        style = ("border: 1px solid #33415e; border-radius: 10px;"
-                 f" padding: 2px 8px; color: {fg}; font-size: 12px;")
-        self.setStyleSheet(style)
+        style_pill(self, fg, size=12, padding="2px 8px", radius=10,
+                   border="border_strong")
 
 
 class PlayerProfileScreen(BaseScreen):
@@ -216,33 +261,43 @@ class PlayerProfileScreen(BaseScreen):
 
     # -- layout ---------------------------------------------------------------
 
+    def _build_header(self):
+        # Player name header below replaces the generic screen title
+        # (saves a full row toward the no-scroll fit).
+        pass
+
     def _build_body(self):
+        # Dense EHM-style card: tight margins so ALL attributes fit
+        # one screen at 1280x800 without scrolling (2026-12-24).
+        self._layout.setContentsMargins(14, 6, 14, 6)
+        self._layout.setSpacing(4)
         # header
         header = QFrame()
         header.setObjectName("tile")
+        self._header_frame = header
         hl = QHBoxLayout(header)
+        hl.setContentsMargins(12, 4, 12, 4)
+        hl.setSpacing(12)
         self._portrait = QLabel("?")
-        self._portrait.setFixedSize(96, 96)
+        self._portrait.setFixedSize(48, 48)
         self._portrait.setAlignment(Qt.AlignCenter)
-        self._portrait.setStyleSheet(
-            "background: #1a2338; border-radius: 48px; font-size: 36px;"
-            " color: #9aa4b8; font-weight: 700;")
+        style_text(self._portrait, "muted", 19, 700, extra=f"background: {TOKENS['surface']}; border-radius: 24px;")
         hl.addWidget(self._portrait)
         info = QVBoxLayout()
+        info.setSpacing(2)
         self._name = QLabel("--")
-        self._name.setStyleSheet(
-            "font-size: 26px; font-weight: 800; color: #ffffff;")
+        style_text(self._name, "text_strong", 21, 800, extra="background: transparent;")
         info.addWidget(self._name)
         self._pills = QHBoxLayout()
         self._pills.setSpacing(6)
         self._pills.addStretch()
         info.addLayout(self._pills)
         self._strip = QLabel("")
-        self._strip.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._strip, "muted", 12, None, extra="background: transparent;")
         self._strip.setWordWrap(True)
         info.addWidget(self._strip)
         self._rights_strip = QLabel("")
-        self._rights_strip.setStyleSheet("color: #6b7488; font-size: 12px;")
+        style_text(self._rights_strip, "faint", 11, None, extra="background: transparent;")
         self._rights_strip.setWordWrap(True)
         info.addWidget(self._rights_strip)
         hl.addLayout(info, 1)
@@ -261,6 +316,13 @@ class PlayerProfileScreen(BaseScreen):
             self._tabs.addTab(scroll, label)
             self._scrolls[key] = scroll
         self._layout.addWidget(self._tabs, 1)
+        # Beta9 perf: refresh() built all 7 tabs (and, with no player
+        # selected, 7 empty-state panel sets each rescanning every
+        # league roster). Now refresh builds the visible tab only;
+        # switching builds that tab fresh. Header always fills.
+        self._dirty_tabs = set(self._tab_defs)
+        self._empty_data = None
+        self._tabs.currentChanged.connect(self._on_tab_changed)
 
     # -- context ---------------------------------------------------------------
 
@@ -290,73 +352,92 @@ class PlayerProfileScreen(BaseScreen):
 
     # -- refresh ----------------------------------------------------------------
 
+    def _on_tab_changed(self, idx):
+        key = self._tab_defs[idx]
+        if key in getattr(self, "_dirty_tabs", set()):
+            self._empty_data = None
+            self._build_tab(key)
+
+    def _build_tab(self, key):
+        p = self.player
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        if p is None:
+            lay.setContentsMargins(8, 4, 8, 4)
+            from .base import empty_state_panels, empty_state_data
+            if getattr(self, "_empty_data", None) is None:
+                self._empty_data = empty_state_data(self.game)
+            lay.addWidget(empty_state_panels(
+                self.game,
+                "Select a player from the roster, free agents or "
+                "scouting to view their profile. Club at a glance:",
+                _data=self._empty_data))
+        else:
+            lay.setContentsMargins(8, 2, 8, 2)
+            lay.setSpacing(2)
+            builders = {
+                "overview": self._tab_overview,
+                "health": self._tab_health,
+                "analytics": self._tab_analytics,
+                "personality": self._tab_personality,
+                "scout": self._tab_scout,
+                "dynamics": self._tab_dynamics,
+                "history": self._tab_history,
+            }
+            try:
+                builders[key](p, self._find_team(p), lay)
+            except Exception as e:
+                lay.addWidget(QLabel(f"Could not load this tab: {e}"))
+        lay.addStretch()
+        # QScrollArea.setWidget takes ownership and deletes the
+        # previous widget (same disposal as the old refresh loop).
+        self._scrolls[key].setWidget(inner)
+        self._dirty_tabs.discard(key)
+
     def refresh(self):
         p = self.player
+        self._dirty_tabs = set(self._tab_defs)
+        self._empty_data = None
         if p is None:
             self._name.setText("No player selected")
             self._set_portrait_fallback("?")
-            for key in self._tab_defs:
-                inner = QWidget()
-                lay = QVBoxLayout(inner)
-                lay.addWidget(QLabel("Select a player to view their profile."))
-                lay.addStretch()
-                self._scrolls[key].setWidget(inner)
-            return
-        team = self._find_team(p)
-        self._build_header(p, team)
-        builders = {
-            "overview": self._tab_overview,
-            "health": self._tab_health,
-            "analytics": self._tab_analytics,
-            "personality": self._tab_personality,
-            "scout": self._tab_scout,
-            "dynamics": self._tab_dynamics,
-            "history": self._tab_history,
-        }
-        for key in self._tab_defs:
-            inner = QWidget()
-            lay = QVBoxLayout(inner)
-            lay.setSpacing(10)
-            try:
-                builders[key](p, team, lay)
-            except Exception as e:
-                lay.addWidget(QLabel(f"Could not load this tab: {e}"))
-            lay.addStretch()
-            self._scrolls[key].setWidget(inner)
+        else:
+            self._fill_header(p, self._find_team(p))
+        self._build_tab(self._tab_defs[self._tabs.currentIndex()])
 
     # -- small widget helpers ----------------------------------------------------
 
     def _section_title(self, text):
         lab = QLabel(text.upper())
-        lab.setObjectName("section-header")
+        style_text(lab, "text_strong", 12, 800, extra="letter-spacing: 1px; background: transparent;")
         return lab
 
     def _kv(self, k, v):
         lab = QLabel()
-        lab.setText(f"<span style='color:#9aa4b8'>{k}:</span> "
-                    f"<b style='color:#ffffff'>{v}</b>")
+        style_text(lab, None, 12, None, extra="background: transparent;")
+        lab.setText(f"<span style='color:{TOKENS["muted"]}'>{k}:</span> "
+                    f"<b style='color:{TOKENS["text_strong"]}'>{v}</b>")
         lab.setWordWrap(True)
         return lab
 
     def _note(self, text):
         lab = QLabel(text)
-        lab.setStyleSheet("color: #6b7488; font-size: 12px;")
+        style_text(lab, "faint", 12)
         lab.setWordWrap(True)
         return lab
 
     def _stat_cards(self, lay, items):
         grid = QGridLayout()
-        grid.setSpacing(8)
+        grid.setSpacing(6)
         for i, (label, value) in enumerate(items):
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(10, 8, 10, 8)
+            cl.setContentsMargins(10, 2, 10, 2)
             lv = QLabel(str(value))
-            lv.setStyleSheet(
-                "font-size: 22px; font-weight: 800; color: #ffffff;")
+            style_text(lv, "text_strong", 15, 800, extra="background: transparent;")
             kv = QLabel(str(label))
-            kv.setStyleSheet("font-size: 11px; color: #9aa4b8;")
+            style_text(kv, "muted", 11)
             cl.addWidget(lv)
             cl.addWidget(kv)
             grid.addWidget(card, 0, i)
@@ -368,7 +449,7 @@ class PlayerProfileScreen(BaseScreen):
         self._portrait.setPixmap(QPixmap())
         self._portrait.setText(initials)
 
-    def _build_header(self, p, team):
+    def _fill_header(self, p, team):  # Lane C: was _build_header, clashing with BaseScreen.__init__ call -> screen never constructed
         pid = str(safe_call(lambda: getattr(p, "id", ""), "", context='player_profile/_build_header'))
         try:
             name = f"{p.first_name} {p.last_name}"
@@ -390,13 +471,29 @@ class PlayerProfileScreen(BaseScreen):
                 lambda: f"{p.first_name[0]}{p.last_name[0]}".upper(), "?", context='player_profile/_build_header')
             self._set_portrait_fallback(initials)
 
+        # team-colour identity (density pass)
+        try:
+            from native_ui.team_colors import colors as _tc
+            _tname = (getattr(team, "team_name", "") or
+                      getattr(p, "team_name", "") or "")
+            _c = _tc(_tname)
+            self._header_frame.setStyleSheet(
+                f"QFrame#tile {{ border-top: 4px solid {_c['primary']};"
+                f" background: {_c['soft']}; }}")
+            style_text(self._portrait, _c['on_primary'], 19, 800, extra=f"background:{_c['primary']}; border:2px solid {_c['secondary']}; border-radius:24px;")
+            self._team_chip = (_tname, _c)
+        except Exception as e:
+            print(f"[profile] team identity failed: {e}")
+            self._team_chip = None
         # pills
-        while self._pills.count() > 1:
-            child = self._pills.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        clear_layout(self._pills, keep_stretch=True)
+        if getattr(self, "_team_chip", None) and self._team_chip[0]:
+            _tn, _c = self._team_chip
+            _chip = QLabel(f"{_c['abbr']}  {_tn}")
+            style_text(_chip, _c['on_primary'], 12, 800, extra=f"background:{_c['primary']}; border-radius:4px; border:1px solid {_c['secondary']}; padding:2px 9px;")
+            self._pills.insertWidget(0, _chip)
 
-        def add_pill(text, fg="#9aa4b8"):
+        def add_pill(text, fg=TOKENS["muted"]):
             self._pills.insertWidget(self._pills.count() - 1,
                                      _PillLabel(text, fg))
 
@@ -409,12 +506,17 @@ class PlayerProfileScreen(BaseScreen):
         add_pill(f"Age {safe_call(lambda: getattr(p, 'age', '?'), '?', context='player_profile/_build_header')}")
         tier = None
         try:
-            from attribute_composites import talent_tier_for_player, \
+            from attribute_composites import talent_tier, \
                 talent_tier_color
-            tier = safe_call(lambda: talent_tier_for_player(p), context='player_profile/_build_header')
+            # Tier from the user club's scout belief, not true OVR.
+            from scouting_profiles import belief_overall_fail_closed
+            tier = safe_call(
+                lambda: talent_tier(belief_overall_fail_closed(
+                    p, team=self._user_team())),
+                context='player_profile/_build_header')
             if tier:
                 add_pill(str(tier),
-                         safe_call(lambda: talent_tier_color(tier), "#9aa3b2", context='player_profile/_build_header'))
+                         safe_call(lambda: talent_tier_color(tier), TOKENS["muted"], context='player_profile/_build_header'))
         except Exception:
             pass
         try:
@@ -422,19 +524,19 @@ class PlayerProfileScreen(BaseScreen):
             cond = safe_call(lambda: _cu.get_condition(p), None, context='player_profile/_build_header')
             if cond is not None:
                 add_pill(f"{cond} {_cu.condition_label(cond)}",
-                         safe_call(lambda: _cu.condition_color(cond), "#8fd14f", context='player_profile/_build_header'))
+                         safe_call(lambda: _cu.condition_color(cond), TOKENS["good_light"], context='player_profile/_build_header'))
             inj = safe_call(lambda: _cu.injury_status(p), context='player_profile/_build_header')
             if inj:
-                add_pill(inj, "#f85149")
+                add_pill(inj, TOKENS["danger"])
         except Exception:
             pass
         form = safe_call(lambda: float(getattr(p, "mesh_form", 0) or 0), 0.0, context='player_profile/_build_header')
         if abs(form) > 1.0:
             form = form / 100.0
         if form >= 0.5:
-            add_pill("\U0001F525 Hot hand", "#ff9e4a")
+            add_pill("\U0001F525 Hot hand", TOKENS["orange"])
         elif form <= -0.5:
-            add_pill("\u2744 Cold", "#7aa2f7")
+            add_pill("\u2744 Cold", TOKENS["accent_light"])
 
         jersey = safe_call(lambda: int(getattr(p, "jersey_number", 0) or 0), 0, context='player_profile/_build_header')
         user_team = self._user_team()
@@ -447,10 +549,7 @@ class PlayerProfileScreen(BaseScreen):
                 btn = QPushButton(f"#{jersey}")
                 btn.setCursor(Qt.PointingHandCursor)
                 btn.setToolTip("Click to change jersey number")
-                btn.setStyleSheet(
-                    "border: 1px solid #2f6fed; border-radius: 10px;"
-                    " padding: 2px 8px; color: #7aa2f7; font-size: 12px;"
-                    " font-weight: 700;")
+                style_text(btn, "accent_light", 12, 700, extra=f"border: 1px solid {TOKENS['accent']}; border-radius: 10px; padding: 2px 8px;")
                 btn.clicked.connect(lambda: self._edit_jersey(p, user_team))
                 self._pills.insertWidget(self._pills.count() - 1, btn)
             else:
@@ -496,7 +595,7 @@ class PlayerProfileScreen(BaseScreen):
     def _edit_jersey(self, p, user_team):
         cur = safe_call(lambda: int(getattr(p, "jersey_number", 0) or 0), 0, context='player_profile/_edit_jersey')
         name = safe_call(lambda: getattr(p, "full_name", "?"), "?", context='player_profile/_edit_jersey')
-        n, ok = QInputDialog.getInt(
+        n, ok = modal.get_int(
             self, "Jersey Number",
             f"Number for {name} (current #{cur}).\n"
             f"Retired numbers stay retired; goalie numbers stay with "
@@ -506,12 +605,12 @@ class PlayerProfileScreen(BaseScreen):
             return
         valid, reason = _jersey_validation(user_team, p, n)
         if not valid:
-            QMessageBox.warning(self, "Jersey Number", reason)
+            modal.warning(self, "Jersey Number", reason)
             return
         try:
             p.jersey_number = n
         except Exception as e:
-            QMessageBox.warning(self, "Jersey Number",
+            modal.warning(self, "Jersey Number",
                                 f"Could not set number: {e}")
             return
         self.refresh()
@@ -616,13 +715,29 @@ class PlayerProfileScreen(BaseScreen):
             rows.append(("Drafted", f"{dy or '?'} {dp}".strip()))
         if not rows:
             rows.append(("Contract", "No contract on file"))
-        for k, v in rows:
-            lay.addWidget(self._kv(k, v))
+        # Contract facts in a dense 3-column grid, not a text dump.
+        cgrid = QGridLayout()
+        cgrid.setHorizontalSpacing(18)
+        cgrid.setVerticalSpacing(2)
+        for i, (k, v) in enumerate(rows):
+            cgrid.addWidget(self._kv(k, v), i // 3, i % 3)
+        lay.addLayout(cgrid)
 
-        # composite ratings
+        # Composite ratings as the user club perceives them (pass-2
+        # lane C): own players exact; others through the scout's
+        # perceived attributes, so the relative shape is belief shape.
+        # The old scalar shift of true composites preserved exact true
+        # gaps. No scout/failure -> no bars (fail closed, never truth).
+        _ut = self._user_team()
+        _belief_delta = 0.0
         try:
-            import attribute_composites as _ac
-            comp = _ac.get_composite_ratings(p)
+            from scouting_profiles import belief_confidence as _bconf
+            _belief_delta = 0.0 if _bconf(p, _ut) >= 0.999 else 1.0
+        except Exception:
+            _belief_delta = 1.0
+        try:
+            import scout_perception as _spc
+            comp = _spc.perceived_composites_for_team(p, _ut)
             labels = _GOALIE_COMPOSITES if goalie else _SKATER_COMPOSITES
             bars = []
             for key, label in labels:
@@ -630,27 +745,56 @@ class PlayerProfileScreen(BaseScreen):
                     bars.append((label, _to100(comp[key])))
             if bars:
                 lay.addWidget(self._section_title("Composite Ratings"))
-                for label, val in bars:
-                    lay.addWidget(AttributeBar(label, val))
+                bgrid = QGridLayout()
+                bgrid.setHorizontalSpacing(22)
+                bgrid.setVerticalSpacing(1)
+                for i, (label, val) in enumerate(bars):
+                    bgrid.addWidget(AttributeBar(label, val, compact=True),
+                                    i // 4, i % 4)
+                lay.addLayout(bgrid)
         except Exception:
             pass
 
-        # attribute groups
-        lay.addWidget(self._section_title("Attributes"))
+        # attribute groups: three dense columns side by side
+        # (Technical | Mental | Physical), thin bars -- every
+        # attribute visible at once, no scrolling (EHM card).
+        lay.addWidget(self._section_title(
+            "Attributes" if _belief_delta == 0.0
+            else "Attributes (scout belief)"))
         groups = [("Technical", _GOALIE_TECHNICAL if goalie else _SKATER_TECHNICAL),
                   ("Mental", _GOALIE_MENTAL if goalie else _SKATER_MENTAL),
                   ("Physical", _GOALIE_PHYSICAL if goalie else _SKATER_PHYSICAL)]
+        cols = QHBoxLayout()
+        cols.setSpacing(22)
         for gname, attrs in groups:
-            sub = QLabel(gname)
-            sub.setStyleSheet(
-                "font-size: 14px; font-weight: 700; color: #c8d2e8;"
-                " margin-top: 6px;")
-            lay.addWidget(sub)
+            col = QVBoxLayout()
+            col.setSpacing(1)
+            sub = QLabel(gname.upper())
+            style_text(sub, "accent_light", 11, 800, extra="letter-spacing: 1px; background: transparent;")
+            col.addWidget(sub)
             for label, field in attrs:
-                val = safe_call(lambda: getattr(p, field, None), context='player_profile/_tab_overview')
+                # Lane E: displayed_attribute = JPA belief for
+                # non-own players, exact for own (fog of war).
+                val = safe_call(
+                    lambda f=field: __import__(
+                        "scouting_profiles").displayed_attribute(
+                            p, f, _ut),
+                    None, context='player_profile/_tab_overview')
                 if val is None:
                     continue
-                lay.addWidget(AttributeBar(label, _to100(val)))
+                _flavour = field in _UNSCALED_FLAVOUR_ATTRS[
+                    "goalie" if goalie else "skater"]
+                col.addWidget(AttributeBar(
+                    label + (" \u25e6" if _flavour else ""),
+                    _to100(val), compact=True))
+            col.addStretch()
+            cols.addLayout(col, 1)
+        lay.addLayout(cols)
+        _note = QLabel("\u25e6 flavour attribute: not quality-scaled "
+                       "by generation; treat as personality, not skill.")
+        style_text(_note, "faint", 10, None,
+                   extra="background: transparent;")
+        lay.addWidget(_note)
 
     # -- health --------------------------------------------------------------------
 
@@ -669,21 +813,23 @@ class PlayerProfileScreen(BaseScreen):
         status = safe_call(lambda: _cu.injury_status(p), context='player_profile/_tab_health') if _cu else None
         if injured and status:
             lab = QLabel(f"\U0001F691 {status}")
-            lab.setStyleSheet("color: #f85149; font-weight: 700;")
+            style_text(lab, "danger", None, 700)
             lay.addWidget(lab)
         elif injured:
             lab = QLabel("\U0001F691 Injured")
-            lab.setStyleSheet("color: #f85149; font-weight: 700;")
+            style_text(lab, "danger", None, 700)
             lay.addWidget(lab)
         else:
             lab = QLabel("\u2705 Healthy")
-            lab.setStyleSheet("color: #3fb950; font-weight: 700;")
+            style_text(lab, "good", None, 700)
             lay.addWidget(lab)
 
-        prone = safe_call(lambda: getattr(p, "injury_proneness",
-                                      getattr(p, "injury_prone", 50)), 50, context='player_profile/_tab_health')
+        # Durability read through scout belief for non-own players
+        # (exact injury_proneness was a sealed-attribute leak).
         try:
-            prone = int(prone or 0)
+            from scouting_profiles import displayed_attribute as _dattr
+            prone = int(round(_dattr(p, "injury_proneness",
+                                     self._user_team())))
         except Exception:
             prone = 50
         dur = max(0, min(100, 100 - prone))
@@ -706,7 +852,7 @@ class PlayerProfileScreen(BaseScreen):
                 lay.addWidget(self._kv("Region", last_inj))
             if "concussion" in itype.lower():
                 lab = QLabel("\u26a0 Concussion protocol")
-                lab.setStyleSheet("color: #d29922; font-weight: 700;")
+                style_text(lab, "warn2", None, 700)
                 lay.addWidget(lab)
 
         lay.addWidget(self._section_title("Injury History"))
@@ -878,21 +1024,36 @@ class PlayerProfileScreen(BaseScreen):
             sections = self._basic_analytics(p, goalie)
         if lens_info:
             lay.addWidget(self._note(lens_info))
+        # Density: sections side-by-side, 21px rows, no redundant
+        # Metric/Value header -- whole tab fits without scrolling.
+        cols = QHBoxLayout()
+        cols.setSpacing(10)
         for title, rows in sections:
-            lay.addWidget(self._section_title(title))
+            col = QVBoxLayout()
+            col.setSpacing(3)
+            col.addWidget(self._section_title(title))
             table = QTableWidget()
             table.setColumnCount(2)
             table.setRowCount(len(rows))
-            table.setHorizontalHeaderLabels(["Metric", "Value"])
             table.verticalHeader().setVisible(False)
+            table.horizontalHeader().setVisible(False)
             table.setEditTriggers(QTableWidget.NoEditTriggers)
             table.horizontalHeader().setSectionResizeMode(
                 QHeaderView.Stretch)
+            table.verticalHeader().setDefaultSectionSize(22)
+            # Table font density: shared theme style.
             for r, (k, v, _gloss_text) in enumerate(rows):
-                table.setItem(r, 0, QTableWidgetItem(str(k)))
-                table.setItem(r, 1, QTableWidgetItem(str(v)))
-            table.setMaximumHeight(min(44 + 30 * len(rows), 420))
-            lay.addWidget(table)
+                ki = QTableWidgetItem(str(k))
+                ki.setForeground(QColor(TOKENS["muted"]))
+                table.setItem(r, 0, ki)
+                vi = QTableWidgetItem(str(v))
+                f = QFont(); f.setBold(True); vi.setFont(f)
+                table.setItem(r, 1, vi)
+            table.setFixedHeight(22 * len(rows) + 4)
+            col.addWidget(table)
+            col.addStretch()
+            cols.addLayout(col, 1)
+        lay.addLayout(cols)
 
         # shot tracking summary (real game tracking data)
         try:
@@ -940,14 +1101,13 @@ class PlayerProfileScreen(BaseScreen):
         ff = safe_call(lambda: rs.fan_favourite_score(p, team),
                    {}, context='player_profile/_tab_personality') or {} if rs else {}
         att_colors = {
-            "Volatile": "#f85149", "Fiery": "#d29922",
-            "Emotional": "#d29922", "Even-keeled": "#3fb950",
-            "Model professional": "#58a6ff",
+            "Volatile": TOKENS["danger"], "Fiery": TOKENS["warn2"],
+            "Emotional": TOKENS["warn2"], "Even-keeled": TOKENS["good"],
+            "Model professional": TOKENS["accent_light"],
         }
         if att:
             lab = QLabel(f"Attitude: {att}")
-            lab.setStyleSheet(
-                f"color: {att_colors.get(att, '#9aa3b2')}; font-weight: 700;")
+            style_text(lab, att_colors.get(att, TOKENS["muted"]), None, 700)
             lay.addWidget(lab)
         fans_tier = safe_call(lambda: ff.get("tier"), "", context='player_profile/_tab_personality')
         if fans_tier:
@@ -1092,11 +1252,11 @@ class PlayerProfileScreen(BaseScreen):
         if risk is not None:
             if risk >= 0.5:
                 lab = QLabel("Trade risk: HIGH")
-                lab.setStyleSheet("color: #f85149; font-weight: 700;")
+                style_text(lab, "danger", None, 700)
                 lay.addWidget(lab)
             elif risk >= 0.3:
                 lab = QLabel("Trade risk: elevated")
-                lab.setStyleSheet("color: #d29922; font-weight: 700;")
+                style_text(lab, "warn2", None, 700)
                 lay.addWidget(lab)
         friends = safe_call(lambda: rs.get_friends(p, roster), [], context='player_profile/_tab_dynamics') or []
         if friends:
@@ -1176,8 +1336,7 @@ class PlayerProfileScreen(BaseScreen):
             for s in seasons:
                 stints = by_season.get(s, [])
                 lab = QLabel(_history_season_label(s))
-                lab.setStyleSheet(
-                    "font-weight: 700; color: #c8d2e8; margin-top: 8px;")
+                style_text(lab, "text_soft", None, 700, extra="margin-top: 8px;")
                 lay.addWidget(lab)
                 for st in stints:
                     lay.addWidget(self._kv("", stint_line(st)))
@@ -1186,8 +1345,7 @@ class PlayerProfileScreen(BaseScreen):
                     lay.addWidget(self._note(tot))
             if live:
                 lab = QLabel("Current season")
-                lab.setStyleSheet(
-                    "font-weight: 700; color: #c8d2e8; margin-top: 8px;")
+                style_text(lab, "text_soft", None, 700, extra="margin-top: 8px;")
                 lay.addWidget(lab)
                 for st in live:
                     lay.addWidget(self._kv("", stint_line(st)))

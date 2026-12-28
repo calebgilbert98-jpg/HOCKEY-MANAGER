@@ -12,6 +12,7 @@ from .systems_common import (user_team, league_of, tone_color, heat_band,
                              explainer_label, section_title, no_game_label,
                              clear_layout)
 from .systems_common import systems_nav_bar
+from native_ui.theme import style_text
 
 
 class SystemsRivalryScreen(BaseScreen):
@@ -86,8 +87,7 @@ class SystemsRivalryScreen(BaseScreen):
         title = QLabel(f"{a}  vs  {b}")
         title.setObjectName("tile-title")
         band_lbl = QLabel(f"{band}  \u00b7  Intensity {intensity}")
-        band_lbl.setStyleSheet(
-            f"color: {tone_color(tone)}; font-size: 13px; font-weight: 700;")
+        style_text(band_lbl, tone_color(tone), 13, 700)
         meta_bits = [x for x in (kind, origin, date) if x]
         meta = QLabel("  \u00b7  ".join(meta_bits) +
                       (f"  \u00b7  Grudge {grudge}" if grudge else ""))

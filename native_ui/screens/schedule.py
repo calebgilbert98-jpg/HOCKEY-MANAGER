@@ -14,14 +14,18 @@ from datetime import date, datetime
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QComboBox, QTableWidget,
     QTableWidgetItem, QHeaderView, QMessageBox, QWidget, QLineEdit,
+    QVBoxLayout, QFrame, QSizePolicy,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QFont
 
-from .base import BaseScreen
+from .base import BaseScreen, dispose_widget, make_tiles, empty_state_panels
+from native_ui.theme import TOKENS, style_text
+from native_ui.team_colors import colors as _team_colors, mix as _mix
 from ..dialogs.boxscore import BoxscoreDialog
 from ..dialogs.daily_results import DailyResultsDialog
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
 
 
 # ----------------------------------------------------------------------
@@ -109,6 +113,29 @@ def _match_result(results, home_name, away_name):
     return None
 
 
+def _entry_preseason(entry, game_date=None):
+    """Actual preseason flag for a schedule entry (S1 fix).
+
+    Dict entries carry it; tuple entries may carry it in a trailing
+    dict; otherwise infer like GameManager does (September games are
+    preseason exhibitions). Hardcoding False here flushed watched /
+    quick-simmed preseason stats into season lines."""
+    try:
+        if isinstance(entry, dict):
+            if "preseason" in entry:
+                return bool(entry.get("preseason"))
+            game_date = game_date or entry.get("date")
+        elif isinstance(entry, tuple):
+            for extra in entry[3:]:
+                if isinstance(extra, dict) and "preseason" in extra:
+                    return bool(extra["preseason"])
+            game_date = game_date or (entry[0] if entry else None)
+        key = _date_key(game_date)
+        return bool(key is not None and key.month == 9)
+    except Exception:
+        return False
+
+
 def _schedule_entries(game):
     """Normalized schedule entries (tuple or dict formats)."""
     gm = _resolve_gm(game)
@@ -125,7 +152,7 @@ def _schedule_entries(game):
                     continue
                 yield {"date": item[0], "home_team": item[1],
                        "away_team": item[2], "event_type": "GAME",
-                       "preseason": False}
+                       "preseason": _entry_preseason(item)}
             elif isinstance(item, dict):
                 if item.get("event_type") == "NHL_EVENT":
                     continue
@@ -144,7 +171,8 @@ def _game_played_state(entry, game, by_date):
         hs = entry.get("home_score")
         aws = entry.get("away_score")
         if hs is not None and aws is not None:
-            return True, int(hs), int(aws), False, False
+            return (True, int(hs), int(aws), bool(entry.get("overtime")),
+                    bool(entry.get("shootout")))
     except Exception:
         pass
     try:
@@ -179,35 +207,85 @@ def _load_games(game):
 
     games, months = [], []
     seen_months = set()
+    # Beta9 perf: 1,344 entries x (date parse + 3 strftime + team
+    # name/abbr lookups) per refresh. ~177 distinct dates and 32
+    # teams: memoise the formatting/lookups within the pass (exact
+    # same strings), and resolve played state from the already-
+    # computed key/home/away instead of re-deriving them.
+    _fmt_cache = {}
+    _name_cache = {}
+    _abbr_cache = {}
+
+    def _fmt(key):
+        hit = _fmt_cache.get(key)
+        if hit is None:
+            hit = (key.isoformat(), key.strftime("%a %b %d"),
+                   key.strftime("%Y-%m"), key.strftime("%B %Y"))
+            _fmt_cache[key] = hit
+        return hit
+
+    def _name(t):
+        k = t if isinstance(t, str) else id(t)
+        hit = _name_cache.get(k)
+        if hit is None:
+            hit = _name_cache[k] = _team_name(t)
+        return hit
+
+    def _abbr_c(name):
+        hit = _abbr_cache.get(name)
+        if hit is None:
+            hit = _abbr_cache[name] = _abbr(name)
+        return hit
+
     for entry in _schedule_entries(game):
         try:
             gd = entry.get("date")
             key = _date_key(gd)
-            iso = _iso(gd)
-            home = _team_name(entry.get("home_team"))
-            away = _team_name(entry.get("away_team"))
+            home = _name(entry.get("home_team"))
+            away = _name(entry.get("away_team"))
             if not home or not away or home == "?" or away == "?":
                 continue
-            played, hs, aws, ot, so = _game_played_state(entry, game, by_date)
+            # _game_played_state inlined with precomputed key/names
+            hs0, aws0 = entry.get("home_score"), entry.get("away_score")
+            played = None
+            if hs0 is not None and aws0 is not None:
+                try:
+                    played, hs, aws, ot, so = (
+                        True, int(hs0), int(aws0),
+                        bool(entry.get("overtime")),
+                        bool(entry.get("shootout")))
+                except (TypeError, ValueError):
+                    played = None
+            if played is None:
+                r = _match_result(by_date.get(key, []), home, away) \
+                    if key is not None else None
+                if r is not None:
+                    played = True
+                    hs = int(r.get("home_score", 0) or 0)
+                    aws = int(r.get("away_score", 0) or 0)
+                    ot = bool(r.get("overtime"))
+                    so = bool(r.get("shootout"))
+                else:
+                    played, hs, aws, ot, so = False, None, None, False, False
             if key is not None:
-                month_label = key.strftime("%B %Y")
+                iso, date_label, month_key, month_label = _fmt(key)
                 if month_label not in seen_months:
                     seen_months.add(month_label)
-                    months.append({"label": month_label,
-                                   "key": key.strftime("%Y-%m")})
+                    months.append({"label": month_label, "key": month_key})
             else:
-                month_label = ""
+                iso, date_label, month_key, month_label = \
+                    _iso(gd), str(gd or ""), "", ""
             is_today = key is not None and today_key is not None and key == today_key
             is_past = key is not None and today_key is not None and key < today_key
             games.append({
                 "date_iso": iso,
-                "date_label": key.strftime("%a %m/%d") if key else str(gd or ""),
-                "month": key.strftime("%Y-%m") if key else "",
+                "date_label": date_label,
+                "month": month_key,
                 "month_label": month_label,
                 "home": home,
                 "away": away,
-                "home_abbr": _abbr(home),
-                "away_abbr": _abbr(away),
+                "home_abbr": _abbr_c(home),
+                "away_abbr": _abbr_c(away),
                 "played": played,
                 "home_score": hs,
                 "away_score": aws,
@@ -222,7 +300,91 @@ def _load_games(game):
         except Exception:
             continue
     games.sort(key=lambda g: (g["date_iso"] is None, g["date_iso"] or ""))
-    return {"user_team": my_name, "months": months, "games": games}
+    _enrich_games(game, games, my_name, today_key)
+    return {"user_team": my_name, "months": months, "games": games,
+            "today": today_key.isoformat() if today_key else ""}
+
+
+def _enrich_games(game, games, my_name, today_key):
+    """Lane H: records/pts/streak per club, rest days (B2B), result
+    from the user club's perspective, human status text. Mutates the
+    sorted game dicts in place; never raises."""
+    info = {}
+    try:
+        gm = _resolve_gm(game)
+        league = safe_call(lambda: getattr(gm, "league", None),
+                           context="schedule/enrich") or \
+            safe_call(lambda: getattr(game, "league", None),
+                      context="schedule/enrich")
+        for t in safe_call(lambda: list(getattr(league, "teams", None)
+                                        or []), [],
+                           context="schedule/enrich") or []:
+            try:
+                w = int(getattr(t, "wins", 0) or 0)
+                l = int(getattr(t, "losses", 0) or 0)
+                otl = int(getattr(t, "ot_losses", 0)
+                          or getattr(t, "otl", 0) or 0)
+                info[_team_name(t)] = {
+                    "rec": f"{w}-{l}-{otl}", "pts": 2 * w + otl,
+                    "gp": w + l + otl,
+                    "streak": str(getattr(t, "streak", "") or ""),
+                    "division": str(getattr(t, "division", "") or ""),
+                }
+            except Exception:
+                continue
+    except Exception:
+        pass
+    last = {}
+    for g in games:
+        try:
+            key = _date_key(g.get("date_iso"))
+            for side in ("home", "away"):
+                ti = info.get(g[side], {})
+                g[f"{side}_rec"] = ti.get("rec", "")
+                g[f"{side}_pts"] = ti.get("pts", 0)
+                g[f"{side}_streak"] = ti.get("streak", "")
+                g[f"{side}_division"] = ti.get("division", "")
+                prev = last.get(g[side])
+                g[f"{side}_rest"] = ((key - prev).days - 1
+                                     if key and prev else None)
+            if key:
+                last[g["home"]] = key
+                last[g["away"]] = key
+            g["days_until"] = ((key - today_key).days
+                               if key and today_key else None)
+            # result: W/L/OTL for the user club, winner abbr otherwise
+            g["result"] = ""
+            if g["played"]:
+                hs, aws = g["home_score"], g["away_score"]
+                winner = g["home"] if hs > aws else g["away"]
+                if g["is_user"]:
+                    if winner == my_name:
+                        g["result"] = "W"
+                    elif g["overtime"] or g["shootout"]:
+                        g["result"] = "OTL"
+                    else:
+                        g["result"] = "L"
+                else:
+                    g["result"] = _abbr(winner)
+            # human status (was "Scheduled · Pre" x25, tester defect 12)
+            du = g["days_until"]
+            if g["played"]:
+                g["status_text"] = "Final" + (" · Pre" if g["preseason"]
+                                              else "")
+            elif du is not None and du < 0:
+                g["status_text"] = "Missed"
+            elif du == 0:
+                g["status_text"] = "Today"
+            elif g["preseason"]:
+                g["status_text"] = "Preseason"
+            elif du == 1:
+                g["status_text"] = "Tomorrow"
+            elif du is not None:
+                g["status_text"] = f"In {du}d"
+            else:
+                g["status_text"] = "Upcoming"
+        except Exception:
+            continue
 
 
 def _sim_missed_game(game, date_iso, home_name, away_name):
@@ -241,11 +403,13 @@ def _sim_missed_game(game, date_iso, home_name, away_name):
         if found is None:
             return
         entry, home_team, away_team = found
+        preseason = _entry_preseason(entry, gdate)
         sim, winner, loser, scores, events, notable, went_ot, went_so = \
-            _run_missed_sim(gm, gdate, home_team, away_team)
+            _run_missed_sim(gm, gdate, home_team, away_team,
+                            preseason=preseason)
         _record_missed_result(game, gm, gdate, home_team, away_team, sim,
                               winner, loser, scores, events, notable,
-                              went_ot, went_so)
+                              went_ot, went_so, preseason=preseason)
         _finalize_missed_game(game, gm, gdate, entry, sim,
                               home_name, away_name, scores)
     except Exception:
@@ -339,7 +503,7 @@ def _find_missed_entry(game, league, gdate, home_name, away_name):
     return entry, home_team, away_team
 
 
-def _run_missed_sim(gm, gdate, home_team, away_team):
+def _run_missed_sim(gm, gdate, home_team, away_team, preseason=False):
     """Run the grudge-week pre-game hook and the GameSim.
     
     Extracted phase of _sim_missed_game. Returns (sim, winner, loser,
@@ -355,7 +519,7 @@ def _run_missed_sim(gm, gdate, home_team, away_team):
     except Exception:
         pass
     from simulation import GameSim
-    sim = GameSim(home_team, away_team)
+    sim = GameSim(home_team, away_team, preseason=bool(preseason))
     winner, loser, scores, events, notable = sim.run()
     home_score = int(scores[0] or 0)
     away_score = int(scores[1] or 0)
@@ -370,7 +534,7 @@ def _run_missed_sim(gm, gdate, home_team, away_team):
             went_ot, went_so)
 
 
-def _record_missed_result(game, gm, gdate, home_team, away_team, sim, winner, loser, scores, events, notable, went_ot, went_so):
+def _record_missed_result(game, gm, gdate, home_team, away_team, sim, winner, loser, scores, events, notable, went_ot, went_so, preseason=False):
     """GP credit + narrative hooks, then the canonical result call (extracted phase)."""
     home_score, away_score = scores
     # Career NHL GP credit -- the day-sim path credits every rostered
@@ -380,7 +544,7 @@ def _record_missed_result(game, gm, gdate, home_team, away_team, sim, winner, lo
     try:
         _credit = getattr(gm, "_credit_nhl_games_played", None)
         if callable(_credit):
-            _credit(home_team, away_team, preseason=False)
+            _credit(home_team, away_team, preseason=bool(preseason))
     except Exception:
         pass
     # Narrative post-game hook (canonical day-sim order): the quick-sim
@@ -415,7 +579,7 @@ def _record_missed_result(game, gm, gdate, home_team, away_team, sim, winner, lo
     if callable(_proc):
         _proc(gdate, home_team, away_team, winner, loser,
               (home_score, away_score), events, notable, sim,
-              stats_from_events=False, preseason=False)
+              stats_from_events=False, preseason=bool(preseason))
     else:
         # Fallback: the game manager predates the canonical API. Record
         # the raw sim output so the game is never dropped.
@@ -474,72 +638,147 @@ class _SortItem(QTableWidgetItem):
         try:
             return self.data(Qt.UserRole) < other.data(Qt.UserRole)
         except Exception:
-            return super().__lt__(other)
+            return self.text() < other.text()
 
 
 class ScheduleScreen(BaseScreen):
-    """Full season schedule with per-game actions. title: SCHEDULE."""
+    """Full season schedule with per-game actions. title: SCHEDULE.
+
+    Lane H redesign (Caleb + tester defect 12): was 5 sparse columns,
+    abbreviations only, "Scheduled · Pre" repeated, dash actions, and a
+    matchup column 60% empty. Now: summary tiles (record/form/next/
+    splits), full team names in club colours with records, rest/B2B,
+    streaks, W/L/OTL result, human status, and a real action on every
+    user game (Box Score / Watch+Quick / Simulate / Lines)."""
 
     title = "Schedule"
+    _COLS = ["Date", "Away", "Home", "Rest", "Form", "Score",
+             "Result", "Status", "Action"]
+    _FILTERS = [("all", "All"), ("results", "Results"),
+                ("upcoming", "Upcoming"), ("home", "Home"),
+                ("away", "Away")]
 
     def _build_body(self):
-        self._tab = "mine"   # 'mine' | 'league'
+        try:
+            from .settings import get_setting
+            self._tab = "mine" if get_setting(
+                "game_results", "show_user_team_only", True) else "league"
+        except Exception:
+            self._tab = "mine"   # 'mine' | 'league'
         self._month = "all"
-        self._team_query = ""  # lowercase substring matched vs home/away
+        self._team_query = ""
+        self._view_filter = "all"
         self._data = {"user_team": "", "months": [], "games": []}
+        self._scroll_to_today = True
+
+        # Summary tiles (record / form / next / splits / workload)
+        self._tiles_wrap = QWidget()
+        self._tiles_wrap.setMinimumWidth(0)
+        self._tiles_wrap.setSizePolicy(QSizePolicy.Ignored,
+                                       QSizePolicy.Preferred)
+        self._tiles_layout = QVBoxLayout(self._tiles_wrap)
+        self._tiles_layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._tiles_wrap)
 
         # Controls row
         controls = QHBoxLayout()
+        controls.setSpacing(6)
         self._tab_mine = QPushButton("My Team")
-        self._tab_mine.setCheckable(True)
-        self._tab_mine.setChecked(True)
-        self._tab_mine.setObjectName("primary-btn")
-        self._tab_mine.setCursor(Qt.PointingHandCursor)
-        self._tab_mine.clicked.connect(lambda: self._set_tab("mine"))
         self._tab_league = QPushButton("League")
-        self._tab_league.setCheckable(True)
-        self._tab_league.setCursor(Qt.PointingHandCursor)
-        self._tab_league.clicked.connect(lambda: self._set_tab("league"))
-        controls.addWidget(self._tab_mine)
-        controls.addWidget(self._tab_league)
-        controls.addSpacing(16)
-
+        for btn, tab in ((self._tab_mine, "mine"),
+                         (self._tab_league, "league")):
+            btn.setCheckable(True)
+            btn.setChecked(self._tab == tab)
+            btn.setObjectName("primary-btn" if self._tab == tab else "")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, t=tab: self._set_tab(t))
+            controls.addWidget(btn)
+        controls.addSpacing(10)
+        self._filter_btns = {}
+        for key, label in self._FILTERS:
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setChecked(key == "all")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(f"Show {label.lower()} games")
+            b.clicked.connect(
+                lambda _=False, k=key: self._set_filter(k))
+            self._filter_btns[key] = b
+            controls.addWidget(b)
+        controls.addSpacing(10)
         controls.addWidget(QLabel("Month:"))
         self._month_combo = QComboBox()
         self._month_combo.addItem("All", "all")
-        self._month_combo.currentIndexChanged.connect(self._on_month_changed)
+        self._month_combo.currentIndexChanged.connect(
+            self._on_month_changed)
         controls.addWidget(self._month_combo)
-        controls.addSpacing(16)
-
         controls.addWidget(QLabel("Team:"))
         self._team_search = QLineEdit()
         self._team_search.setPlaceholderText("Search team…")
         self._team_search.setClearButtonEnabled(True)
+        self._team_search.setMinimumWidth(90)
         self._team_search.textChanged.connect(self._on_team_search)
         controls.addWidget(self._team_search)
-
         controls.addStretch()
         self._count_label = QLabel("")
-        self._count_label.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        self._count_label.setMinimumWidth(0)
+        self._count_label.setSizePolicy(QSizePolicy.Ignored,
+                                        QSizePolicy.Preferred)
+        style_text(self._count_label, TOKENS['muted2'], 12)
         controls.addWidget(self._count_label)
         self._layout.addLayout(controls)
 
-        # Table
-        self._table = QTableWidget(0, 5)
-        self._table.setHorizontalHeaderLabels(
-            ["Date", "Matchup", "Score", "Status", "Action"])
-        self._table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.Stretch)
+        # Table: dense, club-coloured, numeric sort keys everywhere
+        self._table = QTableWidget(0, len(self._COLS))
+        self._table.setHorizontalHeaderLabels(self._COLS)
+        hdr = self._table.horizontalHeader()
+        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        hdr.setSectionResizeMode(2, QHeaderView.Stretch)
+        for col, w in ((0, 92), (3, 70), (4, 80), (5, 78), (6, 54),
+                       (7, 86), (8, 150)):
+            self._table.setColumnWidth(col, w)
+        self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._table.setAlternatingRowColors(True)
+        self._table.setSelectionBehavior(QTableWidget.SelectRows)
         self._table.verticalHeader().setVisible(False)
+        # 25px rows: in-cell Watch/Box Score buttons need the
+        # extra height over the shared 22px table density.
+        self._table.verticalHeader().setDefaultSectionSize(25)
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._table.setSortingEnabled(True)
+        hdr.setMinimumSectionSize(30)
+        self._table.setMinimumWidth(0)
+        self._table.setSizePolicy(QSizePolicy.Ignored,
+                                  QSizePolicy.Expanding)
+        # Table font/header density: shared theme style.
+        self._user_sorted = False
+        hdr.sortIndicatorChanged.connect(self._on_user_sort)
+        self._table.cellClicked.connect(self._on_cell_clicked)
         self._layout.addWidget(self._table, 1)
 
         self._empty = QLabel("No games match this filter.")
         self._empty.setAlignment(Qt.AlignCenter)
-        self._empty.setStyleSheet("color: #6b7488; font-size: 14px;")
+        style_text(self._empty, TOKENS['faint'], 14)
         self._empty.hide()
         self._layout.addWidget(self._empty)
+        self._empty_panels = QWidget()
+        self._empty_panels.hide()
+        self._layout.addWidget(self._empty_panels)
+
+        self._footer = QLabel("")
+        self._footer.setWordWrap(True)
+        style_text(self._footer, TOKENS['muted2'], 12)
+        self._layout.addWidget(self._footer)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Narrow window: drop Form/Rest before anything can h-scroll.
+        try:
+            w = self.width()
+            self._table.setColumnHidden(4, w < 980)
+            self._table.setColumnHidden(3, w < 860)
+        except Exception:
+            pass
 
     # -- data ---------------------------------------------------------
 
@@ -549,7 +788,9 @@ class ScheduleScreen(BaseScreen):
         except Exception as e:
             print(f"[schedule] load failed: {e}")
             self._data = {"user_team": "", "months": [], "games": []}
+        self._scroll_to_today = True
         self._rebuild_months()
+        self._render_summary()
         self._render()
 
     def _rebuild_months(self):
@@ -566,10 +807,20 @@ class ScheduleScreen(BaseScreen):
 
     def _filtered(self):
         rows = list(self._data["games"])
+        my = self._data.get("user_team", "")
         if self._tab == "mine":
             rows = [g for g in rows if g["is_user"]]
         if self._month != "all":
             rows = [g for g in rows if g["month"] == self._month]
+        f = self._view_filter
+        if f == "results":
+            rows = [g for g in rows if g["played"]]
+        elif f == "upcoming":
+            rows = [g for g in rows if not g["played"]]
+        elif f == "home":
+            rows = [g for g in rows if g["home"] == my]
+        elif f == "away":
+            rows = [g for g in rows if g["away"] == my]
         q = (self._team_query or "").strip().lower()
         if q:
             rows = [g for g in rows
@@ -580,6 +831,91 @@ class ScheduleScreen(BaseScreen):
         self._team_query = text or ""
         self._render()
 
+    def _set_filter(self, key):
+        self._view_filter = key
+        for k, b in self._filter_btns.items():
+            b.setChecked(k == key)
+        self._render()
+
+    # -- summary --------------------------------------------------------
+
+    def _render_summary(self):
+        games = [g for g in self._data["games"] if g["is_user"]]
+        my = self._data.get("user_team", "")
+        accent = _team_colors(my)["primary"] if my else TOKENS["accent"]
+        played = [g for g in games if g["played"] and not g["preseason"]]
+        w = sum(1 for g in played if g["result"] == "W")
+        l = sum(1 for g in played if g["result"] == "L")
+        otl = sum(1 for g in played if g["result"] == "OTL")
+        pts = 2 * w + otl
+        last10 = played[-10:]
+        l10 = (f"{sum(1 for g in last10 if g['result'] == 'W')}-"
+               f"{sum(1 for g in last10 if g['result'] == 'L')}-"
+               f"{sum(1 for g in last10 if g['result'] == 'OTL')}")
+        streak = ""
+        for g in reversed(played):
+            if not streak:
+                streak = g["result"]
+                n = 1
+            elif g["result"] == streak:
+                n += 1
+            else:
+                break
+        streak_txt = f"{streak}{n}" if played else "—"
+        nxt = next((g for g in games if not g["played"]
+                    and (g.get("days_until") is None
+                         or g["days_until"] >= 0)), None)
+        if nxt:
+            opp = nxt["away"] if nxt["home"] == my else nxt["home"]
+            ha = "vs" if nxt["home"] == my else "@"
+            next_txt = f"{ha} {_abbr(opp)} {nxt['date_label'][4:]}"
+            rest = (nxt.get("home_rest") if nxt["home"] == my
+                    else nxt.get("away_rest"))
+            next_sub = ("B2B" if rest == 0 else
+                        f"{rest}d rest" if rest is not None else "")
+        else:
+            next_txt, next_sub = "—", ""
+        home = [g for g in played if g["home"] == my]
+        away = [g for g in played if g["away"] == my]
+        def split(rows):
+            return (f"{sum(1 for g in rows if g['result'] == 'W')}-"
+                    f"{sum(1 for g in rows if g['result'] == 'L')}-"
+                    f"{sum(1 for g in rows if g['result'] == 'OTL')}")
+        upcoming = [g for g in games if not g["played"]
+                    and (g.get("days_until") or 0) >= 0]
+        b2b = sum(1 for g in upcoming
+                  if (g.get("home_rest") if g["home"] == my
+                      else g.get("away_rest")) == 0)
+        gf = sum(g["home_score"] if g["home"] == my else g["away_score"]
+                 for g in played)
+        ga = sum(g["away_score"] if g["home"] == my else g["home_score"]
+                 for g in played)
+        tiles = [
+            (f"Record · {pts} pts", f"{w}-{l}-{otl}"),
+            (f"Last 10 · streak {streak_txt}", l10 if played else "—"),
+            (f"Next game{(' · ' + next_sub) if next_sub else ''}",
+             next_txt),
+            ("Home / Away", f"{split(home)} / {split(away)}"),
+            (f"Goals {gf}-{ga} · {b2b} B2B left",
+             f"{gf - ga:+d}" if played else "—"),
+        ]
+        while self._tiles_layout.count():
+            item = self._tiles_layout.takeAt(0)
+            if item.layout():
+                from .base import clear_layout
+                clear_layout(item.layout())
+            elif item.widget():
+                dispose_widget(item.widget())
+        self._tiles_layout.addLayout(make_tiles(tiles, accent))
+        for card in self._tiles_wrap.findChildren(QFrame):
+            card.setMinimumWidth(0)
+            card.setSizePolicy(QSizePolicy.Ignored,
+                               QSizePolicy.Preferred)
+        for lab in self._tiles_wrap.findChildren(QLabel):
+            lab.setMinimumWidth(0)
+            lab.setSizePolicy(QSizePolicy.Ignored,
+                              QSizePolicy.Preferred)
+
     # -- render --------------------------------------------------------
 
     def _set_tab(self, tab):
@@ -587,40 +923,117 @@ class ScheduleScreen(BaseScreen):
         self._tab_mine.setChecked(tab == "mine")
         self._tab_league.setChecked(tab == "league")
         self._tab_mine.setObjectName("primary-btn" if tab == "mine" else "")
-        self._tab_league.setObjectName("primary-btn" if tab == "league" else "")
-        self._tab_mine.style().unpolish(self._tab_mine)
-        self._tab_mine.style().polish(self._tab_mine)
-        self._tab_league.style().unpolish(self._tab_league)
-        self._tab_league.style().polish(self._tab_league)
+        self._tab_league.setObjectName(
+            "primary-btn" if tab == "league" else "")
+        for b in (self._tab_mine, self._tab_league):
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self._scroll_to_today = True
         self._render()
 
     def _on_month_changed(self):
         self._month = self._month_combo.currentData() or "all"
         self._render()
 
+    def _team_item(self, g, side, my):
+        name = g[side]
+        rec = g.get(f"{side}_rec", "")
+        txt = f"▮ {g[f'{side}_abbr']}  {name}"
+        if rec and rec != "0-0-0":
+            txt += f"  ({rec})"
+        item = _SortItem(txt, name.lower())
+        item.setData(Qt.UserRole + 1, name)  # name-actions resolution
+        c = _team_colors(name)
+        item.setForeground(QColor(_mix(c["primary"], "#ffffff", 0.45)))
+        item.setToolTip(
+            f"{name} · {rec or '0-0-0'} · {g.get(f'{side}_pts', 0)} pts"
+            + (f" · {g[f'{side}_division']}"
+               if g.get(f"{side}_division") else "")
+            + "\nClick: open team · Right-click: menu")
+        played = g["played"]
+        if played:
+            won = (g["home_score"] > g["away_score"]) == (side == "home")
+            f = QFont()
+            f.setBold(won or name == my)
+            item.setFont(f)
+            if not won:
+                item.setForeground(QColor(TOKENS["muted2"]))
+        elif name == my:
+            f = QFont(); f.setBold(True); item.setFont(f)
+            item.setForeground(QColor(TOKENS["text_strong"]))
+        return item
+
     def _render(self):
         rows = self._filtered()
-        played = sum(1 for g in self._data["games"] if g["played"])
-        label = (f"{len(self._data['games'])} games · {played} played")
+        try:
+            from .settings import get_setting
+            _max = str(get_setting(
+                "game_results", "max_games_display", "All"))
+            if _max.isdigit() and self._tab == "league":
+                rows = rows[:int(_max)]
+        except Exception:
+            pass
+        played = sum(1 for g in rows if g["played"])
+        label = f"{len(rows)} games · {played} played"
         if self._tab == "mine" and self._data["user_team"]:
             label += f" · {self._data['user_team']}"
         self._count_label.setText(label)
         self._empty.setVisible(not rows)
+        if not rows and not self._empty_panels.isVisible():
+            try:
+                lay = QVBoxLayout(self._empty_panels)
+                lay.setContentsMargins(0, 0, 0, 0)
+                lay.addWidget(empty_state_panels(self.game))
+            except Exception:
+                pass
+        self._empty_panels.setVisible(not rows)
+        self._render_footer(rows)
 
+        my = self._data.get("user_team", "")
+        my_soft = QColor(_team_colors(my)["soft"]) if my else None
         table = self._table
+        hdr = table.horizontalHeader()
+        if getattr(self, "_user_sorted", False):
+            sort_col, sort_order = (hdr.sortIndicatorSection(),
+                                    hdr.sortIndicatorOrder())
+        else:
+            sort_col, sort_order = 0, Qt.AscendingOrder
         table.setSortingEnabled(False)
-        table.setRowCount(0)
         table.setRowCount(len(rows))
         for i, g in enumerate(rows):
-            # Date
             d_item = _SortItem(g["date_label"], g["date_iso"] or "")
+            d_item.setData(Qt.UserRole + 2, g)
+            d_item.setToolTip(g["date_iso"] or "")
+            if g["is_today"]:
+                f = QFont(); f.setBold(True); d_item.setFont(f)
+                d_item.setForeground(QColor(TOKENS["gold2"]))
+            elif g["played"]:
+                d_item.setForeground(QColor(TOKENS["muted2"]))
             table.setItem(i, 0, d_item)
-            # Matchup
-            matchup = f"{g['away_abbr']} @ {g['home_abbr']}"
-            m_item = _SortItem(matchup,
-                               (g["away"] + " " + g["home"]).lower())
-            m_item.setToolTip(f"{g['away']} @ {g['home']}")
-            table.setItem(i, 1, m_item)
+            table.setItem(i, 1, self._team_item(g, "away", my))
+            table.setItem(i, 2, self._team_item(g, "home", my))
+            # Rest (away–home; B2B flagged)
+            ar, hr = g.get("away_rest"), g.get("home_rest")
+            def _rest_txt(r):
+                return "—" if r is None else ("B2B" if r == 0 else f"{r}d")
+            rest_item = _SortItem(
+                f"{_rest_txt(ar)} – {_rest_txt(hr)}",
+                min([r for r in (ar, hr) if r is not None], default=99))
+            rest_item.setTextAlignment(Qt.AlignCenter)
+            rest_item.setToolTip("Rest days before this game "
+                                 "(away – home); B2B = back-to-back")
+            if ar == 0 or hr == 0:
+                rest_item.setForeground(QColor(TOKENS["warn2"]))
+                f = QFont(); f.setBold(True); rest_item.setFont(f)
+            table.setItem(i, 3, rest_item)
+            # Form (streaks away / home)
+            form_txt = " / ".join(
+                s or "—" for s in (g.get("away_streak"),
+                                   g.get("home_streak")))
+            form_item = _SortItem(form_txt, form_txt)
+            form_item.setTextAlignment(Qt.AlignCenter)
+            form_item.setForeground(QColor(TOKENS["muted"]))
+            table.setItem(i, 4, form_item)
             # Score
             if g["played"]:
                 score_txt = f"{g['away_score']} – {g['home_score']}"
@@ -628,59 +1041,253 @@ class ScheduleScreen(BaseScreen):
                     score_txt += " SO"
                 elif g["overtime"]:
                     score_txt += " OT"
-                s_item = _SortItem(score_txt, g["away_score"] + g["home_score"])
+                s_item = _SortItem(score_txt,
+                                   g["away_score"] + g["home_score"])
+                f = QFont(); f.setBold(True); s_item.setFont(f)
             else:
-                s_item = _SortItem("–", -1)
+                s_item = _SortItem("vs", -1)
+                s_item.setForeground(QColor(TOKENS["faint"]))
             s_item.setTextAlignment(Qt.AlignCenter)
-            table.setItem(i, 2, s_item)
+            table.setItem(i, 5, s_item)
+            # Result
+            res = g.get("result", "")
+            r_item = _SortItem(res or "—",
+                               {"W": 0, "OTL": 1, "L": 2}.get(res, 3))
+            r_item.setTextAlignment(Qt.AlignCenter)
+            if res == "W":
+                r_item.setForeground(QColor(TOKENS["good"]))
+                f = QFont(); f.setBold(True); r_item.setFont(f)
+            elif res == "L":
+                r_item.setForeground(QColor(TOKENS["danger_light"]))
+            elif res == "OTL":
+                r_item.setForeground(QColor(TOKENS["gold2"]))
+            else:
+                r_item.setForeground(QColor(TOKENS["muted"]))
+            table.setItem(i, 6, r_item)
             # Status
-            status_txt = g["status"]
-            if g["preseason"] and not g["played"]:
-                status_txt += " · Pre"
+            st_txt = g.get("status_text") or g["status"]
             st_item = _SortItem(
-                status_txt,
-                (0 if g["played"] else 1 if g["is_today"] else 2
-                 if g["is_past"] else 3, g["status"]))
+                st_txt,
+                (0 if g["played"] else 1 if g["is_today"] else 2,
+                 g["date_iso"] or ""))
             st_item.setTextAlignment(Qt.AlignCenter)
             if g["played"]:
-                st_item.setForeground(QColor("#34d399"))
+                st_item.setForeground(QColor(TOKENS["muted2"]))
             elif g["is_today"]:
-                st_item.setForeground(QColor("#e8b923"))
-            table.setItem(i, 3, st_item)
-            # Action
-            table.setCellWidget(i, 4, self._make_action_cell(g))
+                st_item.setForeground(QColor(TOKENS["gold2"]))
+                f = QFont(); f.setBold(True); st_item.setFont(f)
+            elif st_txt == "Missed":
+                st_item.setForeground(QColor(TOKENS["danger_light"]))
+            table.setItem(i, 7, st_item)
+            self._set_action_cell(i, g)
+            # Row wash: today strongest, user games in league view
+            if g["is_today"] and g["is_user"]:
+                bg = QColor(TOKENS["selection"])
+            elif g["is_user"] and self._tab == "league" and my_soft:
+                bg = my_soft
+            else:
+                bg = None
+            if bg is not None:
+                for c in range(table.columnCount()):
+                    it = table.item(i, c)
+                    if it is not None:
+                        it.setBackground(bg)
         table.setSortingEnabled(True)
+        self._rendering = True
+        try:
+            table.sortByColumn(sort_col, sort_order)
+        finally:
+            self._rendering = False
+        self._rebuild_action_cells()
+        if self._scroll_to_today and not self._user_sorted:
+            self._scroll_to_today = False
+            for r in range(table.rowCount()):
+                it = table.item(r, 0)
+                g = it.data(Qt.UserRole + 2) if it else None
+                if g and not g["played"] and \
+                        (g.get("days_until") is None
+                         or g["days_until"] >= 0):
+                    table.scrollTo(table.model().index(
+                        max(0, r - 3), 0))
+                    break
+
+    def _render_footer(self, rows):
+        my = self._data.get("user_team", "")
+        upcoming = [g for g in self._data["games"]
+                    if g["is_user"] and not g["played"]
+                    and (g.get("days_until") or 0) >= 0][:5]
+        if not upcoming or not my:
+            self._footer.setText(
+                "Click a team name to open that club · right-click for "
+                "menu · Box Score on played games.")
+            return
+        bits = []
+        for g in upcoming:
+            opp = g["away"] if g["home"] == my else g["home"]
+            ha = "vs" if g["home"] == my else "@"
+            pts = g.get("away_pts" if g["home"] == my else "home_pts", 0)
+            bits.append(f"{ha} {_abbr(opp)} ({pts} pts)")
+        self._footer.setText(
+            "Next 5: " + "  ·  ".join(bits)
+            + "   |   Click a team name to open that club · "
+              "right-click for menu.")
+
+    def _on_cell_clicked(self, row, col):
+        """Name click (EHM): Away/Home cell opens that club. Back via
+        the main-window back button / Alt+Left."""
+        if col not in (1, 2):
+            return
+        item = self._table.item(row, col)
+        name = item.data(Qt.UserRole + 1) if item else None
+        if not name:
+            return
+        try:
+            self.main_window.open_team(name)
+        except Exception:
+            try:
+                self.navigate_to("team")
+            except Exception:
+                pass
+
+    def _on_user_sort(self, *_args):
+        if not getattr(self, "_rendering", False):
+            self._user_sorted = True
+        self._rebuild_action_cells()
+
+    def _rebuild_action_cells(self, *_args):
+        """Cell widgets don't follow sorted rows: rebind Action from
+        the game dict stored on each row's date item (else Watch/Box
+        Score ends up on the wrong game after a header sort)."""
+        from PySide6.QtCore import QTimer
+        def rebuild():
+            table = self._table
+            for r in range(table.rowCount()):
+                item = table.item(r, 0)
+                g = item.data(Qt.UserRole + 2) if item else None
+                if g is not None:
+                    self._set_action_cell(r, g)
+        QTimer.singleShot(0, rebuild)
+
+    @staticmethod
+    def _action_key(g):
+        return (g.get("date_iso"), g.get("home"), g.get("away"),
+                bool(g.get("played")), bool(g.get("is_today")),
+                bool(g.get("is_past")), bool(g.get("is_user")),
+                g.get("days_until"))
+
+    @staticmethod
+    def _action_kind(g):
+        if g["played"] and g["date_iso"]:
+            return "box"
+        if g["is_today"] and g["is_user"] and not g["played"]:
+            return "watch"
+        if not g["played"] and g["is_past"] and g["date_iso"]:
+            return "sim"
+        if g["is_user"] and not g["played"]:
+            return "lines"  # future user game: prep, not a dash
+        return "when"
+
+    def _bind_action_cell(self, wrap, g):
+        buttons = getattr(wrap, "_action_buttons", [])
+        if getattr(wrap, "_action_key", None) is not None:
+            for btn in buttons:
+                try:
+                    btn.clicked.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+        wrap._action_key = self._action_key(g)
+        kind = wrap._action_kind
+        if kind == "box" and buttons:
+            buttons[0].clicked.connect(
+                lambda _=False, gg=g: self._open_boxscore(gg))
+        elif kind == "watch" and len(buttons) >= 2:
+            buttons[0].clicked.connect(
+                lambda _=False, gg=g: self._watch_game(gg))
+            buttons[1].clicked.connect(
+                lambda _=False, gg=g: self._quick_sim(gg))
+        elif kind == "sim" and buttons:
+            buttons[0].clicked.connect(
+                lambda _=False, gg=g: self._sim_game(gg))
+        elif kind == "lines" and buttons:
+            buttons[0].clicked.connect(
+                lambda _=False: self.navigate_to("lines"))
+            if len(buttons) > 1:
+                opp = (g["away"] if g["home"] ==
+                       self._data.get("user_team") else g["home"])
+                buttons[1].clicked.connect(
+                    lambda _=False, o=opp: self._open_team(o))
+
+    def _set_action_cell(self, r, g):
+        table = self._table
+        old = table.cellWidget(r, 8)
+        if old is not None and \
+                getattr(old, "_action_key", None) == self._action_key(g):
+            return
+        if old is not None and \
+                getattr(old, "_action_kind", None) == self._action_kind(g):
+            self._bind_action_cell(old, g)
+            return
+        wrap = self._make_action_cell(g)
+        if old is not None:
+            # Qt owns/deletes the replaced cell widget.
+            table.removeCellWidget(r, 8)
+        table.setCellWidget(r, 8, wrap)
+
+    def _open_team(self, name):
+        try:
+            self.main_window.open_team(name)
+        except Exception:
+            self.navigate_to("team")
 
     def _make_action_cell(self, g):
         wrap = QWidget()
+        wrap._action_kind = self._action_kind(g)
+        wrap._action_buttons = []
         layout = QHBoxLayout(wrap)
-        layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(6)
-        if g["played"] and g["date_iso"]:
-            btn = QPushButton("Box Score")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(lambda _=False, gg=g: self._open_boxscore(gg))
-            layout.addWidget(btn)
-        elif g["is_today"] and g["is_user"] and not g["played"]:
-            watch = QPushButton("Watch")
-            watch.setObjectName("primary-btn")
-            watch.setCursor(Qt.PointingHandCursor)
-            watch.clicked.connect(lambda _=False, gg=g: self._watch_game(gg))
-            quick = QPushButton("Quick")
-            quick.setCursor(Qt.PointingHandCursor)
-            quick.clicked.connect(lambda _=False, gg=g: self._quick_sim(gg))
-            layout.addWidget(watch)
-            layout.addWidget(quick)
-        elif not g["played"] and g["is_past"] and g["date_iso"]:
-            btn = QPushButton("Simulate")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(lambda _=False, gg=g: self._sim_game(gg))
-            layout.addWidget(btn)
+        layout.setContentsMargins(3, 1, 3, 1)
+        layout.setSpacing(4)
+
+        def btn(text, primary=False, tip=""):
+            b = QPushButton(text)
+            if primary:
+                b.setObjectName("primary-btn")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(
+                "QPushButton { padding: 2px 8px; font-size: 11.5px; }"
+                "QPushButton#primary-btn { padding: 2px 10px;"
+                " font-size: 11.5px; }")
+            if tip:
+                b.setToolTip(tip)
+            layout.addWidget(b)
+            wrap._action_buttons.append(b)
+            return b
+
+        kind = wrap._action_kind
+        if kind == "box":
+            btn("Box Score", tip="Open the box score for this game")
+        elif kind == "watch":
+            btn("Watch", primary=True, tip="Watch today's game live")
+            btn("Quick", tip="Quick-sim today (advances the day)")
+        elif kind == "sim":
+            btn("Simulate", tip="This game was never played — "
+                                "simulate it now and record the result")
+        elif kind == "lines":
+            du = g.get("days_until")
+            when = ("tomorrow" if du == 1 else
+                    f"in {du}d" if du else "upcoming")
+            btn("Lines", tip=f"Set your lines for this game ({when})")
+            btn("Scout", tip="Open the opponent's team page")
         else:
-            lbl = QLabel("–")
+            du = g.get("days_until")
+            txt = ("tomorrow" if du == 1 else
+                   f"in {du}d" if du is not None and du > 1 else
+                   "today" if du == 0 else "—")
+            lbl = QLabel(txt)
             lbl.setAlignment(Qt.AlignCenter)
-            lbl.setStyleSheet("color: #6b7488;")
+            lbl.setToolTip("League game — sims when you advance the day")
+            style_text(lbl, TOKENS['muted2'], 11.5)
             layout.addWidget(lbl)
+        self._bind_action_cell(wrap, g)
         return wrap
 
     # -- actions -------------------------------------------------------
@@ -689,9 +1296,9 @@ class ScheduleScreen(BaseScreen):
         try:
             dlg = BoxscoreDialog(self.game, parent=self)
             dlg.set_game(g["date_iso"], g["home"], g["away"])
-            dlg.exec()
+            modal.exec_dialog(dlg)
         except Exception as e:
-            QMessageBox.warning(self, "Box Score",
+            modal.warning(self, "Box Score",
                                 f"Could not open the box score: {e}")
 
     def _watch_game(self, g):
@@ -718,12 +1325,12 @@ class ScheduleScreen(BaseScreen):
             if inner is not None and hasattr(inner, "_start"):
                 inner._start()
         except Exception as e:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Watch",
                 f"Could not open the Watch screen: {e}")
 
     def _quick_sim(self, g):
-        resp = QMessageBox.question(
+        resp = modal.question(
             self, "Quick Sim",
             f"Quick-sim today's game ({g['away']} @ {g['home']})? "
             f"This advances the day.",
@@ -734,20 +1341,20 @@ class ScheduleScreen(BaseScreen):
             fn = (getattr(self.game, "simulate_day", None)
                   or getattr(self.game, "_on_continue_pressed", None))
             if not callable(fn):
-                QMessageBox.warning(
+                modal.warning(
                     self, "Quick Sim",
                     "The game does not expose a day-advance method.")
                 return
             fn()
             self.refresh()
             dlg = DailyResultsDialog(self.game, parent=self)
-            dlg.exec()
+            modal.exec_dialog(dlg)
         except Exception as e:
-            QMessageBox.warning(self, "Quick Sim",
+            modal.warning(self, "Quick Sim",
                                 f"Quick sim failed: {e}")
 
     def _sim_game(self, g):
-        resp = QMessageBox.question(
+        resp = modal.question(
             self, "Simulate Game",
             f"Simulate {g['away']} @ {g['home']} ({g['date_iso']})? "
             f"This records the result in your season.",
@@ -759,7 +1366,7 @@ class ScheduleScreen(BaseScreen):
             self.refresh()
             dlg = BoxscoreDialog(self.game, parent=self)
             dlg.set_game(g["date_iso"], g["home"], g["away"])
-            dlg.exec()
+            modal.exec_dialog(dlg)
         except Exception as e:
-            QMessageBox.warning(self, "Simulate",
+            modal.warning(self, "Simulate",
                                 f"Simulate failed: {e}")

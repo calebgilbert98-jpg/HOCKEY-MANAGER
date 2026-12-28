@@ -17,9 +17,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, SortItem, clear_layout
 
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -35,21 +37,57 @@ def _league(game):
     return safe_call(lambda: _resolve_gm(game).league, context="stats/load_league")
 
 
+_CLEAN_POS_CACHE = {}
+_CLEAN_POS_FN = None
+
+
 def _clean_position(pos):
-    try:
-        from native_ui.utils import _clean_position as _cp
-        return _cp(pos)
-    except Exception:
-        pass
+    # Beta9 perf: this imported native_ui.utils on every call and
+    # was called ~20k times per scoring refresh (filter + row build
+    # for ~4,750 players). Position values are a tiny closed set.
+    global _CLEAN_POS_FN
     raw = getattr(pos, "value", pos)
-    return str(raw or "?").strip()
+    key = str(raw or "?")
+    hit = _CLEAN_POS_CACHE.get(key)
+    if hit is not None:
+        return hit
+    if _CLEAN_POS_FN is None:
+        try:
+            from native_ui.utils import _clean_position as _cp
+            _CLEAN_POS_FN = _cp
+        except Exception:
+            _CLEAN_POS_FN = False
+    if _CLEAN_POS_FN:
+        try:
+            out = _CLEAN_POS_FN(pos)
+        except Exception:
+            out = key.strip()
+    else:
+        out = key.strip()
+    if len(_CLEAN_POS_CACHE) > 64:
+        _CLEAN_POS_CACHE.clear()
+    _CLEAN_POS_CACHE[key] = out
+    return out
+
+
+_GOALIE_CACHE = {}
 
 
 def _is_goalie(p):
+    # Beta10 perf: called ~9k times per advanced refresh; position is
+    # a tiny closed set, cache by its string form.
     try:
         pos = getattr(p, "primary_position", None)
-        pname = getattr(pos, "name", str(pos))
-        return "GOALIE" in str(pname).upper()
+        pname = getattr(pos, "name", None) or getattr(pos, "value", None) \
+            or str(pos)
+        key = str(pname)
+        hit = _GOALIE_CACHE.get(key)
+        if hit is None:
+            hit = "GOALIE" in key.upper()
+            if len(_GOALIE_CACHE) > 64:
+                _GOALIE_CACHE.clear()
+            _GOALIE_CACHE[key] = hit
+        return hit
     except Exception:
         return False
 
@@ -98,32 +136,103 @@ def _leader_players(game):
     return pairs, team_map
 
 
+def _state_fingerprint(game):
+    """Cheap exact-enough key for everything Stats renders.
+
+    Beta10: retained-tab refresh rebuilt the visible tab from
+    scratch (~200-600ms mid-season, 1.0-1.4s under beta9 lane
+    contention) even when nothing had changed. One pass over league
+    rosters (~5-10ms) sums every stat the screen displays, hashes
+    (player, team) membership so trades invalidate, and folds in
+    date, team records, champions/recent-record/shot-archive counts
+    and the user club. Any displayed change moves the key; the only
+    stale window is a same-key attribute edit that moves neither
+    stats nor the overall sum (beta9 cache precedent)."""
+    gm = _resolve_gm(game)
+    league = _league(game)
+    teams = []
+    gp = gl = ast = sh = pm = pim = wn = so = sa = sv = gaa = ovr = 0
+    member = 0
+    if league is not None:
+        for t in safe_call(lambda: list(league.teams), [],
+                           context="stats/fp_teams") or []:
+            tname = getattr(t, "team_name", "") or ""
+            teams.append((tname, getattr(t, "wins", 0) or 0,
+                          getattr(t, "losses", 0) or 0,
+                          getattr(t, "ot_losses", 0) or 0,
+                          getattr(t, "points", 0) or 0))
+            th = hash(tname)
+            for pl in getattr(t, "roster", None) or []:
+                # Masked: an unmasked accumulator becomes a bignum
+                # and the multiply goes quadratic (~90ms measured).
+                member = ((member * 1000003) ^ (id(pl) + th)) \
+                    & 0xFFFFFFFFFFFFFFFF
+                st = getattr(pl, "stats", None)
+                if st is not None:
+                    gp += getattr(st, "games_played", 0) or 0
+                    gl += getattr(st, "goals", 0) or 0
+                    ast += getattr(st, "assists", 0) or 0
+                    sh += getattr(st, "shots", 0) or 0
+                    pm += getattr(st, "plus_minus", 0) or 0
+                    pim += getattr(st, "penalties_in_minutes", 0) or 0
+                    wn += getattr(st, "wins", 0) or 0
+                    so += getattr(st, "shutouts", 0) or 0
+                    sa += getattr(st, "shots_against", 0) or 0
+                    sv += int((getattr(st, "save_percentage", 0)
+                               or 0) * 1000)
+                    gaa += int((getattr(st, "goals_against_avg", 0)
+                                or 0) * 100)
+                ovr += int((getattr(pl, "overall", 0) or 0) * 1000)
+    hist = getattr(gm, "league_history", None) or getattr(
+        game, "league_history", None)
+    champs = 0
+    try:
+        champs = len(hist.champions_list()) if hist is not None else 0
+    except Exception:
+        pass
+    rm = getattr(gm, "record_manager", None)
+    recent = len(getattr(rm, "recent_records", None) or [])
+    store = getattr(gm, "shot_chart_store", None)
+    shots = len(getattr(store, "games", None) or [])
+    user = getattr(gm, "user_team", None)
+    return (str(getattr(gm, "current_date", "")), tuple(teams),
+            (gp, gl, ast, sh, pm, pim, wn, so, sa, sv, gaa, ovr),
+            member, champs, recent, shots,
+            getattr(user, "team_name", "") if user else "")
+
+
 def _apply_leader_filters(pairs, pos="All", min_gp=0, team="All"):
     out = []
     for p, tname in pairs:
         try:
-            if pos != "All" and _pos_group(p) != pos:
-                continue
-            gp = int(_pstat(p, "games_played") or 0)
-            if gp < min_gp:
-                continue
             if team != "All" and tname != team:
                 continue
+            if pos != "All" and _pos_group(p) != pos:
+                continue
+            if min_gp:
+                gp = int(_pstat(p, "games_played") or 0)
+                if gp < min_gp:
+                    continue
             out.append((p, tname))
         except Exception:
             continue
     return out
 
 
-def _leader_row(p, tname, extra=None):
-    pos = safe_call(lambda: _clean_position(getattr(p, "primary_position", "")), "?", context="stats/get_position")
-    gp = int(_pstat(p, "games_played") or 0)
+def _leader_row(p, tname, extra=None, _gp=None, _goalie=None):
+    # Beta10 perf: direct getattr instead of 3 safe_call lambdas per
+    # row (~14k calls / advanced refresh); same fallbacks.
+    try:
+        pos = _clean_position(getattr(p, "primary_position", ""))
+    except Exception:
+        pos = "?"
+    gp = _gp if _gp is not None else int(_pstat(p, "games_played") or 0)
     g = int(_pstat(p, "goals") or 0)
     a = int(_pstat(p, "assists") or 0)
     row = {
         "player": p,
-        "id": safe_call(lambda: str(getattr(p, "id", id(p))), "", context="stats/get_player_id"),
-        "name": safe_call(lambda: getattr(p, "full_name", "?"), "?", context="stats/get_full_name") or "?",
+        "id": str(getattr(p, "id", id(p))),
+        "name": getattr(p, "full_name", "?") or "?",
         "team": tname, "pos": pos, "gp": gp, "g": g, "a": a,
         "pts": g + a,
         "ppg": round((g + a) / gp, 2) if gp else 0.0,
@@ -131,7 +240,7 @@ def _leader_row(p, tname, extra=None):
         "pim": int(_pstat(p, "penalty_minutes") or 0),
         "sog": int(_pstat(p, "shots") or getattr(p, "shots_on_goal", 0) or 0),
         "age": int(getattr(p, "age", 0) or 0),
-        "is_goalie": _is_goalie(p),
+        "is_goalie": _is_goalie(p) if _goalie is None else _goalie,
     }
     if row["is_goalie"]:
         row["w"] = int(_pstat(p, "wins") or 0)
@@ -156,11 +265,7 @@ def _pill_row(values, current, on_change):
         b = QPushButton(v)
         b.setCheckable(True)
         b.setChecked(v == current)
-        b.setStyleSheet(
-            "QPushButton { border: 1px solid #33415e; border-radius: 12px;"
-            " padding: 3px 10px; color: #9aa4b8; }"
-            "QPushButton:checked { background: #2f6fed; color: white;"
-            " border-color: #2f6fed; }")
+        b.setObjectName("chip-btn")
         b.clicked.connect(lambda checked, _v=v: on_change(_v))
         group.addButton(b)
         h.addWidget(b)
@@ -236,7 +341,19 @@ class StatsScreen(BaseScreen):
         self.tabs.addTab(self._xg_page, "xG Analytics")
         self._build_xg(self._xg_page)
 
-        self.tabs.currentChanged.connect(lambda _: self.refresh())
+        # Beta9 perf: refresh() used to rebuild all 5 tabs (3030
+        # widgets, ~2.1-4.5s) and every tab click re-ran it. Now
+        # refresh marks tabs dirty and renders only the visible one;
+        # switching renders that tab fresh (same visible content).
+        self._dirty_tabs = set(range(5))
+        self._empty_data = None
+        self._empty_fp = None
+        self._fp = None
+        self._rendered_key = {}
+        self._metrics_cache = {}
+        self._payload_cache = {}
+        self._combo_names = None
+        self.tabs.currentChanged.connect(self._on_tab_changed)
 
     # -- shared widget builders ------------------------------------------------
 
@@ -252,13 +369,28 @@ class StatsScreen(BaseScreen):
         # resizeColumnsToContents() collapses columns and clips labels
         # ("Player" -> "laye").
         t.horizontalHeader().setMinimumSectionSize(70)
+        t.horizontalHeader().setToolTip("Click a column header to sort.")
         t.cellClicked.connect(self._on_cell_clicked)
         t._row_players = {}  # row -> player object for click navigation
+        # Beta10: headers sort (numeric-aware via SortItem). Sorting
+        # stays OFF while a fill populates (rows would scramble as
+        # cells land); every fill enables it when done.
         return t
 
     def _on_cell_clicked(self, row, _col):
         table = self.sender()
-        p = (getattr(table, "_row_players", {}) or {}).get(row)
+        # Player rides on the name item so header sorting (which
+        # reorders rows) can never open the wrong profile; the
+        # row map is only a fallback for unsorted manual tables.
+        p = None
+        for c in range(table.columnCount()):
+            item = table.item(row, c)
+            if item is not None:
+                p = item.data(Qt.UserRole + 7)
+                if p is not None:
+                    break
+        if p is None:
+            p = (getattr(table, "_row_players", {}) or {}).get(row)
         if p is None:
             return
         try:
@@ -267,7 +399,7 @@ class StatsScreen(BaseScreen):
             try:
                 self.navigate_to("player")
             except Exception:
-                QMessageBox.information(
+                modal.information(
                     self, "Player",
                     "The player screen is not available in this build yet.")
 
@@ -284,10 +416,51 @@ class StatsScreen(BaseScreen):
         return lbl
 
     def _empty(self, text="No data yet."):
-        lbl = QLabel(text)
-        lbl.setAlignment(Qt.AlignCenter)
-        lbl.setStyleSheet("color: #6b7488; padding: 18px;")
-        return lbl
+        from .base import empty_state_panels, empty_state_data
+        # Beta10: cache across refreshes keyed by the state
+        # fingerprint (beta9's named next step) instead of
+        # rescanning every roster for League Best each refresh.
+        fp = getattr(self, "_fp", None)
+        if getattr(self, "_empty_data", None) is None or \
+                getattr(self, "_empty_fp", None) != fp:
+            self._empty_data = empty_state_data(self.game)
+            self._empty_fp = fp
+        return empty_state_panels(self.game, text, _data=self._empty_data)
+
+    def _on_tab_changed(self, idx):
+        if idx in getattr(self, "_dirty_tabs", set()):
+            self._render_tab(idx)
+
+    def _subkey(self, idx):
+        if idx == 0:
+            return (self.ltab, self.fpos, self.fmin_gp, self.fteam,
+                    self.award)
+        if idx == 3:
+            return (self.rtab,)
+        return ()
+
+    def _page_id(self, idx):
+        if idx == 0:
+            return (0, self.ltab)
+        if idx == 3:
+            return (3, self.rtab)
+        return (idx,)
+
+    def _render_tab(self, idx):
+        # Beta10 retained-tab skip: if this page already shows
+        # exactly this state+subtab+filters, the retained widgets
+        # ARE the correct content -- rebuilding was the whole cost.
+        self._fp = _state_fingerprint(self.game)
+        key = (self._fp, self._subkey(idx))
+        if self._rendered_key.get(self._page_id(idx)) == key:
+            self._dirty_tabs.discard(idx)
+            return
+        render = (self._render_nhl, self._render_ahl,
+                  self._render_records, self._render_nhl_records,
+                  self._render_xg)[idx]
+        render()
+        self._rendered_key[self._page_id(idx)] = key
+        self._dirty_tabs.discard(idx)
 
     # -- tab 1: NHL leaders ----------------------------------------------------
 
@@ -304,10 +477,13 @@ class StatsScreen(BaseScreen):
         self._min_gp_spin.setRange(0, 200)
         self._min_gp_spin.setValue(self.fmin_gp)
         self._min_gp_spin.setFixedWidth(64)
+        self._min_gp_spin.setToolTip(
+            "Only show players with at least this many games played.")
         self._min_gp_spin.valueChanged.connect(self._on_min_gp)
         frow.addWidget(self._min_gp_spin)
         frow.addWidget(QLabel("Team"))
         self._team_combo = QComboBox()
+        self._team_combo.setToolTip("Only show players from this team.")
         self._team_combo.currentTextChanged.connect(self._on_fteam)
         frow.addWidget(self._team_combo)
         frow.addStretch()
@@ -333,6 +509,7 @@ class StatsScreen(BaseScreen):
                "awards", "milestones"][idx]
         self.ltab = key
         self._render_nhl()
+        self._dirty_tabs.discard(0)
 
     def _on_fpos(self, v):
         self.fpos = v
@@ -346,12 +523,17 @@ class StatsScreen(BaseScreen):
         self.fteam = v if v != "All teams" else "All"
         self._render_nhl()
 
-    def _populate_team_combo(self):
+    def _populate_team_combo(self, pairs=None):
+        if pairs is None:
+            pairs = _leader_players(self.game)[0]
+        names = sorted({tname for _p, tname in pairs if tname})
+        if names == getattr(self, "_combo_names", None) and \
+                self._team_combo.count() == len(names) + 1:
+            return
+        self._combo_names = names
         self._team_combo.blockSignals(True)
         self._team_combo.clear()
         self._team_combo.addItem("All teams")
-        names = sorted({tname for _p, tname in _leader_players(self.game)[0]
-                        if tname})
         for n in names:
             self._team_combo.addItem(n)
         idx = self._team_combo.findText(
@@ -360,7 +542,24 @@ class StatsScreen(BaseScreen):
         self._team_combo.blockSignals(False)
 
     def _render_nhl(self):
-        self._populate_team_combo()
+        # Beta10: unchanged state+subtab+filters -> retained page is
+        # already correct (filter-pill re-clicks, tab revisits).
+        self._fp = _state_fingerprint(self.game)
+        key = (self._fp, self._subkey(0))
+        if self._rendered_key.get(self._page_id(0)) == key and \
+                getattr(self, "_leader_pairs", None) is not None:
+            return
+        # One league-roster scan per render: combo + filtered pairs
+        # previously each rescanned all 32 rosters. Reuse the pairs
+        # when the fingerprint is unchanged (filter changes).
+        if getattr(self, "_pairs_fp", None) == self._fp and \
+                getattr(self, "_leader_pairs", None) is not None:
+            pairs = self._leader_pairs
+        else:
+            pairs, _team_map = _leader_players(self.game)
+            self._leader_pairs = pairs
+            self._pairs_fp = self._fp
+        self._populate_team_combo(pairs)
         render = {"scoring": self._render_scoring,
                   "advanced": self._render_advanced,
                   "goaltending": self._render_goaltending,
@@ -369,17 +568,17 @@ class StatsScreen(BaseScreen):
                   "awards": self._render_awards,
                   "milestones": self._render_milestones}[self.ltab]
         pg = self._sub_pages[self.ltab]
-        while pg.layout().count():
-            w = pg.layout().takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(pg.layout())
         try:
             render(pg)
         except Exception:
             pg.layout().addWidget(self._empty("Could not load leaders."))
+        self._rendered_key[self._page_id(0)] = key
 
     def _filtered_pairs(self):
-        pairs, _ = _leader_players(self.game)
+        pairs = getattr(self, "_leader_pairs", None)
+        if pairs is None:
+            pairs, _ = _leader_players(self.game)
         return _apply_leader_filters(pairs, self.fpos, self.fmin_gp,
                                     self.fteam)
 
@@ -390,6 +589,7 @@ class StatsScreen(BaseScreen):
         """
         headers = (["#"] if rank_col else []) + ["Player"] + \
             [h for _, h, _ in cols]
+        table.setSortingEnabled(False)
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels(headers)
         table.setRowCount(len(rows))
@@ -397,9 +597,11 @@ class StatsScreen(BaseScreen):
         for i, r in enumerate(rows):
             off = 1 if rank_col else 0
             if rank_col:
-                table.setItem(i, 0, QTableWidgetItem(str(i + 1)))
+                table.setItem(i, 0, SortItem(str(i + 1), i + 1))
             name_item = QTableWidgetItem(
                 f"{r['name']}  ·  {r.get('pos', '')}  ·  {r.get('team', '')}")
+            if r.get("player") is not None:
+                name_item.setData(Qt.UserRole + 7, r["player"])
             table.setItem(i, off, name_item)
             table._row_players[i] = r.get("player")
             for j, (key, _h, fmt) in enumerate(cols):
@@ -407,25 +609,72 @@ class StatsScreen(BaseScreen):
                     txt = fmt(r)
                 except Exception:
                     txt = ""
-                item = QTableWidgetItem(txt)
+                raw = r.get(key)
+                item = SortItem(txt, raw) if isinstance(
+                    raw, (int, float)) else QTableWidgetItem(txt)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 table.setItem(i, off + 1 + j, item)
         table.resizeColumnsToContents()
+        table.setSortingEnabled(True)
+
+    def _metrics(self, kind, p, compute):
+        """advanced_metrics result cached per player+stat line.
+
+        Filter-pill changes re-rank the same 4,256 skaters; the
+        metrics only move when the player's stat line/age/overall
+        moves, so key on exactly that."""
+        st = getattr(p, "stats", None)
+        key = (kind, id(p),
+               getattr(st, "games_played", 0), getattr(st, "goals", 0),
+               getattr(st, "assists", 0), getattr(st, "shots", 0),
+               getattr(st, "shots_against", 0), getattr(st, "saves", 0),
+               getattr(st, "goals_against", 0), getattr(st, "wins", 0),
+               getattr(p, "age", 0), getattr(p, "overall", 0))
+        hit = self._metrics_cache.get(key)
+        if hit is None:
+            hit = compute()
+            if len(self._metrics_cache) > 30000:
+                self._metrics_cache.clear()
+            self._metrics_cache[key] = hit
+        return hit
 
     def _render_scoring(self, pg):
+        # Beta10: rank lightweight tuples and build full leader rows
+        # only for the 10+5+5 shown (was ~4,600 row dicts/render).
+        # Sort keys identical to before, incl. name tie-break.
         pairs = self._filtered_pairs()
-        skaters = [_leader_row(p, t) for p, t in pairs
-                   if not _is_goalie(p) and int(_pstat(p, "games_played") or 0) > 0]
-        scorers = sorted(skaters, key=lambda r: (-r["pts"], -r["g"], -r["a"],
-                                                 r["name"]))[:10]
-        goals = sorted(skaters, key=lambda r: (-r["g"], -r["a"], -r["pts"],
-                                               r["name"]))[:5]
-        goalies = [_leader_row(p, t) for p, t in pairs if _is_goalie(p)]
-        max_gp = max([g["gp"] for g in goalies] or [0])
+        skaters, goalies = [], []
+        for p, t in pairs:
+            gp = int(_pstat(p, "games_played") or 0)
+            if _is_goalie(p):
+                goalies.append((p, t, gp,
+                                round(float(_pstat(p, "save_percentage")
+                                            or 0), 3),
+                                round(float(_pstat(p, "goals_against_avg")
+                                            or 0), 2),
+                                getattr(p, "full_name", "?") or "?"))
+            elif gp > 0:
+                g = int(_pstat(p, "goals") or 0)
+                a = int(_pstat(p, "assists") or 0)
+                skaters.append((p, t, gp, g, a,
+                                getattr(p, "full_name", "?") or "?"))
+        scorers = [_leader_row(p, t, _gp=gp, _goalie=False)
+                   for p, t, gp, g, a, _n in sorted(
+                       skaters,
+                       key=lambda r: (-(r[3] + r[4]), -r[3], -r[4],
+                                      r[5]))[:10]]
+        goals = [_leader_row(p, t, _gp=gp, _goalie=False)
+                 for p, t, gp, g, a, _n in sorted(
+                     skaters,
+                     key=lambda r: (-r[3], -r[4], -(r[3] + r[4]),
+                                    r[5]))[:5]]
+        max_gp = max([g[2] for g in goalies] or [0])
         min_gp = max(3, int(max_gp * 0.15))
-        goalie_leaders = sorted(
-            [g for g in goalies if g["gp"] >= min_gp and g.get("sv_pct", 0) > 0],
-            key=lambda r: (-r["sv_pct"], r["gaa"], r["name"]))[:5]
+        goalie_leaders = [_leader_row(p, t, _gp=gp, _goalie=True)
+                          for p, t, gp, _sv, _gaa, _n in sorted(
+                              [g for g in goalies
+                               if g[2] >= min_gp and g[3] > 0],
+                              key=lambda r: (-r[3], r[4], r[5]))[:5]]
 
         skater_cols = [("gp", "GP", lambda r: str(r["gp"])),
                        ("g", "G", lambda r: str(r["g"])),
@@ -456,34 +705,48 @@ class StatsScreen(BaseScreen):
         except Exception:
             pg.layout().addWidget(self._empty("Advanced metrics unavailable."))
             return
+        # Beta10: cached metrics, rank tuples, rows only for shown.
         skaters, goalies = [], []
         for p, tname in self._filtered_pairs():
             try:
                 if _is_goalie(p):
-                    m = am.goalie_advanced(p)
-                    r = _leader_row(p, tname, {
-                        "gsax": round(float(getattr(m, "gsax", 0) or 0), 1),
-                        "hdsv": round(float(getattr(m, "hd_sv_pct", 0)
-                                            or getattr(m, "hdsv_pct", 0)
-                                            or 0), 3)})
-                    goalies.append(r)
+                    def _gk(p=p):
+                        m = am.goalie_advanced(p)
+                        return {
+                            "gsax": round(float(getattr(m, "gsax", 0)
+                                                or 0), 1),
+                            "hdsv": round(float(
+                                getattr(m, "hd_sv_pct", 0)
+                                or getattr(m, "hdsv_pct", 0) or 0), 3)}
+                    extra = self._metrics("gadv", p, _gk)
+                    goalies.append((extra["gsax"],
+                                    round(float(_pstat(
+                                        p, "save_percentage") or 0), 3),
+                                    p, tname, extra))
                 else:
-                    m = am.skater_advanced(p)
-                    r = _leader_row(p, tname, {
-                        "ixg": round(float(getattr(m, "ixg", 0) or 0), 1),
-                        "cf_pct": round(float(getattr(m, "cf_pct", 0) or 0), 1),
-                        "xgf_pct": round(float(getattr(m, "xgf_pct", 0) or 0), 1),
-                        "pdo": round(float(getattr(m, "pdo", 0) or 0), 1),
-                        "p_per60": round(float(getattr(m, "p_per60", 0) or 0), 2),
-                        "game_score": round(float(getattr(m, "game_score", 0) or 0), 2),
-                        "sh_pct": round(float(getattr(m, "sh_pct", 0) or 0), 1)})
-                    skaters.append(r)
+                    def _sk(p=p):
+                        m = am.skater_advanced(p)
+                        return {
+                            "ixg": round(float(getattr(m, "ixg", 0) or 0), 1),
+                            "cf_pct": round(float(getattr(m, "cf_pct", 0) or 0), 1),
+                            "xgf_pct": round(float(getattr(m, "xgf_pct", 0) or 0), 1),
+                            "pdo": round(float(getattr(m, "pdo", 0) or 0), 1),
+                            "p_per60": round(float(getattr(m, "p_per60", 0) or 0), 2),
+                            "game_score": round(float(getattr(m, "game_score", 0) or 0), 2),
+                            "sh_pct": round(float(getattr(m, "sh_pct", 0) or 0), 1)}
+                    extra = self._metrics("sadv", p, _sk)
+                    pts = int(_pstat(p, "goals") or 0) + \
+                        int(_pstat(p, "assists") or 0)
+                    skaters.append((extra["game_score"], pts, p, tname,
+                                    extra))
             except Exception:
                 continue
-        skaters.sort(key=lambda r: (-r.get("game_score", 0), -r["pts"]))
-        goalies.sort(key=lambda r: (-r.get("gsax", 0), -r.get("sv_pct", 0)))
+        skaters.sort(key=lambda r: (-r[0], -r[1]))
+        goalies.sort(key=lambda r: (-r[0], -r[1]))
         t1 = self._make_table([])
-        self._fill_player_table(t1, skaters[:100],
+        self._fill_player_table(
+            t1, [_leader_row(p, tn, dict(extra))
+                 for _s, _pts, p, tn, extra in skaters[:100]],
                                [("gp", "GP", lambda r: str(r["gp"])),
                                 ("ixg", "ixG", lambda r: f"{r['ixg']:.1f}"),
                                 ("cf_pct", "CF%", lambda r: f"{r['cf_pct']:.1f}"),
@@ -497,7 +760,9 @@ class StatsScreen(BaseScreen):
                                 ("sh_pct", "SH%",
                                  lambda r: f"{r['sh_pct']:.1f}")])
         t2 = self._make_table([])
-        self._fill_player_table(t2, goalies[:50],
+        self._fill_player_table(
+            t2, [_leader_row(p, tn, dict(extra))
+                 for _s, _sv, p, tn, extra in goalies[:50]],
                                [("gp", "GP", lambda r: str(r["gp"])),
                                 ("gsax", "GSAx", lambda r: f"{r['gsax']:.1f}"),
                                 ("hdsv", "HDSV%",
@@ -516,21 +781,33 @@ class StatsScreen(BaseScreen):
             import advanced_metrics as am
         except Exception:
             am = None
-        rows = []
+        ranked = []
         for p, tname in self._filtered_pairs():
             if not _is_goalie(p):
                 continue
-            r = _leader_row(p, tname)
+            gsax = 0.0
             if am is not None:
                 try:
-                    m = am.goalie_advanced(p)
-                    r["gsax"] = round(float(getattr(m, "gsax", 0) or 0), 1)
+                    gsax = self._metrics(
+                        "gsax", p,
+                        lambda p=p: round(float(getattr(
+                            am.goalie_advanced(p), "gsax", 0) or 0), 1))
                 except Exception:
-                    r["gsax"] = 0.0
+                    gsax = 0.0
+            ranked.append((round(float(_pstat(p, "save_percentage")
+                                        or 0), 3),
+                           round(float(_pstat(p, "goals_against_avg")
+                                       or 0), 2),
+                           p, tname, gsax))
+        ranked.sort(key=lambda r: (-r[0], r[1]))
+        rows = []
+        for _sv, _gaa, p, tname, gsax in ranked[:50]:
+            r = _leader_row(p, tname)
+            if am is not None:
+                r["gsax"] = gsax
             rows.append(r)
-        rows.sort(key=lambda r: (-r.get("sv_pct", 0), r.get("gaa", 99)))
         t = self._make_table([])
-        self._fill_player_table(t, rows[:50],
+        self._fill_player_table(t, rows,
                                [("gp", "GP", lambda r: str(r["gp"])),
                                 ("w", "W", lambda r: str(r["w"])),
                                 ("sv_pct", "SV%",
@@ -555,7 +832,8 @@ class StatsScreen(BaseScreen):
                 age = int(getattr(p, "age", 99) or 99)
                 if age > 26:
                     continue
-                m = am.skater_advanced(p)
+                m = self._metrics("sadv_obj", p,
+                                  lambda p=p: am.skater_advanced(p))
                 goals = int(_pstat(p, "goals") or 0)
                 xgf_pct = float(getattr(m, "xgf_pct", 50) or 50)
                 ixg = float(getattr(m, "ixg", 0) or 0)
@@ -608,7 +886,8 @@ class StatsScreen(BaseScreen):
         except Exception:
             pg.layout().addWidget(self._empty("Awards module unavailable."))
             return
-        pairs, _ = _leader_players(self.game)
+        pairs = getattr(self, "_leader_pairs", None) or \
+            _leader_players(self.game)[0]
         players = [p for p, _ in pairs]
         d = safe_call(lambda: _resolve_gm(self.game).current_date, context="stats/get_current_date")
         syr = ar.calder_season_year(d) if d is not None else None
@@ -667,10 +946,20 @@ class StatsScreen(BaseScreen):
         pg.layout().addWidget(pills)
         desc_lbl = QLabel(f"{name}: {desc}")
         desc_lbl.setWordWrap(True)
-        desc_lbl.setStyleSheet("color: #9aa4b8;")
+        style_text(desc_lbl, "muted")
         pg.layout().addWidget(desc_lbl)
 
-        pairs, team_map = _leader_players(self.game)
+        pairs = getattr(self, "_leader_pairs", None)
+        if pairs is None:
+            pairs, team_map = _leader_players(self.game)
+        else:
+            team_map = {}
+            league = _league(self.game)
+            for t in (safe_call(lambda: list(league.teams), [],
+                                context="stats/load_teams") or []
+                      if league is not None else []):
+                if getattr(t, "team_name", ""):
+                    team_map[t.team_name] = t
         players = [p for p, _ in pairs]
         roster_map = ar.roster_team_map(list(team_map.values()))
         team_pct = {}
@@ -730,20 +1019,25 @@ class StatsScreen(BaseScreen):
         t.setRowCount(len(rows))
         t._row_players = {}
         for i, r in enumerate(rows):
-            t.setItem(i, 0, QTableWidgetItem(str(r["rank"])))
-            t.setItem(i, 1, QTableWidgetItem(r["name"]))
+            t.setItem(i, 0, SortItem(str(r["rank"]), r["rank"]))
+            nm_item = QTableWidgetItem(r["name"])
+            if r["player"] is not None:
+                nm_item.setData(Qt.UserRole + 7, r["player"])
+            t.setItem(i, 1, nm_item)
             t.setItem(i, 2, QTableWidgetItem(r["team"]))
-            sc = QTableWidgetItem(str(r["score"]))
+            sc = SortItem(str(r["score"]), r["score"])
             sc.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             t.setItem(i, 3, sc)
             t.setItem(i, 4, QTableWidgetItem(r["detail"]))
             if r["player"] is not None:
                 t._row_players[i] = r["player"]
         t.resizeColumnsToContents()
+        t.setSortingEnabled(True)
         pg.layout().addWidget(self._card(f"{name} · Top 15 candidates", t))
 
     def _render_milestones(self, pg):
-        pairs, _ = _leader_players(self.game)
+        pairs = getattr(self, "_leader_pairs", None) or \
+            _leader_players(self.game)[0]
         watch = []
         for p, tname in pairs:
             try:
@@ -779,16 +1073,20 @@ class StatsScreen(BaseScreen):
         t.setRowCount(len(rows))
         t._row_players = {}
         for i, r in enumerate(rows):
-            t.setItem(i, 0, QTableWidgetItem(
-                f"{r['name']}  ·  {r['pos']}  ·  {r['team']}"))
+            nm_item = QTableWidgetItem(
+                f"{r['name']}  ·  {r['pos']}  ·  {r['team']}")
+            if r.get("player") is not None:
+                nm_item.setData(Qt.UserRole + 7, r["player"])
+            t.setItem(i, 0, nm_item)
             t.setItem(i, 1, QTableWidgetItem(r["milestone"]))
             for j, k in enumerate(("current", "needed", "season"), start=2):
-                it = QTableWidgetItem(str(r[k]))
+                it = SortItem(str(r[k]), r[k])
                 it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 t.setItem(i, j, it)
             if r.get("player") is not None:
                 t._row_players[i] = r["player"]
         t.resizeColumnsToContents()
+        t.setSortingEnabled(True)
         pg.layout().addWidget(self._card(
             "Milestone Watch · players closing in on career marks", t))
 
@@ -891,6 +1189,7 @@ class StatsScreen(BaseScreen):
                                 ("gaa", "GAA", lambda r: f"{r['gaa']:.2f}"),
                                 ("so", "SO", lambda r: str(r["so"]))])
         t = self._ahl_standings_table
+        t.setSortingEnabled(False)
         t.setColumnCount(9)
         t.setHorizontalHeaderLabels(["#", "Team", "GP", "W", "L", "OTL",
                                      "PTS", "GF", "GA"])
@@ -901,8 +1200,10 @@ class StatsScreen(BaseScreen):
                     str(r["l"]), str(r["otl"]), str(r["pts"]), str(r["gf"]),
                     str(r["ga"])]
             for c, val in enumerate(vals):
-                t.setItem(i, c, QTableWidgetItem(val))
+                t.setItem(i, c, SortItem(val, int(val))
+                          if c != 1 else QTableWidgetItem(val))
         t.resizeColumnsToContents()
+        t.setSortingEnabled(True)
 
     # -- tab 3: franchise records ------------------------------------------------
 
@@ -916,6 +1217,15 @@ class StatsScreen(BaseScreen):
         layout.addWidget(self._records_scroll)
 
     def _records_payload(self):
+        fp = getattr(self, "_fp", None)
+        hit = self._payload_cache.get("records")
+        if hit is not None and hit[0] == fp and fp is not None:
+            return hit[1]
+        payload = self._records_payload_uncached()
+        self._payload_cache["records"] = (fp, payload)
+        return payload
+
+    def _records_payload_uncached(self):
         live = self.game
         hist = safe_call(lambda: getattr(live, "league_history", None), context="stats/get_league_history")
         if hist is None:
@@ -998,10 +1308,7 @@ class StatsScreen(BaseScreen):
                 "empty": not teams and not champions}
 
     def _render_records(self):
-        while self._records_layout.count():
-            w = self._records_layout.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(self._records_layout)
         data = self._records_payload()
 
         # champions card
@@ -1017,6 +1324,7 @@ class StatsScreen(BaseScreen):
             for c, val in enumerate(vals):
                 ct.setItem(i, c, QTableWidgetItem(val))
         ct.resizeColumnsToContents()
+        ct.setSortingEnabled(True)
         cv.addWidget(ct if data["champions"] else self._empty(
             "No completed seasons on record yet."))
         self._records_layout.addWidget(champ_box)
@@ -1037,10 +1345,13 @@ class StatsScreen(BaseScreen):
                         (f"  ({r['season']})" if r.get("season") else "")
                     t.setItem(i, 0, QTableWidgetItem(cat))
                     t.setItem(i, 1, QTableWidgetItem(str(r["player"])))
-                    val = QTableWidgetItem(str(r["value"]))
+                    val = SortItem(str(r["value"]), r["value"]) \
+                        if isinstance(r["value"], (int, float)) \
+                        else QTableWidgetItem(str(r["value"]))
                     val.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     t.setItem(i, 2, val)
                 t.resizeColumnsToContents()
+                t.setSortingEnabled(True)
                 bv.addWidget(t)
             self._records_layout.addWidget(box)
         self._records_layout.addStretch()
@@ -1068,8 +1379,19 @@ class StatsScreen(BaseScreen):
         self.rtab = ["season", "career", "team", "special", "chase",
                      "achievements"][idx]
         self._render_nhl_records()
+        self._dirty_tabs.discard(3)
 
     def _nhl_records_payload(self):
+        # Chase scan over all rosters was recomputed per subtab.
+        fp = getattr(self, "_fp", None)
+        hit = self._payload_cache.get("nhlrec")
+        if hit is not None and hit[0] == fp and fp is not None:
+            return hit[1]
+        payload = self._nhl_records_payload_uncached()
+        self._payload_cache["nhlrec"] = (fp, payload)
+        return payload
+
+    def _nhl_records_payload_uncached(self):
         gm = _resolve_gm(self.game)
         rm = safe_call(lambda: getattr(gm, "record_manager", None), context="stats/get_record_manager")
         nhl = safe_call(lambda: getattr(rm, "nhl_records", None), context="stats/get_nhl_records")
@@ -1118,7 +1440,8 @@ class StatsScreen(BaseScreen):
         # Record chase: players >= 25% toward a season record.
         chase = []
         try:
-            pairs, _ = _leader_players(self.game)
+            pairs = getattr(self, "_leader_pairs", None) or \
+                _leader_players(self.game)[0]
             chase_cats = [
                 ("single_season_goals", "Goals",
                  lambda p: int(_pstat(p, "goals") or 0)),
@@ -1185,12 +1508,13 @@ class StatsScreen(BaseScreen):
                 + len(special)}
 
     def _render_nhl_records(self):
+        self._fp = _state_fingerprint(self.game)
+        key = (self._fp, self._subkey(3))
+        if self._rendered_key.get(self._page_id(3)) == key:
+            return
         data = self._nhl_records_payload()
         pg = self._nhlrec_pages[self.rtab]
-        while pg.layout().count():
-            w = pg.layout().takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(pg.layout())
 
         def _fmt_entry(e):
             if not e:
@@ -1209,19 +1533,23 @@ class StatsScreen(BaseScreen):
             t.setRowCount(len(rows))
             t._row_players = {}
             for i, r in enumerate(rows):
-                t.setItem(i, 0, QTableWidgetItem(str(i + 1)))
-                t.setItem(i, 1, QTableWidgetItem(
-                    f"{r['name']}  ·  {r['pos']}  ·  {r['team']}"))
+                t.setItem(i, 0, SortItem(str(i + 1), i + 1))
+                nm_item = QTableWidgetItem(
+                    f"{r['name']}  ·  {r['pos']}  ·  {r['team']}")
+                if r.get("player") is not None:
+                    nm_item.setData(Qt.UserRole + 7, r["player"])
+                t.setItem(i, 1, nm_item)
                 t.setItem(i, 2, QTableWidgetItem(r["record"]))
                 for j, k in enumerate(("current", "target", "needed"),
                                       start=3):
-                    it = QTableWidgetItem(str(r[k]))
+                    it = SortItem(str(r[k]), r[k])
                     it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     t.setItem(i, j, it)
-                t.setItem(i, 6, QTableWidgetItem(f"{r['pct']}%"))
+                t.setItem(i, 6, SortItem(f"{r['pct']}%", r["pct"]))
                 if r.get("player") is not None:
                     t._row_players[i] = r["player"]
             t.resizeColumnsToContents()
+            t.setSortingEnabled(True)
             pg.layout().addWidget(self._card(
                 "Record Chase · 25%+ progress toward a record", t))
         elif self.rtab == "achievements":
@@ -1238,6 +1566,7 @@ class StatsScreen(BaseScreen):
                 for c, val in enumerate(vals):
                     t.setItem(i, c, QTableWidgetItem(val))
             t.resizeColumnsToContents()
+            t.setSortingEnabled(True)
             pg.layout().addWidget(self._card(
                 "Achievements · records broken this career", t))
         else:
@@ -1254,11 +1583,14 @@ class StatsScreen(BaseScreen):
                     _fmt_entry(r.get("rookie_record")) if r.get("rookie_record")
                     else "—"))
             t.resizeColumnsToContents()
+            t.setSortingEnabled(True)
             label = {"season": "Season Records", "career": "Career Records",
                      "team": "Team Records",
                      "special": "Special Records"}[self.rtab]
             pg.layout().addWidget(self._card(
                 f"{label} · {data.get('total', 0)} official records", t))
+
+        self._rendered_key[self._page_id(3)] = key
 
     # -- tab 5: xG analytics ----------------------------------------------------
 
@@ -1292,10 +1624,7 @@ class StatsScreen(BaseScreen):
         return "behind_net"
 
     def _render_xg(self):
-        while self._xg_layout.count():
-            w = self._xg_layout.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(self._xg_layout)
         gm = _resolve_gm(self.game)
         store = safe_call(lambda: getattr(gm, "shot_chart_store", None), context="stats/get_shot_chart_store")
         games = safe_call(lambda: list(getattr(store, "games", []) or []), [], context="stats/load_shot_chart_games") or []
@@ -1342,7 +1671,7 @@ class StatsScreen(BaseScreen):
             self._xg_layout.addWidget(chart_btn)
         tot = QLabel(f"<b>{total_xg:.2f}</b> xG · {len(shots)} shots · "
                      f"{n_goals} goals")
-        tot.setStyleSheet("font-size: 18px;")
+        style_text(tot, None, 18)
         self._xg_layout.addWidget(tot)
 
         zt = self._make_table(["Zone", "Shots", "xG"])
@@ -1351,9 +1680,11 @@ class StatsScreen(BaseScreen):
         zt._row_players = {}
         for i, (z, c) in enumerate(rows):
             zt.setItem(i, 0, QTableWidgetItem(z.replace("_", " ")))
-            zt.setItem(i, 1, QTableWidgetItem(str(c)))
-            zt.setItem(i, 2, QTableWidgetItem(f"{zone_xg.get(z, 0.0):.2f}"))
+            zt.setItem(i, 1, SortItem(str(c), c))
+            zt.setItem(i, 2, SortItem(f"{zone_xg.get(z, 0.0):.2f}",
+                                       zone_xg.get(z, 0.0)))
         zt.resizeColumnsToContents()
+        zt.setSortingEnabled(True)
         self._xg_layout.addWidget(self._card("Shot Quality by Zone", zt))
 
         report = (f"Final tracked: {home} vs {away}.\n"
@@ -1386,8 +1717,5 @@ class StatsScreen(BaseScreen):
     # -- refresh -----------------------------------------------------------------
 
     def refresh(self):
-        self._render_nhl()
-        self._render_ahl()
-        self._render_records()
-        self._render_nhl_records()
-        self._render_xg()
+        self._dirty_tabs = set(range(5))
+        self._render_tab(self.tabs.currentIndex())

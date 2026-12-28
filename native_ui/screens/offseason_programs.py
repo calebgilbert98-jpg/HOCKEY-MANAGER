@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from .base import BaseScreen
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 try:
     import offseason_programs as _osp
@@ -33,11 +35,11 @@ class OffseasonProgramsScreen(BaseScreen):
             "through July and August -- no game fatigue, but smaller gains "
             "than in-season programs. Results show up in camp reports.")
         explainer.setWordWrap(True)
-        explainer.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(explainer, "muted", 12)
         self._layout.addWidget(explainer)
 
         self._window_lbl = QLabel("")
-        self._window_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(self._window_lbl, "muted", 12)
         self._layout.addWidget(self._window_lbl)
 
         self._table = QTableWidget()
@@ -176,10 +178,23 @@ class OffseasonProgramsScreen(BaseScreen):
     def _on_assign(self):
         p = self._selected_player()
         if p is None:
-            QMessageBox.information(
+            modal.information(
                 self, "Offseason", "Select a player first.")
             return
         if _osp is None:
+            return
+        try:  # MP client: host applies it (S2-2)
+            if self._mp_route("set_offseason_program", {
+                    "player_id": str(getattr(p, "id", "")),
+                    "focus": self._focus_combo.currentText(),
+                    "intensity": self._int_combo.currentText()}):
+                modal.information(
+                    self, "Offseason",
+                    "Sent to the host — applies after the next sync.")
+                return
+        except Exception as exc:
+            modal.warning(self, "Offseason",
+                                f"Could not send to host: {exc}")
             return
         try:
             ok, msg = _osp.assign_offseason_program(
@@ -188,13 +203,25 @@ class OffseasonProgramsScreen(BaseScreen):
         except Exception as exc:
             ok, msg = False, str(exc)
         if not ok:
-            QMessageBox.warning(self, "Offseason", msg)
+            modal.warning(self, "Offseason", msg)
             return
         self.refresh()
 
     def _on_clear(self):
         p = self._selected_player()
         if p is None or _osp is None:
+            return
+        try:  # MP client: host applies it (S2-2)
+            if self._mp_route("set_offseason_program", {
+                    "player_id": str(getattr(p, "id", "")),
+                    "clear": True}):
+                modal.information(
+                    self, "Offseason",
+                    "Sent to the host — clears after the next sync.")
+                return
+        except Exception as exc:
+            modal.warning(self, "Offseason",
+                                f"Could not send to host: {exc}")
             return
         try:
             _osp.clear_offseason_program(p)

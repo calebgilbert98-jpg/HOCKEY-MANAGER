@@ -20,8 +20,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from ..widgets.player_table import PlayerTable
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 # PracticeType values from enhanced_practice_system (kept as strings so this
 # module imports cleanly even when the engine module is unavailable).
@@ -63,7 +65,7 @@ class PracticeCenterScreen(BaseScreen):
             "Schedule individual practice sessions for players on the "
             "active roster — or let the coach auto-assign weakness-targeted "
             "drills for everyone.")
-        subtitle.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(subtitle, "muted", 13)
         subtitle.setWordWrap(True)
         self._layout.addWidget(subtitle)
 
@@ -106,7 +108,7 @@ class PracticeCenterScreen(BaseScreen):
 
         self._selected_player = None
         self._status = QLabel("")
-        self._status.setStyleSheet("color: #eab308; font-size: 13px;")
+        style_text(self._status, "warn", 13)
         self._status.setWordWrap(True)
         self._layout.addWidget(self._status)
 
@@ -185,23 +187,23 @@ class PracticeCenterScreen(BaseScreen):
         """
         team = self._user_team()
         if team is None:
-            QMessageBox.warning(self, "Coach Runs Practice",
+            modal.warning(self, "Coach Runs Practice",
                                 "No game loaded.")
             return
         try:
             from auto_resolve import auto_run_practice
         except Exception as e:
-            QMessageBox.warning(self, "Coach Runs Practice",
+            modal.warning(self, "Coach Runs Practice",
                                 f"Coach logic unavailable: {e}")
             return
         try:
             sessions, err = auto_run_practice(team, self.game)
         except Exception as e:
-            QMessageBox.warning(self, "Coach Runs Practice",
+            modal.warning(self, "Coach Runs Practice",
                                 f"Coach run failed: {e}")
             return
         if err:
-            QMessageBox.warning(self, "Coach Runs Practice", str(err))
+            modal.warning(self, "Coach Runs Practice", str(err))
         else:
             try:
                 self.game.add_news(
@@ -209,7 +211,7 @@ class PracticeCenterScreen(BaseScreen):
                     "(weakness-targeted drills, fatigue-aware intensity).")
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Coach Runs Practice",
                 f"Coach assigned {sessions} practice sessions.\n\n"
                 "Drills target each player's weakest role-relevant "
@@ -229,11 +231,7 @@ class PracticeCenterScreen(BaseScreen):
 
     # --- controls ----------------------------------------------------------
     def _clear_controls(self):
-        while self._controls_layout.count():
-            item = self._controls_layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._controls_layout)
 
     def _rebuild_controls(self):
         self._clear_controls()
@@ -242,13 +240,13 @@ class PracticeCenterScreen(BaseScreen):
             note = QLabel(
                 "Practice system unavailable in this environment.\n"
                 "It needs the game engine (customtkinter) to run.")
-            note.setStyleSheet("color: #eab308; font-size: 13px;")
+            style_text(note, "warn", 13)
             note.setWordWrap(True)
             self._controls_layout.addWidget(note)
             return
         if self._selected_player is None:
             note = QLabel("Select a player to configure practice.")
-            note.setStyleSheet("color: #6b7488; font-size: 14px;")
+            style_text(note, "faint", 14)
             note.setAlignment(Qt.AlignCenter)
             self._controls_layout.addWidget(note)
             return
@@ -260,8 +258,7 @@ class PracticeCenterScreen(BaseScreen):
         info = QGroupBox("Player")
         info_layout = QVBoxLayout(info)
         name_lbl = QLabel(getattr(player, "full_name", "?"))
-        name_lbl.setStyleSheet(
-            "color: #ffffff; font-size: 16px; font-weight: 700;")
+        style_text(name_lbl, "text_strong", 16, 700)
         info_layout.addWidget(name_lbl)
         try:
             history = eng.get_player_history(player.id)
@@ -273,7 +270,7 @@ class PracticeCenterScreen(BaseScreen):
             f"Fatigue: {fatigue}%  •  Condition: "
             f"{self._condition_text(player)}"
             + ("  •  INJURED" if injured else ""))
-        stat_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(stat_lbl, "muted", 13)
         stat_lbl.setWordWrap(True)
         info_layout.addWidget(stat_lbl)
 
@@ -292,7 +289,7 @@ class PracticeCenterScreen(BaseScreen):
                     f"{remaining} sessions remaining")
             except Exception:
                 sched_lbl = QLabel("Current practice schedule active.")
-            sched_lbl.setStyleSheet("color: #3B82F6; font-size: 13px;")
+            style_text(sched_lbl, "accent", 13)
             sched_lbl.setWordWrap(True)
             info_layout.addWidget(sched_lbl)
             stop_btn = QPushButton("Stop Current Practice")
@@ -315,7 +312,7 @@ class PracticeCenterScreen(BaseScreen):
         read_box = QGroupBox("Coaching Read")
         read_layout = QVBoxLayout(read_box)
         self._read_lbl = QLabel("")
-        self._read_lbl.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+        style_text(self._read_lbl, "muted", 13)
         self._read_lbl.setWordWrap(True)
         read_layout.addWidget(self._read_lbl)
         self._controls_layout.addWidget(read_box)
@@ -403,12 +400,12 @@ class PracticeCenterScreen(BaseScreen):
             return
         eng = self._engine()
         if eng is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Practice system unavailable.")
             return
         drill, intensity = self._drill_and_intensity()
         if drill is None or intensity is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Select a drill type and intensity.")
             return
         total = self._sessions_spin.value() * self._weeks_spin.value()
@@ -416,11 +413,11 @@ class PracticeCenterScreen(BaseScreen):
             result = eng.schedule_practice(self._selected_player, drill,
                                            intensity, total)
         except Exception as e:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 f"Failed to schedule practice: {e}")
             return
         if getattr(result, "success", False):
-            QMessageBox.information(
+            modal.information(
                 self, "Practice Scheduled",
                 f"Practice schedule started for "
                 f"{getattr(self._selected_player, 'full_name', '?')}!\n"
@@ -429,33 +426,33 @@ class PracticeCenterScreen(BaseScreen):
                 f"Sessions: {total}")
             self.refresh()
         else:
-            QMessageBox.warning(self, "Schedule Failed",
+            modal.warning(self, "Schedule Failed",
                                 str(getattr(result, "message",
                                             "Unknown error")))
 
     def _run_single_session(self):
         if self._selected_player is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Please select a player first.")
             return
         eng = self._engine()
         if eng is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Practice system unavailable.")
             return
         drill, intensity = self._drill_and_intensity()
         if drill is None or intensity is None:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 "Select a drill type and intensity.")
             return
         try:
             can, reason = eng.can_practice(self._selected_player, drill,
                                            intensity)
         except Exception as e:
-            QMessageBox.warning(self, "Practice", f"Cannot check: {e}")
+            modal.warning(self, "Practice", f"Cannot check: {e}")
             return
         if not can:
-            QMessageBox.warning(self, "Cannot Practice", str(reason))
+            modal.warning(self, "Cannot Practice", str(reason))
             return
         try:
             session = eng.execute_practice(
@@ -463,11 +460,11 @@ class PracticeCenterScreen(BaseScreen):
                 duration_minutes=60, trainer_quality=10,
                 team=self._user_team())
         except Exception as e:
-            QMessageBox.warning(self, "Practice",
+            modal.warning(self, "Practice",
                                 f"Failed to run practice: {e}")
             return
         if session:
-            QMessageBox.information(
+            modal.information(
                 self, "Practice Complete",
                 f"Practice session completed for "
                 f"{getattr(self._selected_player, 'full_name', '?')}!\n"
@@ -477,7 +474,7 @@ class PracticeCenterScreen(BaseScreen):
                 "minutes")
             self.refresh()
         else:
-            QMessageBox.warning(self, "Practice Failed",
+            modal.warning(self, "Practice Failed",
                                 "Failed to complete practice session.")
 
     def _stop_practice(self):
@@ -488,12 +485,12 @@ class PracticeCenterScreen(BaseScreen):
             return
         try:
             eng.stop_practice_schedule(self._selected_player)
-            QMessageBox.information(
+            modal.information(
                 self, "Practice Stopped",
                 f"Practice schedule stopped for "
                 f"{getattr(self._selected_player, 'full_name', '?')}.")
         except Exception as e:
-            QMessageBox.warning(self, "Practice", f"Failed: {e}")
+            modal.warning(self, "Practice", f"Failed: {e}")
         self.refresh()
 
     # --- refresh ----------------------------------------------------------

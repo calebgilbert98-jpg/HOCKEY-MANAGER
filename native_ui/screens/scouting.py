@@ -26,9 +26,12 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, SortItem
+from .fog_display import ovr_estimate, ovr_estimate_tip, pot_band
 from ..widgets.player_table import PlayerTable
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 # Mainline logic ports (scouting_window_helpers.py, scouting.py, trade_market.py):
 # cancel assignment, assignment ETA, 30-assignment cap, scout suggestions,
@@ -160,7 +163,7 @@ _POSITION_GROUPS = [
 #: Prospects per page in the scout-assignment prospect picker. The picker is
 #: paged, not capped: every prospect in the (optionally filtered) list is
 #: reachable through the prev/next page buttons.
-ASSIGNMENT_PAGE_SIZE = 200
+ASSIGNMENT_PAGE_SIZE = 25
 
 
 def _resolve_gm(game):
@@ -177,105 +180,166 @@ def _user_team(game):
 
 
 def _pos_str(p):
-    pos = getattr(p, "position", "?")
+    # primary_position is the real field; p.position is unset on
+    # generated prospects, which rendered "?" in the picker.
+    pos = (getattr(p, "primary_position", None)
+           or getattr(p, "position", "?"))
     return getattr(pos, "value", str(pos))
 
 
-def _overall(p):
+def _overall(p, team=None):
+    # Lane E: scout belief, not truth (fog of war). Own players exact
+    # via displayed_overall; prospects/opponents JPA-noisy. The picker
+    # and OVR-band filter previously read true overall_rating, which
+    # made scouting assignments an answer key.
     try:
-        return int(p.overall_rating())
+        from scouting_profiles import belief_overall_fail_closed
+        return int(round(belief_overall_fail_closed(p, team=team)))
     except Exception:
-        pass
-    try:
-        from game_classes import to_100_scale
-        return int(to_100_scale(getattr(p, "overall", 50)))
-    except Exception:
-        return int(getattr(p, "overall", 50) or 50)
+        # Fail closed (pass-2 lane C): prior centre, never truth.
+        import logging
+        logging.getLogger(__name__).exception(
+            "scouting overall belief failed for %s",
+            getattr(p, "full_name", "?"))
+        return 70
 
 
 class AssignDialog(QDialog):
-    """New scouting assignment: pick prospect + scout."""
+    """New scouting assignment: pick prospect + scout.
+
+    Lane K (defect 10): was a 1,008-entry dropdown showing an exact
+    "39 OVR" for unscouted prospects. Now a searchable/filterable/
+    sortable table, 25 per page, OVR as a scout-estimate range and
+    POT as the belief band -- no exact numbers for unscouted players.
+    """
 
     def __init__(self, game, parent=None):
         super().__init__(parent)
         self.game = game
         self.setWindowTitle("New Scouting Assignment")
-        self.setMinimumWidth(420)
+        self.setMinimumSize(780, 620)
+        self._all_prospects = []
+        self._filtered = []
+        self._page = 0
+        self._selected = None
 
-        layout = QFormLayout(self)
+        layout = QVBoxLayout(self)
+        layout.setSpacing(8)
 
-        # Searchable prospect picker: type to filter, count shown.
+        filt = QHBoxLayout()
         self._search_edit = QLineEdit()
         self._search_edit.setPlaceholderText("Search prospects by name…")
+        self._search_edit.setClearButtonEnabled(True)
         self._search_edit.textChanged.connect(self._filter_prospects)
-        layout.addRow("Search:", self._search_edit)
+        filt.addWidget(self._search_edit, 2)
+        self._pos_combo = QComboBox()
+        self._pos_combo.addItems(
+            ["All positions", "Forwards", "Defense", "Goalies"])
+        self._pos_combo.currentIndexChanged.connect(
+            lambda _i: self._filter_prospects(self._search_edit.text()))
+        filt.addWidget(self._pos_combo)
+        self._sort_combo = QComboBox()
+        self._sort_combo.addItems(
+            ["Sort: scout estimate", "Sort: potential band",
+             "Sort: age (youngest)", "Sort: name"])
+        self._sort_combo.currentIndexChanged.connect(
+            lambda _i: self._filter_prospects(self._search_edit.text()))
+        filt.addWidget(self._sort_combo)
+        layout.addLayout(filt)
 
-        self._prospect_combo = QComboBox()
-        self._scout_combo = QComboBox()
-        self._all_prospects = []  # full list for filtering
-        self._filtered = []       # current filter result (full-list order)
-        self._page = 0            # 0-based page into _filtered
+        note = QLabel(
+            "OVR is your staff's estimate range for an unscouted "
+            "prospect, POT the scout potential band — neither is an "
+            "exact rating. Filing viewings narrows both.")
+        style_text(note, "muted2", 11)
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        from PySide6.QtWidgets import QHeaderView
+        self._prospect_table = QTableWidget()
+        self._prospect_table.setColumnCount(6)
+        self._prospect_table.setHorizontalHeaderLabels(
+            ["Prospect", "Pos", "Age", "OVR est.", "POT band", "Where"])
+        self._prospect_table.verticalHeader().setVisible(False)
+        self._prospect_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self._prospect_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self._prospect_table.setAlternatingRowColors(True)
+        hdr = self._prospect_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+        for c, w in ((1, 56), (2, 48), (3, 96), (4, 110), (5, 130)):
+            hdr.setSectionResizeMode(c, QHeaderView.Interactive)
+            self._prospect_table.setColumnWidth(c, w)
+        hdr.setStretchLastSection(False)
+        self._prospect_table.itemSelectionChanged.connect(self._on_pick)
+        self._prospect_table.cellDoubleClicked.connect(
+            lambda _r, _c: self.accept())
+        layout.addWidget(self._prospect_table, 1)
 
         self._match_label = QLabel()
-        self._match_label.setStyleSheet("color: #6b7488; font-size: 11px;")
-        layout.addRow("Prospect:", self._prospect_combo)
-        layout.addRow("", self._match_label)
+        style_text(self._match_label, "faint", 11)
+        layout.addWidget(self._match_label)
 
-        # Pager: uncapped picker, ASSIGNMENT_PAGE_SIZE per page.
         page_row = QHBoxLayout()
-        self._pick_prev = QPushButton("\u2190 Prev")
+        self._pick_prev = QPushButton("← Prev")
         self._pick_prev.clicked.connect(self._pick_prev_page)
         page_row.addWidget(self._pick_prev)
         self._pick_page_label = QLabel("Page 1")
         self._pick_page_label.setAlignment(Qt.AlignCenter)
         page_row.addWidget(self._pick_page_label, 1)
-        self._pick_next = QPushButton("Next \u2192")
+        self._pick_next = QPushButton("Next →")
         self._pick_next.clicked.connect(self._pick_next_page)
         page_row.addWidget(self._pick_next)
-        layout.addRow("", page_row)
+        layout.addLayout(page_row)
 
-        layout.addRow("Scout:", self._scout_combo)
+        scout_row = QHBoxLayout()
+        scout_row.addWidget(QLabel("Scout:"))
+        self._scout_combo = QComboBox()
+        scout_row.addWidget(self._scout_combo, 1)
+        layout.addLayout(scout_row)
 
-        # Load options last: _apply_prospects needs the pager widgets above.
-        self._load_options()
-
-        # ETA pace preview (mainline parity): the scout's estimated
-        # completion for the currently selected prospect + scout.
         self._pace_label = QLabel("")
-        self._pace_label.setStyleSheet("color: #6b7488; font-size: 11px;")
+        style_text(self._pace_label, "faint", 11)
         self._pace_label.setWordWrap(True)
-        layout.addRow("", self._pace_label)
-        self._prospect_combo.currentIndexChanged.connect(self._update_pace)
+        layout.addWidget(self._pace_label)
         self._scout_combo.currentIndexChanged.connect(self._update_pace)
-        self._update_pace()
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
+        layout.addWidget(buttons)
+
+        self._load_options()
+        self._update_pace()
 
     def _load_options(self):
         gm = _resolve_gm(self.game)
         league = safe_call(lambda: gm.league, context="scouting/load_league")
         team = _user_team(self.game)
-
         prospects = safe_call(
             lambda: list(getattr(league, "draft_prospects", None) or []), [],
             context="scouting/load_prospects")
-        # Keep the full list; the picker pages through all of it, so no
-        # prospect is hidden by a cap.
-        self._all_prospects = prospects
+        reentries = safe_call(
+            lambda: list(getattr(league, "draft_reentries", None) or []), [],
+            context="scouting/load_reentries")
+        self._all_prospects = prospects + [
+            p for p in reentries if p not in prospects]
         self._apply_prospects("")
-
         staff = safe_call(lambda: list(getattr(team, "staff", None) or []), [],
                           context="scouting/load_staff")
         for s in staff:
             role = str(getattr(getattr(s, "role", None), "value",
                                getattr(s, "role", "") or ""))
             if "scout" in role.lower():
-                self._scout_combo.addItem(
-                    getattr(s, "full_name", getattr(s, "name", "?")), s)
+                jpa = int(getattr(s, "judging_player_ability", 0) or 0)
+                jpp = int(getattr(s, "judging_player_potential", 0) or 0)
+                beat = getattr(s, "region", None) or getattr(s, "beat", None)
+                label = getattr(s, "full_name", getattr(s, "name", "?"))
+                if jpa or jpp:
+                    label += f"  (ability {jpa} · potential {jpp})"
+                if beat:
+                    label += f"  · beat: {beat}"
+                self._scout_combo.addItem(label, s)
 
     def _filter_prospects(self, text):
         self._page = 0
@@ -290,61 +354,89 @@ class AssignDialog(QDialog):
         self._page += 1
         self._apply_prospects(self._search_edit.text())
 
-    def _apply_prospects(self, filter_text):
-        """Recompute the filtered list, clamp the page, fill the combo.
+    def _on_pick(self):
+        row = self._prospect_table.currentRow()
+        item = self._prospect_table.item(row, 0) if row >= 0 else None
+        self._selected = item.data(Qt.UserRole) if item is not None else None
+        self._update_pace()
 
-        No cap on the total: every filtered prospect is reachable through
-        the prev/next page buttons. Preserves the current selection when
-        it is on the displayed page.
-        """
-        prev = self._prospect_combo.currentData()
-        prev_id = (str(getattr(prev, "id", "") or "")
-                   if prev is not None else None)
+    def _apply_prospects(self, filter_text):
+        """Filter + sort + page the prospect pool into the table.
+        Every filtered prospect is reachable via the pager."""
+        team = _user_team(self.game)
         needle = (filter_text or "").strip().lower()
-        self._filtered = [
-            p for p in self._all_prospects
-            if not needle or needle in getattr(p, "full_name", "?").lower()
-        ]
-        total = len(self._filtered)
+        pos_idx = self._pos_combo.currentIndex()
+        out = []
+        for p in self._all_prospects:
+            if needle and needle not in getattr(p, "full_name", "?").lower():
+                continue
+            ps = _pos_str(p).upper()
+            if pos_idx == 1 and ps not in ("C", "LW", "RW", "F"):
+                continue
+            if pos_idx == 2 and ps not in ("LD", "RD", "D"):
+                continue
+            if pos_idx == 3 and ps != "G":
+                continue
+            out.append(p)
+        mode = self._sort_combo.currentIndex()
+        if mode == 1:
+            out.sort(key=lambda p: pot_band(p, team)[1], reverse=True)
+        elif mode == 2:
+            out.sort(key=lambda p: int(getattr(p, "age", 99) or 99))
+        elif mode == 3:
+            out.sort(key=lambda p: str(getattr(p, "full_name", "")))
+        else:
+            out.sort(key=lambda p: ovr_estimate(p, team)[1], reverse=True)
+        self._filtered = out
+        total = len(out)
         n_pages = max(
             1, (total + ASSIGNMENT_PAGE_SIZE - 1) // ASSIGNMENT_PAGE_SIZE)
         self._page = min(max(self._page, 0), n_pages - 1)
         start = self._page * ASSIGNMENT_PAGE_SIZE
         end = min(start + ASSIGNMENT_PAGE_SIZE, total)
-        self._prospect_combo.blockSignals(True)
-        try:
-            self._prospect_combo.clear()
-            new_prev_index = -1
-            for i, p in enumerate(self._filtered[start:end]):
-                self._prospect_combo.addItem(
-                    f"{getattr(p, 'full_name', '?')} "
-                    f"({_pos_str(p)}, {_overall(p)} OVR)", p)
-                if (prev_id is not None
-                        and str(getattr(p, "id", "") or "") == prev_id):
-                    new_prev_index = i
-            if new_prev_index >= 0:
-                self._prospect_combo.setCurrentIndex(new_prev_index)
-        finally:
-            self._prospect_combo.blockSignals(False)
-        self._pick_page_label.setText(
-            f"Page {self._page + 1} of {n_pages}")
+        page = out[start:end]
+        tbl = self._prospect_table
+        tbl.setRowCount(len(page))
+        for r, p in enumerate(page):
+            est, belief, _half, _exact = ovr_estimate(p, team)
+            pot_text, pot_sort, pot_tip = pot_band(p, team)
+            # These are draft-pool prospects; playing_where reads
+            # "Free Agent" on them, which is wrong and confusing.
+            where = "Draft pool"
+            cells = [getattr(p, "full_name", "?"), _pos_str(p),
+                     str(getattr(p, "age", "?")), est, pot_text, str(where)]
+            keys = [None, None, int(getattr(p, "age", 0) or 0),
+                    belief, pot_sort, None]
+            for c, text in enumerate(cells):
+                item = SortItem(text, keys[c])
+                if c == 0:
+                    item.setData(Qt.UserRole, p)
+                if c == 3:
+                    item.setToolTip(ovr_estimate_tip(p, team))
+                    item.setTextAlignment(Qt.AlignCenter)
+                if c in (1, 2, 4):
+                    item.setTextAlignment(Qt.AlignCenter)
+                if c == 4:
+                    item.setToolTip(pot_tip)
+                tbl.setItem(r, c, item)
+        if page:
+            tbl.selectRow(0)
+            self._selected = page[0]
+        else:
+            self._selected = None
+        self._pick_page_label.setText(f"Page {self._page + 1} of {n_pages}")
         self._pick_prev.setEnabled(self._page > 0)
         self._pick_next.setEnabled(self._page < n_pages - 1)
         shown_from = start + 1 if total else 0
         self._match_label.setText(
-            f"Showing {shown_from}-{end} of {total} prospects.")
+            f"Showing {shown_from}–{end} of {total} prospects "
+            f"({ASSIGNMENT_PAGE_SIZE} per page).")
 
     def get_selection(self):
-        return (self._prospect_combo.currentData(),
-                self._scout_combo.currentData())
+        return (self._selected, self._scout_combo.currentData())
 
     def _update_pace(self, *args):
-        """ETA preview for the selected prospect + scout.
-
-        Mainline parity with scouting_window_helpers._update_pace: shows
-        the estimated days until the report reaches 'A' accuracy.
-        """
-        prospect = self._prospect_combo.currentData()
+        prospect = self._selected
         scout = self._scout_combo.currentData()
         if prospect is None or scout is None:
             self._pace_label.setText("")
@@ -412,7 +504,7 @@ class BeatDialog(QDialog):
         """Recall the selected scout from their regional beat."""
         scout = self._scout_combo.currentData()
         if scout is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Recall", "Select a scout to recall.")
             return
         try:
@@ -426,13 +518,13 @@ class BeatDialog(QDialog):
                 setattr(scout, "beat", None)
             except Exception:
                 pass
-            QMessageBox.information(
+            modal.information(
                 self, "Recall",
                 f"{getattr(scout, 'full_name', getattr(scout, 'name', '?'))} "
                 "recalled from regional beat.")
             self.accept()
         except Exception as e:
-            QMessageBox.warning(self, "Recall", f"Failed: {e}")
+            modal.warning(self, "Recall", f"Failed: {e}")
 
     def get_selection(self):
         return (self._scout_combo.currentData(),
@@ -466,11 +558,10 @@ class ProfileManagerDialog(QDialog):
         # --- Right: details ---
         right = QVBoxLayout()
         self._name_label = QLabel("")
-        self._name_label.setStyleSheet(
-            "font-size: 16px; font-weight: bold;")
+        style_text(self._name_label, None, 16, "bold")
         right.addWidget(self._name_label)
         self._desc_label = QLabel("")
-        self._desc_label.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._desc_label, "muted2", 12)
         self._desc_label.setWordWrap(True)
         right.addWidget(self._desc_label)
 
@@ -483,7 +574,7 @@ class ProfileManagerDialog(QDialog):
         right.addWidget(self._attr_table, 1)
 
         self._pos_label = QLabel("")
-        self._pos_label.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._pos_label, "muted2", 12)
         right.addWidget(self._pos_label)
 
         # --- Buttons ---
@@ -562,21 +653,21 @@ class ProfileManagerDialog(QDialog):
 
     def _new(self):
         dlg = ProfileEditorDialog(self.game, self)
-        if dlg.exec() == QDialog.Accepted and dlg.saved_name:
+        if modal.exec_dialog(dlg) == QDialog.Accepted and dlg.saved_name:
             self._refresh_list(select_name=dlg.saved_name)
 
     def _edit(self):
         p = self._selected()
         if p and not p.builtin:
             dlg = ProfileEditorDialog(self.game, self, profile=p)
-            if dlg.exec() == QDialog.Accepted and dlg.saved_name:
+            if modal.exec_dialog(dlg) == QDialog.Accepted and dlg.saved_name:
                 self._refresh_list(select_name=dlg.saved_name)
 
     def _delete(self):
         p = self._selected()
         if not p or p.builtin:
             return
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Delete Profile",
             f"Delete your custom profile '{p.name}'?",
             QMessageBox.Yes | QMessageBox.No)
@@ -702,12 +793,12 @@ class ProfileEditorDialog(QDialog):
     def _save(self):
         name = self._name_edit.text().strip()
         if not name:
-            QMessageBox.warning(self, "Missing Name",
+            modal.warning(self, "Missing Name",
                                 "Give your profile a name.")
             return
         existing = get_profile(name) if _PROFILES_AVAILABLE else None
         if existing and existing.builtin:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Name Taken",
                 f"'{name}' is a pre-built profile. Choose another name.")
             return
@@ -718,7 +809,7 @@ class ProfileEditorDialog(QDialog):
                 continue
             attrs[key] = int(spin.value())
         if not attrs:
-            QMessageBox.warning(self, "No Attributes",
+            modal.warning(self, "No Attributes",
                                 "Add at least one attribute minimum.")
             return
         codes = dict(_POSITION_GROUPS).get(
@@ -754,7 +845,7 @@ class AdvancedAnalysisDialog(QDialog):
         header = QLabel(
             f"{getattr(player, 'full_name', '?')}  ·  {_pos_str(player)}  ·  "
             f"Age {getattr(player, 'age', '?')}")
-        header.setStyleSheet("font-size: 14px; font-weight: bold;")
+        style_text(header, None, 14, "bold")
         header.setWordWrap(True)
         layout.addWidget(header)
 
@@ -837,6 +928,72 @@ class AdvancedAnalysisDialog(QDialog):
         return "\n".join(lines)
 
 
+class ScoutDbTable(PlayerTable):
+    """Player Database table: OVR estimate range + POT band + status/team.
+
+    Own players read exact; everyone else is a range (defect 10)."""
+
+    COLUMNS = [
+        ("name", "PLAYER", 200),
+        ("pos", "POS", 52),
+        ("age", "AGE", 46),
+        ("ovr", "OVR EST.", 96),
+        ("pot", "POT BAND", 110),
+        ("status", "STATUS", 110),
+        ("team", "TEAM", 170),
+        ("cap_hit", "CAP HIT", 92),
+    ]
+    _STATUS = {"draft": "Draft pool", "nhl": "NHL", "ahl": "AHL",
+               "prospects": "Prospect", "free": "Free agent"}
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.meta = {}   # player id -> (status, team_name)
+        self.team = None  # perceiving club, set by the screen
+        from PySide6.QtWidgets import QHeaderView
+        hdr = self.horizontalHeader()
+        for c, (_k, _l, w) in enumerate(self.COLUMNS):
+            hdr.setSectionResizeMode(
+                c, QHeaderView.Stretch if c == 0
+                else QHeaderView.Interactive)
+            self.setColumnWidth(c, w)
+        hdr.setStretchLastSection(False)
+
+    def _set_row(self, row, p):
+        from PySide6.QtGui import QFont
+        status, tname = self.meta.get(str(getattr(p, "id", "")),
+                                      ("", ""))
+        est, belief, _half, _exact = ovr_estimate(p, self.team)
+        pot_text, pot_sort, pot_tip = pot_band(p, self.team)
+        vals = {
+            "name": getattr(p, "full_name", "?"),
+            "pos": _pos_str(p),
+            "age": str(getattr(p, "age", "?")),
+            "ovr": est,
+            "pot": pot_text,
+            "status": self._STATUS.get(status, status or "—"),
+            "team": tname or "—",
+            "cap_hit": self._cap_str(p),
+        }
+        keys = {"age": int(getattr(p, "age", 0) or 0), "ovr": belief,
+                "pot": pot_sort, "cap_hit": self._cap_value(p)}
+        for col, (key, _label, _w) in enumerate(self.COLUMNS):
+            item = SortItem(vals[key], keys.get(key))
+            if key == "name":
+                item.setData(Qt.UserRole + 1, p)
+                item.setToolTip("Click to open profile")
+                f = QFont(); f.setBold(True); item.setFont(f)
+            elif key == "ovr":
+                item.setToolTip(ovr_estimate_tip(p, self.team))
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key == "pot":
+                item.setToolTip(pot_tip)
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key in ("pos", "age"):
+                item.setTextAlignment(Qt.AlignCenter)
+            self.setItem(row, col, item)
+
+
 class ScoutingScreen(BaseScreen):
     title = "Scouting"
 
@@ -870,19 +1027,35 @@ class ScoutingScreen(BaseScreen):
         self.tabs = QTabWidget()
         self._layout.addWidget(self.tabs, 1)
 
-        self.tabs.addTab(self._build_work_tab(), "Assignments & Reports")
+        # && escapes the Qt mnemonic: single & rendered "Assignments_Reports"
+        self.tabs.addTab(self._build_work_tab(), "Assignments && Reports")
         self.tabs.addTab(self._build_staff_tab(), "Scouting Staff")
         self.tabs.addTab(self._build_db_tab(), "Player Database")
 
     def _build_work_tab(self):
-        """Tab 1: Assignments & Reports."""
+        """Tab 1: Assignments & Reports.
+
+        Lane K (defect 10): four stacked giant empty boxes were ~70%
+        of the screen. Now a department strip plus a 2x2 grid, and
+        empty sections carry real guidance/data (see refresh)."""
         work = QWidget()
         work_layout = QVBoxLayout(work)
-        work_layout.setSpacing(12)
-        self._build_assignment_section(work_layout)
-        self._build_beats_section(work_layout)
-        self._build_suggestions_section(work_layout)
-        self._build_reports_section(work_layout)
+        work_layout.setSpacing(8)
+        work_layout.setContentsMargins(8, 8, 8, 8)
+        self._dept_strip = QLabel("")
+        self._dept_strip.setWordWrap(True)
+        work_layout.addWidget(self._dept_strip)
+        cols = QHBoxLayout()
+        cols.setSpacing(8)
+        left = QVBoxLayout(); left.setSpacing(8)
+        right = QVBoxLayout(); right.setSpacing(8)
+        self._build_assignment_section(left)
+        self._build_beats_section(left)
+        self._build_suggestions_section(right)
+        self._build_reports_section(right)
+        cols.addLayout(left, 1)
+        cols.addLayout(right, 1)
+        work_layout.addLayout(cols, 1)
         return work
 
     def _build_assignment_section(self, layout):
@@ -904,11 +1077,13 @@ class ScoutingScreen(BaseScreen):
         # The 30-assignment cap is communicated up front (D-13), never
         # silently enforced.
         self._cap_label = QLabel("")
-        self._cap_label.setStyleSheet("color: #8b95ab; font-size: 11px;")
+        style_text(self._cap_label, "muted2", 11)
         assign_btn_row.addWidget(self._cap_label)
         assign_btn_row.addStretch()
         assign_layout.addLayout(assign_btn_row)
         self._assign_list = QListWidget()
+        self._assign_list.setWordWrap(True)
+        self._assign_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # Right-click a live assignment to cancel it (mainline parity with
         # ProfessionalScoutingView._on_assignment_right_click).
         self._assign_list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -923,7 +1098,7 @@ class ScoutingScreen(BaseScreen):
         beat_note = QLabel(
             "Scouts on a regional beat file reports on prospects "
             "from that region every day.")
-        beat_note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(beat_note, "muted2", 12)
         beat_layout.addWidget(beat_note)
         beat_btn_row = QHBoxLayout()
         beat_btn = QPushButton("Assign Regional Beat")
@@ -933,6 +1108,8 @@ class ScoutingScreen(BaseScreen):
         beat_btn_row.addStretch()
         beat_layout.addLayout(beat_btn_row)
         self._beat_list = QListWidget()
+        self._beat_list.setWordWrap(True)
+        self._beat_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         beat_layout.addWidget(self._beat_list)
         layout.addWidget(beat_box)
 
@@ -949,7 +1126,7 @@ class ScoutingScreen(BaseScreen):
         sugg_note = QLabel(
             "Trade-target tips from your scouts. Hit Refresh Suggestions "
             "to ask them for new value tips.")
-        sugg_note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(sugg_note, "muted2", 12)
         sugg_note.setWordWrap(True)
         sugg_layout.addWidget(sugg_note)
         sugg_btn_row = QHBoxLayout()
@@ -960,6 +1137,8 @@ class ScoutingScreen(BaseScreen):
         sugg_btn_row.addStretch()
         sugg_layout.addLayout(sugg_btn_row)
         self._suggest_list = QListWidget()
+        self._suggest_list.setWordWrap(True)
+        self._suggest_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sugg_layout.addWidget(self._suggest_list)
         layout.addWidget(sugg_box)
 
@@ -970,10 +1149,10 @@ class ScoutingScreen(BaseScreen):
         league = safe_call(lambda: gm.league, None,
                            context="scouting/load_league")
         if league is None:
-            QMessageBox.warning(self, "No Data", "No league data available.")
+            modal.warning(self, "No Data", "No league data available.")
             return
         if _trade_market is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Scout Suggestions",
                 "Suggestion helpers are unavailable.")
             return
@@ -982,11 +1161,11 @@ class ScoutingScreen(BaseScreen):
             context="scouting/refresh_suggestions")
         self._populate_suggestions()
         if n:
-            QMessageBox.information(
+            modal.information(
                 self, "Scout Suggestions",
                 f"{n} new suggestion(s) from your scouts.")
         else:
-            QMessageBox.information(
+            modal.information(
                 self, "Scout Suggestions",
                 "No new suggestions (your scouts found no new "
                 "value, or you have no scouts on staff).")
@@ -1012,7 +1191,33 @@ class ScoutingScreen(BaseScreen):
                 continue
         if not entries:
             self._suggest_list.addItem(
-                "No suggestions yet — hit Refresh Suggestions.")
+                "No suggestions yet — hit Refresh Suggestions and "
+                "your scouts will flag trade targets they rate above "
+                "the market.")
+            self._suggest_list.addItem(
+                "Tips are graded against what happens later, so a "
+                "scout who keeps calling value earns trust.")
+            try:
+                team = _user_team(self.game)
+                staff = safe_call(
+                    lambda: list(getattr(team, "staff", None) or []), [],
+                    context="scouting/empty_suggest")
+                scouts = [x for x in staff if "scout" in str(
+                    getattr(getattr(x, "role", None), "value",
+                            getattr(x, "role", "") or "")).lower()]
+                if scouts:
+                    best = max(scouts, key=lambda x: int(
+                        getattr(x, "judging_player_ability", 0) or 0))
+                    self._suggest_list.addItem(
+                        f"Sharpest eye on staff: "
+                        f"{getattr(best, 'full_name', '?')} "
+                        f"(ability {int(getattr(best, 'judging_player_ability', 0) or 0)}, "
+                        f"potential {int(getattr(best, 'judging_player_potential', 0) or 0)}).")
+                    self._suggest_list.addItem(
+                        f"{len(scouts)} scouts on staff; assignments "
+                        f"and beats sharpen every estimate they file.")
+            except Exception:
+                pass
 
     def _build_reports_section(self, layout):
         report_box = QGroupBox("Scouting Reports")
@@ -1025,6 +1230,8 @@ class ScoutingScreen(BaseScreen):
         analysis_btn.clicked.connect(self._analyze_selected_report)
         report_layout.addWidget(analysis_btn)
         self._report_list = QListWidget()
+        self._report_list.setWordWrap(True)
+        self._report_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         report_layout.addWidget(self._report_list)
         layout.addWidget(report_box)
 
@@ -1033,11 +1240,23 @@ class ScoutingScreen(BaseScreen):
         staff_page = QWidget()
         staff_layout = QVBoxLayout(staff_page)
         self._staff_table = QTableWidget()
-        self._staff_table.setColumnCount(6)
+        self._staff_table.setColumnCount(8)
         self._staff_table.setHorizontalHeaderLabels(
-            ["Scout", "Role", "Ability", "Beat", "Age", "Exp"])
+            ["Scout", "Role", "Ability (JPA)", "Potential (JPP)",
+             "Beat", "Assignments", "Age", "Exp"])
         self._staff_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._staff_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self._staff_table.setAlternatingRowColors(True)
+        self._staff_table.setSortingEnabled(True)
+        self._staff_table.verticalHeader().setVisible(False)
+        from PySide6.QtWidgets import QHeaderView as _HV
+        _hdr = self._staff_table.horizontalHeader()
+        _hdr.setSectionResizeMode(0, _HV.Stretch)
+        for _c, _w in ((1, 150), (2, 110), (3, 120), (4, 110),
+                       (5, 110), (6, 56), (7, 56)):
+            _hdr.setSectionResizeMode(_c, _HV.Interactive)
+            self._staff_table.setColumnWidth(_c, _w)
+        _hdr.setStretchLastSection(False)
         staff_layout.addWidget(self._staff_table)
         return staff_page
 
@@ -1094,7 +1313,7 @@ class ScoutingScreen(BaseScreen):
         self._db_profile.currentIndexChanged.connect(self._on_db_profile)
         filter_row.addWidget(self._db_profile)
 
-        manage_btn = QPushButton("Manage Profiles…")
+        manage_btn = QPushButton("Profiles…")
         manage_btn.setToolTip(
             "Browse, create, edit and delete scouting profiles")
         manage_btn.clicked.connect(self._manage_profiles)
@@ -1105,16 +1324,16 @@ class ScoutingScreen(BaseScreen):
         clear_btn.clicked.connect(self._clear_db_filters)
         filter_row.addWidget(clear_btn)
 
-        analyze_btn = QPushButton("Advanced Analysis…")
+        analyze_btn = QPushButton("Analysis…")
         analyze_btn.setToolTip(
-            "Fog-of-war-safe breakdown of the selected player "
+            "Advanced analysis: fog-of-war-safe breakdown of the selected player "
             "(filed report if scouted, public consensus otherwise)")
         analyze_btn.clicked.connect(self._analyze_selected_db_player)
         filter_row.addWidget(analyze_btn)
         layout.addLayout(filter_row)
 
     def _build_db_results(self, layout):
-        self._db_table = PlayerTable()
+        self._db_table = ScoutDbTable()
         self._db_table.set_main_window(self.main_window)
         self._db_table.player_clicked.connect(self._open_prospect)
         layout.addWidget(self._db_table, 1)
@@ -1133,25 +1352,25 @@ class ScoutingScreen(BaseScreen):
         layout.addLayout(page_row)
 
         self._db_count = QLabel("")
-        self._db_count.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._db_count, "muted2", 12)
         layout.addWidget(self._db_count)
 
     # --- Assignments ---
     def _new_assignment(self):
         dlg = AssignDialog(self.game, self)
-        if dlg.exec() == QDialog.Accepted:
+        if modal.exec_dialog(dlg) == QDialog.Accepted:
             prospect, scout = dlg.get_selection()
             if prospect is None or scout is None:
-                QMessageBox.warning(
+                modal.warning(
                     self, "Assignment", "Select a prospect and a scout.")
                 return
             # Mainline-faithful create (D-13): the cap, duplicate refusal,
             # and ETA pace are all communicated through the returned message.
             ok, msg = _create_assignment(self.game, prospect, scout)
             if ok:
-                QMessageBox.information(self, "Scouting Assignment", msg)
+                modal.information(self, "Scouting Assignment", msg)
             else:
-                QMessageBox.warning(self, "Scouting Assignment", msg)
+                modal.warning(self, "Scouting Assignment", msg)
             self.refresh()
 
     def _on_assign_context_menu(self, pos):
@@ -1188,12 +1407,12 @@ class ScoutingScreen(BaseScreen):
         """
         player = self._selected_assignment_player()
         if player is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "No Selection",
                 "Select an assignment to cancel.")
             return
         pname = getattr(player, "full_name", "this player")
-        reply = QMessageBox.question(
+        reply = modal.question(
             self, "Cancel Assignment",
             f"Stop scouting {pname}?\n\n"
             "The scout is freed up; any report filed so far is kept.",
@@ -1202,9 +1421,9 @@ class ScoutingScreen(BaseScreen):
             return
         ok, msg = _cancel_assignment(self.game, player)
         if ok:
-            QMessageBox.information(self, "Assignment Cancelled", msg)
+            modal.information(self, "Assignment Cancelled", msg)
         else:
-            QMessageBox.warning(self, "Scouting", msg)
+            modal.warning(self, "Scouting", msg)
         self.refresh()
 
     # --- Advanced analysis ---
@@ -1226,17 +1445,17 @@ class ScoutingScreen(BaseScreen):
         the analysis dialog is available from the reports list)."""
         player, report = self._selected_report()
         if report is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "No Selection",
                 "Select a scouting report to analyze.")
             return
         if player is None:
             player = getattr(report, "player", None)
         if player is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Analysis", "Could not resolve the player.")
             return
-        AdvancedAnalysisDialog(self.game, player, report, self).exec()
+        modal.exec_dialog(AdvancedAnalysisDialog(self.game, player, report, self))
 
     def _analyze_selected_db_player(self):
         """Advanced analysis for the selected database row (mainline parity:
@@ -1244,14 +1463,14 @@ class ScoutingScreen(BaseScreen):
         scouted, public consensus range otherwise)."""
         row = self._db_table.currentRow()
         if row < 0:
-            QMessageBox.warning(
+            modal.warning(
                 self, "No Selection",
                 "Select a player in the database to analyze.")
             return
         item = self._db_table.item(row, 0)
         player = item.data(Qt.UserRole + 1) if item is not None else None
         if player is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Analysis", "Could not resolve the player.")
             return
         team = _user_team(self.game)
@@ -1259,14 +1478,14 @@ class ScoutingScreen(BaseScreen):
             lambda: (getattr(team, "scouting_reports", None) or {}).get(
                 getattr(player, "id", None)),
             None, context="scouting/load_report_for_analysis")
-        AdvancedAnalysisDialog(self.game, player, report, self).exec()
+        modal.exec_dialog(AdvancedAnalysisDialog(self.game, player, report, self))
 
     def _new_beat(self):
         dlg = BeatDialog(self.game, self)
-        if dlg.exec() == QDialog.Accepted:
+        if modal.exec_dialog(dlg) == QDialog.Accepted:
             scout, region = dlg.get_selection()
             if scout is None:
-                QMessageBox.warning(self, "Beat", "Select a scout.")
+                modal.warning(self, "Beat", "Select a scout.")
                 return
             try:
                 # Direct game call (web: POST /api/scouting/assign)
@@ -1286,7 +1505,7 @@ class ScoutingScreen(BaseScreen):
                     pass
                 self.refresh()
             except Exception as e:
-                QMessageBox.warning(self, "Beat", f"Failed: {e}")
+                modal.warning(self, "Beat", f"Failed: {e}")
 
     # --- Database ---
     def _on_db_filter(self, *args):
@@ -1336,12 +1555,12 @@ class ScoutingScreen(BaseScreen):
     def _manage_profiles(self):
         """Open the profile manager dialog; refresh combo on close."""
         if not _PROFILES_AVAILABLE:
-            QMessageBox.information(
+            modal.information(
                 self, "Scouting Profiles",
                 "Scouting profiles are not available.")
             return
         dlg = ProfileManagerDialog(self.game, self)
-        dlg.exec()
+        modal.exec_dialog(dlg)
         # Profiles may have been created/edited/deleted — refresh.
         self._refresh_profile_combo()
         self._db_page = 0
@@ -1474,6 +1693,7 @@ class ScoutingScreen(BaseScreen):
         age_band = self._DB_AGE_BANDS.get(self._db_filter_age)
         ovr_band = self._DB_OVR_BANDS.get(self._db_filter_ovr)
         profile = self._db_filter_profile
+        self._db_meta = {}
         out = []
         for p, status, tname in self._db_pool():
             if q and q not in getattr(p, "full_name", "").lower():
@@ -1507,10 +1727,11 @@ class ScoutingScreen(BaseScreen):
                 if age is None or not (age_band[0] <= age <= age_band[1]):
                     continue
             if ovr_band is not None:
-                ovr = _overall(p)
+                ovr = _overall(p, _user_team(self.game))
                 if not (ovr_band[0] <= ovr <= ovr_band[1]):
                     continue
             out.append(p)
+            self._db_meta[str(getattr(p, "id", ""))] = (status, tname)
         # Scouting profile filter (mainline parity): keep only players
         # meeting every attribute minimum, sorted by match score.
         if profile is not None and _PROFILES_AVAILABLE:
@@ -1529,12 +1750,16 @@ class ScoutingScreen(BaseScreen):
         total = len(filtered)
         start = self._db_page * self.DB_PAGE_SIZE
         page = filtered[start:start + self.DB_PAGE_SIZE]
+        self._db_table.team = _user_team(self.game)
+        self._db_table.meta = getattr(self, "_db_meta", {})
         self._db_table.set_players(page)
 
         n_pages = max(1, (total + self.DB_PAGE_SIZE - 1) // self.DB_PAGE_SIZE)
         self._db_page = min(self._db_page, n_pages - 1)
         self._db_page_label.setText(f"Page {self._db_page + 1} of {n_pages}")
-        self._db_count.setText(f"{total} players")
+        self._db_count.setText(
+            f"{total} players · OVR EST. is a scout range for "
+            "players outside your organization; your own read exact")
         self._db_prev.setEnabled(self._db_page > 0)
         self._db_next.setEnabled(self._db_page < n_pages - 1)
 
@@ -1548,6 +1773,44 @@ class ScoutingScreen(BaseScreen):
     # --- Refresh ---
     def refresh(self):
         team = _user_team(self.game)
+        try:
+            from native_ui.team_colors import colors
+            c = colors(getattr(team, "team_name", "") if team else "")
+            staff_all = safe_call(
+                lambda: list(getattr(team, "staff", None) or []), [],
+                context="scouting/dept_strip")
+            scouts = [x for x in staff_all if "scout" in str(
+                getattr(getattr(x, "role", None), "value",
+                        getattr(x, "role", "") or "")).lower()]
+            jpas = [int(getattr(x, "judging_player_ability", 0) or 0)
+                    for x in scouts]
+            assigns = safe_call(
+                lambda: len(getattr(self.game, "scouting_assignments",
+                                    None) or {}), 0,
+                context="scouting/dept_strip")
+            reports = safe_call(
+                lambda: len(getattr(team, "scouting_reports", None) or {}),
+                0, context="scouting/dept_strip")
+            gm = _resolve_gm(self.game)
+            league = safe_call(lambda: gm.league, None,
+                               context="scouting/dept_strip")
+            pool = len(safe_call(
+                lambda: list(getattr(league, "draft_prospects", None)
+                             or []), [], context="scouting/dept_strip"))
+            self._dept_strip.setStyleSheet(
+                f"background:{c['wash']}; border-left:6px solid "
+                f"{c['primary']}; border-bottom:2px solid "
+                f"{c['secondary']}; border-radius:4px; padding:6px 10px;")
+            self._dept_strip.setText(
+                f"<b>{getattr(team, 'team_name', '') if team else ''} "
+                f"scouting department</b>  ·  {len(scouts)} scouts"
+                f"  ·  avg ability "
+                f"{round(sum(jpas)/len(jpas)) if jpas else '—'}"
+                f"  ·  assignments {assigns}/{_MAX_ACTIVE_ASSIGNMENTS}"
+                f"  ·  reports filed {reports}"
+                f"  ·  draft pool {pool} prospects")
+        except Exception as e:
+            print(f"[scouting] dept strip failed: {e}")
         staff = safe_call(lambda: list(getattr(team, "staff", None) or []), [],
                           context="scouting/load_staff")
         # Player id -> player map for report/assignment rows that need the
@@ -1595,7 +1858,30 @@ class ScoutingScreen(BaseScreen):
             item.setData(Qt.UserRole, player)
             self._assign_list.addItem(item)
         if not assignments:
-            self._assign_list.addItem("No active assignments")
+            self._assign_list.addItem(
+                "No active assignments — pick a prospect with "
+                "＋ New Assignment and a scout builds the report "
+                "day by day.")
+            self._assign_list.addItem(
+                "Highest scout estimates in the draft pool right now "
+                "(ranges, not exact ratings):")
+            try:
+                gm = _resolve_gm(self.game)
+                league = safe_call(lambda: gm.league, None,
+                                   context="scouting/empty_assign")
+                pool = list(getattr(league, "draft_prospects", None)
+                            or []) if league else []
+                pool.sort(key=lambda p: ovr_estimate(p, team)[1],
+                          reverse=True)
+                for p in pool[:6]:
+                    est = ovr_estimate(p, team)[0]
+                    pot = pot_band(p, team)[0]
+                    self._assign_list.addItem(
+                        f"  {getattr(p, 'full_name', '?')} · "
+                        f"{_pos_str(p)} · age {getattr(p, 'age', '?')} · "
+                        f"OVR est. {est} · POT {pot}")
+            except Exception:
+                pass
         # Communicate the 30-assignment cap up front (D-13).
         n = len(assignments)
         self._cap_label.setText(
@@ -1612,7 +1898,20 @@ class ScoutingScreen(BaseScreen):
                 self._beat_list.addItem(f"{sname}: {region}")
                 beats += 1
         if not beats:
-            self._beat_list.addItem("No regional beats assigned")
+            self._beat_list.addItem(
+                "No regional beats assigned — a beat scout files "
+                "reports on that region's prospects every day.")
+            for s in staff:
+                role = str(getattr(getattr(s, "role", None), "value",
+                                   getattr(s, "role", "") or ""))
+                if "scout" in role.lower():
+                    self._beat_list.addItem(
+                        f"  {getattr(s, 'full_name', getattr(s, 'name', '?'))}"
+                        f" · ability "
+                        f"{int(getattr(s, 'judging_player_ability', 0) or 0)}"
+                        f" · potential "
+                        f"{int(getattr(s, 'judging_player_potential', 0) or 0)}"
+                        " · no beat")
 
     def _refresh_reports(self, team, by_id):
         """Scouting reports; each row carries (player, report) for the
@@ -1633,7 +1932,32 @@ class ScoutingScreen(BaseScreen):
             item.setData(Qt.UserRole, (player, r))
             self._report_list.addItem(item)
         if not reports:
-            self._report_list.addItem("No scouting reports yet")
+            self._report_list.addItem(
+                "No scouting reports yet — reports appear here as "
+                "assignments and regional beats accumulate viewings, "
+                "and each viewing narrows the estimate range.")
+            try:
+                gm = _resolve_gm(self.game)
+                league = safe_call(lambda: gm.league, None,
+                                   context="scouting/empty_reports")
+                pool = list(getattr(league, "draft_prospects", None)
+                            or []) if league else []
+                self._report_list.addItem(
+                    f"Coverage: 0 of {len(pool)} draft prospects have a "
+                    "filed report. Until then every OVR you see for "
+                    "them is a staff estimate range.")
+                self._report_list.addItem(
+                    "Widest-open potential bands (scout lean):")
+                ranked = sorted(pool, key=lambda p: pot_band(p, team)[1],
+                                reverse=True)
+                for p in ranked[:5]:
+                    self._report_list.addItem(
+                        f"  {getattr(p, 'full_name', '?')} · "
+                        f"{_pos_str(p)} · age {getattr(p, 'age', '?')} · "
+                        f"POT {pot_band(p, team)[0]} · "
+                        f"OVR est. {ovr_estimate(p, team)[0]}")
+            except Exception:
+                pass
 
     def _refresh_staff_table(self, staff):
         scouts = []
@@ -1642,21 +1966,33 @@ class ScoutingScreen(BaseScreen):
                                getattr(s, "role", "") or ""))
             if "scout" in role.lower():
                 scouts.append(s)
+        assigns = safe_call(
+            lambda: list((getattr(self.game, "scouting_assignments",
+                                  None) or {}).values()), [],
+            context="scouting/staff_assignments")
+        self._staff_table.setSortingEnabled(False)
         self._staff_table.setRowCount(len(scouts))
         for i, s in enumerate(scouts):
-            self._staff_table.setItem(
-                i, 0, QTableWidgetItem(
-                    getattr(s, "full_name", getattr(s, "name", "?"))))
-            self._staff_table.setItem(
-                i, 1, QTableWidgetItem(
-                    str(getattr(getattr(s, "role", None), "value",
-                                getattr(s, "role", "")))))
-            self._staff_table.setItem(
-                i, 2, QTableWidgetItem(str(getattr(s, "ability", "?"))))
-            self._staff_table.setItem(
-                i, 3, QTableWidgetItem(
-                    str(getattr(s, "region", None) or getattr(s, "beat", None) or "—")))
-            self._staff_table.setItem(
-                i, 4, QTableWidgetItem(str(getattr(s, "age", "?"))))
-            self._staff_table.setItem(
-                i, 5, QTableWidgetItem(str(getattr(s, "experience", "?"))))
+            jpa = int(getattr(s, "judging_player_ability", 0) or 0)
+            jpp = int(getattr(s, "judging_player_potential", 0) or 0)
+            n_assign = sum(1 for a in assigns if a is s)
+            cells = [
+                (getattr(s, "full_name", getattr(s, "name", "?")), None),
+                (str(getattr(getattr(s, "role", None), "value",
+                             getattr(s, "role", ""))), None),
+                (str(jpa) if jpa else "—", jpa),
+                (str(jpp) if jpp else "—", jpp),
+                (str(getattr(s, "region", None)
+                     or getattr(s, "beat", None) or "—"), None),
+                (str(n_assign), n_assign),
+                (str(getattr(s, "age", "?")),
+                 int(getattr(s, "age", 0) or 0)),
+                (str(getattr(s, "experience", "?")),
+                 int(getattr(s, "experience", 0) or 0)),
+            ]
+            for c, (text, key) in enumerate(cells):
+                item = SortItem(text, key)
+                if c in (2, 3, 5, 6, 7):
+                    item.setTextAlignment(Qt.AlignCenter)
+                self._staff_table.setItem(i, c, item)
+        self._staff_table.setSortingEnabled(True)

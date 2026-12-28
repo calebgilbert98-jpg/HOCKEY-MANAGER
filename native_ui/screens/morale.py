@@ -35,8 +35,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, SortItem
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 try:
     import reputation_system as _rs
@@ -69,10 +71,10 @@ def _role_str(s):
 
 def _bar_color(v):
     if v >= 65:
-        return "#4CAF50"
+        return TOKENS["good"]
     if v >= 50:
-        return "#FFC107"
-    return "#F44336"
+        return TOKENS["warn"]
+    return TOKENS["danger"]
 
 
 TIER_LABEL = {
@@ -119,7 +121,7 @@ class _PillGroup(QWidget):
             btn = QPushButton(label)
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setObjectName("pill")
+            btn.setObjectName("chip-btn")
             layout.addWidget(btn)
             self._group.addButton(btn)
             self._buttons[key] = btn
@@ -166,7 +168,7 @@ class AdviseCoachDialog(QDialog):
             f"· GM trust {safe_call(lambda: int(getattr(coach, 'gm_trust', 70) or 70), 70)}/100 "
             "— whether he listens depends on personality; brash coaches take advice as an insult.")
         sub.setWordWrap(True)
-        sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub, "muted", 12)
         layout.addWidget(sub)
 
         self._type_buttons = []
@@ -230,12 +232,12 @@ class AdviseCoachDialog(QDialog):
                 continue
         if featured:
             f_lbl = QLabel(f"Currently featured: {featured}. Rescind to hand usage back to the coach.")
-            f_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(f_lbl, "muted", 12)
             layout.addWidget(f_lbl)
 
         self._result = QLabel("")
         self._result.setWordWrap(True)
-        self._result.setStyleSheet("font-size: 13px;")
+        style_text(self._result, None, 13)
         layout.addWidget(self._result)
 
         close_row = QHBoxLayout()
@@ -316,7 +318,7 @@ class AdviseCoachDialog(QDialog):
         prob = out.get("probability")
         ptxt = f" (p={round(prob * 100)}%)" if prob is not None else ""
         word = "LISTENED" if listened else "IGNORED"
-        color = "#4CAF50" if listened else "#F44336"
+        color = TOKENS["good"] if listened else TOKENS["danger"]
         text = safe_call(lambda: out.get("text", ""), "")
         self._result.setText(
             f"<b style='color:{color}'>{word}{ptxt}</b>: {text}")
@@ -356,13 +358,13 @@ class LineControlDialog(QDialog):
 
         cname = safe_call(lambda: getattr(coach, "full_name", "Coach"), "Coach")
         title = QLabel(f"The lineup pen: {cname}")
-        title.setObjectName("section-header")
+        title.setObjectName("section-subheader")
         layout.addWidget(title)
 
         sub = QLabel(
             f"{safe_call(lambda: _rs.control_label(coach), '')} \u00b7 GM trust "
             f"{safe_call(lambda: int(getattr(coach, 'gm_trust', 70) or 70), 70)}/100")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub, "muted", 12)
         sub.setWordWrap(True)
         layout.addWidget(sub)
 
@@ -372,15 +374,14 @@ class LineControlDialog(QDialog):
             preview = {"text": "No read on the coach.", "tone": "wary"}
         plbl = QLabel(f"Discuss: \"{preview.get('text', '')}\"")
         plbl.setWordWrap(True)
-        plbl.setStyleSheet("font-size: 13px;")
+        style_text(plbl, None, 13)
         layout.addWidget(plbl)
 
         tone = str(preview.get("tone", "wary"))
-        tone_color = "#4CAF50" if tone in ("welcomes", "accepts") else "#F44336"
+        tone_color = TOKENS["good"] if tone in ("welcomes", "accepts") else TOKENS["danger"]
         tone_lbl = QLabel(f"Likely response: {tone.upper()}")
         tone_lbl.setWordWrap(True)
-        tone_lbl.setStyleSheet(
-            f"font-weight: bold; font-size: 13px; color: {tone_color};")
+        style_text(tone_lbl, tone_color, 13, "bold")
         layout.addWidget(tone_lbl)
 
         discuss_btn = QPushButton("Discuss: \"let me try something\"")
@@ -395,7 +396,7 @@ class LineControlDialog(QDialog):
 
         self._result = QLabel("")
         self._result.setWordWrap(True)
-        self._result.setStyleSheet("font-size: 13px;")
+        style_text(self._result, None, 13)
         layout.addWidget(self._result)
 
         close_row = QHBoxLayout()
@@ -448,7 +449,7 @@ class LineControlDialog(QDialog):
         except Exception as e:
             self._result.setText(f"Line control change failed: {e}")
             return
-        color = "#4CAF50" if approach == "discuss" else "#F44336"
+        color = TOKENS["good"] if approach == "discuss" else TOKENS["danger"]
         word = "DISCUSSED" if approach == "discuss" else "SEIZED"
         self._result.setText(
             f"<b style='color:{color}'>{word}</b>: {(out or {}).get('text', '')}")
@@ -474,7 +475,7 @@ class MoraleScreen(BaseScreen):
         self._crisis_frame = QFrame()
         self._crisis_frame.setObjectName("tile")
         self._crisis_frame.setStyleSheet(
-            "#tile { border: 2px solid #F44336; }")
+            f"#tile {{ border: 2px solid {TOKENS["danger"]}; }}")
         self._crisis_frame.hide()
         crisis_layout = QVBoxLayout(self._crisis_frame)
         self._crisis_head = QLabel("")
@@ -686,7 +687,7 @@ class MoraleScreen(BaseScreen):
         watch_frame.setObjectName("tile")
         watch_layout = QVBoxLayout(watch_frame)
         watch_title = QLabel("WATCH LIST")
-        watch_title.setObjectName("section-header")
+        watch_title.setObjectName("section-subheader")
         watch_layout.addWidget(watch_title)
         self._watch_body = QLabel("")
         self._watch_body.setWordWrap(True)
@@ -700,11 +701,11 @@ class MoraleScreen(BaseScreen):
         receipts_frame.setObjectName("tile")
         receipts_layout = QVBoxLayout(receipts_frame)
         receipts_title = QLabel("RECENT ROOM DECISIONS")
-        receipts_title.setObjectName("section-header")
+        receipts_title.setObjectName("section-subheader")
         receipts_layout.addWidget(receipts_title)
         receipts_sub = QLabel(
             "Causal receipts: who approved it, who gained, who paid, which relationship shifted.")
-        receipts_sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(receipts_sub, "muted", 12)
         receipts_sub.setWordWrap(True)
         receipts_layout.addWidget(receipts_sub)
         self._receipts_body = QLabel("")
@@ -717,7 +718,7 @@ class MoraleScreen(BaseScreen):
         resp_frame.setObjectName("tile")
         resp_layout = QVBoxLayout(resp_frame)
         resp_title = QLabel("PLAYER RESPONSE TO COACH")
-        resp_title.setObjectName("section-header")
+        resp_title.setObjectName("section-subheader")
         resp_layout.addWidget(resp_title)
         self._response_table = QTableWidget()
         self._response_table.setColumnCount(6)
@@ -730,6 +731,9 @@ class MoraleScreen(BaseScreen):
         self._response_table.horizontalHeader().setStretchLastSection(True)
         self._response_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.Stretch)
+        self._response_table.setSortingEnabled(True)
+        self._response_table.cellClicked.connect(
+            self._on_response_name_click)
         resp_layout.addWidget(self._response_table)
         layout.addWidget(resp_frame)
 
@@ -739,7 +743,7 @@ class MoraleScreen(BaseScreen):
         feed_frame.setObjectName("tile")
         feed_layout = QVBoxLayout(feed_frame)
         feed_title = QLabel("DYNAMICS FEED")
-        feed_title.setObjectName("section-header")
+        feed_title.setObjectName("section-subheader")
         feed_layout.addWidget(feed_title)
         self._feed_body = QLabel("")
         self._feed_body.setWordWrap(True)
@@ -751,7 +755,7 @@ class MoraleScreen(BaseScreen):
         hier_frame.setObjectName("tile")
         hier_layout = QVBoxLayout(hier_frame)
         hier_title = QLabel("HIERARCHY")
-        hier_title.setObjectName("section-header")
+        hier_title.setObjectName("section-subheader")
         hier_layout.addWidget(hier_title)
         self._hierarchy_body = QLabel("")
         self._hierarchy_body.setWordWrap(True)
@@ -800,7 +804,7 @@ class MoraleScreen(BaseScreen):
                 self._coach_body.setText(
                     f"<b style='font-size:15px'>{name}</b><br>"
                     f"{safe_call(lambda: style.get('label', ''), '')}<br>"
-                    f"<span style='color:#9aa4b8'>{desc}</span><br>"
+                    f"<span style='color:{TOKENS["muted"]}'>{desc}</span><br>"
                     f"GM trust: {trust}/100")
             except Exception:
                 self._coach_body.setText("No head coach on staff.")
@@ -849,19 +853,19 @@ class MoraleScreen(BaseScreen):
             lines = []
             for r in receipts:
                 head = (f"<b>{r.get('title', '')}</b> "
-                        f"<span style='color:#9aa4b8'>{r.get('date', '')} · "
+                        f"<span style='color:{TOKENS["muted"]}'>{r.get('date', '')} · "
                         f"choice: {r.get('choice', '')}</span>")
                 gained = r.get("gained") or []
                 paid = r.get("paid") or []
                 body = ""
                 if gained:
-                    body += "<br><span style='color:#4CAF50'>Gained: " + ", ".join(
+                    body += f"<br><span style='color:{TOKENS["good"]}'>Gained: " + ", ".join(
                         f"{g[0]} {'+' if g[1] > 0 else ''}{g[1]}" for g in gained) + "</span>"
                 if paid:
-                    body += "<br><span style='color:#F44336'>Paid: " + ", ".join(
+                    body += f"<br><span style='color:{TOKENS["danger"]}'>Paid: " + ", ".join(
                         f"{g[0]} {g[1]}" for g in paid) + "</span>"
                 for x in (r.get("relationships") or []):
-                    body += f"<br><span style='color:#9aa4b8'>• {x}</span>"
+                    body += f"<br><span style='color:{TOKENS["muted"]}'>• {x}</span>"
                 lines.append(head + body)
             self._receipts_body.setText("<br><br>".join(lines))
         else:
@@ -895,6 +899,7 @@ class MoraleScreen(BaseScreen):
                         "happiness": safe_call(lambda: int(getattr(p, "happiness", 70) or 0), 70),
                         "morale": safe_call(lambda: int(getattr(p, "morale", 0) or 0) * 10, 0),
                         "tier": tier_of.get(id(p), "-"),
+                        "player": p,
                     })
             except Exception:
                 pass
@@ -906,24 +911,29 @@ class MoraleScreen(BaseScreen):
                     "happiness": 70,
                     "morale": safe_call(lambda: int(getattr(p, "morale", 0) or 0) * 10, 0),
                     "tier": "-",
+                    "player": p,
                 })
+        self._response_table.setSortingEnabled(False)
         self._response_table.setRowCount(len(players))
         for row, p in enumerate(players):
             resp = p["response"]
-            color = ("#4CAF50" if resp == "Bought in"
-                     else "#FFC107" if resp == "Tuning out"
-                     else "#F44336" if resp == "Quit on coach" else "#9aa4b8")
-            name_item = QTableWidgetItem(p["name"])
+            color = (TOKENS["good"] if resp == "Bought in"
+                     else TOKENS["warn"] if resp == "Tuning out"
+                     else TOKENS["danger"] if resp == "Quit on coach" else TOKENS["muted"])
+            name_item = SortItem(p["name"])
+            name_item.setData(Qt.UserRole + 1, p.get("player"))
+            name_item.setToolTip("Click for player profile")
             resp_item = QTableWidgetItem(resp)
             resp_item.setForeground(QColor(color))
             for col, item in (
                     (0, name_item),
                     (1, QTableWidgetItem(p["engagement"] or "—")),
                     (2, resp_item),
-                    (3, QTableWidgetItem(f"{p['happiness']}/100")),
-                    (4, QTableWidgetItem(str(p["morale"]))),
+                    (3, SortItem(f"{p['happiness']}/100", p["happiness"])),
+                    (4, SortItem(str(p["morale"]), p["morale"])),
                     (5, QTableWidgetItem(str(p["tier"])))):
                 self._response_table.setItem(row, col, item)
+        self._response_table.setSortingEnabled(True)
 
         # Dynamics feed
         feed = []
@@ -969,7 +979,7 @@ class MoraleScreen(BaseScreen):
         atmo_frame.setObjectName("tile")
         atmo_layout = QVBoxLayout(atmo_frame)
         t = QLabel("ROOM ATMOSPHERE")
-        t.setObjectName("section-header")
+        t.setObjectName("section-subheader")
         atmo_layout.addWidget(t)
         self._atmosphere_body = QLabel("")
         self._atmosphere_body.setWordWrap(True)
@@ -986,10 +996,10 @@ class MoraleScreen(BaseScreen):
         fl_frame.setObjectName("tile")
         fl_layout = QVBoxLayout(fl_frame)
         ft = QLabel("FLOATERS")
-        ft.setObjectName("section-header")
+        ft.setObjectName("section-subheader")
         fl_layout.addWidget(ft)
         sub = QLabel("No circle of their own — higher integration risk, lower cascade pull.")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub, "muted", 12)
         sub.setWordWrap(True)
         fl_layout.addWidget(sub)
         self._floaters_body = QLabel("")
@@ -1020,16 +1030,12 @@ class MoraleScreen(BaseScreen):
                 f"<b style='color:{color}'>{atmo.get('score', '?')}/100</b><br>"
                 f"Mood: {atmo.get('mood', '?')} · "
                 f"Cohesion: {atmo.get('cohesion', '?')}<br>"
-                f"<span style='color:#9aa4b8'>Mood is the room's mean morale; "
+                f"<span style='color:{TOKENS["muted"]}'>Mood is the room's mean morale; "
                 f"cohesion is how much of the roster sits inside bonded groups.</span>")
         else:
             self._atmosphere_body.setText("No dressing-room data yet.")
 
-        while self._clique_container.count():
-            item = self._clique_container.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._clique_container)
         cliques = []
         floaters = []
         try:
@@ -1063,7 +1069,7 @@ class MoraleScreen(BaseScreen):
                 card_layout = QVBoxLayout(card)
                 head = QLabel(
                     f"<b style='font-size:14px'>{c.get('name', '')}</b> "
-                    f"<span style='color:#9aa4b8'>{c.get('kind', '')}</span>")
+                    f"<span style='color:{TOKENS["muted"]}'>{c.get('kind', '')}</span>")
                 head.setWordWrap(True)
                 card_layout.addWidget(head)
                 meta = (f"{c.get('size', len(members))} members · "
@@ -1075,7 +1081,7 @@ class MoraleScreen(BaseScreen):
                     meta += f" · {c.get('nationality')}"
                 meta_lbl = QLabel(meta)
                 meta_lbl.setWordWrap(True)
-                meta_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+                style_text(meta_lbl, "muted", 12)
                 card_layout.addWidget(meta_lbl)
                 mood = c.get("mood", 70) or 70
                 mood_lbl = QLabel(
@@ -1088,7 +1094,7 @@ class MoraleScreen(BaseScreen):
                 self._clique_container.addWidget(card)
         else:
             empty = QLabel("No circles formed yet — the room is all floaters.")
-            empty.setStyleSheet("color: #9aa4b8;")
+            style_text(empty, "muted")
             self._clique_container.addWidget(empty)
         if floaters:
             self._floaters_body.setText(
@@ -1113,10 +1119,10 @@ class MoraleScreen(BaseScreen):
         log_frame.setObjectName("tile")
         log_layout = QVBoxLayout(log_frame)
         lt = QLabel("ROOM LOG")
-        lt.setObjectName("section-header")
+        lt.setObjectName("section-subheader")
         log_layout.addWidget(lt)
         sub = QLabel("Every arrival, departure, talk, and press moment — and how the room absorbed it.")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub, "muted", 12)
         sub.setWordWrap(True)
         log_layout.addWidget(sub)
         self._cascade_log = QLabel("")
@@ -1129,10 +1135,10 @@ class MoraleScreen(BaseScreen):
         arr_frame.setObjectName("tile")
         arr_layout = QVBoxLayout(arr_frame)
         at = QLabel("RECENT ARRIVALS")
-        at.setObjectName("section-header")
+        at.setObjectName("section-subheader")
         arr_layout.addWidget(at)
         sub2 = QLabel("How settled each new face is. Integration grows with games played and having a circle.")
-        sub2.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub2, "muted", 12)
         sub2.setWordWrap(True)
         arr_layout.addWidget(sub2)
         self._arrivals_body = QLabel("")
@@ -1204,13 +1210,13 @@ class MoraleScreen(BaseScreen):
         layout.setSpacing(10)
 
         t = QLabel("TEAM TALK")
-        t.setObjectName("section-header")
+        t.setObjectName("section-subheader")
         layout.addWidget(t)
         sub = QLabel(
             "Address the room before the game or between periods. Tone, speaker, "
             "and moment all matter — the wrong words at the wrong time backfire. "
             "Repeats in the same situation get tuned out.")
-        sub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(sub, "muted", 12)
         sub.setWordWrap(True)
         layout.addWidget(sub)
 
@@ -1222,7 +1228,7 @@ class MoraleScreen(BaseScreen):
                 ("Situation", "_talk_situation",
                  [("pregame", "Pregame"), ("intermission", "Intermission")]),):
             h = QLabel(title.upper())
-            h.setObjectName("section-header")
+            h.setObjectName("section-subheader")
             layout.addWidget(h)
             pills = _PillGroup(options, default=options[0][0])
             pills.connect(self._update_talk_preview)
@@ -1236,7 +1242,7 @@ class MoraleScreen(BaseScreen):
         self._talk_score_label.setObjectName("tile")
 
         h = QLabel("SPEAKER")
-        h.setObjectName("section-header")
+        h.setObjectName("section-subheader")
         layout.addWidget(h)
         self._talk_speaker = _PillGroup(
             [("coach", "Head Coach"), ("captain", "Captain")],
@@ -1245,7 +1251,7 @@ class MoraleScreen(BaseScreen):
         layout.addWidget(self._talk_speaker)
 
         h = QLabel("CONTEXT (FROM GAME STATE)")
-        h.setObjectName("section-header")
+        h.setObjectName("section-subheader")
         layout.addWidget(h)
         layout.addWidget(QLabel(
             "Score, rivalry, and streak are read from the league — "
@@ -1262,7 +1268,7 @@ class MoraleScreen(BaseScreen):
         layout.addWidget(self._talk_score_label)
 
         h = QLabel("TONE")
-        h.setObjectName("section-header")
+        h.setObjectName("section-subheader")
         layout.addWidget(h)
         self._talk_tones = _PillGroup(
             [(k, label) for k, label, _b in TALK_TONES], default="calm")
@@ -1271,7 +1277,7 @@ class MoraleScreen(BaseScreen):
         self._tone_blurbs = {}
         for key, _lab, blurb in TALK_TONES:
             lbl = QLabel(f"• {blurb}")
-            lbl.setStyleSheet("color: #9aa4b8; font-size: 11px;")
+            style_text(lbl, "muted", 11)
             lbl.setWordWrap(True)
             self._tone_blurbs[key] = lbl
             layout.addWidget(lbl)
@@ -1542,25 +1548,25 @@ class MoraleScreen(BaseScreen):
             pending = dr.get(key)
             repeat = isinstance(pending, dict)
 
-            colors = {"landed": "#4CAF50", "steady": "#9aa4b8",
-                      "flat": "#FFC107", "backfired": "#F44336"}
+            colors = {"landed": TOKENS["good"], "steady": TOKENS["muted"],
+                      "flat": TOKENS["warn"], "backfired": TOKENS["danger"]}
             chips = " ".join(
                 f"<b style='color:{colors[t]}'>{TIER_LABEL[t]}</b>"
                 for t in likely)
             html = (
                 f"Tone fit: <b style='color:{_bar_color(int(fit))}'>"
                 f"{int(fit)}/100</b> "
-                f"<span style='color:#9aa4b8'>({speaker_name}, influence "
+                f"<span style='color:{TOKENS["muted"]}'>({speaker_name}, influence "
                 f"{int(speaker_inf)})</span><br>"
                 f"Effectiveness range: {round(lo, 1)}\u2013{round(hi, 1)}<br>"
                 f"Likely outcome: {chips}")
             if repeat:
-                html += ("<br><span style='color:#FFC107'>\u26a0 The room has "
+                html += (f"<br><span style='color:{TOKENS["warn"]}'>\u26a0 The room has "
                          "already heard today's words for this situation — "
                          "delivering again replaces the pending talk but grants "
                          "no further lift.</span>")
             if inp["situation"] == "intermission" and inp["score_state"] is None:
-                html += ("<br><span style='color:#FF6B6B'>\u26a0 No live game "
+                html += (f"<br><span style='color:{TOKENS["danger_light"]}'>\u26a0 No live game "
                          "in progress — score unavailable. Start watching "
                          "a game for an intermission talk, or switch to "
                          "Pregame.</span>")
@@ -1583,7 +1589,7 @@ class MoraleScreen(BaseScreen):
                         f"<b>{label}:</b> {rec.get('speaker', '')} gave a "
                         f"<b>{rec.get('tone', '')}</b> talk — "
                         f"{rec.get('outcome', '')}. "
-                        f"<span style='color:#9aa4b8'>{rec.get('note', '')}</span>")
+                        f"<span style='color:{TOKENS["muted"]}'>{rec.get('note', '')}</span>")
             self._talk_pending.setText(
                 "<br>".join(pend_lines) if pend_lines
                 else "No talk pending — the room is waiting to hear something.")
@@ -1627,8 +1633,8 @@ class MoraleScreen(BaseScreen):
                 outcome = ("<br>".join(lines) + "<br>" + outcome
                            if outcome else "<br>".join(lines))
         self._talk_pending.setText(
-            f"<b style='color:#4CAF50'>Delivered.</b> {outcome}"
-            if outcome else "<b style='color:#4CAF50'>Delivered.</b>")
+            f"<b style='color:{TOKENS["good"]}'>Delivered.</b> {outcome}"
+            if outcome else f"<b style='color:{TOKENS["good"]}'>Delivered.</b>")
         self.refresh()
 
     # ------------------------------------------------------------------
@@ -1647,7 +1653,7 @@ class MoraleScreen(BaseScreen):
         blood_frame.setObjectName("tile")
         blood_layout = QVBoxLayout(blood_frame)
         bt = QLabel("BAD BLOOD ON RECORD")
-        bt.setObjectName("section-header")
+        bt.setObjectName("section-subheader")
         blood_layout.addWidget(bt)
         self._rivalries_body = QLabel("")
         self._rivalries_body.setWordWrap(True)
@@ -1659,17 +1665,17 @@ class MoraleScreen(BaseScreen):
         decl_frame.setObjectName("tile")
         decl_layout = QVBoxLayout(decl_frame)
         dt = QLabel("DECLARE A RIVAL")
-        dt.setObjectName("section-header")
+        dt.setObjectName("section-subheader")
         decl_layout.addWidget(dt)
         dsub = QLabel(
             "Name your enemy. A declaration sets the heat to 70, makes those games "
             "genuinely hostile, and never fades until you renounce it. The league will hear about it.")
-        dsub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(dsub, "muted", 12)
         dsub.setWordWrap(True)
         decl_layout.addWidget(dsub)
 
         dh = QLabel("TEAM RIVAL")
-        dh.setObjectName("section-header")
+        dh.setObjectName("section-subheader")
         decl_layout.addWidget(dh)
         team_row = QHBoxLayout()
         self._rival_team_pick = QComboBox()
@@ -1684,10 +1690,10 @@ class MoraleScreen(BaseScreen):
         decl_layout.addLayout(team_row)
 
         ch = QLabel("PERSONAL BEEF")
-        ch.setObjectName("section-header")
+        ch.setObjectName("section-subheader")
         decl_layout.addWidget(ch)
         csub = QLabel("A personal feud with an opposing head coach — declared through their team.")
-        csub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(csub, "muted", 12)
         csub.setWordWrap(True)
         decl_layout.addWidget(csub)
         coach_row = QHBoxLayout()
@@ -1813,24 +1819,20 @@ class MoraleScreen(BaseScreen):
                 f"{icons.get(x['category'], '•')} "
                 f"{'🔒 ' if x['solidified'] else ''}"
                 f"<b>{x['label']}</b> "
-                f"<span style='color:#9aa4b8'>— heat {x['intensity']} "
+                f"<span style='color:{TOKENS["muted"]}'>— heat {x['intensity']} "
                 f"({x['origin'] or 'bad blood'})</span>"
                 for x in entries))
         else:
             self._rivalries_body.setText("No bad blood on record. Yet.")
 
-        while self._declared_buttons.count():
-            item = self._declared_buttons.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._declared_buttons)
         if declared:
             self._declared_body.setText("")
             for x in declared:
                 row = QHBoxLayout()
                 lbl = QLabel(
                     f"\U0001F4E2 Declared rival: <b>{x['label']}</b> "
-                    f"<span style='color:#9aa4b8'>({x['intensity']})</span>")
+                    f"<span style='color:{TOKENS["muted"]}'>({x['intensity']})</span>")
                 lbl.setWordWrap(True)
                 row.addWidget(lbl, 1)
                 rb = QPushButton("Renounce")
@@ -1870,14 +1872,14 @@ class MoraleScreen(BaseScreen):
             rec, label = _rs.declare_rivalry_for_gm(
                 league, team, target_team, target_kind=kind)
             self._declared_body.setText(
-                f"<b style='color:#4CAF50'>Rivalry declared with {label}.</b> "
+                f"<b style='color:{TOKENS["good"]}'>Rivalry declared with {label}.</b> "
                 f"The heat is at 70, those games turn hostile, and it never "
                 f"fades until renounced. The league heard about it.")
         except ValueError as e:
-            self._declared_body.setText(f"<b style='color:#F44336'>{e}</b>")
+            self._declared_body.setText(f"<b style='color:{TOKENS["danger"]}'>{e}</b>")
         except Exception as e:
             self._declared_body.setText(
-                f"<b style='color:#F44336'>Could not declare: {e}</b>")
+                f"<b style='color:{TOKENS["danger"]}'>Could not declare: {e}</b>")
         QTimer.singleShot(1500, self._load_rivalries)
 
     def _renounce_rivalry(self, kind, target):
@@ -1909,7 +1911,7 @@ class MoraleScreen(BaseScreen):
                 if ok else f"No live declared rivalry with {target} to renounce.")
         except Exception as e:
             self._declared_body.setText(
-                f"<b style='color:#F44336'>Could not renounce: {e}</b>")
+                f"<b style='color:{TOKENS["danger"]}'>Could not renounce: {e}</b>")
         QTimer.singleShot(1500, self._load_rivalries)
 
     # ------------------------------------------------------------------
@@ -1928,7 +1930,7 @@ class MoraleScreen(BaseScreen):
         cur_frame.setObjectName("tile")
         cur_layout = QVBoxLayout(cur_frame)
         ct = QLabel("BEHIND THE BENCH")
-        ct.setObjectName("section-header")
+        ct.setObjectName("section-subheader")
         cur_layout.addWidget(ct)
         self._carousel_current = QLabel("")
         self._carousel_current.setWordWrap(True)
@@ -1937,7 +1939,7 @@ class MoraleScreen(BaseScreen):
         self._hotseat_body.setWordWrap(True)
         cur_layout.addWidget(self._hotseat_body)
         self._fire_btn = QPushButton("Fire Coach")
-        self._fire_btn.setObjectName("pill")
+        self._fire_btn.setObjectName("danger-btn")
         self._fire_btn.setCursor(Qt.PointingHandCursor)
         self._fire_btn.clicked.connect(self._on_fire_clicked)
         self._fire_armed = False
@@ -1950,13 +1952,13 @@ class MoraleScreen(BaseScreen):
         list_frame.setObjectName("tile")
         list_layout = QVBoxLayout(list_frame)
         lt = QLabel("THE CAROUSEL")
-        lt.setObjectName("section-header")
+        lt.setObjectName("section-subheader")
         list_layout.addWidget(lt)
         lsub = QLabel(
             "Fired coaches carry their hot-seat reputation, tactical identity, "
             "player bonds and grudges into their next chair. Coordinators who "
             "earned interviews sit below.")
-        lsub.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(lsub, "muted", 12)
         lsub.setWordWrap(True)
         list_layout.addWidget(lsub)
         self._carousel_list = QVBoxLayout()
@@ -1999,7 +2001,7 @@ class MoraleScreen(BaseScreen):
                 f"<b style='font-size:15px'>{name}</b><br>"
                 f"{safe_call(lambda: style.get('label', ''), '')}"
                 f"{f' ({ax})' if ax else ''}<br>"
-                f"<span style='color:#9aa4b8'>GM trust: {gm_trust}/100"
+                f"<span style='color:{TOKENS["muted"]}'>GM trust: {gm_trust}/100"
                 f"{f' · message age {shelf} wks' if shelf else ''}</span>")
         else:
             self._carousel_current.setText(
@@ -2024,17 +2026,13 @@ class MoraleScreen(BaseScreen):
                 except Exception:
                     pass
             if hot.get("pitch"):
-                html += (f"<br><span style='color:#9aa4b8'>His pitch: "
+                html += (f"<br><span style='color:{TOKENS["muted"]}'>His pitch: "
                          f"\"{hot.get('pitch')}\"</span>")
             self._hotseat_body.setText(html)
         else:
             self._hotseat_body.setText("")
 
-        while self._carousel_list.count():
-            item = self._carousel_list.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._carousel_list)
         candidates = []
         try:
             candidates = _dr.coaching_candidates(team)
@@ -2054,14 +2052,13 @@ class MoraleScreen(BaseScreen):
                 head = QLabel(
                     f"{arch_icon.get(c.get('archetype'), '•')} "
                     f"<b>{c.get('name', '?')}</b> "
-                    f"<span style='color:#9aa4b8'>{c.get('archetype', '')}"
+                    f"<span style='color:{TOKENS["muted"]}'>{c.get('archetype', '')}"
                     f"{src}{style_suffix}</span>")
                 head.setWordWrap(True)
                 card_layout.addWidget(head)
                 if c.get("note"):
                     note_lbl = QLabel(c.get("note"))
-                    note_lbl.setStyleSheet(
-                        "color: #9aa4b8; font-size: 11px;")
+                    style_text(note_lbl, "muted", 11)
                     note_lbl.setWordWrap(True)
                     card_layout.addWidget(note_lbl)
                 hire = QPushButton("Hire")
@@ -2072,7 +2069,7 @@ class MoraleScreen(BaseScreen):
                 self._carousel_list.addWidget(card)
         else:
             empty = QLabel("No candidates on the carousel right now.")
-            empty.setStyleSheet("color: #9aa4b8;")
+            style_text(empty, "muted")
             self._carousel_list.addWidget(empty)
 
     def _disarm_fire(self):
@@ -2110,11 +2107,11 @@ class MoraleScreen(BaseScreen):
                 league=league)
         except Exception as e:
             self._carousel_current.setText(
-                f"<b style='color:#F44336'>Could not fire coach: {e}</b>")
+                f"<b style='color:{TOKENS["danger"]}'>Could not fire coach: {e}</b>")
             return
         if entry is None:
             self._carousel_current.setText(
-                "<b style='color:#F44336'>No head coach to fire.</b>")
+                f"<b style='color:{TOKENS["danger"]}'>No head coach to fire.</b>")
         else:
             self._carousel_current.setText(
                 f"<b>{entry.get('name', 'The coach')} is out.</b> "
@@ -2137,11 +2134,11 @@ class MoraleScreen(BaseScreen):
             lines = _dr.hire_coach(team, cand, date_str=self._date_str())
         except Exception as e:
             self._carousel_current.setText(
-                f"<b style='color:#F44336'>Hire failed: {e}</b>")
+                f"<b style='color:{TOKENS["danger"]}'>Hire failed: {e}</b>")
             return
         text = " ".join(lines) if lines else f"{cand.get('name', '')} hired."
         self._carousel_current.setText(
-            f"<b style='color:#4CAF50'>{text}</b>")
+            f"<b style='color:{TOKENS["good"]}'>{text}</b>")
         QTimer.singleShot(1500, self.refresh)
 
     # ------------------------------------------------------------------
@@ -2205,11 +2202,7 @@ class MoraleScreen(BaseScreen):
             f"{sev} <b>Captaincy crisis:</b> {detail.get('captain_name', '')} "
             f"is losing the room. Challengers: {challengers}. "
             f"No decision fixes this instantly — choose the politics you can live with.")
-        while self._crisis_choices.count():
-            item = self._crisis_choices.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._crisis_choices)
         for key, label, blurb in CRISIS_CHOICES:
             btn = QPushButton(f"{label}\n{blurb}")
             btn.setCursor(Qt.PointingHandCursor)
@@ -2278,7 +2271,7 @@ class MoraleScreen(BaseScreen):
         if action == "advise_coach":
             dlg = AdviseCoachDialog(
                 self.game, team, coach, roster, parent=self)
-            dlg.exec()
+            modal.exec_dialog(dlg)
             return
         if action == "line_control":
             cur = safe_call(lambda: getattr(team, "line_control", "coach"), "coach")
@@ -2308,7 +2301,7 @@ class MoraleScreen(BaseScreen):
             dlg = LineControlDialog(
                 self.game, team, coach, roster, self._team_context(),
                 parent=self)
-            dlg.exec()
+            modal.exec_dialog(dlg)
             self.refresh()
             return
         if action == "back_room":
@@ -2324,7 +2317,7 @@ class MoraleScreen(BaseScreen):
                                           user_triggered=True)
                 except Exception as e:
                     self._coach_body.setText(
-                        f"<b style='color:#F44336'>Back-room move failed: {e}</b>")
+                        f"<b style='color:{TOKENS["danger"]}'>Back-room move failed: {e}</b>")
                     return
             self.refresh()
             return
@@ -2358,7 +2351,7 @@ class MoraleScreen(BaseScreen):
                 return
         except Exception as e:
             self._coach_body.setText(
-                f"<b style='color:#F44336'>Action failed: {e}</b>")
+                f"<b style='color:{TOKENS["danger"]}'>Action failed: {e}</b>")
             return
         self.refresh()
 
@@ -2381,6 +2374,14 @@ class MoraleScreen(BaseScreen):
             self._load_rivalries()
         elif index == 5:
             self._load_coach()
+
+    def _on_response_name_click(self, row, col):
+        if col != 0:
+            return
+        item = self._response_table.item(row, 0)
+        player = item.data(Qt.UserRole + 1) if item else None
+        if player is not None and self.main_window:
+            self.main_window.show_player(player)
 
     def refresh(self):
         self._load_crisis()

@@ -7,11 +7,11 @@ object DIRECTLY -- no Flask/HTTP, no JSON.
 
 Game attributes used (all real, same as the web bridge read):
   - game / game.game_manager -> gm.league
-  - league.standings (dict: team name -> {W, L, OTL, Points})
+  - league.standings (dict: team name -> {W, L, OTL, RW, ROW, Points})
   - league.teams (list of Team: team_name, conference, division,
-    goals_for, goals_against, streak, is_user_team, power_play_pct,
+    goals_for, goals_against, is_user_team, power_play_pct,
     penalty_kill_pct, team_gaa, team_save_pct)
-  - league.schedule (list of dicts with home_team/away_team/played)
+  - gm.game_results (streak derived here; Team has no streak attr)
   - league.user_team
 """
 
@@ -19,11 +19,14 @@ from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
     QMessageBox, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
-    QTabWidget, QVBoxLayout, QWidget,
+    QTabWidget, QVBoxLayout, QWidget, QHeaderView,
 )
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS
 
 
 # ---------------------------------------------------------------------------
@@ -39,6 +42,95 @@ def _league(game):
     return safe_call(lambda: gm.league, context="standings/load_league")
 
 
+# Canonical NHL alignment (mirrors nhl_teams.py / database_generator.py).
+# league.teams holds NHL + AHL shells (64) after generation; the standings
+# screen is the NHL table, so AHL clubs are filtered out here -- the one
+# place every standings tab (and the hub division panel) reads rows from.
+_NHL_DIVISIONS = ("Atlantic", "Metropolitan", "Central", "Pacific")
+_NHL_ALIGNMENT = {}
+for _div, _conf, _names in (
+    ("Atlantic", "Eastern", ("Boston Bruins", "Buffalo Sabres",
+     "Detroit Red Wings", "Florida Panthers", "Montreal Canadiens",
+     "Montr\u00e9al Canadiens", "Ottawa Senators", "Tampa Bay Lightning",
+     "Toronto Maple Leafs")),
+    ("Metropolitan", "Eastern", ("Carolina Hurricanes",
+     "Columbus Blue Jackets", "New Jersey Devils", "New York Islanders",
+     "NY Islanders", "New York Rangers", "NY Rangers",
+     "Philadelphia Flyers", "Pittsburgh Penguins", "Washington Capitals")),
+    ("Central", "Western", ("Chicago Blackhawks", "Colorado Avalanche",
+     "Dallas Stars", "Minnesota Wild", "Nashville Predators",
+     "St. Louis Blues", "Utah Hockey Club", "Utah Mammoth",
+     "Winnipeg Jets")),
+    ("Pacific", "Western", ("Anaheim Ducks", "Calgary Flames",
+     "Edmonton Oilers", "Los Angeles Kings", "San Jose Sharks",
+     "Seattle Kraken", "Vancouver Canucks", "Vegas Golden Knights")),
+):
+    for _n in _names:
+        _NHL_ALIGNMENT[_n] = (_div, _conf)
+
+
+def _is_nhl_team(t, name=""):
+    """True for NHL clubs; False for AHL shells in league.teams.
+
+    AHL shells carry league_level 2 / league_name 'American Hockey
+    League' (ahl_league._is_ahl_shell) and a parent_team. Expansion or
+    renamed NHL clubs (unknown name, real division) still pass.
+    """
+    try:
+        if int(getattr(t, "league_level", 1) or 1) == 2:
+            return False
+    except Exception:
+        pass
+    if "american" in str(getattr(t, "league_name", "") or "").lower():
+        return False
+    if name in _NHL_ALIGNMENT:
+        return True
+    div = str(getattr(t, "division", "") or "")
+    if div in _NHL_DIVISIONS:
+        return True
+    # No NHL division and not a known NHL club: a farm shell (or other
+    # non-NHL team) -- it belongs on the AHL screen, not here.
+    return getattr(t, "parent_team", None) is None and bool(div)
+
+
+
+def _streaks_by_team(game):
+    """{team_name: 'W8'/'L3'} derived from gm.game_results (regular
+    season only; OTL counts as a loss). Team objects have no `streak`
+    attribute at all (0/64 truthy in the lane D in-season save), so
+    reading t.streak rendered "—" for every club all season."""
+    gm = _resolve_gm(game)
+    seq = {}
+    for r in getattr(gm, "game_results", None) or []:
+        if not isinstance(r, dict) or r.get("preseason"):
+            continue
+        hn = str(getattr(r.get("home_team"), "team_name",
+                         r.get("home_team")) or "")
+        an = str(getattr(r.get("away_team"), "team_name",
+                         r.get("away_team")) or "")
+        wn = str(getattr(r.get("winner"), "team_name",
+                         r.get("winner")) or "")
+        if not hn or not an:
+            continue
+        if not wn:  # fall back to the score
+            hs, aws = r.get("home_score"), r.get("away_score")
+            if hs is None or aws is None or hs == aws:
+                continue
+            wn = hn if hs > aws else an
+        for tm in (hn, an):
+            seq.setdefault(tm, []).append("W" if wn == tm else "L")
+    out = {}
+    for tm, results in seq.items():
+        last, n = results[-1], 0
+        for res in reversed(results):
+            if res == last:
+                n += 1
+            else:
+                break
+        out[tm] = f"{last}{n}"
+    return out
+
+
 def _rich_team_rows(game):
     """One row per team: W/L/OTL/PTS, GF/GA/diff, PT%, streak, conf/div.
     Mirrors the web bridge's _rich_team_rows."""
@@ -47,32 +139,54 @@ def _rich_team_rows(game):
         return [], None
     table = safe_call(lambda: dict(league.standings), {}, context="standings/load_standings") or {}
     teams = safe_call(lambda: list(league.teams), [], context="standings/load_teams") or []
-    user_team_name = (safe_call(lambda: league.user_team.team_name, context="standings/load_team_name")
-                      or safe_call(lambda: getattr(game, "user_team", None)
-                               and game.user_team.team_name, context="standings/get_user_team"))
+    _ut = getattr(game, "user_team", None) or getattr(league, "user_team", None)
+    user_team_name = getattr(_ut, "team_name", None)
+    streaks = _streaks_by_team(game)
+    # RW/ROW for rows written before they were tracked: derive from
+    # retained game_results OT/SO flags (engine_contract).
+    derived = {}
+    try:
+        import engine_contract as _ec
+        gm = _resolve_gm(game)
+        derived = _ec.rw_row_from_results(
+            getattr(gm, "game_results", None))
+    except Exception:
+        derived = {}
 
     rows = []
     for t in teams:
         try:
             name = safe_call(lambda: t.team_name, "", context="standings/load_team_name")
-            if not name:
+            if not name or not _is_nhl_team(t, name):
                 continue
             row = safe_call(lambda: table.get(name), {}, context="standings/get_table_get_name") or {}
             w = safe_call(lambda: int(row.get("W", 0) or 0), 0, context="standings/get_W")
             l = safe_call(lambda: int(row.get("L", 0) or 0), 0, context="standings/get_L")
             otl = safe_call(lambda: int(row.get("OTL", 0) or 0), 0, context="standings/get_OTL")
             pts = safe_call(lambda: int(row.get("Points", 0) or 0), 0, context="standings/get_Points")
+            _der = derived.get(name, {})
+            rw = int(row["RW"]) if row.get("RW") is not None else \
+                min(int(_der.get("RW", 0) or 0), w)
+            row_ = int(row["ROW"]) if row.get("ROW") is not None else \
+                min(max(int(_der.get("ROW", 0) or 0), rw), w)
             gf = safe_call(lambda: int(getattr(t, "goals_for", 0) or 0), 0, context="standings/get_goals_for")
             ga = safe_call(lambda: int(getattr(t, "goals_against", 0) or 0), 0, context="standings/get_goals_against")
             gp = w + l + otl
             rows.append({
                 "name": name,
-                "division": safe_call(lambda: t.division, "", context="standings/load_division") or "",
-                "conf": safe_call(lambda: t.conference, "", context="standings/load_conference") or "",
+                # Real division/conference: team attrs first, canonical
+                # alignment as fallback (never DIV=UNKN for an NHL club).
+                "division": (safe_call(lambda: t.division, "", context="standings/load_division")
+                             or _NHL_ALIGNMENT.get(name, ("", ""))[0]),
+                "conf": (safe_call(lambda: t.conference, "", context="standings/load_conference")
+                         or _NHL_ALIGNMENT.get(name, ("", ""))[1]),
                 "gp": gp, "w": w, "l": l, "otl": otl, "pts": pts,
+                "rw": rw, "row": row_,
                 "gf": gf, "ga": ga, "diff": gf - ga,
                 "pt_pct": round(pts / (2 * gp), 3) if gp else 0.0,
-                "streak": safe_call(lambda: getattr(t, "streak", "") or "", "", context="standings/get_streak"),
+                "streak": streaks.get(name) or safe_call(
+                    lambda: getattr(t, "streak", "") or "", "",
+                    context="standings/get_streak"),
                 "is_user": (safe_call(lambda: bool(t.is_user_team), False, context="standings/load_is_user_team")
                             or name == user_team_name),
             })
@@ -87,8 +201,14 @@ _STANDINGS_VIEWS = [
 ]
 
 
+def _nhl_key(r):
+    """NHL tiebreak: PTS -> RW -> ROW -> W -> DIFF -> GF."""
+    return (-r["pts"], -r.get("rw", 0), -r.get("row", 0), -r["w"],
+            -r.get("diff", 0), -r.get("gf", 0), r["name"])
+
+
 def _standings_view_teams(rows, view):
-    by_points = sorted(rows, key=lambda r: (-r["pts"], -r["w"], r["name"]))
+    by_points = sorted(rows, key=_nhl_key)
     if view == "Eastern Conference":
         return [r for r in by_points if r["conf"] == "Eastern"]
     if view == "Western Conference":
@@ -120,7 +240,7 @@ def _apply_standings_sort(rows, sort):
         return sorted(rows, key=lambda r: (-r["w"], -r["pts"], r["name"]))
     if sort == "Goal Differential":
         return sorted(rows, key=lambda r: (-r["diff"], -r["pts"], r["name"]))
-    return sorted(rows, key=lambda r: (-r["pts"], -r["w"], r["name"]))
+    return sorted(rows, key=_nhl_key)
 
 
 def _team_analytics_rows(game, category):
@@ -134,14 +254,43 @@ def _team_analytics_rows(game, category):
             if n:
                 teams_by_name[n] = t
 
+    # PP/PK/GAA/SV%: team objects carry no such attrs (old code read
+    # power_play_pct etc. -> permanent 0.0). Derive from recorded
+    # game_results team_stats; preseason/no-data stays 0.0 factual.
+    # Audit2 #1: PP/PK via definitions_ledger -- canonical advantage
+    # sequences separated from lightweight drawn opportunities, never
+    # summed.  pp_provenance rides each row so drawn (Quick) rates are
+    # labelled, not passed off as canonical PP%.
+    agg = {}
+    try:
+        from definitions_ledger import season_special_teams_aggregate
+        gm = _resolve_gm(game)
+        rows_by_team = {}
+        for res in (getattr(gm, "game_results", None) or []):
+            if not isinstance(res, dict) or res.get("preseason"):
+                continue
+            for tname, ts in (res.get("team_stats") or {}).items():
+                if not isinstance(ts, dict):
+                    continue
+                rows_by_team.setdefault(tname, []).append(ts)
+                a = agg.setdefault(tname, {})
+                a["saves"] = a.get("saves", 0) + int(ts.get("saves", 0) or 0)
+        for tname, rows in rows_by_team.items():
+            agg.setdefault(tname, {})["special_teams"] = \
+                season_special_teams_aggregate(rows)
+    except Exception as _ae:
+        print(f"[standings] team_stats aggregate failed: {_ae}")
     out = []
     for r in rows:
         t = teams_by_name.get(r["name"])
         gp = max(1, r["gp"])
-        pp = safe_call(lambda: float(getattr(t, "power_play_pct", 0) or 0), 0, context="standings/get_power_play_pct")
-        pk = safe_call(lambda: float(getattr(t, "penalty_kill_pct", 0) or 0), 0, context="standings/get_penalty_kill_pct")
-        gaa_team = safe_call(lambda: float(getattr(t, "team_gaa", 0) or 0), 0, context="standings/get_team_gaa")
-        svp_team = safe_call(lambda: float(getattr(t, "team_save_pct", 0) or 0), 0, context="standings/get_team_save_pct")
+        a = agg.get(r["name"], {})
+        _st = a.get("special_teams") or {}
+        pp = _st.get("pp_pct") or 0.0
+        pk = _st.get("pk_pct") or 0.0
+        gaa_team = r["ga"] / gp if r["gp"] else 0.0
+        saves = a.get("saves", 0)
+        svp_team = (saves / (saves + r["ga"])) if (saves + r["ga"]) else 0.0
         gf, ga = r["gf"], r["ga"]
         out.append({
             "name": r["name"], "division": r["division"], "conf": r["conf"],
@@ -151,6 +300,8 @@ def _team_analytics_rows(game, category):
             "gf_gp": round(gf / gp, 2),
             "ga_gp": round(ga / gp, 2),
             "pp_pct": round(pp, 1), "pk_pct": round(pk, 1),
+            "pp_provenance": _st.get("provenance", "no_data"),
+            "pp_label": _st.get("pp_label", "PP% (no data)"),
             "team_gaa": round(gaa_team, 2),
             "team_sv_pct": round(svp_team, 3),
             "goal_share": round(gf / (gf + ga) * 100, 1) if (gf + ga) else 0.0,
@@ -212,6 +363,42 @@ def _fmt_num(v):
 # screen
 # ---------------------------------------------------------------------------
 
+
+def _team_cell(name, is_user=False):
+    """Team identity cell: coloured abbr block text + bold name;
+    user club gets its colour wash across the row (see _wash_row)."""
+    from native_ui.team_colors import colors
+    c = colors(name)
+    item = QTableWidgetItem(f"▮ {c['abbr']}  {name}")
+    item.setData(Qt.UserRole, name)
+    item.setForeground(QColor(TOKENS["text_strong"]))
+    f = QFont(); f.setBold(True); item.setFont(f)
+    # abbr colour carried as background tint on the cell's left via
+    # foreground of the block char is not per-char in Qt items; use a
+    # soft team wash so identity reads at a glance.
+    item.setBackground(QColor(c["soft"]))
+    return item
+
+
+def _wash_row(t, row, name):
+    from native_ui.team_colors import colors
+    bg = QColor(colors(name)["soft"])
+    for c in range(t.columnCount()):
+        it = t.item(row, c)
+        if it is not None:
+            it.setBackground(bg)
+
+
+def _spread_columns(t):
+    """Fill table width evenly (was: team col stretched, giant blank
+    middle, numbers huddled at the right edge)."""
+    for c in range(t.columnCount()):
+        t.horizontalHeader().setSectionResizeMode(
+            c, QHeaderView.Fixed if c in (0, 1) else QHeaderView.Stretch)
+    if t.columnCount() > 1:
+        t.setColumnWidth(0, 38)
+        t.setColumnWidth(1, 238)
+
 class StandingsScreen(BaseScreen):
     title = "Standings"
 
@@ -251,7 +438,11 @@ class StandingsScreen(BaseScreen):
         self.tabs.addTab(self._grid, "Divisions")
         self._build_grid(self._grid)
 
-        self.tabs.currentChanged.connect(lambda _: self.refresh())
+        # Beta9 perf: refresh() rendered all 4 tabs and every tab
+        # click re-ran it. Render visible tab only; dirty tabs build
+        # fresh on switch (same visible content).
+        self._dirty_tabs = set(range(4))
+        self.tabs.currentChanged.connect(self._on_tab_changed)
 
     # -- shared pill row -----------------------------------------------------
 
@@ -265,13 +456,11 @@ class StandingsScreen(BaseScreen):
         group.setExclusive(True)
         for v in values:
             b = QPushButton(v)
+            from PySide6.QtWidgets import QSizePolicy as _QSP
+            b.setSizePolicy(_QSP.Minimum, _QSP.Fixed)
             b.setCheckable(True)
             b.setChecked(v == current)
-            b.setStyleSheet(
-                "QPushButton { border: 1px solid #33415e; border-radius: 12px;"
-                " padding: 3px 10px; color: #9aa4b8; }"
-                "QPushButton:checked { background: #2f6fed; color: white;"
-                " border-color: #2f6fed; }")
+            b.setObjectName("chip-btn")
             b.clicked.connect(lambda checked, _v=v: on_change(_v))
             group.addButton(b)
             h.addWidget(b)
@@ -285,7 +474,12 @@ class StandingsScreen(BaseScreen):
         t.setEditTriggers(QTableWidget.NoEditTriggers)
         t.setSelectionBehavior(QTableWidget.SelectRows)
         t.verticalHeader().setVisible(False)
-        t.horizontalHeader().setStretchLastSection(True)
+        # Density: team column stretches to fill width (was fixed
+        # 320px leaving right 40% empty), compact 22px rows.
+        t.horizontalHeader().setStretchLastSection(False)
+        t.setAlternatingRowColors(True)
+        t.verticalHeader().setDefaultSectionSize(22)
+        # Table font/header density: shared theme style.
         return t
 
     def _open_team(self, name):
@@ -295,7 +489,7 @@ class StandingsScreen(BaseScreen):
             try:
                 self.navigate_to("team")
             except Exception:
-                QMessageBox.information(
+                modal.information(
                     self, "Team",
                     "The team screen is not available in this build yet.")
 
@@ -310,6 +504,9 @@ class StandingsScreen(BaseScreen):
         self._view_pills.setLayout(QHBoxLayout())
         self._view_pills.layout().setContentsMargins(0, 0, 0, 0)
         ctl.addWidget(self._view_pills)
+        ctl.addStretch()
+        layout.addLayout(ctl)  # Lane C: two rows, pills clipped at 1280
+        ctl = QHBoxLayout()
         ctl.addWidget(QLabel("Sort"))
         ctl.addWidget(self._pill_row(["Points", "Wins", "Goal Differential"],
                                      self.sort, self._on_sort))
@@ -322,15 +519,13 @@ class StandingsScreen(BaseScreen):
 
         self._overview_table = self._make_table([])
         self._overview_table.cellClicked.connect(
-            lambda r, _c: self._on_table_team_click(self._overview_table, r))
+            lambda r, c: c == 1 and self._on_table_team_click(
+                self._overview_table, r))  # Lane C: name column only
         layout.addWidget(self._overview_table)
 
     def _rebuild_view_pills(self):
         lay = self._view_pills.layout()
-        while lay.count():
-            w = lay.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(lay)
         pillbox = self._pill_row(_STANDINGS_VIEWS, self.view, self._on_view)
         inner = pillbox.layout()
         while inner.count():
@@ -338,6 +533,7 @@ class StandingsScreen(BaseScreen):
             _w = _item.widget() if _item else None
             if _w:
                 lay.addWidget(_w)
+        pillbox.setParent(None)
         pillbox.deleteLater()
 
     def _on_view(self, v):
@@ -368,7 +564,8 @@ class StandingsScreen(BaseScreen):
 
         headers = ["#", "Team", "GP", "W", "L", "OTL"]
         if self.advanced:
-            headers += ["GF", "GA", "DIFF", "PT%"]
+            headers += ["RW", "ROW", "GF", "GA", "DIFF", "PT%", "DIV",
+                        "STREAK"]
         headers += ["PTS"]
         t = self._overview_table
         t.clear()
@@ -388,19 +585,31 @@ class StandingsScreen(BaseScreen):
                      str(r["l"]), str(r["otl"])]
             if self.advanced:
                 diff = r["diff"]
-                cells += [str(r["gf"]), str(r["ga"]),
+                cells += [str(r.get("rw", 0)), str(r.get("row", 0)),
+                          str(r["gf"]), str(r["ga"]),
                           ("+" if diff >= 0 else "") + str(diff),
-                          f"{r['pt_pct'] * 100:.1f}"]
+                          f"{r['pt_pct'] * 100:.1f}",
+                          (r.get("division") or "")[:4].upper(),
+                          str(r.get("streak") or "—")]
             cells.append(str(r["pts"]))
             for c, val in enumerate(cells):
-                item = QTableWidgetItem(val)
-                item.setData(Qt.UserRole, r["name"])
-                if r.get("is_user"):
-                    item.setForeground(Qt.cyan)
+                if c == 1:
+                    item = _team_cell(r["name"], r.get("is_user"))
+                else:
+                    item = QTableWidgetItem(val)
+                    item.setData(Qt.UserRole, r["name"])
+                    item.setTextAlignment(Qt.AlignCenter)
+                    if c == len(cells) - 1:  # PTS
+                        f = QFont(); f.setBold(True); item.setFont(f)
                 t.setItem(ridx, c, item)
+            if r.get("is_user"):
+                _wash_row(t, ridx, r["name"])
             ridx += 1
         t.setRowCount(ridx)
         t.resizeColumnsToContents()
+        _spread_columns(t)
+        if hasattr(self, "_dirty_tabs"):
+            self._dirty_tabs.discard(0)
 
     def _on_table_team_click(self, table, row):
         item = table.item(row, 1)
@@ -434,7 +643,8 @@ class StandingsScreen(BaseScreen):
 
         self._ta_table = self._make_table([])
         self._ta_table.cellClicked.connect(
-            lambda r, _c: self._on_table_team_click(self._ta_table, r))
+            lambda r, c: c == 1 and self._on_table_team_click(
+                self._ta_table, r))
         layout.addWidget(self._ta_table)
 
     def _on_ta_cat(self, v):
@@ -464,7 +674,7 @@ class StandingsScreen(BaseScreen):
             keep = set()
             for conf in ("Eastern", "Western"):
                 cr = sorted([r for r in rows if r["conf"] == conf],
-                            key=lambda r: (-r["pts"], -r["w"]))[:8]
+                            key=_nhl_key)[:8]
                 keep.update(r["name"] for r in cr)
             rows = [r for r in rows if r["name"] in keep]
 
@@ -478,13 +688,13 @@ class StandingsScreen(BaseScreen):
         t.setRowCount(len(rows))
         for i, r in enumerate(rows):
             head = [QTableWidgetItem(str(i + 1))]
-            name_item = QTableWidgetItem(r["name"])
+            name_item = _team_cell(r["name"], r.get("is_user"))
             name_item.setData(Qt.UserRole, r["name"])
             head.append(name_item)
             for c, item in enumerate(head):
-                if r.get("is_user"):
-                    item.setForeground(Qt.cyan)
                 t.setItem(i, c, item)
+            if r.get("is_user"):
+                _wash_row(t, i, r["name"])
             for j, (key, _label) in enumerate(cols):
                 v = r.get(key)
                 if vs_avg and avgs.get(key) is not None and isinstance(v, (int, float)):
@@ -502,6 +712,7 @@ class StandingsScreen(BaseScreen):
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 t.setItem(i, 2 + j, item)
         t.resizeColumnsToContents()
+        _spread_columns(t)
 
     # -- division analysis tab -------------------------------------------------
 
@@ -530,7 +741,8 @@ class StandingsScreen(BaseScreen):
 
         self._div_table = self._make_table([])
         self._div_table.cellClicked.connect(
-            lambda r, _c: self._on_table_team_click(self._div_table, r))
+            lambda r, c: c == 1 and self._on_table_team_click(
+                self._div_table, r))
         layout.addWidget(self._div_table)
 
     def _on_div_type(self, v):
@@ -539,10 +751,7 @@ class StandingsScreen(BaseScreen):
 
     def _rebuild_div_pills(self, divisions):
         lay = self._div_pill_host.layout()
-        while lay.count():
-            w = lay.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(lay)
         if self.div not in ["All Divisions"] + divisions:
             self.div = "All Divisions"
         pillbox = self._pill_row(["All Divisions"] + divisions, self.div,
@@ -554,6 +763,7 @@ class StandingsScreen(BaseScreen):
             _w = _item.widget() if _item else None
             if _w:
                 lay.addWidget(_w)
+        pillbox.setParent(None)
         pillbox.deleteLater()
 
     def _render_division(self):
@@ -565,7 +775,7 @@ class StandingsScreen(BaseScreen):
         self._rebuild_div_pills(divisions)
         div_rows = [r for r in rows
                     if self.div == "All Divisions" or r["division"] == self.div]
-        div_rows.sort(key=lambda r: (-r["pts"], -r["w"], r["name"]))
+        div_rows.sort(key=_nhl_key)
 
         # extra panels for the special analysis types
         self._div_extra.setVisible(False)
@@ -596,6 +806,8 @@ class StandingsScreen(BaseScreen):
                     item = QTableWidgetItem(val)
                     t.setItem(i, c, item)
             t.resizeColumnsToContents()
+        if self.div_type == "Division vs League":
+            t.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
             t.setVisible(True)
         elif self.div_type == "Strength of Schedule":
             sos = self._strength_of_schedule(rows, user_team)
@@ -615,8 +827,11 @@ class StandingsScreen(BaseScreen):
                 t.setItem(i, 0, name_item)
                 t.setItem(i, 1, gl_item)
                 t.setItem(i, 2, pct_item)
-            t.cellClicked.connect(
-                lambda r, _c: self._on_table_team_click(self._div_extra, r))
+            if not getattr(t, "_lane_c_wired", False):
+                t._lane_c_wired = True
+                t.cellClicked.connect(
+                    lambda r, c: c == 0 and self._on_table_team_click(
+                        self._div_extra, r))
             t.resizeColumnsToContents()
             t.setVisible(True)
         elif self.div_type == "Head-to-Head":
@@ -636,12 +851,16 @@ class StandingsScreen(BaseScreen):
                     str(r["l"]), str(r["otl"]),
                     ("+" if diff >= 0 else "") + str(diff), str(r["pts"])]
             for c, val in enumerate(vals):
-                item = QTableWidgetItem(val)
+                item = _team_cell(r["name"], r.get("is_user")) if c == 1 \
+                    else QTableWidgetItem(val)
                 item.setData(Qt.UserRole, r["name"])
-                if r.get("is_user"):
-                    item.setForeground(Qt.cyan)
+                if c > 1:
+                    item.setTextAlignment(Qt.AlignCenter)
                 t.setItem(i, c, item)
+            if r.get("is_user"):
+                _wash_row(t, i, r["name"])
         t.resizeColumnsToContents()
+        _spread_columns(t)
 
     def _strength_of_schedule(self, rows, user_team):
         league = _league(self.game)
@@ -683,21 +902,20 @@ class StandingsScreen(BaseScreen):
         layout.addWidget(scroll)
 
     def _render_grid(self):
-        while self._grid_layout.count():
-            w = self._grid_layout.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear_layout(self._grid_layout)
         try:
             rows, _user = _rich_team_rows(self.game)
         except Exception:
             rows = []
         grid = {}
-        for r in sorted(rows, key=lambda r: (-r["pts"], -r["w"], r["name"])):
+        for r in sorted(rows, key=_nhl_key):
             grid.setdefault(r["division"] or "Unknown", []).append(r)
         if not grid:
             self._grid_layout.addWidget(QLabel("No divisions yet."), 0, 0)
             return
-        for col, dname in enumerate(sorted(grid)):
+        for col, dname in enumerate(
+                [d for d in _NHL_DIVISIONS if d in grid]
+                + [d for d in sorted(grid) if d not in _NHL_DIVISIONS]):
             box = QGroupBox(dname)
             v = QVBoxLayout(box)
             t = self._make_table(["#", "Team", "W-L-OTL", "PTS"])
@@ -709,21 +927,35 @@ class StandingsScreen(BaseScreen):
                 vals = [str(i + 1), r["name"],
                         f"{r['w']}-{r['l']}-{r['otl']}", str(r["pts"])]
                 for c, val in enumerate(vals):
-                    item = QTableWidgetItem(val)
+                    item = _team_cell(r["name"], r.get("is_user")) if c == 1 \
+                        else QTableWidgetItem(val)
                     item.setData(Qt.UserRole, r["name"])
-                    if r.get("is_user"):
-                        item.setForeground(Qt.cyan)
+                    if c > 1:
+                        item.setTextAlignment(Qt.AlignCenter)
                     t.setItem(i, c, item)
-            t.cellClicked.connect(
-                lambda r, _c, _t=t: self._on_table_team_click(_t, r))
+                if r.get("is_user"):
+                    _wash_row(t, i, r["name"])
+            if not getattr(t, "_lane_c_wired", False):
+                t._lane_c_wired = True
+                t.cellClicked.connect(
+                    lambda r, c, _t=t: c == 1 and
+                    self._on_table_team_click(_t, r))
             t.resizeColumnsToContents()
+            _spread_columns(t)
             v.addWidget(t)
             self._grid_layout.addWidget(box, 0, col)
 
     # -- refresh ----------------------------------------------------------------
 
+    def _on_tab_changed(self, idx):
+        if idx in getattr(self, "_dirty_tabs", set()):
+            self._render_tab(idx)
+
+    def _render_tab(self, idx):
+        (self._render_overview, self._render_analytics,
+         self._render_division, self._render_grid)[idx]()
+        self._dirty_tabs.discard(idx)
+
     def refresh(self):
-        self._render_overview()
-        self._render_analytics()
-        self._render_division()
-        self._render_grid()
+        self._dirty_tabs = set(range(4))
+        self._render_tab(self.tabs.currentIndex())

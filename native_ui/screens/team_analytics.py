@@ -38,9 +38,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +89,31 @@ def _team_special_teams(team, gm):
     Percentages are None when there were no opportunities.
     """
     name = safe_call(lambda: team.team_name, "", context="team_analytics/get_team_name") or ""
+    # Audit2 #1: season PP/PK from per-game team_stats through the
+    # definitions ledger (sequences vs drawn separated).  Team-attr /
+    # gm.team_stats aggregates have unknown provenance and are only a
+    # labelled fallback, never canonical PP%.
+    try:
+        from definitions_ledger import season_special_teams_aggregate
+        _rows = []
+        for _res in (getattr(gm, "game_results", None) or []):
+            if not isinstance(_res, dict) or _res.get("preseason"):
+                continue
+            _ts = (_res.get("team_stats") or {}).get(name)
+            if isinstance(_ts, dict):
+                _rows.append(_ts)
+        if _rows:
+            _agg = season_special_teams_aggregate(_rows)
+            _bucket = (_agg["canonical"] if _agg["provenance"] == "sequences"
+                       else _agg["drawn_raw"])
+            return {"ppg": _bucket["ppg"], "ppo": _bucket["ppo"],
+                    "pp_pct": _agg["pp_pct"],
+                    "pk_kills": _bucket["pko"] - _bucket["pkga"],
+                    "pk_opp": _bucket["pko"], "pk_pct": _agg["pk_pct"],
+                    "provenance": _agg["provenance"],
+                    "pp_label": _agg["pp_label"], "mixed": _agg["mixed"]}
+    except Exception as _ste:
+        print(f"[team_analytics] ledger PP aggregate failed: {_ste}")
     ts = safe_call(lambda: dict(getattr(gm, "team_stats", {}) or {}).get(name, {}), context="team_analytics/get_team_stats") or {}
 
     ppg = safe_call(lambda: int(getattr(team, "power_play_goals", 0) or 0), 0, context="team_analytics/get_pp_goals")
@@ -105,7 +131,10 @@ def _team_special_teams(team, gm):
     pp_pct = (ppg / ppo * 100.0) if ppo else None
     pk_pct = ((pko - pkga) / pko * 100.0) if pko else None
     return {"ppg": ppg, "ppo": ppo, "pp_pct": pp_pct,
-            "pk_kills": pko - pkga, "pk_opp": pko, "pk_pct": pk_pct}
+            "pk_kills": pko - pkga, "pk_opp": pko, "pk_pct": pk_pct,
+            "provenance": "unknown_aggregate",
+            "pp_label": "PP% (aggregate, provenance unknown)",
+            "mixed": False}
 
 
 def _team_goalie_totals(team):
@@ -313,8 +342,8 @@ def _sub(lay, text):
 
 def _line(lay, text, dim=False):
     w = QLabel(text)
-    w.setStyleSheet("color: #6b7488; font-size: 12px;" if dim
-                    else "color: #e8edf5; font-size: 12px;")
+    w.setStyleSheet(f"color: {TOKENS["faint"]}; font-size: 12px;" if dim
+                    else f"color: {TOKENS["text"]}; font-size: 12px;")
     w.setWordWrap(True)
     lay.addWidget(w)
     return w
@@ -399,11 +428,7 @@ class TeamAnalyticsScreen(BaseScreen):
     @staticmethod
     def _clear(page):
         lay = page.layout()
-        while lay.count():
-            item = lay.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(lay)
 
     # -- overview: mainline TeamAnalyticsView cards ---------------------
     def _fill_overview(self, team, gm):
@@ -445,7 +470,7 @@ class TeamAnalyticsScreen(BaseScreen):
             _line(lay, "no power plays yet", dim=True)
         else:
             _big(lay, f"{st['pp_pct']:.1f}%")
-            _line(lay, "power play", dim=True)
+            _line(lay, st.get("pp_label", "power play"), dim=True)
             _line(lay, f"{st['ppg']} goals on {st['ppo']} chances", dim=True)
         if st["pk_pct"] is None:
             _line(lay, "PK: — (no kills yet)", dim=True)
@@ -587,7 +612,7 @@ class TeamAnalyticsScreen(BaseScreen):
             av = avg(key)
             table.setItem(i, 0, _cell(label, bold=True))
             table.setItem(i, 1, _cell(f"{mv:.2f}" if mv is not None else "—",
-                                      bold=True, color="#3B82F6"))
+                                      bold=True, color=TOKENS["accent"]))
             table.setItem(i, 2, _cell(f"{av:.2f}" if av is not None else "—"))
             table.setItem(i, 3, _cell(rank(key, higher)))
         table.resizeColumnsToContents()
@@ -631,7 +656,7 @@ class TeamAnalyticsScreen(BaseScreen):
             vals = [tname, w + l + otl, w, l, otl, points(t), gf, ga]
             for j, v in enumerate(vals):
                 table.setItem(i, j, _cell(v, bold=is_me,
-                                          color="#3B82F6" if is_me else None))
+                                          color=TOKENS["accent"] if is_me else None))
         table.resizeColumnsToContents()
         page.layout().addWidget(QLabel(f"{my_div} Division standings:"))
         page.layout().addWidget(table)
@@ -716,8 +741,8 @@ class TeamAnalyticsScreen(BaseScreen):
         table = _make_table(4, ["Opponent", "Score", "Result", "Diff"])
         table.setRowCount(n)
         for i, g in enumerate(games):
-            res, color = g["result"], {"W": "#22c55e", "L": "#ef4444",
-                                       "OTL": "#f59e0b"}[g["result"]]
+            res, color = g["result"], {"W": TOKENS["good"], "L": TOKENS["danger"],
+                                       "OTL": TOKENS["warn2"]}[g["result"]]
             table.setItem(i, 0, _cell(g["opp"]))
             table.setItem(i, 1, _cell(f"{g['gf']}–{g['ga']}"))
             table.setItem(i, 2, _cell(res, bold=True, color=color))

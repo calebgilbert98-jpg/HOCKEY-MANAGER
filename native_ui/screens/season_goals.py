@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from .base import BaseScreen
+from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 try:
     import season_goals as _sg
@@ -36,23 +38,27 @@ class _NumericItem(QTableWidgetItem):
         try:
             return self.data(Qt.UserRole) < other.data(Qt.UserRole)
         except Exception:
-            return super().__lt__(other)
+            return self.text() < other.text()
 
 
 class SetGoalDialog(QDialog):
     """Nested "Set Goal" dialog: pick goal type + target for one player."""
 
-    def __init__(self, player, team, parent=None):
+    def __init__(self, player, team, parent=None, screen=None):
         super().__init__(parent)
         self._player = player
         self._team = team
+        self._screen = screen
         self.setWindowTitle("Set Goal")
-        self.setFixedSize(320, 210)
+        # Was fixed 320x210: clips at 125/150% interface scale.
+        from .base import scaled
+        self.setMinimumSize(scaled(320), scaled(210))
+        self.resize(scaled(340), scaled(230))
 
         layout = QVBoxLayout(self)
         name = getattr(player, "full_name", "?")
         name_lbl = QLabel(name)
-        name_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+        style_text(name_lbl, None, 14, 700)
         name_lbl.setAlignment(Qt.AlignCenter)
         layout.addWidget(name_lbl)
 
@@ -77,7 +83,7 @@ class SetGoalDialog(QDialog):
 
         self._reward_lbl = QLabel("")
         self._reward_lbl.setWordWrap(True)
-        self._reward_lbl.setStyleSheet("color: #9aa4b8; font-size: 11px;")
+        style_text(self._reward_lbl, "muted", 11)
         layout.addWidget(self._reward_lbl)
         self._type_combo.currentIndexChanged.connect(self._update_reward)
         self._update_reward()
@@ -106,6 +112,24 @@ class SetGoalDialog(QDialog):
         if _sg is None or not key:
             self.reject()
             return
+        # MP client: route to host, never mutate client-local state
+        # (it vanishes on the next STATE_SYNC). S2-2.
+        if self._screen is not None:
+            try:
+                if self._screen._mp_route("set_season_goal", {
+                        "player_id": str(getattr(self._player, "id", "")),
+                        "type": key, "target": target},
+                        team=self._team):
+                    modal.information(
+                        self, "Season Goals",
+                        "Sent to the host — the goal applies after "
+                        "the next sync.")
+                    self.accept()
+                    return
+            except Exception as exc:
+                modal.warning(self, "Season Goals",
+                                    f"Could not send to host: {exc}")
+                return
         try:
             ok, msg = _sg.set_season_goal(
                 self._player, key, target, team=self._team)
@@ -114,7 +138,7 @@ class SetGoalDialog(QDialog):
         if not ok:
             # One-per-type rejection: keep the dialog open so the GM can
             # pick a different type instead of silently closing.
-            QMessageBox.warning(self, "Goal Taken", msg)
+            modal.warning(self, "Goal Taken", msg)
             return
         self.accept()
 
@@ -131,7 +155,7 @@ class SeasonGoalsScreen(BaseScreen):
             "One goal type per team -- a teammate must clear theirs before "
             "you reassign it.")
         explainer.setWordWrap(True)
-        explainer.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(explainer, "muted", 12)
         self._layout.addWidget(explainer)
 
         self._table = QTableWidget()
@@ -249,16 +273,29 @@ class SeasonGoalsScreen(BaseScreen):
     def _on_set_goal(self, *args):
         p = self._selected_player()
         if p is None:
-            QMessageBox.information(
+            modal.information(
                 self, "Season Goals", "Select a player first.")
             return
-        dlg = SetGoalDialog(p, getattr(self, "_team", None), self)
-        if dlg.exec():
+        dlg = SetGoalDialog(p, getattr(self, "_team", None), self,
+                            screen=self)
+        if modal.exec_dialog(dlg):
             self.refresh()
 
     def _on_clear_goal(self):
         p = self._selected_player()
         if p is None or _sg is None:
+            return
+        try:
+            if self._mp_route("set_season_goal", {
+                    "player_id": str(getattr(p, "id", "")),
+                    "clear": True}, team=getattr(self, "_team", None)):
+                modal.information(
+                    self, "Season Goals",
+                    "Sent to the host — clears after the next sync.")
+                return
+        except Exception as exc:
+            modal.warning(self, "Season Goals",
+                                f"Could not send to host: {exc}")
             return
         try:
             _sg.clear_season_goal(p)

@@ -5,8 +5,13 @@ Replicates web_ui/screens/save.py:
 - Save slots list with Load / Delete / Rename / Properties per row;
   double-clicking a row loads it immediately (no confirm)
 - Quick-save slots 1-6 (desktop _quick_save_to_slot parity)
-- Autosave frequency dropdown (enabled is hard-coded on, exactly like the
-  web page -- there is no disable toggle)
+- Autosave card: wired (fresh-audit fix2 lane B). GameManager.
+  simulate_day() calls GameSaveManager.autosave_game_day() after the
+  date actually advances; frequency counts GAME days, settings
+  (enabled/frequency/last game date) persist in
+  saves/autosave_settings.json, newest 3 autosaves are kept, and
+  autosave pauses during bulk sim (catches up on the next normal
+  advance). The legacy real-time autosave() remains Tk-only.
 - Export: copy a .hm file out via a save dialog
 - Import: copy a .hm file in via an open dialog
 - Ctrl+S = quick-save (shortcut scoped to this screen; uses the newest
@@ -26,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTableWidget,
     QTableWidgetItem, QFrame, QScrollArea, QComboBox, QLineEdit, QDialog,
     QFormLayout, QDialogButtonBox, QFileDialog, QMessageBox, QInputDialog,
+    QCheckBox,
     QHeaderView, QAbstractItemView, QGridLayout, QApplication,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
@@ -33,9 +39,11 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 def _save_manager(game):
@@ -74,17 +82,78 @@ def _sanitize_name(name):
 
 
 def _resolve_save_id(sm, save_id):
-    """save_id is a saves-dir-relative path. Returns the real path, or None
-    when it escapes the saves directory or isn't a file. Web parity."""
-    if sm is None:
+    """Resolve a save reference to a real path inside the saves dir.
+
+    Accepts every shape callers actually produce (beta11 lane J root
+    cause of "Save file not found" from the setup Load tab): a
+    saves-relative id ("Boston.hm", "fallback/x.hm"), the
+    get_save_files() filepath ("saves/Boston.hm" relative, or absolute
+    since the saves dir was anchored), or a bare filename. The old
+    version joined the base onto "saves/Boston.hm" and looked in
+    saves/saves/ -- setup-screen loads could never succeed. Anything
+    escaping the saves directory still returns None."""
+    if sm is None or not save_id:
         return None
     base = _saves_dir(sm)
-    cand = os.path.realpath(os.path.join(base, str(save_id or "")))
-    if cand == base or not cand.startswith(base + os.sep):
-        return None
-    if not os.path.isfile(cand):
-        return None
-    return cand
+    raw = str(save_id)
+    candidates = []
+    if os.path.isabs(raw):
+        candidates.append(raw)
+    else:
+        candidates.append(os.path.join(base, raw))
+        # "saves/<file>" (cwd-relative filepath from get_save_files)
+        parts = raw.replace("\\", "/").split("/")
+        if len(parts) > 1 and parts[0] == os.path.basename(base):
+            candidates.append(os.path.join(base, *parts[1:]))
+        candidates.append(os.path.join(os.getcwd(), raw))
+        candidates.append(os.path.join(base, os.path.basename(raw)))
+    for cand0 in candidates:
+        cand = os.path.realpath(cand0)
+        if cand == base or not cand.startswith(base + os.sep):
+            continue
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def discover_saves(sm):
+    """Save rows for Load UIs, newest first, de-cluttered.
+
+    get_save_files() also scans fallback/ + QuickSaves/, so seven
+    fallback_continue snapshots buried the player's real saves (and
+    were the only rows after a session that never pressed Save).
+    Manual/autosave files list individually; quick-saves keep their
+    own slot grid elsewhere; fallback snapshots collapse to the
+    single newest, labelled as the Continue snapshot it is.
+    Returns (rows, saves_dir, error_str)."""
+    base = _saves_dir(sm) if sm is not None else ""
+    if sm is None:
+        return [], base, "Save system unavailable."
+    try:
+        files = sm.get_save_files() or []
+    except Exception as e:
+        return [], base, f"Could not read saves folder: {e}"
+    rows, fallback = [], []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        fp = str(f.get("filepath", "") or "")
+        cat = str(f.get("category", "General") or "General")
+        name = str(f.get("filename", "") or os.path.basename(fp))
+        if cat == "QuickSaves" or "QuickSaves" in fp:
+            continue
+        row = dict(f)
+        row["id"] = os.path.relpath(fp, base) if fp else name
+        if cat == "fallback" or name.startswith("fallback_"):
+            fallback.append(row)
+        else:
+            rows.append(row)
+    if fallback:
+        newest = fallback[0]  # get_save_files is newest-first
+        newest["label"] = "Continue snapshot (auto, before last sim)"
+        rows.append(newest)
+    rows.sort(key=lambda r: str(r.get("modified") or ""), reverse=True)
+    return rows, base, ""
 
 
 @contextlib.contextmanager
@@ -118,11 +187,23 @@ def _fmt_size(size_kb):
 
 
 _AUTOSAVE_FREQS = [
-    ("Every day", 1),
-    ("Every 7 days", 7),
-    ("Every 14 days", 14),
-    ("Every 30 days", 30),
+    ("Every game day", 1),
+    ("Every 7 game days", 7),
+    ("Every 14 game days", 14),
+    ("Every 30 game days", 30),
 ]
+
+# Fresh-audit fix2 lane B: native autosave IS wired -- game-day hook
+# in GameManager.simulate_day + persisted settings in
+# GameSaveManager, proven by qa_fresh_fix2_laneB/test_lane_b.py
+# (simulated day advance writes autosave_<game-date>.hm; settings
+# survive a fresh GameSaveManager). One flag still drives every
+# autosave label/control so unwiring can never leave lying UI.
+_AUTOSAVE_WIRED = True
+_AUTOSAVE_OFF_TEXT = (
+    "Autosave is not available in this build yet — no automatic "
+    "saves are written. Use Save / quick-save; day-advance "
+    "checkpoints still protect against crashes.")
 
 
 class SaveScreen(BaseScreen):
@@ -140,7 +221,7 @@ class SaveScreen(BaseScreen):
         self._info_team = QLabel("")
         self._info_team.setObjectName("tile-title")
         self._info_date = QLabel("")
-        self._info_date.setStyleSheet("color: #9aa4b8;")
+        style_text(self._info_date, "muted")
         il.addWidget(self._info_team, 1)
         il.addWidget(self._info_date)
         self._layout.addWidget(info)
@@ -163,7 +244,7 @@ class SaveScreen(BaseScreen):
         name_row.addWidget(self._save_btn)
         sl.addLayout(name_row)
         self._status = QLabel("")
-        self._status.setStyleSheet("color: #8a94a8; font-size: 12px;")
+        style_text(self._status, "muted", 12)
         sl.addWidget(self._status)
         self._layout.addWidget(save_row)
 
@@ -175,7 +256,7 @@ class SaveScreen(BaseScreen):
         hdr.addWidget(self._section("SAVED GAMES"))
         hdr.addStretch()
         self._save_count = QLabel("")
-        self._save_count.setStyleSheet("color: #8a94a8;")
+        style_text(self._save_count, "muted")
         hdr.addWidget(self._save_count)
         ll.addLayout(hdr)
         self._table = QTableWidget()
@@ -195,7 +276,7 @@ class SaveScreen(BaseScreen):
         self._table.cellDoubleClicked.connect(self._on_row_double_clicked)
         ll.addWidget(self._table)
         self._auto_line = QLabel("")
-        self._auto_line.setStyleSheet("color: #8a94a8; font-size: 12px;")
+        style_text(self._auto_line, "muted", 12)
         ll.addWidget(self._auto_line)
         self._layout.addWidget(list_card, 1)
 
@@ -216,8 +297,10 @@ class SaveScreen(BaseScreen):
         al = QVBoxLayout(auto_card)
         al.addWidget(self._section("AUTOSAVE"))
         self._auto_status = QLabel("")
-        self._auto_status.setStyleSheet("color: #8a94a8; font-size: 12px;")
+        style_text(self._auto_status, "muted", 12)
         al.addWidget(self._auto_status)
+        self._auto_enabled = QCheckBox("Enable autosave")
+        al.addWidget(self._auto_enabled)
         af_row = QHBoxLayout()
         self._auto_freq = QComboBox()
         for label, days in _AUTOSAVE_FREQS:
@@ -229,8 +312,16 @@ class SaveScreen(BaseScreen):
         af_row.addWidget(self._auto_btn)
         al.addLayout(af_row)
         self._auto_note = QLabel("")
-        self._auto_note.setStyleSheet("color: #8a94a8; font-size: 12px;")
+        style_text(self._auto_note, "muted", 12)
+        self._auto_note.setWordWrap(True)
         al.addWidget(self._auto_note)
+        if not _AUTOSAVE_WIRED:
+            # Honest dead-UI removal: controls disabled, reason shown.
+            self._auto_enabled.setEnabled(False)
+            self._auto_freq.setEnabled(False)
+            self._auto_btn.setEnabled(False)
+            self._auto_status.setText("Currently: Off (not wired)")
+            self._auto_note.setText(_AUTOSAVE_OFF_TEXT)
         bottom.addWidget(auto_card, 1)
 
         imp_card = QFrame()
@@ -248,7 +339,7 @@ class SaveScreen(BaseScreen):
         imp_row.addStretch()
         il2.addLayout(imp_row)
         self._imp_note = QLabel("")
-        self._imp_note.setStyleSheet("color: #8a94a8; font-size: 12px;")
+        style_text(self._imp_note, "muted", 12)
         il2.addWidget(self._imp_note)
         bottom.addWidget(imp_card, 1)
         self._layout.addLayout(bottom)
@@ -295,8 +386,9 @@ class SaveScreen(BaseScreen):
         if sm is not None:
             try:
                 base = _saves_dir(sm)
-                files = safe_call(lambda: sm.get_save_files(), [],
-                                  context="save/get_save_files") or []
+                # Lane J discovery: fallback snapshots collapse to one
+                # labelled Continue row; quick-saves have their own grid.
+                files, _base2, _err = discover_saves(sm)
                 for f in files:
                     try:
                         if not isinstance(f, dict):
@@ -309,7 +401,11 @@ class SaveScreen(BaseScreen):
                                  else str(mod or ""))
                         self._rows.append({
                             "id": rel,
-                            "filename": str(f.get("filename", "")),
+                            # Real filename stays the filename (confirm
+                            # dialogs name the file they load); the
+                            # discovery label is display-only.
+                            "filename": str(f.get("filename", "") or ""),
+                            "label": str(f.get("label", "") or ""),
                             "team": str(f.get("team", "Unknown") or "Unknown"),
                             "game_date": str(f.get("game_date", "Unknown")
                                              or "Unknown"),
@@ -330,7 +426,8 @@ class SaveScreen(BaseScreen):
         t.setRowCount(0)
         t.setRowCount(len(self._rows))
         for i, s in enumerate(self._rows):
-            t.setItem(i, 0, QTableWidgetItem(s["filename"]))
+            t.setItem(i, 0, QTableWidgetItem(
+                s.get("label") or s["filename"]))
             t.setItem(i, 1, QTableWidgetItem(s["team"]))
             t.setItem(i, 2, QTableWidgetItem(s["game_date"]))
             t.setItem(i, 3, QTableWidgetItem(s["modified"]))
@@ -339,33 +436,39 @@ class SaveScreen(BaseScreen):
             badge.setAlignment(Qt.AlignCenter)
             badge.setStyleSheet(
                 "font-size: 11px; font-weight: 800; padding: 3px 8px; "
-                "border-radius: 4px; background-color: %s; color: #0b0f1a;"
-                % ("#ffc857" if s["is_autosave"] else "#3B82F6"))
+                f"border-radius: 4px; background-color: %s; color: {TOKENS["bg"]};"
+                % (TOKENS["gold"] if s["is_autosave"] else TOKENS["accent"]))
             t.setCellWidget(i, 5, badge)
             t.setCellWidget(i, 6, self._action_buttons(i))
         self._save_count.setText(
             f"({len(self._rows)})" if self._rows else "")
 
         auto = self._autosave_info()
-        self._auto_line.setText(
-            ("Autosave: On (every %s days)%s" % (
-                auto.get("frequency_days") or "?",
-                (" · last " + auto["last"]) if auto.get("last") else ""))
-            if auto.get("enabled") else "Autosave: Off")
+        if not _AUTOSAVE_WIRED:
+            self._auto_line.setText(
+                "Autosave: Off — not available in this build yet "
+                "(manual/quick-save + checkpoints only)")
+        else:
+            self._auto_line.setText(
+                ("Autosave: On (every %s game days)%s" % (
+                    auto.get("frequency_days") or "?",
+                    (" · last at game date " + auto["last"])
+                    if auto.get("last") else " · none yet"))
+                if auto.get("enabled") else "Autosave: Off")
 
     def _autosave_info(self):
         sm = self._sm
         if sm is None:
             return {"enabled": False}
-        last_auto = safe_call(lambda: sm.last_autosave,
-                                context="save/get_last_autosave")
+        last_auto = safe_call(lambda: sm.last_autosave_game_date,
+                                context="save/get_last_autosave_game_date")
         return {
             "enabled": bool(safe_call(lambda: sm.autosave_enabled, False,
                                       context="save/get_autosave_enabled")),
             "frequency_days": int(safe_call(lambda: sm.autosave_frequency, 0,
                                             context="save/get_autosave_frequency")
                                   or 0),
-            "last": (last_auto.strftime("%Y-%m-%d %H:%M")
+            "last": (last_auto.strftime("%Y-%m-%d")
                      if hasattr(last_auto, "strftime") else None),
         }
 
@@ -402,10 +505,7 @@ class SaveScreen(BaseScreen):
                     self._quick_slots.append(slot)
             except Exception:
                 pass
-        while self._qs_grid.count():
-            w = self._qs_grid.takeAt(0).widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._qs_grid)
         for col, s in enumerate(self._quick_slots):
             card = QFrame()
             card.setObjectName("tile")
@@ -419,7 +519,7 @@ class SaveScreen(BaseScreen):
                     f"{s.get('modified') or ''}".strip())
             else:
                 meta = QLabel("Empty")
-            meta.setStyleSheet("color: #8a94a8; font-size: 12px;")
+            style_text(meta, "muted", 12)
             cl.addWidget(meta)
             btn = QPushButton(
                 "Overwrite quick-save" if s["occupied"]
@@ -435,9 +535,22 @@ class SaveScreen(BaseScreen):
         freq = auto.get("frequency_days") or 7
         idx = self._auto_freq.findData(freq)
         self._auto_freq.setCurrentIndex(idx if idx >= 0 else 1)
+        self._auto_enabled.setChecked(bool(auto.get("enabled")))
+        if not _AUTOSAVE_WIRED:
+            self._auto_status.setText("Currently: Off (not wired)")
+            self._auto_note.setText(_AUTOSAVE_OFF_TEXT)
+            return
         self._auto_status.setText(
-            "Currently: %s" % ("On (every %s days)" % freq
-                               if auto.get("enabled") else "Off"))
+            "Currently: %s" % (
+                "On (every %s game days)%s" % (
+                    freq,
+                    (" · last at game date " + auto["last"])
+                    if auto.get("last") else " · none yet")
+                if auto.get("enabled") else "Off"))
+        self._auto_note.setText(
+            "Writes autosave_<game-date>.hm when the date advances "
+            "(newest 3 kept). Paused during bulk sim; catches up on "
+            "the next normal advance.")
 
     # ------------------------------------------------------------------
     # actions
@@ -456,7 +569,7 @@ class SaveScreen(BaseScreen):
             b = QPushButton(label)
             b.setCursor(Qt.PointingHandCursor)
             if label == "Delete":
-                b.setStyleSheet("color: #ff6b6b;")
+                style_text(b, "danger_light")
             b.clicked.connect(handler)
             lay.addWidget(b)
         return w
@@ -502,7 +615,7 @@ class SaveScreen(BaseScreen):
         if not (0 <= row < len(self._rows)):
             return
         s = self._rows[row]
-        ans = QMessageBox.question(
+        ans = modal.question(
             self, "Load game",
             f'Load "{s["filename"]}"? Any unsaved progress will be lost.',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
@@ -554,12 +667,20 @@ class SaveScreen(BaseScreen):
                 self.main_window.refresh()
             except Exception:
                 pass
+            # Beta13: loading a post-rollover save directly must offer
+            # the season's Wrapped too, not only the next Continue.
+            try:
+                from native_ui.screens.season_wrapped import (
+                    maybe_prompt_season_wrapped)
+                maybe_prompt_season_wrapped(self.main_window)
+            except Exception as e:
+                print(f"[save] wrapped prompt failed: {e}")
 
     def do_delete(self, row):
         if not (0 <= row < len(self._rows)):
             return
         s = self._rows[row]
-        ans = QMessageBox.question(
+        ans = modal.question(
             self, "Delete save",
             f'Delete "{s["filename"]}" permanently?',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
@@ -590,7 +711,7 @@ class SaveScreen(BaseScreen):
         base_name = s["filename"]
         if base_name.lower().endswith(".hm"):
             base_name = base_name[:-3]
-        name, ok = QInputDialog.getText(
+        name, ok = modal.get_text(
             self, "Rename save", f'Rename "{s["filename"]}":',
             QLineEdit.Normal, base_name)
         if not ok or not name.strip():
@@ -663,7 +784,7 @@ class SaveScreen(BaseScreen):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok)
         buttons.accepted.connect(dlg.accept)
         form.addRow(buttons)
-        dlg.exec()
+        modal.exec_dialog(dlg)
 
     def do_export(self, row):
         """Copy the .hm out via a save dialog (web /api/save/export parity)."""
@@ -768,25 +889,30 @@ class SaveScreen(BaseScreen):
             self._note("No quick-save slots available.")
 
     def do_autosave_config(self):
-        """Set autosave frequency. Enabled is hard-coded True (web parity:
-        the web page always posts enabled=true and offers no disable)."""
+        """Set + persist autosave enabled/frequency (game days).
+        Success is claimed only when the settings file was written."""
+        if not _AUTOSAVE_WIRED:
+            self._auto_note.setText(_AUTOSAVE_OFF_TEXT)
+            return
         sm = self._sm
         if sm is None:
             self._auto_note.setText("Save system unavailable.")
             return
         freq = int(self._auto_freq.currentData() or 7)
         if not 0 <= freq <= 365:
-            self._auto_note.setText("Frequency must be 0-365 days.")
+            self._auto_note.setText("Frequency must be 0-365 game days.")
             return
         self._auto_note.setText("Saving…")
         try:
-            sm.autosave_enabled = True
-        except Exception:
-            pass
-        try:
-            sm.autosave_frequency = max(0, freq)
-        except Exception:
-            pass
-        self._auto_note.setText("Autosave settings updated.")
+            ok = sm.set_autosave_config(
+                self._auto_enabled.isChecked(), max(0, freq))
+        except Exception as e:
+            self._auto_note.setText(f"Could not save autosave settings: {e}")
+            return
         self._load_saves()
         self._load_autosave()
+        # Set the outcome note AFTER reloads (they rewrite the note).
+        self._auto_note.setText(
+            "Autosave settings updated." if ok else
+            "Could not write autosave settings file — settings "
+            "apply this session only.")

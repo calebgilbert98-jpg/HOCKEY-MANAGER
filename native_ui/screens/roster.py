@@ -15,9 +15,12 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from .fog_display import morale_tip, morale_word, pot_band, slot_label
 from ..widgets.player_table import PlayerTable
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -243,63 +246,106 @@ class _SortItem(QTableWidgetItem):
                 return float(a) < float(b)
             except (TypeError, ValueError):
                 pass
-        return super().__lt__(other)
+        return self.text() < other.text()
 
 
 class RosterTable(PlayerTable):
     """PlayerTable with the full web roster columns.
 
-    Columns: # | PLAYER | POS | AGE | OVR | TIER | POT | CAP HIT | YRS |
-    MOR | HEALTH. Double-click opens the profile; the # column click
-    edits the jersey number; right-click shows the row context menu.
+    Columns: # | PLAYER | POS | AGE | OVR | TIER | POT (scout band) |
+    ROLE | CAP HIT | YRS | GP | G | A | PTS | +/- | MOR (word) | HEALTH.
+    Lane K (tester defect 8): HEALTH was ~25% of the table for the word
+    "Healthy", POT was the exact internal ceiling, MOR was identical
+    seeded 70s. Now HEALTH is fixed narrow, POT is the scout belief
+    band, MOR is a word, and the freed width carries real role/stats
+    columns instead of blank. Single-click the player name opens the
+    profile; the # column click edits the jersey number; right-click
+    shows the row context menu.
     """
 
     COLUMNS = [
-        ("jersey", "#", 45),
-        ("name", "PLAYER", 190),
-        ("pos", "POS", 60),
-        ("age", "AGE", 50),
-        ("ovr", "OVR", 55),
-        ("tier", "TIER", 65),
-        ("pot", "POT", 55),
-        ("salary", "CAP HIT", 100),
-        ("yrs", "YRS", 50),
-        ("morale", "MOR", 60),
-        ("health", "HEALTH", 130),
+        ("jersey", "#", 40),
+        ("name", "PLAYER", 210),
+        ("pos", "POS", 46),
+        ("age", "AGE", 42),
+        ("ovr", "OVR", 46),
+        ("tier", "TIER", 58),
+        ("pot", "POT", 96),
+        ("role", "ROLE", 152),
+        ("salary", "CAP HIT", 84),
+        ("yrs", "YRS", 38),
+        ("gp", "GP", 38),
+        ("goals", "G", 36),
+        ("assists", "A", 36),
+        ("pts", "PTS", 42),
+        ("plusminus", "+/-", 42),
+        ("morale", "MORALE", 82),
+        ("health", "HEALTH", 92),
     ]
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.role_map = {}      # player id -> human role label
+        self._morale_unvaried = False
+        # Only PLAYER stretches; every other column is fixed at its
+        # content width (HEALTH stretching was defect 8).
+        header = self.horizontalHeader()
+        for c, (_key, _label, w) in enumerate(self.COLUMNS):
+            header.setSectionResizeMode(
+                c, QHeaderView.Stretch if c == 1
+                else QHeaderView.Interactive)
+            self.setColumnWidth(c, w)
+        header.setStretchLastSection(False)
+
+    def set_players(self, players):
+        players = list(players or [])
+        vals = {int(getattr(p, "morale", 0) or 0) for p in players}
+        # Seeded-constant room (career start): word only, no fake spread.
+        self._morale_unvaried = len(vals) <= 2 and (
+            not vals or max(vals) - min(vals) <= 5)
+        super().set_players(players)
 
     def _set_row(self, row, p):
+        from PySide6.QtGui import QColor, QFont
         c = safe_call(lambda: getattr(p, "contract", None), context="roster/get_contract")
         ovr = _player_ovr(p)
         sal = _player_salary(p)
-        # Morale is 1-100 on the Player (the old x10 display mapping was a bug
-        # and was removed; the hub already shows the raw 1-100 value).
         morale100 = safe_call(lambda: int(getattr(p, "morale", 0) or 0), 0, context="roster/get_morale")
+        pot_text, pot_sort, pot_tip = pot_band(p)
+        cap = str(getattr(p, "captaincy", "") or "").strip()
+        name = safe_call(lambda: getattr(p, "full_name", "?"), "?", context="roster/get_full_name")
+        if cap in ("C", "A"):
+            name = f"{name}  ({cap})"
+        gp = int(getattr(p, "games_played", 0) or 0)
+        goals = int(getattr(p, "goals", 0) or 0)
+        assists = int(getattr(p, "assists", 0) or 0)
+        pts = int(getattr(p, "points", 0) or 0) or (goals + assists)
+        pm = int(getattr(p, "plus_minus", 0) or 0)
+        health = ", ".join(_health_badges(p)) or "Healthy"
         vals = {
             "jersey": str(safe_call(lambda: getattr(p, "jersey_number", ""), "", context="roster/get_jersey_number")),
-            "name": safe_call(lambda: getattr(p, "full_name", "?"), "?", context="roster/get_full_name"),
+            "name": name,
             "pos": _clean_position(safe_call(lambda: getattr(
                 p, "primary_position", ""), "", context="roster/get_primary_position")),
             "age": str(safe_call(lambda: getattr(p, "age", "?"), "?", context="roster/get_age")),
             "ovr": str(ovr),
             "tier": _tier_label(ovr),
-            "pot": str(safe_call(lambda: getattr(p, "potential", "?"), "?", context="roster/get_potential")),
+            "pot": pot_text,
+            "role": self.role_map.get(str(getattr(p, "id", "")), "—"),
             "salary": _fmt_money(sal),
             "yrs": str(_contract_years(p)) if c is not None else "--",
-            "morale": str(morale100),
-            "health": ", ".join(_health_badges(p)) or "Healthy",
+            "gp": str(gp), "goals": str(goals), "assists": str(assists),
+            "pts": str(pts), "plusminus": f"{pm:+d}" if gp else "—",
+            "morale": morale_word(morale100),
+            "health": health,
         }
         numeric = {
             "jersey": safe_call(lambda: int(getattr(p, "jersey_number", 0) or 0), 0, context="roster/get_jersey_number"),
             "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="roster/get_age"),
-            "ovr": ovr,
-            "pot": safe_call(lambda: int(getattr(p, "potential", 0) or 0), 0, context="roster/get_potential"),
-            "salary": sal,
-            "yrs": _contract_years(p),
+            "ovr": ovr, "pot": pot_sort, "salary": sal,
+            "yrs": _contract_years(p), "gp": gp, "goals": goals,
+            "assists": assists, "pts": pts, "plusminus": pm,
             "morale": morale100,
         }
         for col, (key, _, _) in enumerate(self.COLUMNS):
@@ -308,11 +354,43 @@ class RosterTable(PlayerTable):
                 item.setData(Qt.UserRole, numeric[key])
             if key == "name":
                 item.setData(Qt.UserRole + 1, p)
-                item.setToolTip("Double-click to open profile")
-            if key == "jersey":
+                item.setToolTip("Click to open profile")
+                f = QFont(); f.setBold(True); item.setFont(f)
+            elif key == "pot":
+                item.setToolTip(pot_tip)
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key == "jersey":
                 item.setToolTip("Click to change jersey number")
-            if key == "morale":
-                item.setToolTip(_morale_label(morale100))
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key == "morale":
+                item.setToolTip(morale_tip(morale100, self._morale_unvaried))
+                item.setTextAlignment(Qt.AlignCenter)
+                if morale100 >= 80:
+                    item.setForeground(QColor(TOKENS["good"]))
+                elif morale100 < 40:
+                    item.setForeground(QColor(TOKENS["danger_light"]))
+            elif key == "health":
+                # Colour AND word: never colour-only coding.
+                item.setForeground(QColor(
+                    TOKENS["muted2"] if health == "Healthy"
+                    else TOKENS["danger_light"]))
+                if health != "Healthy":
+                    f = QFont(); f.setBold(True); item.setFont(f)
+            elif key == "ovr":
+                from native_ui.palette import semantic
+                item.setForeground(QColor(
+                    semantic("elite") if ovr >= 85 else
+                    semantic("strong") if ovr >= 78 else
+                    TOKENS["text"] if ovr >= 70 else TOKENS["muted2"]))
+                f = QFont(); f.setBold(True); item.setFont(f)
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key in ("pos", "age", "tier", "yrs", "gp", "goals",
+                         "assists", "pts", "plusminus"):
+                item.setTextAlignment(Qt.AlignCenter)
+                if key in ("pos", "tier"):
+                    item.setForeground(QColor(TOKENS["muted"]))
+            elif key == "role":
+                item.setForeground(QColor(TOKENS["muted"]))
             self.setItem(row, col, item)
 
     def _on_double_click(self, row, col):
@@ -360,15 +438,20 @@ class RosterScreen(BaseScreen):
         self._headline = QLabel("")
         self._headline.setObjectName("tile-title")
         self._layout.addWidget(self._headline)
+        # Density/identity: club strength tiles (was a lone text line)
+        self._tiles_host = QWidget()
+        self._tiles_lay = QVBoxLayout(self._tiles_host)
+        self._tiles_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._tiles_host)
 
         # Captaincy-crisis banner (hidden unless a crisis is detected).
         self._crisis_banner = QPushButton("")
         self._crisis_banner.setCursor(Qt.PointingHandCursor)
         self._crisis_banner.setStyleSheet(
-            "QPushButton { background: #3a1d1d; color: #f87171; "
-            "font-size: 13px; font-weight: 700; border: 1px solid #7f2d2d; "
+            f"QPushButton {{ background: {TOKENS["danger_bg"]}; color: {TOKENS["danger_light"]}; "
+            f"font-size: 13px; font-weight: 700; border: 1px solid {TOKENS["danger_bg"]}; "
             "border-radius: 6px; padding: 8px; text-align: left; } "
-            "QPushButton:hover { background: #4a2424; }")
+            f"QPushButton:hover {{ background: {TOKENS["danger_bg"]}; }}")
         # NOTE: QPushButton has no setWordWrap() in Qt -- calling it raises
         # AttributeError and kills _build_body(). Banner text stays single-line.
         self._crisis_banner.clicked.connect(
@@ -415,9 +498,16 @@ class RosterScreen(BaseScreen):
         self._cap_table.verticalHeader().setVisible(False)
         self._cap_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._cap_table.setSelectionBehavior(QTableWidget.SelectRows)
-        self._cap_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.Stretch)
+        _ch = self._cap_table.horizontalHeader()
+        _ch.setSectionResizeMode(0, QHeaderView.Stretch)
+        for _c, _w in ((1, 60), (2, 110), (3, 60), (4, 110)):
+            _ch.setSectionResizeMode(_c, QHeaderView.Interactive)
+            self._cap_table.setColumnWidth(_c, _w)
+        _ch.setStretchLastSection(False)
+        self._cap_table.setSortingEnabled(True)
         self._cap_table.cellDoubleClicked.connect(self._on_cap_double_click)
+        self._cap_table.cellClicked.connect(
+            lambda r, c: c == 0 and self._on_cap_double_click(r, c))
         cap_layout.addWidget(self._cap_table)
         self._tabs.addTab(cap_w, "Salary Cap")
 
@@ -501,11 +591,7 @@ class RosterScreen(BaseScreen):
             b.setCheckable(True)
             b.setChecked(v == default)
             b.setCursor(Qt.PointingHandCursor)
-            b.setStyleSheet(
-                "QPushButton { border: 1px solid #33415e; border-radius: 12px;"
-                " padding: 3px 10px; color: #9aa4b8; }"
-                "QPushButton:checked { background: #2f6fed; color: white;"
-                " border-color: #2f6fed; }")
+            b.setObjectName("chip-btn")
             group.addButton(b)
             b.clicked.connect(lambda checked, _v=v: on_change(_v))
             h.addWidget(b)
@@ -515,7 +601,7 @@ class RosterScreen(BaseScreen):
         try:
             self.navigate_to(name)
         except Exception:
-            QMessageBox.information(
+            modal.information(
                 self, name.title(),
                 f"The {name} screen is not available in this build yet.")
 
@@ -595,9 +681,85 @@ class RosterScreen(BaseScreen):
 
     def _update_headline(self):
         counts = {k: len(self._views[k]["players"]) for k in self._views}
-        self._headline.setText(
-            f"{counts.get('nhl', 0)}/23 NHL  ·  {counts.get('ahl', 0)} AHL  ·  "
-            f"{counts.get('prospects', 0)} Prospects")
+        self._headline.hide()  # strip below carries the same counts
+        try:
+            from .base import clear_layout as _cl, _ovr, _pos
+            from native_ui.team_colors import colors
+            team = self._user_team()
+            roster = list(getattr(team, "roster", []) or []) if team else []
+            c = colors(getattr(team, "team_name", "") if team else "")
+            top = sorted(roster, key=_ovr, reverse=True)
+            def avg(pool):
+                return str(round(sum(_ovr(p) for p in pool) / len(pool))) \
+                    if pool else "—"
+            fwds = [p for p in top if _pos(p) in ("LW", "C", "RW")]
+            defs = [p for p in top if _pos(p) in ("LD", "RD", "D")]
+            goal = [p for p in top if _pos(p) == "G"]
+            cap_txt = ""
+            try:
+                from salary_cap_system import cap_breakdown
+                cap_txt = f"  ·  Cap space {_fmt_money(cap_breakdown(team)['space'])}"
+            except Exception:
+                pass
+            mor = [int(getattr(p, "morale", 0) or 0) for p in roster]
+            mor_txt = (f"  ·  Room morale {morale_word(sum(mor)/len(mor))}"
+                       if mor else "")
+            _cl(self._tiles_lay)
+            strip = QFrame()
+            strip.setStyleSheet(
+                f"QFrame {{ background:{c['wash']}; "
+                f"border-left:6px solid {c['primary']}; "
+                f"border-bottom:2px solid {c['secondary']}; "
+                "border-radius:4px; }")
+            h = QHBoxLayout(strip)
+            h.setContentsMargins(10, 5, 10, 5); h.setSpacing(10)
+            chip = QLabel(f"{c['abbr']}")
+            chip.setStyleSheet(
+                f"background:{c['primary']}; color:{c['on_primary']}; "
+                "font-weight:900; border-radius:3px; padding:2px 8px;")
+            h.addWidget(chip)
+            best = (f"{getattr(top[0], 'full_name', '—')} {_ovr(top[0])}"
+                    if top else "—")
+            info = QLabel(
+                f"<b>{getattr(team, 'team_name', '') if team else ''}</b>"
+                f"  ·  {counts.get('nhl', 0)}/23 NHL"
+                f"  ·  {counts.get('ahl', 0)} AHL"
+                f"  ·  {counts.get('prospects', 0)} Prospects"
+                f"  ·  Top-18 OVR <b>{avg(top[:18])}</b>"
+                f"  ·  F <b>{avg(fwds[:12])}</b>  D <b>{avg(defs[:6])}</b>"
+                f"  G <b>{avg(goal[:1])}</b>"
+                f"  ·  Best <b>{best}</b>{cap_txt}{mor_txt}")
+            info.setWordWrap(True)
+            h.addWidget(info, 1)
+            self._tiles_lay.addWidget(strip)
+        except Exception as e:
+            print(f"[roster] identity strip failed: {e}")
+
+    def _role_map(self):
+        """player id -> human role from the saved lineup (Line 1, PP1...).
+        Internal slot ids are translated, never shown raw."""
+        team = self._user_team()
+        lineup = getattr(team, "lineup", None) or {} if team else {}
+        roles = {}
+        # Native slot keys only; sim keys (F1_LW, PP1_F_LW, D1_L) are
+        # the same assignments in engine spelling and must not double up.
+        native = re.compile(
+            r"^(LW|C|RW)[1-4]$|^D[1-6]$|^G[12]$"
+            r"|^(PP|PK)[12]_(LW|C|RW|D[12]|F[12])$")
+        # ES role wins; special teams appended. Sort so ES lands first.
+        for slot, player in sorted(lineup.items(),
+                                   key=lambda kv: "_" in str(kv[0])):
+            if player is None or not native.match(str(slot)):
+                continue
+            pid = str(getattr(player, "id", ""))
+            label = slot_label(slot)
+            if pid not in roles:
+                roles[pid] = label.split(" · ")[0]
+            elif ("Power Play" in label or "Penalty Kill" in label) \
+                    and label.split(" · ")[0] not in roles[pid]:
+                roles[pid] += " + " + label.split(" · ")[0].replace(
+                    "Power Play ", "PP").replace("Penalty Kill ", "PK")
+        return roles
 
     def _on_tab_changed(self, idx):
         key = TAB_DEFS[idx][0]
@@ -662,15 +824,33 @@ class RosterScreen(BaseScreen):
     def _render_table(self, key):
         view = self._views[key]
         players = self._filtered(key)
+        if key == "nhl":
+            view["table"].role_map = self._role_map()
+        else:
+            view["table"].role_map = {
+                str(getattr(p, "id", "")): (
+                    str(getattr(p, "playing_where", "") or "")
+                    or ("AHL" if key == "ahl" else "Prospect"))
+                for p in view["players"]}
         view["table"].set_players(players)
         n = len(view["players"])
+        note = ""
+        if getattr(view["table"], "_morale_unvaried", False) and players:
+            note = ("  ·  Morale shown as a word: the room starts at one "
+                    "seeded level and differentiates with results/role")
         view["summary"].setText(
-            f"{len(players)} shown  ·  {n} total")
+            f"{len(players)} shown  ·  {n} total"
+            f"  ·  POT is the scout band, not an exact ceiling{note}")
 
     # -- jersey editing -------------------------------------------------------
 
     def _on_cell_clicked(self, key, row, col):
-        if col != 0:  # jersey column
+        if col == 1:  # player name: single-click opens profile
+            player = self._views[key]["table"].row_player(row)
+            if player is not None:
+                self._open_profile(player)
+            return
+        if col != 0:  # jersey column edits; other columns just select
             return
         table = self._views[key]["table"]
         player = table.row_player(row)
@@ -678,7 +858,7 @@ class RosterScreen(BaseScreen):
             return
         cur = safe_call(lambda: int(getattr(player, "jersey_number", 0) or 0), 0, context="roster/get_jersey_number")
         name = safe_call(lambda: getattr(player, "full_name", "?"), "?", context="roster/get_full_name")
-        n, ok = QInputDialog.getInt(
+        n, ok = modal.get_int(
             self, "Jersey Number",
             f"Number for {name} (current #{cur}).\n"
             f"Retired numbers stay retired; goalie numbers stay with "
@@ -689,12 +869,12 @@ class RosterScreen(BaseScreen):
         team = self._user_team()
         valid, reason = _jersey_validation(team, player, n)
         if not valid:
-            QMessageBox.warning(self, "Jersey Number", reason)
+            modal.warning(self, "Jersey Number", reason)
             return
         try:
             player.jersey_number = n
         except Exception as e:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Jersey Number", f"Could not set number: {e}")
             return
         self._render_table(key)
@@ -753,7 +933,7 @@ class RosterScreen(BaseScreen):
             EntityContextMenu._add_trade_block(
                 self.main_window, self.game, player)
         except Exception as e:
-            QMessageBox.warning(self, "Trade Block",
+            modal.warning(self, "Trade Block",
                                 f"Could not open the trade block: {e}")
 
     def _open_contracts(self, player, elc=False):
@@ -774,7 +954,7 @@ class RosterScreen(BaseScreen):
         except Exception:
             what = "an entry-level contract" if elc else "a contract extension"
             name = safe_call(lambda: getattr(player, "full_name", "?"), "?", context="roster/get_full_name")
-            QMessageBox.information(
+            modal.information(
                 self, "Contracts",
                 f"Offer {what} to {name} on the Contracts screen, "
                 f"which is not available in this build yet.")
@@ -786,7 +966,7 @@ class RosterScreen(BaseScreen):
             from ..widgets.context_menu import EntityContextMenu
             EntityContextMenu._ir_place(self.main_window, player, kind)
         except Exception as e:
-            QMessageBox.warning(self, "Injured Reserve",
+            modal.warning(self, "Injured Reserve",
                                 f"Could not place on {kind}: {e}")
 
     def _ir_activate(self, player):
@@ -795,7 +975,7 @@ class RosterScreen(BaseScreen):
             from ..widgets.context_menu import EntityContextMenu
             EntityContextMenu._ir_activate(self.main_window, player)
         except Exception as e:
-            QMessageBox.warning(self, "Injured Reserve",
+            modal.warning(self, "Injured Reserve",
                                 f"Could not activate: {e}")
 
     # -- bulk moves ------------------------------------------------------------
@@ -809,22 +989,22 @@ class RosterScreen(BaseScreen):
     def _bulk_move(self, key, to):
         players = self._selected_players(key)
         if not players:
-            QMessageBox.information(
+            modal.information(
                 self, "Roster Move", "Select players first.")
             return
         dest = {"nhl": "NHL", "ahl": "AHL", "prospects": "prospects"}[to]
-        ok = QMessageBox.question(
+        ok = modal.question(
             self, "Roster Move",
             f"Move {len(players)} player(s) to {dest}?")
         if ok != QMessageBox.Yes:
             return
         moved, errors = self._move_players(players, key, to)
         if errors:
-            QMessageBox.warning(
+            modal.warning(
                 self, "Roster Move",
                 f"Moved {moved}. Some moves blocked:\n" + "\n".join(errors))
         elif moved:
-            QMessageBox.information(
+            modal.information(
                 self, "Roster Move", f"Moved {moved} player(s).")
         for k in self._views:
             self._load_table(k)
@@ -1064,10 +1244,7 @@ class RosterScreen(BaseScreen):
         return _group_lineup(lineup)
 
     def _load_depth(self):
-        while self._depth_layout.count():
-            child = self._depth_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+        clear_layout(self._depth_layout)
         team = self._user_team()
         if team is None:
             self._depth_layout.addWidget(QLabel("No team loaded."))
@@ -1091,14 +1268,15 @@ class RosterScreen(BaseScreen):
                     pos = _clean_position(safe_call(lambda: getattr(
                         p, "primary_position", ""), "", context="roster/get_primary_position"))
                     btn = QPushButton(
-                        f"{slot['slot']}: {name}  ({pos} · {_player_ovr(p)} OVR)")
+                        f"{slot_label(slot['slot'])}: {name}  "
+                        f"({pos} · {_player_ovr(p)} OVR)")
                     btn.setCursor(Qt.PointingHandCursor)
                     btn.clicked.connect(
                         lambda checked=False, _p=p: self._open_profile(_p))
                     grid.addWidget(btn, i // 2, i % 2)
                 else:
-                    lab = QLabel(f"{slot['slot']}: Empty")
-                    lab.setStyleSheet("color: #6b7488;")
+                    lab = QLabel(f"{slot_label(slot['slot'])}: Empty")
+                    style_text(lab, "faint")
                     grid.addWidget(lab, i // 2, i % 2)
             fl.addLayout(grid)
             self._depth_layout.addWidget(frame)

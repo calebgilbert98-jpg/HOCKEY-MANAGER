@@ -4,22 +4,30 @@ Each page documents sim mechanics inline; every number shown is a direct
 engine read. These helpers keep the six screens small and consistent.
 """
 from PySide6.QtWidgets import QLabel
+from native_ui.theme import TOKENS, style_text
 
 
 #: Qualitative tone -> hex. No teal per UI rules; slate stands in for cool.
 TONE_COLORS = {
-    "red": "#ef4444",
-    "gold": "#f59e0b",
-    "green": "#22c55e",
-    "blue": "#3B82F6",
-    "slate": "#8b95ab",
-    "white": "#ffffff",
+    "red": TOKENS["danger"],
+    "gold": TOKENS["warn2"],
+    "green": TOKENS["good"],
+    "blue": TOKENS["accent"],
+    "slate": TOKENS["muted2"],
+    "white": TOKENS["text_strong"],
 }
 
 
 def tone_color(tone):
-    """Hex color for a qualitative tone name (red/gold/green/blue/slate)."""
-    return TONE_COLORS.get(str(tone or "").lower(), TONE_COLORS["slate"])
+    """Hex color for a qualitative tone name (red/gold/green/blue/slate).
+    Red/green/gold route through the semantic palette so the
+    colourblind-safe setting reaches the Systems screens too."""
+    t = str(tone or "").lower()
+    sem = {"red": "bad", "green": "good", "gold": "warn"}.get(t)
+    if sem:
+        from native_ui.palette import semantic
+        return semantic(sem)
+    return TONE_COLORS.get(t, TONE_COLORS["slate"])
 
 
 def gm_of(game):
@@ -85,7 +93,7 @@ def explainer_label(text):
     """Muted, word-wrapped paragraph for the inline design text."""
     lbl = QLabel(text)
     lbl.setWordWrap(True)
-    lbl.setStyleSheet("color: #8b95ab; font-size: 13px;")
+    style_text(lbl, "muted2", 13)
     return lbl
 
 
@@ -100,12 +108,12 @@ def no_game_label():
 
 
 def clear_layout(layout):
-    """Remove all widgets from a layout (used by refresh())."""
-    while layout.count():
-        item = layout.takeAt(0)
-        w = item.widget()
-        if w is not None:
-            w.deleteLater()
+    """Remove all widgets from a layout (used by refresh()).
+
+    Delegates to the shared recursive helper in base (the sweep
+    briefly made this call itself)."""
+    from .base import clear_layout as _clear
+    _clear(layout)
 
 
 def systems_nav_bar(screen):

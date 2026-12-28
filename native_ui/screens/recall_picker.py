@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
 
 
@@ -114,7 +114,11 @@ class RecallPickerScreen(BaseScreen):
         self._rows.addStretch()
         self._scroll.setWidget(self._body)
         cand_layout.addWidget(self._scroll)
-        self._layout.addWidget(self._cand_group)
+        self._layout.addWidget(self._cand_group, 1)
+        self._context_host = QWidget()
+        self._context_lay = QVBoxLayout(self._context_host)
+        self._context_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._context_host)
 
         # --- bottom bar: filler escape hatch ---
         bottom = QHBoxLayout()
@@ -137,11 +141,7 @@ class RecallPickerScreen(BaseScreen):
     # -- rows ---------------------------------------------------------
 
     def _clear_rows(self):
-        while self._rows.count():
-            child = self._rows.takeAt(0)
-            w = child.widget()
-            if w is not None:
-                w.deleteLater()
+        clear_layout(self._rows)
         self._rows.addStretch()
 
     def _make_row(self):
@@ -154,6 +154,27 @@ class RecallPickerScreen(BaseScreen):
     # -- refresh -------------------------------------------------------
 
     def refresh(self):
+        try:
+            from .base import (clear_layout as _cl, make_panel,
+                               top_player_rows, club_snapshot_rows)
+            from native_ui.team_colors import colors
+            from .base import user_team as _ut
+            _cl(self._context_lay)
+            _team = _ut(self.game)
+            _accent = colors(getattr(_team, "team_name", "")
+                             if _team else "")["primary"]
+            _row = QHBoxLayout(); _row.setSpacing(8)
+            _row.addWidget(make_panel(
+                "Farm depth (AHL top)", top_player_rows(
+                    self.game, pool="ahl_roster"), _accent), 1)
+            _row.addWidget(make_panel(
+                "Prospects", top_player_rows(
+                    self.game, pool="prospects"), _accent), 1)
+            _rows, _ = club_snapshot_rows(self.game)
+            _row.addWidget(make_panel("Club snapshot", _rows, _accent), 1)
+            self._context_lay.addLayout(_row)
+        except Exception as e:
+            print(f"[recall] context panels failed: {e}")
         try:
             self._refresh_all()
         except Exception as e:
@@ -168,6 +189,7 @@ class RecallPickerScreen(BaseScreen):
             self._clear_rows()
             self._cand_count.setText("")
             self._filler_btn.setEnabled(False)
+            self._filler_btn.setToolTip("No active team loaded")
             return
 
         sk_need, go_need = _rl.lineup_shortfall(team)
@@ -180,6 +202,8 @@ class RecallPickerScreen(BaseScreen):
             self._clear_rows()
             self._cand_count.setText("No shortfall.")
             self._filler_btn.setEnabled(False)
+            self._filler_btn.setToolTip(
+                "Lineup is healthy — no emergency fillers needed")
             return
 
         bits = []

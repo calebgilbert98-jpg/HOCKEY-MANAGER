@@ -13,6 +13,7 @@ from .base import BaseScreen
 from .systems_common import (user_team, tone_color, explainer_label,
                              section_title, no_game_label, clear_layout)
 from .systems_common import systems_nav_bar
+from native_ui.theme import TOKENS, style_text
 
 
 class SystemsDeploymentScreen(BaseScreen):
@@ -138,9 +139,7 @@ class SystemsDeploymentScreen(BaseScreen):
             cl = QLabel(f"Concentration {conc:.3f} \u2014 {conc_label}")
         else:
             cl = QLabel(conc_label or "Balanced deployment")
-        cl.setStyleSheet(
-            f"color: {tone_color('gold' if overload else 'slate')}; "
-            "font-size: 13px;")
+        style_text(cl, tone_color('gold' if overload else 'slate'), 13)
         pl.addWidget(cl)
         if overload:
             pl.addWidget(explainer_label(
@@ -179,9 +178,9 @@ class SystemsDeploymentScreen(BaseScreen):
                 bar.setTextVisible(True)
                 bar.setFormat(f"{s * 100:.1f}%")
                 bar.setStyleSheet(
-                    "QProgressBar { background: #111a2e; border: none; "
+                    f"QProgressBar {{ background: {TOKENS["panel_alt"]}; border: none; "
                     "height: 14px; }"
-                    "QProgressBar::chunk { background: #3B82F6; }")
+                    f"QProgressBar::chunk {{ background: {TOKENS["accent"]}; }}")
                 rl.addWidget(nl)
                 rl.addWidget(bar)
                 gl.addLayout(rl)
@@ -205,7 +204,7 @@ class SystemsDeploymentScreen(BaseScreen):
             el = QVBoxLayout(ecard)
             for e in exceptions:
                 lbl = QLabel(f"\u2022 {e}")
-                lbl.setStyleSheet("color: #e8edf5; font-size: 13px;")
+                style_text(lbl, "text", 13)
                 el.addWidget(lbl)
             content.addWidget(ecard)
         else:
@@ -233,7 +232,7 @@ class SystemsDeploymentScreen(BaseScreen):
             al = QVBoxLayout(acard)
             for a in advice:
                 lbl = QLabel(f"\u2022 {a}")
-                lbl.setStyleSheet("color: #e8edf5; font-size: 13px;")
+                style_text(lbl, "text", 13)
                 al.addWidget(lbl)
             content.addWidget(acard)
         else:

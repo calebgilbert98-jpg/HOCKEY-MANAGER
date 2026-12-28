@@ -8,12 +8,14 @@ writes (set expectation, request patience) call the real board methods.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
     QTableWidget, QTableWidgetItem, QProgressBar, QGridLayout, QFrame,
-    QScrollArea, QMessageBox, QAbstractItemView,
+    QScrollArea, QMessageBox, QAbstractItemView, QSizePolicy,
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # Rough full-season point targets per expectation (estimates, labeled as
@@ -26,19 +28,19 @@ _EXPECTATION_TARGETS = {
 }
 
 _VERDICT_STYLE = {
-    "preseason": ("#6b7488", "Preseason"),
-    "rebuild": ("#8BC34A", "Rebuilding"),
-    "on_track": ("#4CAF50", "On track"),
-    "within_reach": ("#FF9800", "Within reach"),
-    "off_the_pace": ("#F44336", "Off the pace"),
+    "preseason": (TOKENS["faint"], "Preseason"),
+    "rebuild": (TOKENS["good_light"], "Rebuilding"),
+    "on_track": (TOKENS["good"], "On track"),
+    "within_reach": (TOKENS["warn2"], "Within reach"),
+    "off_the_pace": (TOKENS["danger"], "Off the pace"),
 }
 
 _GOAL_STATUS_STYLE = {
-    "hit": ("#4CAF50", "Hit"),
-    "on_track": ("#8BC34A", "On track"),
-    "at_risk": ("#FF9800", "At risk"),
-    "behind": ("#F44336", "Behind"),
-    "preseason": ("#6b7488", "Preseason"),
+    "hit": (TOKENS["good"], "Hit"),
+    "on_track": (TOKENS["good_light"], "On track"),
+    "at_risk": (TOKENS["warn2"], "At risk"),
+    "behind": (TOKENS["danger"], "Behind"),
+    "preseason": (TOKENS["faint"], "Preseason"),
 }
 
 _TREND_ARROW = {"warming": "\u2191", "cooling": "\u2193", "steady": "\u2192"}
@@ -59,13 +61,15 @@ class _NumericItem(QTableWidgetItem):
             return (self.data(Qt.UserRole)
                     < other.data(Qt.UserRole))
         except Exception:
-            return super().__lt__(other)
+            return self.text() < other.text()
 
 
 def _section(title):
     """Section container with a theme header."""
     box = QFrame()
     box.setObjectName("tile")
+    box.setMinimumWidth(0)  # content min-widths forced h-scroll at 1024
+    box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
     lay = QVBoxLayout(box)
     lay.setContentsMargins(14, 12, 14, 12)
     lay.setSpacing(8)
@@ -77,9 +81,7 @@ def _section(title):
 
 def _pill(text, color):
     lbl = QLabel(text)
-    lbl.setStyleSheet(f"background: {color}22; color: {color}; "
-                      f"border: 1px solid {color}; border-radius: 10px; "
-                      f"padding: 2px 10px; font-size: 12px; font-weight: 700;")
+    style_text(lbl, color, 12, 700, extra=f"background: {color}22; border: 1px solid {color}; border-radius: 10px; padding: 2px 10px;")
     return lbl
 
 
@@ -144,8 +146,10 @@ class ManagerScreen(BaseScreen):
     def _build_body(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setFrameShape(QFrame.NoFrame)
         content = QWidget()
+        content.setMinimumWidth(0)
         grid = QGridLayout(content)
         grid.setSpacing(14)
         grid.setContentsMargins(0, 0, 0, 0)
@@ -188,15 +192,25 @@ class ManagerScreen(BaseScreen):
         self._build_squad(squad_lay)
         grid.addWidget(squad_box, 5, 0, 1, 2)
 
+        # Inner tables/combos/labels must not force content wider
+        # than the viewport (right column clipped at 1024).
+        for w in content.findChildren(QWidget):
+            w.setMinimumWidth(0)
+            if isinstance(w, QLabel):
+                w.setWordWrap(True)
         scroll.setWidget(content)
         self._layout.addWidget(scroll, 1)
 
     def refresh(self):
         # Rebuild everything from the live game state.
         while self._layout.count() > 1:
-            child = self._layout.takeAt(1).widget()
+            item = self._layout.takeAt(1)
+            child = item.widget()
             if child is not None:
+                child.setParent(None)
                 child.deleteLater()
+            elif item.layout() is not None:
+                clear_layout(item.layout())
         self._build_body()
 
     # ------------------------------------------------------------------
@@ -257,12 +271,12 @@ class ManagerScreen(BaseScreen):
             "last_review": safe_call(lambda: str(
                 getattr(board, "last_review", "") or ""), "", context='manager/_board_data'),
             "patience_status": safe_call(lambda: str(
-                board.patience_status(today)), "", context='manager/_board_data'),
+                (board.patience_status(today) if hasattr(board, 'patience_status') else '')), "", context='manager/_board_data'),
             "owner_archetype": safe_call(lambda: str(
                 getattr(getattr(board, "owner", None), "archetype", "")),
                 "", context='manager/_board_data'),
             "consequences": safe_call(lambda: list(
-                board.current_consequences()), [], context='manager/_board_data') or [],
+                (board.current_consequences() if hasattr(board, 'current_consequences') else [])), [], context='manager/_board_data') or [],
             "cutoff_pace": self._playoff_cutoff_pace(league, slate),
         }
 
@@ -297,7 +311,7 @@ class ManagerScreen(BaseScreen):
         # confidence + job status
         top = QHBoxLayout()
         conf_lbl = QLabel(f"Board confidence: {d['confidence']}")
-        conf_lbl.setStyleSheet("font-weight: 700;")
+        style_text(conf_lbl, None, None, 700)
         top.addWidget(conf_lbl)
         bar = QProgressBar()
         bar.setRange(0, 100)
@@ -306,16 +320,16 @@ class ManagerScreen(BaseScreen):
         bar.setFixedHeight(8)
         top.addWidget(bar, 1)
         job = QLabel(d["job_status"])
-        job.setStyleSheet("color: #FF9800; font-weight: 700;")
+        style_text(job, "warn2", None, 700)
         top.addWidget(job)
         if d["sacked"]:
-            top.addWidget(_pill("SACKED", "#F44336"))
+            top.addWidget(_pill("SACKED", TOKENS["danger"]))
         lay.addLayout(top)
 
         # expectation + verdict
         rec = d["record"]
         vcolor, vlabel = _VERDICT_STYLE.get(d["verdict"],
-                                            ("#6b7488", d["verdict"]))
+                                            (TOKENS["faint"], d["verdict"]))
         gap_txt = ""
         if d["verdict_gap"] is not None:
             gap_txt = (f" ({'+' if d['verdict_gap'] >= 0 else ''}"
@@ -324,12 +338,12 @@ class ManagerScreen(BaseScreen):
         info = QLabel(
             f"Expectation ({d['expectation_label']}): {d['target_note']}.")
         info.setWordWrap(True)
-        info.setStyleSheet("color: #c7d0e0; font-size: 13px;")
+        style_text(info, "text_soft", 13)
         lay.addWidget(info)
         rec_row = QHBoxLayout()
         rec_lbl = QLabel(f"{rec['w']}-{rec['l']}-{rec['otl']} · "
                          f"{rec['pts']} pts · {pace_txt}{gap_txt}")
-        rec_lbl.setStyleSheet("font-size: 13px;")
+        style_text(rec_lbl, None, 13)
         rec_row.addWidget(rec_lbl)
         rec_row.addWidget(_pill(vlabel, vcolor))
         rec_row.addStretch()
@@ -339,6 +353,8 @@ class ManagerScreen(BaseScreen):
         pick = QHBoxLayout()
         pick.addWidget(QLabel("Season expectation:"))
         self._exp_combo = QComboBox()
+        self._exp_combo.setMinimumContentsLength(10)
+        self._exp_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         for e in d["expectations"]:
             self._exp_combo.addItem(e["label"], e["key"])
         idx = self._exp_combo.findData(d["expectation"])
@@ -356,7 +372,7 @@ class ManagerScreen(BaseScreen):
         lay.addLayout(pick)
         self._exp_desc = QLabel(d["expectation_description"])
         self._exp_desc.setWordWrap(True)
-        self._exp_desc.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(self._exp_desc, "muted", 12)
         lay.addWidget(self._exp_desc)
 
         # review / patience / owner / consequences
@@ -372,12 +388,12 @@ class ManagerScreen(BaseScreen):
         if meta:
             meta_lbl = QLabel(" · ".join(meta))
             meta_lbl.setWordWrap(True)
-            meta_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(meta_lbl, "muted", 12)
             lay.addWidget(meta_lbl)
         for c in d["consequences"]:
             cl = QLabel(f"• {c}")
             cl.setWordWrap(True)
-            cl.setStyleSheet("color: #FF9800; font-size: 12px;")
+            style_text(cl, "warn2", 12)
             lay.addWidget(cl)
 
     def _update_exp_desc(self):
@@ -398,12 +414,12 @@ class ManagerScreen(BaseScreen):
             return
         key = str(self._exp_combo.currentData() or "").strip()
         if key not in mc.EXPECTATIONS:
-            QMessageBox.warning(self, "Board", "Unknown expectation.")
+            modal.warning(self, "Board", "Unknown expectation.")
             return
         try:
             board.set_expectation(key)
         except Exception as exc:
-            QMessageBox.warning(self, "Board",
+            modal.warning(self, "Board",
                                 f"Could not save: {exc}")
             return
         self.refresh()
@@ -418,7 +434,7 @@ class ManagerScreen(BaseScreen):
         try:
             granted, headline, body = board.request_patience(today)
         except Exception as exc:
-            QMessageBox.warning(self, "Board",
+            modal.warning(self, "Board",
                                 f"Request failed: {exc}")
             return
         if granted:
@@ -432,7 +448,7 @@ class ManagerScreen(BaseScreen):
                     p.morale = min(100.0, m + 2)
                 except Exception:
                     pass
-        QMessageBox.information(self, "Board",
+        modal.information(self, "Board",
                                 f"{headline}\n\n{body}")
         self.refresh()
 
@@ -528,7 +544,7 @@ class ManagerScreen(BaseScreen):
         try:
             training.set_preset(name)
         except Exception as exc:
-            QMessageBox.warning(self, "Training",
+            modal.warning(self, "Training",
                                 f"Could not apply preset: {exc}")
             return
         self.refresh()
@@ -543,7 +559,7 @@ class ManagerScreen(BaseScreen):
                 training.set_unit(unit, icombo.currentText(),
                                   fcombo.currentText())
         except Exception as exc:
-            QMessageBox.warning(self, "Training",
+            modal.warning(self, "Training",
                                 f"Could not apply schedule: {exc}")
             return
         # set_unit() flips preset_name to "Custom" itself.
@@ -613,11 +629,11 @@ class ManagerScreen(BaseScreen):
             row = QVBoxLayout()
             top = QHBoxLayout()
             name = QLabel(f"{g['name']} — {g['label']}")
-            name.setStyleSheet("font-weight: 600; font-size: 13px;")
+            style_text(name, None, 13, 600)
             top.addWidget(name)
             top.addStretch()
             color, txt = _GOAL_STATUS_STYLE.get(
-                g["status"], ("#6b7488", g["status"]))
+                g["status"], (TOKENS["faint"], g["status"]))
             top.addWidget(_pill(txt, color))
             row.addLayout(top)
             bar_row = QHBoxLayout()
@@ -632,7 +648,7 @@ class ManagerScreen(BaseScreen):
             lay.addLayout(row)
         if len(goals) > 8:
             more = QLabel(f"…and {len(goals) - 8} more in Season Goals.")
-            more.setStyleSheet("color: #6b7488; font-size: 12px;")
+            style_text(more, "faint", 12)
             lay.addWidget(more)
 
     # ------------------------------------------------------------------
@@ -732,13 +748,13 @@ class ManagerScreen(BaseScreen):
                      f"{p['seasons_managed']} seasons")
             stats_lbl = QLabel(stats)
             stats_lbl.setWordWrap(True)
-            stats_lbl.setStyleSheet("color: #c7d0e0; font-size: 13px;")
+            style_text(stats_lbl, "text_soft", 13)
             lay.addWidget(stats_lbl)
         appt = d["appointment"]
         if appt.get("club"):
             since = f" since {appt['since']}" if appt.get("since") else ""
             club = QLabel(f"GM of the {appt['club']}{since}")
-            club.setStyleSheet("font-weight: 700; font-size: 14px;")
+            style_text(club, None, 14, 700)
             lay.addWidget(club)
         sr = d["season_record"]
         if sr:
@@ -749,7 +765,7 @@ class ManagerScreen(BaseScreen):
                 continue
             bl = QLabel(line)
             bl.setWordWrap(True)
-            bl.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(bl, "muted", 12)
             lay.addWidget(bl)
 
     # ------------------------------------------------------------------
@@ -760,20 +776,15 @@ class ManagerScreen(BaseScreen):
         if team is None:
             return {"available": False,
                     "message": "No game attached."}
+        # Pass4 lane D: aggregations from the native analytics screen
+        # (verbatim ports), not the Tk analytics_hub module -- that
+        # import was analytics_hub's sole closure importer and needed
+        # a customtkinter stub hack in the native bundle.
         try:
-            import analytics_hub as ah
+            from native_ui.screens import analytics as ah
         except Exception:
-            try:
-                import sys
-                import types
-                stub = types.ModuleType("customtkinter")
-                stub.CTkFrame = object
-                sys.modules.setdefault("customtkinter", stub)
-                sys.modules.pop("analytics_hub", None)
-                import analytics_hub as ah
-            except Exception:
-                return {"available": False,
-                        "message": "Analytics module unavailable."}
+            return {"available": False,
+                    "message": "Analytics module unavailable."}
         name = safe_call(lambda: str(getattr(team, "team_name", "")), "", context='manager/_analytics_data')
         games = safe_call(lambda: ah.team_games(team), [], context='manager/_analytics_data') or []
         recent = games[-5:]
@@ -846,7 +857,7 @@ class ManagerScreen(BaseScreen):
         d = safe_call(self._analytics_data,
                   {"available": False, "message": "Unavailable."}, context='manager/_build_analytics')
         if not d.get("available"):
-            lay.addWidget(QLabel(d.get("message", "Unavailable.")))
+            _m = QLabel(d.get("message", "Unavailable.")); _m.setWordWrap(True); lay.addWidget(_m)
             return
         lay.addWidget(QLabel(f"Last {d['window']} games"))
         grid = QGridLayout()
@@ -880,9 +891,9 @@ class ManagerScreen(BaseScreen):
             cl = QVBoxLayout(cell)
             cl.setContentsMargins(10, 8, 10, 8)
             vl = QLabel(val)
-            vl.setStyleSheet("font-weight: 700; font-size: 16px;")
+            style_text(vl, None, 16, 700)
             ll = QLabel(label)
-            ll.setStyleSheet("color: #9aa4b8; font-size: 11px;")
+            style_text(ll, "muted", 11)
             cl.addWidget(vl)
             cl.addWidget(ll)
             grid.addWidget(cell, i // 2, i % 2)
@@ -903,12 +914,17 @@ class ManagerScreen(BaseScreen):
             return {"available": False}
         teams = safe_call(lambda: list(getattr(league, "teams", []) or []),
                       [], context='manager/_relationships_data') or []
+        from .standings import _is_nhl_team  # NHL only, not AHL shells
+        teams = [t for t in teams if _is_nhl_team(t)]
         uid = safe_call(lambda: getattr(team, "id", None), context='manager/_relationships_data')
         rows = []
         for t in teams:
             try:
                 tid = safe_call(lambda: getattr(t, "id", None), context='manager/_relationships_data')
-                if uid is not None and tid == uid:
+                if t is team or (uid is not None and tid == uid):
+                    continue
+                if getattr(t, "team_name", None) == getattr(
+                        team, "team_name", None):
                     continue
                 stature = safe_call(lambda: int(rs.gm_stature(t)), 50, context='manager/_relationships_data')
                 respect = safe_call(lambda: int(
@@ -996,7 +1012,7 @@ class ManagerScreen(BaseScreen):
 
         self._rel_detail = QLabel("Select a GM for detail.")
         self._rel_detail.setWordWrap(True)
-        self._rel_detail.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(self._rel_detail, "muted", 12)
         lay.addWidget(self._rel_detail)
 
     def _on_rel_selected(self):
@@ -1082,23 +1098,21 @@ class ManagerScreen(BaseScreen):
     def _build_press(self, lay):
         self._render_presser_card(lay)
         sep = QLabel("Recent press conferences:")
-        sep.setStyleSheet("color: #9aa4b8; font-size: 12px; "
-                          "font-weight: 700; margin-top: 8px;")
+        style_text(sep, "muted", 12, 700, extra="margin-top: 8px;")
         lay.addWidget(sep)
         self._build_press_history(lay)
 
     def _render_presser_card(self, lay):
         """Interactive focus card: pick a focus, answer questions."""
         head = QLabel("\U0001f3a4 PRESS CONFERENCE")
-        head.setStyleSheet("font-weight: 800; font-size: 14px; "
-                           "color: #f0c75e;")
+        style_text(head, "gold", 14, 800)
         lay.addWidget(head)
         st = self._presser
         if not st:
             intro = QLabel("Hold a press conference and face the media. "
                            "Pick a focus:")
             intro.setWordWrap(True)
-            intro.setStyleSheet("font-size: 13px;")
+            style_text(intro, None, 13)
             lay.addWidget(intro)
             row = QHBoxLayout()
             for key, label in self._PRESSER_FOCI:
@@ -1110,13 +1124,12 @@ class ManagerScreen(BaseScreen):
             lay.addLayout(row)
             return
         focus_lbl = QLabel(f"Focus: {st.get('focus_label', '')}")
-        focus_lbl.setStyleSheet("color: #9aa4b8; font-size: 12px; "
-                                "font-weight: 700;")
+        style_text(focus_lbl, "muted", 12, 700)
         lay.addWidget(focus_lbl)
         if st.get("done"):
             s = QLabel(st.get("summary") or "Press conference complete.")
             s.setWordWrap(True)
-            s.setStyleSheet("font-size: 13px;")
+            style_text(s, None, 13)
             lay.addWidget(s)
             again = QPushButton("Hold another press conference")
             again.clicked.connect(self._reset_presser)
@@ -1126,17 +1139,17 @@ class ManagerScreen(BaseScreen):
             q, a = rec.get("question", {}), rec.get("answer", {})
             ql = QLabel(f"Q: {q.get('question', '')}")
             ql.setWordWrap(True)
-            ql.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+            style_text(ql, "muted", 12)
             al = QLabel(f"A: {a.get('label', '')}")
             al.setWordWrap(True)
-            al.setStyleSheet("font-size: 13px;")
+            style_text(al, None, 13)
             lay.addWidget(ql)
             lay.addWidget(al)
             reaction = a.get("reaction", "")
             if reaction:
                 rl = QLabel(reaction)
                 rl.setWordWrap(True)
-                rl.setStyleSheet("color: #8BC34A; font-size: 12px;")
+                style_text(rl, "good_light", 12)
                 lay.addWidget(rl)
         questions = st.get("questions") or []
         idx = st.get("index", 0)
@@ -1144,16 +1157,15 @@ class ManagerScreen(BaseScreen):
             q = questions[idx]
             prog = QLabel(f"Question {idx + 1} of {len(questions)} — "
                           f"{q.get('journalist', 'Press')}")
-            prog.setStyleSheet("color: #9aa4b8; font-size: 12px; "
-                               "font-weight: 700;")
+            style_text(prog, "muted", 12, 700)
             lay.addWidget(prog)
             qt = QLabel(q.get("question", ""))
             qt.setWordWrap(True)
-            qt.setStyleSheet("font-size: 14px; font-weight: 700;")
+            style_text(qt, None, 14, 700)
             lay.addWidget(qt)
             for ans in q.get("answers") or []:
                 b = QPushButton(str(ans.get("label", "")))
-                b.setStyleSheet("text-align: left; padding: 8px 12px;")
+                style_text(b, None, None, None, extra="text-align: left; padding: 8px 12px;")
                 b.clicked.connect(
                     lambda _=False, _q=q, _a=ans:
                     self._answer_presser_question(_q, _a))
@@ -1176,11 +1188,10 @@ class ManagerScreen(BaseScreen):
             summary = str(e.get("summary", ""))
             row = QVBoxLayout()
             head = QLabel(f"{date} — {etype}")
-            head.setStyleSheet("color: #9aa4b8; font-size: 12px; "
-                               "font-weight: 700;")
+            style_text(head, "muted", 12, 700)
             body = QLabel(summary)
             body.setWordWrap(True)
-            body.setStyleSheet("font-size: 13px;")
+            style_text(body, None, 13)
             row.addWidget(head)
             row.addWidget(body)
             lay.addLayout(row)
@@ -1235,6 +1246,20 @@ class ManagerScreen(BaseScreen):
             "opp": report.get("team") or getattr(opp, "team_name", "them"),
             "opp_word": str(report.get("danger_level", "dangerous")).lower(),
         }
+        # League-memory callback (beta7 integration): the prematch
+        # presser only asks its memory question when ctx carries a
+        # line; postmatch already supplied one, prematch never did.
+        try:
+            import revolutionary_systems as _rev_pre
+            _lg = self._league()
+            _cb = _rev_pre.memory_callback_lines(
+                _lg, team, opp,
+                season=getattr(_lg, "season_year", None),
+                audience="media", limit=1)
+            if _cb:
+                ctx["memory_callback"] = _cb[0]
+        except Exception:
+            pass
         return safe_call(
             lambda: mc.build_prematch_presser(team, opp, ctx), [], context='manager/_presser_game_questions') or []
 
@@ -1697,39 +1722,36 @@ class ManagerScreen(BaseScreen):
             return
         head = QLabel(f"{data.get('team', 'Opponent')}  ·  "
                       f"{data.get('game_date_str', '')}")
-        head.setStyleSheet("font-weight: 800; font-size: 15px; "
-                           "color: #f0c75e;")
+        style_text(head, "gold", 15, 800)
         lay.addWidget(head)
         meta = QLabel(f"Danger: {data.get('danger_level', '?')}  ·  "
                       f"Record: {data.get('record', '?')}")
-        meta.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(meta, "muted", 12)
         lay.addWidget(meta)
         for title, items, color in (
-                ("Strengths", data.get("strengths") or [], "#F44336"),
-                ("Weaknesses", data.get("weaknesses") or [], "#4CAF50")):
+                ("Strengths", data.get("strengths") or [], TOKENS["danger"]),
+                ("Weaknesses", data.get("weaknesses") or [], TOKENS["good"])):
             tl = QLabel(title)
-            tl.setStyleSheet(f"font-weight: 700; color: {color}; "
-                             f"font-size: 13px;")
+            style_text(tl, color, 13, 700)
             lay.addWidget(tl)
             for it in items:
                 bl = QLabel(f"• {it}")
                 bl.setWordWrap(True)
-                bl.setStyleSheet("font-size: 13px;")
+                style_text(bl, None, 13)
                 lay.addWidget(bl)
         kp = data.get("key_players") or []
         if kp:
             kpl = QLabel("Key players to watch: " + ", ".join(kp))
             kpl.setWordWrap(True)
-            kpl.setStyleSheet("font-size: 13px;")
+            style_text(kpl, None, 13)
             lay.addWidget(kpl)
         al = QLabel("Tactical advice")
-        al.setStyleSheet("font-weight: 700; color: #7fb3ff; "
-                         "font-size: 13px;")
+        style_text(al, "accent_light", 13, 700)
         lay.addWidget(al)
         for i, a in enumerate(data.get("tactical_advice") or [], 1):
             bl = QLabel(f"{i}. {a}")
             bl.setWordWrap(True)
-            bl.setStyleSheet("font-size: 13px;")
+            style_text(bl, None, 13)
             lay.addWidget(bl)
 
     # ------------------------------------------------------------------
@@ -1758,21 +1780,22 @@ class ManagerScreen(BaseScreen):
 
         # Chat buttons — one per CHAT_ACTIONS entry (mainline parity).
         import manager_career as mc
-        btn_row = QHBoxLayout()
+        # Grid, not one row: six long labels forced the whole
+        # Manager content to 1231px (clipped at 1024/1280).
+        btn_row = QGridLayout()
         btn_row.setSpacing(6)
-        for key, info in mc.CHAT_ACTIONS.items():
+        for i, (key, info) in enumerate(mc.CHAT_ACTIONS.items()):
             btn = QPushButton(info["label"])
             btn.setToolTip(info.get("desc", ""))
             btn.clicked.connect(
                 lambda _checked=False, k=key: self._do_chat(k))
-            btn_row.addWidget(btn)
-        btn_row.addStretch()
+            btn_row.addWidget(btn, i // 3, i % 3)
         lay.addLayout(btn_row)
 
         hint = QLabel("Select a player, then pick a private chat action. "
                       "Chats lose their punch if repeated within 3 days.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: #9aa4b8; font-size: 12px;")
+        style_text(hint, "muted", 12)
         lay.addWidget(hint)
 
         self._refresh_squad_table()
@@ -1833,7 +1856,7 @@ class ManagerScreen(BaseScreen):
         """Private chat with the selected player (mainline _do_chat parity)."""
         p = self._selected_squad_player()
         if p is None:
-            QMessageBox.information(self, "Squad", "Select a player first.")
+            modal.information(self, "Squad", "Select a player first.")
             return
         import manager_career as mc
         gm = self._gm()
@@ -1842,8 +1865,8 @@ class ManagerScreen(BaseScreen):
         try:
             text, _effects = mc.chat_with_player(p, action, today=today)
         except Exception as exc:
-            QMessageBox.warning(self, "Private Chat",
+            modal.warning(self, "Private Chat",
                                 f"Chat failed: {exc}")
             return
-        QMessageBox.information(self, "Private Chat", text)
+        modal.information(self, "Private Chat", text)
         self._refresh_squad_table()

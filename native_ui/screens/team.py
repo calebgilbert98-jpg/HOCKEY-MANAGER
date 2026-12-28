@@ -17,9 +17,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from ..widgets.player_table import PlayerTable
 from native_ui.safe import safe_call
+from native_ui.theme import TOKENS, style_text
 
 
 def _gm(game):
@@ -100,6 +101,106 @@ def find_team(game, name):
     return user_team
 
 
+def _pstat(p, field):
+    """Authoritative season stat: sim writes p.stats; legacy direct
+    attrs (p.goals etc.) stay 0 all season (lane D: leaders all 0
+    after 8 GP). Same contract as stats.py/main_window._pstat."""
+    st = getattr(p, "stats", None)
+    if st is not None:
+        v = getattr(st, field, None)
+        if v is not None:
+            return int(v or 0)
+    return int(getattr(p, field, 0) or 0)
+
+
+def _clean_pos(p):
+    try:
+        from native_ui.utils import _clean_position
+        return _clean_position(getattr(p, "primary_position", ""))
+    except Exception:
+        pos = getattr(p, "primary_position", "")
+        return str(getattr(pos, "value", pos) or "?")
+
+
+def leaders_for_team(t):
+    """Top-5 skaters by points: (name, pos, gp, g, a) as strings."""
+    roster = safe_call(lambda: list(getattr(t, "roster", []) or []), [],
+                       context="team/leaders_roster") or []
+    # str(PlayerPosition.GOALIE) is "PlayerPosition.GOALIE", so the old
+    # `not in ("G", "GOALIE")` filter never excluded goalies.
+    skaters = [p for p in roster if _clean_pos(p) != "G"]
+    out = []
+    for p in sorted(skaters,
+                    key=lambda p: (-(_pstat(p, "goals")
+                                     + _pstat(p, "assists")),
+                                   -_pstat(p, "goals")))[:5]:
+        out.append((
+            safe_call(lambda: getattr(p, "full_name", "?"), "?",
+                      context="team/leaders_name"),
+            _clean_pos(p),
+            str(_pstat(p, "games_played")),
+            str(_pstat(p, "goals")), str(_pstat(p, "assists")),
+        ))
+    return out
+
+
+def _result_name(v):
+    return str(getattr(v, "team_name", v) or "")
+
+
+def results_for_team(game, name, regular_only=True):
+    """Chronological [(res, mine, theirs, opp, vs)] from gm.game_results.
+
+    league.schedule entries carry no home_score (0 played dicts in the
+    lane D in-season save), so the old schedule scan always found
+    nothing: streak "—", no Recent Form. game_results is the ledger
+    the hub already derives form from; overtime/shootout flags give
+    real OTL instead of the old 1-goal-loss guess.
+    """
+    gm = _gm(game)
+    regular, preseason = [], []
+    for r in getattr(gm, "game_results", None) or []:
+        if not isinstance(r, dict):
+            continue
+        hn, an = _result_name(r.get("home_team")), _result_name(r.get("away_team"))
+        if name not in (hn, an):
+            continue
+        hs, aws = r.get("home_score"), r.get("away_score")
+        if hs is None or aws is None:
+            continue
+        mine, theirs = (hs, aws) if hn == name else (aws, hs)
+        winner = _result_name(r.get("winner"))
+        if winner:
+            won = winner == name
+        else:
+            won = mine > theirs
+        res = ("W" if won else
+               "OTL" if (r.get("overtime") or r.get("shootout")) else "L")
+        entry = (res, mine, theirs,
+                 an if hn == name else hn,
+                 "vs" if hn == name else "@")
+        (preseason if r.get("preseason") else regular).append(entry)
+    if regular_only:
+        return regular
+    # Recent Form in preseason: show preseason until regular games exist,
+    # never mix preseason into a regular-season form/streak.
+    return regular or preseason
+
+
+def streak_str(results):
+    """'W8'/'L3' from chronological results; OTL counts as a loss."""
+    if not results:
+        return "—"
+    last = "W" if results[-1][0] == "W" else "L"
+    n = 0
+    for res, *_ in reversed(results):
+        if ("W" if res == "W" else "L") == last:
+            n += 1
+        else:
+            break
+    return f"{last}{n}"
+
+
 def _fmt_money(n):
     try:
         n = int(n or 0)
@@ -120,8 +221,7 @@ class TeamScreen(BaseScreen):
     def _build_body(self):
         self._team = None
         self._fallback_note = QLabel("")
-        self._fallback_note.setStyleSheet(
-            "color: #e8b34b; font-size: 12px; font-style: italic;")
+        style_text(self._fallback_note, "gold", 12, None, italic=True)
         self._fallback_note.setWordWrap(True)
         self._fallback_note.setVisible(False)
         self._layout.addWidget(self._fallback_note)
@@ -181,25 +281,11 @@ class TeamScreen(BaseScreen):
 
     def _clear_host(self):
         layout = self._host_layout
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                TeamScreen._clear_inner(sub)
+        clear_layout(layout)
 
     @staticmethod
     def _clear_inner(layout):
-        while layout.count():
-            item = layout.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
-            sub = item.layout()
-            if sub is not None:
-                TeamScreen._clear_inner(sub)
+        clear_layout(layout)
 
     def _render(self):
         self._clear_host()
@@ -207,7 +293,7 @@ class TeamScreen(BaseScreen):
         if t is None:
             lbl = QLabel("No team data available yet.")
             lbl.setAlignment(Qt.AlignCenter)
-            lbl.setStyleSheet("color: #6b7488; font-size: 14px;")
+            style_text(lbl, "faint", 14)
             self._host_layout.addWidget(lbl)
             return
         user_team = _user_team(self.game)
@@ -228,11 +314,10 @@ class TeamScreen(BaseScreen):
         header.setObjectName("tile")
         hl = QVBoxLayout(header)
         title = QLabel(f"{name}" + ("  ⭐ YOUR TEAM" if is_user else ""))
-        title.setObjectName("section-header")
+        title.setObjectName("section-subheader")
         hl.addWidget(title)
         record = QLabel(f"{w}-{l}-{otl}  ·  {pts} PTS  ·  {gp} GP")
-        record.setStyleSheet(
-            "font-size: 22px; font-weight: 800; color: #f2f4f8;")
+        style_text(record, "text", 22, 800)
         hl.addWidget(record)
         meta = []
         division = safe_call(lambda: getattr(t, "division", ""), "", context="team/division")
@@ -253,7 +338,7 @@ class TeamScreen(BaseScreen):
             meta.append(f"Cap space: {cap}")
         if meta:
             ml = QLabel("   ·   ".join(meta))
-            ml.setStyleSheet("color: #9aa4b8; font-size: 13px;")
+            style_text(ml, "muted", 13)
             ml.setWordWrap(True)
             hl.addWidget(ml)
         self._host_layout.addWidget(header)
@@ -265,7 +350,7 @@ class TeamScreen(BaseScreen):
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             h = QLabel("Team Leaders")
-            h.setObjectName("section-header")
+            h.setObjectName("section-subheader")
             cl.addWidget(h)
             table = QTableWidget()
             table.setColumnCount(6)
@@ -299,19 +384,18 @@ class TeamScreen(BaseScreen):
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             h = QLabel("Recent Form")
-            h.setObjectName("section-header")
+            h.setObjectName("section-subheader")
             cl.addWidget(h)
             for res, score, opp, vs in form:
-                color = {"W": "#22c55e", "OTL": "#e8b34b",
-                         "L": "#ef4444"}.get(res, "#9aa4b8")
+                from native_ui.palette import semantic as _sem
+                color = {"W": _sem("good"), "OTL": TOKENS["gold"],
+                         "L": _sem("bad")}.get(res, TOKENS["muted"])
                 row = QHBoxLayout()
                 tag = QLabel(res)
-                tag.setStyleSheet(
-                    f"font-size: 13px; font-weight: 800; color: {color};")
+                style_text(tag, color, 13, 800)
                 row.addWidget(tag)
                 detail = QLabel(f"{score}  {vs} {opp}")
-                detail.setStyleSheet(
-                    "color: #cdd6e4; font-size: 13px;")
+                style_text(detail, "text_soft", 13)
                 row.addWidget(detail, 1)
                 cl.addLayout(row)
             self._host_layout.addWidget(card)
@@ -323,7 +407,7 @@ class TeamScreen(BaseScreen):
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
             h = QLabel(f"Roster ({len(roster)} players)")
-            h.setObjectName("section-header")
+            h.setObjectName("section-subheader")
             cl.addWidget(h)
             pt = PlayerTable()
             pt.set_main_window(self.main_window)
@@ -371,114 +455,15 @@ class TeamScreen(BaseScreen):
         return None
 
     def _streak(self, t, league, name):
-        sched = safe_call(lambda: list(getattr(league, "schedule", []) or []),
-                      [],
-                          context="team/streak_schedule") or []
-        form = []
-        for g in reversed(sched):
-            try:
-                if not isinstance(g, dict):
-                    continue
-                hs = g.get("home_score")
-                if hs is None:
-                    continue
-                hn = safe_call(lambda: str(
-                    getattr(g.get("home_team"), "team_name",
-                            g.get("home_team", ""))), "",
-                               context="team/streak_home_name")
-                an = safe_call(lambda: str(
-                    getattr(g.get("away_team"), "team_name",
-                            g.get("away_team", ""))), "",
-                               context="team/streak_away_name")
-                if name not in (hn, an):
-                    continue
-                aws = g.get("away_score", 0) or 0
-                mine = hs if hn == name else aws
-                theirs = aws if hn == name else hs
-                res = ("W" if mine > theirs
-                       else ("OTL" if abs(mine - theirs) == 1 else "L"))
-                form.append(res)
-                if len(form) >= 5:
-                    break
-            except Exception:
-                continue
-        streak, n = "", 0
-        for r in form:
-            r2 = "W" if r == "W" else "L"
-            if not streak:
-                streak, n = r2, 1
-            elif r2 == streak:
-                n += 1
-            else:
-                break
-        return f"{streak}{n}" if streak else "—"
+        return streak_str(results_for_team(self.game, name))
 
     def _team_leaders(self, t):
-        roster = safe_call(lambda: list(getattr(t, "roster", []) or []), [], context="team/leaders_roster") or []
-        skaters = [p for p in roster
-                   if safe_call(lambda: str(getattr(p, "primary_position", "")
-                                        ).upper(), "",
-                                context="team/leaders_position_filter") not in ("G", "GOALIE")]
-
-        def _pts(p):
-            return safe_call(lambda: int(getattr(p, "points", 0) or 0), 0, context="team/leaders_points")
-
-        def _g(p):
-            return safe_call(lambda: int(getattr(p, "goals", 0) or 0), 0, context="team/leaders_goals")
-
-        def _a(p):
-            return safe_call(lambda: int(getattr(p, "assists", 0) or 0), 0, context="team/leaders_assists")
-
-        out = []
-        for p in sorted(skaters, key=lambda p: (-_pts(p), -_g(p)))[:5]:
-            pos = safe_call(lambda: str(getattr(p, "primary_position", "")), "", context="team/leaders_position")
-            try:
-                pos = str(p.primary_position.value)
-            except Exception:
-                pass
-            out.append((
-                safe_call(lambda: getattr(p, "full_name", "?"), "?", context="team/leaders_name"),
-                pos,
-                str(safe_call(lambda: int(getattr(p, "games_played", 0) or 0), 0, context="team/leaders_gp")),
-                str(_g(p)), str(_a(p)),
-            ))
-        return out
+        return leaders_for_team(t)
 
     def _recent_form(self, t, league, name):
-        sched = safe_call(lambda: list(getattr(league, "schedule", []) or []),
-                      [],
-                          context="team/form_schedule") or []
-        form = []
-        for g in reversed(sched):
-            try:
-                if not isinstance(g, dict):
-                    continue
-                hs = g.get("home_score")
-                if hs is None:
-                    continue
-                hn = safe_call(lambda: str(
-                    getattr(g.get("home_team"), "team_name",
-                            g.get("home_team", ""))), "",
-                               context="team/form_home_name")
-                an = safe_call(lambda: str(
-                    getattr(g.get("away_team"), "team_name",
-                            g.get("away_team", ""))), "",
-                               context="team/form_away_name")
-                if name not in (hn, an):
-                    continue
-                aws = g.get("away_score", 0) or 0
-                mine = hs if hn == name else aws
-                theirs = aws if hn == name else hs
-                res = ("W" if mine > theirs
-                       else ("OTL" if abs(mine - theirs) == 1 else "L"))
-                form.append((res, f"{mine}-{theirs}",
-                             an if hn == name else hn,
-                             "vs" if hn == name else "@"))
-                if len(form) >= 5:
-                    break
-            except Exception:
-                continue
-        return form
+        form = results_for_team(self.game, name, regular_only=False)[-5:]
+        return [(res, f"{mine}-{theirs}", opp, vs)
+                for res, mine, theirs, opp, vs in reversed(form)]
 
     def _cap_space(self, t):
         try:

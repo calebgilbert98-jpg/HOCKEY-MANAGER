@@ -12,17 +12,20 @@ staff.negotiate_contract -- no HTTP round-trip.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QFrame, QGridLayout, QDialog, QLineEdit, QButtonGroup,
-    QTableWidget, QTableWidgetItem, QHeaderView,
+    QTableWidget, QTableWidgetItem, QHeaderView, QSpinBox,
+    QScrollArea,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, clear_tab_pages
+from native_ui.theme import TOKENS, style_text
 from .staff import (
     _safe, _staff_name, _staff_role_value, _staff_role_name,
     _fmt_money,
 )
 from ..widgets.attribute_bar import AttributeBar
+from native_ui.dialogs import modal
 
 
 # ----------------------------------------------------------------------
@@ -320,11 +323,9 @@ class StaffDetailScreen(BaseScreen):
     # --- build -----------------------------------------------------------
     def _build_body(self):
         self._name_lbl = QLabel("—")
-        self._name_lbl.setStyleSheet(
-            "font-size: 28px; font-weight: 900; color: #ffffff;")
+        style_text(self._name_lbl, "text_strong", 28, 900)
         self._role_lbl = QLabel("—")
-        self._role_lbl.setStyleSheet(
-            "font-size: 15px; color: #8b95ab;")
+        style_text(self._role_lbl, "muted2", 15)
         self._layout.addWidget(self._name_lbl)
         self._layout.addWidget(self._role_lbl)
 
@@ -352,7 +353,26 @@ class StaffDetailScreen(BaseScreen):
     def refresh(self):
         s = self._staff
         if s is None:
-            return
+            # Density: never a blank "—" page; default to the head
+            # coach (or first staff member) of the user's club.
+            try:
+                from .base import user_team
+                team = user_team(self.game)
+                pool = list(getattr(team, "staff", []) or []) if team else []
+                def _is_hc(x):
+                    role = getattr(x, "role", "")
+                    role = getattr(role, "value", str(role)).lower()
+                    return "head" in role and "coach" in role
+                s = next((x for x in pool if _is_hc(x)), pool[0] if pool
+                         else None)
+                self._staff = s
+            except Exception as e:
+                print(f"[staff_detail] default staff failed: {e}")
+            if s is None:
+                self._name_lbl.setText("No staff on the team")
+                self._role_lbl.setText(
+                    "Hire staff from the Staff screen to see profiles here.")
+                return
         name = _staff_name(s)
         dept = _safe(lambda: getattr(s, "department", ""), "") or ""
         role_line = " · ".join(x for x in
@@ -365,11 +385,7 @@ class StaffDetailScreen(BaseScreen):
 
     def _render_facts(self, s):
         grid = self._facts_grid
-        while grid.count():
-            item = grid.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.setParent(None)
+        clear_layout(grid)
         rating = _safe(lambda: getattr(s, "overall_rating", 0), 0) or 0
         cy = _safe(lambda: getattr(s, "contract_years", 0), 0) or 0
         facts = [
@@ -391,17 +407,16 @@ class StaffDetailScreen(BaseScreen):
         ]
         for i, (k, v) in enumerate(facts):
             kl = QLabel(k)
-            kl.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(kl, TOKENS['muted2'], 12)
             vl = QLabel(str(v))
-            vl.setStyleSheet(
-                "color: #ffffff; font-size: 14px; font-weight: 700;")
+            style_text(vl, TOKENS['text_strong'], 14, 700)
             grid.addWidget(kl, i // 2, (i % 2) * 2)
             grid.addWidget(vl, i // 2, (i % 2) * 2 + 1)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
 
     def _render_tabs(self, s):
-        self._tabs.clear()
+        clear_tab_pages(self._tabs)  # clear() leaks pages (+124/refresh)
         tabs = _staff_tabs(s)
         order = ["attributes", "standing", "personality", "record",
                  "track_record", "analytics"]
@@ -428,25 +443,29 @@ class StaffDetailScreen(BaseScreen):
         lay.setAlignment(Qt.AlignTop)
         lay.setSpacing(12)
         if key == "attributes":
+            edit_btn = QPushButton("✏️ Edit Attributes")
+            edit_btn.setCursor(Qt.PointingHandCursor)
+            edit_btn.setToolTip(
+                "Commissioner/editor mode: set this staff member's "
+                "attributes directly (1-20 scale).")
+            edit_btn.clicked.connect(self._edit_attributes)
+            lay.addWidget(edit_btn)
             if not data:
                 lay.addWidget(QLabel("No attribute data."))
             for group in data:
                 card, cl = self._card()
                 h = QLabel(group["label"])
-                h.setStyleSheet(
-                    "font-size: 14px; font-weight: 800; color: #ffffff;")
+                style_text(h, "text_strong", 14, 800)
                 cl.addWidget(h)
                 for it in group["items"]:
-                    cl.addWidget(AttributeBar(it["name"], it["value"]))
+                    cl.addWidget(AttributeBar(it["name"], it["value"], compact=True))
                 lay.addWidget(card)
         elif key == "standing":
             card, cl = self._card()
-            colors = {"ok": "#4CAF50", "warn": "#ff8a8a", "info": "#8b95ab"}
+            colors = {"ok": TOKENS["good"], "warn": TOKENS["danger_light"], "info": TOKENS["muted2"]}
             for line in data:
                 lbl = QLabel(f"•  {line['text']}")
-                lbl.setStyleSheet(
-                    f"color: {colors.get(line.get('kind'), '#8b95ab')};"
-                    " font-size: 13px;")
+                style_text(lbl, colors.get(line.get('kind'), TOKENS["muted2"]), 13)
                 lbl.setWordWrap(True)
                 cl.addWidget(lbl)
             lay.addWidget(card)
@@ -454,39 +473,36 @@ class StaffDetailScreen(BaseScreen):
             card, cl = self._card()
             if data.get("style"):
                 st = QLabel(data["style"])
-                st.setStyleSheet(
-                    "font-size: 16px; font-weight: 800; color: #ffffff;")
+                style_text(st, "text_strong", 16, 800)
                 cl.addWidget(st)
             if data.get("style_description"):
                 sd = QLabel(data["style_description"])
-                sd.setStyleSheet("color: #8b95ab; font-size: 13px;")
+                style_text(sd, "muted2", 13)
                 sd.setWordWrap(True)
                 cl.addWidget(sd)
             for line in data.get("lines", []):
                 ll = QLabel(f"•  {line}")
-                ll.setStyleSheet("color: #8b95ab; font-size: 13px;")
+                style_text(ll, "muted2", 13)
                 ll.setWordWrap(True)
                 cl.addWidget(ll)
             lay.addWidget(card)
         elif key == "record":
             card, cl = self._card()
             h = QLabel("Career Totals")
-            h.setStyleSheet(
-                "font-size: 14px; font-weight: 800; color: #ffffff;")
+            style_text(h, "text_strong", 14, 800)
             cl.addWidget(h)
             totals = data.get("totals") or \
                 ("No completed seasons on record yet — the first entry "
                  "lands at season rollover.")
             tl = QLabel(totals)
             tl.setWordWrap(True)
-            tl.setStyleSheet("font-size: 13px; color: #d6dbe6;")
+            style_text(tl, "text_soft", 13)
             cl.addWidget(tl)
             lay.addWidget(card)
 
             card2, cl2 = self._card()
             hh = QLabel("Honours")
-            hh.setStyleSheet(
-                "font-size: 14px; font-weight: 800; color: #ffffff;")
+            style_text(hh, "text_strong", 14, 800)
             cl2.addWidget(hh)
             honours = data.get("honours", [])
             if honours:
@@ -494,7 +510,7 @@ class StaffDetailScreen(BaseScreen):
                     cl2.addWidget(QLabel(f"🏆  {hon}"))
             else:
                 dim = QLabel("No honours banked yet.")
-                dim.setStyleSheet("color: #8b95ab;")
+                style_text(dim, "muted2")
                 cl2.addWidget(dim)
             lay.addWidget(card2)
 
@@ -502,8 +518,7 @@ class StaffDetailScreen(BaseScreen):
             if seasons:
                 card3, cl3 = self._card()
                 sh = QLabel("Season by Season")
-                sh.setStyleSheet(
-                    "font-size: 14px; font-weight: 800; color: #ffffff;")
+                style_text(sh, "text_strong", 14, 800)
                 cl3.addWidget(sh)
                 table = QTableWidget()
                 table.setColumnCount(6)
@@ -526,20 +541,19 @@ class StaffDetailScreen(BaseScreen):
                         if se["cup"] or se["adams"]:
                             item.setBackground(gold)
                             if se["cup"] or se["adams"]:
-                                item.setForeground(QColor("#ffd75e"))
+                                item.setForeground(QColor(TOKENS["gold"]))
                         table.setItem(r, c, item)
                 cl3.addWidget(table)
                 lay.addWidget(card3)
         elif key == "track_record":
             card, cl = self._card()
             h = QLabel("Scout Track Record")
-            h.setStyleSheet(
-                "font-size: 14px; font-weight: 800; color: #ffffff;")
+            style_text(h, "text_strong", 14, 800)
             cl.addWidget(h)
             rl = QLabel(data.get("record_line") or
                         "No graded calls yet — a blank ledger.")
             rl.setWordWrap(True)
-            rl.setStyleSheet("font-weight: 700; font-size: 13px;")
+            style_text(rl, None, 13, 700)
             cl.addWidget(rl)
             note = QLabel(
                 "Every read this scout files is graded against what happens "
@@ -547,39 +561,36 @@ class StaffDetailScreen(BaseScreen):
                 "doubt — and clubs fire scouts under 40% on 10+ graded "
                 "calls.")
             note.setWordWrap(True)
-            note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(note, "muted2", 12)
             cl.addWidget(note)
             lay.addWidget(card)
             history = data.get("history", [])
             if history:
                 card2, cl2 = self._card()
                 hh = QLabel("Recent Reads")
-                hh.setStyleSheet(
-                    "font-size: 14px; font-weight: 800; color: #ffffff;")
+                style_text(hh, "text_strong", 14, 800)
                 cl2.addWidget(hh)
-                mark_styles = {"hit": ("✓", "#4CAF50"),
-                               "miss": ("✗", "#ff8a8a"),
-                               "pending": ("·", "#8b95ab")}
+                mark_styles = {"hit": ("✓", TOKENS["good"]),
+                               "miss": ("✗", TOKENS["danger_light"]),
+                               "pending": ("·", TOKENS["muted2"])}
                 for hst in history:
                     mark, color = mark_styles.get(hst["mark"],
-                                                  ("·", "#8b95ab"))
+                                                  ("·", TOKENS["muted2"]))
                     row = QLabel(
                         f"<span style='color:{color}; font-weight:800; "
                         f"font-size:16px;'>{mark}</span>  {hst['player']} — "
-                        f"<span style='color:#8b95ab'>{hst['kind']} read, "
+                        f"<span style='color:{TOKENS["muted2"]}'>{hst['kind']} read, "
                         f"{hst['date']}</span>")
                     cl2.addWidget(row)
                 lay.addWidget(card2)
         elif key == "analytics":
             card, cl = self._card()
             h = QLabel("Analytics Department")
-            h.setStyleSheet(
-                "font-size: 14px; font-weight: 800; color: #ffffff;")
+            style_text(h, "text_strong", 14, 800)
             cl.addWidget(h)
             big = QLabel(f"{data.get('quality', 0)}/100 — "
                          f"{data.get('tier', '')}")
-            big.setStyleSheet(
-                "font-size: 20px; font-weight: 900; color: #ffffff;")
+            style_text(big, "text_strong", 20, 900)
             cl.addWidget(big)
             cq = data.get("club_quality")
             rd = data.get("refresh_days")
@@ -592,22 +603,73 @@ class StaffDetailScreen(BaseScreen):
                     f"Would run your department at "
                     f"<b>{data.get('quality', 0)}/100</b> — models rebuild "
                     f"every {rd} days.")
-            ql.setStyleSheet("font-size: 13px; color: #d6dbe6;")
+            style_text(ql, "text_soft", 13)
             cl.addWidget(ql)
             note = QLabel(data.get("note", ""))
             note.setWordWrap(True)
-            note.setStyleSheet("color: #8b95ab; font-size: 12px;")
+            style_text(note, "muted2", 12)
             cl.addWidget(note)
             lay.addWidget(card)
         lay.addStretch()
         return page
+
+    def _edit_attributes(self):
+        """Staff attribute editor (22 attrs, Dec23 parity item)."""
+        s = self._staff
+        if s is None:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Edit attributes — {_staff_name(s)}")
+        dlg.setMinimumWidth(520)
+        outer = QVBoxLayout(dlg)
+        outer.addWidget(QLabel(
+            "1–20 scale (EHM-style). Changes apply immediately and "
+            "save with the game."))
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        inner = QWidget(); lay = QVBoxLayout(inner)
+        spins = {}
+        for group, attrs in _STAFF_ATTR_GROUPS:
+            lay.addWidget(QLabel(f"<b>{group}</b>"))
+            for a in attrs:
+                v = _safe(lambda a=a: getattr(s, a, None))
+                row = QHBoxLayout()
+                row.addWidget(QLabel(a.replace("_", " ").title()), 1)
+                spin = QSpinBox()
+                # Preserve legacy 1-100 values rather than clamping
+                # them away on open.
+                spin.setRange(1, 100 if isinstance(v, (int, float))
+                              and v > 20 else 20)
+                spin.setValue(int(v) if isinstance(v, (int, float))
+                              and v > 0 else 10)
+                spins[a] = spin
+                row.addWidget(spin)
+                lay.addLayout(row)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+        btns = QHBoxLayout()
+        save = QPushButton("Save"); save.setObjectName("primary-btn")
+        cancel = QPushButton("Cancel")
+        btns.addStretch(1); btns.addWidget(cancel); btns.addWidget(save)
+        outer.addLayout(btns)
+        cancel.clicked.connect(dlg.reject)
+
+        def _save():
+            for a, spin in spins.items():
+                try:
+                    setattr(s, a, int(spin.value()))
+                except Exception:
+                    pass
+            dlg.accept()
+            self.refresh()
+        save.clicked.connect(_save)
+        modal.exec_dialog(dlg)
 
     # --- negotiation ---------------------------------------------------------
     def _show_negotiate(self):
         if self._staff is None:
             return
         dlg = NegotiateDialog(self, self.game, self._staff)
-        dlg.exec()
+        modal.exec_dialog(dlg)
         self.refresh()
 
 
@@ -641,11 +703,11 @@ class NegotiateDialog(QDialog):
         lay.addWidget(title)
 
         self._ask_lbl = QLabel("")
-        self._ask_lbl.setStyleSheet("color: #8b95ab; font-size: 13px;")
+        style_text(self._ask_lbl, "muted2", 13)
         self._ask_lbl.setWordWrap(True)
         lay.addWidget(self._ask_lbl)
         self._budget_lbl = QLabel("")
-        self._budget_lbl.setStyleSheet("color: #8b95ab; font-size: 12px;")
+        style_text(self._budget_lbl, "muted2", 12)
         self._budget_lbl.setWordWrap(True)
         lay.addWidget(self._budget_lbl)
 
@@ -678,10 +740,10 @@ class NegotiateDialog(QDialog):
         lay.addWidget(self._salary)
 
         self._chance_lbl = QLabel("")
-        self._chance_lbl.setStyleSheet("font-size: 14px;")
+        style_text(self._chance_lbl, None, 14)
         lay.addWidget(self._chance_lbl)
         self._result_lbl = QLabel("")
-        self._result_lbl.setStyleSheet("font-size: 13px;")
+        style_text(self._result_lbl, None, 13)
         self._result_lbl.setWordWrap(True)
         lay.addWidget(self._result_lbl)
 
@@ -731,11 +793,7 @@ class NegotiateDialog(QDialog):
         self.years = v
         for val, btn in self._pills.items():
             btn.setChecked(val == v)
-            btn.setStyleSheet(
-                "QPushButton { border: 1px solid #2a3654; border-radius: 14px;"
-                " padding: 8px 0; color: #d6dbe6; background: #141b2e; }"
-                "QPushButton:checked { background: #3B82F6; color: #ffffff;"
-                " border-color: #3B82F6; font-weight: 800; }")
+            btn.setObjectName("chip-btn")  # shared theme pill style
 
     # --- live chance preview ----------------------------------------------
     def _parse_offer(self):
@@ -757,8 +815,8 @@ class NegotiateDialog(QDialog):
             self._chance_lbl.setText("Enter an offer amount.")
             return
         chance = _staff_offer_chance(self.game, self.staff, offer)
-        color = ("#4CAF50" if chance >= 0.75 else
-                 "#FFC107" if chance >= 0.45 else "#F44336")
+        color = (TOKENS["good"] if chance >= 0.75 else
+                 TOKENS["warn"] if chance >= 0.45 else TOKENS["danger"])
         self._chance_lbl.setText(
             f"Estimated acceptance chance: "
             f"<span style='color:{color}; font-weight:800;'>"
@@ -801,18 +859,18 @@ class NegotiateDialog(QDialog):
                 except Exception:
                     pass
                 self._result_lbl.setText(
-                    f"<span style='color:#4CAF50; font-weight:700;'>"
+                    f"<span style='color:{TOKENS["good"]}; font-weight:700;'>"
                     f"{name} signed: ${offer:,}/yr x {self.years} "
                     f"year{'s' if self.years != 1 else ''}.</span>"
-                    f"<br><span style='color:#8b95ab'>Confirmed in your "
+                    f"<br><span style='color:{TOKENS["muted2"]}'>Confirmed in your "
                     f"inbox.</span>")
             else:
                 self._result_lbl.setText(
-                    f"<span style='color:#ff8a8a; font-weight:700;'>"
+                    f"<span style='color:{TOKENS["danger_light"]}; font-weight:700;'>"
                     f"{name} turned the offer down. He wants more -- or "
                     f"is testing you.</span>")
         except Exception as e:
             self._result_lbl.setText(
-                f"<span style='color:#ff8a8a;'>Offer failed: {e}</span>")
+                f"<span style='color:{TOKENS["danger_light"]};'>Offer failed: {e}</span>")
         finally:
             self._offer_btn.setEnabled(True)

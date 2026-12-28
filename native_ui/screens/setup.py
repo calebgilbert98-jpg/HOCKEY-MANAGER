@@ -5,26 +5,27 @@ New careers go through GameManager.apply_startup_settings (database
 generation with the wizard's options) then setup_new_game, mirroring the
 web launcher's _do_setup_new_game flow.
 """
-import gzip
 import os
-import pickle
 import random
 import re
 import shutil
 import socket
 import sys
+import time
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QComboBox, QTabWidget, QListWidget, QListWidgetItem, QMessageBox,
-    QCheckBox, QScrollArea, QProgressDialog, QFileDialog, QGridLayout,
-    QGroupBox, QApplication,
+    QCheckBox, QScrollArea, QFileDialog, QGridLayout,
+    QGroupBox, QApplication, QProgressBar, QFrame, QButtonGroup,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
+from native_ui.dialogs import modal
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -36,51 +37,39 @@ from .base import BaseScreen
 # we shim the module in sys.modules so the import resolves to this Qt-backed
 # version.  Contained entirely in native code -- shared engine untouched.
 # ---------------------------------------------------------------------------
-_active_progress_dialog = None
-
-
+# Pass11 defect 3: career generation showed TWO progress surfaces
+# with identical values -- a modal QProgressDialog over the
+# CareerProgressOverlay page bar, obscuring the page heading.
+# Single surface now: the overlay only (richer: stage checklist,
+# elapsed clock). Cancel lives on the overlay; the shim polls its
+# cancelled flag on every engine progress callback.
 class _QtDatabaseGenerationProgress:
     """Qt-backed drop-in for the Tkinter DatabaseGenerationProgress."""
 
-    def __init__(self, *args, **kwargs):
-        self._dlg = _active_progress_dialog
+    _overlay = None
 
     def __enter__(self):
-        if self._dlg is not None:
-            try:
-                self._dlg.setValue(0)
-                self._dlg.show()
-            except Exception:
-                pass
+        # Overlay is started by _do_new_career before generation;
+        # no second (modal) surface is shown here.
+        QApplication.processEvents()
         return self
 
     def __exit__(self, exc_type, exc, tb):
-        if self._dlg is not None:
-            try:
-                # NOTE: use hide(), not close() -- QProgressDialog.close()
-                # marks the dialog canceled (wasCanceled() -> True).
-                self._dlg.hide()
-            except Exception:
-                pass
         return False
 
     def update(self, percentage, status, detail=""):
-        if self._dlg is None:
-            return
-        try:
-            pct = max(0, min(100, int(percentage)))
-            label = str(status or "")
-            if detail:
-                label = f"{label}\n{detail}"
-            self._dlg.setLabelText(label)
-            self._dlg.setValue(pct)
-            QApplication.processEvents()
-            if self._dlg.wasCanceled():
-                raise RuntimeError("Database generation cancelled.")
-        except RuntimeError:
-            raise
-        except Exception:
-            pass
+        ov = getattr(self, "_overlay", None)
+        if ov is not None:
+            try:
+                ov.set_progress(percentage, "Generating league database",
+                                " \u00b7 ".join(
+                                    x for x in (str(status or ""),
+                                                str(detail or "")) if x))
+            except Exception:
+                pass
+        QApplication.processEvents()
+        if ov is not None and getattr(ov, "cancelled", False):
+            raise RuntimeError("Database generation cancelled.")
 
 
 class _ProgressShimModule:
@@ -88,30 +77,171 @@ class _ProgressShimModule:
     DatabaseGenerationProgress = _QtDatabaseGenerationProgress
 
 
-def _install_qt_progress_shim(dialog):
-    global _active_progress_dialog
-    _active_progress_dialog = dialog
+def _install_overlay(overlay):
+    _QtDatabaseGenerationProgress._overlay = overlay
+
+
+def _install_qt_progress_shim():
     sys.modules["progress_window"] = _ProgressShimModule()
 
 
 def _remove_qt_progress_shim():
-    global _active_progress_dialog
-    _active_progress_dialog = None
     sys.modules.pop("progress_window", None)
 
+
+
+# ---------------------------------------------------------------------------
+# Full-window progress overlay (beta11 lane J).
+#
+# New-career generation took ~80-133s behind a small QProgressDialog
+# label on an otherwise static screen -- indistinguishable from a hang.
+# This overlay covers the setup screen: big stage title, % bar, stage
+# checklist, elapsed clock and an animated spinner ticking on a timer,
+# so the screen visibly lives even between engine progress callbacks.
+# The generation shim drives set_progress(); stages without a % get an
+# indeterminate (animated) bar instead of a frozen number.
+# ---------------------------------------------------------------------------
+class CareerProgressOverlay(QFrame):
+    STAGES = ["Generating league database", "Setting up your team",
+              "Starting game", "Simulating to start date",
+              "Saving your career"]
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("career-progress")
+        self.setStyleSheet(
+            f"#career-progress {{ background: {TOKENS['bg']}; }}")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(60, 40, 60, 40)
+        lay.setSpacing(14)
+        lay.addStretch(1)
+        self._spin = QLabel("\u27f3")
+        style_text(self._spin, "accent", 44, 800)
+        self._spin.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self._spin)
+        self._title = QLabel("Building your dynasty\u2026")
+        style_text(self._title, "text_strong", 30, 900)
+        self._title.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self._title)
+        self._stage = QLabel("Starting\u2026")
+        style_text(self._stage, "accent_pale", 16, 700)
+        self._stage.setAlignment(Qt.AlignCenter)
+        self._stage.setWordWrap(True)
+        lay.addWidget(self._stage)
+        self._bar = QProgressBar()
+        self._bar.setRange(0, 0)  # indeterminate until a real pct arrives
+        self._bar.setMinimumHeight(22)
+        self._bar.setStyleSheet(
+            f"QProgressBar {{ background: {TOKENS['panel_alt']};"
+            f" border: 1px solid {TOKENS['border_strong']};"
+            " border-radius: 8px; text-align: center;"
+            f" color: {TOKENS['text_strong']}; font-weight: 800; }}"
+            f"QProgressBar::chunk {{ background: {TOKENS['accent']};"
+            " border-radius: 7px; }")
+        lay.addWidget(self._bar)
+        self._detail = QLabel("")
+        style_text(self._detail, "muted_blue", 13)
+        self._detail.setAlignment(Qt.AlignCenter)
+        self._detail.setWordWrap(True)
+        lay.addWidget(self._detail)
+        self._checklist = QLabel("")
+        style_text(self._checklist, "muted_blue", 13)
+        self._checklist.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self._checklist)
+        self._elapsed = QLabel("")
+        style_text(self._elapsed, "faint", 12)
+        self._elapsed.setAlignment(Qt.AlignCenter)
+        lay.addWidget(self._elapsed)
+        note = QLabel("A full league database takes a minute or two. "
+                      "Your career is saved automatically when it opens.")
+        style_text(note, "faint", 12)
+        note.setAlignment(Qt.AlignCenter)
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        # Pass11: cancel on the single progress surface (was the
+        # modal QProgressDialog's Cancel button).
+        self.cancelled = False
+        self._cancel_btn = QPushButton("Cancel")
+        self._cancel_btn.setMaximumWidth(160)
+        self._cancel_btn.clicked.connect(self._on_cancel)
+        lay.addWidget(self._cancel_btn, 0, Qt.AlignCenter)
+        lay.addStretch(1)
+        self._t0 = None
+        self._frame = 0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self.hide()
+
+    def _on_cancel(self):
+        self.cancelled = True
+        self._cancel_btn.setText("Cancelling\u2026")
+        self._cancel_btn.setEnabled(False)
+
+    def start(self, title="Building your dynasty\u2026",
+              show_cancel=True):
+        self.cancelled = False
+        self._cancel_btn.setText("Cancel")
+        self._cancel_btn.setEnabled(True)
+        # Load path has no cancel poller -- never show a dead button.
+        self._cancel_btn.setVisible(show_cancel)
+        self._title.setText(title)
+        self._t0 = time.time()
+        self._frame = 0
+        self.set_progress(None, "Starting\u2026")  # no % claimed yet
+        if self.parentWidget() is not None:
+            self.resize(self.parentWidget().size())
+        self.show()
+        self.raise_()
+        self._timer.start(120)
+        QApplication.processEvents()
+
+    def stop(self):
+        self._timer.stop()
+        self.hide()
+
+    def _tick(self):
+        # Animation heartbeat: spinner glyph + elapsed clock. Runs on
+        # the UI thread between engine callbacks (processEvents in the
+        # shim / stage setters), proving the app is alive.
+        self._frame += 1
+        glyphs = "\u27f3\u27f2"
+        self._spin.setText(glyphs[self._frame % 2])
+        if self._t0:
+            el = int(time.time() - self._t0)
+            self._elapsed.setText(f"Elapsed {el // 60}:{el % 60:02d}")
+
+    def set_progress(self, pct, stage, detail=""):
+        if pct is None:
+            self._bar.setRange(0, 0)  # indeterminate animation
+            self._bar.setFormat(stage)
+        else:
+            pct = max(0, min(100, int(pct)))
+            self._bar.setRange(0, 100)
+            self._bar.setValue(pct)
+            self._bar.setFormat(f"{pct}%")
+        self._stage.setText(str(stage or ""))
+        self._detail.setText(str(detail or ""))
+        cur = str(stage or "")
+        lines = []
+        for st in self.STAGES:
+            mark = "\u2713" if self.STAGES.index(st) < self._stage_idx(cur) \
+                else ("\u25b6" if st == cur else "\u00b7")
+            lines.append(f"{mark} {st}")
+        self._checklist.setText("    ".join(lines))
+        self._tick()
+        QApplication.processEvents()
+
+    def _stage_idx(self, cur):
+        for i, st in enumerate(self.STAGES):
+            if cur.startswith(st) or st.startswith(cur[:18]):
+                return i
+        return 0
 
 # ---------------------------------------------------------------------------
 # Pill button groups (single- or multi-select), mirroring the HTML .fpills.
 # ---------------------------------------------------------------------------
-_PILL_OFF = (
-    "QPushButton { background-color: #1a2340; color: #9fb0d0; border: 1px solid #2a3a5f;"
-    " border-radius: 14px; padding: 6px 14px; font-size: 13px; }"
-    "QPushButton:hover { border-color: #3B82F6; color: #dbe4ff; }"
-)
-_PILL_ON = (
-    "QPushButton { background-color: #3B82F6; color: #ffffff; border: 1px solid #3B82F6;"
-    " border-radius: 14px; padding: 6px 14px; font-size: 13px; font-weight: 700; }"
-)
+# Pill buttons use the shared chip-btn theme style (beta14 lane D);
+# :checked carries the selected state, no stylesheet swapping.
 
 
 class PillGroup(QWidget):
@@ -140,15 +270,13 @@ class PillGroup(QWidget):
             btn.setCursor(Qt.PointingHandCursor)
             if tip:
                 btn.setToolTip(tip)
-            btn.setStyleSheet(_PILL_OFF)
+            btn.setObjectName("chip-btn")
             btn.toggled.connect(lambda checked, v=value: self._on_toggled(v, checked))
             lay.addWidget(btn)
             self._buttons[value] = btn
         lay.addStretch(1)
 
     def _on_toggled(self, value, checked):
-        btn = self._buttons[value]
-        btn.setStyleSheet(_PILL_ON if checked else _PILL_OFF)
         if checked and not self._multi:
             for v, b in self._buttons.items():
                 if v != value and b.isChecked():
@@ -183,18 +311,36 @@ _DB_SIZES = [
     ("medium", "Medium", "~6,000 players · balanced"),
     ("large", "Large", "~12,000 players · slowest"),
 ]
-_START_DATES = ["August 1, 2024", "September 1, 2024",
-                "October 1, 2024", "November 1, 2024"]
+_START_DATES = ["August 1, 2026", "September 1, 2026",
+                "October 1, 2026", "November 1, 2026"]
 _SEASON_LENGTHS = ["Default (84 Games)", "Short Season (20 Games)",
                    "Half Season (41 Games)", "Extended Season (100 Games)"]
-_DIFFICULTIES = ["Rookie", "Amateur", "Professional", "Realistic",
-                 "Hall of Fame"]
+# Four pills = the engine's four real levels. "Realistic" used to sit
+# beside "Professional" while mapping to the identical Veteran level.
+_DIFFICULTIES = [
+    ("Rookie", "Rookie", "Easiest trades and board patience — learn the ropes"),
+    ("Amateur", "Amateur", "Recommended first career: fair trades, normal pressure"),
+    ("Professional", "Professional", "Harder trades (AI drives a bargain), less board patience"),
+    ("Hall of Fame", "Hall of Fame", "Hardest trades and board — for veteran GMs"),
+]
 _LEAGUES = ["NHL", "AHL", "ECHL", "KHL"]
-_SIM_DETAILS = [("full", "Full — event-by-event"),
-                ("quick", "Quick — scores + standings"),
-                ("scores", "Scores only")]
+# Lane D (prompt 4): the engine has two real paths (full event sim vs
+# lightweight); the old third 'scores' option ran the identical
+# lightweight path as 'quick'. sim_detail_levels is the one honest
+# list, with measured estimated speed in each label. Changeable
+# mid-career in Settings > Simulation; saved with the career.
+try:
+    from sim_detail_levels import LEVELS as _DETAIL_LEVELS
+    from sim_detail_levels import picker_label as _detail_picker_label
+    from sim_detail_levels import estimate_note as _detail_estimate_note
+except Exception:  # pragma: no cover - helper ships with the tree
+    _DETAIL_LEVELS = [("full", "Full", "", ""), ("quick", "Quick", "", "")]
+    _detail_picker_label = lambda v: str(v)
+    _detail_estimate_note = lambda: ""
+_SIM_DETAILS = [(v, _detail_picker_label(v)) for v, _l, _d, _s
+                in _DETAIL_LEVELS]
 _SIM_DEFAULTS = {"NHL": "full", "AHL": "quick",
-                 "ECHL": "scores", "KHL": "quick"}
+                 "ECHL": "quick", "KHL": "quick"}
 
 _MP_DEFAULT_PORT = 27107
 
@@ -212,41 +358,33 @@ class SetupScreen(BaseScreen):
         hero = QVBoxLayout()
         hero.setSpacing(2)
         crest = QLabel("🏒")
-        crest.setStyleSheet("font-size: 40px;")
+        style_text(crest, None, 22)
         crest.setAlignment(Qt.AlignCenter)
         hero.addWidget(crest)
         kicker = QLabel("FRANCHISE MODE · OFFLINE")
-        kicker.setStyleSheet("color: #3B82F6; font-size: 12px; font-weight: 700;"
-                             " letter-spacing: 3px;")
+        style_text(kicker, "accent", 12, 700, extra="letter-spacing: 3px;")
         kicker.setAlignment(Qt.AlignCenter)
         hero.addWidget(kicker)
         title = QLabel("Puck Dynasty")
-        title.setStyleSheet("font-size: 40px; font-weight: 900; color: #ffffff;")
+        style_text(title, "text_strong", 30, 900)
         title.setAlignment(Qt.AlignCenter)
         hero.addWidget(title)
         tag = QLabel("Build your <b>dynasty</b>. Choose your path to the Cup.")
-        tag.setStyleSheet("color: #9fb0d0; font-size: 14px;")
+        style_text(tag, "muted_blue", 14)
         tag.setAlignment(Qt.AlignCenter)
         hero.addWidget(tag)
         self._layout.addLayout(hero)
 
         # Tabs
         self._tabs = QTabWidget()
-        self._tabs.setStyleSheet(
-            "QTabWidget::pane { border: 1px solid #2a3a5f; border-radius: 8px; }"
-            "QTabBar::tab { background: #141b33; color: #9fb0d0; padding: 10px 18px;"
-            " margin-right: 4px; border-top-left-radius: 8px;"
-            " border-top-right-radius: 8px; font-size: 14px; }"
-            "QTabBar::tab:selected { background: #1a2340; color: #ffffff;"
-            " font-weight: 700; }"
-        )
+        # Tabs inherit the shared theme tab style.
         self._tab_gm = self._make_gm_tab()
         self._tab_team = self._make_team_tab()
         self._tab_adv = self._make_advanced_tab()
         self._tab_load = self._make_load_tab()
         self._tab_mp = self._make_mp_tab()
-        self._tabs.addTab(self._tab_gm, "Create GM")
-        self._tabs.addTab(self._tab_team, "Choose Team")
+        self._tabs.addTab(self._tab_team, "1 · Choose Team")
+        self._tabs.addTab(self._tab_gm, "2 · Create GM (optional)")
         self._tabs.addTab(self._tab_adv, "Advanced Setup")
         self._tabs.addTab(self._tab_load, "Load Game")
         self._tabs.addTab(self._tab_mp, "Multiplayer")
@@ -255,8 +393,8 @@ class SetupScreen(BaseScreen):
         # Bottom action bar (always visible, like the HTML .setup-actions)
         bar = QHBoxLayout()
         bar.setSpacing(12)
-        self._hint = QLabel("Select a team to start your career.")
-        self._hint.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+        self._hint = QLabel("Pick a team — everything else has sensible defaults.")
+        style_text(self._hint, "muted_blue", 13)
         bar.addWidget(self._hint, 1)
 
         quick_btn = QPushButton("⚡ Quick Start")
@@ -277,9 +415,13 @@ class SetupScreen(BaseScreen):
 
         foot = QLabel("Puck Dynasty runs <b>fully offline</b> — "
                       "your franchise lives on this machine.")
-        foot.setStyleSheet("color: #5a6584; font-size: 12px;")
+        style_text(foot, "faint", 12)
         foot.setAlignment(Qt.AlignCenter)
         self._layout.addWidget(foot)
+
+        # Full-window progress overlay for new-career / load (lane J)
+        self._progress = CareerProgressOverlay(self)
+        self._progress.setGeometry(self.rect())
 
         # Multiplayer state
         self._mp_host = None
@@ -291,13 +433,12 @@ class SetupScreen(BaseScreen):
     # -- shared builders --------------------------------------------------
     def _section_label(self, text):
         lbl = QLabel(text)
-        lbl.setStyleSheet("color: #dbe4ff; font-size: 14px; font-weight: 700;"
-                          " margin-top: 10px;")
+        style_text(lbl, "accent_pale", 14, 700, extra="margin-top: 10px;")
         return lbl
 
     def _field_label(self, text):
         lbl = QLabel(text)
-        lbl.setStyleSheet("color: #9fb0d0; font-size: 12px;")
+        style_text(lbl, "muted_blue", 12)
         return lbl
 
     def _scroll_wrap(self, inner):
@@ -316,11 +457,11 @@ class SetupScreen(BaseScreen):
         lay.setSpacing(10)
 
         head = QLabel("General Manager Profile")
-        head.setStyleSheet("color: #ffffff; font-size: 20px; font-weight: 800;")
+        style_text(head, "text_strong", 20, 800)
         lay.addWidget(head)
         sub = QLabel("Define your identity as a hockey executive. Your choices "
                      "affect team morale, trade negotiations, and media relations.")
-        sub.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+        style_text(sub, "muted_blue", 13)
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
@@ -397,9 +538,7 @@ class SetupScreen(BaseScreen):
 
         # Preview + random profile
         self._gm_preview = QLabel()
-        self._gm_preview.setStyleSheet(
-            "color: #dbe4ff; font-size: 13px; background: #141b33;"
-            " border: 1px solid #2a3a5f; border-radius: 8px; padding: 10px;")
+        style_text(self._gm_preview, "accent_pale", 13, None, extra=f"background: {TOKENS['panel_alt']}; border: 1px solid {TOKENS['border_strong']}; border-radius: 8px; padding: 10px;")
         self._gm_preview.setWordWrap(True)
         lay.addWidget(self._gm_preview)
         for w in (self._gm_name, self._gm_age, self._gm_exp, self._gm_bg,
@@ -453,18 +592,27 @@ class SetupScreen(BaseScreen):
 
     # -- TAB: Choose Team -------------------------------------------------
     def _make_team_tab(self):
+        """Choose Team: two columns (beta11 lane J).
+
+        Was: one narrow left column of options + a text combo for the
+        team, right half of the screen empty, no team identity. Now:
+        left = career options, right = a colour-identity team grid
+        with a live preview card. The combo survives hidden as the
+        data holder every other flow already reads."""
         page = QWidget()
-        lay = QVBoxLayout(page)
+        outer = QHBoxLayout(page)
+        outer.setSpacing(18)
+        lay = QVBoxLayout()
         lay.setSpacing(8)
 
         head = QLabel("New Career")
-        head.setStyleSheet("color: #ffffff; font-size: 20px; font-weight: 800;")
+        style_text(head, "text_strong", 20, 800)
         lay.addWidget(head)
         sub = QLabel("Take over a franchise from opening night and shape its future.")
-        sub.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+        style_text(sub, "muted_blue", 13)
+        sub.setWordWrap(True)
         lay.addWidget(sub)
 
-        # League + team pickers
         row = QHBoxLayout()
         box = QVBoxLayout()
         box.addWidget(self._field_label("League"))
@@ -472,69 +620,55 @@ class SetupScreen(BaseScreen):
         self._league_picker.addItems(["NHL", "AHL"])
         self._league_picker.currentIndexChanged.connect(self._on_league_changed)
         box.addWidget(self._league_picker)
-        row.addLayout(box)
-        box = QVBoxLayout()
-        box.addWidget(self._field_label("Take control of"))
-        self._team_combo = QComboBox()
-        self._team_combo.setMinimumWidth(260)
-        self._team_combo.currentIndexChanged.connect(self._update_start_state)
-        box.addWidget(self._team_combo)
         row.addLayout(box, 1)
-        dice = QPushButton("🎲")
+        dice = QPushButton("\U0001f3b2 Random team")
         dice.setToolTip("Random team")
         dice.setCursor(Qt.PointingHandCursor)
         dice.clicked.connect(self._random_team)
         row.addWidget(dice, 0, Qt.AlignBottom)
         lay.addLayout(row)
+        # Hidden data holder (grid below is the real picker).
+        self._team_combo = QComboBox()
+        self._team_combo.hide()
+        self._team_combo.currentIndexChanged.connect(self._on_team_combo_changed)
+        lay.addWidget(self._team_combo)
 
-        # Database size
         lay.addWidget(self._section_label("Database size"))
         self._db_pills = PillGroup(
             [(v, lbl, tip) for v, lbl, tip in _DB_SIZES])
         self._db_pills.set_selected(["default"])
         lay.addWidget(self._db_pills)
-        self._db_hint = QLabel("~8,000 players · recommended")
-        self._db_hint.setStyleSheet("color: #5a6584; font-size: 12px;")
+        self._db_hint = QLabel("~8,000 players \u00b7 recommended")
+        _db_tips = {v: tip for v, _lbl, tip in _DB_SIZES}
+        for _v, _b in self._db_pills._buttons.items():
+            _b.toggled.connect(
+                lambda checked, v=_v: checked and
+                self._db_hint.setText(_db_tips.get(v, "")))
+        style_text(self._db_hint, "faint", 12)
         lay.addWidget(self._db_hint)
 
-        # Season start date
         lay.addWidget(self._section_label("Season start date"))
         self._date_pills = PillGroup([
-            ("August 1, 2024", "Aug 1"),
-            ("September 1, 2024", "Sep 1"),
-            ("October 1, 2024", "Oct 1"),
-            ("November 1, 2024", "Nov 1"),
+            ("August 1, 2026", "Aug 1"),
+            ("September 1, 2026", "Sep 1"),
+            ("October 1, 2026", "Oct 1"),
+            ("November 1, 2026", "Nov 1"),
         ])
-        self._date_pills.set_selected(["September 1, 2024"])
+        self._date_pills.set_selected(["September 1, 2026"])
         lay.addWidget(self._date_pills)
 
-        # Season length
-        lay.addWidget(self._section_label("Season length"))
-        self._len_pills = PillGroup([
-            ("Default (84 Games)", "84 games"),
-            ("Short Season (20 Games)", "20 games"),
-            ("Half Season (41 Games)", "41 games"),
-            ("Extended Season (100 Games)", "100 games"),
-        ])
-        self._len_pills.set_selected(["Default (84 Games)"])
-        lay.addWidget(self._len_pills)
-
-        # Difficulty
         lay.addWidget(self._section_label("Difficulty"))
-        self._diff_pills = PillGroup([(d, d) for d in _DIFFICULTIES])
-        self._diff_pills.set_selected(["Professional"])
+        self._diff_pills = PillGroup(list(_DIFFICULTIES))
+        self._diff_pills.set_selected(["Amateur"])
         lay.addWidget(self._diff_pills)
 
-        # Leagues (multi)
         lay.addWidget(self._section_label("Leagues"))
         self._league_pills = PillGroup([(lg, lg) for lg in _LEAGUES], multi=True)
         self._league_pills.set_selected(["NHL", "AHL"])
-        # keep the league picker in sync with pill selection
         for _v, _b in self._league_pills._buttons.items():
             _b.toggled.connect(self._on_league_pills_changed)
         lay.addWidget(self._league_pills)
 
-        # Sim detail per league
         lay.addWidget(self._section_label("Simulation detail"))
         self._sim_detail_box = QVBoxLayout()
         self._sim_detail_box.setSpacing(4)
@@ -543,24 +677,49 @@ class SetupScreen(BaseScreen):
         sim_wrap.setLayout(self._sim_detail_box)
         lay.addWidget(sim_wrap)
         self._rebuild_sim_detail()
+        _est = QLabel(_detail_estimate_note()
+                      + " You can change this mid-career in "
+                        "Settings → Simulation.")
+        _est.setWordWrap(True)
+        style_text(_est, "muted", 12)
+        lay.addWidget(_est)
 
-        # Options
+        lay.addWidget(self._section_label("Scoring rate"))
+        try:
+            from ..widgets.scoring_slider import ScoringSlider
+            _default_rate = 1.0
+            try:
+                from .settings import _read_settings
+                from scoring_balance import resolve_scoring_rate
+                _default_rate = resolve_scoring_rate(_read_settings())
+            except Exception:
+                pass
+            self._scoring_slider = ScoringSlider(_default_rate)
+        except Exception:
+            self._scoring_slider = None
+        if self._scoring_slider is not None:
+            lay.addWidget(self._scoring_slider)
+            _note = QLabel("League rule for this career \u2014 saved with "
+                           "the game, applies to every sim path.")
+            style_text(_note, "faint", 12)
+            _note.setWordWrap(True)
+            lay.addWidget(_note)
+
         lay.addWidget(self._section_label("Options"))
-        self._opt_fog = QCheckBox("Fog of war — unscouted players show noisy ratings")
+        self._opt_fog = QCheckBox("Fog of war \u2014 ratings of players you haven't scouted are estimates (scout to sharpen them)")
         self._opt_fog.setChecked(True)
-        self._opt_fantasy = QCheckBox("Fantasy draft — redistribute all players at startup")
-        self._opt_cap = QCheckBox("Salary cap — realistic cap management ($104M)")
+        self._opt_fantasy = QCheckBox("Fantasy draft \u2014 redistribute all players at startup")
+        self._opt_cap = QCheckBox("Salary cap \u2014 realistic cap management ($104M)")
         self._opt_cap.setChecked(True)
-        self._opt_inj = QCheckBox("Injuries — player injuries and recovery system")
+        self._opt_inj = QCheckBox("Injuries \u2014 player injuries and recovery system")
         self._opt_inj.setChecked(True)
-        self._opt_morale = QCheckBox("Morale system — morale and team chemistry effects")
+        self._opt_morale = QCheckBox("Morale system \u2014 morale and team chemistry effects")
         self._opt_morale.setChecked(True)
         for cb in (self._opt_fog, self._opt_fantasy, self._opt_cap,
                    self._opt_inj, self._opt_morale):
-            cb.setStyleSheet("color: #dbe4ff; font-size: 13px;")
+            style_text(cb, "accent_pale", 13)
             lay.addWidget(cb)
 
-        # Playoff format
         lay.addWidget(self._section_label("Playoff format"))
         self._playoff_pills = PillGroup([
             ("divisional", "Divisional", "Top 3 per division + 2 wild cards"),
@@ -568,9 +727,109 @@ class SetupScreen(BaseScreen):
         ])
         self._playoff_pills.set_selected(["divisional"])
         lay.addWidget(self._playoff_pills)
-
         lay.addStretch(1)
+        outer.addLayout(lay, 5)
+
+        # ---- right column: team grid + identity preview ----
+        right = QVBoxLayout()
+        right.setSpacing(8)
+        rhead = QLabel("Take control of")
+        style_text(rhead, "text_strong", 16, 800)
+        right.addWidget(rhead)
+        self._team_preview = QLabel("Pick a club")
+        self._team_preview.setWordWrap(True)
+        self._team_preview.setMinimumHeight(64)
+        right.addWidget(self._team_preview)
+        self._team_grid_host = QWidget()
+        self._team_grid = QGridLayout(self._team_grid_host)
+        self._team_grid.setSpacing(6)
+        self._team_grid.setContentsMargins(0, 0, 0, 0)
+        right.addWidget(self._team_grid_host)
+        right.addStretch(1)
+        outer.addLayout(right, 6)
+        self._team_buttons = {}
         return self._scroll_wrap(page)
+
+    def _on_team_combo_changed(self, *args):
+        name = self._team_combo.currentData()
+        for n, b in getattr(self, "_team_buttons", {}).items():
+            b.setChecked(n == name)
+        self._update_team_preview(name)
+        self._update_start_state()
+
+    def _update_team_preview(self, name):
+        if not name:
+            self._team_preview.setText("Pick a club")
+            self._team_preview.setStyleSheet("")
+            return
+        try:
+            from native_ui.team_colors import colors as _tc
+            c = _tc(name)
+        except Exception:
+            c = {"primary": TOKENS["accent"], "secondary": TOKENS["accent"],
+                 "on_primary": "#ffffff", "abbr": name[:3].upper(),
+                 "deep": TOKENS["panel"]}
+        league = self._league_picker.currentText() or "NHL"
+        self._team_preview.setText(
+            f"<span style='font-size:26px;font-weight:900;'>"
+            f"{c['abbr']}</span>  "
+            f"<span style='font-size:19px;font-weight:800;'>{name}</span>"
+            f"<br><span style='font-size:12px;'>{league} \u00b7 your "
+            f"franchise from opening night \u00b7 Start Career below</span>")
+        self._team_preview.setStyleSheet(
+            f"background: {TOKENS['panel_alt']};"
+            f" color: {TOKENS['text_strong']};"
+            f" border: 1px solid {c['primary']};"
+            f" border-left: 8px solid {c['primary']};"
+            " border-radius: 8px; padding: 10px 14px;")
+
+    def _rebuild_team_grid(self, names):
+        clear_layout(self._team_grid)
+        self._team_buttons = {}
+        try:
+            from native_ui.team_colors import colors as _tc
+        except Exception:
+            _tc = None
+        # 3 cols: 4 clipped the right column at 1280 (lane J shot);
+        # 32 teams = 11 rows, still fits the tab height.
+        cols = 3
+        for i, name in enumerate(names):
+            c = _tc(name) if _tc else {"primary": TOKENS["accent"],
+                                       "abbr": name[:3].upper(),
+                                       "on_primary": "#fff"}
+            btn = QPushButton(f"{c['abbr']}  {name}")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setFixedHeight(32)
+            btn.setToolTip(name)
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {TOKENS['panel_alt']};"
+                f" color: {TOKENS['text']}; text-align: left;"
+                f" border: 1px solid {TOKENS['border_strong']};"
+                f" border-left: 6px solid {c['primary']};"
+                " border-radius: 6px; padding: 5px 8px; font-size: 12px;"
+                " font-weight: 700; }"
+                f"QPushButton:hover {{ border-color: {c['primary']}; }}"
+                f"QPushButton:checked {{ background: {c['primary']};"
+                f" color: {c['on_primary']};"
+                f" border-color: {c['primary']}; }}")
+            btn.clicked.connect(
+                lambda _c=False, n=name: self._select_team(n))
+            self._team_grid.addWidget(btn, i // cols, i % cols)
+            self._team_buttons[name] = btn
+        for col in range(cols):
+            self._team_grid.setColumnStretch(col, 1)
+        cur = self._team_combo.currentData()
+        if cur in self._team_buttons:
+            self._team_buttons[cur].setChecked(True)
+        self._update_team_preview(cur)
+
+    def _select_team(self, name):
+        idx = self._team_combo.findData(name)
+        if idx >= 0:
+            self._team_combo.setCurrentIndex(idx)  # fires preview/state
+        else:
+            self._update_team_preview(name)
 
     def _on_league_pills_changed(self):
         sel = self._league_pills.selected()
@@ -591,16 +850,12 @@ class SetupScreen(BaseScreen):
 
     def _rebuild_sim_detail(self):
         # clear
-        while self._sim_detail_box.count():
-            item = self._sim_detail_box.takeAt(0)
-            w = item.widget()
-            if w:
-                w.deleteLater()
+        clear_layout(self._sim_detail_box)
         self._sim_detail_combos = {}
         for lg in self._league_pills.selected():
             row = QHBoxLayout()
             lbl = QLabel(lg)
-            lbl.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+            style_text(lbl, "muted_blue", 13)
             lbl.setMinimumWidth(60)
             row.addWidget(lbl)
             combo = QComboBox()
@@ -624,20 +879,38 @@ class SetupScreen(BaseScreen):
                 random.randrange(self._team_combo.count()))
 
     def _populate_teams(self):
-        """Fill the team picker from the current league."""
+        """Fill the team picker with the CHOSEN league's teams.
+
+        Pre-generation names come from new_game_config.preview_team_names
+        (real NHL/AHL lists); the template league only holds NHL clubs,
+        so reading it unfiltered put NHL names under the AHL picker and
+        make_config silently substituted a different team."""
         try:
             self._team_combo.blockSignals(True)
             self._team_combo.clear()
-            league = getattr(self.game, "league", None)
-            teams = getattr(league, "teams", []) if league else []
-            for team in teams:
-                name = getattr(team, "team_name", str(team))
+            names = []
+            try:
+                import new_game_config as _ngs
+                names = _ngs.preview_team_names(
+                    self._league_picker.currentText() or "NHL")
+            except Exception:
+                names = []
+            if not names:
+                league = getattr(self.game, "league", None)
+                teams = getattr(league, "teams", []) if league else []
+                names = [getattr(t, "team_name", str(t)) for t in teams]
+            for name in names:
                 self._team_combo.addItem(name, name)
+            self._team_names = names
         finally:
             try:
                 self._team_combo.blockSignals(False)
             except Exception:
                 pass
+        try:
+            self._rebuild_team_grid(getattr(self, "_team_names", []))
+        except Exception as e:
+            print(f"[setup] team grid failed: {e}")
         self._update_start_state()
 
     # -- TAB: Advanced Setup ----------------------------------------------
@@ -647,10 +920,10 @@ class SetupScreen(BaseScreen):
         lay.setSpacing(8)
 
         head = QLabel("Advanced Configuration")
-        head.setStyleSheet("color: #ffffff; font-size: 20px; font-weight: 800;")
+        style_text(head, "text_strong", 20, 800)
         lay.addWidget(head)
         sub = QLabel("Fine-tune your hockey management experience.")
-        sub.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+        style_text(sub, "muted_blue", 13)
         lay.addWidget(sub)
 
         lay.addWidget(self._section_label("Presets"))
@@ -675,30 +948,19 @@ class SetupScreen(BaseScreen):
         self._opt_trade_diff.setCurrentText("Realistic")
         box.addWidget(self._opt_trade_diff)
         row.addLayout(box, 1)
-        box = QVBoxLayout()
-        box.addWidget(self._field_label("CPU GM intelligence"))
-        self._opt_cpu_iq = QComboBox()
-        self._opt_cpu_iq.addItems(["Low (Predictable)", "Medium (Balanced)",
-                                  "High (Challenging)", "Maximum (Ruthless)"])
-        self._opt_cpu_iq.setCurrentText("Medium (Balanced)")
-        box.addWidget(self._opt_cpu_iq)
-        row.addLayout(box, 1)
         lay.addLayout(row)
 
         lay.addWidget(self._section_label("Gameplay features"))
-        self._opt_intl = QCheckBox(
-            "International players — European leagues, juniors, prospects")
-        self._opt_intl.setChecked(True)
+        # NOTE: International players / Realistic progression /
+        # CPU GM intelligence / Season length controls were removed
+        # 2026-12-24: no engine consumer exists for them, so they
+        # were dead options promising effects that never happened.
         self._opt_no_pen = QCheckBox(
             "Start without cap penalties — clear real-life dead cap")
-        self._opt_prog = QCheckBox(
-            "Realistic progression — age curves and usage-based development")
-        self._opt_prog.setChecked(True)
         self._opt_composite = QCheckBox(
             "Composite ratings — show Chance Creation, Finishing, Skating…")
-        for cb in (self._opt_intl, self._opt_no_pen, self._opt_prog,
-                   self._opt_composite):
-            cb.setStyleSheet("color: #dbe4ff; font-size: 13px;")
+        for cb in (self._opt_no_pen, self._opt_composite):
+            style_text(cb, "accent_pale", 13)
             lay.addWidget(cb)
 
         lay.addStretch(1)
@@ -711,22 +973,17 @@ class SetupScreen(BaseScreen):
             self._opt_cap.setChecked(False)
             self._diff_pills.set_selected(["Rookie"])
             self._opt_trade_diff.setCurrentText("Very Easy")
-            self._opt_cpu_iq.setCurrentText("Low (Predictable)")
         elif name == "realistic":
             self._opt_fantasy.setChecked(False)
             self._opt_cap.setChecked(True)
-            self._diff_pills.set_selected(["Realistic"])
+            self._diff_pills.set_selected(["Professional"])
             self._opt_trade_diff.setCurrentText("Realistic")
-            self._opt_cpu_iq.setCurrentText("High (Challenging)")
             self._opt_fog.setChecked(True)
-            self._opt_prog.setChecked(True)
         elif name == "challenge":
             self._diff_pills.set_selected(["Hall of Fame"])
             self._opt_trade_diff.setCurrentText("Nearly Impossible")
-            self._opt_cpu_iq.setCurrentText("Maximum (Ruthless)")
             self._opt_cap.setChecked(True)
         elif name == "quick":
-            self._len_pills.set_selected(["Short Season (20 Games)"])
             self._db_pills.set_selected(["small"])
             self._diff_pills.set_selected(["Amateur"])
 
@@ -737,33 +994,47 @@ class SetupScreen(BaseScreen):
         lay.setSpacing(10)
 
         head = QLabel("Load Game")
-        head.setStyleSheet("color: #ffffff; font-size: 20px; font-weight: 800;")
+        style_text(head, "text_strong", 20, 800)
         lay.addWidget(head)
         sub = QLabel("Pick up right where you left off.")
-        sub.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+        style_text(sub, "muted_blue", 13)
         lay.addWidget(sub)
+        self._saves_dir_label = QLabel("")
+        style_text(self._saves_dir_label, "faint", 12)
+        self._saves_dir_label.setWordWrap(True)
+        lay.addWidget(self._saves_dir_label)
 
         self._save_list = QListWidget()
-        self._save_list.setStyleSheet(
-            "QListWidget { background: #141b33; border: 1px solid #2a3a5f;"
-            " border-radius: 8px; color: #dbe4ff; font-size: 13px; }"
-            "QListWidget::item { padding: 8px; }"
-            "QListWidget::item:selected { background: #243154; }")
+        # Save list inherits the shared theme list style.
+        # Beta22: double-click must load the row actually clicked, not
+        # whatever currentRow happens to hold.
         self._save_list.itemDoubleClicked.connect(
-            lambda item: self._load_selected_save())
+            lambda item: self._load_selected_save(
+                self._save_list.row(item)))
+        self._save_list.currentRowChanged.connect(
+            lambda _i: self._sync_load_buttons())
         lay.addWidget(self._save_list, 1)
         self._save_rows = []
+        # Visible outcome line: every Load/Delete click lands here even
+        # if a modal is missed -- beta22 "Load Selected dead, no
+        # feedback" must be impossible to repeat silently.
+        self._load_status = QLabel("")
+        style_text(self._load_status, "muted_blue", 13)
+        self._load_status.setWordWrap(True)
+        lay.addWidget(self._load_status)
 
         row = QHBoxLayout()
         load_btn = QPushButton("Load Selected")
         load_btn.setObjectName("primary-btn")
         load_btn.setCursor(Qt.PointingHandCursor)
-        load_btn.clicked.connect(self._load_selected_save)
+        load_btn.clicked.connect(lambda: self._load_selected_save())
         row.addWidget(load_btn)
+        self._load_btn = load_btn
         del_btn = QPushButton("Delete Selected")
         del_btn.setCursor(Qt.PointingHandCursor)
         del_btn.clicked.connect(self._delete_selected_save)
         row.addWidget(del_btn)
+        self._delete_save_btn = del_btn
         imp_btn = QPushButton("Import Save")
         imp_btn.setCursor(Qt.PointingHandCursor)
         imp_btn.clicked.connect(self._import_save)
@@ -773,109 +1044,205 @@ class SetupScreen(BaseScreen):
         return page
 
     def _refresh_save_list(self):
+        """Lane J: shared discovery (manual saves first, fallback
+        snapshots collapsed to one labelled Continue row), the actual
+        saves folder named on screen, and errors shown instead of a
+        bare "No saves found." that hid why."""
         self._save_list.clear()
         self._save_rows = []
+        err = ""
+        base = ""
         try:
-            from .save import _save_manager
+            from .save import _save_manager, discover_saves
             sm = _save_manager(self.game)
-            files = (sm.get_save_files() if sm else []) or []
-            for f in files:
-                if not isinstance(f, dict):
-                    continue
-                name = str(f.get("filename", ""))
-                team = str(f.get("team", "") or "")
-                date = str(f.get("game_date", "") or "")
+            rows, base, err = discover_saves(sm)
+            for f in rows:
+                name = str(f.get("label") or f.get("filename", ""))
+                mod = f.get("modified")
+                mod_s = (mod.strftime("%Y-%m-%d %H:%M")
+                         if hasattr(mod, "strftime") else str(mod or ""))
+                size_mb = (f.get("size") or 0) / 1048576.0
                 label = name
-                extra = " · ".join(x for x in (team, date) if x and x != "Unknown")
+                extra = " \u00b7 ".join(
+                    x for x in (mod_s, f"{size_mb:.1f} MB" if size_mb else "")
+                    if x)
                 if extra:
-                    label = f"{label}  ({extra})"
+                    label = f"{label}   ({extra})"
                 self._save_list.addItem(label)
                 self._save_rows.append(f)
+        except Exception as e:
+            err = f"Could not read saves: {e}"
+        try:
+            self._saves_dir_label.setText(
+                f"Saves folder: {base}" if base else "")
         except Exception:
             pass
         if not self._save_rows:
-            self._save_list.addItem("No saves found.")
+            self._save_list.addItem(
+                err or "No saves yet \u2014 start a career and it is "
+                       "saved automatically, or import a .hm save.")
+        else:
+            # Preselect the newest save so Load Selected is live on
+            # arrival (a click with no selection read as "dead").
+            self._save_list.setCurrentRow(0)
+        self._sync_load_buttons()
 
-    def _selected_save_row(self):
-        idx = self._save_list.currentRow()
+    def _sync_load_buttons(self):
+        has = self._selected_save_row() is not None
+        for btn in (getattr(self, "_load_btn", None),
+                    getattr(self, "_delete_save_btn", None)):
+            if btn is not None:
+                btn.setEnabled(has)
+
+    def _load_note(self, msg):
+        try:
+            self._load_status.setText(msg)
+        except Exception:
+            pass
+        print(f"[setup/load] {msg}")
+
+    def _selected_save_row(self, row=None):
+        idx = self._save_list.currentRow() if row is None else row
         if 0 <= idx < len(self._save_rows):
             return self._save_rows[idx]
         return None
 
-    def _load_selected_save(self):
-        s = self._selected_save_row()
+    @staticmethod
+    def _save_display_name(s):
+        """Real filename first; label only as a qualifier. The confirm
+        dialog naming a different string than the file it loads was a
+        beta22 defect."""
+        fname = str(s.get("filename", "") or "")
+        label = str(s.get("label", "") or "")
+        if label and fname and label != fname:
+            return f"{fname} ({label})"
+        return fname or label or "save"
+
+    def _resolve_row_path(self, sm, s):
+        """Try every reference shape the row carries, in order."""
+        from .save import _resolve_save_id
+        for ref in (s.get("filepath", ""), s.get("id", ""),
+                    s.get("filename", "")):
+            if ref:
+                path = _resolve_save_id(sm, ref)
+                if path and os.path.exists(path):
+                    return path
+        return None
+
+    def _load_selected_save(self, row=None):
+        # Whole handler guarded: an exception escaping a Qt slot is
+        # invisible in the packaged build -- that IS the dead button.
+        try:
+            self._load_selected_save_inner(row)
+        except Exception as e:
+            self._load_note(f"Load failed: {e}")
+            modal.warning(self, "Load Game", f"Load failed: {e}")
+
+    def _load_selected_save_inner(self, row=None):
+        s = self._selected_save_row(row)
         if not s:
-            QMessageBox.information(self, "Load Game", "Select a save first.")
+            self._load_note("Select a save first.")
+            modal.information(self, "Load Game", "Select a save first.")
             return
-        from .save import _save_manager, _resolve_save_id, _suppress_tk_popups
+        name = self._save_display_name(s)
+        self._load_note(f"Loading {name}\u2026")
+        from .save import _save_manager, _suppress_tk_popups
         sm = _save_manager(self.game)
         if sm is None:
-            QMessageBox.warning(self, "Load Game", "Save system unavailable.")
+            self._load_note("Save system unavailable.")
+            modal.warning(self, "Load Game", "Save system unavailable.")
             return
-        path = _resolve_save_id(sm, s.get("filepath", "") or s.get("id", ""))
-        if not path or not os.path.exists(path):
-            # fall back: match by filename in saves dir
-            path = None
+        path = self._resolve_row_path(sm, s)
         if not path:
-            QMessageBox.warning(self, "Load Game", "Save file not found.")
+            self._load_note(f"Save file not found: {name}")
+            modal.warning(
+                self, "Load Game",
+                f"Save file not found: {name}\n"
+                "It may have been moved or deleted outside the game.")
+            self._refresh_save_list()
             return
-        ans = QMessageBox.question(
+        ans = modal.question(
             self, "Load game",
-            f'Load "{s.get("filename", "")}"?',
+            f'Load "{name}"?',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ans != QMessageBox.Yes:
+            self._load_note("Load cancelled.")
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        err = ""
         try:
+            self._progress.start("Loading your career\u2026",
+                                 show_cancel=False)
+            self._progress.set_progress(
+                None, "Loading game",
+                "Rebuilding the league from your save \u2014 "
+                "this can take half a minute.")
             with _suppress_tk_popups():
                 ok = bool(sm.load_game(path))
         except Exception as e:
             ok = False
             err = str(e)
         finally:
+            try:
+                self._progress.stop()
+            except Exception:
+                pass
             QApplication.restoreOverrideCursor()
         if not ok:
-            QMessageBox.warning(self, "Load Game",
-                               "Load failed — the save may be from an "
-                               "incompatible version.")
+            detail = f" ({err})" if err else ""
+            self._load_note(f"Load failed: {name}{detail}")
+            modal.warning(self, "Load Game",
+                               "Load failed \u2014 the save may be from an "
+                               f"incompatible version.{detail}")
             return
+        self._load_note(f"Loaded {name}.")
         try:
             hook = getattr(self.game, "on_game_loaded", None)
             if callable(hook):
                 hook()
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[setup/load] on_game_loaded hook failed: {e}")
         self._stop_mp()
         self.main_window.refresh()
         self.main_window.show_screen("hub")
 
     def _delete_selected_save(self):
-        s = self._selected_save_row()
-        if not s:
-            return
-        from .save import _save_manager, _resolve_save_id, _saves_dir
-        sm = _save_manager(self.game)
-        path = _resolve_save_id(sm, s.get("filepath", "") or s.get("id", "")) if sm else None
-        if not path or not os.path.exists(path):
-            return
-        ans = QMessageBox.question(
-            self, "Delete save",
-            f'Delete "{s.get("filename", "")}" permanently?',
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
-        if ans != QMessageBox.Yes:
-            return
         try:
+            s = self._selected_save_row()
+            if not s:
+                self._load_note("Select a save first.")
+                modal.information(self, "Delete save",
+                                  "Select a save first.")
+                return
+            name = self._save_display_name(s)
+            from .save import _save_manager
+            sm = _save_manager(self.game)
+            path = self._resolve_row_path(sm, s) if sm else None
+            if not path:
+                self._load_note(f"Save file not found: {name}")
+                modal.warning(self, "Delete save",
+                              f"Save file not found: {name}")
+                self._refresh_save_list()
+                return
+            ans = modal.question(
+                self, "Delete save",
+                f'Delete "{name}" permanently?',
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if ans != QMessageBox.Yes:
+                self._load_note("Delete cancelled.")
+                return
             os.remove(path)
+            self._load_note(f"Deleted {name}.")
+            self._refresh_save_list()
         except Exception as e:
-            QMessageBox.warning(self, "Delete save", f"Delete failed: {e}")
-            return
-        self._refresh_save_list()
+            self._load_note(f"Delete failed: {e}")
+            modal.warning(self, "Delete save", f"Delete failed: {e}")
 
     def _import_save(self):
         from .save import _save_manager, _saves_dir
         sm = _save_manager(self.game)
         if sm is None:
-            QMessageBox.warning(self, "Import Save", "Save system unavailable.")
+            modal.warning(self, "Import Save", "Save system unavailable.")
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Import save", "",
@@ -888,10 +1255,10 @@ class SetupScreen(BaseScreen):
             dest = os.path.join(dest_dir, os.path.basename(path))
             shutil.copy2(path, dest)
         except Exception as e:
-            QMessageBox.warning(self, "Import Save", f"Import failed: {e}")
+            modal.warning(self, "Import Save", f"Import failed: {e}")
             return
         self._refresh_save_list()
-        QMessageBox.information(self, "Import Save", "Save imported.")
+        modal.information(self, "Import Save", "Save imported.")
 
     # -- TAB: Multiplayer -------------------------------------------------
     def _make_mp_tab(self):
@@ -900,11 +1267,11 @@ class SetupScreen(BaseScreen):
         lay.setSpacing(10)
 
         head = QLabel("Multiplayer")
-        head.setStyleSheet("color: #ffffff; font-size: 20px; font-weight: 800;")
+        style_text(head, "text_strong", 20, 800)
         lay.addWidget(head)
         sub = QLabel("Play with friends over your Radmin VPN / virtual LAN network. "
                      "One player hosts the canonical game; others join and claim teams.")
-        sub.setStyleSheet("color: #9fb0d0; font-size: 13px;")
+        style_text(sub, "muted_blue", 13)
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
@@ -913,14 +1280,7 @@ class SetupScreen(BaseScreen):
 
         # Host panel
         host_box = QGroupBox("Host a Game")
-        host_box.setStyleSheet(
-            "QGroupBox { color: #ffffff; font-size: 15px; font-weight: 700;"
-            " border: 1px solid #2a3a5f; border-radius: 8px; margin-top: 16px;"
-            " padding-top: 16px; padding-left: 10px; padding-right: 10px;"
-            " padding-bottom: 10px; }"
-            "QGroupBox::title { subcontrol-origin: margin; subcontrol-position:"
-            " top left; left: 12px; top: 2px; padding: 0 6px;"
-            " background-color: transparent; }")
+        # Group boxes inherit the shared theme style.
         hl = QVBoxLayout(host_box)
         hl.addWidget(self._field_label("Display name"))
         self._mp_host_name = QLineEdit()
@@ -932,7 +1292,7 @@ class SetupScreen(BaseScreen):
         self._mp_host_port.setMaxLength(5)
         hl.addWidget(self._mp_host_port)
         hint = QLabel("Friends join using your Radmin VPN IP address.")
-        hint.setStyleSheet("color: #5a6584; font-size: 12px;")
+        style_text(hint, "faint", 12)
         hint.setWordWrap(True)
         hl.addWidget(hint)
         host_btn = QPushButton("Host Game →")
@@ -941,14 +1301,14 @@ class SetupScreen(BaseScreen):
         host_btn.clicked.connect(self._mp_host_clicked)
         hl.addWidget(host_btn)
         self._mp_host_status = QLabel("")
-        self._mp_host_status.setStyleSheet("color: #9fb0d0; font-size: 12px;")
+        style_text(self._mp_host_status, "muted_blue", 12)
         self._mp_host_status.setWordWrap(True)
         hl.addWidget(self._mp_host_status)
         self._mp_lobby_box = QWidget()
         ll = QVBoxLayout(self._mp_lobby_box)
         ll.setContentsMargins(0, 0, 0, 0)
         lobby_head = QLabel("Lobby — connected GMs")
-        lobby_head.setStyleSheet("color: #dbe4ff; font-size: 13px; font-weight: 700;")
+        style_text(lobby_head, "accent_pale", 13, 700)
         ll.addWidget(lobby_head)
         self._mp_lobby_list = QListWidget()
         self._mp_lobby_list.setMaximumHeight(120)
@@ -965,7 +1325,6 @@ class SetupScreen(BaseScreen):
 
         # Join panel
         join_box = QGroupBox("Join a Game")
-        join_box.setStyleSheet(host_box.styleSheet())
         jl = QVBoxLayout(join_box)
         jl.addWidget(self._field_label("Host IP address"))
         self._mp_join_ip = QLineEdit()
@@ -986,7 +1345,7 @@ class SetupScreen(BaseScreen):
         join_btn.clicked.connect(self._mp_join_clicked)
         jl.addWidget(join_btn)
         self._mp_join_status = QLabel("")
-        self._mp_join_status.setStyleSheet("color: #9fb0d0; font-size: 12px;")
+        style_text(self._mp_join_status, "muted_blue", 12)
         self._mp_join_status.setWordWrap(True)
         jl.addWidget(self._mp_join_status)
         self._mp_claim_box = QWidget()
@@ -1059,8 +1418,7 @@ class SetupScreen(BaseScreen):
                 raise RuntimeError("save system unavailable")
 
             def _state_provider():
-                blob = gzip.compress(pickle.dumps(
-                    sm.create_save_data(), protocol=pickle.HIGHEST_PROTOCOL))
+                blob = sm.state_provider_blob()
                 return blob, str(getattr(self.game, "current_date", "")), "host-sync"
 
             def _get_teams():
@@ -1081,16 +1439,16 @@ class SetupScreen(BaseScreen):
                 pass
             self._mp_timer.start(2000)
             self._mp_poll()
-            QMessageBox.information(
+            modal.information(
                 self, "Multiplayer",
                 f"League started — welcome, Commissioner.\n"
                 f"Hosting on {', '.join(self._local_ips())}:{cfg['port']}")
         except OSError as e:
-            QMessageBox.warning(self, "Multiplayer",
+            modal.warning(self, "Multiplayer",
                                f"Could not bind port {cfg['port']}: {e}")
             return
         except Exception as e:
-            QMessageBox.warning(self, "Multiplayer", f"Host failed: {e}")
+            modal.warning(self, "Multiplayer", f"Host failed: {e}")
             return
         self.main_window.refresh()
         self.main_window.show_screen("hub")
@@ -1197,7 +1555,8 @@ class SetupScreen(BaseScreen):
         self._mp_join_status.setText("Host started — downloading game state…")
         QApplication.processEvents()
         try:
-            data = pickle.loads(gzip.decompress(bytes(save_bytes)))
+            from save_load_system import decode_save_bytes
+            data = decode_save_bytes(bytes(save_bytes))
         except Exception as e:
             self._mp_join_status.setText(f"Sync failed: {e}")
             return
@@ -1272,18 +1631,20 @@ class SetupScreen(BaseScreen):
             "injuries": self._opt_inj.isChecked(),
             "morale_system": self._opt_morale.isChecked(),
             "start_date": (self._date_pills.selected()
-                           or "September 1, 2024"),
-            "season_length": (self._len_pills.selected()
-                              or "Default (84 Games)"),
-            "difficulty": (self._diff_pills.selected() or "Professional"),
+                           or "September 1, 2026"),
+            "season_length": "Default (84 Games)",
+            "difficulty": (self._diff_pills.selected() or "Amateur"),
             "trade_difficulty": self._opt_trade_diff.currentText(),
-            "cpu_gm_intelligence": self._opt_cpu_iq.currentText(),
-            "international_players": self._opt_intl.isChecked(),
+            "cpu_gm_intelligence": "Medium (Balanced)",
+            "international_players": True,
             "start_without_cap_penalties": self._opt_no_pen.isChecked(),
-            "realistic_progression": self._opt_prog.isChecked(),
+            "realistic_progression": True,
             "show_composite_ratings": self._opt_composite.isChecked(),
             "playoff_format": (self._playoff_pills.selected() or "divisional"),
             "user_league": self._league_picker.currentText() or "NHL",
+            "scoring_rate": (self._scoring_slider.rate()
+                             if getattr(self, "_scoring_slider", None)
+                             else 1.0),
         }
 
     def _build_engine_settings(self, cfg):
@@ -1314,10 +1675,12 @@ class SetupScreen(BaseScreen):
             "start_without_cap_penalties": bool(cfg["start_without_cap_penalties"]),
             "realistic_progression": bool(cfg["realistic_progression"]),
             "show_composite_ratings": bool(cfg["show_composite_ratings"]),
+            "scoring_rate": float(cfg.get("scoring_rate", 1.0) or 1.0),
         }
-        # League selection -> DatabaseConfig (web parity via new_game_setup).
+        # League selection -> DatabaseConfig (web parity via new_game_config;
+        # pass4 lane D: logic extracted from the Tk wizard module).
         try:
-            _ngs = importlib.import_module("new_game_setup")
+            _ngs = importlib.import_module("new_game_config")
             wiz = _ngs.make_config(
                 mode="custom",
                 database_size=str(cfg["database_size"]).lower(),
@@ -1357,7 +1720,10 @@ class SetupScreen(BaseScreen):
         self._start_btn.setEnabled(has_team)
         self._quick_btn.setEnabled(teams_loaded)
         self._hint.setText(
-            "" if has_team else "Select a team to start your career.")
+            "Ready — Start Career, or tweak GM/Advanced first (optional)."
+            if has_team else
+            "Pick a team on the Choose Team tab — everything else has "
+            "sensible defaults. Or hit Quick Start.")
 
     def _quick_start(self):
         """Randomize GM profile and team, defaults, straight in (HTML parity)."""
@@ -1374,9 +1740,9 @@ class SetupScreen(BaseScreen):
             "salary_cap": True,
             "injuries": True,
             "morale_system": True,
-            "start_date": "September 1, 2024",
+            "start_date": "September 1, 2026",
             "season_length": "Default (84 Games)",
-            "difficulty": "Professional",
+            "difficulty": "Amateur",
             "trade_difficulty": "Realistic",
             "cpu_gm_intelligence": "Medium (Balanced)",
             "international_players": True,
@@ -1390,21 +1756,17 @@ class SetupScreen(BaseScreen):
             self._db_pills.set_selected(["default"])
             self._league_pills.set_selected(["NHL", "AHL"])
             self._rebuild_sim_detail()
-            self._date_pills.set_selected(["September 1, 2024"])
-            self._len_pills.set_selected(["Default (84 Games)"])
-            self._diff_pills.set_selected(["Professional"])
+            self._date_pills.set_selected(["September 1, 2026"])
+            self._diff_pills.set_selected(["Amateur"])
             self._playoff_pills.set_selected(["divisional"])
             self._opt_fog.setChecked(True)
             self._opt_fantasy.setChecked(False)
             self._opt_cap.setChecked(True)
             self._opt_inj.setChecked(True)
             self._opt_morale.setChecked(True)
-            self._opt_intl.setChecked(True)
             self._opt_no_pen.setChecked(False)
-            self._opt_prog.setChecked(True)
             self._opt_composite.setChecked(False)
             self._opt_trade_diff.setCurrentText("Realistic")
-            self._opt_cpu_iq.setCurrentText("Medium (Balanced)")
         except Exception:
             pass
         if not self._do_new_career(cfg):
@@ -1415,7 +1777,7 @@ class SetupScreen(BaseScreen):
     def _start_career(self):
         """Start a new career with the wizard's options."""
         if not self._team_combo.currentData():
-            QMessageBox.warning(self, "New Career", "Please select a team.")
+            modal.warning(self, "New Career", "Please select a team.")
             return
         if not self._do_new_career():
             return
@@ -1432,27 +1794,58 @@ class SetupScreen(BaseScreen):
         cfg = cfg or self._collect_config()
         team = cfg.get("team")
         if not team:
-            QMessageBox.warning(self, "New Career", "Please select a team.")
+            modal.warning(self, "New Career", "Please select a team.")
             return False
         settings = self._build_engine_settings(cfg)
 
-        dlg = QProgressDialog("Starting…", "Cancel", 0, 100, self)
-        dlg.setWindowTitle("Puck Dynasty — New Career")
-        dlg.setWindowModality(Qt.WindowModal)
-        dlg.setMinimumDuration(0)
-        # Programmatic dialog: never auto-close/reset on reaching 100%,
-        # or wasCanceled() misfires on the generation shim's final update.
-        dlg.setAutoClose(False)
-        dlg.setAutoReset(False)
-        dlg.setValue(0)
-        _install_qt_progress_shim(dlg)
+        # Pass11 defect 3: no modal QProgressDialog here -- the
+        # CareerProgressOverlay below is the single progress
+        # surface (incl. its Cancel button).
+        _install_qt_progress_shim()
+        _install_overlay(getattr(self, "_progress", None))
         try:
-            dlg.setLabelText("Generating league database…")
+            self._progress.start()
+            self._progress.set_progress(
+                None, "Generating league database",
+                f"{cfg.get('team')} \u00b7 {cfg.get('database_size')} "
+                f"database \u00b7 {', '.join(cfg.get('leagues') or [])}")
             QApplication.processEvents()
             self.game.apply_startup_settings(settings)
-            if dlg.wasCanceled():
+            if getattr(self._progress, "cancelled", False):
                 return False
-            dlg.setLabelText("Setting up your team…")
+            # Wire the wizard's gameplay options into the engine.
+            # apply_startup_settings only consumes database/fog/sim
+            # detail/scoring; difficulty, trade difficulty, salary
+            # cap, injuries, morale and composite ratings live in
+            # apply_all_game_settings, which the wizard never called
+            # -- those controls were dead. Translate label vocabularies
+            # (wizard "Professional"/"Nearly Impossible" vs engine
+            # "Veteran"/"Very Hard").
+            try:
+                _diff_map = {"Rookie": "Rookie", "Amateur": "Normal",
+                             "Professional": "Veteran",
+                             "Realistic": "Veteran",  # legacy configs
+                             "Hall of Fame": "Legend"}
+                _trade_map = {"Very Easy": "Easy", "Easy": "Easy",
+                              "Realistic": "Realistic", "Hard": "Hard",
+                              "Nearly Impossible": "Very Hard"}
+                self.game.apply_all_game_settings({
+                    "selected_team": settings.get("user_team") or team,
+                    "difficulty": _diff_map.get(
+                        cfg.get("difficulty"), "Normal"),
+                    "season_length": cfg.get("season_length"),
+                    "salary_cap": bool(cfg.get("salary_cap", True)),
+                    "injuries_enabled": bool(cfg.get("injuries", True)),
+                    "morale_system": bool(cfg.get("morale_system", True)),
+                    "trade_difficulty": _trade_map.get(
+                        cfg.get("trade_difficulty"), "Realistic"),
+                    "show_composite_ratings": bool(
+                        cfg.get("show_composite_ratings", False)),
+                })
+            except Exception as e:
+                print(f"[setup] apply_all_game_settings failed: {e}")
+            self._progress.set_progress(None, "Setting up your team",
+                                        str(team))
             QApplication.processEvents()
             self.game.set_user_team(settings.get("user_team") or team)
             # stash the GM profile for MP display + career screens
@@ -1461,29 +1854,102 @@ class SetupScreen(BaseScreen):
                 self.game.gm_name = cfg.get("gm_name") or "General Manager"
             except Exception:
                 pass
-            dlg.setLabelText("Starting game…")
-            dlg.setValue(95)
+            self._progress.set_progress(None, "Starting game",
+                                        "Schedule, camp and media")
             QApplication.processEvents()
             self.game.setup_new_game()
+            # Onboarding: dress the club immediately -- a new GM must
+            # not land on four empty lines (blind-lane quit point).
+            # No-op if the engine already set a lineup.
+            try:
+                from native_ui.screens.lines import auto_populate_team_lines
+                auto_populate_team_lines(
+                    getattr(self.game, "user_team", None))
+            except Exception as e:
+                print(f"[setup] auto-populate lines failed: {e}")
+            # Season start date: NEVER teleport current_date (that
+            # left a month of unplayed fixtures in the past). Sim
+            # real days caretaker-style to the chosen start; on a
+            # blocker FF stops and names it, landing on rep date.
+            self._ff_report = None
+            try:
+                import new_game_config as _ngs_ff
+
+                def _ff_progress(done, total, cur):
+                    self._progress.set_progress(
+                        int(100 * done / max(1, total)),
+                        "Simulating to start date",
+                        f"day {done}/{total} ({cur})")
+                    QApplication.processEvents()
+
+                QApplication.processEvents()
+                self._ff_report = _ngs_ff.fast_forward_to_start_date(
+                    self.game, cfg.get("start_date"),
+                    progress=_ff_progress)
+            except Exception as e:
+                print(f"[setup] start-date fast-forward failed: {e}")
+                self._ff_report = {"reached": False,
+                                   "blockers": [f"sim_error:{e}"],
+                                   "date": str(getattr(
+                                       self.game, "current_date", ""))}
+            # Lane J persist: a career that was played but never
+            # explicitly saved used to vanish ("No saves found" next
+            # launch). Save the fresh career now, named and findable.
+            try:
+                self._progress.set_progress(
+                    None, "Saving your career",
+                    "So Load Game always finds this career")
+                sm = getattr(self.game, "save_manager", None)
+                if sm is not None and getattr(self.game, "user_team", None):
+                    _tname = self.game.user_team.team_name.replace(" ", "_")
+                    if sm.save_game(f"{_tname}_career.hm"):
+                        print(f"[setup] initial career save: "
+                              f"{_tname}_career.hm")
+                    else:
+                        print("[setup] initial career save FAILED")
+            except Exception as e:
+                print(f"[setup] initial career save failed: {e}")
         except Exception as e:
             import traceback
             traceback.print_exc()
-            QMessageBox.warning(self, "New Career",
+            try:
+                self._progress.stop()
+            except Exception:
+                pass
+            modal.warning(self, "New Career",
                                f"Failed to start career:\n{e}")
             return False
         finally:
+            _install_overlay(None)
             _remove_qt_progress_shim()
             try:
-                dlg.close()
+                self._progress.stop()
             except Exception:
                 pass
         # sanity: the team must exist after generation
         if getattr(self.game, "user_team", None) is None:
-            QMessageBox.warning(
+            modal.warning(
                 self, "New Career",
                 "The selected team was not found after league generation.")
             return False
+        _rep = getattr(self, "_ff_report", None) or {}
+        if _rep and not _rep.get("reached"):
+            modal.warning(
+                self, "New Career",
+                "Could not simulate all the way to "
+                f"{cfg.get('start_date')}. Starting on "
+                f"{_rep.get('date') or self.game.current_date} "
+                "instead. Blockers: "
+                + (", ".join(str(b) for b in _rep.get("blockers") or [])
+                   or "unknown"))
         return True
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        try:
+            self._progress.setGeometry(self.rect())
+        except Exception:
+            pass
 
     # -- refresh -----------------------------------------------------------
     def refresh(self):

@@ -15,6 +15,7 @@ from .base import BaseScreen
 from .systems_common import (user_team, tone_color, explainer_label,
                              section_title, no_game_label, clear_layout)
 from .systems_common import systems_nav_bar
+from native_ui.theme import style_text
 
 
 class SystemsClutchScreen(BaseScreen):
@@ -128,8 +129,7 @@ class SystemsClutchScreen(BaseScreen):
         vcard.setObjectName("tile")
         vl = QVBoxLayout(vcard)
         vt = QLabel(label)
-        vt.setStyleSheet(
-            f"color: {tone_color(tone)}; font-size: 18px; font-weight: 700;")
+        style_text(vt, tone_color(tone), 18, 700)
         vb = QLabel(blurb)
         vb.setObjectName("tile-sub")
         vb.setWordWrap(True)
@@ -149,9 +149,7 @@ class SystemsClutchScreen(BaseScreen):
             row.setObjectName("tile")
             rl = QHBoxLayout(row)
             glyph = QLabel(self._SIGN_GLYPH[sign])
-            glyph.setStyleSheet(
-                f"color: {tone_color(self._SIGN_TONE[sign])}; "
-                "font-size: 20px;")
+            style_text(glyph, tone_color(self._SIGN_TONE[sign]), 20)
             glyph.setFixedWidth(28)
             glyph.setAlignment(Qt.AlignTop)
             txt = QVBoxLayout()

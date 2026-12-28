@@ -13,6 +13,7 @@ from .systems_common import (user_team, league_of, today_of, tone_color,
                              explainer_label, section_title, no_game_label,
                              clear_layout, pos_short, player_name,
                              systems_nav_bar, add_scroll_content)
+from native_ui.theme import style_text
 
 
 class SystemsConditionScreen(BaseScreen):
@@ -92,9 +93,7 @@ class SystemsConditionScreen(BaseScreen):
         crow = QHBoxLayout()
         for tier, n, tone in bits:
             lbl = QLabel(f"{tier}: {n}")
-            lbl.setStyleSheet(
-                f"color: {tone_color(tone)}; font-size: 14px; "
-                "font-weight: 700;")
+            style_text(lbl, tone_color(tone), 14, 700)
             crow.addWidget(lbl)
         crow.addStretch()
         gl.addLayout(crow)
@@ -104,9 +103,7 @@ class SystemsConditionScreen(BaseScreen):
             gl.addWidget(rl)
         if gassed:
             gl_lbl = QLabel("Needs a rest: " + ", ".join(gassed))
-            gl_lbl.setStyleSheet(
-                f"color: {tone_color('red')}; font-size: 13px; "
-                "font-weight: 600;")
+            style_text(gl_lbl, tone_color('red'), 13, 600)
             gl_lbl.setWordWrap(True)
             gl.addWidget(gl_lbl)
         content.addWidget(gcard)
