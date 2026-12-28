@@ -46,7 +46,16 @@ def _offer_cards(league, user_team):
                 continue
             nm = (f"{getattr(s, 'first_name', '')} "
                   f"{getattr(s, 'last_name', '')}").strip() or "A staffer"
+            try:
+                from people_systems import staff_market_profile
+                _market = staff_market_profile(s, team=user_team)
+                _market_label = _market["label"]
+                _travelling = _market["travelling_reputation"]
+            except Exception:
+                _market_label, _travelling = "", 0
             cards.append({
+                "market_label": _market_label,
+                "travelling_reputation": _travelling,
                 "staff_id": str(getattr(s, "id", "")),
                 "name": nm,
                 "role": getattr(getattr(s, "role", None),
@@ -93,6 +102,10 @@ def queue_user_renewal_message(league, user_team, app):
                 f"• {c['name']} — {c['role']}{ahl}, age {c['age']}, "
                 f"career standing {c['reputation']}/100, "
                 f"${c['salary']:,}/yr.")
+            if c.get("market_label"):
+                lines.append(f"  Market: {c['market_label']}. "
+                             "Let him walk and that reputation is "
+                             "available to every rival.")
         msg = EmailMessage(
             sender="Assistant GM",
             sender_type="Staff",
@@ -161,6 +174,11 @@ def apply_renewal_decision(league, staff_id, years):
         if pool is None:
             pool = []
             league.free_agent_staff = pool
+        try:
+            from people_systems import stamp_staff_departure
+            stamp_staff_departure(staff, team, reason="contract expired")
+        except Exception:
+            pass
         lines = gc._release_expired_staff(
             league, pool, team, tname, staff, None,
             walk_note="contract expired")

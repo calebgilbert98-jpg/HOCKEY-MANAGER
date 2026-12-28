@@ -12,30 +12,29 @@ through the eyes of its own scouting staff. Two independent axes:
 2. Perceived ranking (visible) -- consensus + team lists, built from
    scouted signals with noise.
 
-The team score mixes both:
+The team score mixes consensus with the club's OWN belief:
 
-    team_score = (1 - skill_w) * consensus_signal
-               + skill_w * true_signal_read
+    team_score = consensus_signal
+               + skill_w * belief_gap_pts
                + noise
 
 ``skill_w`` grows with scouting quality (0.05 for terrible departments
--> 0.45 for elite), and ``true_signal_read`` is the staff's read of the
-hidden gap between a prospect's true ceiling grade and his displayed
-grade: with probability ``read_p`` (0.10 for terrible scouts -> 0.85
-for elite) the staff's read lands on the true grade, otherwise they see
-only consensus. The gap is measured in ladder steps (true minus
-displayed) scaled to ranking points, so a hidden gem (true two steps
-above displayed, perceived mid-round) genuinely climbs a good scout's
-list -- ~2-3 rounds when read -- while a bad scout's list stays
-consensus+noise.
-
-Luck is in the mix by design -- probabilities, not gates:
-
-- Luck floor: even the worst departments keep skill_w = 0.05 and a 10%
-  read chance, so they very occasionally stumble into a late gem.
-- Luck ceiling: even the best departments keep a 15% miss chance per
-  prospect, so elite boards still whiff on gems sometimes.
-- No code path hard-gates an outcome to 0% or 100% for any tier.
+-> 0.45 for elite) and ``belief_gap_pts`` is the gap between the
+perceiving club's private potential-grade belief (its filed report /
+scout_belief_grades entry, via scouting_profiles.
+perceived_potential_grade) and the public consensus grade, in ladder
+steps scaled to ranking points. A club that has privately scouted a
+hidden gem above consensus lifts him on its own board only; a club
+with no private belief gets consensus + noise. (Pass-2 lane C: this
+replaces the old probabilistic true-grade read -- elite staff had an
+85% chance per prospect of reading the sealed true grade with no
+assignments/viewings behind it. Structural pass 3 lane B: building
+boards first runs bounded AI amateur scouting
+(scouting_profiles.ensure_ai_beliefs -- staff-budget coverage, shared
+consensus top-48 plus per-club rotation), so AI boards lift only
+prospects their staff actually covered and read above consensus.
+The user club is never filed for. Draft-quality calibration measured
+under either the true-read or the zero-belief model is invalidated.)
 
 Awareness (tight, perception-driven): nobody buries a famous name.
 Every elite prospect -- consensus top ELITE_TIER_SIZE, plus high-hype
@@ -49,11 +48,10 @@ shuffles the elite prospects among the top slots they occupy, so all 32
 teams agree the elite *names* belong up top but rank them 1st/5th/12th
 differently. Hidden elite (true ceiling elite, perceived mid-round, no
 flag) get no floor and no lock -- they are treated like any mid-round
-prospect, except good scouts' true-signal read lifts them meaningfully
-above consensus (never into the top 15; the lift is structurally
-capped). Obvious elite busts (high perceived, ordinary true) keep the
-awareness floor -- it is perception-driven -- while good scouts
-discount them in ordering via the true read.
+prospect, except a club whose private belief grades them above consensus
+lifts them on its own board. Obvious elite busts (high perceived,
+ordinary true) keep the awareness floor -- it is perception-driven
+-- while a club whose private belief is lower discounts them.
 
 Down the board, divergence grows with consensus rank (rank-dependent):
 picks ~15-90 get the normal scout-quality-scaled divergence; picks 90+
@@ -68,7 +66,7 @@ board (overall pick #k -> board[k-1]). Generated ONCE per draft, never
 per pick.
 
 Determinism: the module consumes the GLOBAL ``random`` RNG (gauss for
-scores, random() for true-signal reads, shuffle for elite ordering).
+scores, shuffle for elite ordering).
 Callers pin ``random.seed(...)`` before building; the same seed +
 league state always yields the same boards and reports. Generation is
 stream-neutral -- the global RNG state is snapshot on entry and
@@ -76,10 +74,9 @@ restored on exit -- so it never perturbs the rest of the sim's
 randomness (e.g. the draft-day trade market's probabilistic draws,
 which run downstream of draft setup).
 
-Fog of war: this module reads true_potential_grade only to model each
-staff's *perception* -- the grade itself is never surfaced. A team's
-own board/report is shown to the user; other teams' boards stay
-internal, and the true signal is never exposed directly.
+Fog of war: this module never reads true_potential_grade. Each board
+is built from the public consensus plus that club's own filed belief
+grade; other teams' boards stay internal.
 """
 
 import random
@@ -171,57 +168,25 @@ ANCHOR_WINDOW = 8
 ANCHOR_DAMP = 0.5
 
 
-# Skill-weighted true signal.
+# Skill-weighted belief gap (pass-2 lane C).
 #
 # Rationale: scouting must be REWARDED through the lists, not pure
-# luck. prospect_development.seed_true_potential deals every prospect a
-# hidden true_potential_grade (letter ladder F..A+); some mid/late
-# prospects secretly carry a higher true ceiling than their perceived
-# (consensus) value -- the Datsyuk/Zetterberg seeds. A team's list mixes
-# the perceived consensus signal with the staff's read of that hidden
-# gap:
+# luck -- but the reward must come from information the club actually
+# gathered. The lift is w * gap_pts where gap_pts is (the perceiving
+# club's private belief grade - public consensus grade) in ladder
+# steps scaled to ranking points (one step = class span / 11). No
+# private belief -> gap 0 -> consensus + noise. skill_w(q) =
+# 0.05 + 0.40 * clamp((q - 35) / 65, 0, 1): elite departments trust
+# their own read more. The old model read the SEALED true grade with
+# probability read_p(quality) per prospect regardless of assignments;
+# that calibration (gem lift rates, board-vs-truth correlation) is
+# invalidated and must be re-measured once AI clubs file beliefs.
 #
-#     team_score = (1 - skill_w) * consensus_pts
-#                + skill_w * true_read_pts
-#                + gauss(0, sigma)
-#
-# true_read_pts: with probability read_p(quality) the staff's read of
-# THIS prospect lands on his true grade; otherwise the staff sees only
-# consensus (read = consensus_pts, i.e. no lift). The read moves the
-# score by w * gap_pts, where gap_pts is (true grade - displayed grade)
-# in ladder steps scaled to ranking points (one step = class span /
-# 11). Ordinary prospects (true == displayed) have gap exactly 0, so
-# reads never move them -- their ordering stays pure consensus+noise,
-# and no grade->points mapping bias can leak in. A natural max gem
-# (+2 steps, the Datsyuk/Zetterberg tier) is worth ~2/11 of the class
-# span when read: an elite staff lifts him ~2-3 rounds above consensus,
-# never into the top 15 from mid-round.
-#
-# Calibration -- luck floor AND ceiling (probabilities, never gates):
-#   skill_w(q) = 0.05 + 0.40 * clamp((q - 35) / 65, 0, 1)
-#     q <= 35 -> 0.05  (luck floor: terrible departments still move a
-#                        whisper toward truth when they get a read)
-#     q = 90  -> ~0.39 (elite: a true "A" hidden at consensus ~#100
-#                        lifts ~30 slots when read)
-#     q = 100 -> 0.45
-#   read_p(q)  = 0.10 + 0.75 * clamp((q - 35) / 55, 0, 1)
-#     q <= 35 -> 0.10  (luck floor: bad scouts very occasionally
-#                        stumble into a gem -- right place, right time)
-#     q >= 90 -> 0.85  (luck ceiling: elite departments still miss
-#                        ~15% of prospects completely)
-#
-# No tier is hard-gated: every team has read_p strictly between 0 and 1
-# and skill_w > 0, so every outcome stays on the table for every team;
-# quality only shifts the odds.
 SKILL_W_FLOOR = 0.05
 SKILL_W_MAX = 0.45
 SKILL_W_BASE_Q = 35.0
-READ_P_FLOOR = 0.10
-READ_P_CEIL = 0.85
-READ_P_BASE_Q = 35.0
-READ_P_FULL_Q = 90.0
 
-# Letter ladder for true_potential_grade (mirrors
+# Letter ladder for potential grades (mirrors
 # prospect_development.POTENTIAL_LADDER; hardcoded to avoid an import).
 _GRADE_LADDER = ["F", "D", "D+", "C-", "C", "C+", "B-", "B", "B+",
                  "A-", "A", "A+"]
@@ -302,35 +267,25 @@ def _skill_weight(quality: float) -> float:
     return SKILL_W_FLOOR + (SKILL_W_MAX - SKILL_W_FLOOR) * t
 
 
-def _read_prob(quality: float) -> float:
-    """Per-prospect probability the staff's read lands on the true
-    grade: 0.10 (luck floor) at quality <= 35, 0.85 (luck ceiling) at
-    quality >= 90. Never 0 or 1."""
-    t = (quality - READ_P_BASE_Q) / (READ_P_FULL_Q - READ_P_BASE_Q)
-    t = max(0.0, min(1.0, t))
-    return READ_P_FLOOR + (READ_P_CEIL - READ_P_FLOOR) * t
+def _belief_gap_pts(prospect, team, pts_per_step: float) -> float:
+    """Private-belief gap in draft_ranking points: (perceiving club's
+    belief grade - public consensus grade) in ladder steps, scaled.
 
-
-def _true_gap_pts(prospect, pts_per_step: float) -> float:
-    """Hidden gap in draft_ranking points: (true grade - displayed grade)
-    in ladder steps, scaled to ranking points.
-
-    The hidden information is exactly what generation dealt on top of
-    the displayed grade (seed_true_potential's 0/+1/+2 bumps, the goalie
-    boom/bust pre-rolls). Ordinary prospects -- true == displayed --
-    have gap exactly 0, so reads never move them: their ordering stays
-    pure consensus+noise, and the grade->points mapping can carry no
-    systematic bias. Unparseable/missing grades -> 0."""
+    Belief resolution is scouting_profiles.perceived_potential_grade
+    (filed report -> scout_belief_grades[team_name] -> consensus), so
+    no private belief means gap exactly 0 and another club's scouting
+    can never move this board. Sealed true grade is never read.
+    Unparseable/missing grades -> 0."""
     try:
-        true_g = (getattr(prospect, "true_potential_grade", "")
-                  or "").strip().upper()
+        from scouting_profiles import perceived_potential_grade as _ppg
+        belief_g = _ppg(prospect, team=team)
         disp_g = (getattr(prospect, "potential_grade", "")
                   or "").strip().upper()
     except Exception:
         return 0.0
-    if true_g not in _GRADE_LADDER or disp_g not in _GRADE_LADDER:
+    if belief_g not in _GRADE_LADDER or disp_g not in _GRADE_LADDER:
         return 0.0
-    steps = _GRADE_LADDER.index(true_g) - _GRADE_LADDER.index(disp_g)
+    steps = _GRADE_LADDER.index(belief_g) - _GRADE_LADDER.index(disp_g)
     return steps * pts_per_step
 
 
@@ -361,11 +316,11 @@ def _elite_set(prospects, consensus_rank):
     return elite_ids, generational
 
 
-def build_team_boards(league) -> dict:
+def build_team_boards(league, exclude_team_names=()) -> dict:
     """Build every NHL team's draft board.
 
     Returns {team_name: [prospects in that team's order]}. Pipeline per
-    team: score = (1 - skill_w) * consensus + skill_w * true_read +
+    team: score = consensus + skill_w * belief_gap +
     rank-dependent noise -> sort -> awareness floor (elite prospects
     can't sit below AWARENESS_FLOOR) -> uniform shuffle of the elite prospects among the top slots they occupy (loose
     ordering: tight awareness, staff's own call on order) ->
@@ -383,12 +338,12 @@ def build_team_boards(league) -> dict:
     """
     _rng_state = random.getstate()
     try:
-        return _build_team_boards_inner(league)
+        return _build_team_boards_inner(league, exclude_team_names)
     finally:
         random.setstate(_rng_state)
 
 
-def _build_team_boards_inner(league) -> dict:
+def _build_team_boards_inner(league, exclude_team_names=()) -> dict:
     try:
         import trade_engine as te
         _team_needs = te.team_needs
@@ -424,6 +379,24 @@ def _build_team_boards_inner(league) -> dict:
 
     teams = [t for t in getattr(league, "teams", None) or []
              if getattr(t, "league_name", "") == "National Hockey League"]
+    # AI belief production (pass 3 lane B): bounded amateur assignments
+    # file each AI club's private grade beliefs BEFORE scoring, so the
+    # belief-gap lift below has something real to consume.  Idempotent
+    # per draft year (rebuilds file nothing new), seeded (global RNG
+    # stream-neutral), user club excluded inside ensure_ai_beliefs.
+    # Failure is logged, never silent consensus.
+    try:
+        from scouting_profiles import ensure_ai_beliefs
+        _season = (getattr(league, "draft_prospects_year", None)
+                   or getattr(league, "season_year", None))
+        ensure_ai_beliefs(teams, prospects, kind="amateur",
+                          season=_season,
+                          exclude_team_names=exclude_team_names)
+    except Exception:
+        import logging as _logging
+        _logging.getLogger(__name__).exception(
+            "AI amateur belief production failed; boards will price "
+            "consensus for uncovered clubs")
     boards = {}
     for team in teams:
         quality = scouting_quality(team)
@@ -432,7 +405,6 @@ def _build_team_boards_inner(league) -> dict:
         except Exception:
             needs = []
         w = _skill_weight(quality)
-        read_p = _read_prob(quality)
         scored = []
         for p in prospects:
             base = float(getattr(p, "draft_ranking", 0) or 0)
@@ -443,14 +415,11 @@ def _build_team_boards_inner(league) -> dict:
             crank = consensus_rank[id(p)]
             factor = _rank_factor(crank) * _anchor_damp(crank)
             sigma = _sigma_for(quality, is_goalie=(pos == "G")) * factor
-            # Skill-weighted true signal: the staff's read of the hidden
-            # gap between true ceiling and perceived value. With
-            # probability read_p the read lands on the true grade (the
-            # list moves w * gap toward truth); otherwise the staff sees
-            # only consensus. One uniform draw per (team, prospect) in
-            # fixed order keeps the RNG stream deterministic.
-            gap = _true_gap_pts(p, _pts_per_step)
-            lift = w * gap if random.random() < read_p else 0.0
+            # Skill-weighted belief gap: only this club's own filed
+            # belief moves its board off consensus (pass-2 lane C;
+            # sealed truth is never read here).
+            gap = _belief_gap_pts(p, team, _pts_per_step)
+            lift = w * gap
             score = base + lift + random.gauss(0.0, sigma)
             if pos in needs:
                 score += NEED_BUMP * factor
@@ -499,7 +468,8 @@ def _build_team_boards_inner(league) -> dict:
     return boards
 
 
-def build_draft_reports(league, draft_order) -> dict:
+def build_draft_reports(league, draft_order,
+                        exclude_team_names=()) -> dict:
     """Build every NHL team's pre-draft joint scouting report.
 
     Returns {team_name: {"team_name", "board", "projected_picks"}}.
@@ -517,7 +487,7 @@ def build_draft_reports(league, draft_order) -> dict:
     pick. Deterministic given a pinned global RNG seed (via
     build_team_boards).
     """
-    boards = build_team_boards(league)
+    boards = build_team_boards(league, exclude_team_names)
     owned = {}
     for overall, entry in enumerate(draft_order or [], 1):
         try:
@@ -539,12 +509,19 @@ def build_draft_reports(league, draft_order) -> dict:
 
 
 def team_rank_of(board_dict, team_name, prospect):
-    """1-based rank of a prospect on a team's board, or None."""
+    """1-based rank of a prospect on a team's board, or None.
+
+    Board entries may be prospect objects or raw prospect ids (the
+    session journal shape); both resolve -- an ID board must never
+    silently read as "not ranked" (pass 3 lane B)."""
     board = (board_dict or {}).get(team_name)
     if not board:
         return None
-    pid = getattr(prospect, "id", None)
+    pid = getattr(prospect, "id", prospect)
     for i, p in enumerate(board, 1):
-        if getattr(p, "id", None) == pid:
+        entry_id = getattr(p, "id", p)
+        if isinstance(p, dict):
+            entry_id = p.get("id", p.get("player_id"))
+        if entry_id is not None and str(entry_id) == str(pid):
             return i
     return None

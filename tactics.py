@@ -1401,8 +1401,18 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
     fam_raw = _get(team, "tactics_familiarity", 85)
     coach = _coach_for(team)
     prefs = ensure_coach_tactics(coach) if coach is not None else {}
+    # Cache key must cover EVERY input read below: the legacy sliders
+    # (setattr'd directly by the UI, no cache bust) and the roster
+    # (team_system_fit reads it; a trade changes fit under identical
+    # systems). Omitting either served stale multipliers indefinitely
+    # (differentiation gate 2026-12-24: slider sweep was flat).
     cache_key = (tuple(tk.get(c[0], "") for c in ALL_CATEGORIES),
-                 round(fam_raw, 1), tuple(sorted(prefs.items())))
+                 round(fam_raw, 1), tuple(sorted(prefs.items())),
+                 getattr(team, "tactic_even_strength", None),
+                 getattr(team, "tactic_power_play", None),
+                 getattr(team, "tactic_penalty_kill", None),
+                 tuple(getattr(p, "id", None)
+                       for p in (getattr(team, "roster", None) or [])))
     try:
         ck, cv = getattr(team, "_tactics_cache", (None, None))
         if ck == cache_key and isinstance(cv, dict):

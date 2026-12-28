@@ -153,6 +153,22 @@ def morale_target(staff: Any, team: Any = None,
                     t += RES_DRAG_LOW
                 elif wp <= RES_WP_MID_LOW:
                     t += RES_DRAG_MID
+        # Board/owner pressure (lane4): a board in crisis makes every
+        # chair feel temporary. ctx["board_confidence"] is supplied
+        # by game_manager for the user club; AI clubs pass nothing
+        # (their board pressure runs through ai_team_management).
+        _bc = (ctx or {}).get("board_confidence")
+        if _bc is not None:
+            try:
+                _bc = float(_bc)
+                if _bc < 20:
+                    t -= 8.0
+                elif _bc < 40:
+                    t -= 4.0
+                elif _bc >= 70:
+                    t += 3.0
+            except (TypeError, ValueError):
+                pass
         # Job security: does the GM still believe in him?
         trust = _num(staff, "gm_trust", 70.0)
         if trust < TRUST_LOW:

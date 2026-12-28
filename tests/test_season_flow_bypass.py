@@ -91,7 +91,12 @@ def make_screen():
 
 
 class DialogCapture:
-    """Capture QMessageBox statics so tests never block on a modal."""
+    """Capture QMessageBox statics so tests never block on a modal.
+
+    Beta11 integration: season_flow now calls modal.information, which
+    under PUCK_DYNASTY_NO_MODAL auto-skips QMessageBox entirely (by
+    design, logged) -- so capture at the modal layer too, or the
+    'Advanced' title never reaches the QMessageBox capture."""
 
     def __init__(self):
         self.titles = []
@@ -99,7 +104,18 @@ class DialogCapture:
     def __enter__(self):
         self._orig_info = QMessageBox.information
         self._orig_crit = QMessageBox.critical
+        from native_ui.dialogs import modal as _modal
+        self._modal = _modal
+        self._orig_modal_info = _modal.information
+        self._orig_modal_crit = _modal.critical
         cap = self
+
+        def _minfo(parent, title, text, *a, **k):
+            cap.titles.append(title)
+            return QMessageBox.Ok
+
+        _modal.information = _minfo
+        _modal.critical = _minfo
 
         def _info(*a, **k):
             cap.titles.append(a[1] if len(a) > 1 else "")
@@ -116,6 +132,8 @@ class DialogCapture:
     def __exit__(self, *exc):
         QMessageBox.information = self._orig_info
         QMessageBox.critical = self._orig_crit
+        self._modal.information = self._orig_modal_info
+        self._modal.critical = self._orig_modal_crit
         return False
 
 

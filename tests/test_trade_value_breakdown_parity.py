@@ -136,10 +136,22 @@ def main():
     print("== AC3: age-band continuity (no 22-23 hole) ==")
     def engine_only_age_mult(age):
         # Isolate the age-curve multiplier by comparing against a 30yo
-        # (1.0 band) with identical attributes.
-        a = make_player(age=age, ovr=76, potential_grade='F')
-        b = make_player(age=30, ovr=76, potential_grade='F')
-        return player_trade_value(a, team) / player_trade_value(b, team)
+        # (1.0 band) with identical attributes. Pin the scout-belief
+        # prior centre (prompt-pack lane C: belief shrinks toward an
+        # age/status prior, so displayed overall legitimately varies
+        # with age) -- AC3 is about the multiplier, not the belief.
+        import scouting_profiles as _sp
+        _orig_mu = _sp.belief_prior_mu
+        _sp.belief_prior_mu = lambda player: 75.0
+        _orig_pot = trade_engine._perceived_potential_bonus
+        trade_engine._perceived_potential_bonus = lambda *a, **k: 0.0
+        try:
+            a = make_player(age=age, ovr=76, potential_grade='F')
+            b = make_player(age=30, ovr=76, potential_grade='F')
+            return player_trade_value(a, team) / player_trade_value(b, team)
+        finally:
+            _sp.belief_prior_mu = _orig_mu
+            trade_engine._perceived_potential_bonus = _orig_pot
 
     for age, expected in ((21, 1.3), (22, 1.3), (23, 1.3), (24, 1.2),
                           (29, 1.2), (30, 1.0), (33, 0.8), (35, 0.5)):

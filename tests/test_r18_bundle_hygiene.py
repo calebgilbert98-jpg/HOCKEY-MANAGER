@@ -1,13 +1,20 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 """R18 bundle-hygiene tests.
 
-1. Spec allowlist completeness + Tk-freedom: recompute the static-import
-   closure of the native bundle inputs (the puck_dynasty_native entry
-   script + native_ui) and assert (a) the spec's _ENGINE_ALLOWLIST is
-   exactly that closure (minus the entry script itself, which PyInstaller
-   bundles directly), and (b) no closure module has any static import
-   (top-level OR deferred) of tkinter/customtkinter -- PyInstaller follows
-   deferred imports too, and the spec hard-excludes both libraries.
+1. Spec allowlist completeness + Tk-freedom (S1-2): recompute the closure
+   of the native bundle inputs (the puck_dynasty_native entry script +
+   native_ui) over static imports AND literal dynamic imports
+   (importlib.import_module("x") / __import__("x")) and assert (a) the
+   spec's _ENGINE_ALLOWLIST is exactly that closure (minus the entry
+   script, which PyInstaller bundles directly, and the legacy Tk "main"
+   module, a guarded optional fallback), and (b) no closure module has an
+   UNGUARDED module-level tkinter/customtkinter import -- guarded
+   try/except imports with stub bases are the S1-2 pattern, since the
+   spec hard-excludes both libraries.
+
+3. Bundle-simulation import test: in a subprocess with
+   tkinter/customtkinter import-blocked, import every dynamic-literal
+   target reachable from the bundle inputs.
 
 2. Differential test: buyout_math.buyout_schedule (the tkinter-free
    extraction) is behaviorally identical to windows.buyout_schedule
@@ -27,6 +34,31 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 _EXCLUDED = ("tkinter", "customtkinter")
+
+_TREE_CACHE = {}
+
+
+def _parse(path):
+    """Cached AST parse (game_manager/main are ~1MB; the closure walk
+    re-reads every module several times)."""
+    key = (path, os.path.getmtime(path))
+    if key not in _TREE_CACHE:
+        _TREE_CACHE[key] = ast.parse(open(path, encoding="utf-8").read())
+    return _TREE_CACHE[key]
+
+
+_PARENT_CACHE = {}
+
+
+def _parents(tree):
+    key = id(tree)
+    if key not in _PARENT_CACHE:
+        parent = {}
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                parent[id(child)] = node
+        _PARENT_CACHE[key] = parent
+    return _PARENT_CACHE[key]
 
 
 # ---------------------------------------------------------------------------
@@ -73,7 +105,7 @@ def _iter_local_modules():
 def _static_imports(path, modname):
     """Literal import targets (import X / from X import). importlib calls
     with non-literal args are invisible to PyInstaller and ignored here."""
-    tree = ast.parse(open(path, encoding="utf-8").read())
+    tree = _parse(path)
     pkg = modname.rpartition(".")[0] if "." in modname else ""
 
     def _abs(name, level):
@@ -108,7 +140,7 @@ def _tk_import_lines(path):
       ImportError, e.g. the R18 lazy-import pattern) are intentional and
       allowed.
     """
-    tree = ast.parse(open(path, encoding="utf-8").read())
+    tree = _parse(path)
     # Collect Try nodes whose handlers catch ImportError (guarded regions).
     guarded = set()
     for node in ast.walk(tree):
@@ -127,11 +159,7 @@ def _tk_import_lines(path):
                     guarded.add(id(node))
                     break
 
-    # Map each node to its enclosing Try (if guarded).
-    parent = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parent[id(child)] = node
+    parent = _parents(tree)
 
     def _is_guarded(node):
         cur = node
@@ -143,12 +171,21 @@ def _tk_import_lines(path):
 
     hits = []
     for node in ast.walk(tree):
+        # S1-2: guarded (try/except) module-level imports and deferred
+        # function-level imports are safe in the bundle -- the former
+        # fall back to stub bases, the latter only run on Tk UI paths
+        # the native UI never takes. Unguarded module-level imports
+        # raise at import time in the exe: those are the offenders.
         if isinstance(node, ast.Import):
             for a in node.names:
-                if a.name.split(".")[0] in _EXCLUDED:
+                if (a.name.split(".")[0] in _EXCLUDED
+                        and not _is_guarded(node)
+                        and _is_module_level(tree, node)):
                     hits.append(node.lineno)
         elif isinstance(node, ast.ImportFrom):
-            if (node.module or "").split(".")[0] in _EXCLUDED:
+            if ((node.module or "").split(".")[0] in _EXCLUDED
+                    and not _is_guarded(node)
+                    and _is_module_level(tree, node)):
                 hits.append(node.lineno)
         elif isinstance(node, ast.Call):
             func = node.func
@@ -177,10 +214,7 @@ def _tk_import_lines(path):
 
 def _is_module_level(tree, target):
     """True if target is at module level (not inside a FunctionDef)."""
-    parent = {}
-    for node in ast.walk(tree):
-        for child in ast.iter_child_nodes(node):
-            parent[id(child)] = node
+    parent = _parents(tree)
     cur = target
     while id(cur) in parent:
         cur = parent[id(cur)]
@@ -189,21 +223,60 @@ def _is_module_level(tree, target):
     return True
 
 
+_DYNAMIC_EXCLUDED = {"main"}  # legacy Tk GUI; guarded fallback only
+
+
+def _dynamic_imports(path):
+    """Literal dynamic-import targets: importlib.import_module("x") and
+    __import__("x"). Non-literal args are invisible here and to
+    PyInstaller alike."""
+    tree = _parse(path)
+    out = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Name) and func.id == "__import__") or (
+                isinstance(func, ast.Attribute)
+                and func.attr == "import_module"):
+            out.append(node.args[0].value)
+    return out
+
+
+def _resolve(mods, imp):
+    cand = imp
+    while cand:
+        if cand in mods:
+            return cand
+        cand = cand.rpartition(".")[0]
+    return None
+
+
 def _closure(mods, roots):
     seen, stack = set(), list(roots)
     while stack:
         m = stack.pop()
-        if m in seen or m not in mods:
+        if m in seen or m not in mods or m in _DYNAMIC_EXCLUDED:
             continue
         seen.add(m)
-        for imp in _static_imports(mods[m], m):
-            cand = imp
-            while cand:
-                if cand in mods and cand not in seen:
-                    stack.append(cand)
-                    break
-                cand = cand.rpartition(".")[0]
+        for imp in (_static_imports(mods[m], m)
+                    + _dynamic_imports(mods[m])):
+            cand = _resolve(mods, imp)
+            if cand and cand not in seen:
+                stack.append(cand)
     return seen
+
+
+def _dynamic_targets(mods, closure):
+    targets = set()
+    for m in closure:
+        for imp in _dynamic_imports(mods[m]):
+            cand = _resolve(mods, imp)
+            if cand and cand not in _DYNAMIC_EXCLUDED:
+                targets.add(cand)
+    return targets
 
 
 def _spec_allowlist():
@@ -222,7 +295,7 @@ def _spec_allowlist():
 # 1. Allowlist completeness + Tk-freedom
 # ---------------------------------------------------------------------------
 
-def test_allowlist_matches_static_closure():
+def test_allowlist_matches_static_and_dynamic_closure():
     mods = _iter_local_modules()
     roots = {"puck_dynasty_native"}
     roots.update(m for m in mods
@@ -238,7 +311,7 @@ def test_allowlist_matches_static_closure():
     )
 
 
-def test_no_closure_module_statically_imports_excluded_libs():
+def test_no_closure_module_unguardedly_imports_excluded_libs():
     mods = _iter_local_modules()
     roots = {"puck_dynasty_native"}
     roots.update(m for m in mods
@@ -353,3 +426,42 @@ def test_buyout_math_importable_with_tkinter_blocked():
         assert len(rows) == 6
     finally:
         builtins.__import__ = real_import
+
+
+def test_dynamic_targets_import_with_tk_blocked():
+    """Bundle simulation (S1-2): every literal dynamic-import target
+    reachable from the native bundle inputs must import with
+    tkinter/customtkinter blocked, exactly as in the exe. Runs in a
+    subprocess so already-imported modules cannot mask a failure."""
+    import json
+    import subprocess
+    mods = _iter_local_modules()
+    roots = {"puck_dynasty_native"}
+    roots.update(m for m in mods
+                 if m == "native_ui" or m.startswith("native_ui."))
+    closure = _closure(mods, roots)
+    targets = sorted(_dynamic_targets(mods, closure))
+    assert "popup_system" in targets  # day-gate pending items
+    code = (
+        "import builtins, importlib, json, sys\n"
+        "sys.path.insert(0, %r)\n"
+        "_real = builtins.__import__\n"
+        "def _blocked(name, *a, **k):\n"
+        "    if name.split('.')[0] in ('tkinter', 'customtkinter'):\n"
+        "        raise ImportError('blocked ' + name)\n"
+        "    return _real(name, *a, **k)\n"
+        "builtins.__import__ = _blocked\n"
+        "fails = {}\n"
+        "for t in json.loads(%r):\n"
+        "    try:\n"
+        "        importlib.import_module(t)\n"
+        "    except Exception as e:\n"
+        "        fails[t] = type(e).__name__ + ': ' + str(e)\n"
+        "print(json.dumps(fails))\n"
+        "sys.exit(1 if fails else 0)\n"
+    ) % (REPO_ROOT, json.dumps(targets))
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0, (
+        f"dynamic targets failing bundle-sim import: {proc.stdout} "
+        f"{proc.stderr[-2000:]}")

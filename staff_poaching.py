@@ -81,7 +81,13 @@ def _candidate_lane(s, offered_hc: bool):
         if not is_staff_expiring(s):
             return None
         role = _role_value(s)
-        rep = int(getattr(s, "reputation", 0) or 0)
+        # Reputation travels: a coach whose standing was earned at a
+        # previous club is still poachable after a cold start here.
+        try:
+            from people_systems import travelling_reputation
+            rep = int(travelling_reputation(s))
+        except Exception:
+            rep = int(getattr(s, "reputation", 0) or 0)
         ambition = str(getattr(s, "ambition", "") or "")
         if (offered_hc and role in _CLIMB_LANES
                 and rep >= _CLIMB_REP_FLOOR and ambition == "climb"):
@@ -100,7 +106,11 @@ def _accepts(s, lane, poacher_rep: int) -> bool:
     prestige edge to pry a staffer loose."""
     try:
         ambition = str(getattr(s, "ambition", "") or "")
-        rep = int(getattr(s, "reputation", 50) or 50)
+        try:
+            from people_systems import travelling_reputation
+            rep = int(travelling_reputation(s))
+        except Exception:
+            rep = int(getattr(s, "reputation", 50) or 50)
         if lane == "climb":
             p = 0.65 + (0.15 if ambition == "climb" else 0.0)
         else:  # lateral
@@ -177,11 +187,26 @@ def offseason_staff_poach(league, user_team=None) -> list:
                     except Exception:
                         pass
                     try:
-                        s.contract_years = random.randint(2, 4)
-                        s.salary = int(
-                            getattr(s, "salary", 0) or 0) * 6 // 5
+                        # Market-priced move: travelling reputation +
+                        # fit for the poacher's roster set term/money,
+                        # and his portfolio is stamped before he leaves.
+                        from people_systems import (
+                            staff_market_profile, stamp_staff_departure)
+                        stamp_staff_departure(s, rival, reason="poached")
+                        _profile = staff_market_profile(
+                            s, team=poacher,
+                            base_ask=int(getattr(s, "salary", 0) or 0))
+                        s.contract_years = int(
+                            _profile["recommended_term"])
+                        s.salary = int(_profile.get("adjusted_ask")
+                                       or getattr(s, "salary", 0) or 0)
                     except Exception:
-                        pass
+                        try:
+                            s.contract_years = random.randint(2, 4)
+                            s.salary = int(
+                                getattr(s, "salary", 0) or 0) * 6 // 5
+                        except Exception:
+                            pass
                     try:
                         poacher.staff.append(s)
                     except Exception:

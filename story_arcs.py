@@ -766,11 +766,8 @@ def deliver_followups(app: Any, game_date: date) -> int:
         if add is None:
             return 0
         ledger = get_ledger(app)
-        rng = random.Random()
-        try:
-            rng.seed(hash((str(game_date), "story_arcs")))
-        except Exception:
-            pass
+        from rng_state import stable_seed as _stable_seed
+        rng = random.Random(_stable_seed(str(game_date), "story_arcs"))
         for arc in ledger.resolved_arcs():
             try:
                 f = arc.get("facts") or {}
