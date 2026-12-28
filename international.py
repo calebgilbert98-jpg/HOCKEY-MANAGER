@@ -802,7 +802,7 @@ def announce_olympics(app: Any, year: int,
                       ) -> Optional[str]:
     """Feb 9: pick nations, coaches, and rosters; store the prep for
     medal day. Returns the announcement story (None if no tournament)."""
-    rng = rng or random.Random()
+    rng = rng or random  # career stream (rng_state.py)
     nations, rosters, coach_map = _prepare(app, year, "olympics",
                                            worlds=False, rng=rng)
     if not nations:
@@ -896,7 +896,7 @@ def resolve_olympics(app: Any, year: int,
                      rng: Optional[random.Random] = None
                      ) -> Optional[Dict[str, Any]]:
     """Feb 22 (medal day): resolve the announced tournament."""
-    rng = rng or random.Random()
+    rng = rng or random  # career stream (rng_state.py)
     league = getattr(app, "league", None)
     if league is None:
         return None
@@ -925,7 +925,7 @@ def resolve_olympics(app: Any, year: int,
 def _hold(app: Any, year: int, event: str, title: str, worlds: bool,
           injury_pct: float, max_injury_games: int,
           rng: Optional[random.Random] = None) -> Optional[Dict[str, Any]]:
-    rng = rng or random.Random()
+    rng = rng or random  # career stream (rng_state.py)
     if event == "olympics":
         # Announce then resolve (single-day path: QA, old callers).
         if announce_olympics(app, year, rng) is None:

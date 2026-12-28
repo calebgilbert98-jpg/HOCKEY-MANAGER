@@ -102,9 +102,11 @@ def eligible_for_ir(player: Any) -> Tuple[bool, str]:
 def eligible_for_ltir(player: Any) -> Tuple[bool, str]:
     """Can this player go on LTIR? (injured, >= LTIR_MIN_GAMES remaining)."""
     try:
-        ok, reason = eligible_for_ir(player)
-        if not ok:
-            return False, reason
+        # IR -> LTIR upgrade is legal (real NHL); only LTIR itself blocks.
+        if ir_status_of(player) == "LTIR":
+            return False, "Already on LTIR."
+        if not bool(getattr(player, "is_injured", False)):
+            return False, "Player is not injured."
         remaining = int(getattr(player, "games_remaining_injured", 0) or 0)
         if remaining < LTIR_MIN_GAMES:
             return False, (
@@ -163,12 +165,16 @@ def place_on_ltir(team: Any, player: Any, current_date: Any = None) -> Tuple[boo
         if player not in roster:
             return False, "Player is not on the NHL roster."
         # Track cap space at placement for correct relief calculation
-        # (relief = max(0, hit - space_at_placement), per CBA)
+        # (relief = max(0, hit - space_at_placement), per CBA), on the
+        # day-gate basis: effective ceiling (cap + existing LTIR pool)
+        # minus gate charge (buried/dead counted, fillers exempt, wire
+        # at expected buried). The old roster-salaries-only read minted
+        # phantom relief when fillers/wire players inflated the roster
+        # sum, and understated relief when dead cap ate the room.
         try:
             import salary_cap_system as _scs
-            cap = int(getattr(team, "salary_cap", _scs.DEFAULT_CAP) or _scs.DEFAULT_CAP)
-            total_hit = sum(_player_cap_hit(p) for p in roster)
-            space = max(0, cap - total_hit)
+            space = max(0, int(_scs.effective_ceiling(team) or 0)
+                        - int(_scs.gate_charge(team) or 0))
             player.ltir_space_at_placement = space
         except Exception:
             player.ltir_space_at_placement = 0
@@ -182,8 +188,11 @@ def place_on_ltir(team: Any, player: Any, current_date: Any = None) -> Tuple[boo
 def ltir_players(team: Any) -> List[Any]:
     """All players on LTIR (for the relief pool). Never raises."""
     try:
-        return [p for p in (getattr(team, "roster", None) or [])
-                if is_on_ltir(p)]
+        out, seen = [], set()
+        for p in (getattr(team, "roster", None) or []):
+            if is_on_ltir(p) and id(p) not in seen:
+                seen.add(id(p)); out.append(p)
+        return out
     except Exception:
         return []
 
@@ -191,8 +200,11 @@ def ltir_players(team: Any) -> List[Any]:
 def ir_players(team: Any) -> List[Any]:
     """All players on regular IR. Never raises."""
     try:
-        return [p for p in (getattr(team, "roster", None) or [])
-                if is_on_ir(p)]
+        out, seen = [], set()
+        for p in (getattr(team, "roster", None) or []):
+            if is_on_ir(p) and id(p) not in seen:
+                seen.add(id(p)); out.append(p)
+        return out
     except Exception:
         return []
 
@@ -230,7 +242,7 @@ def is_compliant_with_ltir(team: Any) -> bool:
     """True when total cap charge fits under cap + LTIR relief."""
     try:
         import salary_cap_system as _scs
-        return int(_scs.compliance_charge(team) or 0) <= effective_cap_ceiling(team)
+        return int(_scs.gate_charge(team) or 0) <= effective_cap_ceiling(team)
     except Exception:
         return True
 
@@ -246,13 +258,17 @@ def can_activate_from_ltir(team: Any, player: Any) -> Tuple[bool, str]:
             return False, "Player is not on LTIR."
         import salary_cap_system as _scs
         hit = _player_cap_hit(player)
-        pool_after = max(0, ltir_relief(team) - hit)
+        # Only his relief CONTRIBUTION (hit - space at placement)
+        # leaves the pool, not his full hit.
+        _contrib = max(0, hit - int(
+            getattr(player, "ltir_space_at_placement", 0) or 0))
+        pool_after = max(0, ltir_relief(team) - _contrib)
         try:
             cap = int(getattr(team, "salary_cap", _scs.DEFAULT_CAP)
                       or _scs.DEFAULT_CAP)
         except Exception:
             cap = 88_000_000
-        charge = int(_scs.compliance_charge(team) or 0)
+        charge = int(_scs.gate_charge(team) or 0)  # fillers exempt
         if charge <= cap + pool_after:
             return True, ""
         short = charge - (cap + pool_after)
@@ -274,10 +290,14 @@ def _ltir_activation_shortfall(team: Any, player: Any) -> int:
         return 0
     try:
         hit = _player_cap_hit(player)
-        pool_after = max(0, ltir_relief(team) - hit)
+        # Only his relief CONTRIBUTION (hit - space at placement)
+        # leaves the pool, not his full hit.
+        _contrib = max(0, hit - int(
+            getattr(player, "ltir_space_at_placement", 0) or 0))
+        pool_after = max(0, ltir_relief(team) - _contrib)
         cap = int(getattr(team, "salary_cap", _scs.DEFAULT_CAP)
                   or _scs.DEFAULT_CAP)
-        charge = int(_scs.compliance_charge(team) or 0)
+        charge = int(_scs.gate_charge(team) or 0)  # fillers exempt
         return max(0, charge - (cap + pool_after))
     except Exception:
         return 0

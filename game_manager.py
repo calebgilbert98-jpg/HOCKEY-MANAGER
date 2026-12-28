@@ -21,6 +21,10 @@ from game_classes import (
 )
 from game_classes import debug_print
 from player_development_system import PlayerDevelopmentEngine
+try:
+    from quick_sim import roll_game_injury
+except Exception:
+    roll_game_injury = lambda team: None
 
 try:
     from database_manager import initialize_game_database
@@ -65,18 +69,84 @@ def _blockers_app():
     return None
 
 
+def release_allocator_memory():
+    """Return freed arenas to the OS after bulk transients (save/load
+    serialization, monthly prune). Retained state is untouched; this
+    only stops the allocator ratcheting RSS up season over season
+    (P8 lane B: fresh load of a season-10 save = ~500MB RSS vs
+    ~1.27GB live in the soak process). Never raises."""
+    try:
+        import gc as _gc
+        _gc.collect()
+    except Exception:
+        pass
+    try:
+        import ctypes as _ct
+        _ct.CDLL("libc.so.6").malloc_trim(0)  # glibc only
+    except Exception:
+        pass  # Windows: pymalloc arenas release when empty; caps below
+              # are what keep fragmentation (and RSS) bounded there.
+
+
+def _career_noop(*a, **k):
+    """Module-level no-op for the headless career shim. Must NOT be a
+    closure: a local function on career.board/profile made the live
+    graph unpicklable (plain-data sweep, playtest 2026-12-24)."""
+    return None
+
+
 class GameManager:
-    RESULTS_HISTORY_CAP = 4000   # ~3 seasons of games
+    # ~1.2 seasons of games (1,344 regular + ~105 playoff score
+    # rows): current season always fully retained, prior season
+    # rolls off. Was 4,000 (~3 seasons, 4,040-4,268 retained in the
+    # P8 soaks) -- score rows + date/matchup indexes were pure
+    # retention weight; season history lives in league_history /
+    # player season_history, not here.
+    RESULTS_HISTORY_CAP = 1600
+    # Heavy per-game detail (game_stats/event_log/toi/fatigue/lines,
+    # ~13KB raw/result) kept only for the most recent results --
+    # replay window. Older results keep score/teams/three_stars.
+    RESULTS_DETAIL_KEEP = 256
     RESULTS_TRIM_BATCH = 500
     NEWS_HISTORY_CAP = 1000
     NEWS_TRIM_BATCH = 200
+    # Lane B RSS caps (monthly prune): append-only logs with no
+    # almanac reader. practice_history had NO readers at all and grew
+    # ~40 entries/team/season forever (392/team by season 10);
+    # trade listings kept every closed listing ever (2,485 by S10,
+    # 13.8MB) though only open ones are read; the anti-flip
+    # trade_ledger is only ever read for the current season.
+    PRACTICE_HISTORY_KEEP = 60
+    CLOSED_LISTINGS_KEEP = 200
     """Manages the overall game state, including setup and season progression."""
 
     def __init__(self, league_name="EHM Clone Hockey League"):
         self.league = League(league_name)
         self.league.set_game_manager(self)  # Set reference for database access
+        self.scoring_rate = 1.0  # Dec23 scoring slider, league rule
+        try:
+            from scoring_balance import resolve_scoring_rate, set_active_scoring_rate
+            import json as _json, os as _os
+            _settings = {}
+            try:
+                with open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "settings.json")) as _fh:
+                    _settings = _json.load(_fh)
+            except Exception:
+                _settings = {}
+            self.scoring_rate = resolve_scoring_rate(_settings)
+            self.league.scoring_rate = self.scoring_rate
+            set_active_scoring_rate(self.scoring_rate)
+        except Exception:
+            try:
+                self.league.scoring_rate = 1.0
+            except Exception:
+                pass
         self.user_team = None
         self.startup_settings = None
+        # Career RNG seed (rng_state.py): set by apply_startup_settings
+        # (settings seed or generated entropy seed) or by save load.
+        # The global random stream it seeds is persisted in saves.
+        self.rng_seed = None
         # Item 7: set when the human club still needs its mandatory
         # captaincy choice but no display exists to ask (headless new-game
         # setup). The GUI raises the blocker on startup and clears it.
@@ -152,6 +222,11 @@ class GameManager:
         # Phase 2 systems (ported from HockeyManagerGUI._initialize_phase2_systems)
         self.memory_optimizer = None
         self.lazy_manager = None
+        # db_manager/database_manager are set in setup_new_game; default
+        # them here so _run_phase2_maintenance (monthly) and any
+        # pre-setup/load path don't AttributeError on the alias.
+        self.database_manager = None
+        self.db_manager = None
 
         # --- Attributes referenced by moved sim methods (safe defaults) ---
         self._abort_day_sim = False
@@ -200,8 +275,7 @@ class GameManager:
         # let the monthly board review and first-run blocks run cleanly
         # headless instead of AttributeError-ing into the outer except.
         from types import SimpleNamespace as _SN
-        def _noop(*a, **k):
-            return None
+        _noop = _career_noop
         self.career = _SN(
             prompts_enabled=False,
             board=_SN(
@@ -217,6 +291,28 @@ class GameManager:
                 owner=_SN(label="Board"),
             ),
             profile=_SN(record_result=_noop),
+            # Training plain-data: weekly_effects() callers (development
+            # rate, weekly tick) AttributeError'd x59 headless because
+            # the shim had no training at all. Neutral effects = the
+            # Balanced Week defaults TrainingSystem would return.
+            training=_SN(
+                schedule={},
+                preset_name="Balanced Week",
+                weekly_effects=lambda: {
+                    "development_mult": 1.0,
+                    "injury_risk_mult": 1.0,
+                    "morale_delta": 0,
+                    "notes": [],
+                },
+                set_preset=_noop,
+                set_unit=_noop,
+            ),
+            press_history=[],
+            youth_history=[],
+            last_intake_year=0,
+            intake_preview_sent=0,
+            career_start_date="",
+            sack_announced=False,
         )
         self.dashboard = None  # UI shim: headless has no dashboard
         self._season_end_handled_year = None
@@ -240,10 +336,9 @@ class GameManager:
         if self._ai_manager is None:
             from ai_team_management import AITeamManager
             self._ai_manager = AITeamManager()
-            # Initialize strategies for all teams (excluding user team)
-            if hasattr(self, 'league') and self.league.teams:
-                self._ai_manager.initialize_team_strategies(self.league.teams)
-            # Attach salary cap system for cap-relative contract demands
+            # Attach salary cap system FIRST: strategy budgets price
+            # off the live cap, and initializing before this froze
+            # every budget at the $104M default era.
             try:
                 cap_sys = getattr(getattr(self, 'league', None),
                                   'salary_cap_system', None)
@@ -252,6 +347,13 @@ class GameManager:
                         cap_sys, league=getattr(self, 'league', None))
             except Exception:
                 pass
+            # Restore the AI decision cadence from the save, if any.
+            _ldd = getattr(self, '_ai_last_decision_date', None)
+            if _ldd is not None:
+                self._ai_manager.last_decision_date = _ldd
+            # Initialize strategies for all teams (excluding user team)
+            if hasattr(self, 'league') and self.league.teams:
+                self._ai_manager.initialize_team_strategies(self.league.teams)
         return self._ai_manager
 
     def get_live_cap(self) -> int:
@@ -282,6 +384,24 @@ class GameManager:
         
         self.startup_settings = settings
         print(f"Applying startup settings: {settings}")
+        # Career RNG (rng_state.py): one seeded global stream for the
+        # whole career, persisted in saves so advance is reproducible
+        # across processes / save-load (replay + async-MP parity).
+        # Explicit settings seed wins. Headless harnesses that pre-seed
+        # random keep ownership (no reseed; saves still persist the
+        # stream position, so resume is exact). The GUI path generates
+        # and records an entropy seed -- previously production never
+        # seeded at all, so no career was ever reproducible.
+        try:
+            import rng_state as _rng_state
+            _seed = settings.get('rng_seed', settings.get('seed'))
+            if _seed is not None:
+                self.rng_seed = _rng_state.seed_global(_seed)
+            elif not getattr(self, '_headless_sim', False):
+                self.rng_seed = _rng_state.seed_global(
+                    _rng_state.new_career_seed())
+        except Exception:
+            pass
         
         # Generate database based on selected size
         database_size = settings.get('database_size', 'Small')
@@ -339,6 +459,15 @@ class GameManager:
                 # Rebuild standings from the generated teams: generation may
                 # rename/replace the template teams, leaving stale keys.
                 self.league.initialize_standings()
+                try:
+                    from scoring_balance import (normalize_scoring_rate,
+                                                 set_active_scoring_rate)
+                    self.scoring_rate = normalize_scoring_rate(
+                        settings.get('scoring_rate', self.scoring_rate))
+                    self.league.scoring_rate = self.scoring_rate
+                    set_active_scoring_rate(self.scoring_rate)
+                except Exception:
+                    pass
 
                 # New-game wizard options (stored for the session)
                 self.fog_of_war = settings.get('fog_of_war', True)
@@ -1121,7 +1250,8 @@ NHL League Office""",
         if initialize_game_database is None:
             raise RuntimeError(
                 "database_manager module not available -- cannot set up new game")
-        self.database_manager = initialize_game_database(self.league.teams)
+        self.database_manager = initialize_game_database(
+            self.league.teams, league=self.league)  # S1-1: no re-populate
         self.db_manager = self.database_manager  # alias (O-7: some code uses db_manager)
 
         # P-5 is handled at creation time by name_safety (star-surname
@@ -1196,8 +1326,21 @@ NHL League Office""",
         except Exception:
             pass
         
-        # Set draft prospects from database manager
-        self.league.draft_prospects = self.database_manager.draft_eligibles
+        # Set draft prospects from database manager -- only when the
+        # generator didn't already seed a class (S1-1: never clobber).
+        if not getattr(self.league, 'draft_prospects', None):
+            self.league.draft_prospects = self.database_manager.draft_eligibles
+        # Lane E UX gate: seed the canonical FA pool the same way.
+        # league.free_agents stayed empty on fresh careers (the pool
+        # lived only in database_manager), so the Free Agents screen
+        # showed 0 players and the salary-floor blocker's "sign free
+        # agents" route dead-ended on an empty market.
+        if not getattr(self.league, 'free_agents', None):
+            try:
+                self.league.free_agents = list(
+                    self.database_manager.get_free_agents())
+            except Exception as e:
+                print(f"Free-agent pool seeding skipped: {e}")
         
         # Check for position-specific attributes system
         try:
@@ -1670,18 +1813,46 @@ NHL League Office""",
         print(f"Free agent staff available: {len(self.league.free_agent_staff)}")
     
     @property
-
     def free_agents(self):
-        """Get free agents from the database manager."""
-        if hasattr(self, 'database_manager'):
-            return self.database_manager.get_free_agents()
-        else:
-            return self.league.free_agents  # Fallback to old system
-    
+        """Canonical free-agent pool: league.free_agents (same list object,
+        so append/remove by callers actually moves the pool).
+
+        S1 softlock (soak seeds 101/202/404, July 1 salary floor): the old
+        body returned database_manager.get_free_agents() whenever the
+        attribute existed -- but database_manager is None after load_game
+        (only setup_new_game sets it), so every loaded career crashed here
+        with AttributeError. The floor blocker's headless auto_action
+        swallowed it into a news line and the calendar parked forever.
+        It also returned a derived copy in fresh careers, so appends to
+        gm.free_agents silently vanished."""
+        league = getattr(self, 'league', None)
+        if league is not None:
+            pool = getattr(league, 'free_agents', None)
+            if pool is None:
+                pool = league.free_agents = []
+            return pool
+        dbm = getattr(self, 'database_manager', None)
+        if dbm is not None:
+            return dbm.get_free_agents()
+        return []
+
+    @free_agents.setter
+    def free_agents(self, pool):
+        # save_load_system assigns gm.free_agents on restore; without a
+        # setter that raised AttributeError and was swallowed, leaving a
+        # stale mirror. Route it to the canonical holders.
+        league = getattr(self, 'league', None)
+        if league is not None:
+            league.free_agents = pool
+        dbm = getattr(self, 'database_manager', None)
+        if dbm is not None:
+            dbm.free_agents = pool
+
     def get_all_players(self):
         """Get all players from the database manager."""
-        if hasattr(self, 'database_manager'):
-            return list(self.database_manager.all_players.values())
+        dbm = getattr(self, 'database_manager', None)
+        if dbm is not None and getattr(dbm, 'all_players', None):
+            return list(dbm.all_players.values())
         else:
             # Fallback: collect from teams and free agents
             all_players = list(self.league.free_agents)
@@ -1790,14 +1961,51 @@ NHL League Office""",
             assignment = (str(assignment or "nhl").lower()
                           if str(assignment or "").lower() in ("nhl", "ahl")
                           else "nhl")
-            # League-wide staff budget: the offer must fit the club's
-            # remaining budget. Applies to every hiring path through here.
+            self._last_staff_hire_error = ""
+            # League-wide staff budget + board-consequence gate
+            # (lane4). Was: budget check inside try/except-pass, so a
+            # broken check hired anyway, and a frozen board still
+            # approved any staff salary. Now fail-closed with the
+            # reason on _last_staff_hire_error for the UI to surface.
+            # Board terms mirror the player signing gate: frozen
+            # approves only essential hires (<= $150k); confidence
+            # <40 cuts the approved staff budget to 75%; 40-69
+            # approval is refused above 30% of the staff budget.
             try:
-                from game_classes import team_can_afford_staff as _afford
-                if not _afford(team, salary):
+                _salary = int(salary)
+                _budget = int(getattr(team, "staff_budget", 0) or 0)
+                _payroll = sum(int(getattr(s_, "salary", 0) or 0)
+                               for s_ in (getattr(team, "staff", None)
+                                          or []))
+                _board = getattr(getattr(self, "career", None),
+                                 "board", None)
+                _terms = _board.consequence_terms() if _board else None
+                _mult = float((_terms or {}).get(
+                    "spending_multiplier", 1.0))
+                if _terms and _terms.get("frozen") and _salary > 150_000:
+                    self._last_staff_hire_error = (
+                        "The board has frozen spending: no staff hire "
+                        "above $150,000 will be approved.")
                     return False
-            except Exception:
-                pass
+                if _payroll + _salary > max(
+                        int(_budget * _mult), _payroll + 150_000):
+                    self._last_staff_hire_error = (
+                        "Over the board-approved staff budget "
+                        f"(${int(_budget * _mult):,} of "
+                        f"${_budget:,} at {_mult:.0%} approval).")
+                    return False
+                if (_terms and _terms.get("approval_required")
+                        and _mult >= 1.0 and _budget > 0
+                        and _salary > 0.30 * _budget):
+                    self._last_staff_hire_error = (
+                        "Board approval required and refused for a "
+                        "staff salary over 30% of the staff budget.")
+                    return False
+            except Exception as _hire_gate_e:
+                self._last_staff_hire_error = (
+                    f"Could not verify staff budget/board approval: "
+                    f"{_hire_gate_e}")
+                return False
             pool = getattr(league, "free_agent_staff", None)
             if pool is not None and staff in pool:
                 pool.remove(staff)
@@ -1846,7 +2054,8 @@ NHL League Office""",
             except Exception:
                 pass
             return True
-        except Exception:
+        except Exception as _hire_e:
+            self._last_staff_hire_error = f"Staff hire failed: {_hire_e}"
             return False
 
     def release_staff(self, staff):
@@ -2387,6 +2596,33 @@ NHL League Office""",
         except Exception:
             pass
 
+    @staticmethod
+    def _played_team_names(teams_played):
+        """Normalize a teams_played collection to a set of team names.
+
+        Production day loops pass Team OBJECTS (schedule entries carry
+        home_team/away_team objects); tests/harnesses pass names. The
+        old membership check compared team.team_name against the raw
+        collection, so object form never matched and injury recovery /
+        suspension service never ticked in production (P0, 2026-12-24:
+        dressed pool collapsed, GPG 2.047 / SV .931 / Art Ross 167 vs
+        name-form 2.358 / .921 / 70.9). None passes through: it means
+        "league off-day / no restriction" and every team ticks (the
+        offseason healing path). An empty collection means nobody
+        played and nothing ticks.
+        """
+        if teams_played is None:
+            return None
+        names = set()
+        for entry in teams_played:
+            if isinstance(entry, str):
+                names.add(entry)
+            else:
+                name = getattr(entry, 'team_name', None)
+                if name:
+                    names.add(name)
+        return names
+
     def _process_injury_recovery(self, teams_played=None):
         """Process injury recovery for all players.
 
@@ -2405,6 +2641,7 @@ NHL League Office""",
             "rushing him back risks re-injury" warning;
           * concussion-protocol flag clears on return.
         """
+        teams_played = self._played_team_names(teams_played)
         try:
             import injury_data as _inj
         except Exception:
@@ -2530,6 +2767,7 @@ NHL League Office""",
         game (suspended_today) starts counting with the next one. At zero
         the player is eligible again. Never raises.
         """
+        teams_played = self._played_team_names(teams_played)
         try:
             for team in self.league.teams:
                 if teams_played is not None and team.team_name not in teams_played:
@@ -2589,12 +2827,23 @@ NHL League Office""",
             # contract, ambition fit, controversy. See staff_morale.
             try:
                 import staff_morale as _sm
-                for _line in _sm.staff_morale_tick(team, win_pct=_wp):
+                _sm_ctx = None
+                if team == self.user_team:
+                    _bd = getattr(getattr(self, "career", None),
+                                  "board", None)
+                    if _bd is not None:
+                        _sm_ctx = {"board_confidence":
+                                   getattr(_bd, "confidence", None)}
+                for _line in _sm.staff_morale_tick(
+                        team, win_pct=_wp, ctx=_sm_ctx):
                     if team == self.user_team:
                         notable.append("\U0001f4cb " + _line)
             except Exception:
                 pass
-            for roster_name in ('roster', 'prospects'):
+            # Lane C 4th pass: ahl_roster included -- AHL players
+            # train monthly too; excluding them taxed exactly the
+            # farm path the pipeline routes prospects through.
+            for roster_name in ('roster', 'ahl_roster', 'prospects'):
                 for player in getattr(team, roster_name, []) or []:
                     # team= enables the archetype/system coaching
                     # dimensions (additive; legacy formula unchanged).
@@ -2702,17 +2951,98 @@ NHL League Office""",
         # burial, dead cap all accounted). Extensions replace the player's
         # existing hit rather than stacking on top of it.
         try:
-            from salary_cap_system import total_cap_charge as _tcc
-            _charge = int(_tcc(_team)) if _team is not None else 0
+            # Day-gate basis: gate charge vs cap + LTIR relief (fillers
+            # exempt, buried/dead counted). Total-charge vs bare cap
+            # blocked legal LTIR signings and priced extensions at
+            # salary only (stale bonus ignored).
+            from salary_cap_system import (gate_charge as _gc_v,
+                                           effective_ceiling as _ec_v,
+                                           player_aav as _paav_v)
+            _charge = int(_gc_v(_team)) if _team is not None else 0
+            _ceiling = int(_ec_v(_team)) if _team is not None else _live_cap
             if extension:
-                _cur = getattr(getattr(person, "contract", None),
-                               "salary", 0) or 0
-                _charge -= int(_cur)
-            if _charge + salary > _live_cap:
+                _cur = getattr(person, "__dict__", {}).get(
+                    "_pre_offer_salary")
+                if _cur is None:
+                    _charge -= int(_paav_v(person) or 0)
+                else:
+                    _c = getattr(person, "contract", None)
+                    _charge -= max(0, int(_cur or 0)
+                                   + int(getattr(_c, "signing_bonus", 0) or 0)
+                                   - int(getattr(person, "retained_amount", 0) or 0))
+            _pending_ext = bool(
+                extension and getattr(person, "contract", None) is not None
+                and int(getattr(person.contract, "years_remaining", 0)
+                        or 0) >= 1)
+            if not _pending_ext and _charge + salary > _ceiling:
                 return False, ("This contract would put the club over "
-                               f"the ${_live_cap:,} salary cap.")
+                               f"the ${_ceiling:,} effective cap ceiling.")
         except Exception:
-            pass
+            return False, "Could not verify cap compliance."
+
+        # Board-consequence gate (lane4): consequence_terms() was
+        # display-only -- a frozen board (confidence <20) still
+        # approved a $17M signing. Now enforced for the USER club
+        # only (AI/MP-peer clubs have no user board): frozen/sacked
+        # approves nothing above the league minimum; confidence <40
+        # cuts the board-approved ceiling to 75% of the cap ceiling;
+        # 40-69 requires approval, refused for marquee deals above
+        # 15% of the cap. Exemptions keep the club operable: minimum-
+        # salary fillers always sign (roster completion / cap floor),
+        # and an extension that does not raise the player's AAV is
+        # not new spending. Fail-closed like the cap check above.
+        _user_team = getattr(self, "user_team", None)
+        # MP exemption: the board is a single-player career system;
+        # gating the host's own club in a multiplayer session would
+        # handicap one manager against every peer.
+        _is_user_club = _team is not None and _user_team is not None \
+            and getattr(self, "mp_host", None) is None and (
+            _team is _user_team
+            or getattr(_team, "team_name", None)
+            == getattr(_user_team, "team_name", None))
+        if _is_user_club:
+            try:
+                _board = getattr(getattr(self, "career", None),
+                                 "board", None)
+                _terms = _board.consequence_terms() if _board else None
+            except Exception:
+                return False, "Could not verify board approval."
+            if _terms and (_terms.get("frozen")
+                           or _terms.get("approval_required")):
+                _mult = float(_terms.get("spending_multiplier", 1.0))
+                _exempt = salary <= min_salary
+                if extension and not _exempt:
+                    try:
+                        from salary_cap_system import player_aav as _paav_b
+                        _exempt = salary <= int(_paav_b(person) or 0)
+                    except Exception:
+                        _exempt = False
+                if not _exempt:
+                    _conf = getattr(_board, "confidence", 0)
+                    if _terms.get("frozen"):
+                        return False, (
+                            "The board has frozen spending (confidence "
+                            f"{_conf:.0f}/100): no new contract above "
+                            f"the ${min_salary:,} league minimum will "
+                            "be approved. Win back the board first.")
+                    if _mult < 1.0:
+                        _approved = max(int(_ceiling * _mult),
+                                        _charge + min_salary)
+                        if _charge + salary > _approved:
+                            return False, (
+                                "The board has cut the approved budget "
+                                f"to {_mult:.0%} (confidence "
+                                f"{_conf:.0f}/100): this deal takes the "
+                                f"club to ${_charge + salary:,}, over "
+                                f"the ${_approved:,} board-approved "
+                                "ceiling.")
+                    elif salary > 0.15 * _live_cap:
+                        return False, (
+                            "Board approval required (confidence "
+                            f"{_conf:.0f}/100) and refused for a "
+                            f"marquee ${salary:,} AAV -- over 15% of "
+                            "the cap. A smaller deal, or a stronger "
+                            "board position, gets approved.")
 
         # Draft lock: a draft-eligible player can't be signed as a free
         # agent -- that would sidestep the draft. Extensions (already under
@@ -2727,12 +3057,203 @@ NHL League Office""",
                         f"can't be signed as a free agent. Draft him -- "
                         f"don't sidestep the rules.")
             except Exception:
-                pass
+                # Fail closed (lane4): a broken draft-lock check used
+                # to sign anyway, sidestepping the draft silently.
+                return False, "Could not verify draft eligibility."
         return True, ""
 
     # ------------------------------------------------------------------
     # AHL call-up (extracted from HockeyManagerGUI — UI-agnostic)
     # ------------------------------------------------------------------
+    # -- Presser / team-talk / instruction (ported from Tk main.py;
+    # native inbox called these on GameManager and silently failed) --
+    def _career_apply_press_answers(self, answers, kind):
+        if not answers:
+            return
+        team = self.user_team
+        total_morale = sum(a.get("morale_effect", 0) or 0 for a in answers)
+        total_board = sum(a.get("board_effect", 0) or 0 for a in answers)
+        total_fan = sum(a.get("fan_effect", 0) or 0 for a in answers)
+        if total_morale and team is not None:
+            for pl in (getattr(team, "roster", []) or []):
+                m = getattr(pl, "morale", 70) or 70
+                pl.morale = max(1, min(100, m + (5 if total_morale > 0 else -5)))
+        if total_board:
+            fn = getattr(getattr(getattr(self, "career", None), "board", None),
+                         "apply_press_board_effect", None)
+            if callable(fn):
+                try:
+                    fn(total_board, self.current_date.isoformat())
+                except Exception:
+                    pass
+        if total_fan and team is not None:
+            try:
+                from fan_sentiment import nudge_fan_sentiment
+                nudge_fan_sentiment(team, total_fan * 2.5,
+                                    reason=f"presser ({kind}): {total_fan:+d}",
+                                    current_date=self.current_date)
+            except Exception:
+                pass
+        try:
+            hist = getattr(self.career, "press_history", None)
+            if hist is None:
+                self.career.press_history = hist = []
+            hist.append({"date": self.current_date.isoformat(),
+                         "type": kind,
+                         "summary": f"{kind}: " + "; ".join(
+                             a.get("label", "") for a in answers)})
+        except Exception:
+            pass
+
+    def _presser_route_mp(self, ans, kind, message=None, q_index=None,
+                          ans_index=None):
+        """True if MP client mode routed the answer to the host. The
+        message/question/answer ids let the host verify the answer
+        against its canonical inbox copy and enforce one-shot."""
+        try:
+            if not self._mp_client_mode():
+                return False
+            from mp_routes import _mp_route as _route
+            _a = {k: ans.get(k) for k in
+                  ("label", "morale_effect", "board_effect", "fan_effect")
+                  if isinstance(ans, dict)}
+            _params = {"answers": [_a], "kind": kind}
+            if message is not None:
+                _params["message_id"] = str(getattr(message, "id", ""))
+            if q_index is not None:
+                _params["q_index"] = int(q_index)
+            if ans_index is not None:
+                _params["ans_index"] = int(ans_index)
+            return bool(_route(self, "press_conference", _params))
+        except Exception:
+            return False
+
+    def _answer_bundle_presser(self, message, q_index, ans_index):
+        try:
+            data = message.action_data or {}
+            ans = data["presser"][q_index]["answers"][ans_index]
+            routed = self._presser_route_mp(ans, "pre-match", message,
+                                        q_index, ans_index)
+            if not routed:
+                self._career_apply_press_answers([ans], "pre-match")
+            answered = data.get("presser_answered") or []
+            if 0 <= q_index < len(answered):
+                answered[q_index] = True
+            reaction = ans.get("reaction", "")
+            data.setdefault("presser_reactions", {})[q_index] = reaction
+            return reaction or ("Answer sent -- host applies it."
+                                if routed else "")
+        except Exception as e:
+            print(f"Bundle presser answer error (non-fatal): {e}")
+            return ""
+
+    def _skip_bundle_presser(self, message):
+        try:
+            data = message.action_data or {}
+            message.action_data = data
+            questions = data.get("presser") or []
+            data["presser_answered"] = [True] * len(questions)
+            data["presser_skipped"] = True
+            data.setdefault("presser_reactions", {})[-1] = (
+                "No comment -- the GM had nothing for the press today.")
+        except Exception as e:
+            print(f"Bundle presser skip error (non-fatal): {e}")
+
+    @staticmethod
+    def _auto_answer_index(question):
+        """Professional default: best combined morale+board+fan, ties
+        to the earliest (usually the measured answer)."""
+        best_i, best_v = 0, None
+        for i, a in enumerate(question.get("answers") or []):
+            v = sum(a.get(k, 0) or 0 for k in
+                    ("morale_effect", "board_effect", "fan_effect"))
+            if best_v is None or v > best_v:
+                best_i, best_v = i, v
+        return best_i
+
+    def _auto_bundle_presser(self, message):
+        """1-click Auto: answer every unanswered pre-match question."""
+        data = getattr(message, "action_data", None) or {}
+        answered = data.get("presser_answered") or []
+        n = 0
+        for qi, q in enumerate(data.get("presser") or []):
+            if qi < len(answered) and answered[qi]:
+                continue
+            self._answer_bundle_presser(message, qi,
+                                        self._auto_answer_index(q))
+            n += 1
+        return n
+
+    def _auto_postmatch_presser(self, message):
+        data = getattr(message, "action_data", None) or {}
+        answered = data.get("answered") or []
+        n = 0
+        for qi, q in enumerate(data.get("questions") or []):
+            if qi < len(answered) and answered[qi]:
+                continue
+            self._answer_postmatch_presser(message, qi,
+                                           self._auto_answer_index(q))
+            n += 1
+        return n
+
+    def _answer_bundle_team_talk(self, message, opt_index):
+        try:
+            data = message.action_data or {}
+            opt = data["talk_options"][opt_index]
+            try:
+                if self._mp_client_mode():
+                    from mp_routes import _mp_route as _route
+                    _o = {k: opt.get(k) for k in
+                          ("label", "text", "boost", "morale", "fit")
+                          if isinstance(opt, dict)}
+                    if _route(self, "team_talk", {"option": _o}):
+                        data["talk_chosen"] = opt_index
+                        data["talk_boost"] = 1.0
+                        data["talk_reaction"] = "Talk sent -- host applies it."
+                        return data["talk_reaction"]
+            except Exception:
+                pass
+            reaction, boost = manager_career.apply_team_talk(
+                self.user_team, opt, data.get("talk_context") or {})
+            data["talk_chosen"] = opt_index
+            data["talk_boost"] = float(boost)
+            data["talk_reaction"] = reaction
+            return reaction
+        except Exception as e:
+            print(f"Bundle team talk error (non-fatal): {e}")
+            return ""
+
+    def _answer_bundle_instruction(self, message, opt_id):
+        try:
+            data = message.action_data or {}
+            valid = {o.get("id") for o in (data.get("instruction_options")
+                                           or [])}
+            data["instruction_chosen"] = opt_id if opt_id in valid else None
+        except Exception as e:
+            print(f"Bundle instruction error (non-fatal): {e}")
+
+    def _answer_postmatch_presser(self, message, q_index, ans_index):
+        try:
+            data = message.action_data or {}
+            ans = data["questions"][q_index]["answers"][ans_index]
+            kind = str(data.get("kind", "post-match"))
+            routed = self._presser_route_mp(ans, kind, message,
+                                        q_index, ans_index)
+            if not routed:
+                self._career_apply_press_answers([ans], kind)
+            answered = data.get("answered") or []
+            if 0 <= q_index < len(answered):
+                answered[q_index] = True
+            if answered and all(answered):
+                message.action_done = True
+            reaction = ans.get("reaction", "")
+            data.setdefault("reactions", {})[q_index] = reaction
+            return reaction or ("Answer sent -- host applies it."
+                                if routed else "")
+        except Exception as e:
+            print(f"Post-match presser answer error (non-fatal): {e}")
+            return ""
+
     def _mp_client_mode(self):
         """True when running as a multiplayer client (not host)."""
         return getattr(self, 'mp_client', None) is not None \
@@ -2761,12 +3282,31 @@ NHL League Office""",
             _block = None
         if _block:
             return False, _block
+        # Cap: incremental gate cost (AAV - buried) must fit headroom
+        # (LTIR honored). No check here let bulk/AI maintenance recall
+        # the user club over the cap nightly.
+        try:
+            import roster_limits as _rl_cu
+            if not _rl_cu._recall_fits_cap(self.user_team, player):
+                return False, "Not enough cap space to recall him."
+        except Exception:
+            return False, "Could not verify cap compliance."
         try:
             self.user_team.ahl_roster.remove(player)
         except (ValueError, AttributeError):
             pass
         try:
-            self.user_team.roster.append(player)
+            if player not in self.user_team.roster:
+                self.user_team.roster.append(player)
+            # beta13 laneB: direct-append call-up bypassed
+            # Team.add_player -- open the season-history stint anchor
+            # or the player's GP seals as zero at EOS.
+            try:
+                from game_classes import open_stint, _team_abbr_safe
+                open_stint(player, _team_abbr_safe(
+                    getattr(self.user_team, "team_name", "")))
+            except Exception:
+                pass
         except AttributeError:
             return False, "No active roster available."
         try:
@@ -2917,15 +3457,52 @@ NHL League Office""",
         waiver state, and drops the claimant to the bottom of the waiver
         priority order (waiver_logic.note_waiver_claim).
         """
+        # Mutation guards (beta7 integration): only a player actually
+        # on waivers can be claimed, and never by his own club. The
+        # caller already enforces both; the primitive must not trust it.
+        if claiming_team is None or not getattr(player, "on_waivers", False):
+            return False
+        if getattr(claiming_team, "team_name", "") == \
+                getattr(player, "team_name", ""):
+            return False
         original_team = next(
             (t for t in self.league.teams
              if t.team_name == player.team_name), None)
-        if original_team:
-            if player in original_team.roster:
-                original_team.remove_player(player)
-            elif hasattr(original_team, 'ahl_roster') and \
-                    player in original_team.ahl_roster:
-                original_team.ahl_roster.remove(player)
+        # Remove from EVERY org list of EVERY club (roster/AHL/
+        # prospects): a prospect-listed wire player used to stay in
+        # his old org AND join the claimant -- a duplicate. Sweeping
+        # all clubs also repairs any pre-existing duplicate.
+        # Pass8 laneC perf: id-presence precheck before the eq scan.
+        # The sweep touches every org list of every club (~192 lists)
+        # and `player in _lst` pays a Player.__eq__ call per element
+        # (~3% of advance CPU, profile caller-attributed). For exact
+        # Player elements __eq__ is True iff ids are equal (identity
+        # included), so if no element carries the player's id the
+        # original scan cannot match and is skipped; if one does,
+        # the original while/remove runs unchanged (duplicate
+        # same-id objects, subclass elements all handled exactly).
+        # Any element without an id attribute falls back to the
+        # original scan. Contract: org lists hold Players; a
+        # non-Player element with a custom __eq__ that matches a
+        # player whose id it does not carry is outside that contract.
+        _pid = getattr(player, "id", None)
+        def _sweep(_lst):
+            if _pid is not None:
+                try:
+                    if not any(_e.id == _pid for _e in _lst):
+                        return
+                except AttributeError:
+                    pass
+            while player in _lst:
+                _lst.remove(player)
+        for _t in list(getattr(self.league, "teams", []) or []):
+            for _attr in ("roster", "ahl_roster", "prospects"):
+                _lst = getattr(_t, _attr, None)
+                if isinstance(_lst, list):
+                    _sweep(_lst)
+        _fa = getattr(self.league, "free_agents", None)
+        if isinstance(_fa, list):
+            _sweep(_fa)
 
         # Add to claiming team
         claiming_team.add_player(player)
@@ -3010,6 +3587,7 @@ NHL League Office""",
 
         # Add to news log
         self.add_news(f"{player.full_name} claimed off waivers by {claiming_team.team_name}.")
+        return True
 
     def _mp_propose_trade(self, params, team, manager):
         """Route a client's trade proposal: validate + resolve assets
@@ -3041,6 +3619,14 @@ NHL League Office""",
 
         out_pids, in_pids = _ids("players_out"), _ids("players_in")
         out_kids, in_kids = _ids("picks_out"), _ids("picks_in")
+        # Duplicate assets were valued twice while moving once
+        # (lane C S2); the same asset on both sides is impossible.
+        for _lst in (out_pids, in_pids, out_kids, in_kids):
+            if len(set(_lst)) != len(_lst):
+                return False, "Duplicate asset in the offer."
+        if (set(out_pids) & set(in_pids)) or \
+                (set(out_kids) & set(in_kids)):
+            return False, "The same asset can't be on both sides."
         if not out_pids and not out_kids:
             return False, "You're not offering anything."
         if not in_pids and not in_kids:
@@ -3261,6 +3847,7 @@ NHL League Office""",
             _person = self._find_inbox_player(_data)
             if _route(self, "buyout_player", {
                     "player_id": str(getattr(_person, "id", "")),
+                    "message_id": str(getattr(message, "id", "")),
             }):
                 message.action_done = True
                 return True
@@ -3449,61 +4036,25 @@ NHL League Office""",
             pass
         return ok
 
-    def calculate_player_value(self, player):
-        """Calculate a player's trade value based on attributes, age, contract, etc."""
-        # Base value based on overall rating
-        base_value = player.overall_rating() * 100000
-        
-        # Adjust for potential
-        potential_multiplier = {
-            'A': 1.5,
-            'B': 1.3,
-            'C': 1.1,
-            'D': 0.9,
-            'F': 0.7
-        }.get(player.potential_grade, 1.0)
-        
-        # Age adjustment - younger players are more valuable
-        age_factor = max(0.5, 1.2 - (player.age - 22) * 0.03)  # Peaks at age 22
-        
-        # Contract adjustment - lower salary and longer term is better
-        contract_factor = 1.0
-        if player.contract.years_remaining > 0:
-            # Value cheaper contracts higher
-            _lc = self.get_live_cap()
-            salary_cap_percentage = player.contract.salary / _lc if _lc else 0
-            if salary_cap_percentage < 0.05:  # Less than 5% of cap
-                contract_factor = 1.3
-            elif salary_cap_percentage < 0.1:  # Less than 10% of cap
-                contract_factor = 1.2
-            elif salary_cap_percentage > 0.15:  # More than 15% of cap
-                contract_factor = 0.8
-                
-            # Longer contracts for good players add value, for poor players reduce value
-            if player.overall_rating() >= 85 and player.contract.years_remaining >= 3:
-                contract_factor *= 1.2
-            elif player.overall_rating() < 75 and player.contract.years_remaining >= 3:
-                contract_factor *= 0.8
-        else:
-            # Unsigned players are worth less in trades
-            contract_factor = 0.7
-        
-        # Position adjustment - goalies and centers tend to be more valuable
-        position_factor = 1.0
-        if player.primary_position == PlayerPosition.GOALIE:
-            position_factor = 1.3
-        elif player.primary_position == PlayerPosition.CENTER:
-            position_factor = 1.15
-            
-        # Production adjustment - players who score more are more valuable
-        production_factor = 1.0
-        if player.stats.goals > 20 or player.stats.points > 50:
-            production_factor = 1.25
-            
-        # Calculate final value
-        final_value = int(base_value * potential_multiplier * age_factor * contract_factor * position_factor * production_factor)
-        
-        return final_value
+    def calculate_player_value(self, player, perceiver_team=None):
+        """Trade value priced on the PERCEIVING club's belief registry.
+
+        Structural pass 4 lane C: this read the sealed true overall +
+        consensus grade (audit2 known belief violation).  It now
+        delegates to market_value.calculate_player_value -- the same
+        curve shape, belief overall (own roster exact, other clubs'
+        players through the perceiver's scouts, no perceiver = league
+        book) and per-perceiver potential grade through the grade
+        ladder.  Callers that decide for a club must pass it as
+        perceiver_team; the default is the shared league book, never
+        truth."""
+        from market_value import calculate_player_value as _belief_value
+        try:
+            _live_cap = self.get_live_cap()
+        except Exception:
+            _live_cap = None
+        return _belief_value(player, team=perceiver_team,
+                             live_cap=_live_cap)
 
     def get_continue_state(self):
         """Football Manager-style continue state.
@@ -3529,6 +4080,19 @@ NHL League Office""",
         blockers = []
         gm = getattr(self, 'game_manager', None)
         _tlog('start')
+        def _fail_closed(_name, _exc):
+            # S2-3: a compliance gate that crashes must block the day
+            # loudly, never fail open silently.
+            print(f"[continue-gate] {_name} check FAILED "
+                  f"({type(_exc).__name__}: {_exc}); failing closed")
+            blockers.append({
+                'id': f'compliance_check_failed_{_name}',
+                'title': f'Compliance check failed: {_name}',
+                'detail': (f"The {_name} compliance check errored "
+                           f"({type(_exc).__name__}: {_exc}), so the day "
+                           "cannot advance until it can be verified. "
+                           "This is a bug -- please report it."),
+            })
         # The one hard day-advancement blocker in the codebase: an active
         # fantasy draft must be finished before the calendar can move.
         if gm is not None and getattr(gm, 'pending_fantasy_draft', False):
@@ -3613,8 +4177,8 @@ NHL League Office""",
             cap_blocker = self._cap_compliance_blocker()
             if cap_blocker:
                 blockers.append(cap_blocker)
-        except Exception:
-            pass
+        except Exception as _e:
+            _fail_closed('salary_cap', _e)
         _tlog('salary_cap_done')
         # R6 (LTIR phantom relief, 2026-10-14): a healed player cannot bank
         # relief by sitting on LTIR -- the day can't advance until he's
@@ -3625,8 +4189,8 @@ NHL League Office""",
             _ltir_blocker = self._ltir_compliance_blocker()
             if _ltir_blocker:
                 blockers.append(_ltir_blocker)
-        except Exception:
-            pass
+        except Exception as _e:
+            _fail_closed('ltir', _e)
         _tlog('ltir_compliance_done')
         # D46 (Wave B): the salary floor is a hard league rule -- the day
         # can't advance while the club sits under it.
@@ -3634,8 +4198,8 @@ NHL League Office""",
             floor_blocker = self._floor_compliance_blocker()
             if floor_blocker:
                 blockers.append(floor_blocker)
-        except Exception:
-            pass
+        except Exception as _e:
+            _fail_closed('salary_floor', _e)
         _tlog('salary_floor_done')
         # R1 (roster limits, true NHL): the 23-man active max and the
         # dressed-lineup minimum (18+2) are hard day gates for the user --
@@ -3646,8 +4210,8 @@ NHL League Office""",
         try:
             import roster_limits as _rl
             blockers.extend(_rl.roster_limit_blockers(self))
-        except Exception:
-            pass
+        except Exception as _e:
+            _fail_closed('roster_limits', _e)
         # Item 7 follow-up: the human club must wear exactly 1 C + 2 As --
         # chosen by the user, never auto-repaired -- before the day can
         # advance. The action opens the mandatory picker directly.
@@ -3803,8 +4367,8 @@ NHL League Office""",
                     "detail": _it.get("detail", ""),
                     "action": ("Go to it", _jump),
                 })
-        except Exception:
-            pass
+        except Exception as _e:
+            _fail_closed('pending_items', _e)
         if blockers:
             return ("Continue", blockers)
         # Trade deadline day: the day runs on a 30-minute game clock
@@ -3978,25 +4542,37 @@ NHL League Office""",
         
         # For each player on the trade block
         for player in self.trade_block:
-            # Calculate player's base value
-            base_value = self.calculate_player_value(player)
-            
-            # Apply discount for being on trade block (teams know you want to move them)
+            # Belief production + pricing are per-perceiver (pass 4):
+            # each interested club files its pro-scout belief on the
+            # listed player and prices him through its own eye.  The
+            # old single true-OVR base value priced him identically --
+            # and exactly -- for all 31 rivals.
             trade_block_discount = 0.85  # 15% discount
-            discounted_value = int(base_value * trade_block_discount)
+            _season = getattr(getattr(self, 'league', None),
+                              'season_year', None)
             
             # Get teams potentially interested in the player
             interested_teams = []
             for team in self.league.teams:
                 if team == self.user_team:
                     continue
-                    
+                try:
+                    from scouting_profiles import ensure_ai_beliefs
+                    ensure_ai_beliefs([team], [player], kind="pro",
+                                      season=_season)
+                except Exception:
+                    pass
+
                 # Check if team needs this position
                 pos_count = sum(1 for p in team.roster if p.primary_position == player.primary_position)
                 pos_need = pos_count < 3
                 
                 # Check cap space
-                has_cap_space = team.cap_space > player.contract.salary
+                try:
+                    from salary_cap_system import cap_headroom as _chr_tb, player_aav as _paav_tb
+                    has_cap_space = _chr_tb(team) >= _paav_tb(player)
+                except Exception:
+                    has_cap_space = False
                 
                 # Check if team is looking to improve (based on standings)
                 team_stats = self.league.standings.get(team.team_name, {'Points': 0})
@@ -4020,9 +4596,22 @@ NHL League Office""",
                 if is_improving:
                     interest_level += 20
                     
-                # Adjust based on player quality relative to team
-                team_avg_ovr = sum(p.overall_rating() for p in team.roster) / len(team.roster) if team.roster else 70
-                if player.overall_rating() > team_avg_ovr + 5:
+                # Adjust based on player quality relative to team:
+                # own roster exact by design; the listed player through
+                # this club's belief eye, never sealed truth.
+                try:
+                    from scouting_profiles import belief_overall
+                    # Own roster through the same registry: exact by
+                    # design, and zero sealed reads in this function.
+                    team_avg_ovr = (sum(
+                        float(belief_overall(p, team=team))
+                        for p in team.roster) / len(team.roster)
+                        if team.roster else 70)
+                    _player_belief = float(belief_overall(player,
+                                                          team=team))
+                except Exception:
+                    _player_belief = 70.0
+                if _player_belief > team_avg_ovr + 5:
                     interest_level += 30
                     
                 # Positional need based on team composition
@@ -4030,7 +4619,14 @@ NHL League Office""",
                     interest_level += 50  # Teams desperately need goalies
                 
                 # Teams more interested in younger players with potential
-                if player.age < 25 and player.potential_grade in ['A', 'B']:
+                # (this club's filed belief grade, A/B family).
+                try:
+                    from scouting_profiles import perceived_potential_grade
+                    _belief_grade = perceived_potential_grade(player,
+                                                              team=team)
+                except Exception:
+                    _belief_grade = ""
+                if player.age < 25 and _belief_grade[:1] in ('A', 'B'):
                     interest_level += 25
                 
                 # Track interested teams with their interest level
@@ -4044,6 +4640,10 @@ NHL League Office""",
             for team, interest_level in interested_teams[:3]:  # Top 3 interested teams
                 # Generate an offer based on interest level
                 willingness_to_pay = 1.0 + (interest_level - 50) / 100  # 1.0 to 1.5 based on interest
+                discounted_value = int(
+                    self.calculate_player_value(player,
+                                                perceiver_team=team)
+                    * trade_block_discount)
                 offer_value = int(discounted_value * willingness_to_pay)
                 
                 # Prepare trade package
@@ -4062,9 +4662,20 @@ NHL League Office""",
             self.present_trade_offers(offers_received)
 
     def send_email_to_user(self, message):
-        """Send an email message to the user's inbox."""
-        self.user_team.inbox.add_message(message)
-        self.update_inbox_notification()
+        """Send an email message to the user's inbox. Loud on failure:
+        a swallowed email is a lost blocker/decision."""
+        team = getattr(self, 'user_team', None)
+        inbox = getattr(team, 'inbox', None)
+        if inbox is None:
+            print(f"WARNING: email dropped, no user inbox: "
+                  f"{getattr(message, 'subject', message)!r}")
+            return False
+        inbox.add_message(message)
+        try:
+            self.update_inbox_notification()
+        except Exception as _e:
+            print(f"inbox notification update failed: {_e}")
+        return True
 
     def _sim_early_return(self, reason):
         """Headless diagnostics: name which simulate_day() early-return fired.
@@ -4080,6 +4691,114 @@ NHL League Office""",
             pass
 
     def simulate_day(self):
+        """Advance + post-advance wiring that must run even when a
+        blocker parks the day (daily maintenance may not be reached):
+        pipeline tick (idempotent per date), revolutionary/history
+        ensure, invariant gate, game-day autosave. All loud, none
+        raise into GUI."""
+        _date_before = getattr(self, 'current_date', None)
+        result = self._simulate_day_impl()
+        try:
+            import revolutionary_systems as _rev
+            _rev.ensure_state(getattr(self, 'league', None))
+            _rep = _rev.pipeline_advance_day(
+                getattr(self, 'league', None),
+                getattr(self, 'current_date', None), app=self)
+            if isinstance(_rep, dict) and _rep.get("skipped") == "error":
+                print(f"pipeline daily tick error: {_rep.get('error')}")
+        except Exception as _pe:
+            print(f"pipeline daily tick failed: {_pe}")
+        try:
+            if getattr(self, 'league_history', None) is None:
+                from league_history import LeagueHistory
+                self.league_history = LeagueHistory()
+        except Exception as _he:
+            print(f"league history ensure failed: {_he}")
+        try:
+            from invariant_checker import check_league as _chk
+            _m = getattr(getattr(self, 'current_date', None), 'month', 10)
+            _phase = ('offseason' if _m in (6, 7, 8)
+                      else 'preseason' if _m == 9 else 'regular')
+            _res = _chk(getattr(self, 'league', None),
+                        on_date=getattr(self, 'current_date', None),
+                        phase=_phase)
+            # End-of-day compliance timing: pipeline tick + trades run
+            # AFTER the last daily_compliance, so a merit swap/senddown
+            # could leave a club under_floor / dress-short / AHL-over
+            # at the nightly check with nobody left to fix it that day.
+            # Only on fixable errors (rare): one more compliance pass,
+            # then re-check. Human club stays human (daily_compliance
+            # skips it) unless bulk-simming, where it is AI-run.
+            _fixable = {"under_floor", "dress_short_uncoverable",
+                        "ahl_over_hard", "active_roster_over",
+                        "duplicate_player", "cap_over"}  # S2: cap_over
+            # was excluded, so small post-compliance overages (trade/
+            # signing inflow after daily_compliance) persisted nightly
+            if any(_v.get('severity') == 'error'
+                   and _v.get('code') in _fixable
+                   for _v in _res.get('violations', [])):
+                try:
+                    _ut = getattr(self, 'user_team', None)
+                    _armed = False
+                    if _ut is not None and getattr(
+                            self, '_bulk_simming', False) and not getattr(
+                            _ut, '_bulk_ai_run', False):
+                        _ut._bulk_ai_run = True
+                        _armed = True
+                    try:
+                        _nhl = [t for t in (
+                            getattr(getattr(self, 'league', None),
+                                    'teams', None) or [])
+                            if getattr(t, 'league_name',
+                                       'National Hockey League')
+                            == 'National Hockey League']
+                        _aim = getattr(self, 'ai_manager', None)
+                        if _aim is not None:
+                            try:
+                                _aim._league_ref = getattr(
+                                    self, 'league', None)
+                            except Exception:
+                                pass
+                            _aim.daily_compliance(
+                                _nhl,
+                                getattr(getattr(self, 'league', None),
+                                        'free_agents', []),
+                                getattr(self, 'current_date', None))
+                    finally:
+                        if _armed:
+                            _ut._bulk_ai_run = False
+                    _res = _chk(getattr(self, 'league', None),
+                                on_date=getattr(
+                                    self, 'current_date', None),
+                                phase=_phase)
+                except Exception as _ce:
+                    print(f"end-of-day compliance failed: {_ce}")
+            self._last_invariant_result = _res
+            for _v in (_res.get('violations', [])
+                       if isinstance(_res, dict) else []):
+                if _v.get('severity') == 'error':
+                    print(f"INVARIANT ERROR {_v.get('team')} "
+                          f"{_v.get('code')}: {_v.get('detail')}")
+        except Exception as _ie:
+            print(f"invariant check failed: {_ie}")
+        # Game-day autosave hook (fix2 lane B): only when the date
+        # actually advanced (blocker/MP-vote early returns don't
+        # save), never mid bulk-sim (catches up on the first normal
+        # advance after; last-game-date is not stamped while paused).
+        try:
+            _date_after = getattr(self, 'current_date', None)
+            _norm = lambda _d: _d.date() if hasattr(_d, 'hour') else _d
+            if (_date_before is not None and _date_after is not None
+                    and _norm(_date_after) > _norm(_date_before)
+                    and not getattr(self, '_bulk_simming', False)):
+                _sm = getattr(self, 'save_manager', None)
+                if _sm is not None:
+                    _sm.autosave_game_day(_date_after)
+        except Exception as _ae:
+            print(f"game-day autosave hook failed: {_ae}")
+        return result
+
+    def _simulate_day_impl(self):
         """Completely reworked daily simulation that properly handles all scenarios"""
         # MULTIPLAYER (Phase 2) advance gate: in host mode the day advances
         # ONLY through the EHM ready gate (_mp_fire_authorized_advance sets
@@ -4469,6 +5188,11 @@ NHL League Office""",
                 # trade/FA/contract AI. This cuts 60 teams -> 32 (Small).
                 nhl_teams = [t for t in self.league.teams
                              if getattr(t, 'league_name', 'National Hockey League') == 'National Hockey League']
+                try:
+                    self.game_manager.ai_manager.daily_compliance(
+                        nhl_teams, free_agents, self.current_date)
+                except Exception:
+                    pass
                 decisions = self.game_manager.ai_manager.process_daily_decisions(
                     nhl_teams, free_agents, self.current_date
                 )
@@ -4488,6 +5212,15 @@ NHL League Office""",
                     self, getattr(self, "league", None), self.current_date)
             except Exception as e:
                 print(f"Trade market error (non-fatal): {e}")
+            try:  # second compliance pass after market (Dec24)
+                _nhl2 = [t for t in self.league.teams
+                         if getattr(t, 'league_name', 'National Hockey League')
+                         == 'National Hockey League']
+                self.game_manager.ai_manager.daily_compliance(
+                    _nhl2, getattr(self.league, 'free_agents', []),
+                    self.current_date)
+            except Exception:
+                pass
             # AI signings write their own headlines (signings,
             # market-setters, contract fallout) -- flush them into the
             # news feed with today's date.
@@ -4658,8 +5391,34 @@ NHL League Office""",
             try:
                 import media_engine
                 media_engine.media_daily_tick(getattr(self, 'league', None))
-            except Exception:
-                pass
+            except Exception as _me:
+                print(f"media daily tick failed (non-fatal): {_me}")
+
+            # Pipeline live loop (S1: daily_tick had zero production
+            # callers -- rights clocks/loans/farm moves never ran).
+            # Revolutionary hub is the registry; ensure its state and
+            # league history exist so hub/history screens read live
+            # objects instead of None.
+            try:
+                import revolutionary_systems as _rev
+                _rev.ensure_state(getattr(self, 'league', None))
+                _rep = _rev.pipeline_advance_day(
+                    getattr(self, 'league', None), self.current_date,
+                    app=self)
+                if isinstance(_rep, dict) and _rep.get("skipped") == "error":
+                    print(f"pipeline daily tick error: {_rep.get('error')}")
+            except Exception as _pe:
+                print(f"pipeline daily tick failed (non-fatal): {_pe}")
+            # Invariant gate: simulate_day() wrapper runs check_league
+            # once per advance (incl. blocker-parked days). A second
+            # copy here doubled the daily cost + error prints; removed
+            # lane2 2026-12-24 (_simulate_day_impl has no other caller).
+            try:
+                if getattr(self, 'league_history', None) is None:
+                    from league_history import LeagueHistory
+                    self.league_history = LeagueHistory()
+            except Exception as _he:
+                print(f"league history ensure failed: {_he}")
             
             # Daily news engine: 3-8 routine stories/day so the news feed
             # never runs dry. Feed-only (no inbox, no headline cap).
@@ -4841,18 +5600,69 @@ NHL League Office""",
 
 
     def handle_contract_offer(self, person, extension=False, notify="popup"):
+        """Central offer handler. The offer is staged on the person
+        (person.salary writes through to contract.salary), so on any
+        outcome that is not a completed signing -- reject, counter,
+        validation block, or UFA consideration pending -- restore the
+        pre-offer contract salary. A rejected extension must not
+        inflate the player's cap hit, and a pending FA bid must not
+        rewrite his existing deal."""
+        result = self._handle_contract_offer_staged(
+            person, extension=extension, notify=notify)
+        try:
+            _pre = person.__dict__.pop("_pre_offer_salary", None)
+            if result is not True and _pre is not None:
+                _c = getattr(person, "contract", None)
+                if _c is not None:
+                    _c.salary = int(_pre)
+        except Exception:
+            pass
+        return result
+
+    def _handle_contract_offer_staged(self, person, extension=False, notify="popup"):
         # CBA: player bought out cannot re-sign with same team for 1 year
         if not extension:
             try:
                 from buyout_window import buyout_re_sign_banned
                 user_team = getattr(self, "user_team", None)
                 team_name = getattr(user_team, "team_name", "") if user_team else ""
-                if team_name and buyout_re_sign_banned(person, team_name):
+                if team_name and buyout_re_sign_banned(
+                        person, team_name,
+                        getattr(self, "current_date", None)):
                     try:
                         self._ui_notify("warning", "Can't sign",
                             f"{getattr(person, 'full_name', 'Player')} was bought out by this team - CBA prohibits re-signing for 1 year.")
                     except Exception:
                         pass
+                    return False
+            except Exception:
+                # Fail closed (MP parity): an unverifiable ban check
+                # must not wave a banned re-signing through.
+                try:
+                    self._ui_notify("warning", "Can't sign",
+                        "Could not verify signing eligibility.")
+                except Exception:
+                    pass
+                return False
+        # Extensions only in the final contract year -- enforced here
+        # at the engine chokepoint, not just the contracts screen
+        # (bulk/auto paths bypassed the UI gate; exploit lane
+        # 2026-12-25). Staff have no .contract and are unaffected.
+        if extension and getattr(person, "contract", None) is not None:
+            try:
+                from salary_cap_system import has_pending_extension
+                if has_pending_extension(person):
+                    self._ui_notify(
+                        "warning", "Extension already signed",
+                        "This player already has a signed extension "
+                        "starting when his current deal expires.")
+                    return False
+                from transaction_windows import extension_eligible as _ext_ok
+                if not _ext_ok(person):
+                    self._ui_notify(
+                        "warning", "Can't extend yet",
+                        "Extensions can only be signed in the final year "
+                        "of a player's contract.")
                     return False
             except Exception:
                 pass
@@ -4923,48 +5733,101 @@ NHL League Office""",
 
         # If extension, use current salary and offer +X years
         if extension:
-            # Create/assign negotiate_contract if missing
-            if not hasattr(person, "negotiate_contract"):
-                def negotiate_contract(salary, years):
-                    # Accept if salary is within 90-120% of value and years >= 1
-                    value = getattr(person, "value", getattr(person, "overall_rating", lambda: 10)() * 100000)
-                    min_salary = value * 0.9
-                    max_salary = value * 1.2
-                    return min_salary <= salary <= max_salary and years >= 1
-                person.negotiate_contract = negotiate_contract
-            accepted = person.negotiate_contract(_effective_salary, years)
+            # negotiate_contract missing (non-Player person): decide
+            # inline -- never assign a closure onto the person, it
+            # poisons pickle/PDSS of the live graph. No upper bound:
+            # rejecting overpays killed human extensions (0-for-21).
+            if hasattr(person, "negotiate_contract"):
+                accepted = person.negotiate_contract(_effective_salary, years)
+            else:
+                _value = getattr(person, "value", 0) or 0
+                if not _value:
+                    try:
+                        _value = person.overall_rating() * 100000
+                    except Exception:
+                        _value = 1000000
+                accepted = years >= 1 and _effective_salary >= _value * 0.9
             if accepted:
-                person.contract_years = years
-                person.salary = salary
-                # A new SPC starts with no retained salary: the old deal's
-                # discount and two-club history die with it (the retaining
-                # club's ledger entry survives independently, per CBA).
-                try:
-                    te.clear_retention_state(person)
-                except Exception:
-                    pass
-                if hasattr(person, "contract"):
-                    person.contract.salary = salary
-                    person.contract.years_remaining = years
+                # Pending extension (exploit lane 2026-12-25): the new
+                # deal starts at expiry; the current cap hit stands
+                # this season. Immediate rewrite freed cap room the
+                # day a cheap extension was signed.
+                _mode = "immediate"
+                if hasattr(person, "contract") and person.contract is not None:
+                    try:
+                        from salary_cap_system import apply_extension_terms
+                        _mode = apply_extension_terms(
+                            person.contract, salary, years)
+                    except Exception:
+                        # Fail closed (beta7 integration): the old
+                        # fallback rewrote the live contract
+                        # immediately, defeating pending-extension
+                        # cap timing on any filing error.
+                        self._ui_notify(
+                            "warning", "Extension not filed",
+                            "The extension couldn't be filed -- "
+                            "your current contract is unchanged.")
+                        self._clear_offered_clause(person)
+                        return False
                     te.apply_clause_to_contract(person.contract, _clause_kind,
                                                 _clause_size, player=person)
+                if _mode == "pending":
+                    # Restore staged offer values to the live deal.
+                    _pre = getattr(person, "__dict__", {}).get(
+                        "_pre_offer_salary")
+                    person.salary = int(_pre) if _pre is not None else int(
+                        getattr(person.contract, "salary", salary) or salary)
+                    person.contract_years = int(
+                        getattr(person.contract, "years_remaining", 1) or 1)
+                else:
+                    person.contract_years = years
+                    person.salary = salary
+                    # A new SPC starts with no retained salary: the old
+                    # deal's discount and two-club history die with it.
+                    try:
+                        te.clear_retention_state(person)
+                    except Exception:
+                        pass
             self._ui_notify("contract_result", "accepted" if accepted else "rejected",
                                          person, salary, years, salary, extension,
                                          notify)
             self._clear_offered_clause(person)
             return accepted
 
+        asking_price = self._fa_asking_price(
+            person, clause_kind=_clause_kind,
+            team=getattr(self, "user_team", None))
+        return self._decide_contract_offer(
+            person, asking_price, extension, notify,
+            _clause_kind, _clause_size, _effective_salary)
+
+
+    def _fa_asking_price(self, person, clause_kind="none", team=None):
+        """The agent's ask for a free-agent offer -- the exact number
+        single-player decides against (>=90% bid, 70-90% counter,
+        below reject). Shared with the MP host handler so a client
+        offer faces the same market as the host's own."""
+        import trade_engine as _te_ask
+        try:
+            _demand = _te_ask.clause_demand_score(
+                person, team if team is not None
+                else getattr(self, "user_team", None),
+                getattr(self, "league", None))
+        except Exception:
+            _demand = 0.0
+        _clause_kind = clause_kind or "none"
         # Cap-relative asking price: base demand as % of cap, scaled by
         # the live cap and any market-setter premium (the McDavid effect).
         _cap_sys = getattr(getattr(self, 'league', None),
                            'salary_cap_system', None)
         _live_cap = self.get_live_cap()
-        _ovr = person.overall_rating()
+        # Beta11 lane A: the agent's ask prices off public perceived
+        # value, not sealed truth (same number the AI clubs face).
         try:
-            from game_classes import to_100_scale
-            _ovr100 = int(to_100_scale(_ovr))
+            from salary_cap_system import market_pricing_overall as _mpo
+            _ovr100 = int(_mpo(person))
         except Exception:
-            _ovr100 = int(_ovr * 2)
+            _ovr100 = 75
         _pos = getattr(person, "primary_position", "")
         _pos_name = _pos.value if hasattr(_pos, "value") else str(_pos)
         try:
@@ -4972,9 +5835,9 @@ NHL League Office""",
                                   "entry_level", False))
         except Exception:
             _on_elc = False
-        from salary_cap_system import base_ask_dollars as _bad2
+        from salary_cap_system import base_ask_cap_pct as _bad2
         _base_pct = _bad2(_ovr100, getattr(person, "age", 27),
-                          _on_elc, _pos_name) / _live_cap
+                          _on_elc, _pos_name, _live_cap)
         # UFA/RFA scarcity: the same market read the AI clubs get -- thin
         # market + many suitors inflates this ask, a flooded pool softens
         # it. Stored on the session so the UI can explain the number.
@@ -4989,12 +5852,12 @@ NHL League Office""",
             pass
         if _cap_sys is not None:
             _season = getattr(getattr(self, 'league', None), 'season_year', 0)
-            asking_price = _cap_sys.demand_for(
+            _asking = _cap_sys.demand_for(
                 _base_pct, _ovr100, _pos_name,
                 getattr(person, "age", 27), _season, scarcity=_scarc3)
         else:
-            asking_price = int(_base_pct * _live_cap)
-        asking_price = max(asking_price, 750_000)
+            _asking = int(_base_pct * _live_cap)
+        _asking = max(_asking, 750_000)
         # Stash the market read on the negotiation session so the talks UI
         # can explain the number (qualitative signal only, never the
         # multiplier).
@@ -5010,12 +5873,9 @@ NHL League Office""",
         # A player who badly wants protection and isn't getting it charges
         # for the missing clause.
         if _demand >= 0.65 and _clause_kind == "none":
-            asking_price = int(asking_price * 1.08)
+            _asking = int(_asking * 1.08)
 
-        return self._decide_contract_offer(
-            person, asking_price, extension, notify,
-            _clause_kind, _clause_size, _effective_salary)
-
+        return _asking
 
     def _finalize_contract_signing(self, person, salary, years, asking_price,
                                    extension):
@@ -5474,6 +6334,16 @@ NHL League Office""",
 
     def _process_daily_maintenance(self):
             """Process daily maintenance tasks with performance optimizations"""
+            try:
+                import offseason_programs as _osp_tick
+                _osp_tick.daily_offseason_tick(getattr(self, "league", None), self.current_date, app=self)
+            except Exception as _e:
+                print(f"Offseason programs tick failed (non-fatal): {_e}")
+            try:
+                import season_goals as _sg_tick
+                _sg_tick.daily_season_goals_tick(getattr(self, "league", None), self.current_date, app=self)
+            except Exception as _e:
+                print(f"Season goals tick failed (non-fatal): {_e}")
             # Only run heavy tasks on specific days to reduce CPU load
 
             # UFA consideration period (Muck 2026-10-02): tick open bidding
@@ -5494,7 +6364,12 @@ NHL League Office""",
                 import roster_limits as _rl
                 _utm = getattr(self, "user_team", None)
                 if _utm is not None:
-                    _rl.user_roster_compliance(_utm)
+                    # Pass league/app: without them the cascade's
+                    # waiver-claim / emergency-FA / loan steps have
+                    # no pool to draw from and only fillers remain.
+                    _rl.user_roster_compliance(
+                        _utm, league=getattr(self, "league", None),
+                        app=self)
             except Exception:
                 pass
 
@@ -5665,6 +6540,20 @@ NHL League Office""",
             # Waiver clock: exactly 2 calendar days on the wire, as the UI
             # promises. The clock ticks every day; claim *processing* still
             # runs Monday/Thursday only.
+            # Adopt wire players placed without an app handle (AI
+            # demotion fallback in waiver_system): flagged on_waivers
+            # on a roster but absent from the canonical wire would
+            # otherwise never tick or be claimable.
+            try:
+                for _t in (getattr(getattr(self, 'league', None),
+                                   'teams', None) or []):
+                    for _attr in ('roster', 'ahl_roster'):
+                        for _wp in (getattr(_t, _attr, None) or []):
+                            if getattr(_wp, 'on_waivers', False) \
+                                    and _wp not in self.waiver_list:
+                                self.waiver_list.append(_wp)
+            except Exception as _wae:
+                print(f"waiver adoption scan failed: {_wae}")
             for _wp in list(self.waiver_list):
                 try:
                     if _wp.on_waivers and _wp.waiver_days > 0:
@@ -5775,6 +6664,13 @@ NHL League Office""",
                             pass
             except Exception:
                 pass
+            # Long-run bounds year-round (AHL window above is Oct-Apr;
+            # Sep camp + July FA flood need enforcement too).
+            try:
+                import ahl_system as _ahl_bounds
+                _ahl_bounds.enforce_long_run_bounds(self.league)
+            except Exception as _be:
+                print(f"long-run bounds failed (non-fatal): {_be}")
             # D41 Phase 2 backstop: the Calder Cup must fire even if the NHL
             # playoffs gate swallowed the last AHL-window day. Instant (a few
             # dozen ultra-fast games), once per season, never raises.
@@ -6042,7 +6938,8 @@ NHL League Office""",
                         # coarse ticks for speed. Same engine, same outcomes.
                         high_fidelity=bool(
                             getattr(home_team, "is_user_team", False) or
-                            getattr(away_team, "is_user_team", False)))
+                            getattr(away_team, "is_user_team", False)),
+                        preseason=is_preseason)
                     if talk_boost != 1.0 and self.user_team is not None:
                         sim_engine.set_team_talk_boost(self.user_team.team_name, talk_boost)
                     # Perf (2026-10-07): suppress position snapshots for
@@ -6118,9 +7015,11 @@ NHL League Office""",
                                                       _ushots or None, None)
                         except Exception:
                             pass
-                    # AdvancedGameSim does not touch player season stats --
-                    # except in preseason, where nobody's stats count.
-                    stats_from_events = not is_preseason
+                    # S2-1: GameSim already wrote/flushed season stats
+                    # live (GP/hits/goalie/...); the event pass would
+                    # double-count (GP 38->79). Preseason: GameSim
+                    # restored the sheets, and nobody's stats count.
+                    stats_from_events = False
 
                 # Update league standings and store game result for user team games
                 # (preseason: stored for viewing, standings untouched).
@@ -6197,14 +7096,47 @@ NHL League Office""",
                             continue
                         narr = _mn(home, away, league=league) or {}
                         heat = float(narr.get("rivalry_heat", 0) or 0)
-                        if heat < 50:
+                        # League-memory callback (lane4): revenge /
+                        # fleecing / blowout / dirty-hit history vs
+                        # tonight's opponent reaches the inbox even
+                        # when narrative heat is under the hype line
+                        # -- before, callback_lines surfaced only in
+                        # trade talking points. Deduped per date+pair
+                        # so repeat day-processing cannot re-send or
+                        # inflate the surfacing counter.
+                        _seen = getattr(self, "_memory_pregame_seen",
+                                        None)
+                        if _seen is None:
+                            _seen = self._memory_pregame_seen = set()
+                        _key = (str(getattr(self, "current_date", "")),
+                                hn, an)
+                        if _key in _seen:
                             continue
+                        _lines = []
+                        try:
+                            import revolutionary_systems as _rev_mem
+                            _lines = _rev_mem.memory_callback_lines(
+                                league, home, away,
+                                season=getattr(league, "season_year",
+                                               None),
+                                audience="media", limit=1)
+                        except Exception:
+                            _lines = []
+                        if heat < 50 and not _lines:
+                            continue
+                        _seen.add(_key)
+                        if len(_seen) > 512:
+                            _seen.clear()
+                            _seen.add(_key)
                         tags = narr.get("hype_tags", []) or []
                         tag_str = f" ({', '.join(tags)})" if tags else ""
+                        _text = (f"Bad blood tonight: {an} at {hn}. "
+                                 f"The rivalry is at a boil{tag_str}.")
+                        if _lines:
+                            _text += f" {_lines[0]}"
                         _deliver_spec(self, {
                             "kind": "rivalry_pregame",
-                            "text": f"Bad blood tonight: {away} at {home}. "
-                                    f"The rivalry is at a boil{tag_str}.",
+                            "text": _text,
                             "home": hn, "away": an,
                             "involved": (hn, an),
                         })
@@ -6248,6 +7180,8 @@ NHL League Office""",
                         today = today.date()
                 except Exception:
                     pass
+                _po_played = set()
+                _po_entries_today = 0
                 for entry in list(getattr(league, 'schedule', None) or []):
                     if not isinstance(entry, dict) or not entry.get('playoff'):
                         continue
@@ -6265,11 +7199,29 @@ NHL League Office""",
                             continue
                     except Exception:
                         continue
+                    _po_entries_today += 1
                     try:
-                        bracket.try_play_scheduled_game(
-                            entry.get('series_id'), entry.get('series_game'))
+                        if bracket.try_play_scheduled_game(
+                                entry.get('series_id'),
+                                entry.get('series_game')):
+                            _po_played.add(entry.get('home_team'))
+                            _po_played.add(entry.get('away_team'))
                     except Exception:
                         continue
+                # Injury recovery / suspension service: played teams
+                # already ticked inside simulate_playoff_game (once per
+                # game, every path -- bracket controls included), so
+                # ticking _po_played here would double-count. Only a
+                # TRUE off-day (no playoff entries dated today) ticks
+                # everyone (None), as before. Entries dated today that
+                # the bracket controls already played ticked at play
+                # time and must not tick again here.
+                try:
+                    if _po_entries_today == 0:
+                        self._process_injury_recovery(None)
+                        self._process_suspension_service(None)
+                except Exception:
+                    pass
                 # A finished round publishes the next one (dynamic start:
                 # REST_DAYS after the last completed series). Idempotent --
                 # safe if the bracket window already advanced it. Only try
@@ -6330,12 +7282,120 @@ NHL League Office""",
 
     def _trim_history_logs(self):
             """Bound game_results/news_log so saves and scans stay O(season)."""
+            try:
+                _cut = len(self.game_results) - self.RESULTS_DETAIL_KEEP
+                for _r in self.game_results[:max(0, _cut)]:
+                    if isinstance(_r, dict):
+                        # Dec24 perf lane: the old key list
+                        # (events/pbp_events/shift_chart/...) never
+                        # matched real result dicts, so heavy detail
+                        # was retained forever -- save +3.4MB/season
+                        # and the RSS slope. Strip the actual keys.
+                        for _k in ("game_stats", "event_log",
+                                   "player_toi", "player_fatigue",
+                                   "lines", "player_ratings",
+                                   "notable_events", "events",
+                                   "pbp_events", "shift_chart",
+                                   "shot_map", "detail"):
+                            _r.pop(_k, None)
+            except Exception:
+                pass
             if len(self.game_results) > \
                     self.RESULTS_HISTORY_CAP + self.RESULTS_TRIM_BATCH:
-                del self.game_results[:self.RESULTS_TRIM_BATCH]
+                # Trim straight to the cap (not one batch): a loaded
+                # save can arrive thousands over the tightened cap.
+                del self.game_results[:len(self.game_results)
+                                      - self.RESULTS_HISTORY_CAP]
                 self._rebuild_result_index()
             if len(self.news_log) > self.NEWS_HISTORY_CAP + self.NEWS_TRIM_BATCH:
                 del self.news_log[:self.NEWS_TRIM_BATCH]
+            self._monthly_retention_prune()
+
+    def _monthly_retention_prune(self):
+        """Once per game-month: bound the pools that otherwise only
+        prune at July rollover (P8 REPORT2: FA pool 1,200 -> ~1,510
+        in-season, practice histories never pruned). Called from
+        _trim_history_logs, which both manual advance and bulk sim
+        run daily; the month stamp makes it monthly. Never raises,
+        never touches rosters/AHL/prospects (rollover-only bounds)."""
+        try:
+            _d = getattr(self, "current_date", None)
+            _stamp = (getattr(_d, "year", None), getattr(_d, "month", None))
+            if None in _stamp or getattr(
+                    self, "_retention_prune_stamp", None) == _stamp:
+                return
+            self._retention_prune_stamp = _stamp
+            _lg = getattr(self, "league", None)
+            if _lg is None:
+                return
+            try:
+                import ahl_league as _ahl
+                _ahl.prune_fa_pool(_lg)
+                _ahl.prune_staff_pool(_lg)
+            except Exception:
+                pass
+            try:
+                import enhanced_practice_system as _eps
+                if _eps._SHARED_PLAYER_HISTORIES:
+                    _live = set()
+                    for _t in (getattr(_lg, "teams", None) or []):
+                        for _b in ("roster", "ahl_roster", "prospects"):
+                            for _p in (getattr(_t, _b, None) or []):
+                                _live.add(getattr(_p, "id", None))
+                    for _lst in ("free_agents", "draft_prospects",
+                                 "undrafted_pool"):
+                        for _p in (getattr(_lg, _lst, None) or []):
+                            _live.add(getattr(_p, "id", None))
+                    _live.discard(None)
+                    _eps.prune_practice_histories(_live)
+            except Exception:
+                pass
+            # Lane B RSS caps: bound append-only logs that have no
+            # almanac/record reader (see constants). Almanac state
+            # (league_history, retired_players, player season_history,
+            # narrative ledger) is deliberately NOT touched.
+            try:
+                for _t in (getattr(_lg, "teams", None) or []):
+                    _dr = getattr(_t, "dressing_room", None)
+                    if not isinstance(_dr, dict):
+                        continue
+                    _ph = _dr.get("practice_history")
+                    if isinstance(_ph, list) and \
+                            len(_ph) > self.PRACTICE_HISTORY_KEEP:
+                        del _ph[:-self.PRACTICE_HISTORY_KEEP]
+                    _arr = _dr.get("arrivals")
+                    if isinstance(_arr, dict) and _arr:
+                        _ids = set()
+                        for _b in ("roster", "ahl_roster", "prospects"):
+                            for _p in (getattr(_t, _b, None) or []):
+                                _ids.add(getattr(_p, "id", None))
+                                _ids.add(str(getattr(_p, "id", "")))
+                        for _pid in [k for k in _arr if k not in _ids]:
+                            del _arr[_pid]
+                _mkt = getattr(_lg, "trade_market", None)
+                if isinstance(_mkt, dict):
+                    _lst = _mkt.get("listings")
+                    if isinstance(_lst, list) and _lst:
+                        _closed = [li for li in _lst
+                                   if not (isinstance(li, dict)
+                                           and li.get("status") == "open")]
+                        if len(_closed) > self.CLOSED_LISTINGS_KEEP:
+                            _drop = {id(li) for li in
+                                     _closed[:-self.CLOSED_LISTINGS_KEEP]}
+                            _mkt["listings"] = [li for li in _lst
+                                                if id(li) not in _drop]
+                    _led = _mkt.get("trade_ledger")
+                    _sy = getattr(_lg, "season_year", None)
+                    if isinstance(_led, list) and _led and _sy is not None:
+                        _mkt["trade_ledger"] = [
+                            e for e in _led
+                            if isinstance(e, dict)
+                            and int(e.get("season", -1)) >= int(_sy)]
+            except Exception:
+                pass
+            release_allocator_memory()
+        except Exception:
+            pass
 
     def _playoffs_in_progress(self) -> bool:
         """True while a generated bracket is alive and uncrowned.
@@ -6782,6 +7842,41 @@ NHL League Office""",
                                 f"from LTIR (cap room available).")})
                 except Exception:
                     continue
+            # Healed IR auto-return (seed202): activation was only
+            # attempted at the heal moment; a player still inside the
+            # 7-day minimum then stayed parked on IR for seasons
+            # (Toronto: 10 healed IR, stars included, dressable pool
+            # pinned at exactly 18+2, which also strangled every
+            # demotion-based cap shed). Re-check daily at the gate,
+            # best-first, only while a 23-man spot is open -- cap is
+            # unchanged (IR already counts), lineup scrub then dresses
+            # the returnees instead of unavailable-slot ghosts.
+            try:
+                import roster_limits as _rl_ir
+                _healed_ir = [q for q in _irs.ir_players(team)
+                              if not bool(getattr(q, "is_injured", False))]
+                def _ovr_ir(q):
+                    try:
+                        return float(q.overall_rating() or 0)
+                    except Exception:
+                        return 0.0
+                _healed_ir.sort(key=_ovr_ir, reverse=True)
+                for _q in _healed_ir:
+                    if _rl_ir.active_roster_count(team) >= 23:
+                        break
+                    _done_ir, _ = _irs.activate_player(
+                        team, _q, getattr(self, 'current_date', None))
+                    if _done_ir and hasattr(self, 'news_log'):
+                        self.news_log.append({
+                            'date': self.current_date,
+                            'story': (
+                                f"📋 {getattr(_q, 'first_name', '')} "
+                                f"{getattr(_q, 'last_name', '')} activated "
+                                f"from IR (healthy).")})
+                if _healed_ir:
+                    _rl_ir.scrub_team_lineup(team)
+            except Exception:
+                pass
             blocked = _irs.healed_ltir_blocked(team)
         except Exception:
             return None
@@ -6805,7 +7900,7 @@ NHL League Office""",
             'detail': detail,
             'action_id': 'trade',
             'action_label': 'Open Trade Center',
-            'auto_action': ('Auto-shed to activate (waiver-safe)',
+            'auto_action': ('Auto-shed to activate',
                             lambda: self._auto_fix_ltir_activation(
                                 team, _p)),
         }
@@ -6933,6 +8028,41 @@ NHL League Office""",
                     star = self._career_star_of_game(sim_engine, team)
                     ctx = {"n": "a few",
                            "drama": getattr(team, "_recent_drama", None)}
+                    # League-memory callback (lane4): the press asks
+                    # about the history with this opponent (revenge/
+                    # fleecing/blowout/dirty hit), not just tonight.
+                    # Also record tonight's controversial hit into
+                    # memory so the NEXT meeting has a callback --
+                    # record_dirty_hit had zero production callers.
+                    try:
+                        import revolutionary_systems as _rev_pg
+                        _lg = getattr(self, "league", None)
+                        _sy = getattr(_lg, "season_year", None)
+                        for _d in (ctx.get("drama") or []):
+                            if (isinstance(_d, dict)
+                                    and _d.get("kind")
+                                    == "controversial_hit"
+                                    and _d.get("hitter_team")
+                                    and _d.get("victim_team")):
+                                _rev_pg.record_dirty_hit_memory(
+                                    _lg,
+                                    _d.get("hitter_team"),
+                                    _d.get("victim_team"),
+                                    season=_sy,
+                                    date=self.current_date,
+                                    player=_d.get("hitter"),
+                                    victim_player=_d.get("victim"),
+                                    suspension_games=int(
+                                        _d.get("suspended", 0) or 0),
+                                    injury=bool(_d.get("injury")))
+                        _cb = _rev_pg.memory_callback_lines(
+                            _lg, team, opp, season=_sy,
+                            audience="media", limit=1)
+                        if _cb:
+                            ctx["memory_callback"] = _cb[0]
+                    except Exception as _mem_e:
+                        print(f"League-memory presser callback failed "
+                              f"(non-fatal): {_mem_e}")
                     questions = manager_career.build_postmatch_presser(
                         team, opp, user_won, went_ot, score_str, star, ctx)
                     if questions:
@@ -7098,7 +8228,10 @@ NHL League Office""",
                 get_todays_event = importlib.import_module("event_day_hubs").get_todays_event
                 is_draft_day = importlib.import_module("event_day_hubs").is_draft_day
                 prompt_event_day = importlib.import_module("event_day_hubs").prompt_event_day
-            except ImportError as e:
+            except Exception as e:
+                # AttributeError too: CTk-absent bundles crashed here
+                # (tkinter has no CTkFrame) killing simulate_day on
+                # event days -- soak seeds 101/202/303/505, 2026-12-24.
                 debug_print(f"Event-day hubs unavailable: {e}")
                 return
 
@@ -7174,7 +8307,7 @@ NHL League Office""",
             except Exception:
                 pass
             try:
-                from email_generator import EmailGenerator
+                from game_classes import EmailGenerator
                 email = EmailGenerator.create_league_announcement_email(
                     "Trade Deadline Has Passed",
                     "The 3:00 PM ET trade deadline has passed. No further trades "
@@ -7184,8 +8317,8 @@ NHL League Office""",
                 email.is_urgent = True
                 email.priority = 4
                 self.send_email_to_user(email)
-            except Exception:
-                pass
+            except Exception as _ee:
+                print(f"WARNING: deadline email failed: {_ee}")
             print("⏰ Trade deadline passed (3:00 PM ET). Trading locked.")
             # Wave B D48: deadline respect decay -- the deadline frenzy's warmth
             # and grudges fade toward each GM's stature-derived baseline
@@ -8142,6 +9275,36 @@ NHL League Office""",
             except Exception:
                 pass
 
+    def _alert_coach_hot_seat(self, team, hot, date_str):
+        """Surface the coach hot-seat flag to the human GM (S3: this
+        existed only on the legacy Tk GUI class; GameManager's weekly
+        room-politics tick called it and the AttributeError was
+        swallowed, so the alert never fired). One inbox alert per
+        episode; the decision stays human."""
+        try:
+            from headlines import deliver as _deliver
+            from game_classes import EmailMessage
+            coach_name = hot.get("coach_name", "your head coach")
+            pitch = hot.get("pitch") or ""
+            body = (
+                f"{coach_name}'s seat is getting warm. Trust is at "
+                f"{hot.get('trust', '?')}/100 with the club pacing "
+                f"{hot.get('pace', '?')} against a "
+                f"{hot.get('expectation', 'board')} expectation "
+                f"({hot.get('expected', '?')} pts pace).")
+            if pitch:
+                body += f"\n\nHis case for staying: {pitch}"
+            body += ("\n\nThis is your call, not the board's -- open the "
+                     "Dressing Room to back him, warn him, or make a change.")
+            tname = getattr(team, "team_name", "")
+            _deliver(self, EmailMessage(
+                sender="Owner's office", sender_type="Staff",
+                subject=f"Hot seat: {coach_name}",
+                content=body, category="General",
+                is_important=True, priority=3), involved=(tname,))
+        except Exception:
+            pass
+
     def _process_single_game_result(self, game_date, home_team, away_team, winner, loser, scores, events, notable_events, sim_engine,
                                           stats_from_events=True, preseason=False):
             """Process a single game result - used for user team games.
@@ -8153,6 +9316,12 @@ NHL League Office""",
             preseason: exhibition -- the result is stored for viewing but
                 never touches the standings.
             """
+            # S2-1 engine check (defense in depth): a GameSim that
+            # flushed season stats, or any preseason game, must never
+            # also take the event-derived stat pass.
+            if preseason or getattr(sim_engine, "_season_stats_flushed", False) \
+                    or type(sim_engine).__name__ == "GameSim":
+                stats_from_events = False
             # ATOMICITY (data-integrity): normalize + snapshot before ANY
             # mutation. Malformed notable events (non-dict entries) carry no
             # interpretable data -- drop them up front so every downstream
@@ -8412,20 +9581,23 @@ NHL League Office""",
         """
         home_score, away_score = scores
 
-        if not preseason:
-            # Ensure teams exist in standings
-            if home_team.team_name not in self.league.standings:
-                self.league.standings[home_team.team_name] = {"W": 0, "L": 0, "OTL": 0, "Points": 0}
-            if away_team.team_name not in self.league.standings:
-                self.league.standings[away_team.team_name] = {"W": 0, "L": 0, "OTL": 0, "Points": 0}
-
-        # Detect if game went to overtime/shootout (for OTL point)
-        # NHL rule: loser in OT/SO gets 1 point (OTL)
-        # Use sim_engine.period (notable_events dicts don't have 'period' key)
+        # Detect OT vs shootout (OTL point; RW/ROW split: regulation
+        # win = RW+ROW, OT win = ROW, SO win = W only).  Engines
+        # flag it directly (bulk went_to_overtime/went_to_shootout,
+        # spatial period 4/5 + _so_winner); notable_events period
+        # is unreliable here.
         try:
-            went_to_ot = sim_engine is not None and int(getattr(sim_engine, 'period', 3) or 3) > 3
+            _period = int(getattr(sim_engine, 'period', 3) or 3) \
+                if sim_engine is not None else 3
+            went_to_so = bool(sim_engine is not None and (
+                getattr(sim_engine, 'went_to_shootout', False)
+                or getattr(sim_engine, '_so_winner', None)
+                or _period >= 5))
+            went_to_ot = bool(sim_engine is not None and (
+                getattr(sim_engine, 'went_to_overtime', False)
+                or _period > 3))
         except Exception:
-            went_to_ot = False
+            went_to_ot = went_to_so = False
 
         # Grudge-week report card: marketed hard and fizzled gets called out.
         try:
@@ -8439,17 +9611,10 @@ NHL League Office""",
             pass
 
         # Winner gets 2 points (regular season only -- preseason
-        # exhibitions never touch the table).
+        # exhibitions never touch the table).  RW/ROW book with it.
         if not preseason:
-            self.league.standings[winner.team_name]['W'] += 1
-            self.league.standings[winner.team_name]['Points'] += 2
-
-            # Loser: OTL point if game went to OT/SO, else regulation loss
-            if went_to_ot:
-                self.league.standings[loser.team_name]['OTL'] += 1
-                self.league.standings[loser.team_name]['Points'] += 1
-            else:
-                self.league.standings[loser.team_name]['L'] += 1
+            self._book_standings(winner, loser, overtime=went_to_ot,
+                                 shootout=went_to_so)
 
             # Sync the Team objects too (the dashboard, standings window,
             # and season-review builder read team.wins/losses/ot_losses/
@@ -8490,8 +9655,11 @@ NHL League Office""",
             'team_stats': (game_result_team_stats
                            if game_result_team_stats
                            else getattr(sim_engine, 'team_stats', {})),
-            'overtime': away_score != home_score and len([e for e in notable_events if e.get('period', 0) > 3]) > 0,
-            'shootout': len([e for e in notable_events if e.get('period', 0) == 5]) > 0,
+            # OT/SO flags from the engine (above), not notable_events
+            # period -- RW/ROW derivation reads these flags.
+            'overtime': bool(went_to_ot),
+            'shootout': bool(went_to_so),
+            'preseason': bool(preseason),
             # Post-game Lines tab: the combos actually dressed (Muck 2026-10-02).
             'lines': self._snapshot_game_lines(home_team, away_team),
         }
@@ -8797,7 +9965,7 @@ NHL League Office""",
                     game_stats[_pid] = {
                         'player': by_id[_pid],
                         'g': _st.get('goals', 0), 'a': _st.get('assists', 0),
-                        'shots_on_goal': _st.get('shots', 0),
+                        'shots_on_goal': _st.get('shots_on_goal', 0),  # attempts != SOG; absent key = 0 on goal (SIM TRUTH)
                         'saves': _st.get('saves', 0),
                         'shots_against': 0,  # derived in the box score
                         'goals_against': 0,
@@ -8807,6 +9975,9 @@ NHL League Office""",
                         'giveaways': 0,
                         'faceoffs_won': 0,   # filled by the faceoff roll below
                         'faceoffs_lost': 0,
+                        'plus_minus': _st.get('plus_minus', 0),
+                        'penalties_in_minutes': 2 * int(
+                            _st.get('penalties', 0) or 0),
                         '_def_roll': (_dh, _dt, _db),
                     }
             # Faceoffs: the shared per-game model (GameSim resolves them
@@ -9051,6 +10222,31 @@ NHL League Office""",
                             continue
             except Exception:
                 pass
+            # Plus/minus + flat-field mirrors: AdvGS credits on-ice
+            # skaters in sim.stats (EV/SH only); flush to season stats
+            # and sync player.plus_minus/penalty_minutes (PIM already
+            # landed via Penalty events above).
+            try:
+                from game_classes import sync_player_stat_mirrors as _sync2
+                _by_id2 = {}
+                for _tm2 in (home_team, away_team):
+                    for _p2 in getattr(_tm2, 'roster', []) or []:
+                        _by_id2[_p2.id] = _p2
+                for _tn2, _pmap2 in (getattr(sim_engine, 'stats', {})
+                                     or {}).items():
+                    if not isinstance(_pmap2, dict):
+                        continue
+                    for _pid2, _st2 in _pmap2.items():
+                        _pl2 = _by_id2.get(_pid2)
+                        if _pl2 is None or not isinstance(_st2, dict):
+                            continue
+                        _pl2.stats.plus_minus = int(
+                            getattr(_pl2.stats, 'plus_minus', 0) or 0) \
+                            + int(_st2.get('plus_minus', 0) or 0)
+                for _pl2 in _by_id2.values():
+                    _sync2(_pl2)
+            except Exception as _pme2:
+                print(f"AdvGS plus/minus flush failed: {_pme2}")
             # Goalie saves: quick-sim notable_events carry goals only
             # ('Shot' save events never make the notable list), so derive
             # saves from the engine's full event log, whose SHOT entries
@@ -9152,12 +10348,13 @@ NHL League Office""",
                     continue
                 try:
                     can, _ = engine.can_practice(player, ptype, intensity)
-                    if can:
+                    if can and self._practice_gate(player)[0]:
                         # Team context: the real coaching staff runs the drill
                         # (who teaches it, archetype affinity, attitude, fit,
                         # system) instead of a flat trainer number.
                         engine.execute_practice(player, ptype, intensity, 60, 12,
                                                 team=_coach_team)
+                        self._stamp_practice(player)
                 except Exception:
                     continue
             for pid in expired:
@@ -9531,9 +10728,15 @@ NHL League Office""",
                         pass
 
                     # Update standings immediately (no batch delay) -- never for
-                    # preseason exhibitions.
+                    # preseason exhibitions.  Full sims flag shootouts
+                    # (SO win = W only, not ROW); the lightweight path
+                    # has no shootout, its OT wins book as ROW.
+                    _went_so = bool(full_sim is not None and (
+                        getattr(full_sim, 'went_to_shootout', False)
+                        or getattr(full_sim, '_so_winner', None)))
                     self._update_standings_fast(home_team, away_team, winner, scores, went_to_ot,
-                                                preseason=is_preseason)
+                                                preseason=is_preseason,
+                                                shootout=_went_so)
 
                     # Legacy events: permanent season memory for outdoor games.
                     if _outdoor_info is not None:
@@ -9657,7 +10860,15 @@ NHL League Office""",
                     'player_ratings': {},  # No player ratings
                     'event_log': [],  # No event log
                     'overtime': went_to_ot,  # Track OT for OTL points
-                    'shootout': False,
+                    'shootout': bool(locals().get('_went_so', False)),
+                    'preseason': bool(is_preseason),
+                    # Lightweight per-game team_stats (PP/PK/saves):
+                    # stashed by _lightweight_team_stats, previously
+                    # never attached, so standings PP/PK/SV derivation
+                    # saw only full-sim games.
+                    'team_stats': (getattr(
+                        self, '_lightweight_stats_by_game', {}) or {}).pop(
+                        (home_team.team_name, away_team.team_name), {}),
                     # Post-game Lines tab: the combos actually dressed
                     # (Muck 2026-10-02). Never raises; empty when unknown.
                     'lines': self._snapshot_game_lines(home_team, away_team),
@@ -10060,7 +11271,12 @@ NHL League Office""",
                     _gen_kwargs["reentries"] = getattr(self.league, "draft_reentries", None) or []
             except Exception:
                 pass
-            self.league.draft_prospects = generate_draft_class(**_gen_kwargs)  # 7 rounds × 32 teams = 224 players
+            self.league.draft_prospects = generate_draft_class(**_gen_kwargs)  # 336 = 224 picks + ~112 undrafted
+            # Stamp the class year (comment above promised it; code
+            # didn't): prune_long_run/invariant stale-pool checks key
+            # on draft_prospects_year, so a lagging stamp could clear
+            # or flag this fresh class at rollover.
+            self.league.draft_prospects_year = self.league.season_year + 1
 
             # Undrafted European free agents: a thin yearly batch (4-8, ~5) of
             # older Euro-league players appended to the FA pool. Mostly AHL/tweener
@@ -10198,6 +11414,89 @@ NHL League Office""",
     def _record_game_result(self, game_result):
         """Append a game result and keep the derived indexes in sync."""
         self.game_results.append(game_result)
+        # League-memory recording (lane4): every recorded game (user
+        # + batch) feeds blowout memory, and a win by a club holding
+        # an active revenge flag vs the loser settles that flag --
+        # record_blowout/has_revenge/clear_revenge previously had
+        # zero production callers, so routs were forgotten and
+        # revenge never read as taken. Deduped per date/matchup/
+        # score so a re-processed result cannot double-record.
+        # Preseason builds no lore.
+        try:
+            if not game_result.get("preseason"):
+                _mh = game_result.get("home_team")
+                _ma = game_result.get("away_team")
+                _mhs = int(game_result.get("home_score", 0) or 0)
+                _mas = int(game_result.get("away_score", 0) or 0)
+                _mw = game_result.get("winner")
+                _mkey = (str(game_result.get("date") or ""),
+                         getattr(_mh, "team_name", str(_mh)),
+                         getattr(_ma, "team_name", str(_ma)),
+                         _mhs, _mas)
+                _mseen = getattr(self, "_memory_result_seen", None)
+                if _mseen is None:
+                    _mseen = self._memory_result_seen = set()
+                if _mh is not None and _ma is not None \
+                        and _mkey not in _mseen:
+                    _mseen.add(_mkey)
+                    if len(_mseen) > 4096:
+                        _mseen.clear()
+                        _mseen.add(_mkey)
+                    import revolutionary_systems as _rev_gr
+                    _mlg = getattr(self, "league", None)
+                    _msy = getattr(_mlg, "season_year", None)
+                    _mloser = _ma if _mw is _mh else _mh
+                    if _mw is not None and abs(_mhs - _mas) >= 4:
+                        _rev_gr.record_blowout_memory(
+                            _mlg, _mw, _mloser, season=_msy,
+                            date=game_result.get("date"),
+                            goals_for=max(_mhs, _mas),
+                            goals_against=min(_mhs, _mas))
+                    if _mw is not None and _rev_gr.settle_revenge_if_won(
+                            _mlg, _mw, _mloser, season=_msy):
+                        _ut = getattr(self, "user_team", None)
+                        if _ut is not None and getattr(
+                                _mw, "team_name", None) == getattr(
+                                _ut, "team_name", None):
+                            self.add_news(
+                                "Revenge taken: "
+                                f"{getattr(_mw, 'team_name', 'Your club')} "
+                                f"beat {getattr(_mloser, 'team_name', 'them')} "
+                                f"{max(_mhs, _mas)}-{min(_mhs, _mas)} -- "
+                                "the elimination that set this up is "
+                                "answered.")
+        except Exception as _mem_gr_e:
+            print(f"League-memory result recording failed "
+                  f"(non-fatal): {_mem_gr_e}")
+        # Spectator publish (MP): one signed PBP batch per recorded
+        # game. Guarded -- no host (single-player) is a no-op and a
+        # publish failure must never break recording/advance.
+        try:
+            _host = getattr(self, "mp_host", None)
+            _pub = getattr(_host, "broadcast_spectator_events", None)
+            if callable(_pub):
+                _home = game_result.get("home_team")
+                _away = game_result.get("away_team")
+                _hn = getattr(_home, "team_name", None) or str(_home or "?")
+                _an = getattr(_away, "team_name", None) or str(_away or "?")
+                _evs = (game_result.get("events")
+                        or game_result.get("pbp_events")
+                        or game_result.get("notable_events")
+                        or game_result.get("event_log") or [])
+                _pub(f"{_an}@{_hn}", list(_evs), meta={
+                    "home": _hn, "away": _an,
+                    "home_score": game_result.get("home_score"),
+                    "away_score": game_result.get("away_score"),
+                    "date": str(game_result.get("date") or
+                                getattr(self, "current_date", "")),
+                    "overtime": bool(game_result.get("overtime")),
+                    "shootout": bool(game_result.get("shootout")),
+                    "preseason": bool(game_result.get("preseason")),
+                    "winner": getattr(game_result.get("winner"),
+                                      "team_name", None),
+                })
+        except Exception:
+            pass
         if self._results_index_src is self.game_results:
             key = self._result_date_key(game_result.get('date'))
             if key is not None:
@@ -10233,6 +11532,26 @@ NHL League Office""",
                 del rr[:-30]
         except Exception:
             pass
+        # Season PP/PK aggregates on Team (advanced_metrics.team_advanced
+        # and team_analytics read team.power_play_*; engines only wrote
+        # per-game team_stats, so PP%/PK% read permanent 0 there).
+        # Preseason exhibitions don't count.
+        try:
+            if not game_result.get('preseason'):
+                _ts_all = game_result.get('team_stats') or {}
+                for _t in (game_result.get('home_team'),
+                           game_result.get('away_team')):
+                    if _t is None:
+                        continue
+                    _ts = _ts_all.get(getattr(_t, 'team_name', '')) or {}
+                    for _k in ('power_play_goals',
+                               'power_play_opportunities',
+                               'penalty_kill_opportunities',
+                               'penalty_kill_goals_against'):
+                        setattr(_t, _k, int(getattr(_t, _k, 0) or 0)
+                                + int(_ts.get(_k, 0) or 0))
+        except Exception as _ppe:
+            print(f"team PP/PK aggregate failed: {_ppe}")
 
     def _sim_game_guaranteed(self, home_team, away_team, game, game_date,
                              is_preseason=False):
@@ -10301,37 +11620,59 @@ NHL League Office""",
                 return home_team, away_team, (2, 1), False, None
             return away_team, home_team, (1, 2), False, None
 
+    def _standings_row(self, team_name):
+        """Standings row with RW/ROW keys.  Rows written before
+        RW/ROW were tracked backfill once from retained
+        game_results OT/SO flags (capped at booked W; exact only
+        over retained results -- live booking is incremental)."""
+        import engine_contract as _ec
+        row = self.league.standings.get(team_name)
+        if not isinstance(row, dict):
+            row = self.league.standings[team_name] = _ec.new_standings_row()
+        if "RW" not in row or "ROW" not in row:
+            derived = _ec.rw_row_from_results(
+                getattr(self, "game_results", None)).get(team_name, {})
+            wins = int(row.get("W", 0) or 0)
+            row["RW"] = min(int(derived.get("RW", 0) or 0), wins)
+            row["ROW"] = min(max(int(derived.get("ROW", 0) or 0),
+                                  row["RW"]), wins)
+        for k in _ec.STANDINGS_KEYS:
+            row.setdefault(k, 0)
+        return row
+
+    def _book_standings(self, winner, loser, overtime=False,
+                        shootout=False):
+        """Book W/L/OTL/RW/ROW/Points for one result (contract)."""
+        import engine_contract as _ec
+        _ec.apply_standings_result(
+            self._standings_row(winner.team_name), True,
+            overtime=overtime, shootout=shootout)
+        _ec.apply_standings_result(
+            self._standings_row(loser.team_name), False,
+            overtime=overtime, shootout=shootout)
+
     def _update_standings_fast(self, home_team, away_team, winner, scores, went_to_ot=False,
-                               preseason=False):
+                               preseason=False, shootout=False):
         """Fast standings update without complex calculations.
 
-        preseason: exhibitions never touch the table."""
+        preseason: exhibitions never touch the table.  shootout
+        separates SO wins (W only) from OT wins (ROW) and regulation
+        wins (RW+ROW); callers that cannot distinguish pass
+        went_to_ot only and the win books as ROW."""
         if preseason:
             return
         home_score, away_score = scores
-        
-        # Ensure teams exist in standings
-        for team in [home_team, away_team]:
-            if team.team_name not in self.league.standings:
-                self.league.standings[team.team_name] = {"W": 0, "L": 0, "OTL": 0, "Points": 0}
-        
-        # Update winner (2 points)
-        self.league.standings[winner.team_name]["W"] += 1
-        self.league.standings[winner.team_name]["Points"] += 2
-        
-        # Update loser (OTL point if went to OT/SO, else regulation loss)
         loser = away_team if winner == home_team else home_team
-        if went_to_ot:
-            self.league.standings[loser.team_name]["OTL"] += 1
-            self.league.standings[loser.team_name]["Points"] += 1
-        else:
-            self.league.standings[loser.team_name]["L"] += 1
+        self._book_standings(winner, loser,
+                             overtime=bool(went_to_ot or shootout),
+                             shootout=bool(shootout))
 
         # Sync the Team objects too (dashboard/standings UI read
         # team.wins/losses/ot_losses/games_played/goals_for/goals_against).
         try:
             winner.update_record("WIN")
-            loser.update_record("LOSS", overtime=went_to_ot)
+            loser.update_record("LOSS",
+                                overtime=bool(went_to_ot or shootout))
             home_team.goals_for = getattr(home_team, 'goals_for', 0) + home_score
             home_team.goals_against = getattr(home_team, 'goals_against', 0) + away_score
             away_team.goals_for = getattr(away_team, 'goals_for', 0) + away_score
@@ -10351,6 +11692,14 @@ NHL League Office""",
         except Exception:
             teams_by_ranking = list(getattr(self.league, "teams", []) or [])
         
+        def _claim_fits(team, player):
+            """Gate headroom vs the player's AAV (bonus included)."""
+            try:
+                from salary_cap_system import cap_headroom, player_aav
+                return cap_headroom(team) >= player_aav(player)
+            except Exception:
+                return False  # fail closed: unpriceable claim
+
         claimed_players = []
         for player in self.waiver_list:
             if player in claimed_players:
@@ -10393,15 +11742,71 @@ NHL League Office""",
                             and _is_host_club))
                     if (_claimed
                             and len(team.roster) < 23
-                            and team.cap_space > player.contract.salary):
+                            and _claim_fits(team, player)):
                         claiming_team = team
                         break
                     continue
                     
+                # Merit claim (pool lane): a full roster no longer
+                # blocks claiming a wire player clearly better than the
+                # club's worst at his group (perceived overall, fog
+                # parity) -- the worst is demoted/waived after the
+                # claim. Previously only roster<23 clubs ever claimed,
+                # so waived talent cleared to the AHL and stayed buried.
+                _merit_claim = False
+                try:
+                    import roster_limits as _rl_w
+                    _grp = _rl_w._pos_group(player)
+                    _mates = [q for q in (team.roster or [])
+                              if _rl_w._pos_group(q) == _grp
+                              and _rl_w.has_active_contract(q)
+                              and not _rl_w.is_emergency_filler(q)
+                              and not getattr(q, "on_waivers", False)
+                              and not getattr(q, "is_injured", False)]
+                    _worst = min(_mates, key=_rl_w._overall) \
+                        if _mates else None
+                    _sal = _rl_w._player_nhl_salary(player)  # AAV
+                    _relief = 0
+                    if _worst is not None:
+                        try:
+                            from waiver_logic import is_waiver_eligible \
+                                as _iwe
+                            if not _iwe(_worst):
+                                _relief = (_rl_w._player_nhl_salary(_worst)
+                                           - _rl_w._buried_charge(_worst))
+                        except Exception:
+                            pass
+                    from salary_cap_system import cap_headroom as _chr
+                    _merit_claim = bool(
+                        _worst is not None
+                        and _rl_w.perceived_overall(player, team)
+                        >= _rl_w._overall(_worst) + 3
+                        and _chr(team) + _relief >= _sal)
+                except Exception:
+                    _merit_claim = False
+                if _merit_claim:
+                    claiming_team = team
+                    break
                 # Check if team is interested (based on player quality and team needs)
-                if len(team.roster) < 23 and team.cap_space > player.contract.salary:
+                if len(team.roster) < 23 and _claim_fits(team, player):
                     # Calculate team interest based on player quality vs. team needs
-                    player_rating = player.overall_rating()
+                    # Gate D (2026-12-25): perceived overall, not sealed
+                    # true -- the merit path above already reads belief;
+                    # this path priced claims off true rating at
+                    # min(.9, ovr/100), so a 70 OVR fringe on a bad
+                    # contract was claimed ~70% by the first club with
+                    # a roster slot and cap room (free salary dump).
+                    try:
+                        import roster_limits as _rl_w2
+                        player_rating = _rl_w2.perceived_overall(
+                            player, team)
+                    except Exception:
+                        # Fail closed (pass 4): belief prior, never the
+                        # sealed true overall the old fallback priced.
+                        from scouting_profiles import (
+                            belief_overall_fail_closed)
+                        player_rating = belief_overall_fail_closed(
+                            player, team=team)
                     position_need = 1.0  # Default need
                     
                     # Check position needs
@@ -10418,16 +11823,80 @@ NHL League Office""",
                         if len(defensemen) < 6:
                             position_need = 1.3  # Need defensemen
                             
-                    # Teams are more likely to claim higher-rated players
-                    claim_chance = min(0.9, (player_rating / 100) * position_need)
+                    # Claim interest scales with perceived quality
+                    # above replacement level and is taxed when the
+                    # contract is an anchor vs perceived expectation
+                    # (banded salary_band, never exact-ratio talent
+                    # signal): waiving a bad deal is not a free dump.
+                    claim_chance = max(
+                        0.0, min(0.85, (player_rating - 62) / 40.0)) \
+                        * position_need
+                    try:
+                        from trade_engine import salary_band as _sb_w
+                        _band_w = _sb_w(player, team)
+                        if _band_w == "anchor":
+                            claim_chance *= 0.15
+                        elif _band_w == "pricey":
+                            claim_chance *= 0.45
+                        elif _band_w == "bargain":
+                            claim_chance *= 1.25
+                    except Exception:
+                        pass
+                    claim_chance = min(0.9, claim_chance)
                     
                     if random.random() < claim_chance:
                         claiming_team = team
                         break
             
             # Process claim if a team is interested
-            if claiming_team:
-                self._execute_waiver_claim(player, claiming_team)
+            if claiming_team and self._execute_waiver_claim(
+                    player, claiming_team):
+                # Merit claim into a full roster: demote/waive the worst
+                # (never the claimed player) back to 23 active.
+                try:
+                    import roster_limits as _rl_c
+                    _is_user_c = bool(getattr(
+                        claiming_team, "is_user_team", False))
+                    while not _is_user_c and \
+                            _rl_c.active_roster_count(claiming_team) > 23:
+                        _cands = [q for q in (claiming_team.roster or [])
+                                  if q is not player
+                                  and _rl_c.has_active_contract(q)
+                                  and not _rl_c.is_emergency_filler(q)
+                                  and not getattr(q, "on_waivers", False)
+                                  and not getattr(q, "is_injured", False)
+                                  and str(getattr(q, "ir_status", "None")
+                                          or "None")
+                                  not in ("IR", "LTIR")
+                                  and not bool(getattr(
+                                      getattr(q, "contract", None),
+                                      "no_movement_clause", False))]
+                        if not _cands:
+                            break
+                        _worst_c = min(_cands, key=_rl_c._overall)
+                        try:
+                            from waiver_logic import is_waiver_eligible \
+                                as _iwe_c
+                            _wire_c = bool(_iwe_c(_worst_c))
+                        except Exception:
+                            _wire_c = False
+                        if _wire_c:
+                            import waiver_system as _ws_c
+                            if not _ws_c.place_on_waivers(
+                                    claiming_team, _worst_c,
+                                    league=self.league):
+                                break
+                        else:
+                            claiming_team.roster.remove(_worst_c)
+                            if _worst_c not in claiming_team.ahl_roster:
+                                claiming_team.ahl_roster.append(_worst_c)
+                            try:
+                                import ahl_system as _ahl_c
+                                _ahl_c.stamp_ahl_assignment(_worst_c)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
 
                 # Mark as claimed
                 claimed_players.append(player)
@@ -10492,7 +11961,8 @@ NHL League Office""",
                         if player not in original_team.prospects:
                             original_team.prospects.append(player)
                     else:
-                        original_team.ahl_roster.append(player)
+                        if player not in original_team.ahl_roster:
+                            original_team.ahl_roster.append(player)
                         # Jersey number: the drafted prospect wants his
                         # favorite -- preferred, else second choice, else
                         # first free legal number in the org pool.
@@ -11168,6 +12638,8 @@ NHL League Office""",
             "draft_pick": self._mp_draft_pick,
             "set_captaincy": self._mp_set_captaincy,
             "set_trade_block": self._mp_set_trade_block,
+            "set_season_goal": self._mp_set_season_goal,
+            "set_offseason_program": self._mp_set_offseason_program,
         }.get(action)
         if handler is None:
             return False, f"unsupported action: {action}"
@@ -11176,6 +12648,16 @@ NHL League Office""",
         except Exception as e:
             print(f"MP action {action} failed: {e}")
             return False, f"{action} failed: {e}"
+
+    def _mp_set_season_goal(self, params, team, manager):
+        import season_goals as _sg
+        return _sg.apply_season_goal_action(
+            team, params, on_date=getattr(self, "current_date", None))
+
+    def _mp_set_offseason_program(self, params, team, manager):
+        import offseason_programs as _osp
+        return _osp.apply_offseason_action(
+            team, params, on_date=getattr(self, "current_date", None))
 
     def _apply_morale_action(self, action, params, team):
         """Apply a client's morale/coaching-room intent to canonical state.
@@ -11300,7 +12782,12 @@ NHL League Office""",
                       "offer_sheet_match", "offer_sheet_trade_alt",
                       "arbitration_walkaway", "coach_checkin",
                       "emergency_fill", "owner_meeting",
-                      "fantasy_draft_pick"):
+                      "fantasy_draft_pick",
+                      # S2-2: in SUPPORTED_ACTIONS with handler bodies
+                      # in season_goals/offseason_programs, but this
+                      # gate never routed them -> unsupported reject,
+                      # and screens mutated client-local instead.
+                      "set_season_goal", "set_offseason_program"):
             # Phase 2: authoritative host execution of the full management
             # surface. Each handler validates every param against the
             # canonical Team objects and returns (True, summary) or
@@ -11317,10 +12804,11 @@ NHL League Office""",
         Native: Tk dashboard rebuild replaced by _ui_notify; the UI layer
         refreshes all views on "mp_state_synced".
         """
-        import gzip
-        import pickle
+        # Lane B minimal hook: save_bytes are data-only PDSS now;
+        # decode_save_bytes also accepts legacy restricted pickle.
+        from save_load_system import decode_save_bytes
         try:
-            data = pickle.loads(gzip.decompress(save_bytes))
+            data = decode_save_bytes(save_bytes)
         except Exception as e:
             print(f"Snapshot decode failed: {e}")
             self._mp_snapshot_failed(f"Could not decode the host's game "
@@ -11387,6 +12875,8 @@ NHL League Office""",
             self._mp_show_fantasy_clock(payload)
         elif kind == "draft_update":
             self._mp_on_draft_update(payload)
+        elif kind == "spectator_event":
+            self._mp_on_spectator_event(payload)
         elif kind == "action_ack":
             self._mp_toast(f"Accepted: {payload.get('action', '')} "
                             f"({payload.get('result', '')})")
@@ -11414,6 +12904,46 @@ NHL League Office""",
                 self._mp_show_promote_card(_reason)
             except Exception:
                 pass
+
+    def _mp_on_spectator_event(self, payload):
+        """Render one host spectator batch (watch/inbox minimal):
+        bounded in-memory log for the watch screen + a news line
+        (inbox/news feed) + toast with the final score. A signed
+        gap notice flags resync instead of hanging."""
+        try:
+            payload = payload or {}
+            log = getattr(self, "spectator_log", None)
+            if not isinstance(log, list):
+                log = self.spectator_log = []
+            log.append(payload)
+            del log[:-100]
+            if payload.get("kind") == "spectator_gap" or \
+                    payload.get("needs_resync"):
+                self._mp_toast("Spectator feed gap -- resyncing "
+                               "league state from host.")
+                _c = getattr(self, "mp_client", None)
+                if _c is not None:
+                    try:
+                        _c.request_state()
+                    except Exception:
+                        pass
+                return
+            meta = payload.get("meta") or {}
+            away, home = meta.get("away"), meta.get("home")
+            if away and home and meta.get("home_score") is not None:
+                line = (f"{away} {meta.get('away_score')} @ "
+                        f"{home} {meta.get('home_score')}")
+                if meta.get("shootout"):
+                    line += " (SO)"
+                elif meta.get("overtime"):
+                    line += " (OT)"
+                try:
+                    self.add_news(f"Final: {line}")
+                except Exception:
+                    pass
+                self._mp_toast(f"Final: {line}")
+        except Exception:
+            pass
 
     def _handle_host_event(self, kind, payload):
         if kind == "action":
@@ -11713,39 +13243,82 @@ NHL League Office""",
                 False)
 
     def _mp_buyout_player(self, params, team, manager):
-        """Buy out a contract: same cap-hit schedule the buyout view
-        writes (team.buyout_cap_hits), player becomes a free agent."""
+        """Buy out a contract through buyout_window.execute_buyout --
+        the single mutation every path uses (dead-cap schedule +
+        1-year re-signing ban). Calendar-gated to June 15-30, with
+        one exception mirroring single-player: resolving the June
+        buyout-window inbox message after July 1, where the message
+        itself is the authorization (verified host-side against the
+        acting club's canonical inbox)."""
         player = self._mp_team_player(team, params.get("player_id", ""))
         if player is None:
             return False, "That player isn't on your club."
         # Note: no NMC check here -- matches single-player, where buyouts
         # don't require the player's consent (only waivers/assignment do).
+        league = getattr(self, "league", None)
         try:
-            from buyout_math import buyout_schedule
-            # Tuple like the single-player view unpacks it:
-            # (total_cost, annual_hit, buyout_years, rows).
-            _total, annual, byears, rows = buyout_schedule(player)
+            season = int(getattr(league, "season_year", 2026) or 2026)
+        except Exception:
+            season = 2026
+        _authorized = False
+        _msg = None
+        _mid = str(params.get("message_id", "") or "")
+        if _mid:
+            _msg = self._mp_find_inbox_msg(team, _mid)
+            _data = (getattr(_msg, "action_data", None) or {}) \
+                if _msg is not None else {}
+            _cards = _data.get("cards", []) or []
+            _decided = _data.get("decided", {}) or {}
+            if (getattr(_msg, "action_type", "") == "buyout_window"
+                    and any(str(c.get("player_id", ""))
+                            == str(getattr(player, "id", ""))
+                            for c in _cards if isinstance(c, dict))
+                    and str(getattr(player, "id", "")) not in _decided):
+                _authorized = True
+                try:
+                    season = int(_data.get("season_year") or season + 1)
+                except Exception:
+                    season = season + 1
+        if not _authorized:
+            try:
+                import transaction_windows as _tw_mp
+                _ok_win, _why_win = _tw_mp.check_window(
+                    "buyout", getattr(self, "current_date", None))
+            except Exception:
+                _ok_win, _why_win = False, "Buyout window unavailable."
+            if not _ok_win:
+                return False, _why_win
+            # June window: dead cap starts with the coming season.
+            season = season + 1
+        try:
+            from buyout_window import execute_buyout as _exec_buyout
+            _total, annual, byears, rows = _exec_buyout(
+                league, team, player, season_year=season)
         except Exception as e:
             return False, f"Buyout failed: {e}"
         annual = int(annual or 0)
         byears = int(byears or 0)
         if not rows:
             return False, "Buyout schedule came back empty."
+        # execute_buyout stamps the ban from league.current_date when
+        # present, else July 1 of the buyout season; pin it to the
+        # real game date so the 1-year ban is exact.
         try:
-            season = int(getattr(getattr(self, "league", None),
-                                 "season_year", 2026))
+            _today = getattr(self, "current_date", None)
+            if _today is not None and hasattr(_today, "isoformat"):
+                import datetime as _dt_mp
+                _d = _today.date() if hasattr(_today, "date") else _today
+                player.buyout_ban_team = str(
+                    getattr(team, "team_name", "") or "")
+                player.buyout_ban_until = _d + _dt_mp.timedelta(days=365)
         except Exception:
-            season = 2026
-        hits = getattr(team, "buyout_cap_hits", None)
-        if hits is None:
-            hits = {}
-            team.buyout_cap_hits = hits
-        for _i, _hit, _s in rows:
-            yr = season + int(_i) - 1
-            hits[yr] = hits.get(yr, 0) + int(_hit)
-        team.remove_player(player)
+            pass
+        if _authorized and _msg is not None:
+            self._mp_mark_inbox_decision(
+                team, _mid, str(getattr(player, "id", "")), True,
+                done_key="cards")
         try:
-            fa_pool = self.free_agents()
+            fa_pool = self.free_agents
             if fa_pool is None:
                 fa_pool = []
             if player not in fa_pool:
@@ -11780,9 +13353,14 @@ NHL League Office""",
             return False, _block
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        salary = int(getattr(getattr(player, "contract", None),
-                             "salary", 0) or 0)
-        if salary > self._mp_cap_room(team):
+        try:
+            from salary_cap_system import (player_aav as _paav_mp,
+                                           minor_league_cap_charge as _bur_mp)
+            _cost_mp = int(_paav_mp(player) or 0) - int(_bur_mp(player) or 0)
+        except Exception:
+            _cost_mp = int(getattr(getattr(player, "contract", None),
+                                   "salary", 0) or 0)
+        if _cost_mp > self._mp_cap_room(team):
             return False, "Not enough cap space to recall him."
         team.ahl_roster.remove(player)
         team.roster.append(player)
@@ -11801,20 +13379,15 @@ NHL League Office""",
         return True, f"Recalled {player.full_name}."
 
     def _mp_cap_room(self, team):
-        # Central cap accounting (waiver shed, retention, burial, dead
-        # cap) -- the same number team.cap_space now reports and the
-        # league office enforces.
+        # Day-gate headroom: buried/dead spent, LTIR relief honored,
+        # fillers exempt, negative when over. The old live-cap minus
+        # total-charge read ignored LTIR (blocked legal moves) and
+        # clamped over-cap clubs to 0.
         try:
-            _cap_sys = getattr(getattr(self, 'league', None),
-                               'salary_cap_system', None)
-            _live_cap = _cap_sys.current_cap if _cap_sys else SALARY_CAP
-            from salary_cap_system import total_cap_charge as _tcc
-            return max(0, int(_live_cap) - int(_tcc(team)))
+            from salary_cap_system import cap_headroom as _hr
+            return int(_hr(team))
         except Exception:
-            try:
-                return int(getattr(team, "cap_space", 0) or 0)
-            except Exception:
-                return 0
+            return 0
 
     def _mp_claim_waivers(self, params, team, manager):
         """Claim off waivers: queue the claim exactly like the SP wire tab.
@@ -11840,8 +13413,12 @@ NHL League Office""",
             return False, "You can't claim your own player."
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        salary = int(getattr(getattr(player, "contract", None),
-                             "salary", 0) or 0)
+        try:
+            from salary_cap_system import player_aav as _paav_cl
+            salary = int(_paav_cl(player) or 0)
+        except Exception:
+            salary = int(getattr(getattr(player, "contract", None),
+                                 "salary", 0) or 0)
         if salary > self._mp_cap_room(team):
             return False, "Not enough cap space to claim him."
         pending = getattr(player, "mp_claim_teams", None)
@@ -12147,6 +13724,12 @@ NHL League Office""",
                 any(k is None for k in out_picks + in_picks):
             self._mp_clear_proposal_waivers(proposal)
             return False, "An asset changed clubs -- re-propose."
+        _all_ids = [str(getattr(a, "id", "") or id(a))
+                    for a in out_players + in_players
+                    + out_picks + in_picks]
+        if len(set(_all_ids)) != len(_all_ids):
+            self._mp_clear_proposal_waivers(proposal)
+            return False, "Duplicate asset in the offer."
         # Pick protection rides on the pick objects themselves.
         for kid, prot in (proposal.get("pick_protection") or {}).items():
             for k in out_picks:
@@ -12221,18 +13804,79 @@ NHL League Office""",
                                                 extension=True, team=team)
         if not ok:
             return False, err
-        old_salary = int(getattr(contract, "salary", 0) or 0)
-        if salary - old_salary > self._mp_cap_room(team):
+        try:
+            from salary_cap_system import player_aav as _paav_ex
+            old_salary = int(_paav_ex(player) or 0)
+        except Exception:
+            old_salary = int(getattr(contract, "salary", 0) or 0)
+        # A pending extension's raise lands next season, not against
+        # today's cap room (SP validate skips the budget check too);
+        # only an immediate (expired-deal) extension must fit now.
+        if _yrs_left <= 0 and salary - old_salary > self._mp_cap_room(team):
             return False, "Not enough cap space for that raise."
         kind = str(params.get("clause", "none") or "none").lower()
         if kind not in ("none", "ntc", "nmc", "mntc"):
             return False, f"Unknown clause: {params.get('clause')}"
-        # Clear, then re-stamp: apply_clause_to_contract enforces the real
-        # UFA-eligibility bar (a 23-year-old can't take an NMC).
+        # One pending extension at a time (SP parity).
+        try:
+            from salary_cap_system import has_pending_extension as _hpe
+            if _hpe(player):
+                return False, (f"{player.full_name} already has a signed "
+                               f"extension starting when his current "
+                               f"deal expires.")
+        except Exception:
+            pass
+        # Clause eligibility is checked WITHOUT mutating: a rejected
+        # offer must leave the current deal (clause included) intact.
+        if kind != "none":
+            try:
+                import trade_engine as _te_el
+                if not _te_el.clause_eligible(player):
+                    return False, (f"{player.full_name} isn't eligible "
+                                   f"for that clause.")
+            except Exception:
+                pass
+        # The player decides, same as single-player: negotiate_contract
+        # against the effective offer (salary + clause value). No
+        # league-minimum extensions of stars (lane C S1).
+        try:
+            import trade_engine as _te_ex
+            _demand_ex = _te_ex.clause_demand_score(
+                player, team, getattr(self, "league", None))
+            _clause_val_ex = _te_ex.clause_annual_value(player, kind) \
+                if _demand_ex > 0.25 else 0
+        except Exception:
+            _clause_val_ex = 0
+        try:
+            accepted = bool(player.negotiate_contract(
+                salary + _clause_val_ex, years))
+        except Exception:
+            accepted = False
+        if not accepted:
+            return False, (f"{player.full_name} rejected that extension "
+                           f"offer.")
+        # Pending extension (SP parity): the new deal starts at
+        # expiry; this season's cap hit stands. An already-expired
+        # deal takes the terms immediately.
+        try:
+            from salary_cap_system import apply_extension_terms as _aet
+            _mode = _aet(contract, salary, years)
+        except Exception:
+            return False, "Extension couldn't be filed -- try again."
+        if _mode == "immediate":
+            contract.signing_bonus = 0  # no stale bonus rides along
+            try:
+                import trade_engine as _te_clr2
+                _te_clr2.clear_retention_state(player)
+            except Exception:
+                pass
+        # Clause for the new deal: clear, then re-stamp (eligibility
+        # already verified above).
         try:
             contract.no_trade_clause = False
             contract.no_movement_clause = False
             contract.modified_ntc_teams = 0
+            contract.ntc_waiver_for = ""
         except Exception:
             pass
         if kind != "none":
@@ -12243,36 +13887,23 @@ NHL League Office""",
                     list_size = int(params.get("clause_teams", 10) or 10)
                 except (TypeError, ValueError):
                     pass
-                if not te.apply_clause_to_contract(
-                        contract, kind, list_size=list_size, player=player):
-                    return False, (
-                        f"{player.full_name} isn't eligible for that clause.")
-            except Exception as e:
-                return False, f"Clause failed: {e}"
-        contract.salary = salary
-        contract.years_remaining = years
-        try:
-            contract.ntc_waiver_for = ""
-        except Exception:
-            pass
-        # A new SPC starts with no retained salary: the old deal's discount
-        # and two-club history die with it (the retaining club's ledger
-        # entry survives independently, per CBA).
-        try:
-            import trade_engine as _te_clr2
-            _te_clr2.clear_retention_state(player)
-        except Exception:
-            pass
+                te.apply_clause_to_contract(
+                    contract, kind, list_size=list_size, player=player)
+            except Exception:
+                pass
         try:
             self.add_news(
                 f"{player.full_name} extended by {team.team_name}: "
                 f"{years} years at ${salary:,}/year"
-                + (f" ({kind.upper()})" if kind != "none" else "") + ".")
+                + (f" ({kind.upper()})" if kind != "none" else "")
+                + (" (starts when his current deal expires)."
+                   if _mode == "pending" else "."))
         except Exception:
             pass
         return True, (f"Extended {player.full_name} "
                       f"({years}y, ${salary:,}/yr"
-                      f"{', ' + kind.upper() if kind != 'none' else ''}).")
+                      f"{', ' + kind.upper() if kind != 'none' else ''}"
+                      f"{', pending' if _mode == 'pending' else ''}).")
 
     def _mp_fantasy_draft_pick(self, params, team, manager):
         """Client's live fantasy-draft pick: validate the clock, the turn,
@@ -12335,7 +13966,7 @@ NHL League Office""",
     def _mp_find_free_agent(self, player_id):
         pid = str(player_id or "")
         try:
-            for p in self.free_agents() or []:
+            for p in self.free_agents or []:
                 if str(getattr(p, "id", "")) == pid:
                     return p
         except Exception:
@@ -12629,10 +14260,10 @@ NHL League Office""",
             for _t in getattr(getattr(self, "league", None), "teams", []) or []:
                 for _p in getattr(_t, "roster", []) or []:
                     if str(getattr(_p, "id", "")) == _pid:
-                        # RFA = restricted: has contract, team holds rights
-                        _c = getattr(_p, "contract", None)
-                        if _c is not None and getattr(
-                                _c, "restricted", False):
+                        # Real RFA test (expired deal, not UFA-eligible).
+                        # The old contract.restricted flag does not exist
+                        # on Contract, so this handler was dead.
+                        if _rfa.is_rfa(_p):
                             player, original_team = _p, _t
                             break
                 if player is not None:
@@ -12650,6 +14281,12 @@ NHL League Office""",
             return False, "Invalid offer sheet terms."
         if aav <= 0 or years <= 0:
             return False, "Offer sheet needs a positive AAV and term."
+        # Same term rulebook as every signing (league min, 20%-of-cap
+        # max, max term) -- no 50-year sheets.
+        _ok_terms, _err_terms = self._validate_contract_terms(
+            player, aav, years, extension=False, team=team)
+        if not _ok_terms:
+            return False, _err_terms
         league = getattr(self, "league", None)
         # 1. Window.
         try:
@@ -12662,7 +14299,7 @@ NHL League Office""",
             pass
         # 2. Compensation + own picks (same fallback the engine uses:
         # walk forward through the club's own upcoming picks).
-        label, picks = _rfa.offer_sheet_compensation(aav)
+        label, picks = _rfa.offer_sheet_compensation(aav, years=years)
         try:
             _yr = int(getattr(league, "season_year", 2026) or 2026) + 1
             _missing = []
@@ -12894,6 +14531,29 @@ NHL League Office""",
                                               kind="expose")
         return self._mp_apply_waiver_exposure(team, player)
 
+    def _practice_day_key(self):
+        _d = getattr(self, "current_date", None)
+        return str(_d.isoformat() if hasattr(_d, "isoformat")
+                   else (_d or ""))[:10]
+
+    def _practice_gate(self, player):
+        """One practice session per player per GAME day. The practice
+        engine's history is per-instance (a fresh engine per call)
+        and keyed to the wall clock, so light sessions could repeat
+        all day (lane C S2). The stamp lives on the player, keyed to
+        the game date. Returns (ok, reason)."""
+        if str(getattr(player, "last_practice_game_date", "") or "") \
+                == self._practice_day_key():
+            return False, (f"{getattr(player, 'full_name', 'He')} has "
+                           f"already practiced today.")
+        return True, ""
+
+    def _stamp_practice(self, player):
+        try:
+            player.last_practice_game_date = self._practice_day_key()
+        except Exception:
+            pass
+
     def _mp_practice_session(self, params, team, manager):
         """Run one practice session: the same engine call the SP practice
         center makes -- can_practice gate, then execute_practice against
@@ -12924,6 +14584,9 @@ NHL League Office""",
             trainer_quality = int(params.get("trainer_quality", 12))
         except (TypeError, ValueError):
             trainer_quality = 12
+        _gate_ok, _gate_why = self._practice_gate(player)
+        if not _gate_ok:
+            return False, _gate_why
         engine = PracticeEngine()
         try:
             can, why = engine.can_practice(player, ptype, intensity)
@@ -12939,8 +14602,38 @@ NHL League Office""",
             return False, f"Session failed: {e}"
         if not session:
             return False, "Session failed."
+        self._stamp_practice(player)
         return True, (f"Session complete: +{session.skill_gain:.2f} skill, "
                       f"+{session.fatigue_cost}% fatigue.")
+
+    def _mp_press_budget_spend(self, team, morale_delta=0, fan_delta=0):
+        """Per-club per-game-day press budget. Answer count (18: a
+        2-question pre-match presser plus a post-match bank) AND
+        cumulative movement caps -- gross morale movement 10/day,
+        gross fan movement 15/day -- so repeated answers cannot
+        saturate the room or the fanbase in one day (lane C S2:
+        10 crafted answers took both 50 -> 100). Returns
+        (ok, allowed_morale_delta, allowed_fan_delta) with deltas
+        clamped to the remaining budget."""
+        _day = str(getattr(self, "current_date", "") or "")[:10]
+        _counts = getattr(self, "_mp_press_counts", None)
+        if not isinstance(_counts, dict):
+            _counts = {}
+            self._mp_press_counts = _counts
+        for _k in [k for k in _counts if k[1] != _day]:
+            del _counts[_k]
+        _key = (str(getattr(team, "team_name", "")), _day)
+        _st = _counts.setdefault(_key, [0, 0.0, 0.0])
+        if _st[0] >= 18:
+            return False, 0, 0
+        _st[0] += 1
+        def _allow(delta, used, cap):
+            room = max(0.0, cap - used)
+            allowed = max(-room, min(room, float(delta or 0)))
+            return allowed, used + abs(allowed)
+        _m, _st[1] = _allow(morale_delta, _st[1], 10.0)
+        _f, _st[2] = _allow(fan_delta, _st[2], 15.0)
+        return True, _m, _f
 
     def _mp_press_conference(self, params, team, manager):
         """Answer the press: the same cascade_on_press() the podium UI
@@ -12957,18 +14650,68 @@ NHL League Office""",
             _answers = [a for a in (params.get("answers") or [])
                         if isinstance(a, dict)][:8]
             _kind = str(params.get("kind", "presser") or "presser")[:24]
-            _tm = sum(int(a.get("morale_effect", 0) or 0) for a in _answers)
-            _tf = sum(int(a.get("fan_effect", 0) or 0) for a in _answers)
+            _mark_answered = None
+            # Host-verifiable one-shot: when the message is in the
+            # acting club's canonical inbox, the HOST copy of the
+            # answer supplies the effects and the question can be
+            # answered once. Unverifiable (legacy/local bundle) falls
+            # through to clamped effects + the daily cap below.
+            _mid = str(params.get("message_id", "") or "")
+            if _mid and params.get("q_index") is not None:
+                _msg = self._mp_find_inbox_msg(team, _mid)
+                if _msg is not None:
+                    _data = getattr(_msg, "action_data", None) or {}
+                    _qs = _data.get("presser") or _data.get("questions") \
+                        or []
+                    _ans_key = ("presser_answered"
+                                if _data.get("presser") else "answered")
+                    _answered = _data.get(_ans_key) or []
+                    try:
+                        _qi = int(params.get("q_index"))
+                        _ai = int(params.get("ans_index", 0))
+                    except (TypeError, ValueError):
+                        return False, "Malformed presser answer."
+                    if not (0 <= _qi < len(_qs)):
+                        return False, "That presser question is gone."
+                    if _qi < len(_answered) and _answered[_qi]:
+                        return False, "Already answered."
+                    _host_answers = (_qs[_qi] or {}).get("answers") or []
+                    if not (0 <= _ai < len(_host_answers)):
+                        return False, "Malformed presser answer."
+                    _answers = [_host_answers[_ai]]
+                    def _mark_answered(_data=_data, _msg=_msg,
+                                       _answered=_answered, _qi=_qi,
+                                       _qs=_qs, _ans_key=_ans_key):
+                        while len(_answered) < len(_qs):
+                            _answered.append(False)
+                        _answered[_qi] = True
+                        _data[_ans_key] = _answered
+                        _msg.action_data = _data
+            def _clamp_effect(a, k):
+                try:
+                    return max(-2, min(2, int(a.get(k, 0) or 0)))
+                except (TypeError, ValueError):
+                    return 0
+            _tm = sum(_clamp_effect(a, "morale_effect") for a in _answers)
+            _tf = sum(_clamp_effect(a, "fan_effect") for a in _answers)
+            _morale_delta = 5 if _tm > 0 else (-5 if _tm < 0 else 0)
+            _ok_budget, _morale_delta, _fan_delta = \
+                self._mp_press_budget_spend(
+                    team, morale_delta=_morale_delta,
+                    fan_delta=_tf * 2.5)
+            if not _ok_budget:
+                return False, "The press has had enough for today."
+            if _mark_answered is not None:
+                _mark_answered()
             try:
-                if _tm:
+                if _morale_delta:
                     for p in (getattr(team, "roster", None) or []):
                         m = getattr(p, "morale", 70) or 70
-                        p.morale = max(1, min(100,
-                                             m + (5 if _tm > 0 else -5)))
-                if _tf:
+                        p.morale = max(1, min(100, m + _morale_delta))
+                if _fan_delta:
                     from fan_sentiment import nudge_fan_sentiment
                     nudge_fan_sentiment(
-                        team, _tf * 2.5,
+                        team, _fan_delta,
                         reason=f"presser ({_kind}): {_tf:+d}",
                         current_date=getattr(self, "current_date", None))
                 _summary = (f"{_kind}: " + "; ".join(
@@ -12992,6 +14735,10 @@ NHL League Office""",
             _dr = importlib.import_module("dressing_room")
         except Exception:
             return False, "Dressing room isn't available."
+        _ok_budget, _m_room, _f_room = self._mp_press_budget_spend(
+            team, morale_delta=3)
+        if not _ok_budget or _m_room < 3:
+            return False, "The press has had enough for today."
         stance = str(params.get("stance", "professional")
                      or "professional").lower()
         valid = ("confident", "supportive", "professional", "diplomatic",
@@ -13019,8 +14766,6 @@ NHL League Office""",
         managing their claimed team locally.
         """
         import os
-        import gzip
-        import pickle
         _ckpt = os.path.join("saves", "checkpoints", "client_last_sync.hm")
         if not os.path.exists(_ckpt):
             raise FileNotFoundError(
@@ -13031,12 +14776,18 @@ NHL League Office""",
         except Exception:
             _ok = False
         if not _ok:
-            with gzip.open(_ckpt, "rb") as _fh:
-                _data = pickle.load(_fh)
+            # Safe decode (PDSS/restricted legacy), then restore via
+            # the real API (_restore_game_state; the old fallback
+            # called a method that never existed and always failed).
             try:
-                self.save_manager.restore_game_data(_data)
-                _ok = True
-            except Exception:
+                from save_load_system import read_save_file
+                _data = read_save_file(_ckpt)
+                _ok = bool(self.save_manager._restore_game_state(_data))
+                if not _ok:
+                    print("promote-to-host: checkpoint decode ok but "
+                          "restore rejected the data")
+            except Exception as _pe:
+                print(f"promote-to-host fallback failed: {_pe}")
                 _ok = False
         if not _ok:
             raise RuntimeError("Couldn't load the fallback checkpoint.")
@@ -13045,12 +14796,27 @@ NHL League Office""",
         self._ui_notify("mp_promote_to_host", _ckpt)
 
     def _mp_release_player(self, params, team, manager):
+        """Release a player whose deal has expired. A player under
+        contract cannot simply be released at zero cost (lane C S1:
+        release a $10M star, re-sign at the minimum, no dead cap) --
+        that route is waivers or the June buyout window, exactly as
+        in single-player, which has no free-release surface."""
         player = self._mp_team_player(team, params.get("player_id", ""))
         if player is None:
             return False, "That player isn't on your club."
+        try:
+            _yrs = int(getattr(getattr(player, "contract", None),
+                               "years_remaining", 0) or 0)
+        except Exception:
+            _yrs = 0
+        if _yrs >= 1:
+            return False, (f"{player.full_name} is under contract for "
+                           f"{_yrs} more year(s) -- he can't be released "
+                           f"for free. Use waivers, a trade, or the "
+                           f"June 15-30 buyout window.")
         team.remove_player(player)
         try:
-            fa_pool = self.free_agents()
+            fa_pool = self.free_agents
             if fa_pool is None:
                 fa_pool = []
             if player not in fa_pool:
@@ -13777,6 +15543,10 @@ NHL League Office""",
         _intensity = INTENSITY_LABEL_TO_ENUM.get(intensity)
         _applied, _skipped = [], []
         for pl in players:
+            _gate_ok, _gate_why = self._practice_gate(pl)
+            if not _gate_ok:
+                _skipped.append(getattr(pl, "full_name", "?"))
+                continue
             try:
                 _can, _why = _engine.can_practice(pl, _ptype, _intensity)
             except Exception:
@@ -13793,6 +15563,7 @@ NHL League Office""",
                 }
                 # First session runs now, exactly like the SP assignment.
                 _engine.execute_practice(pl, _ptype, _intensity, 60, 12)
+                self._stamp_practice(pl)
                 _applied.append(pl)
             except Exception:
                 _skipped.append(getattr(pl, "full_name", "?"))
@@ -14013,8 +15784,9 @@ NHL League Office""",
             self._mp_toast(f"Trade answer failed: {e}")
 
     def _mp_sign_free_agent(self, params, team, manager):
-        """Sign a free agent: same contract mutation the FA view applies
-        (salary / years / signing bonus / NTC flag on the live contract)."""
+        """Offer a free agent a contract: same agent-ask acceptance
+        and consideration period single-player faces -- a qualifying
+        offer is a bid, never an instant signing."""
         # ELC branch: the client is signing an unsigned rights-held prospect.
         # Route through the same negotiated ELC path as single-player, with
         # the acting manager's team (not the host's user_team).
@@ -14044,6 +15816,25 @@ NHL League Office""",
         player = self._mp_find_free_agent(params.get("player_id", ""))
         if player is None:
             return False, "That player is no longer a free agent."
+        # CBA buyout re-signing ban (same gate as single-player): a
+        # club cannot re-sign a player it bought out for one year.
+        try:
+            from buyout_window import buyout_re_sign_banned as _banned_mp
+            if _banned_mp(player, getattr(team, "team_name", ""),
+                          getattr(self, "current_date", None)):
+                return False, (f"{player.full_name} was bought out by "
+                               f"your club -- the CBA bars re-signing "
+                               f"him for one year.")
+        except Exception:
+            return False, "Could not verify signing eligibility."
+        # Dec-1 ineligible RFAs can't sign anywhere (SP parity).
+        try:
+            import roster_limits as _rl_mp
+            _ok_sign, _why_sign = _rl_mp.can_sign_player(player)
+            if not _ok_sign:
+                return False, _why_sign
+        except Exception:
+            pass
         # Draft lock: draft-eligible players can't be signed as free agents
         # (shared rule with single-player -- no sidestepping the draft).
         try:
@@ -14066,13 +15857,13 @@ NHL League Office""",
             return False, err
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
-        if salary > self._mp_cap_room(team):
-            return False, "Not enough cap space."
         bonus = 0
         try:
             bonus = max(0, int(params.get("signing_bonus", 0) or 0))
         except (TypeError, ValueError):
             pass
+        if salary + bonus > self._mp_cap_room(team):
+            return False, "Not enough cap space."
         ntc = bool(params.get("ntc", False))
         try:
             import trade_engine as te
@@ -14084,101 +15875,53 @@ NHL League Office""",
         contract = getattr(player, "contract", None)
         if contract is None:
             return False, "That player has no contract to sign."
-        contract.salary = salary
-        contract.years_remaining = years
+        # Same market as single-player (lane C S1): the agent's ask
+        # decides. >=90% of ask becomes a consideration BID (the
+        # player fields competing offers for days, then signs with
+        # the most appealing club); 70-90% counters; below rejects.
+        # No instant league-minimum signings of stars.
+        _clause_kind = "ntc" if ntc else "none"
         try:
-            # Owner cash budget (Eastside): the signing bonus must fit
-            # the remaining player budget, else the deal is refused.
-            if bonus > 0:
-                from salary_cap_system import charge_signing_bonus as _chgb
-                if not _chgb(team, bonus):
-                    return False, (
-                        f"Ownership won't approve the ${bonus:,} signing "
-                        f"bonus -- over the remaining player budget.")
-            contract.signing_bonus = bonus
+            import trade_engine as _te_mp
+            _demand_mp = _te_mp.clause_demand_score(
+                player, team, getattr(self, "league", None))
+            _clause_val_mp = _te_mp.clause_annual_value(
+                player, _clause_kind) if _demand_mp > 0.25 else 0
         except Exception:
-            pass
+            _clause_val_mp = 0
+        asking = self._fa_asking_price(player, clause_kind=_clause_kind,
+                                       team=team)
+        effective = salary + bonus + _clause_val_mp
+        if effective < asking * 0.7:
+            return False, (f"{player.full_name}'s camp rejected that "
+                           f"outright -- they're asking about "
+                           f"${asking:,}/yr.")
+        if effective < asking * 0.9:
+            return False, (f"{player.full_name}'s camp countered: "
+                           f"about ${asking:,}/yr gets it done.")
         try:
-            contract.no_trade_clause = bool(ntc)
+            import ufa_consideration as _uc_mp
+            _cons = _uc_mp.submit_ufa_offer(
+                self, getattr(self, "league", None), player, team,
+                salary, years, is_user=False,
+                clause_kind=_clause_kind, clause_size=10,
+                signing_bonus=bonus)
         except Exception:
-            pass
-        try:
-            contract.ntc_waiver_for = ""
-        except Exception:
-            pass
-        # A new SPC starts with no retained salary: the old deal's discount
-        # and two-club history die with it (the retaining club's ledger
-        # entry survives independently, per CBA).
-        try:
-            import trade_engine as _te_clr
-            _te_clr.clear_retention_state(player)
-        except Exception:
-            pass
-        # Market feedback: Caleb's market engine learns from MP signings
-        # exactly like user and AI signings. register_signing keeps only
-        # true market-setters (star + top-5 AAV) as comps, so a bold MP
-        # overpay for a star raises the next star's ask -- offers change
-        # the league. (The human fallout -- overpay verdict, fan beef --
-        # stays on the user/AI paths: the MP path has no agent ask to
-        # score the deal against.)
-        try:
-            _lg_mp = getattr(self, "league", None)
-            _cap_sys_mp = getattr(_lg_mp, "salary_cap_system", None)
-            if _cap_sys_mp is not None:
-                _ppos = getattr(player, "primary_position", "")
-                _ppos_name = (_ppos.value if hasattr(_ppos, "value")
-                              else str(_ppos))
-                try:
-                    from game_classes import to_100_scale as _t100mp
-                    _ovr100mp = int(_t100mp(player.overall_rating()))
-                except Exception:
-                    _ovr100mp = 75
-                if _cap_sys_mp.register_signing(
-                        getattr(player, "full_name", "Unknown"), salary,
-                        _ovr100mp, _ppos_name,
-                        int(getattr(player, "age", 27) or 27),
-                        int(getattr(_lg_mp, "season_year", 0) or 0)):
-                    try:
-                        self.news_log.append({
-                            'date': self.current_date,
-                            'story': (f"{player.full_name}'s ${salary:,} "
-                                      f"deal sets the market -- comparable "
-                                      f"stars will demand more.")})
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        try:
-            fa_pool = self.free_agents() or []
-            if player in fa_pool:
-                fa_pool.remove(player)
-        except Exception:
-            pass
-        team.add_player(player)
-        # Rivalry lifecycle: an MP free-agent signing is a transfer, same
-        # as the single-player path -- personal beefs follow the man.
-        try:
-            from reputation_system import on_player_transfer as _opt
-            _rivs = getattr(getattr(self, "league", None), "rivalries", None)
-            if isinstance(_rivs, list):
-                _opt(_rivs, player, from_team=None, to_team=team)
-        except Exception:
-            pass
-        # Dressing room: the room reacts to WHO arrives, bounded.
-        try:
-            _dr_arr = importlib.import_module("dressing_room")
-            _dr_arr.cascade_on_arrival(
-                team, player, how="signing",
-                date_str=str(getattr(self, "current_date", "")))
-        except Exception:
-            pass
+            _cons = None
+        if _cons is None:
+            # Fail closed: never fall back to an instant signing.
+            return False, "The offer couldn't be filed -- try again."
+        _days = int(_cons.get("days_left", 4) or 4)
         try:
             self.add_news(
-                f"{player.full_name} signed by {team.team_name}: "
-                f"{years} years at ${salary:,}/year.")
+                f"{player.full_name} is fielding offers "
+                f"({team.team_name}: {years} years at ${salary:,}/year) "
+                f"-- decision in about {_days} days.")
         except Exception:
             pass
-        return True, f"Signed {player.full_name} ({years}y, ${salary:,}/yr)."
+        return True, (f"Offer filed for {player.full_name} "
+                      f"({years}y, ${salary:,}/yr). He's considering "
+                      f"offers and will decide in about {_days} days.")
 
     def _mp_snapshot_failed(self, message):
         """A host snapshot that won't load is fatal for a client -- say so
@@ -14414,7 +16157,7 @@ NHL League Office""",
             # settings.json directly -- constructing a SettingsWindow here
             # used to flash a GUI and break headless/test use.
             try:
-                load_settings = importlib.import_module("settings_window").load_settings
+                load_settings = importlib.import_module("settings_store").load_settings  # pass6: Tk-free store (settings_window re-exports it)
                 self.user_settings = load_settings()
             except Exception:
                 # Fallback to basic defaults
@@ -14868,8 +16611,9 @@ NHL League Office""",
     def _hold_draft_lottery(self, year):
         """Televised draft lottery (May 8). Real weighted odds, inbox card
         with a watch-the-reveal action, fan/room reactions for the user."""
-        from draft_lottery import (run_lottery, lottery_reveal_text,
-                                   apply_user_reactions)
+        run_lottery = importlib.import_module("draft_lottery").run_lottery
+        lottery_reveal_text = importlib.import_module("draft_lottery").lottery_reveal_text
+        apply_user_reactions = importlib.import_module("draft_lottery").apply_user_reactions
         league = self.league
         league.initialize_all_draft_picks()
         rows = run_lottery(league, year)
@@ -15039,7 +16783,7 @@ NHL League Office""",
         # shop veterans to contenders holding late firsts. (Never runs for
         # fantasy drafts: no trading there, by design.)
         try:
-            from draft_day_trades import run_draft_day_trading
+            run_draft_day_trading = importlib.import_module("draft_day_trades").run_draft_day_trading
             _ddt_deals = run_draft_day_trading(self.league, year, app=self)
             if _ddt_deals:
                 self.add_news(
@@ -15703,6 +17447,26 @@ NHL League Office""",
                 except Exception:
                     pass
     
+    def _deliver_intl_card(self, res):
+        """Inbox card for a finished international tournament.
+        Ported from main.py: the native GameManager called this but
+        never defined it (AttributeError x4, playtest 2026-12-24)."""
+        try:
+            from headlines import make_headline, deliver
+            from international import result_card_text
+            msg = make_headline("international_results", self.current_date,
+                                title=res.get("title", ""),
+                                year=res.get("year", 0),
+                                summary=result_card_text(res))
+            if msg is not None:
+                deliver(self, msg)
+        except Exception:
+            try:
+                from international import result_card_text
+                self.add_news(result_card_text(res))
+            except Exception:
+                pass
+
     def _daily_international_window(self, today, year, league) -> None:
         """Fire the day's international window legs (Olympics announce /
         resolve, Worlds) with catch-up semantics: a skipped Feb 9, Feb 22
@@ -16242,6 +18006,9 @@ NHL League Office""",
         try:
             all_players = []
             for team in self.league.teams:
+                if str(getattr(team, "league_name", "") or "") not in (
+                        "", "National Hockey League"):
+                    continue
                 all_players.extend(team.roster)
             raw_awards = self._calculate_season_awards(all_players)
             # Normalize to {award_name: player_name}
@@ -16270,7 +18037,12 @@ NHL League Office""",
         standings_snapshot = []
         try:
             best_pts = -1
-            for team in self.league.teams:
+            # NHL only (S2): league.teams includes 30 AHL shells --
+            # history standings carried 62 rows, AHL clubs at 0 pts.
+            _nhl_teams = [t for t in self.league.teams
+                          if str(getattr(t, "league_name", "") or "")
+                          in ("", "National Hockey League")]
+            for team in _nhl_teams:
                 st = self.league.standings.get(team.team_name, {})
                 w = st.get('W', st.get('Wins', 0))
                 l = st.get('L', st.get('Losses', 0))
@@ -16299,59 +18071,74 @@ NHL League Office""",
         # wipes them. Without this, season-end reports read zeros (BOT-005).
         leaders = {}
         try:
+            # Reg-season only (S2): stats is playoff-inclusive at
+            # record time (event engine folds playoff games into
+            # stats + playoff_stats); subtract the playoff ledger.
+            # NHL clubs only, same AHL-shell filter as standings.
+            def _reg(_p, _name):
+                _v = getattr(getattr(_p, "stats", None), _name, 0) or 0
+                _pv = getattr(getattr(_p, "playoff_stats", None),
+                              _name, 0) or 0
+                return max(0, _v - _pv)
             _skaters, _goalies = [], []
             for _team in (getattr(getattr(self, "league", None), "teams", None) or []):
+                if str(getattr(_team, "league_name", "") or "") not in (
+                        "", "National Hockey League"):
+                    continue
                 for _p in (getattr(_team, "roster", None) or []):
                     _pos = str(getattr(getattr(_p, "primary_position", None), "name", ""))
-                    _st = getattr(_p, "stats", None)
-                    if _st is None:
+                    if getattr(_p, "stats", None) is None:
                         continue
+                    _row = {"GP": _reg(_p, "games_played"),
+                            "G": _reg(_p, "goals"),
+                            "A": _reg(_p, "assists"),
+                            "saves": _reg(_p, "saves"),
+                            "sa": _reg(_p, "shots_against"),
+                            "ga": _reg(_p, "goals_against"),
+                            "W": _reg(_p, "wins"),
+                            "SO": _reg(_p, "shutouts")}
+                    _row["PTS"] = _row["G"] + _row["A"]
+                    _row["SV%"] = (_row["saves"] / _row["sa"]
+                                   if _row["sa"] else 0.0)
+                    _row["GAA"] = (_row["ga"] / _row["GP"]
+                                   if _row["GP"] else 0.0)
                     if "GOALIE" in _pos.upper():
-                        _goalies.append((_p, _st, getattr(_team, "team_name", "?")))
+                        _goalies.append((_p, _row, getattr(_team, "team_name", "?")))
                     else:
-                        _skaters.append((_p, _st, getattr(_team, "team_name", "?")))
-            # Top 10 scorers
-            _by_pts = sorted(_skaters,
-                             key=lambda ps: getattr(ps[1], "points", 0) or 0,
+                        _skaters.append((_p, _row, getattr(_team, "team_name", "?")))
+            _by_pts = sorted(_skaters, key=lambda ps: ps[1]["PTS"],
                              reverse=True)[:10]
             leaders["top_scorers"] = [
                 {"name": getattr(_p, "full_name", "?"), "team": _tm,
-                 "GP": getattr(_s, "games_played", 0) or 0,
-                 "G": getattr(_s, "goals", 0) or 0,
-                 "A": getattr(_s, "assists", 0) or 0,
-                 "PTS": getattr(_s, "points", 0) or 0}
+                 "GP": _s["GP"], "G": _s["G"], "A": _s["A"],
+                 "PTS": _s["PTS"]}
                 for _p, _s, _tm in _by_pts]
-            # Top 10 goal scorers
-            _by_g = sorted(_skaters,
-                           key=lambda ps: getattr(ps[1], "goals", 0) or 0,
+            _by_g = sorted(_skaters, key=lambda ps: ps[1]["G"],
                            reverse=True)[:10]
             leaders["top_goal_scorers"] = [
                 {"name": getattr(_p, "full_name", "?"), "team": _tm,
-                 "G": getattr(_s, "goals", 0) or 0}
+                 "G": _s["G"]}
                 for _p, _s, _tm in _by_g]
-            # Top 5 goalies (min 10 GP)
-            _q_goalies = [_g for _g in _goalies
-                          if (getattr(_g[1], "games_played", 0) or 0) >= 10]
-            _by_sv = sorted(_q_goalies,
-                            key=lambda ps: getattr(ps[1], "save_percentage", 0) or 0,
+            _q_goalies = [_g for _g in _goalies if _g[1]["GP"] >= 10]
+            _by_sv = sorted(_q_goalies, key=lambda ps: ps[1]["SV%"],
                             reverse=True)[:5]
             leaders["top_goalies"] = [
                 {"name": getattr(_p, "full_name", "?"), "team": _tm,
-                 "GP": getattr(_s, "games_played", 0) or 0,
-                 "SV%": round(getattr(_s, "save_percentage", 0) or 0, 3),
-                 "GAA": round(getattr(_s, "goals_against_average", 0) or 0, 2),
-                 "W": getattr(_s, "wins", 0) or 0,
-                 "SO": getattr(_s, "shutouts", 0) or 0}
+                 "GP": _s["GP"], "SV%": round(_s["SV%"], 3),
+                 "GAA": round(_s["GAA"], 2), "W": _s["W"],
+                 "SO": _s["SO"]}
                 for _p, _s, _tm in _by_sv]
-            # Benchmarks
-            _total_g = sum(getattr(_s, "goals", 0) or 0 for _, _s, _ in _skaters)
-            _total_gp = sum(getattr(_s, "games_played", 0) or 0 for _, _s, _ in _skaters)
+            _total_g = sum(_s["G"] for _, _s, _ in _skaters)
+            _total_gp = sum(_s["GP"] for _, _s, _ in _skaters)
             if _total_gp:
-                leaders["goals_per_game"] = round(_total_g / (_total_gp / 18), 2)
-            _svs = [getattr(_s, "save_percentage", 0) or 0
-                    for _, _s, _ in _q_goalies]
-            if _svs:
-                leaders["avg_save_pct"] = round(sum(_svs) / len(_svs), 3)
+                leaders["goals_per_game"] = round(
+                    _total_g / (_total_gp / 18), 2)
+            # Shot-weighted league SV% (was unweighted >=10GP mean,
+            # biased high by part-timers -- S2).
+            _sv_tot = sum(_s["saves"] for _, _s, _ in _goalies)
+            _sa_tot = sum(_s["sa"] for _, _s, _ in _goalies)
+            if _sa_tot:
+                leaders["avg_save_pct"] = round(_sv_tot / _sa_tot, 3)
         except Exception:
             pass
 
@@ -16367,6 +18154,24 @@ NHL League Office""",
             leaders=leaders,
         )
 
+        # History engine (records/landmarks/awards/milestones): was
+        # only rebuilt on save LOAD, so a fresh career's book stayed
+        # empty until a reload. Record now, pre-wipe, idempotently.
+        # Revolutionary season rollover (league-memory decay, cap era)
+        # likewise had no production caller.
+        try:
+            import history_engine as _he2
+            _lg2 = getattr(self, 'league', None)
+            if _lg2 is not None:
+                _hist2 = _he2.ensure_history(_lg2)
+                _he2.rebuild_from_league(_hist2, _lg2, hist, season=year)
+        except Exception as _hee:
+            print(f"history engine record failed: {_hee}")
+        try:
+            import revolutionary_systems as _rev2
+            _rev2.advance_season(getattr(self, 'league', None), year + 1)
+        except Exception as _rve:
+            print(f"revolutionary advance_season failed: {_rve}")
         # Franchise records: fold each team's season into the record book.
         # Runs before end_of_season() wipes per-season stats.
         try:
@@ -16436,9 +18241,7 @@ NHL League Office""",
         return winner, loser, scores, went_to_ot, sim
 
     def _calculate_team_strength(self, team):
-        """Quick team strength calculation for lightweight simulation.
-        Moved from HockeyManagerGUI (main.py) -- pure game logic, no UI.
-        Bot audit 2026-10-07: was missing from GameManager (B-O5)."""
+        """Quick team strength calculation for lightweight simulation"""
         # Use cached calculation if available
         cache_key = f"strength_{team.team_name}"
         if hasattr(self, '_strength_cache') and cache_key in self._strength_cache:
@@ -16468,21 +18271,25 @@ NHL League Office""",
         
         # Weight positions appropriately
         for player in top_forwards:
-            total_strength += player.overall_rating() * 0.6
+            total_strength += player.overall_rating() * 0.6  # Forwards are 60% of team strength
             player_count += 0.6
             
         for player in top_defense:
-            total_strength += player.overall_rating() * 0.3
+            total_strength += player.overall_rating() * 0.3  # Defense is 30% of team strength  
             player_count += 0.3
             
         for player in top_goalies:
-            total_strength += player.overall_rating() * 0.1
+            total_strength += player.overall_rating() * 0.1  # Goalies are 10% of team strength
             player_count += 0.1
         
         # Normalize to 0.5-1.0 range for goal calculation.
+        # (native 1-100 scale: 70 avg -> 0.5, 80 avg -> 0.75, 90 avg -> 1.0;
+        #  typical NHL clubs sit ~78-85. Re-anchored 2026-09-29 for parity
+        #  with the event sim: the old 50-point anchors (35/30) saturated
+        #  every NHL roster at 1.0, killing team-quality differentiation.)
         avg_ovr = (total_strength / max(player_count, 1)) if player_count > 0 else 80.0
         strength = 0.5 + (avg_ovr - 70) / 40.0
-        strength = max(0.5, min(1.0, strength))
+        strength = max(0.5, min(1.0, strength))  # Clamp between 50-100% strength
         
         # Cache the result
         self._strength_cache[cache_key] = strength
@@ -16513,17 +18320,18 @@ NHL League Office""",
         # talent bands. The old thresholds (52/50/47/44) handed nearly
         # every rostered forward the max effect -- a flat +0.4 for all 32
         # teams, the opposite of a hierarchy. Now aligned with the talent
-        # tiers: Generational 92+ -> 0.25, Elite 88+ -> 0.18,
-        # Very good 84+ -> 0.10, Good 80+ -> 0.05.
+        # tiers (RE-ANCHOR 2026-12-24 post-deflation, -4 skaters /
+        # -3 goalies): Generational 88+ -> 0.25, Elite 84+ -> 0.18,
+        # Very good 80+ -> 0.10, Good 76+ -> 0.05.
         for forward in top_forwards:
             rating = forward.overall_rating()
-            if rating >= 92:  # Generational
+            if rating >= 88:  # Generational (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.25
-            elif rating >= 88:  # Elite
+            elif rating >= 84:  # Elite (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.18
-            elif rating >= 84:  # Very good
+            elif rating >= 80:  # Very good (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.10
-            elif rating >= 80:  # Good
+            elif rating >= 76:  # Good (RE-ANCHOR -4)
                 effects['offensive_boost'] += 0.05
         
         # Elite defensemen reduce opponent scoring
@@ -16531,17 +18339,17 @@ NHL League Office""",
         # (clutch moved to team_clutch.py -- shared dynamic factor)
         for defenseman in top_defense:
             rating = defenseman.overall_rating()
-            if rating >= 93:  # Elite defender (Norris level)
+            if rating >= 89:  # Elite defender (Norris level, RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.25
-            elif rating >= 90:  # Very good defender
+            elif rating >= 86:  # Very good defender (RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.15
-            elif rating >= 87:  # Good defender
+            elif rating >= 83:  # Good defender (RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.08
-            elif rating >= 84:  # Decent defender
+            elif rating >= 80:  # Decent defender (RE-ANCHOR -4)
                 effects['defensive_reduction'] += 0.03
         
         # Elite goalies have major defensive impact
-        # (native 1-100 scale: ~82+ is an NHL starter; 91+ is Vezina-tier)
+        # (native 1-100 scale: ~79+ is an NHL starter; 88+ is Vezina-tier)
         # Factor-calibrated 2026-09-29 vs the event sim: the event engine's
         # goalie response is ~2x the old tiers (weak goalie 86->30: +0.37
         # there vs +0.13 here; elite 87->95: -0.30 there vs -0.20 here).
@@ -16550,26 +18358,31 @@ NHL League Office""",
         # event sim's continuous (unfloored) goalie skill response.
         for goalie in top_goalies:
             rating = goalie.overall_rating()
-            if rating >= 95:  # Generational goalie
+            if rating >= 92:  # Generational goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.60
-            elif rating >= 91:  # Elite goalie (Vezina level)
+            elif rating >= 88:  # Elite goalie (Vezina level, RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.48
-            elif rating >= 88:  # Very good goalie
+            elif rating >= 85:  # Very good goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.36
-            elif rating >= 85:  # Good goalie
+            elif rating >= 82:  # Good goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.25
-            elif rating >= 82:  # Decent goalie
+            elif rating >= 79:  # Decent goalie (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.16
-            elif rating >= 79:  # Fringe starter
+            elif rating >= 76:  # Fringe starter (RE-ANCHOR -3)
                 effects['defensive_reduction'] += 0.08
-            elif rating >= 76:  # Replacement level
-                effects['defensive_reduction'] += 0.0
-            else:  # Below replacement: actively costs goals
-                effects['defensive_reduction'] -= 0.12
+            else:  # Continuous below fringe: weak goalie bleeds goals
+                # Slope 0.029->0.017, floor -1.40->-0.85 (2026-12-24 P0
+                # lane): weak-goalie cell (starter 85->29 ovr) moved
+                # lightweight d_home +1.590 (n=1024, SE .044) vs
+                # production GameSim +0.807 (n=192, SE .191) and legacy
+                # AdvGS +1.393 (n=384) -- quick mode bled ~2x the full
+                # engine. New swing ~1.0 goal. Tiers >=79 untouched
+                # (elite cell already matched), season impact ~-0.01 GPG.
+                effects['defensive_reduction'] += max(-0.85, 0.08-(76-rating)*0.017)
         
         # Cap the effects to prevent unrealistic swings
         effects['offensive_boost'] = min(0.4, effects['offensive_boost'])
-        effects['defensive_reduction'] = min(0.7, effects['defensive_reduction'])
+        effects['defensive_reduction'] = max(-0.85, min(0.7, effects['defensive_reduction']))
         # Clutch: dynamic per-team factor (team_clutch.py), shared with the
         # advanced engine so factor parity holds by construction. Replaces
         # the old saturated accumulation (forward tiers were on the wrong
@@ -16604,7 +18417,8 @@ NHL League Office""",
         except Exception:
             return 1.0
 
-    def _generate_player_stats(self, home_team, away_team, home_goals, away_goals):
+    def _generate_player_stats(self, home_team, away_team, home_goals,
+                               away_goals, ot_winner_name=None):
         """Generate realistic individual player statistics from team game results.
         
         Ensures statistical coherence:
@@ -16616,6 +18430,15 @@ NHL League Office""",
         
         # Track team shot totals for reconciliation
         team_shots = {}
+        self._lw_toi_accum = {}
+        # Power-play/team stats via the shared helper (PP/PK mirror,
+        # goals_by_period, stash for the batch recorder).
+        _pp = self._lightweight_team_stats(
+            home_team, away_team, home_goals, away_goals,
+            ot_winner_name=ot_winner_name)
+        _scorers = {}
+        _assisters = {}
+        _dressed_by_team = {}
         
         for team, team_goals, opp_goals in [(home_team, home_goals, away_goals), (away_team, away_goals, home_goals)]:
             # Dressed lineup: 12 forwards, 6 defensemen, 1 goalie (NHL standard: 18 skaters)
@@ -16624,68 +18447,234 @@ NHL League Office""",
                        if not getattr(p, 'is_injured', False)
                        and not (getattr(p, 'suspension_games_remaining', 0)
                                 or 0)]
-            forwards = [p for p in healthy if p.primary_position.name in ['LEFT_WING', 'RIGHT_WING', 'CENTER']][:12]
-            defensemen = [p for p in healthy if p.primary_position.name in ['LEFT_DEFENSE', 'RIGHT_DEFENSE']][:6]
+            # Dress the BEST healthy 12F/6D (roster order is not a
+            # lineup; DEFENSE-position players were excluded entirely).
+            _by_ovr = lambda p: p.overall_rating()
+            forwards = sorted(
+                [p for p in healthy if p.primary_position.name in
+                 ['LEFT_WING', 'RIGHT_WING', 'CENTER']],
+                key=_by_ovr, reverse=True)[:12]
+            defensemen = sorted(
+                [p for p in healthy if p.primary_position.name in
+                 ['LEFT_DEFENSE', 'RIGHT_DEFENSE', 'DEFENSE']],
+                key=_by_ovr, reverse=True)[:6]
             dressed_skaters = forwards + defensemen  # 18 skaters
+            _dressed_by_team[team.team_name] = dressed_skaters
             
             # Track per-player game goals for hat trick detection
             game_goals = {p.id: 0 for p in dressed_skaters}
             
             # Distribute goals and assists
-            goals_to_distribute = team_goals
+            # Shootout winner's goal is not a skater goal (NHL rule).
+            goals_to_distribute = team_goals - (
+                1 if _pp[team.team_name].get('shootout_win') else 0)
             # P1 (scoring calibration 2026-09-29): NHL-shaped assists per
             # goal -- 68% two, 30% one, 2% unassisted (A/G ~1.66). The
             # assister selection below stays ovr-weighted and unchanged.
-            assists_to_distribute = sum(
-                random.choices([2, 1, 0], weights=[0.68, 0.30, 0.02])[0]
-                for _ in range(team_goals))
             
-            # Weight players by rating for stat distribution
-            weighted_players = []
-            for player in dressed_skaters:
-                weight = player.overall_rating() / 100.0
-                if player.primary_position.name in ['LEFT_WING', 'RIGHT_WING', 'CENTER']:
-                    weight *= 1.5  # Forwards score more
-                weighted_players.append((player, weight))
-            
-            # Distribute goals
-            for _ in range(goals_to_distribute):
-                if weighted_players:
-                    weights = [w[1] for w in weighted_players]
-                    player = random.choices([w[0] for w in weighted_players], weights=weights)[0]
-                    
-                    player.stats.goals += 1
-                    player.stats.shots += 1  # Goal counts as shot
-                    game_goals[player.id] += 1
-                    
-                    # Check for hat trick (3+ goals in THIS game)
-                    if game_goals[player.id] == 3:
-                        print(f"🎩 HAT TRICK! {player.first_name} {player.last_name} scores 3 goals!")
-                        # GUI has no per-game event feed; stash on a best-effort list
-                        notable = getattr(self, 'notable_events', None)
-                        if notable is None:
-                            notable = self.notable_events = []
-                        notable.append({
-                            'time': 3600, 'period': 3, 'team': team.team_name,
-                            'player': player, 'event': 'Hat Trick'
-                        })
-                    
-                    self._check_player_records(player)
-            
-            # Distribute assists (1-2 per goal, not to the scorer)
-            for _ in range(assists_to_distribute):
-                if weighted_players:
-                    # Pick assister (can be same as scorer for simplicity, or exclude)
-                    weights = [w[1] for w in weighted_players]
-                    player = random.choices([w[0] for w in weighted_players], weights=weights)[0]
-                    player.stats.assists += 1
-                    self._check_player_records(player)
-            
-            # Penalty minutes (NHL: ~6-10 PIM per team per game)
-            penalty_minutes = random.randint(6, 14)
+            # Star-concentrated weights (scoring_balance): goals lean
+            # shooting, assists lean passing, both exponential in
+            # talent so top lines take an NHL-shaped share.
+            from scoring_balance import star_scoring_weight as _ssw
+            def _weights(kind):
+                out = []
+                for player in dressed_skaters:
+                    _fwd = player.primary_position.name in (
+                        'LEFT_WING', 'RIGHT_WING', 'CENTER')
+                    _w = _ssw(
+                        player.overall_rating(),
+                        shooting=getattr(player, 'shooting', 50),
+                        passing=getattr(player, 'passing', 50),
+                        offensive_awareness=getattr(
+                            player, 'offensive_awareness', 50),
+                        is_forward=_fwd, kind=kind)
+                    # Archetype share: snipers take the shots/goals,
+                    # playmakers take the assists (distribution only,
+                    # team totals untouched).
+                    try:
+                        from player_archetypes import get_tendency as _gt_lw
+                        _w *= (_gt_lw(player, "shoot") ** 0.6
+                               if kind == "goal"
+                               else _gt_lw(player, "pass") ** 0.8)
+                    except Exception:
+                        pass
+                    out.append(_w)
+                return out
+            _goal_weights = _weights("goal")
+            _assist_weights = _weights("assist")
+            _gw = {pl.id: w for pl, w in zip(dressed_skaters,
+                                             _goal_weights)}
+            _aw = {pl.id: w for pl, w in zip(dressed_skaters,
+                                             _assist_weights)}
+            # Beta11 laneB Art Ross mechanism: deployment co-presence.
+            # The old draw took scorer and assisters independently
+            # from all 18 dressed skaters, so the star collected
+            # assists on 4th-line goals he was never on the ice for
+            # and PP points without a PP unit -- leader share of team
+            # points ran 0.535 (NHL star ~0.42-0.48) and the soak
+            # Art Ross was 145.5 at GPG 2.797. Now: PP goals are
+            # scored by a PP unit (PP1 74% of PP goals (beta11 final: 68% overshot low on laneC pop., Ross 103.9), 4F+1D by
+            # offensive blend; within-unit scorer weight wg^0.55 --
+            # the unit touches the puck, not just the star), and
+            # assisters come from the scorer's on-ice unit (his line
+            # + a D pair by pair TOI, or his PP unit), with a 22%
+            # double-shift/line-blender leak to the full dressed
+            # pool. Primary assist stays playmaker-weighted
+            # (wa^0.85); the secondary assist -- in reality the
+            # diffuse credit, often the point man -- is wa^0.45 with
+            # a defenseman boost. Team goals/assists totals are
+            # unchanged; points move from the leader to his linemates
+            # and unit mates (top decile still separates: L1/PP1
+            # membership is the gate), not to depth.
+            _lines = [forwards[i * 3:(i + 1) * 3] for i in range(4)]
+            _pairs = [defensemen[i * 2:(i + 1) * 2] for i in range(3)]
+            _blend = {pl.id: _gw.get(pl.id, 0) + _aw.get(pl.id, 0)
+                      for pl in dressed_skaters}
+            _f_by_blend = sorted(forwards, key=lambda q: -_blend[q.id])
+            _d_by_blend = sorted(defensemen, key=lambda q: -_blend[q.id])
+            _pp_units = [(_f_by_blend[:4] + _d_by_blend[:1]),
+                         (_f_by_blend[4:8] + _d_by_blend[1:2])]
+            _n_pp_goals = min(
+                _pp[team.team_name].get('power_play_goals', 0) or 0,
+                goals_to_distribute)
+            _goal_kinds = []  # parallel to _scorers[team]: 'pp'/'ev'
+
+            def _credit_goal(player, kind):
+                player.stats.goals += 1
+                player.stats.shots += 1  # Goal counts as shot
+                game_goals[player.id] += 1
+                _scorers.setdefault(team.team_name, []).append(player)
+                _goal_kinds.append(kind)
+                if game_goals[player.id] == 3:
+                    print(f"🎩 HAT TRICK! {player.first_name} {player.last_name} scores 3 goals!")
+                    notable = getattr(self, 'notable_events', None)
+                    if notable is None:
+                        notable = self.notable_events = []
+                    notable.append({
+                        'time': 3600, 'period': 3, 'team': team.team_name,
+                        'player': player, 'event': 'Hat Trick'
+                    })
+                    if len(notable) > 200:
+                        del notable[:-200]
+                self._check_player_records(player)
+
+            # PP goals first: unit draw, then scorer within unit.
+            for _ in range(_n_pp_goals):
+                _unit = (_pp_units[0] if random.random() < 0.74
+                         else _pp_units[1]) or dressed_skaters
+                _player = random.choices(
+                    _unit,
+                    weights=[max(0.01, _gw.get(q.id, 0.01)) ** 0.55
+                             for q in _unit])[0]
+                _credit_goal(_player, 'pp')
+            # Non-PP goals: scorer weight unchanged (talent/deployment
+            # exponential); concentration is fixed on the assist and
+            # PP channels, not by flattening the scorer draw.
+            for _ in range(goals_to_distribute - _n_pp_goals):
+                if dressed_skaters:
+                    _credit_goal(random.choices(
+                        dressed_skaters, weights=_goal_weights)[0], 'ev')
+
+            def _on_ice_unit(scorer, kind):
+                if kind == 'pp':
+                    for _u in _pp_units:
+                        if any(q is scorer for q in _u):
+                            return list(_u)
+                    return list(_pp_units[0])
+                if random.random() < 0.22:
+                    return list(dressed_skaters)  # double-shift leak
+                _unit = []
+                for _ln in _lines:
+                    if any(q is scorer for q in _ln):
+                        _unit += _ln
+                        break
+                for _pr in _pairs:
+                    if any(q is scorer for q in _pr):
+                        _unit += _pr
+                        break
+                if len(_unit) <= 3 and _pairs:
+                    _unit += random.choices(
+                        _pairs, weights=[0.45, 0.35, 0.20][:len(_pairs)])[0]
+                if len(_unit) <= 2 and _lines:
+                    _unit += random.choices(
+                        _lines,
+                        weights=[0.40, 0.30, 0.20, 0.10][:len(_lines)])[0]
+                return _unit or list(dressed_skaters)
+
+            # Distribute assists per goal (beta10 laneB per-goal,
+            # beta11 co-presence pool): each goal draws its own 0-2
+            # assisters from the on-ice unit, excluding the scorer.
+            _goal_assisters = []
+            for _gi, _scorer in enumerate(
+                    _scorers.get(team.team_name, [])):
+                _kind = (_goal_kinds[_gi]
+                         if _gi < len(_goal_kinds) else 'ev')
+                _na = random.choices([2, 1, 0],
+                                     weights=[0.68, 0.30, 0.02])[0]
+                _pool = [pl for pl in _on_ice_unit(_scorer, _kind)
+                         if pl is not _scorer]
+                if not _pool:
+                    # Short dressed roster (beta11 census rosters can
+                    # dress <12F/6D): unit can collapse to the scorer
+                    # alone. Fall back to the dressed pool.
+                    _pool = [pl for pl in dressed_skaters
+                             if pl is not _scorer]
+                # Dedupe (a D scorer's pair can be re-added below)
+                # and guard the shrinking pool.
+                _pool = list(dict.fromkeys(_pool))
+                _picked = []
+                for _ai in range(min(_na, len(_pool))):
+                    if not _pool:
+                        break
+                    if _ai == 0:
+                        _wts = [max(0.01, _aw.get(q.id, 0.01)) ** 0.85
+                                for q in _pool]
+                    else:
+                        _wts = [max(0.01, _aw.get(q.id, 0.01)) ** 0.45
+                                * (1.35 if q in defensemen else 1.0)
+                                for q in _pool]
+                    _pl = random.choices(_pool, weights=_wts)[0]
+                    _picked.append(_pl)
+                    _pool = [q for q in _pool if q is not _pl]
+                    _pl.stats.assists += 1
+                    _assisters.setdefault(team.team_name, []).append(_pl)
+                    self._check_player_records(_pl)
+                _goal_assisters.append(_picked)
+
+            # PP credit: the PP goals are known by construction now;
+            # credit scorer + actual assisters on those goals.
+            try:
+                for _gi, _kind in enumerate(_goal_kinds):
+                    if _kind != 'pp':
+                        continue
+                    _pl = _scorers[team.team_name][_gi]
+                    _pl.stats.power_play_goals = \
+                        getattr(_pl.stats, 'power_play_goals', 0) + 1
+                    for _ap in _goal_assisters[_gi]:
+                        _ap.stats.power_play_assists = \
+                            getattr(_ap.stats, 'power_play_assists', 0) + 1
+            except Exception:
+                pass
+            # Penalty minutes cohere with opponent PP opps (2/opps +
+            # coincidental/misconduct extras), ~6-12/team.
+            _opp_name = (away_team.team_name if team is home_team
+                         else home_team.team_name)
+            penalty_minutes = (2 * _pp[_opp_name]['power_play_opportunities']
+                               + random.choice([0, 0, 2, 2, 5]))
             pim_remaining = penalty_minutes
+            # Culprit weighted by indiscipline, same shape as GameSim's
+            # background call (SIM TRUTH lane: uniform choice gave
+            # discipline/PIM correlation -0.003).
+            # Softer than GameSim's 0.2: bulk allocation is the ONLY
+            # PIM path, so 0.2 made season PIM/GP vs discipline
+            # r=-0.85 (near-deterministic). 0.08 keeps the gradient
+            # without discipline being the whole story.
+            _pim_weights = [1.0 + max(0.0, (100 - float(
+                getattr(q, 'discipline', 70) or 70))) * 0.08
+                for q in dressed_skaters]
             while pim_remaining > 0 and dressed_skaters:
-                player = random.choice(dressed_skaters)
+                player = random.choices(
+                    dressed_skaters, weights=_pim_weights)[0]
                 pim = min(pim_remaining, random.choice([2, 2, 2, 4, 5]))
                 player.stats.penalties += 1
                 player.stats.penalties_in_minutes += pim
@@ -16693,23 +18682,62 @@ NHL League Office""",
             
             # Shots: distribute among skaters, track total for goalie reconciliation
             # NHL: ~30 shots per team per game
-            total_shots = max(team_goals, random.randint(25, 35))  # At least as many shots as goals
+            # SOG distribution (SIM TRUTH lane): uniform randint(25,35)
+            # gave sd 3.2 truncated at both ends, independent of score
+            # or team -- NHL team SOG sd is ~5.5. Gaussian, mean ~29.5,
+            # mild score tilt, clamped to a sane range.
+            total_shots = max(team_goals, min(50, int(round(
+                random.gauss(29.5 + (team_goals - 3) * 0.8, 5.5)))))
+            total_shots = max(total_shots, 18)
             team_shots[team.team_name] = total_shots
-            
-            for _ in range(total_shots):
-                # Forwards get 75% of shots, defense 25%
-                if random.random() < 0.75 and forwards:
-                    player = random.choice(forwards)
-                elif defensemen:
-                    player = random.choice(defensemen)
-                else:
-                    player = random.choice(dressed_skaters)
-                player.stats.shots += 1
+            _pp[team.team_name]['shots_on_goal'] = total_shots
+
+            # Goal scorers already got +1 shot per goal above; distribute
+            # only the remainder or player shots sum to SOG + goals
+            # (measured +3.07/team-game, SIM TRUTH lane).
+            for _ in range(max(0, total_shots - goals_to_distribute)):
+                if dressed_skaters:
+                    player = random.choices(
+                        dressed_skaters, weights=_goal_weights)[0]
+                    player.stats.shots += 1
             
             # Games played: ONLY dressed players (18 skaters)
             for player in dressed_skaters:
                 player.stats.games_played += 1
                 self._check_player_records(player)
+            # Condition wear on the lightweight path too (was GameSim-
+            # only, so quick-sim seasons left condition pinned at 100).
+            # Synthetic TOI by dressed rank: F lines / D pairs.
+            try:
+                from condition_system import (apply_postgame_wear as _apw,
+                                              next_game_travel as _ngt)
+                # Real rest + travel from the schedule when available
+                # (gate 2026-12-24: rest was hardcoded 1, travel absent);
+                # dateless harnesses keep rest=1 (equilibrium in the
+                # Good band, not pinned 100).
+                _rest, _travel = 1, 0.0
+                try:
+                    _sched = getattr(getattr(self, 'league', None),
+                                     'schedule', None)
+                    _today = getattr(self, 'current_date', None)
+                    if _sched and _today is not None:
+                        _rest, _travel = _ngt(_sched, team, _today,
+                                              home_team)
+                except Exception:
+                    pass
+                _toi_map = getattr(self, '_lw_toi_accum', None)
+                if _toi_map is None:
+                    _toi_map = self._lw_toi_accum = {}
+                for _i, _p in enumerate(forwards):
+                    _mins = 18 - (_i // 3) * 3
+                    _apw(_p, _mins * 60, 1.0, _rest, travel=_travel)
+                    _toi_map[_p.id] = _mins * 60
+                for _i, _p in enumerate(defensemen):
+                    _mins = 24 - (_i // 2) * 4
+                    _apw(_p, _mins * 60, 1.0, _rest, travel=_travel)
+                    _toi_map[_p.id] = _mins * 60
+            except Exception:
+                pass
 
             # Defensive record: every dressed skater leaves a hits /
             # takeaways / blocks trail (shutdown defensemen need a
@@ -16717,14 +18745,33 @@ NHL League Office""",
             # every other sim path, so evaluator thresholds are uniform.
             try:
                 from game_classes import roll_defensive_game_stats as _rdg
+                _team_hits = 0
                 for player in dressed_skaters:
                     _h, _t, _b = _rdg(player)
                     player.stats.hits += _h
+                    _team_hits += _h
                     player.stats.takeaways += _t
                     player.stats.blocked_shots += _b
+                _pp[team.team_name]['hits'] = _team_hits
             except Exception:
                 pass
         
+        # Faceoff ledger: shared per-game model (bulk previously had no
+        # faceoff record at all). Team totals mirror by construction.
+        try:
+            from game_classes import roll_faceoff_game_stats as _rfo_lw
+            _fo_h, _fo_a = _rfo_lw(
+                _dressed_by_team.get(home_team.team_name, []),
+                _dressed_by_team.get(away_team.team_name, []))
+            for _tn_fo, _fo_map in ((home_team.team_name, _fo_h),
+                                    (away_team.team_name, _fo_a)):
+                _pp[_tn_fo]['faceoffs_won'] = sum(
+                    v[0] for v in _fo_map.values())
+                _pp[_tn_fo]['faceoffs_lost'] = sum(
+                    v[1] for v in _fo_map.values())
+        except Exception:
+            pass
+
         # Goalie stats: shots_against MUST equal opposing team's shots (coherence!)
         for team, team_goals, opp_goals in [(home_team, home_goals, away_goals), (away_team, away_goals, home_goals)]:
             starting_goalie = self._select_starting_goalie(team)
@@ -16732,15 +18779,25 @@ NHL League Office""",
                 continue
             opp_team_name = away_team.team_name if team == home_team else home_team.team_name
             
-            # Shots against = opposing team's total shots (from team_shots dict)
-            shots_against = team_shots.get(opp_team_name, random.randint(25, 35))
+            # Shots against = opposing team's total shots, minus
+            # empty-net shots (no goalie to beat) -- and GA excludes
+            # EN + shootout goals (NHL rule; SIM TRUTH lane).
+            _opp_bs = _pp[opp_team_name].get('goals_by_strength') or {}
+            _en_against = int(_opp_bs.get('en', 0) or 0)
+            _so_against = 1 if _pp[opp_team_name].get('shootout_win') else 0
+            shots_against = max(0, team_shots.get(
+                opp_team_name, 30) - _en_against)
+            opp_goals = max(0, opp_goals - _en_against - _so_against)
             saves = max(0, shots_against - opp_goals)
             
-            won = (team_goals > opp_goals)
+            won = (team_goals > (away_goals if team == home_team
+                                 else home_goals))
             shutout = (opp_goals == 0)
             
             starting_goalie.stats.saves += saves
             starting_goalie.stats.shots_against += shots_against
+            _pp[team.team_name]['saves'] = saves
+            _pp[team.team_name]['shots_against'] = shots_against
             starting_goalie.stats.goals_against += opp_goals
             starting_goalie.stats.games_played += 1
             # Note: wins/losses/shutouts tracked elsewhere or via add_game_stats if available
@@ -16756,6 +18813,113 @@ NHL League Office""",
             
             if shutout:
                 print(f"🥅 SHUTOUT! {starting_goalie.first_name} {starting_goalie.last_name} records a shutout!")
+        # Plus/minus: EV+SH goals (NHL rule), 5 on-ice skaters a side.
+        # Lightweight has no on-ice units, so each qualifying goal
+        # credits 5 dressed skaters weighted by deployment rank
+        # (forwards list is best-first; top lines are on for more
+        # goals both ways). Team sum = 5*(EV+SH for - against).
+        try:
+            for _tn, _dressed in _dressed_by_team.items():
+                if not _dressed:
+                    continue
+                _opp_tn = (away_team.team_name if _tn == home_team.team_name
+                           else home_team.team_name)
+                _wts = [max(1.0, 19.0 - i) for i in range(len(_dressed))]
+                def _pm_goals(_name):
+                    _bs = (_pp.get(_name) or {}).get(
+                        'goals_by_strength') or {}
+                    return (int(_bs.get('ev', 0) or 0)
+                            + int(_bs.get('pk', 0) or 0)
+                            + int(_bs.get('en', 0) or 0))
+                for _sign, _n in ((1, _pm_goals(_tn)),
+                                  (-1, _pm_goals(_opp_tn))):
+                    for _ in range(_n):
+                        _five = []
+                        _pool = list(zip(_dressed, _wts))
+                        for _ in range(min(5, len(_pool))):
+                            _pick = random.choices(
+                                [q[0] for q in _pool],
+                                weights=[q[1] for q in _pool])[0]
+                            _five.append(_pick)
+                            _pool = [q for q in _pool if q[0] is not _pick]
+                        for _pl in _five:
+                            _pl.stats.plus_minus = int(
+                                getattr(_pl.stats, 'plus_minus', 0) or 0) + _sign
+            from game_classes import sync_player_stat_mirrors as _sync_pm
+            for _dressed in _dressed_by_team.values():
+                for _pl in _dressed:
+                    _sync_pm(_pl)
+        except Exception as _pme:
+            print(f"lightweight plus/minus failed: {_pme}")
+        # Stash synthetic TOI/fatigue for the batch recorder (quick
+        # path player_fatigue was dead). Fatigue ~2.2/min of TOI.
+        try:
+            _toi_accum = getattr(self, '_lw_toi_accum', {}) or {}
+            _fat = {pid: round(sec / 60.0 * 2.2, 1)
+                    for pid, sec in _toi_accum.items()}
+            _stash = getattr(self, '_lightweight_toi_by_game', None)
+            if _stash is None:
+                _stash = self._lightweight_toi_by_game = {}
+            _stash[(home_team.team_name, away_team.team_name)] = (
+                dict(_toi_accum), _fat)
+            if len(_stash) > 64:  # bound if recorder never pops
+                _stash.clear()
+        except Exception:
+            pass
+        # Canonical block stash (ledger v2): the only canonical
+        # counts lightweight can honestly emit (allocated goals/
+        # assists/SOG/faceoffs).  No RNG, no outcome change; the
+        # block is loud-validated and carries unavailable statuses
+        # for every state metric instead of invented numbers.
+        try:
+            import definitions_ledger as _dl_lw2
+            _counts = {
+                'games': 1,
+                'goals_player_credited': sum(
+                    len(v) for v in _scorers.values()),
+                'assists': sum(len(v) for v in _assisters.values()),
+                'shots_on_goal': sum(team_shots.values()),
+                'faceoff_draws': sum(
+                    int(_pp[t]['faceoffs_won'] or 0)
+                    for t in _pp),
+            }
+            self._last_lightweight_canonical_block = \
+                _dl_lw2.make_canonical_block(
+                    'lightweight', _counts, segments=None,
+                    raw_noncanonical={
+                        'pp_opportunities_drawn': {
+                            t: _pp[t].get(
+                                'pp_opportunities_drawn_raw')
+                            for t in _pp},
+                        'pp_goals_allocated_capped': {
+                            t: _pp[t].get('power_play_goals')
+                            for t in _pp},
+                    })
+        except Exception as _lw_block_e:
+            # Loud in the stash, not silent: consumers see why no
+            # canonical block exists for this game.
+            self._last_lightweight_canonical_block = {
+                'generator': 'lightweight',
+                'status': 'unavailable',
+                'reason': f'canonical block failed validation: '
+                          f'{_lw_block_e}'}
+
+    def _lightweight_canonical_block(self):
+        """Canonical block for the last lightweight game, or a loud
+        unavailable status (preseason path allocates no player
+        stats, so even assists cannot be formed honestly)."""
+        block = getattr(self, '_last_lightweight_canonical_block',
+                        None)
+        if block is None:
+            import definitions_ledger as _dl_lw3
+            return {
+                'generator': 'lightweight',
+                'status': 'unavailable',
+                'reason': 'no lightweight canonical block stashed '
+                          '(preseason or lightweight not run)',
+                'unavailable': _dl_lw3.unavailable_metrics(
+                    'lightweight')}
+        return block
 
     def _late_six_on_five_news(self, home_team, away_team, ctx,
                                  trailing_team_is_home=False):
@@ -17103,7 +19267,24 @@ NHL League Office""",
             return
         points = b.season_wins * 2 + b.season_otl
         pct = points / (games * 2)
+        # Board-consequence morale teeth (lane4): consequence_terms'
+        # morale_tick was display text only ("players are unsettled")
+        # with no caller. Low confidence now actually dips roster
+        # morale at each monthly review (-2.0 under 20, -0.5 under
+        # 40), based on the confidence the club lived at during the
+        # month (pre-review), and the review email says so.
+        try:
+            _tick = float(b.consequence_terms().get("morale_tick", 0.0))
+        except Exception:
+            _tick = 0.0
         headline, body = b.monthly_review(pct, self.current_date.isoformat())
+        if _tick:
+            for _p in (getattr(self.user_team, "roster", []) or []):
+                _m = getattr(_p, "morale", 70) or 70
+                _p.morale = max(1, min(100, _m + _tick))
+            body += (" The uncertainty is reaching the room: roster "
+                     "morale dips while the board's confidence is "
+                     "this low.")
         # GM stature: the board gives a respected GM a longer leash and a
         # clown GM a shorter one. Drift only (+/-2/mo); results dominate.
         try:
@@ -17153,6 +19334,186 @@ NHL League Office""",
         # Disable further prompts; user can keep browsing but career is over
         self.career.prompts_enabled = False
 
+    def _lightweight_team_stats(self, home_team, away_team, home_goals,
+                                away_goals, ot_winner_name=None,
+                                fill_shots=False):
+        """Per-game team_stats for the lightweight path, stashed by
+        matchup for the batch recorder. PP/PK mirror exactly (PPG of
+        one side IS PKGA of the other); goals_by_period sums to the
+        score (OT winner's extra goal lands in period 4)."""
+        import random
+        _pp = {}
+        for _t, _tg, _og, _opp in (
+                (home_team, home_goals, away_goals, away_team),
+                (away_team, away_goals, home_goals, home_team)):
+            from scoring_balance import (LIGHTWEIGHT_PP_OPP_WEIGHTS,
+                                         LIGHTWEIGHT_PP_BASE_P)
+            _opps = random.choices(
+                [0, 1, 2, 3, 4, 5, 6, 7],
+                weights=LIGHTWEIGHT_PP_OPP_WEIGHTS)[0]
+            # Discipline rate channel (SIM TRUTH lane): bulk PPO was
+            # discipline-blind (disc-20 vs disc-95 rosters: 2.79 vs
+            # 2.80 PPO/team). Scale by the OPPONENT's mean discipline,
+            # centered on the measured league mean 73.3, mean-preserving.
+            try:
+                _opp_sk = [q for q in (_opp.roster or [])
+                           if q.primary_position.name != 'GOALIE'
+                           and not getattr(q, 'is_injured', False)]
+                if _opp_sk:
+                    _od = sum(float(getattr(q, 'discipline', 73) or 73)
+                              for q in _opp_sk) / len(_opp_sk)
+                    _scale = max(0.45, min(1.9,
+                                           1.0 + (73.3 - _od) * 0.016))
+                    _scaled = _opps * _scale
+                    _opps = int(_scaled) + (1 if random.random()
+                                            < _scaled - int(_scaled) else 0)
+            except Exception:
+                pass
+            try:
+                _gap = (self._calculate_team_strength(_t)
+                        - self._calculate_team_strength(_opp))
+            except Exception:
+                _gap = 0.0
+            _p = max(0.12, min(0.37, LIGHTWEIGHT_PP_BASE_P + _gap * 0.10))
+            # Shootout share of OT decisions (NHL ~35%): bulk previously
+            # credited every OT winner's goal to a skater + the losing
+            # goalie's GA, and had no SO at all (SIM TRUTH lane).
+            _so_win = bool(ot_winner_name == _t.team_name
+                           and random.random() < 0.35)
+            _counted_goals = _tg - (1 if _so_win else 0)
+            _ppg = min(_counted_goals, sum(1 for _ in range(_opps)
+                                if random.random() < _p))
+            # Goals by period: regulation goals split ~31/34/35,
+            # OT winner's deciding goal in period 4.
+            _reg = _tg - (1 if ot_winner_name == _t.team_name else 0)
+            _by_period = {"1": 0, "2": 0, "3": 0}
+            for _ in range(max(0, _reg)):
+                _by_period[random.choices(
+                    ["1", "2", "3"], weights=[31, 34, 35])[0]] += 1
+            if ot_winner_name == _t.team_name:
+                _by_period["5" if _so_win else "4"] = 1
+            # SH / EN allocation from the EV pool (SIM TRUTH lane: both
+            # were structurally 0 in bulk; NHL ~0.07 SH and ~0.18 EN
+            # goals per team-game). Score unchanged -- composition only.
+            _ev = max(0, _counted_goals - _ppg)
+            # Beta11 laneB: 0.075 flat gave SH 0.084/t vs event
+            # engines 0.018-0.021 and NHL ~0.03; 0.032 lands ~0.036.
+            _pk = 1 if (_ev > 0 and random.random() < 0.032) else 0
+            _ev -= _pk
+            _en = 1 if (_ev > 0 and _tg - _og >= 2
+                        and not ot_winner_name
+                        and random.random() < 0.42) else 0
+            _ev -= _en
+            # Canonical status (definitions_ledger v2, pass2 lane1):
+            # lightweight is a labelled allocated fallback, not a
+            # hockey-state generator.  PP opportunities here are
+            # DRAWN from a weights table (no penalty sequence), so
+            # PP% is incommensurable and attempts/offside/entries/
+            # dwell are unavailable -- loud statuses, never numbers
+            # under canonical names.  The legacy
+            # power_play_opportunities key (= drawn count) stays for
+            # boxscore/season-aggregate compatibility only.
+            import definitions_ledger as _dl_lw
+            _pp[_t.team_name] = {
+                'power_play_opportunities': _opps,
+                'pp_opportunities_drawn_raw': _opps,
+                'canonical_unavailable':
+                    _dl_lw.unavailable_metrics('lightweight'),
+                'canonical_provenance': 'allocated',
+                'power_play_goals': _ppg,
+                'penalty_kill_opportunities': 0,
+                'penalty_kill_goals_against': 0,
+                'shots_on_goal': (max(_tg, min(50, int(round(
+                    random.gauss(29.5 + (_tg - 3) * 0.8, 5.5)))))
+                    if fill_shots else 0),
+                'goals_for': _tg,
+                'goals_against': _og,
+                # Filled by _generate_player_stats (goalie reconciliation);
+                # without it standings SV% read 0 for every bulk game.
+                'saves': 0,
+                'shots_against': 0,
+                # Filled from the dressed hits roll in
+                # _generate_player_stats; preseason gets a team roll.
+                'hits': (random.randint(14, 28) if fill_shots else 0),
+                'goals_by_period': _by_period,
+                'shootout_win': _so_win,
+                'faceoffs_won': 0, 'faceoffs_lost': 0,
+                'goals_by_strength': {
+                    'pp': _ppg, 'pk': _pk, 'ev': _ev, 'en': _en}}
+        for _t, _opp in ((home_team, away_team), (away_team, home_team)):
+            _pp[_t.team_name]['penalty_kill_opportunities'] = \
+                _pp[_opp.team_name]['power_play_opportunities']
+            _pp[_t.team_name]['penalty_kill_goals_against'] = \
+                _pp[_opp.team_name]['power_play_goals']
+            if fill_shots:
+                _sa = int(_pp[_opp.team_name].get('shots_on_goal', 0) or 0)
+                _pp[_t.team_name]['shots_against'] = _sa
+                _pp[_t.team_name]['saves'] = max(
+                    0, _sa - int(_pp[_t.team_name]['goals_against']))
+        self._last_lightweight_team_stats = _pp
+        try:
+            _stash = getattr(self, '_lightweight_stats_by_game', None)
+            if _stash is None:
+                _stash = self._lightweight_stats_by_game = {}
+            _stash[(home_team.team_name, away_team.team_name)] = _pp
+        except Exception:
+            pass
+        return _pp
+
+    def _lightweight_league_context(self):
+        """League-mean lightweight inputs, for league-relative scoring.
+
+        Cached per (league, current_date): production recomputes once
+        per sim day; dateless harnesses recompute every 64 calls.
+        Returns None (no recentering, legacy absolute anchors) when
+        there is no league or too few NHL clubs. See scoring_balance
+        LIGHTWEIGHT_LEAGUE_RECENTER for the measured root. Pure read.
+        """
+        try:
+            league = getattr(self, 'league', None)
+            teams = [t for t in (getattr(league, 'teams', None) or [])
+                     if getattr(t, 'league_name', '') ==
+                     'National Hockey League']
+            if len(teams) < 8:
+                return None
+            key = (id(league), str(getattr(self, 'current_date', None)))
+            cache = getattr(self, '_lw_league_ctx_cache', None)
+            if cache is not None and cache[0] == key:
+                if getattr(self, 'current_date', None) is not None:
+                    return cache[1]
+                if cache[2] < 64:
+                    self._lw_league_ctx_cache = (key, cache[1],
+                                                 cache[2] + 1)
+                    return cache[1]
+            from team_fatigue import team_fatigue_factor as _tff
+            sums = {'strength': 0.0, 'top15': 0.0, 'offensive': 0.0,
+                    'defensive': 0.0, 'fatigue': 0.0}
+            n = 0
+            for t in teams:
+                sk = sorted(
+                    (p for p in t.roster
+                     if p.primary_position.name != 'GOALIE'
+                     and not getattr(p, 'is_injured', False)),
+                    key=lambda p: p.overall_rating(), reverse=True)[:15]
+                if not sk:
+                    continue
+                effects = self._calculate_star_player_effects(t)
+                sums['strength'] += self._calculate_team_strength(t)
+                sums['top15'] += (sum(p.overall_rating() for p in sk)
+                                  / len(sk))
+                sums['offensive'] += effects['offensive_boost']
+                sums['defensive'] += effects['defensive_reduction']
+                sums['fatigue'] += _tff(t)
+                n += 1
+            if n < 8:
+                return None
+            ctx = {k: v / n for k, v in sums.items()}
+            ctx['teams'] = n
+            self._lw_league_ctx_cache = (key, ctx, 0)
+            return ctx
+        except Exception:
+            return None
+
     def _simulate_game_lightweight(self, home_team, away_team, preseason=False):
         """Ultra-fast game simulation with individual player effects and realistic scoring distribution.
 
@@ -17161,7 +19522,9 @@ NHL League Office""",
         import random
         
         # Calculate base team strengths
-        home_strength = self._calculate_team_strength(home_team) + 0.05  # Home ice advantage
+        # Beta8 parity: +0.05 inside the 2.5 slope measured a +0.246
+        # GPG home edge, roughly double the event-engine target band.
+        home_strength = self._calculate_team_strength(home_team) + 0.035
         away_strength = self._calculate_team_strength(away_team)
 
         # Situations, once per team per game: the situations channel below
@@ -17184,10 +19547,20 @@ NHL League Office""",
         home_strength += home_star_effects['offensive_boost']
         away_strength += away_star_effects['offensive_boost']
         
-        # Base goal expectation for NHL-like scoring
-        base_goals = 2.11  # Parity-calibrated 2026-09-29 vs the event sim
-        # (~3.05 goals/team/game healthy). Note: offensive_boost (+0.40) and
-        # the home bonus (+0.05) sit INSIDE the strength term, so the 2.5
+        # Base goal expectation for NHL-like scoring. Anchor lives in
+        # scoring_balance (LIGHTWEIGHT_BASE_GOALS): 1.72 measured
+        # 2.809 GPG/team healthy / 2.71-2.79 soak vs 2.55-2.65 target.
+        try:
+            from scoring_balance import LIGHTWEIGHT_BASE_GOALS as _lbg
+            base_goals = float(_lbg)
+        except Exception:
+            base_goals = 1.55
+        # 3.20 GPG/team over 384 generated-league games at 2.11 (star
+        # offensive_boost saturates ~0.40 for every generated club, so
+        # the strength term sits ~+0.9 above the old anchor). 1.62 puts
+        # expectation at ~2.62, the GameSim/slider-100 target band.
+        # Note: offensive_boost (+0.40) and
+        # the home bonus (+0.035) sit INSIDE the strength term, so the 2.5
         # slope scales them too; the anchor absorbs that level shift while
         # the slope carries the team-quality spread. (Recalibrated +0.24
         # when the harness started deep-copying teams per game -- the old
@@ -17195,11 +19568,48 @@ NHL League Office""",
         # is ~3.05, not ~2.9.)
         home_goal_expectation = base_goals + (home_strength - 0.75) * 2.5
         away_goal_expectation = base_goals + (away_strength - 0.75) * 2.5
+        # Skater-talent gradient beyond the strength clamp (scoring_balance
+        # LIGHTWEIGHT_TALENT_K; factor parity n=384: light +0.45 vs AdvGS
+        # +1.15 for talent+8). Mean-preserving around 82.6 top-15 avg.
+        try:
+            from scoring_balance import (LIGHTWEIGHT_TALENT_K as _ltk,
+                                         LIGHTWEIGHT_TALENT_CENTER as _ltc)
+            for _t, _side in ((home_team, 'home'), (away_team, 'away')):
+                _sk = sorted(
+                    (p for p in _t.roster
+                     if p.primary_position.name != 'GOALIE'
+                     and not getattr(p, 'is_injured', False)),
+                    key=lambda p: p.overall_rating(), reverse=True)[:15]
+                if _sk:
+                    _avg = sum(p.overall_rating() for p in _sk) / len(_sk)
+                    _term = _ltk * (_avg - _ltc)
+                    if _side == 'home':
+                        home_goal_expectation += _term
+                    else:
+                        away_goal_expectation += _term
+        except Exception:
+            pass
         
         # Apply defensive effects (elite goalies/defense reduce opponent scoring)
         home_goal_expectation -= away_star_effects['defensive_reduction']
         away_goal_expectation -= home_star_effects['defensive_reduction']
-        
+
+        # League-relative recentering (scoring_balance
+        # LIGHTWEIGHT_LEAGUE_RECENTER, 2026-12-24 decline lane): the
+        # absolute anchors above penalise league-wide dressed-pool
+        # dilution twice while retained goalies offset ~1/8, collapsing
+        # long-run GPG (soak seed404 2.12 -> 1.85, SV .939 by year 5).
+        # Add back the league-mean drift vs fresh-league references;
+        # team-vs-league spreads (and factor cells) are preserved.
+        _lw_ctx = self._lightweight_league_context()
+        try:
+            from scoring_balance import lightweight_league_correction
+            _lw_corr = lightweight_league_correction(_lw_ctx)
+        except Exception:
+            _lw_corr = 0.0
+        home_goal_expectation += _lw_corr
+        away_goal_expectation += _lw_corr
+
         # Allow for low-scoring games but maintain reasonable averages
         home_goal_expectation = max(1.0, min(4.5, home_goal_expectation))
         away_goal_expectation = max(1.0, min(4.5, away_goal_expectation))
@@ -17267,6 +19677,31 @@ NHL League Office""",
         home_goal_expectation *= self._career_morale_modifier(home_team)
         away_goal_expectation *= self._career_morale_modifier(away_team)
 
+        # Persistent condition (rest/travel wear): downside-only so the
+        # calibrated fresh/equilibrium start is untouched -- a worn room
+        # (avg condition below the ~82 equilibrium) scores less, the
+        # lightweight mirror of condition seeding in-game energy in the
+        # event engines (differentiation gate 2026-12-24).
+        try:
+            from condition_system import get_condition as _gc_lw
+            for _t, _side in ((home_team, 'home'), (away_team, 'away')):
+                _sk = [p for p in (_t.roster or [])
+                       if getattr(getattr(p, 'primary_position', None),
+                                  'name', '') != 'GOALIE'][:18]
+                if _sk:
+                    _avg_cond = sum(_gc_lw(p) for p in _sk) / len(_sk)
+                    # Beta10 laneB: cap 0.03 -> 0.06. A roster at
+                    # condition 35 is gassed, not 3% worse; equilibrium
+                    # (~82) still reads exactly 1.0.
+                    _cond_mult = 1.0 - min(
+                        0.06, max(0.0, 82.0 - _avg_cond) * 0.0015)
+                    if _side == 'home':
+                        home_goal_expectation *= _cond_mult
+                    else:
+                        away_goal_expectation *= _cond_mult
+        except Exception:
+            pass
+
         # In-game fatigue (team_fatigue.py): the event sim scales each
         # shooter's shot/deke/pass volume by shift fatigue, paced by the
         # stamina/endurance/durability blend (condition_system, canonical).
@@ -17278,11 +19713,32 @@ NHL League Office""",
         # to every team, user or AI.
         try:
             from team_fatigue import team_fatigue_factor as _tff
-            home_goal_expectation *= _tff(home_team)
-            away_goal_expectation *= _tff(away_team)
+            from scoring_balance import lightweight_fatigue_recenter
+            # League-mean fatigue decay is dilution artefact too
+            # (1.049 fresh -> 1.011 seed404-2031); restore the fresh
+            # mean, keep team-vs-league stamina spread.
+            _fat_recenter = lightweight_fatigue_recenter(_lw_ctx)
+            home_goal_expectation *= _tff(home_team) * _fat_recenter
+            away_goal_expectation *= _tff(away_team) * _fat_recenter
         except Exception:
             pass
         
+        # Scoring Rate slider: same league rule as the event engines,
+        # applied once to goal expectation before the score draw.
+        try:
+            from scoring_balance import resolve_scoring_rate
+            _sr = resolve_scoring_rate(
+                getattr(self, 'league', None),
+                getattr(getattr(self, 'game_manager', None), 'league', None))
+            # resolve falls back to 1.0; prefer active mirror if league
+            # carries no explicit value beyond the dataclass default is
+            # indistinguishable -- league value is authoritative anyway.
+            if _sr != 1.0:
+                home_goal_expectation *= _sr
+                away_goal_expectation *= _sr
+        except Exception:
+            pass
+
         # Generate goals with realistic NHL distribution
         # Use round() not int() to avoid truncation bias (~0.5 goals lost per team)
         # σ=2.05 (parity 2026-09-29, recalibrated 2026-09-30 on Caleb's new
@@ -17290,8 +19746,14 @@ NHL League Office""",
         # gradient restepening) to ~2.05; σ tracks it so the lightweight's
         # measured stddev (~2.0 after round/clip) matches. Team differences
         # carry the systematic variance; σ carries the game-level noise.
-        home_goals = max(0, min(8, round(random.normalvariate(home_goal_expectation, 2.05))))
-        away_goals = max(0, min(8, round(random.normalvariate(away_goal_expectation, 2.05))))
+        # sigma 1.55 (was 2.05): score sd ~1.6 matches GameSim/NHL and
+        # lifts regulation ties toward the NHL OT band (13.5% -> ~20%).
+        # Poisson draw (scoring_balance.draw_team_goals): shutout rate
+        # was 12.2% under the rounded-normal; Poisson P(0) at NHL
+        # scoring levels matches the real ~6-7%.
+        from scoring_balance import draw_team_goals as _dtg
+        home_goals = _dtg(home_goal_expectation, random)
+        away_goals = _dtg(away_goal_expectation, random)
         
         # Apply clutch performance factors in close games
         if abs(home_goals - away_goals) <= 1:
@@ -17299,16 +19761,12 @@ NHL League Office""",
             away_clutch = away_star_effects['clutch_factor']
             
             # Star players can tip the balance in close games
+            # Clutch tips close games by ADDING a goal only: deleting
+            # one manufactured shutouts and suppressed GPG.
             if home_clutch > away_clutch and random.random() < (home_clutch - away_clutch) * 0.3:
-                if random.random() < 0.6:  # Add goal
-                    home_goals += 1
-                else:  # Prevent goal  
-                    away_goals = max(0, away_goals - 1)
+                home_goals += 1
             elif away_clutch > home_clutch and random.random() < (away_clutch - home_clutch) * 0.3:
-                if random.random() < 0.6:
-                    away_goals += 1
-                else:
-                    home_goals = max(0, home_goals - 1)
+                away_goals += 1
         
         # Handle ties (NHL: 5-min 3v3 OT, then shootout)
         # Track if game went to OT for OTL point
@@ -17380,10 +19838,13 @@ NHL League Office""",
                                      situation_score=_home_sit.get("score"))
                                 - _tcf(away_team, league=_clutch_lg,
                                        matchup_heat=_clutch_heat,
-                                       situation_score=_away_sit.get("score"))) * 0.08)
+                                       situation_score=_away_sit.get("score"))) * 0.35)
+                # followup: 0.08 made clutch invisible (extreme 0.85/1.15
+                # patch moved win rate 0.5%); 0.35 matches AdvGS clutch-
+                # moment conversion scale, realistic diff ~0.9% of OT.
             except Exception:
                 clutch_edge = ((home_star_effects['clutch_factor']
-                                - away_star_effects['clutch_factor']) * 0.08)
+                                - away_star_effects['clutch_factor']) * 0.35)
             home_ot_chance = (0.50 + clutch_edge
                               + _ctx.get("home_win_edge", 0.0))
             # OT drama, live lever (ot_drama): 3v3 matchup choices. The
@@ -17412,9 +19873,25 @@ NHL League Office""",
             loser = home_team
         
         # Generate realistic individual player stats (skipped for
-        # preseason -- exhibitions don't touch season lines).
+        # preseason -- exhibitions don't touch season lines, but they
+        # still emit per-game team_stats for the box score/audit;
+        # re-soak: preseason team_stats present 0%).
         if not preseason:
-            self._generate_player_stats(home_team, away_team, home_goals, away_goals)
+            self._generate_player_stats(
+                home_team, away_team, home_goals, away_goals,
+                ot_winner_name=winner.team_name if went_to_ot else None)
+        else:
+            # No player-stat allocation in preseason: no canonical
+            # block can be formed; clear any stale stash so
+            # _lightweight_canonical_block() reports unavailable.
+            self._last_lightweight_canonical_block = None
+            try:
+                self._lightweight_team_stats(
+                    home_team, away_team, home_goals, away_goals,
+                    ot_winner_name=winner.team_name if went_to_ot
+                    else None, fill_shots=True)
+            except Exception:
+                pass
 
         # Gameplay injuries (grounded W4 rate: injury_data.QUICK_ENGINE_GENERAL_RATE
         # = 0.31/team/game -- Rotowire 2024-25; same shared decision as the
@@ -17426,11 +19903,7 @@ NHL League Office""",
             _inj_rate = 0.31
         for team in (home_team, away_team):
             if random.random() < _inj_rate:
-                try:
-                    from quick_sim import roll_game_injury
-                except ImportError:
-                    roll_game_injury = None
-                hurt = roll_game_injury(team) if roll_game_injury else None
+                hurt = roll_game_injury(team)
                 if hurt is not None and hasattr(self, 'notable_events'):
                     try:
                         self.notable_events.append({
@@ -17438,9 +19911,13 @@ NHL League Office""",
                             'player': hurt, 'event': 'Injury',
                             'details': f'{hurt.injury_type} ({hurt.games_remaining_injured} games)'
                         })
+                        # Bound: ~800 appends/season holding player
+                        # refs forever was part of the memory red.
+                        if len(self.notable_events) > 200:
+                            del self.notable_events[:-200]
                     except Exception:
                         pass
-        
+
         return winner, loser, (home_goals, away_goals), went_to_ot
 
     def _try_ai_ai_deadline_deal(self, initiator, teams, te, tsl, mgr):
@@ -17478,7 +19955,8 @@ NHL League Office""",
         if not vets:
             return False
         try:
-            vets.sort(key=lambda p: te.player_trade_value(p), reverse=True)
+            vets.sort(key=lambda p: te.player_trade_value(
+                p, perceiver_team=seller), reverse=True)
         except Exception:
             pass
         piece = None
@@ -17519,7 +19997,8 @@ NHL League Office""",
             prospects = [p for p in getattr(buyer, 'roster', [])
                          if getattr(p, 'age', 99) <= 23]
             try:
-                prospects.sort(key=lambda p: te.player_trade_value(p))
+                prospects.sort(key=lambda p: te.player_trade_value(
+                    p, perceiver_team=buyer))
             except Exception:
                 pass
             payment = prospects[0] if prospects else None
@@ -17584,14 +20063,14 @@ NHL League Office""",
         except Exception:
             pass
         try:
-            from email_generator import EmailGenerator
+            from game_classes import EmailGenerator
             email = EmailGenerator.create_league_announcement_email(
                 f"🚨 Deadline Deal: {piece_label} to {bname}", story)
             email.is_urgent = True
             email.priority = 4
             self.send_email_to_user(email)
-        except Exception:
-            pass
+        except Exception as _ee:
+            print(f"WARNING: deadline-deal email failed: {_ee}")
         try:
             mgr.deadline_stats['total_trades'] += 1
             mgr.deadline_stats['players_moved'] += 1
@@ -18009,12 +20488,25 @@ NHL League Office""",
         return out
 
     def generate_trade_package(self, team, player_wanted, target_value):
-        """Generate a trade package from the specified team targeting the given value."""
-        # Sort team's roster by value (descending)
-        team_players = sorted(team.roster, key=self.calculate_player_value, reverse=True)
-        
+        """Generate a trade package from the specified team targeting the given value.
+
+        Priced through the offering club's eye (pass 4): its own
+        roster exact, the wanted player at its belief overall."""
+        team_players = sorted(
+            team.roster,
+            key=lambda p: self.calculate_player_value(
+                p, perceiver_team=team),
+            reverse=True)
+
         # Don't offer top 3 players unless getting a superstar
-        if player_wanted.overall_rating() < 85:
+        # (superstar as this club perceives him).
+        try:
+            from scouting_profiles import belief_overall
+            _wanted_belief = float(belief_overall(player_wanted,
+                                                  team=team))
+        except Exception:
+            _wanted_belief = 70.0
+        if _wanted_belief < 85:
             team_players = team_players[3:]
             
         # Don't offer more than 3 players
@@ -18026,7 +20518,8 @@ NHL League Office""",
         
         # Try to find a single player close to the target value
         for potential_player in team_players:
-            player_value = self.calculate_player_value(potential_player)
+            player_value = self.calculate_player_value(
+                potential_player, perceiver_team=team)
             
             # Ideal single-player trade (within 10% of target)
             if 0.9 * target_value <= player_value <= 1.1 * target_value:
@@ -18037,7 +20530,8 @@ NHL League Office""",
             if len(package) >= max_players_to_offer:
                 break
                 
-            player_value = self.calculate_player_value(potential_player)
+            player_value = self.calculate_player_value(
+                potential_player, perceiver_team=team)
             
             # Don't add players worth too little
             if player_value < target_value * 0.1:
@@ -18154,11 +20648,16 @@ NHL League Office""",
 
 
 
-def launch_game_viewer_with_sim(home_team, away_team):
+def launch_game_viewer_with_sim(home_team, away_team, launch_game_viewer=None):
     """
-    Run a full AdvancedGameSim and launch the professional GameViewer with real data
+    Run a full AdvancedGameSim and launch the professional GameViewer with real data.
+
+    Pass6 caller migration: the Tk viewer is host-provided (legacy main
+    passes GAME_VIEWER.launch_game_viewer, which it already imports).
+    game_manager no longer imports GAME_VIEWER, so the native bundle
+    does not ship it. Without a viewer the sim still runs and returns
+    its result; the missing viewer is stated, not silently faked.
     """
-    launch_game_viewer = importlib.import_module("GAME_VIEWER").launch_game_viewer
     
     print("Starting enhanced hockey simulation...")
     
@@ -18177,9 +20676,11 @@ def launch_game_viewer_with_sim(home_team, away_team):
     home_team_name = home_team.team_name
     away_team_name = away_team.team_name
     
-    # Launch the professional game viewer using the new function
-    print("Launching Professional Game Viewer with real simulation data...")
-    launch_game_viewer(event_log, 3600, home_team_name, away_team_name)
+    if launch_game_viewer is None:
+        print("No game viewer provided by host; simulation only.")
+    else:
+        print("Launching Professional Game Viewer with real simulation data...")
+        launch_game_viewer(event_log, 3600, home_team_name, away_team_name)
     
     return winner, loser, scores, events, notable_events
 

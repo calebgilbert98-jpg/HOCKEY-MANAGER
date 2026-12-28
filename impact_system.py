@@ -120,10 +120,10 @@ def _coach_play_harder(coach: Any, ctx: ImpactContext) -> float:
     try:
         if coach is None:
             return 0.0
-        discipline = _attr(coach, "discipline", 10)
-        motivating = _attr(coach, "motivating", 10)
+        discipline = _attr(coach, "discipline", 50)
+        motivating = _attr(coach, "motivating", 50)
         # Demanding, motivational benches dial it up when chasing late.
-        if discipline >= 14 and motivating >= 13:
+        if discipline >= 70 and motivating >= 65:  # staff attrs are 1-100
             if ctx.period >= 3 and ctx.score_diff < 0:
                 return 0.7
             if ctx.score_diff < 0:
@@ -305,6 +305,14 @@ def classify_hit_impact(hitter: Any, target: Any, ctx: ImpactContext) -> int:
     # Guardrail: enforcer big-hit rate (~33.9% vs ~30% band) is Muck's
     # standing calibration -- shrink the rails if the league rate drifts.
     pb *= _bodycheck_big_roll_mult(hitter)
+    # Shared hitting model (2026-12-23): magnitude vs target resistance
+    # reweights big tier, bounded so league rate/enforcer identity hold.
+    try:
+        import hitting_model as _hm
+        _mag = _hm.hit_magnitude(hitter, target)
+        pb *= max(0.82, min(1.28, _mag ** 0.45))
+    except Exception:
+        pass
 
     arch = _archetype(hitter).lower()
     if "enforcer" in arch:
@@ -466,6 +474,13 @@ def hit_effects(tier: int, hitter: Any = None) -> Dict[str, float]:
         return base
     try:
         pm = _bodycheck_power_mult(hitter)
+        # Hitting rating (attributes x bounded size) scales within-tier
+        # power; centred at 70 so league-average hitter is neutral.
+        try:
+            import hitting_model as _hm2
+            pm *= max(0.85, min(1.22, (_hm2.hitting_rating(hitter) / 70.0) ** 0.5))
+        except Exception:
+            pass
     except Exception:
         return base
     if pm == 1.0:

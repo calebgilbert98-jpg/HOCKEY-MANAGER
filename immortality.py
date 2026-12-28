@@ -97,6 +97,12 @@ def snapshot_player(player: Any, team_name: str, year: int) -> Dict[str, Any]:
                                          False)),
         "ballot_years": 0,
         "inducted": False,
+        # beta13 laneB: carry the season-history ledger into the
+        # archive -- retiring deleted the player's stints from every
+        # pool scan (deleted class in the GP classification audit).
+        "season_history": [dict(_s) for _s in
+                           (getattr(player, "season_history", None)
+                            or []) if isinstance(_s, dict)],
     }
     return snap
 
@@ -130,7 +136,7 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
                 if random.random() < retire_probability(age, goalie):
                     snap = snapshot_player(player, team_name, year)
                     league.retired_players.append(snap)
-                    team.roster.remove(player)
+                    if player in team.roster: team.roster.remove(player)
                     retired.append(snap)
             except Exception:
                 continue
@@ -455,10 +461,41 @@ def seed_retired_numbers(team: Any) -> int:
     return added
 
 
-def number_selectable(team: Any, number: Any, is_goalie: bool) -> bool:
+def _org_number_counts(team: Any) -> dict:
+    """{jersey_number: wearer count} across roster + AHL roster.
+
+    Beta11 lane J: league generation called number_selectable() ~317k
+    times, each rescanning both rosters (~32s of a ~133s new career).
+    Batch callers build this once and keep it current as they assign;
+    semantics are identical to the per-call scan (a number is taken
+    iff its count is > 0, including the asking player's own number).
+    """
+    counts = {}
+    for attr in ("roster", "ahl_roster"):
+        for p in (getattr(team, attr, None) or []):
+            try:
+                n = int(getattr(p, "jersey_number", 0) or 0)
+            except Exception:
+                continue
+            if n:
+                counts[n] = counts.get(n, 0) + 1
+    return counts
+
+
+def _retired_number_set(team: Any) -> set:
+    try:
+        return {r.get("number") for r in retired_numbers(team)}
+    except Exception:
+        return set()
+
+
+def number_selectable(team: Any, number: Any, is_goalie: bool,
+                      _counts: Optional[dict] = None,
+                      _retired: Optional[set] = None) -> bool:
     """Can anyone wear this number in this organization right now? Checks
     the NHL roster and the AHL roster -- a shared pool, since call-ups
-    must not collide."""
+    must not collide. ``_counts``/``_retired`` are the batch fast path
+    (see _org_number_counts); omitted, behavior is the original scan."""
     try:
         n = int(number)
     except Exception:
@@ -469,8 +506,13 @@ def number_selectable(team: Any, number: Any, is_goalie: bool) -> bool:
         return False
     if not is_goalie and n in SKATER_BARRED_NUMBERS:
         return False
-    if is_number_retired(team, n):
+    if _retired is not None:
+        if n in _retired:
+            return False
+    elif is_number_retired(team, n):
         return False
+    if _counts is not None:
+        return _counts.get(n, 0) == 0
     try:
         for attr in ("roster", "ahl_roster"):
             for p in (getattr(team, attr, None) or []):
@@ -482,36 +524,52 @@ def number_selectable(team: Any, number: Any, is_goalie: bool) -> bool:
 
 
 def _first_free_number(team: Any, is_goalie: bool,
-                       skip: Optional[set] = None) -> Optional[int]:
+                       skip: Optional[set] = None,
+                       _counts: Optional[dict] = None,
+                       _retired: Optional[set] = None) -> Optional[int]:
     skip = set(skip or ())
     for n in range(1, 99):
         if n in skip:
             continue
-        if number_selectable(team, n, is_goalie):
+        if number_selectable(team, n, is_goalie, _counts, _retired):
             return n
     return None
 
 
-def assign_arrival_number(team: Any, player: Any, year: int) -> int:
+def assign_arrival_number(team: Any, player: Any, year: int,
+                          _counts: Optional[dict] = None,
+                          _retired: Optional[set] = None) -> int:
     """Give an arriving player (draft/signing/trade) his number: preferred
     if free and legal, else second choice, else first free legal number.
-    Stamps jersey_number_since for the legacy rule."""
+    Stamps jersey_number_since for the legacy rule. When the batch
+    ``_counts`` index is supplied it is kept current (old number freed,
+    new number taken) so the next assignment sees the same state the
+    original roster rescan would have seen."""
+    def _stamp(n):
+        if _counts is not None:
+            try:
+                old_n = int(getattr(player, "jersey_number", 0) or 0)
+            except Exception:
+                old_n = 0
+            if old_n and old_n != n and _counts.get(old_n, 0) > 0:
+                _counts[old_n] -= 1
+            _counts[n] = _counts.get(n, 0) + 1
+        player.jersey_number = n
+        player.jersey_number_since = int(year)
+        return n
     try:
         goalie = _is_goalie(player)
         for cand in (getattr(player, "preferred_number", 0),
                      getattr(player, "second_number", 0)):
             try:
-                if cand and number_selectable(team, cand, goalie):
-                    player.jersey_number = int(cand)
-                    player.jersey_number_since = int(year)
-                    return int(cand)
+                if cand and number_selectable(team, cand, goalie,
+                                              _counts, _retired):
+                    return _stamp(int(cand))
             except Exception:
                 continue
-        free = _first_free_number(team, goalie)
+        free = _first_free_number(team, goalie, None, _counts, _retired)
         if free is not None:
-            player.jersey_number = free
-            player.jersey_number_since = int(year)
-            return free
+            return _stamp(free)
     except Exception:
         pass
     return int(getattr(player, "jersey_number", 0) or 0)
@@ -620,9 +678,13 @@ def initial_number_assignment(team: Any, year: int) -> None:
                     float(getattr(p, "overall", 50) or 50))
         except Exception:
             return (0, 0)
+    # Batch index: one roster scan for the whole team instead of one
+    # per candidate number per player (lane J generation speed).
+    _counts = _org_number_counts(team)
+    _retired = _retired_number_set(team)
     for player in sorted(roster, key=_seniority, reverse=True):
         try:
-            assign_arrival_number(team, player, year)
+            assign_arrival_number(team, player, year, _counts, _retired)
         except Exception:
             continue
 

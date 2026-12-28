@@ -127,6 +127,13 @@ def rebound_shift(goalie):
         shift += REBOUND_SHIFT_BATTLER
     if _has_trait(goalie, "technician"):
         shift += REBOUND_SHIFT_TECHNICIAN
+    # Archetype style: athletic goalies kick rebounds out, butterfly
+    # technicians swallow them (player_archetypes.GOALIE_STYLE).
+    try:
+        from player_archetypes import goalie_style as _gstyle
+        shift += (_gstyle(goalie)["rebound"] - 1.0) * 0.12
+    except Exception:
+        pass
     rc = _attr(goalie, "rebound_control")
     if rc < 58:
         shift += REBOUND_SHIFT_POOR_RC
@@ -324,6 +331,17 @@ def save_prob_mult(goalie, shot_ctx, state=None, is_playoff=False,
         if _has_trait(goalie, "technician"):
             mult *= CLEAN_TECHNICIAN
 
+    # -- Archetype style in traffic / on soft looks ------------------------
+    try:
+        from player_archetypes import goalie_style as _gstyle2
+        _gs = _gstyle2(goalie)
+        if traffic:
+            mult *= _gs["traffic"]
+        if soft:
+            mult *= _gs["soft"]
+    except Exception:
+        pass
+
     # -- Technician: never beaten by the soft one ----------------------------
     if soft and _has_trait(goalie, "technician"):
         mult *= TECHNICIAN_SOFT_GOAL_SUPPRESS
@@ -383,12 +401,20 @@ def turnover_chance_per_game(goalie):
     if DISABLED:
         return 0.0
     ph = _attr(goalie, "puck_handling")
+    # Puck-handling archetype kills forechecks: fewer gifted chances at
+    # the same attribute; stay-in-net styles gift more.
+    try:
+        from player_archetypes import goalie_style as _gstyle3
+        _pp = _gstyle3(goalie)["puckplay"]
+    except Exception:
+        _pp = 1.0
     if ph >= 74:
-        return PH_TURNOVER_SAFE
+        return PH_TURNOVER_SAFE / _pp
     if ph <= 58:
-        return PH_TURNOVER_BASE
+        return PH_TURNOVER_BASE / _pp
     frac = (75.0 - ph) / (75.0 - PH_TURNOVER_MID_ATTR)
-    return PH_TURNOVER_SAFE + (PH_TURNOVER_BASE - PH_TURNOVER_SAFE) * min(1.0, max(0.0, frac))
+    return (PH_TURNOVER_SAFE + (PH_TURNOVER_BASE - PH_TURNOVER_SAFE)
+            * min(1.0, max(0.0, frac))) / _pp
 
 
 def roll_turnovers(goalie, rng=None):

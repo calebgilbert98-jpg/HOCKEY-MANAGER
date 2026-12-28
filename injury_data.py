@@ -87,7 +87,13 @@ HIT_PATH_TARGET_RATE = 0.09
 # mechanism share. Scale the INJURY_CAUSED weight by 0.09/0.567 ~= 0.15.
 # Hit frequency/physics stay W5's; only the injury conversion is the injury
 # system's calibration.
-HIT_INJURY_PROB_SCALE = 0.15
+# SIM TRUTH lane (2026-12-24): this scale was never applied in
+# simulation._resolve_hit_result, and the tactics branch there tripled
+# the injury weight -- measured hit injuries 0.312/team-game at mean
+# 2.6 games (the whole NHL load, wrong severity). 0.29 lands the hit
+# path near HIT_PATH_TARGET_RATE 0.09; GameSim now also rolls the
+# general (non-hit) decision at GENERAL_INJURY_BASE_RATE like quick/bulk.
+HIT_INJURY_PROB_SCALE = 0.29
 
 # Re-aggravation: a player inside his return window re-injures more easily
 # (design; the physio report already warns "rushing him back risks
@@ -254,18 +260,70 @@ def fatigue_injury_risk_mult(player):
         return 1.0
 
 
+# ---------------------------------------------------------------------------
+# Ironman trait (beta11 lane A, 2026-12-26; Caleb delegated the taste
+# call -- reversible constants). Before: proneness generated randint(5,50)
+# fed a multiplier centred at 45 (range 0.56-1.06, mean 0.81), so the
+# trait barely differentiated (corr(proneness,GP) -.066, durability
+# +.016; full-84 1.99/team vs NHL all-82 ~4-7). Now the victim weight
+# carries a bounded durability trait:
+#   proneness: clamp(exp((p-35)/20), 0.35, 2.6)  -- alignment: the
+#     generated 5-50 range now spans 0.35 (floor) to 2.12; imported/
+#     legacy higher values cap at 2.6. The 0.35 floor is the
+#     catastrophic-injury floor: nobody is injury-proof, the most
+#     durable player still takes ~1/3 the average victim weight and
+#     severity (incl. the 31-82 tier + concussion tail) is untouched.
+#   durability: clamp(exp(-(dur-70)/26), 0.55, 1.6)
+# Weights are relative within a roster (base rate fixed), so injury
+# counts/MGL/severity distribution are held by construction; injuries
+# concentrate on the prone/fragile and the durable dress more.
+# Offline model (qa_beta11_laneA/ironman_calib.py): full84/team
+# 1.89 -> 2.13, trait top-quartile core GP +~4 vs mean (bound +4-8),
+# MGL 215 -> 214, severity mean/tail unchanged. Dress stability
+# (roster_limits coach-swap threshold) is the other lever; reaching
+# NHL 4-7/team needs the load-management dress pass too (quick_sim,
+# another lane this cycle).
+# ---------------------------------------------------------------------------
+IRONMAN_PRONE_CENTRE = 35.0
+IRONMAN_PRONE_DIV = 20.0
+IRONMAN_PRONE_FLOOR = 0.35     # catastrophic floor: anyone can get hurt
+IRONMAN_PRONE_CAP = 2.6
+IRONMAN_DUR_DIV = 26.0
+IRONMAN_DUR_FLOOR = 0.55
+IRONMAN_DUR_CAP = 1.6
+
+
 def _proneness_mult(player):
-    """Victim weight from injury_proneness. Prefers W3's canonical mult."""
+    """Victim weight from injury_proneness (aligned exponential, above)."""
     try:
-        from condition_system import injury_proneness_mult as _w3p
-        return max(0.2, float(_w3p(player)))
+        p = float(getattr(player, "injury_proneness", 35) or 35)
     except Exception:
-        pass
+        p = 35.0
+    import math as _math
+    return max(IRONMAN_PRONE_FLOOR, min(
+        IRONMAN_PRONE_CAP,
+        _math.exp((p - IRONMAN_PRONE_CENTRE) / IRONMAN_PRONE_DIV)))
+
+
+def _durability_mult(player):
+    """Victim weight from durability: ironmen absorb, fragile break."""
     try:
-        p = float(getattr(player, "injury_proneness", 45) or 45)
+        d = float(getattr(player, "durability", 70) or 70)
     except Exception:
-        p = 45.0
-    return max(0.2, min(1.6, 0.5 + p / 90.0))
+        d = 70.0
+    import math as _math
+    return max(IRONMAN_DUR_FLOOR, min(
+        IRONMAN_DUR_CAP, _math.exp(-(d - 70.0) / IRONMAN_DUR_DIV)))
+
+
+def ironman_weight(player):
+    """Combined bounded durability-trait victim weight. Never raises;
+    floor product 0.35*0.55 ~= 0.19 -- the most durable player in the
+    league still gets hurt, just ~5x less often than average."""
+    try:
+        return _proneness_mult(player) * _durability_mult(player)
+    except Exception:
+        return 1.0
 
 
 def _is_goalie(player):
@@ -287,7 +345,8 @@ def roll_general_injury(team, base_prob=GENERAL_INJURY_BASE_RATE):
 
     Returns (victim, spec) or (None, None). Does NOT mutate -- call
     apply_injury() to sideline the victim. Victim weighting:
-    injury_proneness x age curve x W3 fatigue multiplier x re-aggravation;
+    ironman trait (proneness x durability) x age curve x W3 fatigue
+    multiplier x re-aggravation;
     goalies included at GOALIE_VICTIM_WEIGHT (previously impossible).
     Never raises.
     """
@@ -301,7 +360,7 @@ def roll_general_injury(team, base_prob=GENERAL_INJURY_BASE_RATE):
                     continue
                 age = float(getattr(p, "age", 25) or 25)
                 age_factor = max(0.5, min(2.0, (age - 20.0) / 10.0))
-                w = (_proneness_mult(p) * age_factor
+                w = (ironman_weight(p) * age_factor
                      * fatigue_injury_risk_mult(p))
                 try:
                     gsr = getattr(p, "games_since_return", 999)
@@ -313,6 +372,13 @@ def roll_general_injury(team, base_prob=GENERAL_INJURY_BASE_RATE):
                     # D24 (Wave A): playing hurt carries re-injury risk.
                     if getattr(p, "playing_hurt", False):
                         w *= PLAYING_HURT_MULT
+                except Exception:
+                    pass
+                try:
+                    # Recurring-injury memory: flagged body parts break
+                    # down again (people_systems, bounded x1.0-1.45).
+                    from people_systems import recurrence_victim_weight
+                    w *= recurrence_victim_weight(p)
                 except Exception:
                     pass
                 if _is_goalie(p):
@@ -349,6 +415,15 @@ def apply_injury(player, spec, team=None):
             games = max(1, int(round(games * recovery_time_mult(team))))
         except Exception:
             pass
+    try:
+        # Same body part again = longer absence (prior-count ledger;
+        # concussions excluded, they have their own repeat multiplier).
+        from people_systems import same_region_severity_mult
+        games = max(1, int(round(games * same_region_severity_mult(
+            player, spec.get("region", ""), spec.get("type", ""),
+            bool(spec.get("concussion", False))))))
+    except Exception:
+        pass
     type_label = spec.get("type", "Undisclosed injury")
     # Career-ending roll: only on serious injuries (13+ games), very rare
     _career_ending = False
@@ -368,6 +443,16 @@ def apply_injury(player, spec, team=None):
         # Career-ending flag
         if _career_ending:
             player.career_ending_injury = True
+    except Exception:
+        pass
+    try:
+        # Persistent per-body-part ledger behind the risk flags
+        # (value/contracts/medical read it via people_systems). Recorded
+        # BEFORE the history/counter appends below so legacy seeding
+        # cannot double-count this injury.
+        from people_systems import record_injury_memory
+        record_injury_memory(player, spec.get("region", ""), type_label,
+                             games, bool(spec.get("concussion", False)))
     except Exception:
         pass
     # Career ledgers: these were seeded at generation and never updated.
@@ -393,7 +478,7 @@ def apply_injury(player, spec, team=None):
         hist.append({"type": type_label, "region": spec.get("region", "?"),
                      "games": games,
                      "concussion": bool(spec.get("concussion", False))})
-        player.injury_history = hist[-8:]
+        player.injury_history = hist[-24:]
     except Exception:
         pass
     if team is not None and games >= LONG_TERM_THRESHOLD:
@@ -558,7 +643,14 @@ def roll_setback(player, team):
     except Exception:
         mult = 1.0
     try:
-        if random.random() < 0.05 * mult:
+        # Recurrence flags raise setback odds; elite medical staff
+        # mitigates (people_systems.medical_plan).
+        from people_systems import medical_plan
+        mult *= float(medical_plan(player, team)["setback_mult"])
+    except Exception:
+        pass
+    try:
+        if random.random() < min(0.20, 0.05 * mult):
             return random.randint(1, 3)
     except Exception:
         pass

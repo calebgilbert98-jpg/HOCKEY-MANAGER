@@ -2,10 +2,9 @@
 # game_classes.py
 # A refactored and improved version focusing on structure, scalability, and clarity.
 
+import importlib  # R18 deferred Tk-module imports
 import random
 import itertools
-import importlib  # R18: deferred Tk-module imports use importlib.import_module
-                  # (invisible to PyInstaller's static analysis).
 import uuid
 from datetime import datetime, timedelta
 from enum import Enum, auto
@@ -298,6 +297,17 @@ class Contract:
     # League.finalize_elc_signing. The season rollover reads it for the
     # slide rule; the trade/waiver engines treat ELCs as two-way.
     entry_level: bool = False
+    # Agreed extension that starts when this deal expires (final-year
+    # signing; salary_cap_system.apply_extension_terms). 0 = none.
+    # The current salary/years stand until age_one_year activates it.
+    pending_extension_salary: int = 0
+    pending_extension_years: int = 0
+    # Salary of the deal the extension was signed against. Activation
+    # only fires while that deal is the one expiring -- a buyout or a
+    # fresh signing in between makes the pending terms stale (they
+    # must not resurrect after a later 1-year deal). 0 = legacy save,
+    # activate as before.
+    pending_extension_base_salary: int = 0
     # When modified_ntc_teams is an approved-teams list (not a no-trade
     # list), set alongside it.
     modified_ntc_approved: bool = False
@@ -327,10 +337,27 @@ class PlayerStats:
     hits: int = 0
     takeaways: int = 0
     blocked_shots: int = 0
+    power_play_goals: int = 0
+    power_play_assists: int = 0
+    # Plus/minus (EV + SH goals only, NHL rule). Was missing entirely:
+    # GameSim tracked it per-game and dropped it at the whistle, the
+    # other engines never generated it, and every screen read 0.
+    plus_minus: int = 0
 
     @property
     def points(self) -> int:
         return self.goals + self.assists
+
+    @property
+    def penalty_minutes(self) -> int:
+        # Alias: half the codebase reads stats.penalty_minutes, the
+        # field is penalties_in_minutes -- the mismatch made PIM read
+        # as permanent 0 on the stats screen / analytics.
+        return int(getattr(self, "penalties_in_minutes", 0) or 0)
+
+    @penalty_minutes.setter
+    def penalty_minutes(self, value) -> None:
+        self.penalties_in_minutes = int(value or 0)
 
     def _update_goalie_stats(self):
         """Update calculated goalie statistics (SV% as 0-1 decimal, GAA)."""
@@ -342,6 +369,23 @@ class PlayerStats:
         games = max(self.wins + self.losses, 1)
         self.goals_against_avg = self.goals_against / games
 
+
+def sync_player_stat_mirrors(player) -> None:
+    """Mirror stats.plus_minus / PIM onto the flat Player fields.
+
+    Screens and record/history code read player.plus_minus and
+    player.penalty_minutes; engines write player.stats.*. Without
+    this sync both flat fields stayed 0 forever. Never raises.
+    """
+    try:
+        st = getattr(player, "stats", None)
+        if st is None:
+            return
+        player.plus_minus = int(getattr(st, "plus_minus", 0) or 0)
+        player.penalty_minutes = int(
+            getattr(st, "penalties_in_minutes", 0) or 0)
+    except Exception:
+        pass
 
 def roll_defensive_game_stats(player, rng=None):
     """One game's defensive record for a skater, from his attributes.
@@ -369,9 +413,29 @@ def roll_defensive_game_stats(player, rng=None):
                 return 0
             return max(0, int(round(_r.gauss(mean, _math.sqrt(mean)))))
 
-        hits = _draw(0.55 * (_chk / 50.0) * (1.3 if _is_d else 1.0))
+        # Shared hitting model: rating (attributes x bounded size)
+        # centred at 70 preserves the old league mean (0.55*70/50).
+        try:
+            import hitting_model as _hm
+            _hr = _hm.hitting_rating(player)
+        except Exception:
+            _hr = _chk
+        # Re-soak: hits 12.3/team-game vs NHL 20-24. Mean scaled x1.75
+        # (0.77 -> 1.65/skater; 1.35 measured 15.1/tg with
+        # injury-short dressed rosters); shape unchanged.
+        # Archetype identity, level-normalized (league-mean tendency
+        # ~1.2 hits / ~1.1 blocks): PF/grinder/physical D pile up hits,
+        # shutdown D/two-way pile up blocks, snipers do neither.
+        try:
+            from player_archetypes import get_tendency as _gt_rd
+            _hit_t = _gt_rd(player, "hit") ** 0.7 / 1.13
+            _blk_t = _gt_rd(player, "block") ** 0.7 / 1.08
+        except Exception:
+            _hit_t = _blk_t = 1.0
+        hits = _draw(1.17 * (_hr / 70.0) * (1.3 if _is_d else 1.0)
+                     * _hit_t)  # followup: dressed flush 31.9->~22.6/tg
         takeaways = _draw(0.40 * (_poke / 50.0))
-        blocked = _draw((1.15 if _is_d else 0.35) * (_da / 50.0))
+        blocked = _draw((1.15 if _is_d else 0.35) * (_da / 50.0) * _blk_t)
         return hits, takeaways, blocked
     except Exception:
         return 0, 0, 0
@@ -488,10 +552,17 @@ def _team_abbr_safe(team_name):
 
 
 def _snapshot_stint_stats(player):
-    """Current player.stats as a plain {field: int} dict. Never raises."""
+    """Current REG-season player.stats as {field: int}. Never raises.
+
+    .stats is playoff-inclusive (playoff games fold into stats +
+    playoff_stats); season_history stints are regular-season lines,
+    so subtract the playoff ledger (lane F; leaders/awards S2 basis).
+    """
     try:
         _stats = getattr(player, "stats", None)
-        return {f: int(getattr(_stats, f, 0) or 0)
+        _ps = getattr(player, "playoff_stats", None)
+        return {f: max(0, int(getattr(_stats, f, 0) or 0)
+                       - int(getattr(_ps, f, 0) or 0))
                 for f, _k in _STINT_STAT_MAP}
     except Exception:
         return {f: 0 for f, _k in _STINT_STAT_MAP}
@@ -543,6 +614,134 @@ def close_stint(player):
         return None
 
 
+def reconcile_stints(player, team_abbr=None):
+    """Ledger reconciliation (beta13 laneB): pending stints must sum to
+    the player's regular-season stats line.
+
+    Stint anchors only open on Team.add_player(roster), but several
+    live join paths append to the roster directly (AHL recall in
+    roster_limits.recall_best_available, GameManager.call_up_to_nhl,
+    direct sign/trade appends). Those players accrue GP/goals with no
+    anchor; at end_of_season the synthesize path opened an anchor at
+    CURRENT stats and sealed a zero delta, silently dropping the
+    whole season from season_history (~174 roster players anchorless
+    by Oct 1 in the beta13 ledger soak; soak GP captured ~1000/team
+    vs 1512 dressed slots). Any shortfall between the pending-stint
+    sum and the reg-season snapshot is appended as a reconciliation
+    stint for the player's current/last team, so the sealed history
+    always reconciles to the stats line it claims to record.
+    Excess (pending sum above the snapshot, e.g. a prior season's
+    unstamped stint) is left untouched -- trimming would destroy
+    recorded history. Returns the reconciliation stint or None.
+    Never raises.
+    """
+    try:
+        if player is None:
+            return None
+        _reg = _snapshot_stint_stats(player)
+        _pending = getattr(player, "_stint_pending", None)
+        if not isinstance(_pending, list):
+            _pending = []
+            player._stint_pending = _pending
+        _sums = {k: 0 for _f, k in _STINT_STAT_MAP}
+        _last_team = None
+        for _s in _pending:
+            if not isinstance(_s, dict):
+                continue
+            if _s.get("team"):
+                _last_team = _s.get("team")
+            for _f, _k in _STINT_STAT_MAP:
+                _sums[_k] += int(_s.get(_k, 0) or 0)
+        _short = {}
+        for _f, _k in _STINT_STAT_MAP:
+            _short[_k] = int(_reg.get(_f, 0) or 0) - _sums[_k]
+        if _short.get("gp", 0) <= 0:
+            return None
+        _team = team_abbr or _last_team
+        if not _team:
+            _anchor = getattr(player, "stint_anchor", None)
+            if isinstance(_anchor, dict):
+                _team = _anchor.get("team")
+        if not _team:
+            return None
+        _stint = {"team": _team, "reconciled": True}
+        for _f, _k in _STINT_STAT_MAP:
+            _stint[_k] = max(0, _short[_k])
+        _pending.append(_stint)
+        return _stint
+    except Exception:
+        return None
+
+
+def seal_season_stints(player, season, team_abbr=None):
+    """Close + reconcile + stamp pending stints into season_history.
+
+    For players leaving every pool before end_of_season (FA prune,
+    long-run pool trim): without this their GP/goals are deleted
+    unstamped and the season ledger loses them (beta13 laneB
+    classification: 129 deleted players, 135 GP/team). Never raises.
+    """
+    try:
+        close_stint(player)
+        reconcile_stints(player, team_abbr)
+        for _st in list(getattr(player, "_stint_pending", None) or []):
+            if isinstance(_st, dict) and int(_st.get("gp", 0) or 0) > 0:
+                _st["season"] = int(season or 0)
+                _hist = getattr(player, "season_history", None)
+                if not isinstance(_hist, list):
+                    _hist = []
+                    player.season_history = _hist
+                _hist.append(_st)
+        player._stint_pending = []
+    except Exception:
+        pass
+
+
+def archive_deleted_player(league, player, season):
+    """Seal + archive a player leaving every pool (beta13 laneB).
+
+    Sealing alone left the history on a deleted object no pool scan
+    could see (deleted class: 171 GP/team after the reconcile fix).
+    Players with recorded GP are frozen into league.retired_players
+    as plain data (same archive retirement uses, deduped by id).
+    Never raises.
+    """
+    try:
+        _tn = getattr(player, "team_name", "") or ""
+        seal_season_stints(
+            player, season,
+            team_abbr=_team_abbr_safe(_tn)
+            if _tn and _tn != "Free Agent" else None)
+        _hist = [dict(_s) for _s in
+                 (getattr(player, "season_history", None) or [])
+                 if isinstance(_s, dict)]
+        if not any(int(_s.get("gp", 0) or 0) > 0 for _s in _hist):
+            return None
+        _arch = getattr(league, "retired_players", None)
+        if not isinstance(_arch, list):
+            _arch = []
+            league.retired_players = _arch
+        _pid = getattr(player, "id", None)
+        for _snap in _arch:
+            if isinstance(_snap, dict) \
+                    and _snap.get("player_id") == _pid:
+                _snap["season_history"] = _hist
+                return _snap
+        _pos = getattr(player, "primary_position", None)
+        _snap = {
+            "player_id": _pid,
+            "name": getattr(player, "full_name", "?"),
+            "position": str(getattr(_pos, "name", _pos or "")),
+            "retired_year": int(season or 0),
+            "season_history": _hist,
+            "archived_deleted": True,
+        }
+        _arch.append(_snap)
+        return _snap
+    except Exception:
+        return None
+
+
 def current_season_splits(player):
     """Per-team stint dicts for the in-progress season (no season label).
 
@@ -572,6 +771,60 @@ def current_season_splits(player):
 
 
 player_id_counter = itertools.count()
+
+# Exact-value memo for Player.overall_rating (beta9 perf lane):
+# id(player) -> (key, value) where key is (primary_position, *every
+# attribute the position branch reads). A hit therefore requires every
+# input to be identical to the inputs that produced the cached value,
+# so attribute mutation (setattr, __dict__ writes, save/load restore)
+# can never yield a stale read -- it just misses and recomputes. An
+# id() reused by a new player is likewise safe: it only hits when the
+# new player's full input tuple equals the old one's, in which case
+# the rating is the same by construction. Module-level (not on the
+# player) so saves never carry it. Bounded: cleared wholesale past
+# the cap (recompute is always correct).
+_OVR_CACHE = {}
+_OVR_CACHE_MAX = 32768
+# Pass7 laneC perf: overall_rating's memo key was built by ~22 Python
+# dict subscripts per call (leaf ~8% of advance CPU). itemgetter builds
+# the IDENTICAL tuple (same fields, same order, primary_position first)
+# in C; a missing field raises the same KeyError -> _key=None fallthrough.
+from operator import itemgetter as _itemgetter
+_OVR_KEY_GETTERS = {
+    PlayerPosition.GOALIE: _itemgetter(
+        "primary_position", "goaltending", "reflexes", "positioning",
+        "rebound_control", "puck_handling", "glove_hand", "stick_side",
+        "breakaway_skill", "confidence", "focus", "composure"),
+    PlayerPosition.CENTER: _itemgetter(
+        "primary_position", "skating", "shooting", "shooting_accuracy",
+        "shooting_power", "passing", "passing_accuracy",
+        "passing_creativity", "deking", "stickhandling", "vision",
+        "hockey_iq", "offensive_awareness", "defensive_awareness",
+        "faceoffs", "faceoff_wins", "composure", "endurance",
+        "determination", "off_the_puck", "one_timer", "loose_puck"),
+    PlayerPosition.LEFT_WING: _itemgetter(
+        "primary_position", "skating", "shooting", "shooting_accuracy",
+        "shooting_power", "wristshot", "slapshot", "passing",
+        "passing_accuracy", "passing_creativity", "deking",
+        "stickhandling", "vision", "hockey_iq", "offensive_awareness",
+        "defensive_awareness", "composure", "endurance", "determination",
+        "off_the_puck", "one_timer", "backhand", "screen_shots"),
+    PlayerPosition.DEFENSE: _itemgetter(
+        "primary_position", "skating", "passing", "passing_accuracy",
+        "passing_creativity", "strength", "checking", "bodycheck",
+        "defensive_awareness", "shot_blocking", "pokecheck",
+        "anticipation", "hockey_iq", "composure", "aggressiveness",
+        "balance", "endurance", "determination", "slapshot",
+        "loose_puck", "pressure_player"),
+}
+_OVR_KEY_GETTERS[PlayerPosition.RIGHT_WING] = _OVR_KEY_GETTERS[PlayerPosition.LEFT_WING]
+_OVR_KEY_GETTERS[PlayerPosition.LEFT_DEFENSE] = _OVR_KEY_GETTERS[PlayerPosition.DEFENSE]
+_OVR_KEY_GETTERS[PlayerPosition.RIGHT_DEFENSE] = _OVR_KEY_GETTERS[PlayerPosition.DEFENSE]
+_OVR_KEY_GETTER_GENERIC = _itemgetter(
+    "primary_position", "skating", "shooting", "passing", "deking",
+    "stickhandling", "vision", "hockey_iq", "offensive_awareness",
+    "defensive_awareness", "composure", "endurance", "determination",
+    "off_the_puck", "loose_puck")
 
 @dataclass(eq=False)
 class Player:
@@ -621,7 +874,13 @@ class Player:
     
     consistency: int = field(default_factory=lambda: random.randint(GameBalance.DEFAULT_MIN_ATTRIBUTE, GameBalance.DEFAULT_MAX_ATTRIBUTE))
     important_matches: int = field(default_factory=lambda: random.randint(GameBalance.DEFAULT_MIN_ATTRIBUTE, GameBalance.DEFAULT_MAX_ATTRIBUTE))
-    morale: int = 70  # 1-100 scale (form/confidence)
+    # 1-100 scale (form/confidence). 0 = unseeded sentinel: __post_init__
+    # seeds spread from identity hash (beta11 lane K: flat 70 made every
+    # roster read "Happy" down the whole column). Hash, not random.gauss:
+    # consuming the global RNG here shifted every seeded generation
+    # stream downstream (test_r3_quality_dial min 89 vs 90 in integration
+    # battery). Mean stays 70, sd ~11, clamped 35-95.
+    morale: int = 0
 
     # Football Manager-style career fields (happiness, squad status, chats)
     happiness: int = 70  # 0-100, how happy the player is at the club
@@ -853,6 +1112,13 @@ class Player:
     # potential_grade is what the world believes. Old saves backfill truth =
     # belief in ensure_reputation_fields.
     true_potential_grade: str = ""
+    # Potential band (potential_bands.py): plain-dict low/high/mu/sigma
+    # roll state. The career roll is NOT fixed at creation -- annual
+    # growth-year performance shifts mu within the band, and
+    # _potential_cap reads the band's expected landing spot. None until
+    # seeded (deterministically) at load/first offseason; old saves
+    # read via getattr and backfill in ensure_reputation_fields.
+    potential_band: dict = None
     farm_league: str = ""
     farm_season: dict = field(default_factory=dict)
     farm_history: list = field(default_factory=list)
@@ -982,6 +1248,16 @@ class Player:
 
     def __post_init__(self):
         """Adjusts attributes based on position after initialization."""
+        if not self.morale:
+            # Identity-hash morale seed (see field note): deterministic
+            # per player, zero RNG-stream disturbance, normal-ish spread.
+            import hashlib as _hl
+            _key = (f"{self.first_name}|{self.last_name}|{self.age}|"
+                    f"{getattr(self.primary_position, 'value', '')}")
+            _d = _hl.md5(_key.encode()).digest()
+            _u = sum(_d[i] for i in range(4)) / 255.0  # 0..4, mean 2
+            self.morale = max(35, min(95, int(round(
+                70 + (_u - 2.0) / 0.577 * 11))))
         if self.primary_position == PlayerPosition.CENTER:
             self.faceoffs = random.randint(30, 45)
         elif self.primary_position == PlayerPosition.GOALIE:
@@ -998,35 +1274,65 @@ class Player:
             pass
 
     @property
-    def full_name(self) -> str:
-        return f"{self.first_name} {self.last_name}"
+    def salary(self) -> int:
+        # Canonical salary lives on the contract. Player.salary used to
+        # be a dynamic staging attribute: unstaged players read as
+        # missing/0/750k-default depending on the caller (reputation
+        # 'underpaid' fired for nearly everyone, AI payroll sums and
+        # organizational_cash read ~0), while a staged offer leaked as
+        # if it were the signed deal. Contract-backed property fixes
+        # every reader/writer at once; offer staging still works
+        # because callers snapshot/restore around handle_contract_offer
+        # (restore writes the original contract salary back).
+        c = self.__dict__.get("contract")
+        v = getattr(c, "salary", None)
+        if v is None:
+            v = self.__dict__.get("_salary_fallback", 0)
+        return int(v or 0)
+
+    @salary.setter
+    def salary(self, value) -> None:
+        if value is None:
+            return  # snapshot-restore of a missing attr: keep contract
+        c = self.__dict__.get("contract")
+        if c is not None:
+            # Offer staging writes through to the contract (above), so
+            # stash the pre-offer salary once: handle_contract_offer
+            # restores it when the offer is rejected/countered/pending
+            # consideration, instead of a rejected offer silently
+            # becoming the player's cap hit (playtest 2026-12-24:
+            # rejected extension 1.025M -> 1.64M). Cleared on signing.
+            if int(value) != int(c.salary or 0):
+                self.__dict__["_pre_offer_salary"] = int(c.salary or 0)
+            c.salary = int(value)
+        else:
+            self.__dict__["_salary_fallback"] = int(value)
 
     @property
-    def position(self) -> str:
-        """Primary position code ('C','LW','RW','LD','RD','G').
+    def full_name(self) -> str:
+        return f"{self.first_name} {self.last_name}"
+        
+    def __repr__(self):
+        # Cheap repr: dataclass default recursed through every field
+        # (Team -> roster -> players -> contracts...). Eager
+        # getattr(x, 'team_name', str(x)) defaults in trade_engine made
+        # that the #1 trade-market cost (~70% of process_market).
+        return f"Player({self.id}, {self.first_name} {self.last_name})"
 
-        O-5: assorted code compared ``player.position == 'G'`` but Player
-        only had ``primary_position`` (enum). This property bridges both
-        APIs. Never raises -- returns '' when unresolvable."""
-        try:
-            pp = self.primary_position
-            if pp is None:
-                return ''
-            if hasattr(pp, 'value'):
-                return str(pp.value)
-            return str(pp)
-        except Exception:
-            return ''
-                
     def __hash__(self):
         """Make Player objects hashable based on their ID."""
         return hash(self.id)
         
     def __eq__(self, other):
         """Compare Player objects based on their ID."""
-        if not isinstance(other, Player):
-            return False
-        return self.id == other.id
+        if self is other:
+            return True
+        # Pass7 laneC perf: exact-class fast path; subclass instances
+        # still take isinstance, non-Players still return False
+        # (never NotImplemented, so reflected-eq behaviour is unchanged).
+        if other.__class__ is Player or isinstance(other, Player):
+            return self.id == other.id
+        return False
 
     def get_role(self) -> PlayerRole:
         """Dynamically determines the player's role based on their attributes (native 1-100 scale)."""
@@ -1054,6 +1360,26 @@ class Player:
 
     def overall_rating(self) -> int:
         """Calculates a weighted overall rating based on position, including all attributes."""
+        # Exact-value memo (see _OVR_CACHE): key = position + every
+        # attribute the branch below reads, taken from __dict__.
+        # Any input change misses; missing attributes fall through
+        # to the original attribute-access path unchanged.
+        _d = self.__dict__
+        _pos = _d.get("primary_position")
+        _key = None
+        if _pos is not None:
+            try:
+                _getter = _OVR_KEY_GETTERS.get(_pos)
+            except TypeError:  # unhashable position: generic branch
+                _getter = None
+            try:
+                _key = (_getter or _OVR_KEY_GETTER_GENERIC)(_d)
+            except KeyError:
+                _key = None
+        if _key is not None:
+            _hit = _OVR_CACHE.get(id(self))
+            if _hit is not None and _hit[0] == _key:
+                return _hit[1]
         if self.primary_position == PlayerPosition.GOALIE:
             rating = (
                 self.goaltending * 0.12 +
@@ -1160,29 +1486,46 @@ class Player:
                 self.off_the_puck * 0.05102040816326531 +
                 self.loose_puck * 0.04081632653061229
             )
-        return max(1, min(99, int(rating)))
+        _result = max(1, min(99, int(rating)))
+        if _key is not None:
+            if len(_OVR_CACHE) >= _OVR_CACHE_MAX:
+                _OVR_CACHE.clear()
+            _OVR_CACHE[id(self)] = (_key, _result)
+        return _result
     def _potential_cap(self) -> int:
         """Overall-rating ceiling implied by the player's potential grade.
 
         Grades map onto the live overall scale (generated players sit
-        ~62-83; generational (A+) talents reach 95+). Tier gaps preserve
-        the original design's spacing (a full grade ~ 6-7 points).
+        ~62-83; generational talents reach ~90). Tier gaps preserve the
+        original design's spacing (a full grade ~ 6-7 points).
 
         Uses the TRUE (hidden) grade: a late-round gem develops toward what
         he really is, not what the scouts think. Falls back to the displayed
         grade for old saves.
+
+        Potential bands (potential_bands.py): once seeded, the band's
+        expected landing spot IS the ceiling -- seeded at the true-grade
+        cap, then moved only by annual growth-year performance. Grade
+        moves from the breakout/bust evaluators no longer move the cap
+        directly, so a season is never paid twice at the ceiling. This
+        read never mutates (MP clients render from the host's band).
         """
+        try:
+            import potential_bands as _pb
+            _eff = _pb.effective_ceiling(self)
+            if _eff is not None:
+                return int(round(_eff))
+        except Exception:
+            pass
         g = ((getattr(self, "true_potential_grade", "") or
               self.potential_grade) or 'C').strip().upper()
         base = {'A': 87, 'B': 82, 'C': 76, 'D': 69, 'F': 62}
         cap = base.get(g[:1], 76)
         if g == 'A+':
-            # R3 (2026-10-13): generational ceiling. The quality-dial fix
-            # lets true 95+ talent generate; an A+ prospect must be ABLE
-            # to reach the top of the scale (McDavid/Celebrini tier) --
-            # otherwise the monthly development engine would grind every
-            # generational player back down toward the cap.
-            cap = 99
+            # GEN-INFLATION TUNE (2026-12-24): was 99, which let an
+            # unbanded A+ develop toward 99 while potential_bands seeds
+            # the same grade at 90 (grade_cap). One ceiling: 90.
+            cap = 90
         elif len(g) > 1:
             if g[1] == '+':
                 cap += 3
@@ -1375,6 +1718,34 @@ class Player:
         self.age += 1
         if self.contract.years_remaining > 0:
             self.contract.years_remaining -= 1
+        # Pending extension activates at expiry: the new deal replaces
+        # the expired one instead of the player hitting the market.
+        _pend_yrs = int(getattr(self.contract,
+                                "pending_extension_years", 0) or 0)
+        _pend_base = int(getattr(self.contract,
+                                 "pending_extension_base_salary", 0) or 0)
+        if _pend_yrs > 0 and _pend_base > 0 and \
+                int(getattr(self.contract, "salary", 0) or 0) != _pend_base:
+            # Stale: the contract was bought out / replaced after the
+            # extension was signed. Drop it, never activate.
+            self.contract.pending_extension_salary = 0
+            self.contract.pending_extension_years = 0
+            self.contract.pending_extension_base_salary = 0
+            _pend_yrs = 0
+        if self.contract.years_remaining <= 0 and _pend_yrs > 0:
+            self.contract.salary = int(
+                getattr(self.contract, "pending_extension_salary", 0) or 0)
+            self.contract.years_remaining = _pend_yrs
+            self.contract.pending_extension_salary = 0
+            self.contract.pending_extension_years = 0
+            self.contract.pending_extension_base_salary = 0
+            # A second contract is not an ELC (slide machinery done).
+            self.contract.entry_level = False
+            try:
+                self.salary = self.contract.salary
+                self.contract_years = _pend_yrs
+            except Exception:
+                pass
 
         potential_cap = self._potential_cap()
         dev = self._grade_development()
@@ -1391,6 +1762,21 @@ class Player:
         speed_mult = ARC_SPEED_MULT.get(arc, 1.0)
         env_sens = ARC_ENV_SENSITIVITY.get(arc, 1.0)
 
+        # Goalie yearly curve: goalies develop later than skaters (rarely
+        # NHL-ready before 23, peak 28-32, longer prime). The monthly
+        # engine (player_development_system) already shifts goalies +2
+        # years; the yearly engine used skater peak ages, so a B goalie
+        # stopped developing at 27 on this curve while still "rising"
+        # monthly -- two goalie theories. Mirror the monthly shift here:
+        # +2 on peak age, age bands, and decline start. Generational
+        # goalies are the exception (fast-track arrival, as monthly).
+        goalie_shift = 0
+        if (self.primary_position == PlayerPosition.GOALIE
+                and not bool(getattr(self, "generational_goalie", False))):
+            goalie_shift = 2
+        peak_age = dev["peak_age"] + peak_shift + goalie_shift
+        band_age = self.age - goalie_shift
+
         # Development closes a fraction of the gap to the player's ceiling
         # each year: prospects surge, established players refine slowly.
         # Higher-touted grades develop faster (development_speed) but stop
@@ -1398,17 +1784,63 @@ class Player:
         # Peak age is the last developing year: a late-blooming grade keeps
         # growing long after an early-peaking one has stopped. The arc slides
         # that whole window for the individual.
-        if self.age <= dev["peak_age"] + peak_shift and self.overall_rating() < potential_cap:
+        #
+        # Bust recalibration (blocker 4): top prospects were bust-proof
+        # (cohort through the real pipeline: A+ 95%/78% hit 85+ good/bad
+        # org, 0% below 78; see qa_bust_cohort.py). The levers changed are
+        # the gain floor (removed, below), the yearly variance (widened,
+        # below), and the A+ environment damp (removed in
+        # prospect_development). The bands/cap themselves are unchanged:
+        # slowing them was tried and destroyed elite development, because
+        # the farm evaluator cools/busts raw teenagers whose production
+        # lags league par -- growth has to outrun that judgement for the
+        # genuinely elite, and variance decides who does.
+        if self.age <= peak_age and self.overall_rating() < potential_cap:
             gap = potential_cap - self.overall_rating()
-            if self.age <= 20:
-                frac = 0.25
-            elif self.age <= 23:
-                frac = 0.18
-            elif self.age <= 26:
-                frac = 0.10
+            # Gate lane A 2026-12-25: gap-closure raised ~1.4x. On the
+            # deflated cap scale the old curve peaked ~6 below cap
+            # (A good-org peak 81.1 vs cap 87; #1 picks 78.9; inflow
+            # ~4/yr peak-80+ and ~0.3/yr peak-85+ vs fresh stock
+            # 214/36 -- the league talent centre would collapse as
+            # the initial DB retired). Target peak ~cap-2.5 with
+            # bust variance preserved by the yearly gauss + evaluator.
+            # Lane C 4th pass (2026-12-27): +~15% gap closure. Even
+            # after the gate-lane-A raise, realized peak sat cap-2.1
+            # (A) to cap-6.7 (C) on the farm path and lower live, with
+            # peak age 25-27 -- development was too slow AND too late
+            # to refill the elite stock (REPORT4.md). Variance
+            # (gauss below) is untouched, so busts/late bloomers keep
+            # their spread; this shifts the path, not the certainty.
+            if band_age <= 20:
+                frac = 0.38
+            elif band_age <= 23:
+                frac = 0.30
+            elif band_age <= 26:
+                frac = 0.19
             else:
-                frac = 0.05
+                frac = 0.09
             frac *= dev["development_speed"] * speed_mult
+            if goalie_shift:
+                # Gate lane A: goalies start ~7 ovr higher and develop
+                # 2y longer; undamped they peaked cap-1.5 with sd~1
+                # (B goalie 80.4 vs B skater 77.9, near-deterministic).
+                frac *= 0.85
+            # B-goalie viability (Slice C, 2026-12-23): cohort through
+            # the real pipeline had B goalies peaking 75.1 (3% >= 80,
+            # good org) vs B skaters 77.9 (31%) -- a B goalie was
+            # near-dead, not voodoo (after: peak 77.4, 21% >= 80 at
+            # n=300 good org, matching B skaters; bad org 4%).
+            # Mid-grade goalies are the late
+            # bloomers (real NHL starters routinely emerge from
+            # B-grade draft stock at 25-28); they close the gap to
+            # their ceiling faster in the yearly curve. Elite grades
+            # (A-/A/A+) are untouched -- their curve already works
+            # (A good org 43% >= 85) and must not inflate.
+            if (goalie_shift
+                    and ((getattr(self, "true_potential_grade", "")
+                          or self.potential_grade) or "C").strip().upper()
+                    in ("B+", "B", "B-", "C+", "C", "C-")):
+                frac *= 1.22
             # Farm/junior environment: the 17-20 window, league quality,
             # morale, and opportunity compound here (EHM on steroids).
             # Arc x circumstance: a late bloomer is unlocked (or buried) by
@@ -1419,24 +1851,52 @@ class Player:
                 frac *= env_mult
             except Exception:
                 pass
-            frac *= random.uniform(0.8, 1.2)
+            # Yearly variance is wide on purpose (separation by
+            # probability): stall years and surge
+            # years are how identical grades diverge (~22% of years below
+            # 0.65x). The old uniform(0.8, 1.2) could not produce a lost year.
+            frac *= max(0.05, min(1.9, random.gauss(1.0, 0.45)))
             # Convert the desired overall gain into attribute points. A +1 to a
             # random OVR attribute is worth ~1/len(ovr_attrs) overall, and 75%
             # of development points land on OVR attributes (empirically ~0.9x
             # after weight skew and flavor-list overlap).
             gain = gap * frac
             # Surge cap scales with the grade's development speed so elite
-            # teens can actually surge; floor keeps ceilings reachable
-            # instead of asymptoting forever short of them. Never overshoot.
+            # teens can actually surge. There is deliberately NO gain
+            # floor: the old max(gain, 2.0 * speed) guaranteed an A+ teen
+            # +3.0 overall/year in the worst situation imaginable
+            # (+24 over the window) -- a guarantee, not a probability,
+            # and the core of the bust-proof-prospects blocker. A bad
+            # year in a bad org now genuinely stalls a prospect, his farm
+            # production sags, and the evaluator can cool his ceiling.
             gain = min(gain, 7.0 * dev["development_speed"])
-            gain = max(gain, 2.0 * dev["development_speed"])
             gain = min(gain, gap)
             per_point = 0.9 / max(1, len(self._ovr_attributes()))
-            attr_points = max(1, int(gain / per_point))
+            # Stochastic rounding: sub-point expected gains happen with
+            # matching probability instead of a guaranteed +1 attribute.
+            attr_points = int(gain / per_point + random.random())
             for _ in range(attr_points):
                 self._change_random_attribute(1)
-        elif self.age > GameBalance.PEAK_AGE_END + peak_shift:
-            if random.random() < GameBalance.DECLINE_CHANCE:
+        elif self.age >= 30 + peak_shift + goalie_shift:
+            # Aging decline (gate lane A 2026-12-25): the old branch
+            # (age > 32, 40% chance of ONE attribute point ~0.05 ovr)
+            # measured peak->age35 decline of 0.5-1.4 ovr in cohort --
+            # veterans plateaued forever. Expected ovr loss/yr now
+            # ramps with age; D gentler, goalies gentler and later
+            # (goalie_shift). Monthly engine decline is ~0.04/yr, so
+            # this yearly leg carries the curve.
+            _da = self.age - goalie_shift
+            _loss = (0.3 if _da <= 31 else 0.6 if _da <= 33
+                     else 1.0 if _da <= 35 else 1.5)
+            if self.primary_position in (PlayerPosition.LEFT_DEFENSE,
+                                         PlayerPosition.RIGHT_DEFENSE,
+                                         PlayerPosition.DEFENSE):
+                _loss *= 0.85
+            elif goalie_shift:
+                _loss *= 0.7
+            _loss *= max(0.2, min(2.0, random.gauss(1.0, 0.4)))
+            _per = 0.9 / max(1, len(self._ovr_attributes()))
+            for _ in range(int(_loss / _per + random.random())):
                 self._change_random_attribute(-1)
 
         # Signature composite guarantee (Muck 2026-10-02): elite (A-/A) and
@@ -1462,7 +1922,7 @@ class Player:
             except Exception:
                 _env_d = 1.0
             if ((_is_gen_d or _is_elite_d)
-                    and self.age <= dev["peak_age"] + peak_shift
+                    and self.age <= peak_age
                     and _env_d >= 1.15):
                 _sig_floor = 85 if _is_gen_d else 80
                 from player_archetypes import signature_composites as _sigs_d
@@ -1472,10 +1932,39 @@ class Player:
                 )
                 for _comp_d in (_sigs_d(self) or []):
                     try:
+                        # Cap guard: the top-up raises signature member
+                        # attributes, several of which feed overall -- it
+                        # used to push overall ABOVE the potential cap
+                        # (cohort: A-grade mean 87.3 vs cap 87). Only top
+                        # up while overall is still below the cap; the
+                        # best case reaches the signature floor without
+                        # breaking the ceiling the grade implies. (One
+                        # composite bump can still overshoot by ~1.)
+                        if self.overall_rating() >= potential_cap:
+                            break
+                        # Proximity gate (goalies only): the top-up exists
+                        # for signature attributes lagging a developed
+                        # overall. For goalies the signature members ARE
+                        # the overall attributes, so ungated it dragged a
+                        # raw goalie's overall straight to the floor --
+                        # good-org A+ goalies hit 85+ 99-100% in cohort
+                        # sims. Skaters keep the full top-up: their
+                        # signature lag behind overall is the real case
+                        # this guarantee was built for.
+                        if (self.primary_position == PlayerPosition.GOALIE
+                                and self.overall_rating() < _sig_floor - 8):
+                            break
                         if float(_rc_d(self, _comp_d)) < _sig_floor:
+                            # Per-year limit: the old max_iter=80/step=5
+                            # bumped the composite straight to the floor
+                            # in ONE offseason (age 19 included), dragging
+                            # overall with it -- cohort A+ goalies in a
+                            # good org hit 85+ 100% (sd 0.8). The floor is
+                            # a best case reached over several good years,
+                            # not an instant grant; a prospect whose good
+                            # years come late, or never, can miss it.
                             _bump_d(self, _comp_d, _sig_floor,
-                                    max_iter=80 if _is_gen_d else 25,
-                                    step=5 if _is_gen_d else 4)
+                                    max_iter=16, step=3)
                     except Exception:
                         pass
         except Exception:
@@ -1587,11 +2076,34 @@ class Player:
         return max(min_salary, int(market_value))
     
     def negotiate_contract(self, salary, years):
-        min_salary = self.value * 0.9
-        max_salary = self.value * 1.2
-        if min_salary <= salary <= max_salary and years >= 1:
-            return True
-        return False
+        # Shared ask curve (salary_cap_system.base_ask_dollars) -- the
+        # old self.value (ovr x $100k, ~$9.6M for an 80) priced
+        # extensions far above the FA market and rejected overpays
+        # above 120% of it: human extensions went 0-for-21.
+        try:
+            from salary_cap_system import (base_ask_dollars,
+                                           market_pricing_overall)
+            # Beta11 lane A: perceived-value pricing, not true overall.
+            ask = base_ask_dollars(
+                int(market_pricing_overall(self)),
+                int(getattr(self, 'age', 27) or 27),
+                bool(getattr(getattr(self, 'contract', None),
+                             'entry_level', False)),
+                str(getattr(getattr(self, 'primary_position', None),
+                            'value', '') or ''))
+        except Exception:
+            ask = self.value
+        # Term is priced (exploit lane 2026-12-25): a young player
+        # selling prime/UFA years on a long deal charges for them --
+        # 7 years no longer costs the same AAV as 1. Veterans (30+)
+        # value security, so their long deals stay flat. Tuning
+        # flagged for Chris: +2%/extra year at age<=27, tapering.
+        _age = int(getattr(self, 'age', 27) or 27)
+        _term_mult = 1.0
+        if years > 1 and _age <= 29:
+            _per_year = 0.02 if _age <= 27 else 0.01
+            _term_mult = 1.0 + _per_year * (int(years) - 1)
+        return years >= 1 and salary >= ask * 0.9 * _term_mult
     
     def add_game_stats(self, goals=0, assists=0, penalty_minutes=0, plus_minus=0, shots=0,
                       wins=0, losses=0, saves=0, goals_against=0, shots_against=0, shutout=False):
@@ -2618,7 +3130,7 @@ class Staff:
     age: int = field(default_factory=lambda: random.randint(25, 65))
     nationality: str = field(default_factory=lambda: random.choice(['USA', 'Canada', 'Russia', 'Sweden', 'Finland', 'Czech Republic']))
     
-    # Core Coaching Attributes (1-20 scale)
+    # Core Coaching Attributes (1-100 scale)
     coaching_forwards: int = field(default_factory=lambda: _staff_attr_100())
     coaching_defensemen: int = field(default_factory=lambda: _staff_attr_100())
     coaching_goalies: int = field(default_factory=lambda: _staff_attr_100())
@@ -2669,7 +3181,11 @@ class Staff:
     experience: int = field(default_factory=lambda: random.randint(1, 30))  # Years of experience
     years_with_team: int = field(default_factory=lambda: random.randint(0, 4))  # Tenure with current team (room-status shelf life)
     gm_trust: int = 70  # 0-100 GM-coach trust; evolves as advice is taken/ignored
-    ambition: str = "climb"  # stanley_cup | climb | developer | hometown | lifer
+    # stanley_cup | climb | developer | hometown | lifer -- rolled per
+    # staffer (was a constant "climb": every GM had identical drive).
+    ambition: str = field(default_factory=lambda: random.choices(
+        ["stanley_cup", "climb", "developer", "hometown", "lifer"],
+        weights=[25, 30, 20, 10, 15])[0])
     favorite_team: str = ""  # Boyhood team (Suzuki wants the Habs)
     icon_team: str = ""  # Franchise where he is a legend as a PLAYER (""/team).
     # The Coffey effect: hiring YOUR icon behind the bench moves the room.
@@ -2850,14 +3366,22 @@ class Staff:
         return descriptions.get(self.role, "Provides specialized support to the organization.")
     
     def negotiate_contract(self, salary, years):
-        """Determine if staff member will accept contract offer"""
-        reputation_modifier = self.reputation / 10
-        min_salary = int(self.salary * (0.8 + reputation_modifier * 0.1))
-        max_salary = int(self.salary * (1.2 + reputation_modifier * 0.2))
-        
+        """Determine if staff member will accept contract offer.
+
+        Reputation is 1-100 (mid ~50): a 50-rep staffer accepts
+        0.90x-1.40x current salary at ~80%; a 95-rep name wants
+        ~0.99x-1.58x at ~62%. (The old math treated reputation as
+        1-20, so acceptance was ~0 for anyone above rep 50.)
+        """
+        rep = max(0.0, min(100.0, float(getattr(self, "reputation", 50)
+                                        or 50)))
+        min_salary = int(self.salary * (0.8 + rep / 100.0 * 0.2))
+        max_salary = int(self.salary * (1.2 + rep / 100.0 * 0.4))
+
         if min_salary <= salary <= max_salary and 1 <= years <= 5:
             # Higher reputation staff are pickier
-            acceptance_chance = 0.8 - (self.reputation - 10) * 0.02
+            acceptance_chance = max(
+                0.05, min(0.95, 0.8 - (rep - 50) * 0.004))
             return random.random() < acceptance_chance
         return False
     
@@ -2945,14 +3469,14 @@ class ScoutingReport:
     comparable_players: List[str] = field(default_factory=list)
     injury_history_known: bool = False
     personality_assessment: str = ""
-    coachability_rating: int = 0  # 1-20 scale
+    coachability_rating: int = 0  # 1-100 scale
     interview_conducted: bool = False
     
     # Projection data
     projected_draft_position: Optional[int] = None
     projected_nhl_arrival: Optional[str] = None  # "1-2 years", "3-4 years", etc.
-    ceiling_rating: int = 0  # Potential ceiling (1-20)
-    floor_rating: int = 0   # Likely floor (1-20)
+    ceiling_rating: int = 0  # Potential ceiling (1-100)
+    floor_rating: int = 0   # Likely floor (1-100)
     
     def calculate_reliability(self) -> float:
         """Calculate how reliable this scouting report is (0.0 to 1.0)"""
@@ -2964,8 +3488,10 @@ class ScoutingReport:
             'F': 0.25
         }.get(self.accuracy, 0.25)
         
-        # Scout skill factor
-        scout_skill = (self.scout.judging_player_ability + self.scout.judging_player_potential) / 40.0
+        # Scout skill factor. Staff attrs are native 1-100; the old
+        # /40 divisor assumed 1-20 inputs and saturated at 1.0 for
+        # every scout. /200 == normalize each attr /5, then /40.
+        scout_skill = (self.scout.judging_player_ability + self.scout.judging_player_potential) / 200.0
         
         # Experience bonus
         exp_bonus = min(0.1, self.scout.experience * 0.003)
@@ -2999,8 +3525,10 @@ class ScoutingReport:
         # Calculate accuracy based on viewings, scout skill, and role match
         base_viewings = self.viewings
         
-        # Scout skill bonus viewings
-        skill_bonus = (self.scout.judging_player_ability + self.scout.judging_player_potential) // 10
+        # Scout skill bonus viewings (attrs normalized /5 to the
+        # 1-20 scale this bonus was tuned on: elite ~+3, poor ~+1;
+        # raw 1-100 inputs gave ~+13 and maxed accuracy instantly)
+        skill_bonus = (self.scout.judging_player_ability + self.scout.judging_player_potential) // 50
         effective_viewings = base_viewings + skill_bonus
         
         # Determine accuracy grade
@@ -3028,7 +3556,7 @@ class ScoutingReport:
         self._generate_advanced_notes(player, scout)
         
         # Conduct interview if scout is good enough and enough viewings
-        if self.viewings >= 3 and scout.man_management > 12 and random.random() < 0.3:
+        if self.viewings >= 3 and scout.man_management > 60 and random.random() < 0.3:
             self._conduct_player_interview(player)
 
     def _scout_attributes(self, player: Player, scout: Staff):
@@ -3046,33 +3574,18 @@ class ScoutingReport:
         
         all_attrs = primary_attrs + secondary_attrs
         
-        # Scout accuracy modifiers
-        accuracy_variance = {'A': 0, 'B': 1, 'C': 2, 'D': 3, 'F': 4}[self.accuracy]
-        primary_accuracy = max(0, accuracy_variance - 1)  # Primary attributes more accurate
-        
+        # Bands via scout_perception (fresh audit lane C): offset centre
+        # with min +/-2 half-spread, primaries one band tighter. The old
+        # lower=true-randint(0,var)/upper=true+randint(0,var) bracketed
+        # truth by construction and A-grade primaries were exact.
+        import scout_perception as _sp
         for attr in all_attrs:
             if not hasattr(player, attr):
                 continue
-                
-            true_value = getattr(player, attr)
-            is_primary = attr in primary_attrs
-            variance = primary_accuracy if is_primary else accuracy_variance
-            
-            # Generate scouted value
-            if self.accuracy == 'A' and is_primary and random.random() < 0.9:
-                # A-grade scouts get exact values on key attributes
-                self.scouted_attributes[attr] = str(true_value)
-            elif variance == 0:
-                self.scouted_attributes[attr] = str(true_value)
-            else:
-                # Create ranges based on accuracy
-                lower = max(1, true_value - random.randint(0, variance))
-                upper = min(20, true_value + random.randint(0, variance))
-                
-                if lower == upper:
-                    self.scouted_attributes[attr] = str(lower)
-                else:
-                    self.scouted_attributes[attr] = f"{lower}-{upper}"
+            self.scouted_attributes[attr] = _sp.band_string(
+                getattr(player, attr), self.accuracy,
+                is_primary=attr in primary_attrs, rng=random,
+                scout=scout)
 
     def _scout_potential_and_projections(self, player: Player, scout: Staff):
         """Scout potential with advanced projection system."""
@@ -3088,31 +3601,46 @@ class ScoutingReport:
             _true_g = {"D+": "D"}.get(_true_g, _true_g[:1])
         true_index = potential_grades.index(_true_g) if _true_g in potential_grades else 5
         
-        # Variance decreases with higher JPP
-        variance = max(1, 4 - (jpp // 5))
+        # Variance decreases with higher JPP (normalize 1-100 -> 1-20
+        # first; raw JPP made this always 1, so scout quality never
+        # mattered for the potential grade)
+        variance = max(1, 4 - ((jpp // 5) // 5))
         scouted_index = max(0, min(len(potential_grades)-1, true_index + random.randint(-variance, variance)))
         self.scouted_potential = potential_grades[scouted_index]
 
-        # The org learns: a good report nudges the displayed grade toward the
-        # truth. This is what makes assigning your best scout to a late-round
-        # kid rewarding -- he finds the Zetterberg before the box scores do.
+        # The org learns: a good report nudges THIS ORG'S belief grade
+        # (report.scouted_potential, held in its own scouting_reports)
+        # toward the truth -- never the global displayed grade, which
+        # every rival reads (fresh audit lane C fog isolation). This is
+        # what makes assigning your best scout to a late-round kid
+        # rewarding -- he finds the Zetterberg before the box scores do.
         try:
             if getattr(player, "age", 99) < 25:
                 import prospect_development as _pd
-                _pd.scout_reveal_step(player, scout_jpp=jpp)
+                _pd.scout_reveal_step(player, scout_jpp=jpp, report=self)
         except Exception:
             pass
-        
-        # Project ceiling and floor
-        base_overall = player.overall_rating() if hasattr(player, 'overall_rating') else 50
+
+        # Project ceiling and floor from THIS scout's perceived read
+        # (midpoint of his own scouted bands), not true overall_rating:
+        # ceiling/floor were exact truth transforms stored on the report.
+        _mids = []
+        for _v in (self.scouted_attributes or {}).values():
+            try:
+                _lo, _hi = str(_v).split("-")
+                _mids.append((float(_lo) + float(_hi)) / 2.0)
+            except (ValueError, AttributeError):
+                continue
+        base_overall = sum(_mids) / len(_mids) if _mids else 50
         
         # Ceiling projection (optimistic)
         ceiling_modifier = random.randint(5, 15) if player.age < 23 else random.randint(0, 8)
-        self.ceiling_rating = min(20, (base_overall + ceiling_modifier) // 5)
-        
-        # Floor projection (conservative)
+        self.ceiling_rating = min(100, base_overall + ceiling_modifier)
+
+        # Floor projection (conservative); never above the ceiling.
         floor_modifier = random.randint(-5, 5) if player.age < 25 else random.randint(-2, 2)
-        self.floor_rating = max(5, (base_overall + floor_modifier) // 5)
+        self.floor_rating = max(1, min(self.ceiling_rating,
+                                       base_overall + floor_modifier))
         
         # NHL arrival projection
         if player.age >= 23:
@@ -3169,9 +3697,9 @@ class ScoutingReport:
         for attr, value_str in self.scouted_attributes.items():
             avg_value = self.get_attribute_value(attr)
             
-            if avg_value >= 16:
+            if avg_value >= 80:
                 strengths.append(attr)
-            elif avg_value <= 8:
+            elif avg_value <= 40:
                 weaknesses.append(attr)
         
         # Add descriptive strengths
@@ -3228,18 +3756,18 @@ class ScoutingReport:
         self.personality_assessment = random.choice(personalities)
         
         # Coachability rating (influenced by actual player attributes if available)
-        base_coachability = 10
+        base_coachability = 50
         if hasattr(player, 'determination'):
-            base_coachability += (player.determination - 10) // 2
+            base_coachability += (player.determination - 50) // 2
         if hasattr(player, 'discipline'):
-            base_coachability += (player.discipline - 10) // 2
-        
-        self.coachability_rating = max(1, min(20, base_coachability + random.randint(-3, 3)))
+            base_coachability += (player.discipline - 50) // 2
+
+        self.coachability_rating = max(1, min(100, base_coachability + random.randint(-15, 15)))
 
     def get_attribute_value(self, attr_name: str) -> int:
         """Extract numeric value from scouted attribute (handles ranges)."""
         if attr_name not in self.scouted_attributes:
-            return 10
+            return 50
             
         attr_val = self.scouted_attributes[attr_name]
         
@@ -3437,14 +3965,68 @@ class EmailInbox:
     total_messages: int = 0
     auto_delete_after_days: int = 365  # Auto-delete old emails after 1 year
     
-    def add_message(self, message: EmailMessage):
-        """Add a new message to the inbox."""
+    @staticmethod
+    def _dedupe_key(message):
+        """Identity for exact-duplicate detection (lane D prompt 4).
+
+        Same sender/subject/body/category/action on the same game date
+        about the same player/team is the same mail generated twice
+        (retry/double-fire paths), not two decisions. Date is part of
+        the key so a legitimately recurring identical notice on a
+        later day still lands.
+        """
+        return (
+            getattr(message, "sender", ""),
+            getattr(message, "subject", ""),
+            getattr(message, "content", ""),
+            getattr(message, "category", ""),
+            getattr(message, "action_type", None),
+            str(getattr(message, "game_date_sent", None)
+                or getattr(message, "date_sent", "")),
+            getattr(message, "related_player_id", None),
+            getattr(message, "related_team", None),
+        )
+
+    def add_message(self, message: EmailMessage) -> bool:
+        """Add a new message to the inbox. Returns True if added.
+
+        Exact duplicates are dropped: a second copy of an undecided
+        action mail would otherwise create a second Continue stop for
+        the same decision. If the existing copy's action is already
+        done and the new one asks for a fresh decision, it is NOT a
+        duplicate for gating purposes and is kept.
+        """
+        key = self._dedupe_key(message)
+        for existing in self.messages:
+            if self._dedupe_key(existing) != key:
+                continue
+            fresh_decision = bool(
+                getattr(message, "requires_response", False)
+                or getattr(message, "action_type", None))
+            if fresh_decision and getattr(existing, "action_done", False):
+                continue
+            return False
+        # Recurring identical reports (lane D drive: weekly pipeline /
+        # coach-advice mail with a byte-identical body) pile up unread.
+        # While the previous copy is still unread, another copy adds
+        # nothing; once read, a fresh copy is a legitimate reminder.
+        # Action/decision mail is exempt -- it is handled above.
+        if not (getattr(message, "requires_response", False)
+                or getattr(message, "action_type", None)):
+            body_key = key[:4] + key[6:]  # everything except the date
+            for existing in self.messages:
+                if getattr(existing, "is_read", False):
+                    continue
+                ekey = self._dedupe_key(existing)
+                if ekey[:4] + ekey[6:] == body_key:
+                    return False
         self.messages.insert(0, message)  # Add to front for newest first
         if not message.is_read:
             self.unread_count += 1
         self.total_messages += 1
         self._enforce_inbox_cap()
         self._cleanup_old_messages()
+        return True
 
     def _enforce_inbox_cap(self, cap: int = 50):
         """Auto-cap the inbox at `cap` messages, ignoring pinned/saved.
@@ -3553,7 +4135,15 @@ class EmailInbox:
         """Remove messages older than the auto-delete threshold."""
         cutoff_date = date.today() - timedelta(days=self.auto_delete_after_days)
         initial_count = len(self.messages)
-        self.messages = [msg for msg in self.messages if msg.date_sent >= cutoff_date]
+        kept = [msg for msg in self.messages if msg.date_sent >= cutoff_date]
+        # Keep unread_count honest (lane D): dropped unread mail used
+        # to leave the badge counting messages that no longer exist.
+        dropped_unread = sum(1 for msg in self.messages
+                             if msg.date_sent < cutoff_date
+                             and not msg.is_read)
+        self.messages = kept
+        if dropped_unread:
+            self.unread_count = max(0, self.unread_count - dropped_unread)
         deleted_count = initial_count - len(self.messages)
         if deleted_count > 0:
             print(f"Auto-deleted {deleted_count} old email messages")
@@ -3773,10 +4363,7 @@ class DraftPick:
         if self.is_expired:
             return 1
         # Base value decreases with later rounds and later years
-        # Real NHL pick values (1000-scale, round averages):
-        # 1st=1000, 2nd~140, 3rd~60, 4th~30, 5th~20, 6th~12, 7th~7
-        # (Previous values overvalued non-1sts by 3-10x, enabling pick-hoarding exploits)
-        base_values = {1: 1000, 2: 140, 3: 60, 4: 30, 5: 20, 6: 12, 7: 7}
+        base_values = {1: 1000, 2: 500, 3: 250, 4: 125, 5: 100, 6: 75, 7: 50}
         base_value = base_values.get(self.round, 25)
 
         # Decrease value for future years (anchored to the upcoming draft
@@ -3841,6 +4428,10 @@ def is_human_managed(team: object) -> bool:
     Team by the MP bridge). AI systems must skip these clubs -- same rule
     for the couch GM and the remote one."""
     try:
+        # Bulk/auto-advance: the local user club is AI-run for the day
+        # (bulk_ai_club.begin_bulk_day). Transient, never serialized.
+        if bool(getattr(team, "_bulk_ai_run", False)):
+            return False
         if bool(getattr(team, "is_user_team", False)):
             return True
         if bool(getattr(team, "is_human_managed", False)):
@@ -3850,9 +4441,17 @@ def is_human_managed(team: object) -> bool:
     return False
 
 
-@dataclass
+@dataclass(eq=False)
 class Team:
-    """Represents a single hockey team with a deep organizational structure."""
+    """Represents a single hockey team with a deep organizational structure.
+
+    eq=False (identity equality, like Player): the generated dataclass
+    __eq__ compared every field -- roster, staff, inbox, lineup -- so a
+    single ``team == other`` in trade-market/waiver scans recursively
+    compared thousands of players. Profiled at 2.5M dataclass-wrapper
+    calls / 17s cumulative over 8 simulated days. Teams are unique
+    league objects; identity is the correct equality.
+    """
     team_name: str
     city: str
     division: str
@@ -3894,6 +4493,9 @@ class Team:
     player_budget: int = 120_000_000
     # Signing-bonus cash committed this season (resets July 1).
     bonus_spent: int = 0
+
+    def __repr__(self):
+        return f"Team({getattr(self, 'team_name', '?')})"
 
     def player_budget_remaining(self) -> int:
         """Uncommitted owner cash for player spending this season."""
@@ -4147,7 +4749,30 @@ class Team:
             roster_type = "ahl"
         if roster_type not in roster_map:
             raise ValueError("Invalid roster type specified.")
-        roster_map[roster_type].append(player)
+        # Invariant root fix: add is a MOVE, never a copy. Unguarded
+        # appends (demote/recall/claim paths that skipped remove, or
+        # remove+add on an already-duplicated player) manufactured
+        # duplicate_player same-bucket/cross-bucket copies that then
+        # self-perpetuated (remove takes one copy, add puts it back).
+        # Drop every existing copy in the other buckets and any extra
+        # copies in the destination; keep exactly one.
+        for _rt, _lst in roster_map.items():
+            if _rt == roster_type:
+                _seen = False
+                _kept = []
+                for _p in _lst:
+                    if _p == player:
+                        if _seen:
+                            continue
+                        _seen = True
+                    _kept.append(_p)
+                if len(_kept) != len(_lst):
+                    _lst[:] = _kept
+            else:
+                while player in _lst:
+                    _lst.remove(player)
+        if player not in roster_map[roster_type]:
+            roster_map[roster_type].append(player)
         player.team_name = self.team_name
         # Season-history stint tracker: NHL roster joins open a stint.
         # AHL/prospect moves never open stints.
@@ -4172,9 +4797,11 @@ class Team:
             _was_nhl = player in self.roster
         except Exception:
             _was_nhl = False
-        if player in self.roster: self.roster.remove(player)
-        if player in self.ahl_roster: self.ahl_roster.remove(player)
-        if player in self.prospects: self.prospects.remove(player)
+        # All copies, not one: a pre-existing duplicate must not
+        # survive a remove+add move (see add_player).
+        for _lst in (self.roster, self.ahl_roster, self.prospects):
+            while player in _lst:
+                _lst.remove(player)
         player.team_name = "Free Agent"
         if _was_nhl:
             try:
@@ -4277,6 +4904,10 @@ class Team:
         self.games_played = 0
         self.win_streak = 0
         self.longest_win_streak = 0
+        # Re-soak red: GF/GA accumulated across seasons (snapshot GPG
+        # 2.57 -> 5.09 -> 7.65 -> 10.95 by Y4).
+        self.goals_for = 0
+        self.goals_against = 0
     
     def generate_sample_season_record(self, games_played: int = 25):
         """Generate a realistic sample season record for demonstration purposes"""
@@ -4360,15 +4991,19 @@ class Team:
         self.draft_picks[pick.year].remove(pick)
 
     def receive_pick(self, pick: DraftPick):
-        """Receive a draft pick from a trade."""
-        # Ensure the year exists in our picks dictionary
+        """Receive a draft pick from a trade. Idempotent: a pick is a
+        single asset -- receiving the same pick (same object or same
+        pick id) twice must not duplicate it in the receiver's pool
+        (duplicate-asset exploit, lane C round 2)."""
         if pick.year not in self.draft_picks:
             self.draft_picks[pick.year] = []
-        
-        # Update ownership
         pick.current_team = self.team_name
-        
-        # Add to our picks
+        _pid = str(getattr(pick, "id", "") or "")
+        for _lst in self.draft_picks.values():
+            for _held in _lst or []:
+                if _held is pick or (_pid and str(
+                        getattr(_held, "id", "") or "") == _pid):
+                    return
         self.draft_picks[pick.year].append(pick)
 
     def get_draft_pick_summary(self) -> str:
@@ -4565,6 +5200,11 @@ class League:
     # Old-save safe: read via getattr(league, 'playoff_format', 'divisional')
     # -- pickled leagues predating this change have no such attribute.
     playoff_format: str = "divisional"
+    # Scoring Rate slider (2026-12-23): league rule, 1.00 = NHL target
+    # ~2.60 GPG/team, range 0.70-1.40 (scoring_balance). Persisted in
+    # saves, synced to MP clients inside STATE_SYNC. Old-save safe via
+    # getattr(league, 'scoring_rate', 1.0).
+    scoring_rate: float = 1.0
     _game_manager: object = field(default=None, init=False, repr=False)  # Reference to game manager
     # Tentpole event state (persisted in saves): years the entry draft was
     # held, and (event, year) pairs the user was already prompted about.
@@ -4575,13 +5215,6 @@ class League:
     # Draft grades by year ({str(year): [(team, grade, ratio)]}), persisted
     # so the war room's review modal and future seasons can look back.
     draft_grades_history: Dict[str, list] = field(default_factory=dict)
-    # Draft recaps by draft ({'fantasy': recap, str(year): recap}),
-    # persisted so the draft recap screen can look back at any draft.
-    # Each recap is plain data (see draft_recap.py).
-    draft_recap_history: Dict[str, dict] = field(default_factory=dict)
-    # Most recently completed draft's recap key ('fantasy' or str(year));
-    # the recap screen pre-selects this.
-    draft_recap_latest: str = ""
     # Live draft sessions (BUG-2 fix, 2026-09-30): draft state lives on the
     # LEAGUE, never on a view. A destroyed/rebuilt view re-attaches to the
     # live session instead of starting a fresh draft (which silently
@@ -4706,7 +5339,7 @@ class League:
         """
         self.standings.clear()
         for team in self.teams:
-            self.standings[team.team_name] = {"W": 0, "L": 0, "OTL": 0, "Points": 0}
+            self.standings[team.team_name] = {"W": 0, "L": 0, "OTL": 0, "RW": 0, "ROW": 0, "Points": 0}
 
     # ------------------------------------------------------------------
     # Schedule template cache.
@@ -4723,7 +5356,9 @@ class League:
     # predate preseason games and are ignored. v3: the Olympic break
     # (Feb 10-24, Olympic years) keeps NHL games off those dates. v4: the
     # 2026-27 CBA 84-game matrix (28+24+32) and 4-game preseason cap.
-    SCHEDULE_CACHE_VERSION = 4
+    # v5: JSON instead of pickle -- a planted cache file must never be
+    # code execution. Old .pkl.gz caches are ignored by name+version.
+    SCHEDULE_CACHE_VERSION = 5
     SCHEDULE_CACHE_DIR = _os.path.join("saves", "schedule_cache")
 
     def _schedule_cache_path(self, season_year, seed):
@@ -4732,27 +5367,40 @@ class League:
             f"{t.team_name}@{getattr(t, 'league_name', '')}"
             for t in self.teams))
         raw = (f"v{self.SCHEDULE_CACHE_VERSION}|{season_year}|{seed}|"
-               f"{teams_key}")
+               f"g{getattr(self, 'season_games_count', 84)}|{teams_key}")
         digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
         return _os.path.join(self.SCHEDULE_CACHE_DIR,
-                             f"template_{season_year}_{digest}.pkl.gz")
+                             f"template_{season_year}_{digest}.json.gz")
 
     def _load_schedule_template(self, season_year, seed):
-        """Return the cached template list, or None on any miss/problem."""
-        import gzip, pickle
+        """Return the cached template list, or None on any miss/problem.
+
+        JSON only, shape-validated: entries are lists of plain
+        str/bool scalars with kind 'G' (game) or 'E' (event). Anything
+        else is a miss (regenerate), never executed or trusted.
+        """
+        import gzip, json
         path = self._schedule_cache_path(season_year, seed)
         try:
             with open(path, "rb") as fh:
-                template = pickle.loads(gzip.decompress(fh.read()))
-            if isinstance(template, list) and template:
-                return template
-        except (OSError, ValueError, EOFError):
-            pass
-        return None
+                template = json.loads(
+                    gzip.decompress(fh.read()).decode("utf-8"))
+            if not isinstance(template, list) or not template:
+                return None
+            for item in template:
+                if not isinstance(item, list) or len(item) < 4:
+                    return None
+                if item[0] not in ("G", "E"):
+                    return None
+                if not all(isinstance(x, (str, bool)) for x in item):
+                    return None
+            return template
+        except Exception:
+            return None
 
     def _save_schedule_template(self, season_year, seed):
         """Serialize the freshly generated schedule as a name-based template."""
-        import gzip, pickle
+        import gzip, json
         template = []
         for entry in self.schedule:
             if isinstance(entry, dict):
@@ -4782,7 +5430,7 @@ class League:
             tmp = self._schedule_cache_path(season_year, seed) + ".tmp"
             with open(tmp, "wb") as fh:
                 fh.write(gzip.compress(
-                    pickle.dumps(template, protocol=pickle.HIGHEST_PROTOCOL)))
+                    json.dumps(template).encode("utf-8")))
             _os.replace(tmp, self._schedule_cache_path(season_year, seed))
         except OSError:
             pass
@@ -4815,7 +5463,8 @@ class League:
                     return False
         except (ValueError, IndexError, TypeError):
             return False
-        # Light validation: every NHL team must have exactly 84
+        # Light validation: every NHL team (32, or 33/34 after
+        # expansion) must have exactly season_games_count
         # regular-season games (preseason exhibitions don't count).
         counts = {}
         for e in rebuilt:
@@ -4824,7 +5473,12 @@ class League:
                 for side in ('home_team', 'away_team'):
                     name = e[side].team_name
                     counts[name] = counts.get(name, 0) + 1
-        if counts and any(c != 84 for c in counts.values()):
+        _expected = int(getattr(self, 'season_games_count', 84) or 84)
+        _nhl_names = {t.team_name for t in self.teams
+                      if getattr(t, 'league_name', '')
+                      == 'National Hockey League'}
+        if counts and (set(counts) != _nhl_names
+                       or any(c != _expected for c in counts.values())):
             return False
         self.schedule.clear()
         self.schedule.extend(rebuilt)
@@ -4842,14 +5496,34 @@ class League:
         """
         if season_year is None:
             season_year = self.season_year
+        # Mid-career expansion queued during the season applies here,
+        # at the rollover schedule build, before the new slate exists
+        # (expansion_live). Guarded: a failed expansion must never
+        # block schedule generation for the existing clubs.
+        if not getattr(self, "_applying_pending_expansion", False):
+            try:
+                import expansion_live as _expansion
+                self._applying_pending_expansion = True
+                try:
+                    _applied = _expansion.apply_pending_expansion(self)
+                finally:
+                    self._applying_pending_expansion = False
+                if _applied:
+                    print("🏒 Queued expansion applied: "
+                          + ", ".join(r["team"] for r in
+                                      _applied.get("results", [])))
+            except Exception as _e:
+                print(f"⚠️ Queued expansion not applied ({_e}); "
+                      f"schedule continues with current clubs.")
         print(f"🏒 Generating league schedule for {season_year}-{season_year+1} season...")
 
         # NHL slate length, persisted on the league so season-completion,
         # pace, and record code all read the number the schedule was
-        # built for. 2026-27 CBA: 84 games (was 82). Old saves whose
-        # schedules were generated before this attribute existed keep
-        # the default 82 via getattr fallbacks.
-        self.season_games_count = 84
+        # built for. 2026-27 CBA: 84 games (was 82). A slate length
+        # already stamped on the league (old save, commissioner
+        # expansion plan) is preserved; fresh leagues default to 84.
+        self.season_games_count = int(
+            getattr(self, 'season_games_count', 84) or 84)
 
         # Fresh schedule = fresh season: reset the parity engine's season
         # table (target-on-back / trap-game tiers) and every team's
@@ -4889,13 +5563,9 @@ class League:
                 pass
             return
 
-        # Save the caller's RNG state: the solver below reseeds `random`
-        # for reproducible schedules, and it must not perturb downstream
-        # randomness. (R16b: the old `random.seed(int(time.time()))` reset
-        # here poisoned the global stream with wall-clock time, breaking
-        # fixed-seed determinism for the fantasy draft and every sim day
-        # after a cold schedule build.)
-        _rng_state = random.getstate()
+        _career_rng_state = random.getstate()  # restored below: schedule
+        # generation seeds the global module for its own determinism and
+        # must not disturb the career stream (rng_state.py).
         random.seed(rotation_seed)  # For reproducible but varied schedules
         
         self.schedule.clear()
@@ -4937,24 +5607,31 @@ class League:
         # structure skips the constraint solver entirely.
         self._save_schedule_template(season_year, rotation_seed)
 
-        # Restore the caller's RNG state (see above): schedule generation
-        # leaves the global stream exactly as it found it.
-        random.setstate(_rng_state)
+        # Restore the career stream exactly (was: reseed from wall
+        # clock, which made every post-schedule draw process-unique).
+        random.setstate(_career_rng_state)
 
     def _generate_authentic_nhl_schedule(self, nhl_teams, season_year, rotation_seed):
         """Generate NHL schedule with simple chronological approach to prevent consecutive games."""
         print("🏒 Building NHL schedule with simple consecutive games prevention...")
         
-        if len(nhl_teams) != 32:
-            print(f"⚠️ Warning: Expected 32 NHL teams, got {len(nhl_teams)}")
-            return
-        
         # Initialize NHL games only (preserve existing schedule for other leagues)
         nhl_games = []
         self.games = {}
-        
-        # Create all required matchups first (84 games per team = 1,344 total games)
-        all_matchups = self._create_all_nhl_matchups(nhl_teams)
+
+        # Create all required matchups first. The authentic 32-club
+        # 84-game matrix is unchanged; any other shape (33/34 clubs
+        # after mid-career expansion, or a commissioner slate length)
+        # uses the generic builder in expansion_live, which keeps the
+        # same matrix shape: everyone twice, divisional rivals ~4x,
+        # exact home/away splits.
+        _games = int(getattr(self, 'season_games_count', 84) or 84)
+        if len(nhl_teams) == 32 and _games == 84:
+            all_matchups = self._create_all_nhl_matchups(nhl_teams)
+        else:
+            import expansion_live as _expansion
+            all_matchups = _expansion.build_matchups(
+                nhl_teams, _games, seed=rotation_seed or season_year)
         print(f"Created {len(all_matchups)} total matchups")
         
         # Schedule games chronologically with consecutive games prevention
@@ -5021,8 +5698,9 @@ class League:
         teams = [t for t in nhl_teams
                  if getattr(t, 'league_name', 'National Hockey League')
                  == 'National Hockey League']
-        if len(teams) != 32:
-            print(f"⚠️ Preseason: expected 32 NHL teams, got {len(teams)}")
+        if len(teams) < 4:
+            print(f"⚠️ Preseason: expected at least 4 NHL teams, "
+                  f"got {len(teams)}")
             return
 
         rng = random.Random((rotation_seed or season_year) * 7919 + 13)
@@ -5051,6 +5729,26 @@ class League:
         conferences = {}
         for t in teams:
             conferences.setdefault(getattr(t, 'conference', '?'), []).append(t)
+
+        if len(teams) != 32:
+            # Expansion shape (33/34 clubs, odd counts included): the
+            # circle rounds below assume even divisions/conferences.
+            # The generic circulant builder gives every club exactly
+            # 4 exhibitions, 2 home / 2 away, for any team count.
+            import expansion_live as _expansion
+            fixtures = [(h, a, h) for h, a in
+                        _expansion.build_preseason_matchups(
+                            teams, 4,
+                            seed=(rotation_seed or season_year) * 7919 + 13)]
+            home_count = {t.team_name: 0 for t in teams}
+            games_count = {t.team_name: 0 for t in teams}
+            for a, b, home in fixtures:
+                home_count[home.team_name] += 1
+                games_count[a.team_name] += 1
+                games_count[b.team_name] += 1
+            self._place_preseason_fixtures(
+                teams, fixtures, home_count, games_count, season_year)
+            return
 
         pair_rounds = []  # 4 rounds x 16 pairings
         # Round 1: intra-division (regional, like real September hockey).
@@ -5109,6 +5807,14 @@ class League:
             if not moved:
                 break
 
+        self._place_preseason_fixtures(
+            teams, fixtures, home_count, games_count, season_year)
+
+    def _place_preseason_fixtures(self, teams, fixtures, home_count,
+                              games_count, season_year):
+        """Date-place preseason fixtures (shared by the 32-club circle
+        rounds and the generic expansion builder)."""
+        from datetime import date as _date, time as _time, timedelta as _td
         # Dates: Sep 22 -> Oct 5 (opener is Oct 8), max 8 games/day,
         # never two games in one day for the same club.
         start = _date(season_year, 9, 22)
@@ -5244,7 +5950,7 @@ class League:
         scheduled_matchups = []
         remaining_matchups = all_matchups.copy()
         
-        max_games_per_day = 16  # Maximum NHL games per day (each game uses 2 teams)
+        max_games_per_day = max(16, len(nhl_teams) // 2)  # every club playing
         # Real NHL back-to-back load: 11-16 per team per season. The old
         # budget (22-28) scheduled ~27 per team -- two-thirds of every
         # club's games in back-to-backs, which reads as broken.
@@ -5256,7 +5962,7 @@ class League:
         
         # Season pacing - reduce daily games to spread over full calendar
         # Real NHL averages 6.9 games/day over 191 days
-        target_daily_games = max(4, min(16, int(1344 / total_season_days * 1.2)))  # Slight buffer
+        target_daily_games = max(4, min(max_games_per_day, int(len(all_matchups) / total_season_days * 1.2)))  # Slight buffer
         
         while current_date <= season_end and remaining_matchups:
             days_into_season += 1
@@ -5309,8 +6015,9 @@ class League:
             elif season_progress < 0.85:  # Late season - gradual increase
                 daily_limit = min(target_daily_games + 2, int(needed_daily * 1.2))
             else:  # Final stretch - controlled increase with limits
-                # Cap at 12 games per day even in final stretch to prevent clustering
-                daily_limit = min(12, max(target_daily_games, int(needed_daily * 1.1)))
+                # Cap daily load even in final stretch to prevent clustering
+                daily_limit = min(max(12, len(nhl_teams) // 2 - 4),
+                                  max(target_daily_games, int(needed_daily * 1.1)))
             
             # MODIFIED EMERGENCY MODE: More restrictive - only for very end of season
             emergency_mode = season_progress > 0.90 and len(remaining_matchups) > 50
@@ -5576,9 +6283,10 @@ class League:
         print("✅ Same-day conflict verification complete!")
         
         # Check each team's game count
+        _target = int(getattr(self, 'season_games_count', 84) or 84)
         for team_name, count in team_games_scheduled.items():
-            if count != 84:
-                print(f"⚠️ {team_name}: {count} games (target: 84)")
+            if count != _target:
+                print(f"⚠️ {team_name}: {count} games (target: {_target})")
         
         print("✅ Fixed NHL scheduling - NO MORE MULTIPLE GAMES PER DAY!")
 
@@ -5590,7 +6298,10 @@ class League:
         try:
             import nhl_schedule_rules as _nsr
             nhl_games, _unfixable = _nsr.enforce_schedule(
-                nhl_games, season_year=season_year)
+                nhl_games, season_year=season_year,
+                games_per_team=int(getattr(
+                    self, 'season_games_count', 84) or 84),
+                max_games_per_day=max(16, len(nhl_teams) // 2))
             if _unfixable:
                 print(f"🚨 Schedule enforcer: {len(_unfixable)} HARD "
                       f"violation(s) unfixable -- logged above, schedule "
@@ -5953,7 +6664,7 @@ class League:
                 division_rivals = [t for t in div_teams if t != team]
                 
                 # Use rotation seed to determine which teams get more/fewer games
-                random.seed(rotation_seed + hash(team.team_name) % 1000)
+                random.seed(rotation_seed + __import__('zlib').crc32(team.team_name.encode()) % 1000)
                 random.shuffle(division_rivals)
                 
                 # Assign 26 total divisional games: start with 2 per rival, then distribute extras
@@ -6015,7 +6726,7 @@ class League:
             # Each team plays all 8 teams from other division exactly 3 times
             for team2 in div2_teams:
                 # 3 games: 2 home, 1 away OR 1 home, 2 away (alternates by rotation)
-                random.seed(rotation_seed + hash(team1.team_name + team2.team_name) % 1000)
+                random.seed(rotation_seed + __import__('zlib').crc32((team1.team_name + team2.team_name).encode()) % 1000)
                 if random.randint(0, 1) == 0:
                     # Pattern A: 2 home, 1 away
                     matchup_assignments[team1.team_name].append(('HOME', team2))
@@ -6566,7 +7277,12 @@ class League:
                         if home_lg == 'National Hockey League' and away_lg == 'National Hockey League':
                             nhl_games.append(game_item)
         
-        # Verify NHL teams get exactly 84 games each
+        # Verify NHL teams get exactly season_games_count games each
+        _expected_games = int(getattr(self, 'season_games_count', 84) or 84)
+        _nhl_total = sum(1 for t in self.teams
+                         if getattr(t, 'league_name', '')
+                         == 'National Hockey League')
+        _expected_total = _nhl_total * _expected_games // 2
         nhl_team_counts = {}
         for game_entry in nhl_games:
             # Handle different schedule formats
@@ -6593,11 +7309,11 @@ class League:
         
         # Check results
         total_teams = len(nhl_team_counts)
-        teams_with_84 = sum(1 for count in nhl_team_counts.values() if count == 84)
+        teams_with_84 = sum(1 for count in nhl_team_counts.values() if count == _expected_games)
         
         print(f"📊 NHL Schedule Verification:")
         print(f"   Total teams: {total_teams}")
-        print(f"   Teams with 84 games: {teams_with_84}")
+        print(f"   Teams with {_expected_games} games: {teams_with_84}")
         print(f"   Total NHL games: {len(nhl_games)}")
         _preseason_n = sum(
             1 for g in self.schedule
@@ -6605,18 +7321,18 @@ class League:
         print(f"   Preseason exhibitions: {_preseason_n}")
         print(f"   Special events: {len(special_events)}")
         
-        if teams_with_84 == total_teams and len(nhl_games) == 1344:  # 32 teams * 84 games / 2
+        if teams_with_84 == total_teams and len(nhl_games) == _expected_total:
             print("✅ PERFECT NHL SCHEDULE!")
-            print("   🎯 All teams: exactly 84 games")
-            print("   🎯 Total games: exactly 1,344")
+            print(f"   🎯 All teams: exactly {_expected_games} games")
+            print(f"   🎯 Total games: exactly {_expected_total:,}")
             print("   🎯 Seasonal rotation: implemented")
             return True
         else:
             print("❌ Schedule verification failed!")
             if teams_with_84 != total_teams:
-                print(f"   ⚠️ {total_teams - teams_with_84} teams don't have 84 games")
-            if len(nhl_games) != 1344:
-                print(f"   ⚠️ Expected 1,344 total games, got {len(nhl_games)}")
+                print(f"   ⚠️ {total_teams - teams_with_84} teams don't have {_expected_games} games")
+            if len(nhl_games) != _expected_total:
+                print(f"   ⚠️ Expected {_expected_total:,} total games, got {len(nhl_games)}")
             return False
         
         # Free Agency begins (typically July 1st)
@@ -7358,6 +8074,32 @@ class League:
         the banked `final_table_snapshot` below -- reading lg.standings after
         the rollover silently returns zeros.
         """
+        # FA pool bound: unsigned veterans who will never sign again
+        # otherwise accumulate forever (re-soak pool 1,196 -> 1,645 in
+        # a year, every entry a full Player object). Retire the clear
+        # cases; signed/rostered players are never in this list.
+        try:
+            _fa = getattr(self, "free_agents", None)
+            if isinstance(_fa, list) and _fa:
+                def _fa_dead(p):
+                    try:
+                        age = int(getattr(p, "age", 0) or 0)
+                        ovr = float(p.overall_rating())
+                    except Exception:
+                        return False
+                    return (age >= 38 or (age >= 35 and ovr < 72)
+                            or (age >= 30 and ovr < 62))
+                # beta13 laneB: seal+stamp pruned players' season
+                # stints before they leave every pool -- pruning ran
+                # before the EOS loop, so their pending GP/goals were
+                # deleted unstamped.
+                _dead = [p for p in _fa if _fa_dead(p)]
+                for _p in _dead:
+                    archive_deleted_player(
+                        self, _p, getattr(self, "season_year", 0))
+                self.free_agents = [p for p in _fa if not _fa_dead(p)]
+        except Exception:
+            pass
         # Prospect development (EHM on steroids): farm/junior seasons are
         # simulated statistically and evaluated BEFORE aging, so breakout
         # years reshape the growth curve. NHL-roster players keep the
@@ -7367,14 +8109,21 @@ class League:
             import prospect_development as _pd
         except Exception:
             _pd = None
+        try:
+            import potential_bands as _pb
+        except Exception:
+            _pb = None
         nhl_ids = set()
         ahl_ids = set()
+        _team_of = {}
         try:
             for _t in self.teams:
                 for _p in _t.roster:
                     nhl_ids.add(_p.id)
+                    _team_of[_p.id] = _t
                 for _p in getattr(_t, "ahl_roster", []):
                     ahl_ids.add(_p.id)
+                    _team_of[_p.id] = _t
         except Exception:
             pass
         # Snapshot player overalls BEFORE development: the staff
@@ -7395,6 +8144,15 @@ class League:
             pass
         all_players = self.get_all_players()
         for player in all_players:
+            # Potential band: seed BEFORE the evaluator runs, so a grade
+            # move this offseason cannot re-centre the band and then be
+            # paid again by the performance score (no double-counting).
+            if _pb is not None:
+                try:
+                    _pb.ensure_band(player)
+                except Exception:
+                    pass
+            _farm_track = False
             try:
                 _age = getattr(player, "age", 99) or 99
                 _nhl_gp = getattr(getattr(player, "stats", None),
@@ -7405,6 +8163,7 @@ class League:
                     # age-appropriate league, evaluate breakout/bust.
                     _league = "AHL" if player.id in ahl_ids else None
                     _pd.process_prospect_offseason(player, league=_league)
+                    _farm_track = True
                 else:
                     # Dynamic potential: breakout/bust seasons adjust the
                     # ceiling BEFORE stats are wiped and aging is applied.
@@ -7425,6 +8184,26 @@ class League:
                     else 1.0
             except Exception:
                 _env = 1.0
+            # Potential band annual roll shift: score the just-finished
+            # growth year and move mu within the band BEFORE aging, so
+            # this year's growth already chases the updated ceiling.
+            # Host-authoritative (end_of_season is the host sim path;
+            # MP clients receive the band via snapshot) and idempotent
+            # per (season, age) inside annual_update.
+            if _pb is not None:
+                try:
+                    _pb.annual_update(
+                        player,
+                        context={
+                            "source": "farm" if _farm_track else "nhl",
+                            "team": _team_of.get(player.id),
+                            "env_factor": _env,
+                            "season_year": getattr(self, "season_year",
+                                                   None),
+                        },
+                        authority=True)
+                except Exception:
+                    pass
             player.age_one_year(env_factor=_env)
             # Calder archive: record this season's NHL GP for rookie
             # eligibility BEFORE stats are wiped. Only NHL-roster games
@@ -7497,28 +8276,32 @@ class League:
             # anchor is then opened for the new season.
             try:
                 _season = int(getattr(self, "season_year", 0) or 0)
+                _cur_abbr = None
+                try:
+                    for _t in (getattr(self, "teams", None) or []):
+                        try:
+                            if player in (getattr(_t, "roster", None)
+                                          or []):
+                                _cur_abbr = _team_abbr_safe(
+                                    getattr(_t, "team_name", ""))
+                                break
+                        except Exception:
+                            continue
+                except Exception:
+                    pass
                 _anchor = getattr(player, "stint_anchor", None)
                 if not isinstance(_anchor, dict) or not _anchor.get("team"):
-                    try:
-                        _cur_team = None
-                        for _t in (getattr(self, "teams", None) or []):
-                            try:
-                                if player in (getattr(_t, "roster", None)
-                                              or []):
-                                    _cur_team = _t
-                                    break
-                            except Exception:
-                                continue
-                        if _cur_team is not None:
-                            open_stint(
-                                player,
-                                _team_abbr_safe(
-                                    getattr(_cur_team, "team_name", "")))
-                    except Exception:
-                        pass
+                    if _cur_abbr:
+                        open_stint(player, _cur_abbr)
                 # Seal the open stint; it lands in _stint_pending alongside
                 # any stints sealed mid-season by trades/waivers.
                 close_stint(player)
+                # Ledger reconciliation (beta13 laneB): direct-append
+                # joins (recall/call-up/sign) never opened an anchor,
+                # so the synthesize+seal above records a zero delta
+                # for a full season of GP. Append any shortfall vs
+                # the reg-season stats line before stamping.
+                reconcile_stints(player, _cur_abbr)
                 _pending = getattr(player, "_stint_pending", None)
                 _all_stints = [_s for _s in (_pending or [])
                                if isinstance(_s, dict)]
@@ -7541,6 +8324,8 @@ class League:
             except Exception:
                 pass
             player.stats = PlayerStats()
+            player.plus_minus = 0
+            player.penalty_minutes = 0
             # W4 (injury system): days_missed is the SEASON count -- the
             # player card reads it as "Days Missed (Season)". It was seeded
             # at generation and never reset; the recovery tick now
@@ -7774,7 +8559,8 @@ class League:
                 self,
                 f"{_ending}-{str(_ending + 1)[2:]}",
                 str(_ending + 1),
-                rng=random.Random())
+                rng=random.Random(__import__('rng_state').stable_seed(
+                    'prospect-awards', _ending)))
             if _msgs:
                 _box = getattr(self, "prospect_awards_news", None)
                 if not isinstance(_box, list):
@@ -7868,6 +8654,7 @@ class League:
             new_cap = cap_sys.advance_cap_year(self.season_year)
             for team in self.teams:
                 team.salary_cap = new_cap
+                team._cap_season_year = int(self.season_year)
         except Exception:
             pass
 
@@ -7875,7 +8662,8 @@ class League:
         for team in self.teams:
             hits = getattr(team, 'buyout_cap_hits', None)
             if hits:
-                for yr in [y for y in hits if y < self.season_year]:
+                for yr in [y for y in list(hits)
+                           if int(y) < int(self.season_year)]:
                     del hits[yr]
 
         # Expire seeded real-life 2026-27 dead-cap penalties once the league
@@ -8356,7 +9144,7 @@ class League:
                             continue
                         if base_year - dy < 5:
                             continue
-                        fa_pool.remove(player)
+                        if player in fa_pool: fa_pool.remove(player)
                         player.team_name = "Retired"
                         player.drafted_year = 0
                         news.append(
@@ -8579,14 +9367,21 @@ class League:
         except Exception:
             pass
         if not lotto_pos:
-            # No televised lottery stored: fall back to reverse standings.
+            # No televised lottery stored: projected order (reverse
+            # standings with an expansion club pinned top-3 in its
+            # first draft -- a top-3-protected expansion pick is
+            # therefore inside its zone before the draw too).
             try:
-                _sorted = sorted(
-                    self.teams,
-                    key=lambda t: self.standings.get(t.team_name, {}).get("Points", 0))
-                lotto_pos = {t.team_name: i + 1 for i, t in enumerate(_sorted)}
+                round_slot_positions = importlib.import_module("draft_lottery").round_slot_positions
+                lotto_pos = round_slot_positions(self, year, 1)
             except Exception:
-                return events
+                try:
+                    _sorted = sorted(
+                        self.teams,
+                        key=lambda t: self.standings.get(t.team_name, {}).get("Points", 0))
+                    lotto_pos = {t.team_name: i + 1 for i, t in enumerate(_sorted)}
+                except Exception:
+                    return events
 
         by_name = {t.team_name: t for t in self.teams}
         for team in self.teams:
@@ -8739,20 +9534,18 @@ class League:
         sorted_teams = sorted(_draft_teams,
                             key=lambda t: self.standings.get(t.team_name, {}).get('Points', 0))
 
-        # Draft lottery: round 1 follows the televised lottery order.
-        # lottery_results[year] rows key on the ORIGINAL team (a traded pick
-        # keeps its original slot); teams outside the top 16 keep their
-        # reverse-standings slot after pick 16.
-        lotto_pos = {}
+        # Draft lottery + expansion pin: slot positions key on the
+        # ORIGINAL team (a traded pick keeps its original slot).
+        # Round 1 follows the televised lottery rows when drawn and
+        # the pinned projection before (expansion club top-3 in its
+        # first draft); rounds 2-7 pin the expansion slot 3rd.
+        # See draft_lottery.round_slot_positions.
+        _slot_pos = {}
         try:
-            _lr = getattr(self, "lottery_results", None) or {}
-            for _k, _rows in _lr.items():
-                if int(_k) == int(year):
-                    for _r in (_rows or []):
-                        lotto_pos[_r.get("original_team")] = _r.get("pick")
-                    break
+            _rsp = importlib.import_module("draft_lottery").round_slot_positions
+            _slot_pos = {r: _rsp(self, year, r) for r in range(1, 8)}
         except Exception:
-            lotto_pos = {}
+            _slot_pos = {}
 
         def _orig_name(pick):
             try:
@@ -8789,19 +9582,20 @@ class League:
                     if current_owner:
                         round_picks.append((current_owner, pick))
             
-            # Sort by original team's standing (traded picks keep original position)
-            if round_num == 1 and lotto_pos:
-                def _lotto_key(x):
+            # Sort by original team's slot (traded picks keep it).
+            _pos = _slot_pos.get(round_num) or {}
+            if _pos:
+                def _slot_key(x, _pos=_pos):
                     orig = _orig_name(x[1])
-                    if orig in lotto_pos:
-                        return lotto_pos[orig]
+                    if orig in _pos:
+                        return _pos[orig]
                     try:
-                        return 16 + sorted_teams.index(
+                        return 100 + sorted_teams.index(
                             next(t for t in self.teams
                                  if t.team_name == x[1].original_team))
                     except (StopIteration, ValueError):
-                        return 48
-                round_picks.sort(key=_lotto_key)
+                        return 148
+                round_picks.sort(key=_slot_key)
             else:
                 round_picks.sort(key=lambda x: sorted_teams.index(
                     next(t for t in self.teams if t.team_name == x[1].original_team)
@@ -8809,7 +9603,7 @@ class League:
             
             # Assign overall pick numbers
             for i, (current_owner, pick) in enumerate(round_picks):
-                overall_pick = ((round_num - 1) * 32) + i + 1
+                overall_pick = ((round_num - 1) * len(_draft_teams)) + i + 1
                 pick.overall_pick = overall_pick
                 draft_order.append((overall_pick, current_owner, pick))
         
@@ -8993,6 +9787,10 @@ class League:
         """Returns a list of every single player in the game world."""
         all_players = list(self.free_agents)
         all_players.extend(self.draft_prospects)
+        # beta13 laneB: undrafted pool was outside the EOS loop, so its
+        # players never aged/sealed/wiped -- pending stints stamped a
+        # season late (GP rows >84, max 121-158 in soak harvests).
+        all_players.extend(getattr(self, "undrafted_pool", None) or [])
         for team in self.teams:
             all_players.extend(team.roster)
             all_players.extend(team.ahl_roster)
@@ -9003,7 +9801,7 @@ class League:
         """Add a team to the league."""
         self.teams.append(team)
         # Initialize standings for this team
-        self.standings[team.team_name] = {"W": 0, "L": 0, "OTL": 0, "Points": 0}
+        self.standings[team.team_name] = {"W": 0, "L": 0, "OTL": 0, "RW": 0, "ROW": 0, "Points": 0}
         # Muck 2026-10-02: teams added after generation (expansion, etc.)
         # must start fully staffed too. Never raises.
         try:
@@ -9071,7 +9869,7 @@ class League:
         conferences = ['Eastern', 'Western']
         for conf in conferences:
             conf_teams = [t for t in self.teams if t.conference == conf]
-            divisions = list(set(t.division for t in conf_teams))
+            divisions = sorted(set(t.division for t in conf_teams))
             
             for div1 in divisions:
                 for div2 in divisions:
@@ -9089,7 +9887,7 @@ class League:
                                         required_matchups.append((team2.team_name, team1.team_name))
                                     else:
                                         # Alternate which team gets extra home game
-                                        if hash(team1.team_name + team2.team_name) % 2 == 0:
+                                        if __import__('zlib').crc32((team1.team_name + team2.team_name).encode()) % 2 == 0:
                                             required_matchups.append((team1.team_name, team2.team_name))
                                         else:
                                             required_matchups.append((team2.team_name, team1.team_name))
