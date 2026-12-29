@@ -48,7 +48,7 @@ def tier_colour(value):
     v = float(value or 0)
     return ("#e8b34b" if v >= 90 else "#22c55e" if v >= 85 else
             "#06b6d4" if v >= 80 else "#3b82f6" if v >= 75 else
-            "#8b5cf6" if v >= 70 else "#64748b")
+            "#64748b" if v >= 70 else "#475569")
 
 
 def frac_colour(frac):
@@ -58,7 +58,7 @@ def frac_colour(frac):
     f = float(frac or 0)
     return ("#e8b34b" if f >= 0.92 else "#22c55e" if f >= 0.78 else
             "#06b6d4" if f >= 0.6 else "#3b82f6" if f >= 0.42 else
-            "#8b5cf6" if f >= 0.25 else "#64748b")
+            "#64748b" if f >= 0.25 else "#475569")
 
 
 def frac_word(frac):

@@ -511,7 +511,7 @@ def capital_panel(capital, accent, user_team_name="",
                 chip = pill_label(
                     own_abbr + (f"×{len(origs)}" if len(origs) > 1
                                 else ""),
-                    accent, "#ffffff",
+                    TOKENS["surface_alt"], accent,
                     f"{year} round {rnd} — your own pick"
                     + ("s" if len(origs) > 1 else ""))
             else:
@@ -538,7 +538,7 @@ def capital_panel(capital, accent, user_team_name="",
     lay.addLayout(foot)
     # Legend + picks-by-round sparkline (fills 1-draft capital).
     legend = QHBoxLayout(); legend.setSpacing(5)
-    own_chip = pill_label(f"{own_abbr} = your own", accent, "#ffffff")
+    own_chip = pill_label(f"{own_abbr} = your own", TOKENS["surface_alt"], accent)
     own_chip.setMaximumHeight(20); legend.addWidget(own_chip)
     acq_chip = pill_label("other abbr = acquired",
                           TOKENS["surface_alt"], TOKENS["muted_blue"])

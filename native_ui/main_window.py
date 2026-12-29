@@ -601,7 +601,7 @@ class HubPage(QWidget):
         self._refreshing = False
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(14, 4, 14, 0)
+        self._outer.setContentsMargins(18, 6, 18, 0)
         self._outer.setSpacing(0)
         self._has_career = False
 
@@ -807,7 +807,7 @@ class HubPage(QWidget):
         for i, (key, label, icon, sub, screen) in enumerate(secondary):
             tile = self._make_nav_tile(label, icon, screen, big=False,
                                        sub=sub)
-            more_grid.addWidget(tile, 0, i)
+            tile.setParent(self); tile.hide()  # calm hub: shortcut row below
             self._nav_tiles[key] = tile
         # ---- secondary tiles row 2: mainline feature ports ----
         secondary2 = [
@@ -821,13 +821,26 @@ class HubPage(QWidget):
         for i, (key, label, icon, sub, screen) in enumerate(secondary2):
             tile = self._make_nav_tile(label, icon, screen, big=False,
                                        sub=sub)
-            more_grid.addWidget(tile, 1, i)
+            tile.setParent(self); tile.hide()
             self._nav_tiles[key] = tile
-        # 6 tiles fill the 6-column grid (matches HTML hub layout)
-        for _c in range(6):
-            more_grid.setColumnStretch(_c, 1)
-        self._outer.addLayout(more_grid)
-        self._outer.addSpacing(5)
+        # Calm hub (Caleb: main screen way too much going on):
+        # 12 secondary destinations collapse to one flat shortcut
+        # row; top nav + these links carry navigation, panels get
+        # the screen. Live subs still refresh on the hidden tiles.
+        self._shortcut_row = QHBoxLayout()
+        self._shortcut_row.setSpacing(2)
+        self._shortcut_btns = {}
+        for key, label, _icon, _sub, screen in secondary + secondary2:
+            btn = QPushButton(label.title())
+            btn.setObjectName("hub-shortcut")
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip("Open %s" % label.title())
+            btn.clicked.connect(
+                lambda _c=False, sc=screen: self._tile_click(sc))
+            self._shortcut_row.addWidget(btn, 1)
+            self._shortcut_btns[key] = btn
+        self._outer.addLayout(self._shortcut_row)
+        self._outer.addSpacing(8)
 
 
     def _build_strip(self):
@@ -1069,9 +1082,9 @@ class HubPage(QWidget):
             #hub-strip-cell {{
                 background: {TOKENS["panel_alt"]};
                 border: 1px solid rgba(255,255,255,0.07);
-                border-radius: 4px; padding: 4px 10px;
+                border-radius: 6px; padding: 2px 8px;
             }}
-            #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
+            #hub-strip-val {{ font-size: 15px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
             #hub-strip-label {{
                 font-size: 10px; font-weight: 700; letter-spacing: 1px;
                 color: {TOKENS["accent"]};
@@ -1086,6 +1099,12 @@ class HubPage(QWidget):
                 color: {TOKENS["text_strong"]};
                 background: {TOKENS["panel"]}; padding: 8px 12px;
             }}
+            #hub-shortcut {{
+                background: transparent; border: none; border-radius: 6px;
+                padding: 5px 4px; font-size: 12px; font-weight: 700;
+                color: {TOKENS["muted"]};
+            }}
+            #hub-shortcut:hover {{ background: {TOKENS["panel"]}; color: {TOKENS["text_strong"]}; }}
             #hub-ticker-label {{
                 background: #1e3a8a; color: {TOKENS["text_strong"]};
                 font-size: 11px; font-weight: 800; letter-spacing: 2px;
@@ -1218,18 +1237,21 @@ class HubPage(QWidget):
         ("next", "Next Game", "panel_next"),
         ("stand", "Division", "panel_stand"),
         ("lead", "Leaders / Ones to Watch", "panel_lead"),
-        ("form", "Opening Stretch / Recent Form", "panel_form"),
         ("inj", "Injuries & Morale", "panel_inj"),
+        ("inbox", "Inbox \u2014 Recent", "panel_inbox"),
+        ("form", "Opening Stretch / Recent Form", "panel_form"),
         ("prosp", "Top Prospects", "panel_prosp"),
         ("mile", "Milestones & Iconic Games", "panel_mile"),
-        ("inbox", "Inbox \u2014 Recent", "panel_inbox"),
     )
 
     @staticmethod
     def _load_panel_prefs():
         try:
             raw = QSettings("Puck Dynasty", "Hub").value(
-                "hidden_panels", "")
+                "hidden_panels", None)
+            if raw is None:
+                # Calm default: 5 panels, rest opt-in (Customize).
+                return {"form", "prosp", "mile"}
             return {k for k in str(raw or "").split(",") if k}
         except Exception:
             return set()
@@ -1378,9 +1400,7 @@ class HubPage(QWidget):
                     " color: %s; background: transparent;"
                     % getattr(self, "_hero_fg", "#ffffff"))
                 self.auto_note.setText(
-                    "Auto-advance unavailable \u2014 clear the %d "
-                    "blocker%s above first" % (
-                        n, "s" if n != 1 else ""))
+                    "Clear the blocker above to advance")
             else:
                 self.auto_note.setText(self._automation_state_text())
         except Exception:
@@ -1933,12 +1953,13 @@ class HubPage(QWidget):
                 first = str((blockers[0] or {}).get("title") or "")
                 if len(first) > 30:
                     first = first[:29].rstrip() + "\u2026"
+                # Calm: detail lives in the blocker card above;
+                # hero only counts it (no triple repetition).
                 self.ready_pill.setText(
-                    "\u25cf %d thing%s need%s attention%s" % (
-                        len(blockers), "s" if len(blockers) != 1 else "",
-                        "" if len(blockers) != 1 else "s",
-                        (": " + first) if first else ""))
-                self.hero_title.setText("CONTINUE \u2014 ACTION NEEDED")
+                    "\u25cf %d blocker%s" % (
+                        len(blockers),
+                        "s" if len(blockers) != 1 else ""))
+                self.hero_title.setText("CONTINUE")
                 # Auto-advance cannot advance past a blocker; offering
                 # it live promised a sim that would bounce.  Hide the
                 # button and say why in its place.
@@ -1951,10 +1972,7 @@ class HubPage(QWidget):
                     " color: %s; background: transparent;"
                     % getattr(self, "_hero_fg", "#ffffff"))
                 self.auto_note.setText(
-                    "Auto-advance unavailable \u2014 clear the %d "
-                    "blocker%s above first" % (
-                        len(blockers),
-                        "s" if len(blockers) != 1 else ""))
+                    "Clear the blocker above to advance")
             else:
                 self.ready_pill.setText("\u25cf Ready to play")
                 self.hero_title.setText("CONTINUE SEASON")
@@ -2023,8 +2041,11 @@ class HubPage(QWidget):
         self.new_career_btn.setVisible(not visible)
         self.load_btn.setVisible(not visible)
         self.auto_btn.setVisible(visible)
-        for tile in getattr(self, "_nav_tiles", {}).values():
-            tile.setVisible(visible)
+        for _k, tile in getattr(self, "_nav_tiles", {}).items():
+            tile.setVisible(visible and _k in
+                            ("roster", "inbox", "schedule", "stats"))
+        for btn in getattr(self, "_shortcut_btns", {}).values():
+            btn.setVisible(visible)
         if getattr(self, "_more_label", None) is not None:
             self._more_label.setVisible(visible)
         for cell in getattr(self, "_strip", {}).values():
@@ -2266,7 +2287,7 @@ class HubPage(QWidget):
                 f"#hub-strip-cell {{ background: {TOKENS["panel_alt"]};"
                 " border: 1px solid rgba(255,255,255,0.07);"
                 " border-top: 2px solid %s;"
-                " border-radius: 4px; padding: 4px 10px; }" % soft)
+                " border-radius: 6px; padding: 2px 8px; }" % soft)
 
     def _refresh_header(self, game, gm, team, team_name, my_row):
         """Header: team name, record, season eyebrow, date and streak
@@ -3895,11 +3916,10 @@ class HubPage(QWidget):
             head.setText("%s %s" % (self._PANEL_ICONS.get(key, "\u25c6"),
                                     text))
             head.setStyleSheet(
-                "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
-                " color: %s; background: %s; padding: 5px 12px;"
-                " border-bottom: 2px solid %s;"
-                " text-decoration: underline;"
-                % (TOKENS["text_strong"], TOKENS["panel"], primary))
+                "font-size: 12px; font-weight: 800; letter-spacing: 2px;"
+                " color: %s; background: transparent; padding: 7px 12px 5px 12px;"
+                " border-bottom: 1px solid rgba(255,255,255,0.10);"
+                % TOKENS["text_soft"])
 
     def _fill_availability(self, team):
         """INJURIES & MORALE in one panel (same destination).
