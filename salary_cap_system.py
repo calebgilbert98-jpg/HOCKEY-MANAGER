@@ -808,7 +808,7 @@ def salary_prior_weight(player, perceiver_team=None) -> float:
 # the ask curve, not perceived pricing itself, compresses the top.
 # Probe: qa_promptpack_laneC/probe_secondpass.py (both census seeds).
 # ---------------------------------------------------------------------------
-GEN_PRICING_EXPAND = 1.0  # was 1.10; Lane C 2026-12-29: expansion dealt pricing-95+ to true-83s ($20M depth) now that prior-season production feeds pricing
+GEN_PRICING_EXPAND = 1.08  # hub-footage lane C: undoes belief shrinkage now that the consensus eye is bias-free with viewings (the 2026-12-29 pricing-95 tail came from the old wide-noise eye, not the expansion)
 GEN_PAYROLL_TARGET_SCALE = 0.96
 
 
@@ -832,6 +832,35 @@ def _pedigree_adj(player) -> float:
     return {1: 1.5, 2: 0.75, 3: 0.25}.get(rnd, -0.5)
 
 
+# Hub-footage lane C: generation pricing used the JPA-9 market eye,
+# 0.85 shrink and sd-3.5 agent noise -- a combined pricing sd of ~6
+# OVR points around truth, wider than the salary curve's star slope,
+# so day-one money inverted egregiously (83 OVR $9.43M over 89 OVR
+# $8.4M; census worst was an 83 at $18.5M over an 89 at $5M). A signed
+# contract is public information priced by a market that has watched
+# the player for years: the generation eye is head-scout calibre
+# (JPA 14), shrink is 0.95, and agent idiosyncrasy is sd 1.4. Fog is
+# preserved (pricing still never reads sealed truth; a pricing miss
+# of +/-3 OVR remains normal) but salary now rises with talent.
+GEN_BELIEF_JPA = 14
+GEN_MARKET_SHRINK = 0.95
+GEN_AGENT_NOISE_SD = 1.4
+_gen_market_scout = None
+
+
+def _gen_agent_noise(player) -> float:
+    """Seeded generation-market idiosyncrasy (separate stream from the
+    ask noise so neither re-rolls the other)."""
+    try:
+        pid = getattr(player, "id", None) or getattr(
+            player, "full_name", "?")
+        age = int(getattr(player, "age", 27) or 27)
+        return random.Random(
+            f"gen-agent|{pid}|{age}").gauss(0.0, GEN_AGENT_NOISE_SD)
+    except Exception:
+        return 0.0
+
+
 def generation_pricing_overall(player) -> float:
     """Perceived overall a day-one contract is priced from.
 
@@ -842,19 +871,21 @@ def generation_pricing_overall(player) -> float:
     try:
         from scouting_profiles import belief_overall, belief_prior_mu
         mu = float(belief_prior_mu(player))
-        global _market_scout
-        if _market_scout is None:
+        global _gen_market_scout
+        if _gen_market_scout is None:
             from types import SimpleNamespace
-            _market_scout = SimpleNamespace(
+            _gen_market_scout = SimpleNamespace(
                 full_name="Market Consensus", role="PROFESSIONAL_SCOUT",
-                judging_player_ability=MARKET_BELIEF_JPA * 5)
-        belief = float(belief_overall(player, scout=_market_scout,
-                                      prior_mu=mu))
+                judging_player_ability=GEN_BELIEF_JPA * 5)
+        belief = float(belief_overall(player, scout=_gen_market_scout,
+                                      prior_mu=mu, viewings=6,
+                                      bias_free=True))
     except Exception:
         mu, belief = 75.0, 75.0
-    perceived = mu + MARKET_SHRINK * (belief - mu) + _performance_adj(player)
+    perceived = mu + GEN_MARKET_SHRINK * (belief - mu) \
+        + _performance_adj(player)
     return (mu + GEN_PRICING_EXPAND * (perceived - mu)
-            + _agent_noise(player) + _pedigree_adj(player))
+            + _gen_agent_noise(player) + _pedigree_adj(player))
 
 
 def _gen_position_mult(player) -> float:
@@ -992,62 +1023,111 @@ def _reprice_roster(team) -> None:
         if pricing >= 97:
             return ceil_sal
         if pricing >= 93:
-            return 18_500_000
+            return 18_000_000
         if pricing >= 90:
-            return 15_000_000
+            return 15_500_000
         if pricing >= 87:
-            return 13_500_000
+            return 13_000_000
         if pricing >= 85:
-            return 11_500_000
+            return 11_000_000
         if pricing >= 82:
             return 9_500_000
         if pricing >= 80:
-            return 8_000_000
+            return 7_500_000
         if pricing >= 77:
-            return 6_500_000
+            return 6_000_000
         if pricing >= 74:
-            return 5_250_000
-        return 4_000_000
+            return 4_500_000
+        return 3_000_000
     ceilings = [_band_ceil(float(t[0])) for _p, t in non]
-    scaled = [float(t[1]) for _p, t in non]
-    for _ in range(6):
-        cur = sum(scaled)
-        if cur <= 0:
+    raw = [float(t[1]) for _p, t in non]
+
+    def _waterfill(values, caps, goal):
+        """Move values to sum to goal, distributing the residual
+        PROPORTIONALLY to current salary within [floor, cap] bounds.
+        Hub-footage lane C: the old loop clamped everyone to their
+        band ceiling (depth pinned at exactly $4.0M) and then dumped
+        the whole residual on the single largest deal, minting an
+        $18.5M lottery contract while stars sat at the floor.
+        Proportional distribution preserves the salary shape the
+        pricing curve dealt."""
+        vals = [max(floor_sal, min(c, v)) for v, c in zip(values, caps)]
+        for _ in range(50):
+            residual = goal - sum(vals)
+            if abs(residual) < 1.0:
+                break
+            if residual > 0:
+                idx = [i for i in range(len(vals)) if vals[i] < caps[i] - 1]
+            else:
+                idx = [i for i in range(len(vals)) if vals[i] > floor_sal + 1]
+            if not idx:
+                break
+            weights = [max(vals[i], floor_sal) for i in idx]
+            wsum = sum(weights) or 1.0
+            moved = 0.0
+            for i, w in zip(idx, weights):
+                share = residual * w / wsum
+                if residual > 0:
+                    share = min(share, caps[i] - vals[i])
+                else:
+                    share = max(share, floor_sal - vals[i])
+                vals[i] += share
+                moved += share
+            if abs(moved) < 1.0:
+                break
+        return vals
+
+    scaled = _waterfill(raw, ceilings, non_target)
+    # Payroll-target preservation is the invariant; band ceilings are
+    # shape. If the target is unreachable inside the bands, relax
+    # graduated (+25%, +60%, then CBA max for synthetic clubs) --
+    # still proportionally, never dumped on one deal.
+    for _mult in (1.25, 1.6, None):
+        if sum(scaled) >= non_target - 1:
             break
-        f = non_target / cur
-        if abs(f - 1.0) < 0.001:
-            break
-        scaled = [max(floor_sal, min(c, v * f))
-                  for v, c in zip(scaled, ceilings)]
+        caps = [ceil_sal if _mult is None
+                else min(ceil_sal, int(c * _mult)) for c in ceilings]
+        scaled = _waterfill(scaled, caps, non_target)
+        ceilings = caps
     rounded = [max(floor_sal, min(c,
                    int(round(v / 25_000.0) * 25_000)))
                for v, c in zip(scaled, ceilings)]
+    # Exact-target residual in 25k units, proportional to salary.
     residual = non_target - sum(rounded)
-    for i in sorted(range(len(rounded)), key=lambda i: -rounded[i]):
-        if not residual:
+    while abs(residual) >= 25_000:
+        step_sign = 1 if residual > 0 else -1
+        idx = [i for i in range(len(rounded))
+               if (rounded[i] + step_sign * 25_000 <= ceilings[i]
+                   if step_sign > 0
+                   else rounded[i] - 25_000 >= floor_sal)]
+        if not idx:
             break
-        room = (ceilings[i] - rounded[i]) if residual > 0 else (
-            rounded[i] - floor_sal)
-        step = max(-room, min(room, residual))
-        rounded[i] += step
-        residual -= step
-    # Payroll-target preservation is the invariant; band ceilings
-    # are shape. If the target is unreachable inside the bands,
-    # relax graduated (+25%, +60%, then CBA max for synthetic
-    # clubs), largest deals first -- a real club should land in
-    # the first relaxation, not stamp a $20.8M depth deal.
-    for _mult in (1.25, 1.6, None):
-        if residual <= 0:
-            break
-        for i in sorted(range(len(rounded)), key=lambda i: -rounded[i]):
-            if not residual:
+        units = abs(residual) // 25_000
+        weights = [max(rounded[i], floor_sal) for i in idx]
+        wsum = sum(weights) or 1.0
+        alloc = {i: int(units * w / wsum) for i, w in zip(idx, weights)}
+        leftover = units - sum(alloc.values())
+        for i in sorted(idx, key=lambda i: -rounded[i]):
+            if leftover <= 0:
                 break
-            _cap = ceil_sal if _mult is None else min(
-                ceil_sal, int(ceilings[i] * _mult))
-            step = min(_cap - rounded[i], residual)
-            if step > 0:
-                rounded[i] += step
-                residual -= step
+            alloc[i] += 1
+            leftover -= 1
+        moved_units = 0
+        for i in idx:
+            room_units = ((ceilings[i] - rounded[i]) // 25_000
+                          if step_sign > 0
+                          else (rounded[i] - floor_sal) // 25_000)
+            take = max(0, min(alloc[i], room_units))
+            rounded[i] += step_sign * take * 25_000
+            moved_units += take
+        if not moved_units:
+            break
+        residual = non_target - sum(rounded)
+    if residual:
+        # Sub-25k remainder (synthetic targets): park it on the
+        # largest deal; _assign_gen_contract rounds to 25k anyway.
+        i = max(range(len(rounded)), key=lambda i: rounded[i])
+        rounded[i] = max(floor_sal, min(ceilings[i], rounded[i] + residual))
     for (p, t), sal in zip(non, rounded):
         _assign_gen_contract(p, t, sal, with_clause=True)
 

@@ -166,6 +166,23 @@ _POSITION_GROUPS = [
 ASSIGNMENT_PAGE_SIZE = 25
 
 
+_ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
+             "gm": "GM", "ohl": "OHL", "whl": "WHL", "qmjhl": "QMJHL",
+             "ushl": "USHL", "ncaa": "NCAA", "shl": "SHL", "khl": "KHL"}
+
+
+def _humanize(value):
+    """Display label for a raw engine key/value: never show snake_case
+    (``HEAD_SCOUT`` -> "Head Scout"). Human text passes through."""
+    text = str(value or "").strip()
+    if "_" not in text:
+        return text
+    if " " in text:
+        return text.replace("_", " ")
+    return " ".join(_ACRONYMS.get(part.lower(), part.capitalize())
+                    for part in text.split("_") if part)
+
+
 def _resolve_gm(game):
     return (safe_call(lambda: getattr(game, "game_manager", None),
                       context="scouting/resolve_gm") or game)
@@ -179,12 +196,21 @@ def _user_team(game):
                          context="scouting/user_team"))
 
 
+_POS_ABBR = {
+    "CENTER": "C", "LEFT_WING": "LW", "RIGHT_WING": "RW",
+    "LEFT_DEFENSE": "LD", "RIGHT_DEFENSE": "RD", "GOALIE": "G",
+    "LEFT WING": "LW", "RIGHT WING": "RW",
+    "LEFT DEFENSE": "LD", "RIGHT DEFENSE": "RD",
+}
+
+
 def _pos_str(p):
     # primary_position is the real field; p.position is unset on
     # generated prospects, which rendered "?" in the picker.
     pos = (getattr(p, "primary_position", None)
            or getattr(p, "position", "?"))
-    return getattr(pos, "value", str(pos))
+    raw = str(getattr(pos, "value", pos) or "?").split(".")[-1]
+    return _POS_ABBR.get(raw.strip().upper(), _humanize(raw))
 
 
 def _overall(p, team=None):
@@ -338,7 +364,7 @@ class AssignDialog(QDialog):
                 if jpa or jpp:
                     label += f"  (ability {jpa} · potential {jpp})"
                 if beat:
-                    label += f"  · beat: {beat}"
+                    label += f"  · beat: {_humanize(beat)}"
                 self._scout_combo.addItem(label, s)
 
     def _filter_prospects(self, text):
@@ -608,7 +634,7 @@ class ProfileManagerDialog(QDialog):
         sel_row = 0
         for i, p in enumerate(self._profiles):
             tag = "★ " if p.builtin else "✎ "
-            self._list.addItem(tag + p.name)
+            self._list.addItem(tag + _humanize(p.name))
             if select_name and p.name == select_name:
                 sel_row = i
         if self._profiles:
@@ -628,16 +654,18 @@ class ProfileManagerDialog(QDialog):
             self._clear_details()
             return
         tag = "★ " if p.builtin else "✎ "
-        self._name_label.setText(tag + p.name)
-        self._desc_label.setText(p.description or "—")
+        self._name_label.setText(tag + _humanize(p.name))
+        self._desc_label.setText(_humanize(p.description) or "—")
         attrs = sorted(p.attributes.items(),
                        key=lambda kv: ALL_ATTRIBUTES.get(kv[0], kv[0]))
         self._attr_table.setRowCount(len(attrs))
         for i, (key, minimum) in enumerate(attrs):
             self._attr_table.setItem(
-                i, 0, QTableWidgetItem(ALL_ATTRIBUTES.get(key, key)))
+                i, 0, QTableWidgetItem(
+                    _humanize(ALL_ATTRIBUTES.get(key, key))))
             self._attr_table.setItem(i, 1, QTableWidgetItem(str(minimum)))
-        pos = ", ".join(p.positions) if p.positions else "Any position"
+        pos = (", ".join(_humanize(x) for x in p.positions)
+               if p.positions else "Any position")
         self._pos_label.setText(f"Positions: {pos}")
         can_edit = not p.builtin
         self._edit_btn.setEnabled(can_edit)
@@ -740,19 +768,20 @@ class ProfileEditorDialog(QDialog):
 
     def _attr_options(self):
         """Display labels for the attribute combo (goalies marked)."""
-        opts = [label for _key, label in SKATER_ATTRIBUTES]
-        opts += [f"{label} (G)" for _key, label in GOALIE_ATTRIBUTES]
+        opts = [_humanize(label) for _key, label in SKATER_ATTRIBUTES]
+        opts += [f"{_humanize(label)} (G)"
+                 for _key, label in GOALIE_ATTRIBUTES]
         return opts
 
     def _label_to_key(self, label):
         label = label.replace(" (G)", "")
         for key, name in ALL_ATTRIBUTES.items():
-            if name == label:
+            if _humanize(name) == label:
                 return key
         return None
 
     def _key_to_label(self, key):
-        name = ALL_ATTRIBUTES.get(key, key)
+        name = _humanize(ALL_ATTRIBUTES.get(key, key))
         goalie_keys = {k for k, _ in GOALIE_ATTRIBUTES}
         if key in goalie_keys:
             return name + " (G)"
@@ -877,9 +906,10 @@ class AdvancedAnalysisDialog(QDialog):
         if report is not None:
             rows, pot = self._report_lines(player, report)
             hdr("SCOUT-FILTERED BREAKDOWN")
-            lines.append(f"Graded potential: {pot}")
+            lines.append(f"Graded potential: {_humanize(pot)}")
             lines.append(
-                f"Report accuracy: {getattr(report, 'accuracy', '?')} "
+                f"Report accuracy: "
+                f"{_humanize(getattr(report, 'accuracy', '?'))} "
                 f"({getattr(report, 'viewings', 0)} viewings)")
             try:
                 lines.append(
@@ -893,15 +923,16 @@ class AdvancedAnalysisDialog(QDialog):
             if scouted:
                 hdr("ATTRIBUTE BANDS (as graded by the scout)")
                 for attr in sorted(scouted):
-                    label = attr.replace("_", " ").title()
-                    lines.append(f"• {label}: {scouted[attr]}")
+                    label = _humanize(attr)
+                    lines.append(
+                        f"• {label}: {_humanize(scouted[attr])}")
                 lines.append("")
 
             for label, text in rows:
                 if label in ("Accuracy", "Viewings"):
                     continue  # already shown above
-                hdr(label.upper())
-                lines.append(text)
+                hdr(_humanize(label).upper())
+                lines.append(_humanize(text))
                 lines.append("")
 
             lines.append(
@@ -915,7 +946,7 @@ class AdvancedAnalysisDialog(QDialog):
                 except Exception:
                     pass
             hdr("PUBLIC CONSENSUS (UN SCOUTED)")
-            lines.append(f"Potential range: {crange}")
+            lines.append(f"Potential range: {_humanize(crange)}")
             lines.append("")
             lines.append(
                 "No filed report exists for this player, so there is no "
@@ -971,8 +1002,8 @@ class ScoutDbTable(PlayerTable):
             "age": str(getattr(p, "age", "?")),
             "ovr": est,
             "pot": pot_text,
-            "status": self._STATUS.get(status, status or "—"),
-            "team": tname or "—",
+            "status": self._STATUS.get(status, _humanize(status) or "—"),
+            "team": _humanize(tname) or "—",
             "cap_hit": self._cap_str(p),
         }
         keys = {"age": int(getattr(p, "age", 0) or 0), "ovr": belief,
@@ -1045,15 +1076,15 @@ class ScoutingScreen(BaseScreen):
         empty sections carry real guidance/data (see refresh)."""
         work = QWidget()
         work_layout = QVBoxLayout(work)
-        work_layout.setSpacing(8)
-        work_layout.setContentsMargins(8, 8, 8, 8)
+        work_layout.setSpacing(6)
+        work_layout.setContentsMargins(6, 6, 6, 6)
         self._dept_strip = QLabel("")
         self._dept_strip.setWordWrap(True)
         work_layout.addWidget(self._dept_strip)
         cols = QHBoxLayout()
-        cols.setSpacing(8)
-        left = QVBoxLayout(); left.setSpacing(8)
-        right = QVBoxLayout(); right.setSpacing(8)
+        cols.setSpacing(6)
+        left = QVBoxLayout(); left.setSpacing(6)
+        right = QVBoxLayout(); right.setSpacing(6)
         self._build_assignment_section(left)
         self._build_beats_section(left)
         self._build_suggestions_section(right)
@@ -1065,7 +1096,10 @@ class ScoutingScreen(BaseScreen):
 
     def _build_assignment_section(self, layout):
         assign_box = QGroupBox("Active Assignments")
+        self._assign_box = assign_box
         assign_layout = QVBoxLayout(assign_box)
+        assign_layout.setSpacing(5)
+        assign_layout.setContentsMargins(8, 6, 8, 6)
         assign_btn_row = QHBoxLayout()
         new_btn = QPushButton("＋ New Assignment")
         new_btn.setObjectName("primary-btn")
@@ -1088,6 +1122,10 @@ class ScoutingScreen(BaseScreen):
         assign_layout.addLayout(assign_btn_row)
         self._assign_list = QListWidget()
         self._assign_list.setWordWrap(True)
+        self._assign_list.setSpacing(1)
+        # Capped: an empty panel is a short, useful list — not a
+        # giant void. Long lists scroll inside the cap.
+        self._assign_list.setMaximumHeight(248)
         self._assign_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         # Right-click a live assignment to cancel it (mainline parity with
         # ProfessionalScoutingView._on_assignment_right_click).
@@ -1099,11 +1137,14 @@ class ScoutingScreen(BaseScreen):
 
     def _build_beats_section(self, layout):
         beat_box = QGroupBox("Regional Beats")
+        self._beat_box = beat_box
         beat_layout = QVBoxLayout(beat_box)
+        beat_layout.setSpacing(5)
+        beat_layout.setContentsMargins(8, 6, 8, 6)
         beat_note = QLabel(
-            "Scouts on a regional beat file reports on prospects "
-            "from that region every day.")
-        style_text(beat_note, "muted2", 12)
+            "Beat scouts file reports on that region's prospects "
+            "every day.")
+        style_text(beat_note, "muted2", 11.5)
         beat_layout.addWidget(beat_note)
         beat_btn_row = QHBoxLayout()
         beat_btn = QPushButton("Assign Regional Beat")
@@ -1114,6 +1155,8 @@ class ScoutingScreen(BaseScreen):
         beat_layout.addLayout(beat_btn_row)
         self._beat_list = QListWidget()
         self._beat_list.setWordWrap(True)
+        self._beat_list.setSpacing(1)
+        self._beat_list.setMaximumHeight(248)
         self._beat_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         beat_layout.addWidget(self._beat_list)
         layout.addWidget(beat_box)
@@ -1127,11 +1170,14 @@ class ScoutingScreen(BaseScreen):
         value tips (trade_market.refresh_scout_suggestions).
         """
         sugg_box = QGroupBox("Scout Suggestions")
+        self._suggest_box = sugg_box
         sugg_layout = QVBoxLayout(sugg_box)
+        sugg_layout.setSpacing(5)
+        sugg_layout.setContentsMargins(8, 6, 8, 6)
         sugg_note = QLabel(
-            "Trade-target tips from your scouts. Hit Refresh Suggestions "
-            "to ask them for new value tips.")
-        style_text(sugg_note, "muted2", 12)
+            "Trade-target tips from your scouts — Refresh asks for "
+            "new value tips.")
+        style_text(sugg_note, "muted2", 11.5)
         sugg_note.setWordWrap(True)
         sugg_layout.addWidget(sugg_note)
         sugg_btn_row = QHBoxLayout()
@@ -1143,6 +1189,8 @@ class ScoutingScreen(BaseScreen):
         sugg_layout.addLayout(sugg_btn_row)
         self._suggest_list = QListWidget()
         self._suggest_list.setWordWrap(True)
+        self._suggest_list.setSpacing(1)
+        self._suggest_list.setMaximumHeight(248)
         self._suggest_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         sugg_layout.addWidget(self._suggest_list)
         layout.addWidget(sugg_box)
@@ -1188,12 +1236,15 @@ class ScoutingScreen(BaseScreen):
                 context="scouting/load_suggestions") or []
         for e in entries:
             try:
-                name = e.get("player_name", "?")
-                notes = e.get("notes", "") or ""
+                name = _humanize(e.get("player_name", "?"))
+                notes = _humanize(e.get("notes", "") or "")
                 self._suggest_list.addItem(
                     f"{name} — {notes}" if notes else name)
             except Exception:
                 continue
+        if getattr(self, "_suggest_box", None) is not None:
+            self._suggest_box.setTitle(
+                f"Scout Suggestions ({len(entries)})")
         if not entries:
             self._suggest_list.addItem(
                 "No suggestions yet — hit Refresh Suggestions and "
@@ -1221,12 +1272,35 @@ class ScoutingScreen(BaseScreen):
                     self._suggest_list.addItem(
                         f"{len(scouts)} scouts on staff; assignments "
                         f"and beats sharpen every estimate they file.")
+                # Fill the panel with the best unscouted targets
+                # instead of leaving a void under four tip rows.
+                team = _user_team(self.game)
+                gm = _resolve_gm(self.game)
+                league = safe_call(lambda: gm.league, None,
+                                   context="scouting/empty_suggest")
+                pool = list(getattr(league, "draft_prospects", None)
+                            or []) if league else []
+                if pool:
+                    self._suggest_list.addItem(
+                        "Top unscouted targets (scout estimates):")
+                    pool.sort(key=lambda p: ovr_estimate(p, team)[1],
+                              reverse=True)
+                    for p in pool[:6]:
+                        self._suggest_list.addItem(
+                            f"  {_humanize(getattr(p, 'full_name', '?'))}"
+                            f" · {_pos_str(p)} · age "
+                            f"{getattr(p, 'age', '?')} · OVR est. "
+                            f"{ovr_estimate(p, team)[0]} · POT "
+                            f"{pot_band(p, team)[0]}")
             except Exception:
                 pass
 
     def _build_reports_section(self, layout):
         report_box = QGroupBox("Scouting Reports")
+        self._report_box = report_box
         report_layout = QVBoxLayout(report_box)
+        report_layout.setSpacing(5)
+        report_layout.setContentsMargins(8, 6, 8, 6)
         analysis_btn = QPushButton("Advanced Analysis…")
         analysis_btn.setToolTip(
             "Fog-of-war-safe breakdown of the selected report "
@@ -1236,6 +1310,8 @@ class ScoutingScreen(BaseScreen):
         report_layout.addWidget(analysis_btn)
         self._report_list = QListWidget()
         self._report_list.setWordWrap(True)
+        self._report_list.setSpacing(1)
+        self._report_list.setMaximumHeight(248)
         self._report_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         report_layout.addWidget(self._report_list)
         layout.addWidget(report_box)
@@ -1244,6 +1320,12 @@ class ScoutingScreen(BaseScreen):
         """Tab 2: Scouting Staff."""
         staff_page = QWidget()
         staff_layout = QVBoxLayout(staff_page)
+        staff_layout.setSpacing(6)
+        staff_layout.setContentsMargins(6, 6, 6, 6)
+        self._staff_summary = QLabel("")
+        self._staff_summary.setWordWrap(True)
+        style_text(self._staff_summary, "text_soft", 12.5)
+        staff_layout.addWidget(self._staff_summary)
         self._staff_table = QTableWidget()
         self._staff_table.setColumnCount(8)
         self._staff_table.setHorizontalHeaderLabels(
@@ -1254,6 +1336,7 @@ class ScoutingScreen(BaseScreen):
         self._staff_table.setAlternatingRowColors(True)
         self._staff_table.setSortingEnabled(True)
         self._staff_table.verticalHeader().setVisible(False)
+        self._staff_table.verticalHeader().setDefaultSectionSize(24)
         from PySide6.QtWidgets import QHeaderView as _HV
         _hdr = self._staff_table.horizontalHeader()
         _hdr.setSectionResizeMode(0, _HV.Stretch)
@@ -1540,7 +1623,7 @@ class ScoutingScreen(BaseScreen):
             self._db_profile.addItem("No profile filter", None)
             for p in list_profiles():
                 tag = "★ " if p.builtin else "✎ "
-                self._db_profile.addItem(tag + p.name, p)
+                self._db_profile.addItem(tag + _humanize(p.name), p)
             if prev_name:
                 for i in range(self._db_profile.count()):
                     p = self._db_profile.itemData(i)
@@ -1807,7 +1890,7 @@ class ScoutingScreen(BaseScreen):
                 f"{c['primary']}; border-bottom:2px solid "
                 f"{c['secondary']}; border-radius:4px; padding:6px 10px;")
             self._dept_strip.setText(
-                f"<b>{getattr(team, 'team_name', '') if team else ''} "
+                f"<b>{_humanize(getattr(team, 'team_name', '')) if team else ''} "
                 f"scouting department</b>  ·  {len(scouts)} scouts"
                 f"  ·  avg ability "
                 f"{round(sum(jpas)/len(jpas)) if jpas else '—'}"
@@ -1861,18 +1944,21 @@ class ScoutingScreen(BaseScreen):
                 context="scouting/estimate_eta")
             eta = "complete" if days == 0 else (f"~{days}d" if days else "—")
             item = QListWidgetItem(
-                f"{sname} → {pname} · ETA {eta} · "
-                f"{views} viewings · accuracy {acc}")
+                f"{_humanize(sname)} → {_humanize(pname)} · ETA {eta} · "
+                f"{views} viewings · accuracy {_humanize(acc)}")
             item.setData(Qt.UserRole, player)
             self._assign_list.addItem(item)
+        if getattr(self, "_assign_box", None) is not None:
+            self._assign_box.setTitle(
+                f"Active Assignments "
+                f"({len(assignments)}/{_MAX_ACTIVE_ASSIGNMENTS})")
         if not assignments:
             self._assign_list.addItem(
-                "No active assignments — pick a prospect with "
-                "＋ New Assignment and a scout builds the report "
-                "day by day.")
+                "No active assignments — ＋ New Assignment sends a "
+                "scout; the report builds day by day.")
             self._assign_list.addItem(
-                "Highest scout estimates in the draft pool right now "
-                "(ranges, not exact ratings):")
+                "Top scout estimates in the draft pool (ranges, "
+                "not exact ratings) — good first targets:")
             try:
                 gm = _resolve_gm(self.game)
                 league = safe_call(lambda: gm.league, None,
@@ -1881,11 +1967,11 @@ class ScoutingScreen(BaseScreen):
                             or []) if league else []
                 pool.sort(key=lambda p: ovr_estimate(p, team)[1],
                           reverse=True)
-                for p in pool[:6]:
+                for p in pool[:10]:
                     est = ovr_estimate(p, team)[0]
                     pot = pot_band(p, team)[0]
                     self._assign_list.addItem(
-                        f"  {getattr(p, 'full_name', '?')} · "
+                        f"  {_humanize(getattr(p, 'full_name', '?'))} · "
                         f"{_pos_str(p)} · age {getattr(p, 'age', '?')} · "
                         f"OVR est. {est} · POT {pot}")
             except Exception:
@@ -1903,23 +1989,35 @@ class ScoutingScreen(BaseScreen):
             region = getattr(s, "region", None) or getattr(s, "beat", None)
             if region:
                 sname = getattr(s, "full_name", getattr(s, "name", "?"))
-                self._beat_list.addItem(f"{sname}: {region}")
+                self._beat_list.addItem(
+                    f"{_humanize(sname)}: {_humanize(region)}")
                 beats += 1
+        if getattr(self, "_beat_box", None) is not None:
+            self._beat_box.setTitle(f"Regional Beats ({beats})")
         if not beats:
             self._beat_list.addItem(
-                "No regional beats assigned — a beat scout files "
-                "reports on that region's prospects every day.")
-            for s in staff:
-                role = str(getattr(getattr(s, "role", None), "value",
-                                   getattr(s, "role", "") or ""))
-                if "scout" in role.lower():
-                    self._beat_list.addItem(
-                        f"  {getattr(s, 'full_name', getattr(s, 'name', '?'))}"
-                        f" · ability "
-                        f"{int(getattr(s, 'judging_player_ability', 0) or 0)}"
-                        f" · potential "
-                        f"{int(getattr(s, 'judging_player_potential', 0) or 0)}"
-                        " · no beat")
+                "No beats assigned. Idle scouts, sharpest first — "
+                "Assign Regional Beat puts one to work:")
+            idle = [s for s in staff if "scout" in str(
+                getattr(getattr(s, "role", None), "value",
+                        getattr(s, "role", "") or "")).lower()]
+            idle.sort(key=lambda s: -int(
+                getattr(s, "judging_player_ability", 0) or 0))
+            for s in idle:
+                self._beat_list.addItem(
+                    f"  {_humanize(getattr(s, 'full_name', getattr(s, 'name', '?')))}"
+                    f" · ability "
+                    f"{int(getattr(s, 'judging_player_ability', 0) or 0)}"
+                    f" · potential "
+                    f"{int(getattr(s, 'judging_player_potential', 0) or 0)}"
+                    " · no beat")
+            self._beat_list.addItem(
+                f"Beat coverage: 0 of {len(idle)} scouts assigned.")
+            half = (len(BeatDialog.REGIONS) + 1) // 2
+            self._beat_list.addItem(
+                "Regions: " + " · ".join(BeatDialog.REGIONS[:half]))
+            self._beat_list.addItem(
+                "          " + " · ".join(BeatDialog.REGIONS[half:]))
 
     def _refresh_reports(self, team, by_id):
         """Scouting reports; each row carries (player, report) for the
@@ -1936,14 +2034,18 @@ class ScoutingScreen(BaseScreen):
             acc = getattr(r, "accuracy", "?")
             viewings = getattr(r, "viewings", 0)
             item = QListWidgetItem(
-                f"{pname} — accuracy {acc} ({viewings} viewings)")
+                f"{_humanize(pname)} — accuracy {_humanize(acc)} "
+                f"({viewings} viewings)")
             item.setData(Qt.UserRole, (player, r))
             self._report_list.addItem(item)
+        if getattr(self, "_report_box", None) is not None:
+            self._report_box.setTitle(
+                f"Scouting Reports ({len(reports)})")
         if not reports:
             self._report_list.addItem(
-                "No scouting reports yet — reports appear here as "
-                "assignments and regional beats accumulate viewings, "
-                "and each viewing narrows the estimate range.")
+                "No reports yet — assignments and beats file them "
+                "as viewings accumulate; each viewing narrows the "
+                "estimate range.")
             try:
                 gm = _resolve_gm(self.game)
                 league = safe_call(lambda: gm.league, None,
@@ -1958,9 +2060,9 @@ class ScoutingScreen(BaseScreen):
                     "Widest-open potential bands (scout lean):")
                 ranked = sorted(pool, key=lambda p: pot_band(p, team)[1],
                                 reverse=True)
-                for p in ranked[:5]:
+                for p in ranked[:8]:
                     self._report_list.addItem(
-                        f"  {getattr(p, 'full_name', '?')} · "
+                        f"  {_humanize(getattr(p, 'full_name', '?'))} · "
                         f"{_pos_str(p)} · age {getattr(p, 'age', '?')} · "
                         f"POT {pot_band(p, team)[0]} · "
                         f"OVR est. {ovr_estimate(p, team)[0]}")
@@ -1985,13 +2087,15 @@ class ScoutingScreen(BaseScreen):
             jpp = int(getattr(s, "judging_player_potential", 0) or 0)
             n_assign = sum(1 for a in assigns if a is s)
             cells = [
-                (getattr(s, "full_name", getattr(s, "name", "?")), None),
-                (str(getattr(getattr(s, "role", None), "value",
-                             getattr(s, "role", ""))), None),
+                (_humanize(getattr(s, "full_name",
+                                   getattr(s, "name", "?"))), None),
+                (_humanize(str(getattr(
+                    getattr(s, "role", None), "value",
+                    getattr(s, "role", ""))).split(".")[-1]), None),
                 (str(jpa) if jpa else "—", jpa),
                 (str(jpp) if jpp else "—", jpp),
-                (str(getattr(s, "region", None)
-                     or getattr(s, "beat", None) or "—"), None),
+                (_humanize(getattr(s, "region", None)
+                           or getattr(s, "beat", None) or "—"), None),
                 (str(n_assign), n_assign),
                 (str(getattr(s, "age", "?")),
                  int(getattr(s, "age", 0) or 0)),
@@ -2004,3 +2108,18 @@ class ScoutingScreen(BaseScreen):
                     item.setTextAlignment(Qt.AlignCenter)
                 self._staff_table.setItem(i, c, item)
         self._staff_table.setSortingEnabled(True)
+        if getattr(self, "_staff_summary", None) is not None:
+            jpas = [int(getattr(x, "judging_player_ability", 0) or 0)
+                    for x in scouts]
+            jpps = [int(getattr(x, "judging_player_potential", 0) or 0)
+                    for x in scouts]
+            on_beat = sum(1 for x in scouts
+                          if getattr(x, "region", None)
+                          or getattr(x, "beat", None))
+            self._staff_summary.setText(
+                f"<b>{len(scouts)} scouts</b> · avg ability "
+                f"{round(sum(jpas)/len(jpas)) if jpas else '—'} · "
+                f"avg potential "
+                f"{round(sum(jpps)/len(jpps)) if jpps else '—'} · "
+                f"{on_beat} on a beat · {len(assigns)} assignments "
+                f"in flight")

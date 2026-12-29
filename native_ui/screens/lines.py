@@ -15,7 +15,7 @@ Web parity (lines.html/lines.js):
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QFrame, QGridLayout, QScrollArea, QMessageBox, QDialog, QLineEdit,
-    QComboBox, QMenu, QSizePolicy,
+    QComboBox, QMenu, QSizePolicy, QLayout,
 )
 from PySide6.QtCore import Qt
 
@@ -638,6 +638,10 @@ class LinesScreen(BaseScreen):
             Qt.ScrollBarAlwaysOff)
         self._overview_host = QWidget()
         self._overview_lay = QVBoxLayout(self._overview_host)
+        # SetMinimumSize: first layout pass must size content past the
+        # viewport instead of squeezing footer panels into thin lines
+        # (hub cycle2 NOT DRESSED collapse, same root as staff/tactics).
+        self._overview_lay.setSizeConstraint(QLayout.SetMinimumSize)
         self._overview_lay.setContentsMargins(10, 8, 10, 8)
         self._overview_lay.setSpacing(4)
         self._overview_label = QLabel("Loading overview…")
@@ -1363,6 +1367,12 @@ class LinesScreen(BaseScreen):
             nl.setContentsMargins(9, 6, 9, 6)
             nt = QLabel("CHEMISTRY NOTES"); nt.setObjectName("tile-title")
             nl.addWidget(nt)
+            if not chem_notes:
+                _none = QLabel("No chemistry flags — every unit is "
+                               "in the ordinary band.")
+                _none.setWordWrap(True)
+                style_text(_none, "muted", 11)
+                nl.addWidget(_none)
             for title, sc, hook, why in chem_notes:
                 lab = QLabel(f"<b>{title}</b> — chem {sc} "
                              f"({chemistry_word(sc)}, {hook}): {why}")

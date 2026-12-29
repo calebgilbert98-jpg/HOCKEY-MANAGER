@@ -958,7 +958,71 @@ def _grade_ladder() -> list:
     return ["F", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"]
 
 
-def create_prospect(age: int = 18, 
+# Hub-footage lane C: current ability must cohere with potential grade.
+# Base attributes were dealt 24-60 for every grade (archetype modifier
+# was the only grade signal), so an A+ kid rated 48-50 -- barely above
+# the class mean of 44 -- and the top scout estimate in the pool sat in
+# the mid-60s only via belief noise. Elite prospects did not exist as
+# current players. Now each prospect is scaled to a grade/age current-
+# overall target: an 18-year-old A+ is a ~68 (NHL-depth-adjacent, the
+# Celebrini/Bedard draft-year shape), a C is ~48, an F ~36; older
+# prospects sit closer to their ceiling. Grade distribution (the
+# steady-state inflow) is untouched -- only where they start moves.
+_PROSPECT_CURRENT_AT_18 = {
+    "A+": 68.0, "A": 65.0, "A-": 62.0, "B+": 60.0, "B": 57.0,
+    "B-": 54.0, "C+": 51.0, "C": 48.0, "C-": 45.0, "D+": 42.0,
+    "D": 40.0, "F": 36.0,
+}
+
+
+def _prospect_current_target(potential, age, position) -> float:
+    base = _PROSPECT_CURRENT_AT_18.get(
+        str(potential or "C").strip().upper(), 48.0)
+    # Older prospects have closed more of the gap to their ceiling.
+    years = max(0, int(age) - 18)
+    base += min(years, 2) * 2.5 + max(0, years - 2) * 1.5
+    if age < 18:
+        base -= (18 - int(age)) * 3.0
+    if position == PlayerPosition.GOALIE:
+        base -= 3.0  # goalies resolve later (GOALIE_RAWNESS_RANGE)
+    target = random.gauss(base, 2.2)
+    return max(30.0, min(70.0, target))
+
+
+def _scale_prospect_to_target(player, target, attrs) -> None:
+    """Scale the prospect's attribute card so overall_rating() lands on
+    the grade/age target, preserving the archetype shape (signature
+    attributes stay signature). Bounded nudge loop verifies the actual
+    overall, mirroring database_generator._scale_player_to_overall."""
+    from player_generator import compress_attribute as _comp
+    cur = max(1, int(player.overall_rating()))
+    if cur == int(round(target)):
+        return
+    scale = float(target) / cur
+    for attr in attrs:
+        v = getattr(player, attr, None)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        setattr(player, attr, _comp(v * scale))
+    for _ in range(12):
+        cur = int(player.overall_rating())
+        if abs(cur - target) < 0.6:
+            break
+        step = 1 if cur < target else -1
+        moved = False
+        for attr in attrs:
+            v = getattr(player, attr, None)
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            nv = int(v) + step
+            if 1 <= nv <= 97:
+                setattr(player, attr, nv)
+                moved = True
+        if not moved:
+            break
+
+
+def create_prospect(age: int = 18,
                    position: Optional[PlayerPosition] = None, 
                    potential: Optional[str] = None,
                    nationality: Optional[str] = None,
@@ -1181,6 +1245,44 @@ def create_prospect(age: int = 18,
         _rs.deal_generation_blend(player, tilt=personality_tilt)
     except Exception:
         pass
+
+    # Coherent current ability (hub-footage lane C): scale the card to
+    # the grade/age target so elite prospects are elite NOW (top of the
+    # pool ~68-70 true, scout estimate in the high 60s/low 70s) and a
+    # low-grade kid is visibly raw. Off-position families are pinned
+    # low first so scaling never deals a skater goaltending or a goalie
+    # a shot (constructor defaults are adult 50-90 fallbacks).
+    if position == PlayerPosition.GOALIE:
+        for _attr in ('shooting', 'shooting_accuracy', 'shooting_power',
+                      'wristshot', 'slapshot', 'one_timer', 'backhand',
+                      'faceoffs', 'faceoff_wins', 'deflections',
+                      'screen_shots'):
+            setattr(player, _attr, get_base_attribute_value(20, 45))
+        _scale_attrs = list(_PROSPECT_BASE_ATTRS) + [
+            'goaltending', 'reflexes', 'positioning', 'rebound_control',
+            'puck_handling', 'glove_hand', 'stick_side',
+            'breakaway_skill']
+    else:
+        for _attr in ('goaltending', 'reflexes', 'rebound_control',
+                      'glove_hand', 'stick_side', 'breakaway_skill'):
+            setattr(player, _attr, get_base_attribute_value(20, 45))
+        _scale_attrs = list(_PROSPECT_BASE_ATTRS)
+        if position != PlayerPosition.CENTER:
+            # Wings/D take the odd draw, never centre-grade faceoffs.
+            player.faceoffs = min(player.faceoffs, 55)
+            player.faceoff_wins = min(player.faceoff_wins, 55)
+            _scale_attrs = [a for a in _scale_attrs
+                            if a not in ('faceoffs', 'faceoff_wins')]
+    _scale_prospect_to_target(
+        player, _prospect_current_target(potential, age, position),
+        _scale_attrs)
+    if position != PlayerPosition.GOALIE:
+        for _attr in ('offensive_positioning', 'defensive_positioning'):
+            _v = getattr(player, _attr, None)
+            if isinstance(_v, (int, float)):
+                from player_generator import compress_attribute as _comp2
+                setattr(player, _attr, _comp2(
+                    _v * max(0.7, min(1.5, player.overall_rating() / 48.0))))
 
     # Calculate draft ranking for later sorting
     player.draft_ranking = calculate_draft_ranking(player)

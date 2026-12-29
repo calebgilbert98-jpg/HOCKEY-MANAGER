@@ -60,12 +60,12 @@ CONTRACT_VALUES = {
 # pushed past the gate by a bidding war, and how far past it they go.
 # Summer 2026 proved the ceiling is aspirational: Kaprizov's $17M (16.35%
 # of the cap) and Celebrini's $18.8M reset what a franchise player costs.
-ABOVE_MARKET_SHARE = 0.22
-ABOVE_MARKET_BUMP = (1.05, 1.12)
+ABOVE_MARKET_SHARE = 0.15
+ABOVE_MARKET_BUMP = (1.03, 1.08)
 # Superstars get a wider war range: the record deals (Makar $20.4M,
 # Celebrini $18.8M, Carlsson $18M, Kaprizov $17M) all came from bidding
 # wars pushing 10-25% past the top of the gate.
-ABOVE_MARKET_BUMP_STAR = (1.05, 1.18)
+ABOVE_MARKET_BUMP_STAR = (1.04, 1.12)
 # Just under the CBA max (20% of the $104M cap = $20.8M).
 ABOVE_MARKET_CEILING = 20500000
 
@@ -436,20 +436,29 @@ class PlayerGenerator:
             except Exception:
                 pass
 
-        # Calculate salary based on overall rating. Star tiers normalize
-        # within their own overall band so franchise players spread across
-        # the gate instead of all pinning at the max.
-        if contract_type in ("SUPERSTAR", "PREMIUM") or (
-                contract_type == "STANDARD" and overall >= 80):
-            # One continuous star curve (Lane C 2026-12-29): the old
-            # gates jumped $6.5M (84.9 STANDARD max) -> $9.75M (85
-            # PREMIUM) -> $14.8M (90 SUPERSTAR), so perceived noise
-            # near a gate swung AAV by millions. Anchors keep the
-            # established money (87 ~$9M, 92 ~$14M, 99 ~$19M) with
-            # no cliff; category still sets term/clauses.
-            _pts = [(80, 5.2), (82, 5.9), (84, 6.6), (85, 7.6),
-                    (87, 9.9), (89, 11.4),
-                    (90, 12.6), (92, 15.2), (95, 17.8), (99, 19.5)]
+        # Contract length first: term is a pricing input (below), so it
+        # is dealt before the money, not after.
+        contract_length = _rng.choice(contract_info["years"])
+
+        # One continuous salary curve in pricing overall (hub-footage
+        # lane C). The star curve already removed the 85/90 gate cliffs;
+        # bridge/veteran categories still priced off their own ranges,
+        # so a 78-OVR player halved his money on his 33rd birthday
+        # (STANDARD ~$5.1M -> VETERAN ~$3.0M) and a bridge kid jumped
+        # at 26. Every non-ELC/AHL category now prices off the same
+        # curve; category sets term/two-way/clauses only, age and term
+        # enter as smooth factors. Anchors keep the established money
+        # (80 ~$5.2M, 85 ~$7.6M, 87 ~$9.9M, 92 ~$15.2M, 99 ~$19.5M).
+        _pts = [(57, 1.0), (65, 2.57), (70, 3.55), (75, 4.3),
+                (78, 4.85), (80, 5.2), (82, 5.9), (84, 6.6), (85, 7.6),
+                (87, 9.9), (89, 11.4), (90, 12.6), (92, 15.2),
+                (95, 17.8), (99, 19.5)]
+        if contract_type in ("ENTRY_LEVEL", "AHL"):
+            salary_factor = (overall - 57) / 28
+            salary_factor = max(0, min(1, salary_factor))
+            salary_range = contract_info["max"] - contract_info["min"]
+            base_salary = contract_info["min"] + (salary_range * salary_factor)
+        else:
             _o = max(_pts[0][0], min(_pts[-1][0], overall))
             base_salary = _pts[-1][1] * 1_000_000
             for (_x0, _y0), (_x1, _y1) in zip(_pts, _pts[1:]):
@@ -457,18 +466,31 @@ class PlayerGenerator:
                     base_salary = (_y0 + (_y1 - _y0) * (_o - _x0)
                                    / (_x1 - _x0)) * 1_000_000
                     break
-        else:
-            salary_factor = (overall - 57) / 28  # Normalize to 0-1 range
-            salary_factor = max(0, min(1, salary_factor))
-            salary_range = contract_info["max"] - contract_info["min"]
-            base_salary = contract_info["min"] + (salary_range * salary_factor)
+            if contract_type == "BRIDGE":
+                base_salary *= 0.88  # RFA bridge discount, no cliff at 26
+            # Smooth age factor: prime money through 31, then a gentle
+            # decline -- never a birthday cliff.
+            if age >= 37:
+                base_salary *= 0.82
+            elif age >= 32:
+                base_salary *= 1.0 - 0.03 * (age - 31)
+            # Term factor: buying UFA years from a prime player costs a
+            # little more per year; term risk on an older player is
+            # paid for with a lower AAV.
+            if age <= 31:
+                base_salary *= max(0.98, min(1.032,
+                                             1.0 + 0.008 * (contract_length - 4)))
+            elif contract_length > 2:
+                base_salary *= 1.0 - 0.012 * (contract_length - 2)
 
-        # Add some randomness (tighter for star curve so the
-        # established money floors hold: 87 >= $9M, 92 >= $14M)
-        variation = (_rng.uniform(0.93, 1.10)
+        # Add some randomness (hub-footage lane C: tightened -- the old
+        # 0.93-1.10 star variation plus a 22% above-market bump stacked
+        # on perceived-pricing noise to invert 83-OVR $9.4M over 89-OVR
+        # $8.4M; floors 87 >= $9M, 92 >= $14M still hold)
+        variation = (_rng.uniform(0.96, 1.07)
                      if contract_type in ("PREMIUM", "SUPERSTAR")
                      or (contract_type == "STANDARD" and overall >= 80)
-                     else _rng.uniform(0.85, 1.15))
+                     else _rng.uniform(0.90, 1.10))
         final_salary = int(base_salary * variation)
 
         # Above-market inflation: bidding wars push a share of star deals
@@ -483,7 +505,8 @@ class PlayerGenerator:
         ceiling = (ABOVE_MARKET_CEILING
                    if contract_type in ("PREMIUM", "SUPERSTAR")
                    or (contract_type == "STANDARD" and overall >= 80)
-                   else contract_info["max"])
+                   else contract_info["max"] if contract_type in
+                   ("ENTRY_LEVEL", "AHL") else ABOVE_MARKET_CEILING)
         # Star floor is the smooth curve, not the old gate minimum
         # (PREMIUM min $9M / SUPERSTAR min $14M re-created the cliff
         # the curve removed: 84.9 -> $6.5M, 85 -> $9M).
@@ -493,9 +516,6 @@ class PlayerGenerator:
 
         # Round to nearest 25k
         final_salary = round(final_salary / 25000) * 25000
-
-        # Contract length
-        contract_length = _rng.choice(contract_info["years"])
 
         # Two-way structure: kids and minor-leaguers sign two-way deals.
         # Everyone else is one-way.

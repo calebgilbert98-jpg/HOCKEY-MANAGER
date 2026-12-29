@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QFrame, QScrollArea, QDialog, QComboBox, QMessageBox, QGridLayout,
     QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView,
-    QLineEdit, QSpinBox, QFormLayout,
+    QLineEdit, QSpinBox, QFormLayout, QLayout,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -36,6 +36,22 @@ _safe = safe_call
 # Helpers (web_ui/screens/staff.py + staff_detail.py parity)
 # ----------------------------------------------------------------------
 
+_ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
+             "gm": "GM"}
+
+
+def _humanize(value):
+    """Display label for a raw engine key/value: never show snake_case
+    (``HEAD_COACH`` -> "Head Coach"). Human text passes through."""
+    text = str(value or "").strip()
+    if "_" not in text:
+        return text
+    if " " in text:
+        return text.replace("_", " ")
+    return " ".join(_ACRONYMS.get(part.lower(), part.capitalize())
+                    for part in text.split("_") if part)
+
+
 def _staff_name(s):
     name = safe_call(lambda: getattr(s, "full_name", None), None, context='staff full_name')
     if name:
@@ -46,11 +62,15 @@ def _staff_name(s):
 
 
 def _staff_role_value(s):
-    """Display role string, e.g. 'Head Coach'."""
+    """Display role string, e.g. 'Head Coach' (never 'HEAD_COACH')."""
     role = getattr(s, "role", None)
     if role is None:
         return "Staff"
-    return safe_call(lambda: getattr(role, "value", None) or str(role), "Staff", context='staff role value')
+    raw = safe_call(lambda: getattr(role, "value", None) or str(role),
+                    "Staff", context='staff role value')
+    # Enum str() can leak "StaffRole.HEAD_COACH"; keep the tail.
+    raw = str(raw).split(".")[-1]
+    return _humanize(raw) or "Staff"
 
 
 def _staff_role_name(s):
@@ -540,7 +560,14 @@ class StaffScreen(BaseScreen):
         scroll.setFrameShape(QFrame.NoFrame)
         inner = QWidget()
         lay = QVBoxLayout(inner)
-        lay.setSpacing(12)
+        # SetMinimumSize: inner's minimum tracks content, so the
+        # scroll area sizes it past the viewport on the FIRST layout
+        # pass. Without it the first frame squeezed all 31 staff
+        # cards into the viewport as thin invisible lines (hub
+        # cycle1) until a second event turn resized the content.
+        lay.setSizeConstraint(QLayout.SetMinimumSize)
+        lay.setSpacing(8)
+        lay.setContentsMargins(8, 8, 8, 8)
         scroll.setWidget(inner)
         return scroll, lay
 
@@ -660,9 +687,11 @@ class StaffScreen(BaseScreen):
             lay.addWidget(header)
 
             grid = QGridLayout()
-            grid.setSpacing(10)
+            grid.setSpacing(8)
+            for c in range(4):
+                grid.setColumnStretch(c, 1)
             for i, s in enumerate(members):
-                grid.addWidget(self._staff_card(s), i // 3, i % 3)
+                grid.addWidget(self._staff_card(s), i // 4, i % 4)
             lay.addLayout(grid)
         lay.addStretch()
         # Prune cards for staff no longer on the team.
@@ -695,9 +724,12 @@ class StaffScreen(BaseScreen):
     def _make_staff_card(self, s):
         card = QFrame()
         card.setObjectName("tile")
+        # Compact card: capped height so a role group reads as a
+        # dense grid, not a wall of giant tiles.
+        card.setMaximumHeight(132)
         v = QVBoxLayout(card)
-        v.setContentsMargins(12, 10, 12, 10)
-        v.setSpacing(6)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.setSpacing(4)
 
         rating = int(safe_call(lambda: getattr(s, "overall_rating", 0), 0, context='card overall_rating') or 0)
         color = _rating_color(rating)
@@ -705,14 +737,14 @@ class StaffScreen(BaseScreen):
         # Header: rating badge + name/sub
         head = QHBoxLayout()
         badge = QLabel(str(rating))
-        style_text(badge, color, 26, 900, extra="min-width: 40px;")
+        style_text(badge, color, 20, 900, extra="min-width: 34px;")
         badge.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
         head.addWidget(badge)
 
         name_col = QVBoxLayout()
         name_col.setSpacing(0)
-        name_lbl = QLabel(_staff_name(s))
-        style_text(name_lbl, "accent_light", 15, 700, extra="text-decoration: underline;")
+        name_lbl = QLabel(_humanize(_staff_name(s)))
+        style_text(name_lbl, "accent_light", 13.5, 700, extra="text-decoration: underline;")
         name_lbl.setCursor(Qt.PointingHandCursor)
         name_lbl.setToolTip("Open staff profile")
         name_lbl.mousePressEvent = left_click(
@@ -721,41 +753,46 @@ class StaffScreen(BaseScreen):
         age = safe_call(lambda: getattr(s, "age", 0), 0, context='card age') or 0
         nat = safe_call(lambda: getattr(s, "nationality", ""), "", context='card nationality') or ""
         sub = " · ".join(x for x in
-                         ([f"Age {age}"] if age else []) + ([nat] if nat
-                                                           else []))
+                         ([f"Age {age}"] if age else [])
+                         + ([_humanize(nat)] if nat else []))
         sub_lbl = QLabel(sub or _staff_role_value(s))
-        style_text(sub_lbl, "muted2", 12)
+        style_text(sub_lbl, "muted2", 11.5)
         name_col.addWidget(sub_lbl)
         head.addLayout(name_col, 1)
         v.addLayout(head)
 
-        # Rating bar
+        # Rating bar: fixed width so bars compare across cards
+        # instead of stretching with the card.
+        bar_row = QHBoxLayout()
+        bar_row.setSpacing(6)
         bar = QProgressBar()
         bar.setRange(0, 100)
         bar.setValue(min(100, max(0, rating)))
         bar.setTextVisible(False)
-        bar.setFixedHeight(6)
+        bar.setFixedSize(140, 6)
         bar.setStyleSheet(
             f"QProgressBar {{ background-color: {TOKENS['surface']}; border: none;"
             " border-radius: 3px; }"
             f"QProgressBar::chunk {{ background-color: {color};"
             " border-radius: 3px; }")
-        v.addWidget(bar)
+        bar_row.addWidget(bar)
+        bar_row.addStretch(1)
+        v.addLayout(bar_row)
 
         # Meta
         morale = safe_call(lambda: getattr(s, "morale", "—"), "—", context='card morale')
         exp = safe_call(lambda: getattr(s, "experience", "—"), "—", context='card experience')
         sal = _fmt_salary(safe_call(lambda: getattr(s, "salary", 0), 0, context='card salary'))
         meta = QLabel(
-            f"<span style='color:{TOKENS["muted2"]}'>Morale</span> <b>{morale}</b>"
+            f"<span style='color:{TOKENS["muted2"]}'>Morale</span> <b>{_humanize(morale)}</b>"
             f" &nbsp; <span style='color:{TOKENS["muted2"]}'>Exp</span> <b>{exp}y</b>"
             f" &nbsp; <span style='color:{TOKENS["muted2"]}'>Salary</span> <b>{sal}</b>")
-        style_text(meta, "text_soft", 12)
+        style_text(meta, "text_soft", 11.5)
         v.addWidget(meta)
 
         # Actions
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(6)
         negotiate_btn = QPushButton("Negotiate")
         negotiate_btn.setCursor(Qt.PointingHandCursor)
         negotiate_btn.setToolTip(
@@ -779,6 +816,8 @@ class StaffScreen(BaseScreen):
         # (mainline parity: rivalries are declared from an OPPOSING
         # staffer's card, e.g. the Morale window's opposing-staff
         # popup). A button here would be dead, misleading UI.
+        for _b in (negotiate_btn, reassign_btn, release_btn):
+            _b.setFixedHeight(26)
         row.addWidget(negotiate_btn)
         row.addWidget(reassign_btn)
         row.addWidget(release_btn)
@@ -840,8 +879,9 @@ class StaffScreen(BaseScreen):
         """Clickable name + dim detail line."""
         box = QVBoxLayout()
         box.setSpacing(0)
-        name_lbl = QLabel(f"<b>{_staff_name(s)}</b>")
-        style_text(name_lbl, "accent_light", 13, None, extra="text-decoration: underline;")
+        box.setContentsMargins(0, 0, 0, 0)
+        name_lbl = QLabel(f"<b>{_humanize(_staff_name(s))}</b>")
+        style_text(name_lbl, "accent_light", 12.5, None, extra="text-decoration: underline;")
         name_lbl.setCursor(Qt.PointingHandCursor)
         name_lbl.setToolTip("Open staff profile")
         name_lbl.mousePressEvent = left_click(
@@ -875,9 +915,9 @@ class StaffScreen(BaseScreen):
                 frame = QFrame()
                 frame.setObjectName("tile")
                 fl = QVBoxLayout(frame)
-                fl.setContentsMargins(12, 8, 12, 8)
-                fl.setSpacing(4)
-                rl = QLabel(role_lbl)
+                fl.setContentsMargins(10, 6, 10, 6)
+                fl.setSpacing(2)
+                rl = QLabel(_humanize(role_lbl))
                 style_text(rl, "text_soft", 12, 700)
                 fl.addWidget(rl)
                 if kind == "person":
@@ -961,7 +1001,7 @@ class StaffScreen(BaseScreen):
                 row = QWidget()
                 rl = QHBoxLayout(row)
                 rl.setContentsMargins(0, 2, 0, 2)
-                nm = QLabel(f"<b>{_staff_name(s)}</b>")
+                nm = QLabel(f"<b>{_humanize(_staff_name(s))}</b>")
                 style_text(nm, "accent_light", None, None, extra="text-decoration: underline;")
                 nm.setCursor(Qt.PointingHandCursor)
                 nm.mousePressEvent = left_click(
@@ -973,7 +1013,7 @@ class StaffScreen(BaseScreen):
                     f"OVR · "
                     f"{safe_call(lambda: getattr(s, 'experience', '?'), '?', context='report row experience')}y · "
                     f"{_fmt_money(safe_call(lambda: getattr(s, 'salary', 0), 0, context='report row salary'))} "
-                    f"· {years}y left · {_staff_status(s)}")
+                    f"· {years}y left · {_humanize(_staff_status(s))}")
                 style_text(detail, "muted2", 12)
                 rl.addWidget(detail, 1)
                 lay.addWidget(row)
@@ -989,7 +1029,7 @@ class StaffScreen(BaseScreen):
                 years = int(safe_call(lambda: getattr(s, "contract_years", 0),
                                   0, context='report row contract_years') or 0)
                 row = QLabel(
-                    f"• <b>{_staff_name(s)}</b> "
+                    f"• <b>{_humanize(_staff_name(s))}</b> "
                     f"<span style='color:{TOKENS["muted2"]}'>{_staff_role_value(s)} — "
                     f"{years} year{'s' if years != 1 else ''} remaining</span>")
                 lay.addWidget(row)
@@ -1230,8 +1270,8 @@ class StaffScreen(BaseScreen):
         card = QFrame()
         card.setObjectName("tile")
         v = QVBoxLayout(card)
-        v.setContentsMargins(12, 10, 12, 10)
-        v.setSpacing(8)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.setSpacing(6)
         head = QLabel("THE BENCH — RANKED BY EFFECTIVENESS")
         head.setObjectName("section-subheader")
         v.addWidget(head)
@@ -1253,7 +1293,8 @@ class StaffScreen(BaseScreen):
             QHeaderView.Stretch)
         for i, r in enumerate(rows):
             drift = r["effect"] - r["prowess"]
-            vals = [r["name"], r["specialty"].title(),
+            vals = [_humanize(r["name"]),
+                    _humanize(r["specialty"]).title(),
                     f"{r['prowess']:.0f}", f"{r['effect']:.0f}",
                     self._asst_form_text(drift)]
             for j, t in enumerate(vals):
@@ -1275,25 +1316,26 @@ class StaffScreen(BaseScreen):
         card = QFrame()
         card.setObjectName("tile")
         v = QVBoxLayout(card)
-        v.setContentsMargins(12, 10, 12, 10)
-        v.setSpacing(6)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.setSpacing(4)
 
         drift = r["effect"] - r["prowess"]
         head = QHBoxLayout()
         badge = QLabel(f"{r['effect']:.0f}")
-        style_text(badge, _rating_color(r['effect']), 26, 900, extra="min-width: 40px;")
+        style_text(badge, _rating_color(r['effect']), 20, 900, extra="min-width: 34px;")
         head.addWidget(badge)
         ncol = QVBoxLayout()
         ncol.setSpacing(0)
-        title = f"{r['name']}  —  {r['specialty'].title()} assistant"
+        title = (f"{_humanize(r['name'])}  —  "
+                 f"{_humanize(r['specialty']).title()} assistant")
         if r["icon"]:
             title += "  ★ franchise icon"
         name_lbl = QLabel(title)
-        style_text(name_lbl, "text_strong", 15, 700)
+        style_text(name_lbl, "text_strong", 13.5, 700)
         ncol.addWidget(name_lbl)
         sub = (f"Prowess {r['prowess']:.0f} · Effectiveness "
                f"{r['effect']:.0f} · Form {self._asst_form_text(drift)} "
-               f"· {r['role']}")
+               f"· {_humanize(r['role'])}")
         sub_lbl = QLabel(sub)
         style_text(sub_lbl, "muted2", 12)
         ncol.addWidget(sub_lbl)
@@ -1328,14 +1370,14 @@ class StaffScreen(BaseScreen):
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         for i, (pname, pts, label) in enumerate(
                 sorted(terms, key=lambda t: -abs(t[1]))):
-            name_item = QTableWidgetItem(pname)
+            name_item = QTableWidgetItem(_humanize(pname))
             delta_item = QTableWidgetItem(f"{pts:+.1f}")
             delta_item.setTextAlignment(Qt.AlignCenter)
             delta_item.setForeground(
                 QColor(TOKENS["good"]) if pts >= 0 else QColor(TOKENS["danger"]))
             why = label.replace(r["name"], "").strip(" :()-") or label
-            why_item = QTableWidgetItem(why or label)
-            why_item.setToolTip(label)
+            why_item = QTableWidgetItem(_humanize(why or label))
+            why_item.setToolTip(_humanize(label))
             table.setItem(i, 0, name_item)
             table.setItem(i, 1, delta_item)
             table.setItem(i, 2, why_item)
@@ -1889,14 +1931,14 @@ class _ReassignDialog(QDialog):
         title = QLabel(f"Reassign {name}")
         title.setObjectName("dialog-title")
         lay.addWidget(title)
-        sub = QLabel(f"Current role: {current_value}")
+        sub = QLabel(f"Current role: {_humanize(current_value)}")
         style_text(sub, "muted2", 13)
         lay.addWidget(sub)
 
         lay.addWidget(QLabel("New role"))
         self._combo = QComboBox()
         for rname, rlabel in roles:
-            self._combo.addItem(rlabel, rname)
+            self._combo.addItem(_humanize(rlabel), rname)
             if rname == current_name or rlabel == current_value:
                 idx = self._combo.count() - 1
                 self._combo.model().item(idx).setEnabled(False)

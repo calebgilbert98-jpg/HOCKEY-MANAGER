@@ -1595,16 +1595,27 @@ class DatabaseGenerator:
             "Lopez", "Mitchell", "Nelson", "Parker", "Perez", "Phillips", "Roberts", "Turner", "Walker"
         ]
 
-        # Minor-league staff: every club's AHL affiliate gets a head coach,
-        # two assistants, and a GM running the farm. They count against the
-        # staff budget and can only be approached by other clubs in the
-        # offseason (real-world rule).
+        # Minor-league staff: every club's AHL affiliate gets a bench
+        # boss, two assistants, and a GM running the farm. They count
+        # against the staff budget and can only be approached by other
+        # clubs in the offseason (real-world rule).
+        # Hub-footage lane C: the farm bench boss is an ASSOCIATE coach
+        # (assignment="ahl"), never a second HEAD_COACH -- a club has
+        # exactly one head coach, and every org chart / unique-role
+        # guard in the game reads role, not assignment. Consumers that
+        # need the farm boss look for associate+ahl
+        # (reputation_system._ahl_coach_of).
+        # Same rule for the front office (hub cycle 1, staff screen
+        # showed GENERAL MANAGER (2)): the farm GM is an ASSISTANT
+        # general manager (assignment="ahl"), never a second
+        # GENERAL_MANAGER. Consumers look for AGM+ahl
+        # (reputation_system._ahl_gm_of).
         # AHL salaries are tiered by role (farm pay runs well below NHL
         # equivalents) so the full org fits the small-market staff budget.
         ahl_positions = [
-            (StaffRole.HEAD_COACH, 1, 200_000),
+            (StaffRole.ASSOCIATE_COACH, 1, 200_000),
             (StaffRole.ASSISTANT_COACH, 2, 120_000),
-            (StaffRole.GENERAL_MANAGER, 1, 150_000),
+            (StaffRole.ASSISTANT_GENERAL_MANAGER, 1, 150_000),
         ]
 
         # AHL Team objects (separate from NHL clubs): the real AHL staff
@@ -1755,20 +1766,23 @@ class DatabaseGenerator:
 
         def _tier_base():
             # Ratings spread: 15% elite, 55% solid, 30% project.
+            # (Hub-footage lane C: bases trimmed -- 85-95 elite bases
+            # dealt 98-overall free agents once attributes actually
+            # followed the tier.)
             r = random.random()
             if r < 0.15:
-                return random.randint(85, 95)  # elite: proven winners
+                return random.randint(82, 92)  # elite: proven winners
             elif r < 0.70:
-                return random.randint(65, 84)  # solid: NHL-calibre
-            return random.randint(40, 64)  # project: upside or retread
+                return random.randint(62, 81)  # solid: NHL-calibre
+            return random.randint(40, 61)  # project: upside or retread
 
         def _make(role, philosophy=""):
             base = _tier_base()
             # Age/experience cohere with tier: elites skew veteran, projects skew young.
-            if base >= 85:
+            if base >= 82:
                 age = random.randint(48, 70)
                 exp = random.randint(15, 30)
-            elif base >= 65:
+            elif base >= 62:
                 age = random.randint(38, 60)
                 exp = random.randint(8, 22)
             else:
@@ -1776,7 +1790,7 @@ class DatabaseGenerator:
                 exp = random.randint(3, 12)
 
             def _attr(bonus=0):
-                return max(1, min(99, int(random.gauss(base + bonus, 6))))
+                return max(25, min(97, int(random.gauss(base + bonus, 6))))
 
             kwargs = dict(
                 first_name=random.choice(first_names),
@@ -1801,11 +1815,16 @@ class DatabaseGenerator:
                 kwargs["gm_style"] = philosophy
 
             s = Staff(**kwargs)
-            # Nudge key attributes toward the archetype.
-            for attr, bonus in arch.items():
+            # Deal every attribute around the tier base (hub-footage
+            # lane C: _attr/base were computed but never applied, so
+            # the FA pool's elite/solid/project tiers existed only in
+            # reputation while ratings averaged out to the same
+            # 54-67 band as employed staff). Archetype bonuses ride
+            # on top of the tier, coherently.
+            from game_classes import _STAFF_ATTRS as _SA
+            for attr in _SA:
                 try:
-                    cur = getattr(s, attr, base)
-                    setattr(s, attr, max(1, min(99, int(cur + bonus))))
+                    setattr(s, attr, _attr(arch.get(attr, 0)))
                 except Exception:
                     pass
             # Reputation tracks tier.
@@ -2276,20 +2295,33 @@ class DatabaseGenerator:
         return free_agents
     
     def _generate_prospects_pool(self, count: int) -> List[Player]:
-        """Generate prospects for future drafts"""
+        """Generate prospects for future drafts.
+
+        Hub-footage lane C: this pool is the day-one draft board the
+        user actually reads, but it was dealt by _create_enhanced_player
+        with a quality dial and a potential grade rolled independently
+        -- A+ potential on a 28-32 OVR kid, and no elite current
+        prospect in the pool. It now uses the draft generator itself
+        (create_prospect: grade-coherent current ability, elite
+        prospects exist), so the future classes on the board match the
+        classes generate_draft_class deals in later years."""
+        from draft_generator import create_prospect
         prospects = []
-        
+
         for _ in range(count):
             # Draft-pool prospects: mostly 17-19 (future classes),
             # goalies at draft share (~6%, was 15%).
             age = random.choices([16, 17, 18, 19, 20],
                                  weights=[1, 6, 10, 7, 3])[0]
             position = self._get_weighted_position(goalie_share=0.06)
-            quality_modifier = random.uniform(0.55, 1.38)  # wide range; +0.12 offsets the 2026-12-24 dial cut (current ovr held, potential grades deflated separately)
-            
-            player = self._create_enhanced_player(age, position, quality_modifier)
+            # Draft year he turns 18 for (next June is 2027 on day one).
+            draft_year = 2027 + max(0, 18 - age)
+            player = create_prospect(age=age, position=position,
+                                     draft_year=draft_year)
+            if age >= 18:
+                player.contract = self._generate_contract(player, age)
             prospects.append(player)
-        
+
         return prospects
     
     def _create_enhanced_player(self, age: int, position: PlayerPosition, quality_modifier: float = 1.0) -> Player:
@@ -2672,6 +2704,38 @@ class DatabaseGenerator:
 
         player.potential_grade = random.choices(potential_grades, weights=weights)[0]
 
+        # Coherent grades (hub-footage lane C): the grade dice were
+        # independent of the quality dial, so a bottom-of-pool kid
+        # could draw A+ (cap 90) at 30 OVR while a 62-OVR prospect
+        # drew C. Cap the dealt grade at what his current ability
+        # projects to: prime-projected overall (current / age factor
+        # for the young, current for veterans) plus an age headroom.
+        # Only ever downgrades the dice; the truthful bump below still
+        # raises grades that sit under the player he already is.
+        try:
+            import potential_bands as _pb_cap
+            _ovr_now = int(player.overall_rating())
+            _proj = (_ovr_now / current_factor if age <= 29
+                     else float(_ovr_now))
+            _headroom = (16.0 if age <= 20 else 13.0 if age <= 23
+                         else 9.0 if age <= 26 else 6.0 if age <= 29
+                         else 2.0)
+            _max_cap = _proj + _headroom
+            if _pb_cap.grade_cap(player.potential_grade) > _max_cap:
+                _by_cap = sorted(
+                    (( _pb_cap.grade_cap(g), i, g) for i, g in enumerate(
+                        ["F", "D", "D+", "C-", "C", "C+", "B-", "B",
+                         "A-", "B+", "A", "A+"])))
+                _legal = [g for cap, _i, g in _by_cap if cap <= _max_cap]
+                _floor = [g for cap, _i, g in _by_cap
+                          if cap >= _ovr_now - 2]
+                player.potential_grade = (
+                    _legal[-1] if _legal and
+                    _pb_cap.grade_cap(_legal[-1]) >= _ovr_now - 2
+                    else (_floor[0] if _floor else player.potential_grade))
+        except Exception:
+            pass  # grade stays as rolled; never break generation on this
+
         # R3 (2026-10-13): truthful grades. A generated player's grade cap
         # must cover his actual overall -- otherwise the monthly
         # development engine treats him as over-potential and grinds him
@@ -2816,10 +2880,16 @@ def backfill_team_staff(league):
 
     Saves generated before the full 24-role TEAM_STAFF_TEMPLATE get every
     club topped up to the template counts and the free-agent staff pool
-    topped up to the per-role minimums. Existing staff are never removed,
-    modified, or duplicated; unique roles (GM, head coach) are never
-    doubled. Never raises -- a failed backfill just leaves the save as it
-    was.
+    topped up to the per-role minimums. Existing staff are never removed
+    or duplicated; unique roles (GM, head coach) are never doubled.
+    One normalization does modify a role: hub-footage lane C -- a club
+    has exactly one HEAD_COACH, so surplus head coaches in old saves
+    (the AHL bench boss was generated as a second HEAD_COACH) are
+    demoted to ASSOCIATE_COACH, keeping their assignment. Hub cycle 1
+    applies the same rule to the front office: exactly one
+    GENERAL_MANAGER per club, surplus GMs (the farm GM) demoted to
+    ASSISTANT_GENERAL_MANAGER, keeping their assignment. Never
+    raises -- a failed backfill just leaves the save as it was.
     """
     try:
         from game_classes import Staff, StaffRole, default_staff_budget
@@ -2853,9 +2923,10 @@ def backfill_team_staff(league):
         # AHL affiliate positions (Muck 2026-10-02): old saves may lack
         # the farm staff entirely; backfill them too.
         ahl_backfill = [
-            (StaffRole.HEAD_COACH, 1, 200_000),
+            (StaffRole.ASSOCIATE_COACH, 1, 200_000),
             (StaffRole.ASSISTANT_COACH, 2, 120_000),
-            (StaffRole.GENERAL_MANAGER, 1, 150_000),
+            # Farm GM = AGM+ahl, never a second GENERAL_MANAGER.
+            (StaffRole.ASSISTANT_GENERAL_MANAGER, 1, 150_000),
         ]
         for team in teams:
             staff = getattr(team, "staff", None)
@@ -2872,6 +2943,33 @@ def backfill_team_staff(league):
                     pass
             league_name = getattr(team, "league_name", "") or ""
             is_nhl = league_name == "National Hockey League"
+            # Exactly one head coach per club (hub-footage lane C):
+            # keep the NHL-assignment HC (else the first), demote any
+            # surplus -- the old AHL bench boss -- to associate.
+            _hcs = [s for s in staff
+                    if getattr(s, "role", None) == StaffRole.HEAD_COACH]
+            if len(_hcs) > 1:
+                _keep = next(
+                    (s for s in _hcs
+                     if str(getattr(s, "assignment", "") or "").lower()
+                     != "ahl"), _hcs[0])
+                for s in _hcs:
+                    if s is not _keep:
+                        s.role = StaffRole.ASSOCIATE_COACH
+            # Exactly one general manager per club (hub cycle 1):
+            # keep the NHL-assignment GM (else the first), demote any
+            # surplus -- the old farm GM -- to assistant GM.
+            _gms = [s for s in staff
+                    if getattr(s, "role", None)
+                    == StaffRole.GENERAL_MANAGER]
+            if len(_gms) > 1:
+                _keep = next(
+                    (s for s in _gms
+                     if str(getattr(s, "assignment", "") or "").lower()
+                     != "ahl"), _gms[0])
+                for s in _gms:
+                    if s is not _keep:
+                        s.role = StaffRole.ASSISTANT_GENERAL_MANAGER
             have = {}
             have_ahl = {}
             for s in staff:
@@ -2973,9 +3071,10 @@ def verify_all_teams_staffed(league):
     # Expected NHL complement: template counts for assignment="nhl"
     # staff plus the AHL affiliate positions for assignment="ahl".
     ahl_expected = {
-        StaffRole.HEAD_COACH: 1,
+        StaffRole.ASSOCIATE_COACH: 1,
         StaffRole.ASSISTANT_COACH: 2,
-        StaffRole.GENERAL_MANAGER: 1,
+        # Farm GM is AGM+ahl: exactly one GENERAL_MANAGER per club.
+        StaffRole.ASSISTANT_GENERAL_MANAGER: 1,
     }
     for team in teams:
         try:

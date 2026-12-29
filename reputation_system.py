@@ -3485,9 +3485,11 @@ def renounce_rivalry(league: Any, a: Any, b: Any,
 
 def _head_coach_of(team: Any) -> Optional[Any]:
     # Assignment-aware: the NHL head coach is the one behind the NHL bench.
-    # Clubs carry a separate AHL head coach (assignment="ahl"); never confuse
-    # the two. Staff with no assignment are legacy data and count as NHL.
-    # When the only head coach left is the AHL one, the NHL chair is OPEN
+    # The farm bench boss is an associate coach (assignment="ahl"), so
+    # the one HEAD_COACH is the NHL bench; legacy saves may still carry
+    # a second HEAD_COACH on the farm -- never confuse the two. Staff
+    # with no assignment are legacy data and count as NHL. When the
+    # only head coach left is the AHL one, the NHL chair is OPEN
     # (None) -- the AHL coach is not an interim.
     try:
         fallback = None
@@ -3514,24 +3516,49 @@ def _head_coach_of(team: Any) -> Optional[Any]:
 
 
 def _ahl_coach_of(team: Any) -> Optional[Any]:
-    """The club's AHL head coach (farm-team bench). None when absent."""
+    """The club's AHL bench boss (farm-team bench). None when absent.
+
+    Hub-footage lane C: the farm boss is an ASSOCIATE coach with
+    assignment="ahl" -- a club has exactly one HEAD_COACH (the NHL
+    bench). Legacy saves that still carry a second HEAD_COACH on the
+    farm are honoured as a fallback until backfill demotes him."""
     try:
+        legacy = None
         for stf in getattr(team, "staff", []) or []:
-            if "Head Coach" in str(getattr(getattr(stf, "role", None), "value", "")):
-                if str(getattr(stf, "assignment", "") or "").lower() == "ahl":
-                    return stf
+            if str(getattr(stf, "assignment", "") or "").lower() != "ahl":
+                continue
+            role_v = str(getattr(getattr(stf, "role", None), "value", ""))
+            if "Associate Coach" in role_v:
+                return stf
+            if "Head Coach" in role_v and legacy is None:
+                legacy = stf
+        return legacy
     except Exception:
         pass
     return None
 
 
 def _ahl_gm_of(team: Any) -> Optional[Any]:
-    """The club's AHL general manager. None when the chair is empty."""
+    """The club's AHL general manager. None when the chair is empty.
+
+    Hub cycle 1: the farm GM is an ASSISTANT general manager with
+    assignment="ahl" -- a club has exactly one GENERAL_MANAGER (the
+    NHL chair), mirroring the head-coach/associate rule. Legacy saves
+    that still carry a second GENERAL_MANAGER on the farm are honoured
+    as a fallback until backfill demotes him. Exact role-value match:
+    substring matching would conflate GM and AGM.
+    """
     try:
+        legacy = None
         for stf in getattr(team, "staff", []) or []:
-            if "General Manager" in str(getattr(getattr(stf, "role", None), "value", "")):
-                if str(getattr(stf, "assignment", "") or "").lower() == "ahl":
-                    return stf
+            if str(getattr(stf, "assignment", "") or "").lower() != "ahl":
+                continue
+            role_v = str(getattr(getattr(stf, "role", None), "value", ""))
+            if role_v == "Assistant General Manager":
+                return stf
+            if role_v == "General Manager" and legacy is None:
+                legacy = stf
+        return legacy
     except Exception:
         pass
     return None
@@ -3539,10 +3566,15 @@ def _ahl_gm_of(team: Any) -> Optional[Any]:
 
 def ensure_ahl_front_office(team: Any, league: Any = None,
                             date_str: str = "") -> bool:
-    """Old-save backfill: every club needs an AHL head coach and an AHL GM.
+    """Old-save backfill: every club needs an AHL bench boss (associate
+    coach, assignment="ahl" -- exactly one HEAD_COACH per club) and an
+    AHL GM (assistant GM, assignment="ahl" -- exactly one
+    GENERAL_MANAGER per club, hub cycle 1).
 
     New games generate both; saves from before the AHL GM existed get one
-    here. Returns True when something was created.
+    here, and legacy saves carrying a second GENERAL_MANAGER on the
+    farm have him demoted to assistant GM. Returns True when something
+    was created or demoted.
 
     Muck 2026-10-02: the AHL chair checks the coaching carousel first -- an
     unemployed NHL head coach may take the farm job to rebuild his stock
@@ -3579,7 +3611,7 @@ def ensure_ahl_front_office(team: Any, league: Any = None,
                     except Exception:
                         pass
                     try:
-                        hired.role = StaffRole.HEAD_COACH
+                        hired.role = StaffRole.ASSOCIATE_COACH
                     except Exception:
                         pass
                     try:
@@ -3598,14 +3630,30 @@ def ensure_ahl_front_office(team: Any, league: Any = None,
             if hired is None:
                 staff.append(Staff(
                     first_name=_r.choice(_first), last_name=_r.choice(_last),
-                    role=StaffRole.HEAD_COACH, age=_r.randint(30, 60),
+                    role=StaffRole.ASSOCIATE_COACH, age=_r.randint(30, 60),
                     experience=_r.randint(1, 15), assignment="ahl",
                     salary=_r.randint(150000, 400000)))
+            created = True
+        # Exactly one GM per club: demote surplus GMs (legacy farm GM)
+        # to assistant GM, keeping assignment -- same rule as
+        # database_generator.backfill_team_staff, applied here too so
+        # whichever backfill path runs first normalizes the save.
+        _gms = [s for s in staff
+                if getattr(s, "role", None) == StaffRole.GENERAL_MANAGER]
+        if len(_gms) > 1:
+            _keep = next(
+                (s for s in _gms
+                 if str(getattr(s, "assignment", "") or "").lower()
+                 != "ahl"), _gms[0])
+            for s in _gms:
+                if s is not _keep:
+                    s.role = StaffRole.ASSISTANT_GENERAL_MANAGER
             created = True
         if _ahl_gm_of(team) is None:
             staff.append(Staff(
                 first_name=_r.choice(_first), last_name=_r.choice(_last),
-                role=StaffRole.GENERAL_MANAGER, age=_r.randint(35, 65),
+                role=StaffRole.ASSISTANT_GENERAL_MANAGER,
+                age=_r.randint(35, 65),
                 experience=_r.randint(5, 20), assignment="ahl",
                 salary=_r.randint(200000, 500000)))
             created = True

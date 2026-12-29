@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QGroupBox, QTabWidget, QCheckBox, QGridLayout, QTableWidget,
     QTableWidgetItem, QHeaderView, QProgressBar, QAbstractItemView,
-    QMessageBox,
+    QMessageBox, QLayout,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -70,10 +70,63 @@ except Exception:
 def _staff_role_str(s):
     """Staff role as a display string, enum-aware."""
     try:
-        return str(getattr(getattr(s, "role", None), "value",
-                           getattr(s, "role", "") or ""))
+        return _humanize(str(getattr(getattr(s, "role", None), "value",
+                                     getattr(s, "role", "") or "")))
     except Exception:
         return ""
+
+
+_ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
+             "gm": "GM", "oz": "O-Zone", "dz": "D-Zone",
+             "nz": "Neutral Zone"}
+
+
+def _humanize(value):
+    """Display label for a raw engine key/value: never show snake_case.
+
+    Single snake_case / SCREAMING tokens become Title Case words
+    (``neutral_zone`` -> "Neutral Zone", ``HEAD_COACH`` -> "Head
+    Coach"); sentences keep their casing, underscores just become
+    spaces. Already-human text passes through unchanged."""
+    text = str(value or "").strip()
+    if "_" not in text:
+        return text
+    if " " in text:
+        return text.replace("_", " ")
+    return " ".join(_ACRONYMS.get(part.lower(), part.capitalize())
+                    for part in text.split("_") if part)
+
+
+def _fit_pct(fit):
+    """Fit fraction -> display percent, capped at 100.
+
+    Engine fits run past 1.0 (player_system_fit 0.6..1.2,
+    team_system_fit 0.92..1.08); a roster cannot fit a system
+    108%, so the display caps at 100."""
+    try:
+        return int(round(max(0.0, min(1.0, float(fit))) * 100))
+    except Exception:
+        return 0
+
+
+def _display_familiarity(raw, games_played):
+    """(display value, capped?) for tactics familiarity.
+
+    The engine seeds familiarity at 85 before a puck drops, which
+    reads as a room that already knows the system cold. Derive the
+    shown value from games actually played instead: a preseason
+    room starts at 60 and the ceiling rises 4/game (the engine's
+    own per-game tick), so the raw value only shows once the team
+    has earned it. Drops below the ceiling (system changes) always
+    show through."""
+    try:
+        raw = float(raw)
+    except Exception:
+        raw = 60.0
+    gp = max(0, int(games_played or 0))
+    ceiling = 60.0 + 4.0 * gp
+    shown = max(0.0, min(100.0, min(raw, ceiling)))
+    return shown, shown < raw - 0.5
 
 
 # ---------------------------------------------------------------- constants
@@ -279,12 +332,47 @@ class TacticsScreen(BaseScreen):
                                      context="tactics/skaters")
                            ).upper().startswith("G")]
 
+    def _games_played(self, team):
+        """Games this team has actually played (0 in preseason)."""
+        # Standings first: W+L+OTL is the team's real GP.
+        try:
+            gm = getattr(self.game, "game_manager", None) or self.game
+            league = getattr(gm, "league", None) \
+                or getattr(self.game, "league", None)
+            st = (getattr(league, "standings", {}) or {}).get(
+                getattr(team, "team_name", ""), {}) or {}
+            gp = sum(int(st.get(k, 0) or 0)
+                     for k in ("W", "Wins", "L", "Losses", "OTL"))
+            # "Wins"/"Losses" duplicate W/L in some shapes; only
+            # count the long keys when the short ones are absent.
+            if st.get("W") is not None or st.get("L") is not None:
+                gp = (int(st.get("W", 0) or 0)
+                      + int(st.get("L", 0) or 0)
+                      + int(st.get("OTL", 0) or 0))
+            if gp:
+                return gp
+        except Exception:
+            pass
+        try:
+            gp = sum(int(getattr(team, a, 0) or 0)
+                     for a in ("wins", "losses", "ot_losses"))
+            if gp:
+                return gp
+        except Exception:
+            pass
+        try:
+            return max([int(getattr(getattr(p, "stats", None),
+                                    "games_played", 0) or 0)
+                        for p in (getattr(team, "roster", None) or [])]
+                       or [0])
+        except Exception:
+            return 0
+
     def _build_body(self):
         intro = QLabel(
-            "Your game plan shapes sim results in every situation. Seven "
-            "whiteboard modules drive the engine — pick each phase's system, "
-            "or install a whole identity in one click.")
-        style_text(intro, DIM, 13)
+            "Seven whiteboard modules drive the engine — pick each "
+            "phase's system, or install a whole identity in one click.")
+        style_text(intro, "text_soft", 13)
         intro.setWordWrap(True)
         self._layout.addWidget(intro)
 
@@ -299,6 +387,13 @@ class TacticsScreen(BaseScreen):
             scroll.setFrameShape(QScrollArea.NoFrame)
             body = QWidget()
             lay = QVBoxLayout(body)
+            # SetMinimumSize: body's minimum tracks content, so the
+            # scroll area sizes it past the viewport on the FIRST
+            # layout pass. Without it the first frame squeezed all
+            # 13 module/game-management cards into the viewport as
+            # thin empty lines (hub cycle1) until a second event
+            # turn delivered the LayoutRequest resize.
+            lay.setSizeConstraint(QLayout.SetMinimumSize)
             lay.setSpacing(14)
             lay.setContentsMargins(4, 4, 4, 4)
             scroll.setWidget(body)
@@ -370,7 +465,9 @@ class TacticsScreen(BaseScreen):
     # ---------------------------------------------------------------- pill
 
     def _make_pill(self, text, active=False):
-        btn = QPushButton(text)
+        # "&&" escapes the Qt mnemonic: a bare "&" in a system name
+        # ("Cycle & Point-Shot") rendered as an underscore.
+        btn = QPushButton(str(text).replace("&", "&&"))
         btn.setCursor(Qt.PointingHandCursor)
         btn.setCheckable(True)
         btn.setChecked(active)
@@ -398,21 +495,30 @@ class TacticsScreen(BaseScreen):
         preset_name = "Custom mix"
         try:
             if active:
-                preset_name = _tx.IDENTITY_PRESETS.get(active, {}).get(
-                    "name", active)
+                preset_name = _humanize(
+                    _tx.IDENTITY_PRESETS.get(active, {}).get(
+                        "name", active))
         except Exception:
             pass
-        fam = safe_call(lambda: float(getattr(team, "tactics_familiarity", 85)), 85,
-                        context="tactics/familiarity")
+        fam_raw = safe_call(
+            lambda: float(getattr(team, "tactics_familiarity", 85)), 85,
+            context="tactics/familiarity")
+        gp = self._games_played(team)
+        fam, fam_capped = _display_familiarity(fam_raw, gp)
         control = safe_call(lambda: _tx.get_tactics_control(team), "coach",
                             context="tactics/get_control")
         roster_fit = safe_call(lambda: _tx.team_system_fit(team),
                                context="tactics/system_fit")
         self._status_chip(bar, "Identity", preset_name)
         fam_col = GOOD if fam >= 70 else WARN if fam >= 50 else BAD
+        fam_note = ("Preseason — builds with games" if gp == 0
+                    else f"{gp} GP — still building" if fam_capped
+                    else "")
         fam_lab = QLabel(
             f"<span style='color:{DIM};font-size:11px;'>FAMILIARITY</span><br>"
-            f"<b style='color:{fam_col};font-size:15px;'>{fam:.0f}/100</b>")
+            f"<b style='color:{fam_col};font-size:15px;'>{fam:.0f}/100</b>"
+            + (f"<br><span style='color:{DIM};font-size:11px;'>"
+               f"{fam_note}</span>" if fam_note else ""))
         fam_bar = QProgressBar()
         fam_bar.setRange(0, 100)
         fam_bar.setValue(int(fam))
@@ -430,7 +536,7 @@ class TacticsScreen(BaseScreen):
         self._status_chip(bar, "Whiteboard",
                           "YOU (GM)" if control == "gm" else "Coach")
         self._status_chip(bar, "Roster fit",
-                          f"{roster_fit * 100:.0f}%"
+                          f"{_fit_pct(roster_fit)}%"
                           if roster_fit is not None else "—")
         bar.addStretch(1)
         lay.addLayout(bar)
@@ -438,11 +544,10 @@ class TacticsScreen(BaseScreen):
         # ---- module cards
         self._section("Whiteboard Modules", lay)
         hint = QLabel(
-            "Click a system to install it. Double-click for the scout report: "
-            "blurb, tradeoffs, roster fit vs current, and NHL exemplars. "
-            "While the coach owns the whiteboard, clicks are STAGED — "
-            "Suggest, Enforce, or Take Over from the Coach tab.")
-        style_text(hint, DIM, 12)
+            "Click to install · double-click for the scout report. "
+            "Coach owns the board? Clicks stage — Suggest, Enforce, "
+            "or Take Over on the Coach tab.")
+        style_text(hint, "text_soft", 12.5)
         hint.setWordWrap(True)
         lay.addWidget(hint)
         self._systems_out = QLabel(self._systems_msg)
@@ -454,21 +559,23 @@ class TacticsScreen(BaseScreen):
         for cat, _label, _attr in _tx.ALL_CATEGORIES:
             catalog = _tx.CATALOGS.get(cat, {})
             current = tk.get(cat) if isinstance(tk, dict) else None
-            card = QGroupBox(CATEGORY_LABELS.get(cat, cat))
+            card = QGroupBox(CATEGORY_LABELS.get(cat, _humanize(cat)))
             card_lay = QVBoxLayout(card)
             hint_lab = QLabel(CATEGORY_HINTS.get(cat, ""))
-            style_text(hint_lab, DIM, 12)
+            style_text(hint_lab, "muted", 12)
             hint_lab.setWordWrap(True)
             card_lay.addWidget(hint_lab)
 
             cur = catalog.get(current, {})
-            cur_name = cur.get("name", current or "—")
+            cur_name = _humanize(cur.get("name", current or "—"))
             cur_trade = safe_call(lambda: _tx.system_tradeoffs(cat, current), "",
                                   context="tactics/system_tradeoffs")
             running = QLabel(
                 f"Running: <b>{cur_name}</b>"
-                + (f" <span style='color:{DIM};'>({cur_trade})</span>"
+                + (f" <span style='color:{WARN};'>"
+                   f"({_humanize(cur_trade)})</span>"
                    if cur_trade else ""))
+            style_text(running, "text_soft", 12.5)
             running.setWordWrap(True)
             card_lay.addWidget(running)
 
@@ -477,20 +584,23 @@ class TacticsScreen(BaseScreen):
             pills_wrap.setLayout(pill_row)
 
             # Inspector detail (blurb / tradeoffs / fit / exemplars)
+            # Collapsed by default: seven always-open scout reports
+            # were a wall of text. Double-click a pill to open one.
             detail = QLabel(
                 self._system_detail_text(cat, current, current,
                                          catalog, team))
-            style_text(detail, DIM, 12)
+            style_text(detail, "text_soft", 12.5)
             detail.setWordWrap(True)
+            detail.setVisible(False)
 
             for skey, s in catalog.items():
-                pill = self._make_pill(s.get("name", skey),
+                pill = self._make_pill(_humanize(s.get("name", skey)),
                                        # A staged change shows as the
                                        # selected one (mainline parity).
                                        active=(skey == self._pending.get(
                                            cat, current)))
                 pill.setProperty("sys_key", skey)
-                pill.setToolTip(s.get("blurb", ""))
+                pill.setToolTip(_humanize(s.get("blurb", "")))
                 pill.installEventFilter(self)
                 # single-click installs; dblclick opens the inspector
                 # instead (disambiguated with a short timer).
@@ -508,9 +618,9 @@ class TacticsScreen(BaseScreen):
         # ---- legacy game-management sliders
         self._section("Game Management", lay)
         sub = QLabel(
-            "Legacy aggression sliders and home-ice deployment — they still "
+            "Aggression sliders and home-ice deployment — they still "
             "fold into the engine.")
-        style_text(sub, DIM, 12)
+        style_text(sub, "text_soft", 12.5)
         lay.addWidget(sub)
         self._legacy_out = QLabel(self._legacy_msg)
         style_text(self._legacy_out, WARN, 12)
@@ -521,7 +631,7 @@ class TacticsScreen(BaseScreen):
             box = QGroupBox(title)
             box_lay = QVBoxLayout(box)
             desc = QLabel(hint_text)
-            style_text(desc, DIM, 12)
+            style_text(desc, "muted", 12)
             box_lay.addWidget(desc)
             row = FlowLayout(spacing=6)
             current = safe_call(lambda: getattr(team, attr, default), default,
@@ -532,7 +642,7 @@ class TacticsScreen(BaseScreen):
                           context="tactics/legacy_attr")
             for v in values:
                 pill = self._make_pill(
-                    v,
+                    _humanize(v),
                     # A staged change shows as the selected one (mainline
                     # parity), same as the whiteboard module pills.
                     active=(v == self._pending_legacy.get(attr, current)))
@@ -551,7 +661,7 @@ class TacticsScreen(BaseScreen):
         engine = safe_call(lambda: _tx.resolve_team_tactics(team), {},
                            context="tactics/resolve") or {}
         eng_lab = QLabel("Engine multipliers from the seven modules:")
-        style_text(eng_lab, DIM, 12)
+        style_text(eng_lab, "text_soft", 12.5)
         lay.addWidget(eng_lab)
         badges = FlowLayout(spacing=6)
         shown = False
@@ -573,22 +683,30 @@ class TacticsScreen(BaseScreen):
 
         id_lines = safe_call(lambda: _tx.describe_team_tactics(team), [],
                            context="tactics/describe") or []
-        id_lab = QLabel("Identity: " + (" · ".join(id_lines) if id_lines else "—"))
-        style_text(id_lab, DIM, 12)
+        id_lab = QLabel("Identity: " + (
+            " · ".join(_humanize(x) for x in id_lines)
+            if id_lines else "—"))
+        style_text(id_lab, "text_soft", 12.5)
         id_lab.setWordWrap(True)
         lay.addWidget(id_lab)
 
         for line in self._impact_lines(team):
-            il = QLabel(line)
-            style_text(il, None, 13)
+            il = QLabel(_humanize(line))
+            style_text(il, "text_soft", 12.5)
             il.setWordWrap(True)
             lay.addWidget(il)
 
     def _system_detail_text(self, cat, skey, current, catalog, team):
         s = catalog.get(skey, {})
-        blurb = s.get("blurb", "")
-        trade = safe_call(lambda: _tx.system_tradeoffs(cat, skey), "",
-                          context="tactics/system_tradeoffs")
+        blurb = _humanize(s.get("blurb", ""))
+        # First sentence only — the full blurb lives in the tooltip.
+        if ". " in blurb:
+            blurb = blurb.split(". ")[0] + "."
+        if len(blurb) > 160:
+            blurb = blurb[:157].rstrip() + "…"
+        trade = _humanize(safe_call(
+            lambda: _tx.system_tradeoffs(cat, skey), "",
+            context="tactics/system_tradeoffs"))
         ex = s.get("exemplars", []) or []
         fit_txt = ""
         try:
@@ -597,20 +715,29 @@ class TacticsScreen(BaseScreen):
                 fit = (sum(_tx.player_system_fit(p, skey, cat)
                            for p in skaters) / len(skaters))
                 if skey == current:
-                    fit_txt = f" Roster fit {fit:.0%}."
+                    fit_txt = f"Roster fit {_fit_pct(fit)}%"
                 else:
                     cur_fit = (sum(_tx.player_system_fit(p, current, cat)
                                    for p in skaters) / len(skaters)) \
                         if current else fit
-                    d = fit - cur_fit
-                    fit_txt = (f" Roster fit {fit:.0%} "
-                               f"({d:+.0%} vs current).")
+                    d = _fit_pct(fit) - _fit_pct(cur_fit)
+                    fit_txt = (f"Roster fit {_fit_pct(fit)}% "
+                               f"({d:+d} vs current)")
         except Exception:
             pass
-        ex_txt = (" Run by: " + ", ".join(ex)) if ex else ""
-        return (f"<b>{s.get('name', skey)}</b> — {blurb}"
-                + (f" <span style='color:{WARN};'>{trade}</span>" if trade else "")
-                + fit_txt + ex_txt)
+        head = f"<b>{_humanize(s.get('name', skey))}</b>"
+        if fit_txt:
+            head += f" · <b>{fit_txt}</b>"
+        lines = [head]
+        if blurb:
+            lines.append(blurb)
+        if trade:
+            lines.append(
+                f"<span style='color:{WARN};'>{trade}</span>")
+        if ex:
+            lines.append("Run by: " + ", ".join(
+                _humanize(x) for x in ex))
+        return "<br>".join(lines)
 
     def _status_chip(self, lay, label, value):
         lab = QLabel(
@@ -704,6 +831,7 @@ class TacticsScreen(BaseScreen):
                                 context="tactics/team_tactics")
             pill._detail.setText(
                 self._system_detail_text(cat, skey, current, catalog, team))
+            pill._detail.setVisible(True)
         except Exception:
             pass
 
@@ -752,12 +880,13 @@ class TacticsScreen(BaseScreen):
             return True
         self._pending[cat] = skey
         try:
-            sname = (_tx.CATALOGS.get(cat, {}).get(skey, {})
-                     .get("name", skey))
+            sname = _humanize(_tx.CATALOGS.get(cat, {}).get(skey, {})
+                              .get("name", skey))
         except Exception:
-            sname = skey
+            sname = _humanize(skey)
         self._systems_msg = (
-            f"Staged: {CATEGORY_LABELS.get(cat, cat)} → {sname}. "
+            f"Staged: {CATEGORY_LABELS.get(cat, _humanize(cat))} "
+            f"→ {sname}. "
             "Go to the Coach tab to Suggest, Enforce, or Take Over.")
         self.refresh()
         return False
@@ -819,7 +948,7 @@ class TacticsScreen(BaseScreen):
         self._pending_legacy[attr] = value
         label = self._legacy_labels.get(attr, attr)
         self._legacy_msg = (
-            f"Staged: {label} → {value}. "
+            f"Staged: {label} → {_humanize(value)}. "
             "Go to the Coach tab to Suggest, Enforce, or Take Over.")
         self.refresh()
         return False
@@ -865,19 +994,19 @@ class TacticsScreen(BaseScreen):
     def _rebuild_identity_tab(self, lay):
         team = self._team
         sub = QLabel(
-            "One click installs a unified identity across all seven modules. "
-            "The room has to re-learn its reads — familiarity dips, then rebuilds.")
-        style_text(sub, DIM, 12)
+            "One click installs all seven modules. Familiarity dips, "
+            "then rebuilds as the room learns it.")
+        style_text(sub, "text_soft", 12.5)
         sub.setWordWrap(True)
         lay.addWidget(sub)
         active = safe_call(lambda: _tx.matching_identity(team),
                            context="tactics/matching_identity")
         for key, p in _tx.IDENTITY_PRESETS.items():
-            box = QGroupBox(p.get("name", key))
+            box = QGroupBox(_humanize(p.get("name", key)).replace("&", "&&"))
             bl = QVBoxLayout(box)
             head_row = QHBoxLayout()
-            tag = QLabel(p.get("tagline", ""))
-            style_text(tag, DIM, 12, None, italic=True)
+            tag = QLabel(_humanize(p.get("tagline", "")))
+            style_text(tag, "muted", 12, None, italic=True)
             head_row.addWidget(tag)
             head_row.addStretch(1)
             if active == key:
@@ -885,24 +1014,31 @@ class TacticsScreen(BaseScreen):
                 style_text(badge, GOOD, 11, "bold", extra=f"border:1px solid {GOOD}; border-radius:8px; padding:2px 8px;")
                 head_row.addWidget(badge)
             bl.addLayout(head_row)
-            blurb = QLabel(p.get("blurb", ""))
-            style_text(blurb, None, 13)
+            _blurb = _humanize(p.get("blurb", ""))
+            if ". " in _blurb:
+                _blurb = _blurb.split(". ")[0] + "."
+            blurb = QLabel(_blurb)
+            blurb.setToolTip(_humanize(p.get("blurb", "")))
+            style_text(blurb, "text_soft", 12.5)
             blurb.setWordWrap(True)
             bl.addWidget(blurb)
             mods = p.get("modules", {})
             grid = QGridLayout()
             for i, (c, s) in enumerate(mods.items()):
-                sname = _tx.CATALOGS.get(c, {}).get(s, {}).get("name", s)
+                sname = _humanize(
+                    _tx.CATALOGS.get(c, {}).get(s, {}).get("name", s))
                 cell = QLabel(
-                    f"<span style='color:{DIM};'>{CATEGORY_LABELS.get(c, c)}</span>"
+                    f"<span style='color:{DIM};'>"
+                    f"{CATEGORY_LABELS.get(c, _humanize(c))}</span>"
                     f"<br><b>{sname}</b>")
                 style_text(cell, None, 12)
                 grid.addWidget(cell, i // 4, i % 4)
             bl.addLayout(grid)
             ex = p.get("exemplars", []) or []
             if ex:
-                ex_lab = QLabel("Exemplars: " + ", ".join(ex))
-                style_text(ex_lab, DIM, 11)
+                ex_lab = QLabel("Exemplars: " + ", ".join(
+                    _humanize(x) for x in ex))
+                style_text(ex_lab, "muted", 11.5)
                 ex_lab.setWordWrap(True)
                 bl.addWidget(ex_lab)
             btn = QPushButton("Current Identity" if active == key
@@ -948,7 +1084,7 @@ class TacticsScreen(BaseScreen):
                     if key in catalog and current.get(cat) != key:
                         self._pending[cat] = key
                         n += 1
-                name = meta.get("name", preset)
+                name = _humanize(meta.get("name", preset))
                 self._coach_msg = (
                     f"{name} staged ({n} modules) -- suggest it to the coach "
                     "or enforce it from the Coach tab." if n else
@@ -963,9 +1099,8 @@ class TacticsScreen(BaseScreen):
         team = self._team
         coach = self._head_coach(team)
         sub = QLabel(
-            "Analyst suggestions from your roster, your coach, and what's "
-            "actually hurting opponents on film.")
-        style_text(sub, DIM, 12)
+            "Suggestions from your roster, your coach, and film.")
+        style_text(sub, "text_soft", 12.5)
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
@@ -992,12 +1127,14 @@ class TacticsScreen(BaseScreen):
                     sys = catalog[best]
                     cards.append({
                         "kind": "roster",
-                        "title": f"Personnel fit: {sys.get('name', best)}",
-                        "text": (f"Your skaters grade {fits[best]:.0%} in "
-                                 f"{sys.get('name', best)} vs "
-                                 f"{fits.get(cur, 1.0):.0%} in the current "
-                                 f"{CATEGORY_LABELS.get(cat, cat)} system. "
-                                 f"{sys.get('blurb', '')[:180]}"),
+                        "title": ("Personnel fit: "
+                                  f"{_humanize(sys.get('name', best))}"),
+                        "text": (f"Skaters grade {_fit_pct(fits[best])}% "
+                                 f"in {_humanize(sys.get('name', best))} "
+                                 f"vs {_fit_pct(fits.get(cur, 1.0))}% in "
+                                 f"the current "
+                                 f"{CATEGORY_LABELS.get(cat, _humanize(cat))} "
+                                 f"system."),
                         "action_label": "Install it",
                         "action": ("system", cat, best),
                     })
@@ -1013,17 +1150,17 @@ class TacticsScreen(BaseScreen):
                 mine = _tx.team_tactics(team)
                 style = "Balanced"
                 if _rs is not None:
-                    style = safe_call(
+                    style = _humanize(safe_call(
                         lambda: _rs.coach_style(coach).get("label", "Balanced"),
-                        "Balanced", context="tactics/coach_style")
+                        "Balanced", context="tactics/coach_style"))
                 mism = []
                 for cat, _label, _attr in _tx.ALL_CATEGORIES:
                     want = prefs.get(cat)
                     if want and want != mine.get(cat):
                         cat_dict = _tx.CATALOGS.get(cat, {})
                         mism.append(
-                            f"{CATEGORY_LABELS.get(cat, cat)}: he wants "
-                            f"{cat_dict.get(want, {}).get('name', want)}")
+                            f"{CATEGORY_LABELS.get(cat, _humanize(cat))}: "
+                            f"he wants {_humanize(cat_dict.get(want, {}).get('name', want))}")
                 fit = _tx.coach_tactics_fit(coach, team)
                 cname = str(safe_call(lambda: getattr(coach, "full_name",
                                                  "Coach"), "Coach",
@@ -1032,12 +1169,12 @@ class TacticsScreen(BaseScreen):
                     cards.append({
                         "kind": "coach",
                         "title": f"{cname} ({style}) disagrees with the whiteboard",
-                        "text": (f"Coach-system fit is {fit:.0%}. "
-                                 f"{len(mism)} of 7 modules differ from what he'd run: "
+                        "text": (f"Coach-system fit {_fit_pct(fit)}% · "
+                                 f"{len(mism)} of 7 modules differ: "
                                  + "; ".join(mism[:4])
                                  + (f" (+{len(mism) - 4} more)"
                                     if len(mism) > 4 else "")
-                                 + ". A coach running someone else's systems coaches worse."),
+                                 + "."),
                         "action_label": "Let him install his systems",
                         "action": ("hand_back_whiteboard",),
                     })
@@ -1059,18 +1196,19 @@ class TacticsScreen(BaseScreen):
                 for cat, sys_key, heat in _tx.damaging_user_systems(ai, team):
                     aname = safe_call(lambda: getattr(ai, "team_name", "?"), "?",
                                       context="tactics/league_teams")
-                    sname = _tx.CATALOGS.get(cat, {}).get(
-                        sys_key, {}).get("name", sys_key)
-                    hits.append((heat, aname, CATEGORY_LABELS.get(cat, cat),
+                    sname = _humanize(_tx.CATALOGS.get(cat, {}).get(
+                        sys_key, {}).get("name", sys_key))
+                    hits.append((heat, aname,
+                                 CATEGORY_LABELS.get(cat, _humanize(cat)),
                                  sname))
             hits.sort(reverse=True)
             for heat, aname, clabel, sname in hits[:2]:
                 cards.append({
                     "kind": "opponent",
                     "title": f"Intel: your {clabel.lower()} is torching {aname}",
-                    "text": (f"Across recent meetings your {sname} is producing "
-                             f"{heat:.1f}x the damage threshold against them. "
-                             f"They've seen it on film — expect an answer soon."),
+                    "text": (f"Your {sname} is at {heat:.1f}x the damage "
+                             f"threshold against them. They've seen it "
+                             f"on film — expect an answer soon."),
                     "action_label": None,
                     "action": None,
                 })
@@ -1078,28 +1216,31 @@ class TacticsScreen(BaseScreen):
                 cards.append({
                     "kind": "opponent",
                     "title": "No damaging trends on film yet",
-                    "text": ("Rival coaches need at least two meetings against a "
-                             "system before it shows up here. Nothing you're "
-                             "running is consistently hurting anyone yet."),
+                    "text": ("Rivals need two meetings against a system "
+                             "before it shows up here. Nothing is "
+                             "consistently hurting anyone yet."),
                     "action_label": None,
                     "action": None,
                 })
         except Exception:
             pass
 
-        # 4. Familiarity
+        # 4. Familiarity (derived from games played, like the header)
         try:
-            fam = float(safe_call(lambda: getattr(team, "tactics_familiarity",
-                                             85), 85,
-                                      context="tactics/familiarity"))
+            fam_raw = float(safe_call(
+                lambda: getattr(team, "tactics_familiarity", 85), 85,
+                context="tactics/familiarity"))
+            gp = self._games_played(team)
+            fam, _capped = _display_familiarity(fam_raw, gp)
             if fam < 70:
                 cards.append({
                     "kind": "familiarity",
-                    "title": f"Room still learning ({fam:.0f}/100)",
-                    "text": ("New systems play muted until the reads are "
-                             "automatic — every edge is dampened toward average "
-                             "while familiarity rebuilds. It ticks up every game. "
-                             "Avoid more changes until it settles."),
+                    "title": (f"Room still learning ({fam:.0f}/100)"
+                              + (" — preseason" if gp == 0 else "")),
+                    "text": ("Edges play muted until the reads are "
+                             "automatic. Familiarity ticks up every "
+                             "game — avoid more changes until it "
+                             "settles."),
                     "action_label": None,
                     "action": None,
                 })
@@ -1108,19 +1249,19 @@ class TacticsScreen(BaseScreen):
 
         if not cards:
             empty = QLabel("No analyst notes right now. The whiteboard looks sound.")
-            style_text(empty, DIM, 13)
+            style_text(empty, "text_soft", 13)
             lay.addWidget(empty)
         for card in cards:
             box = QGroupBox()
             bl = QVBoxLayout(box)
-            kind_lab = QLabel(card["kind"].upper())
-            style_text(kind_lab, DIM, 11)
+            kind_lab = QLabel(_humanize(card["kind"]).upper())
+            style_text(kind_lab, "muted", 11)
             bl.addWidget(kind_lab)
             title_lab = QLabel(f"<b style='font-size:14px;'>{card['title']}</b>")
             title_lab.setWordWrap(True)
             bl.addWidget(title_lab)
-            text_lab = QLabel(card["text"])
-            style_text(text_lab, None, 13)
+            text_lab = QLabel(_humanize(card["text"]))
+            style_text(text_lab, "text_soft", 12.5)
             text_lab.setWordWrap(True)
             bl.addWidget(text_lab)
             if card.get("action"):
@@ -1159,9 +1300,9 @@ class TacticsScreen(BaseScreen):
             lay.addStretch(1)
             return
         try:
-            style = ("Balanced" if _rs is None else safe_call(
+            style = ("Balanced" if _rs is None else _humanize(safe_call(
                 lambda: _rs.coach_style(coach).get("label", "Balanced"),
-                "Balanced", context="tactics/coach_style"))
+                "Balanced", context="tactics/coach_style")))
         except Exception:
             style = "Balanced"
         prefs = safe_call(lambda: _tx.ensure_coach_tactics(coach), {},
@@ -1179,15 +1320,15 @@ class TacticsScreen(BaseScreen):
         self._section("Whiteboard Control", lay)
         info = QLabel(
             f"<b>{cname}</b> · {style} · coach-system fit "
-            f"{fit * 100:.0f}%." if fit is not None else f"<b>{cname}</b> · {style}.")
-        style_text(info, None, 13)
+            f"{_fit_pct(fit)}%." if fit is not None else f"<b>{cname}</b> · {style}.")
+        style_text(info, "text_soft", 13)
         info.setWordWrap(True)
         lay.addWidget(info)
         ctl = QLabel(
             "He owns the whiteboard — he may adjust systems between periods."
             if control == "coach"
             else "You own the whiteboard — he coaches the systems you install.")
-        style_text(ctl, DIM, 12)
+        style_text(ctl, "text_soft", 12.5)
         ctl.setWordWrap(True)
         lay.addWidget(ctl)
         ctl_row = QHBoxLayout()
@@ -1207,10 +1348,8 @@ class TacticsScreen(BaseScreen):
 
         # His systems vs yours
         self._section("His Systems vs Yours", lay)
-        sub = QLabel(
-            "What your head coach would run, from his coaching style — "
-            "against what's on the whiteboard now.")
-        style_text(sub, DIM, 12)
+        sub = QLabel("His preferred systems vs the whiteboard now.")
+        style_text(sub, "text_soft", 12.5)
         sub.setWordWrap(True)
         lay.addWidget(sub)
         table = QTableWidget()
@@ -1223,12 +1362,14 @@ class TacticsScreen(BaseScreen):
             cur = mine.get(cat)
             cat_dict = _tx.CATALOGS.get(cat, {})
             rows.append({
-                "category": CATEGORY_LABELS.get(cat, cat),
-                "coach_wants": (cat_dict.get(want, {}).get("name", want)
-                                if want else "—"),
+                "category": CATEGORY_LABELS.get(cat, _humanize(cat)),
+                "coach_wants": (_humanize(
+                    cat_dict.get(want, {}).get("name", want))
+                    if want else "—"),
                 "coach_wants_key": want,
-                "current": (cat_dict.get(cur, {}).get("name", cur)
-                            if cur else "—"),
+                "current": (_humanize(
+                    cat_dict.get(cur, {}).get("name", cur))
+                    if cur else "—"),
                 "match": bool(want and want == cur),
             })
         table.setRowCount(len(rows))
@@ -1248,14 +1389,12 @@ class TacticsScreen(BaseScreen):
         # Coach actions
         self._section("Coach Actions", lay)
         act_sub = QLabel(
-            "Stage systems on the Systems tab, then act here. <b>Suggest</b> "
-            "asks him to adopt your staged changes. <b>Enforce</b> overrules "
-            "him ONCE for those changes — he keeps the whiteboard and stays "
-            "in charge of mid-game adjustments. <b>Take Over</b> seizes the "
-            "whiteboard PERMANENTLY (his personality decides how he takes "
-            "it). <b>Hand Back</b> returns it to him -- your systems stay "
-            "on the board as you left them.")
-        style_text(act_sub, DIM, 12)
+            "Stage systems on the Systems tab, then:<br>"
+            "• <b>Suggest</b> — ask him to adopt them<br>"
+            "• <b>Enforce</b> — overrule him once; he keeps the board<br>"
+            "• <b>Take Over</b> — seize the board permanently<br>"
+            "• <b>Hand Back</b> — return it; your systems stay up")
+        style_text(act_sub, "text_soft", 12.5)
         act_sub.setWordWrap(True)
         lay.addWidget(act_sub)
         act_row = QHBoxLayout()
@@ -1280,7 +1419,7 @@ class TacticsScreen(BaseScreen):
         lay.addLayout(pref_row)
 
         self._coach_suggest_out = QLabel(self._coach_msg)
-        style_text(self._coach_suggest_out, DIM, 13)
+        style_text(self._coach_suggest_out, "text_soft", 12.5)
         self._coach_suggest_out.setWordWrap(True)
         lay.addWidget(self._coach_suggest_out)
 
@@ -1606,10 +1745,10 @@ class TacticsScreen(BaseScreen):
         try:
             _dr = importlib.import_module("dressing_room")
             self._foci_labels = {
-                k: v.get("label", k)
+                k: _humanize(v.get("label", k))
                 for k, v in _dr.PRACTICE_FOCI.items()}
             self._int_labels = {
-                k: v.get("label", k)
+                k: _humanize(v.get("label", k))
                 for k, v in _dr.PRACTICE_INTENSITIES.items()}
         except Exception:
             self._foci_labels = dict(_PRACTICE_FOCI_FALLBACK)
@@ -1628,10 +1767,8 @@ class TacticsScreen(BaseScreen):
         bag = bool(plan.get("bag_skate", False))
 
         self._section("Weekly Practice Planner", lay)
-        sub = QLabel(
-            "Set the week's focus. The plan repeats every Sunday until you "
-            "change it.")
-        style_text(sub, DIM, 12)
+        sub = QLabel("Repeats every Sunday until you change it.")
+        style_text(sub, "text_soft", 12.5)
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
@@ -1641,7 +1778,7 @@ class TacticsScreen(BaseScreen):
         focus_row = FlowLayout(spacing=6)
         self._focus_pills = []
         for key, label in self._foci_labels.items():
-            pill = self._make_pill(label, active=(key == self._practice_focus))
+            pill = self._make_pill(_humanize(label), active=(key == self._practice_focus))
             pill.setProperty("focus_key", key)
             pill.clicked.connect(self._on_focus_pill)
             self._focus_pills.append(pill)
@@ -1654,7 +1791,7 @@ class TacticsScreen(BaseScreen):
         int_row = FlowLayout(spacing=6)
         self._int_pills = []
         for key, label in self._int_labels.items():
-            pill = self._make_pill(label, active=(key == self._practice_intensity))
+            pill = self._make_pill(_humanize(label), active=(key == self._practice_intensity))
             pill.setProperty("intensity_key", key)
             pill.clicked.connect(self._on_intensity_pill)
             self._int_pills.append(pill)
@@ -1665,9 +1802,9 @@ class TacticsScreen(BaseScreen):
         self._bag_check.setChecked(bag)
         lay.addWidget(self._bag_check)
         bag_note = QLabel(
-            "May stop a slide now (+2% one-game compete edge). Repeated "
-            "punishment erodes trust — every skate is logged.")
-        style_text(bag_note, DIM, 12)
+            "+2% compete edge for one game. Repeated use erodes "
+            "trust — every skate is logged.")
+        style_text(bag_note, "text_soft", 12)
         bag_note.setWordWrap(True)
         lay.addWidget(bag_note)
 
@@ -1677,7 +1814,7 @@ class TacticsScreen(BaseScreen):
         save.clicked.connect(self._on_save_practice)
         lay.addWidget(save)
         self._practice_out = QLabel("")
-        style_text(self._practice_out, DIM, 12)
+        style_text(self._practice_out, "text_soft", 12.5)
         self._practice_out.setWordWrap(True)
         lay.addWidget(self._practice_out)
         lay.addStretch(1)
@@ -1708,10 +1845,10 @@ class TacticsScreen(BaseScreen):
             plan["bag_skate"] = bool(self._bag_check.isChecked())
             dr["practice_plan"] = plan
             team.dressing_room = dr
-            fl = self._foci_labels.get(self._practice_focus,
-                                       self._practice_focus)
-            il = self._int_labels.get(self._practice_intensity,
-                                      self._practice_intensity)
+            fl = _humanize(self._foci_labels.get(
+                self._practice_focus, self._practice_focus))
+            il = _humanize(self._int_labels.get(
+                self._practice_intensity, self._practice_intensity))
             self._practice_out.setText(
                 f"Practice plan set: {fl} focus, {il} intensity"
                 + (" — bag skate on." if plan["bag_skate"] else "."))

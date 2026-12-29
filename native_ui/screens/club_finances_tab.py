@@ -12,7 +12,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
+    QLayout, QPushButton, QScrollArea, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -81,6 +81,11 @@ class ClubFinancesTab(QWidget):
         scroll.setWidgetResizable(True)
         body = QWidget()
         self._l = QVBoxLayout(body)
+        # SetMinimumSize: body minimum tracks content so the scroll
+        # area sizes it past the viewport on the first layout pass;
+        # without it Pricing Decisions collapsed/overlapped on the
+        # first frame (hub cycle1), same class as tactics/staff.
+        self._l.setSizeConstraint(QLayout.SetMinimumSize)
         scroll.setWidget(body)
         outer.addWidget(scroll)
         self._build()
@@ -111,7 +116,7 @@ class ClubFinancesTab(QWidget):
 
         mid = QHBoxLayout()
         # Left: P&L vs forecast
-        pl_box = QGroupBox("Season Profit & Loss (actual vs forecast)")
+        pl_box = QGroupBox("Season Profit && Loss (actual vs forecast)")
         pl_l = QVBoxLayout(pl_box)
         self._pl_table = _table(["Line", "Season", "Forecast"], [])
         pl_l.addWidget(self._pl_table)
@@ -119,7 +124,7 @@ class ClubFinancesTab(QWidget):
 
         # Right column
         right = QVBoxLayout()
-        board_box = QGroupBox("Board Budgets & Market")
+        board_box = QGroupBox("Board Budgets && Market")
         self._board_l = QVBoxLayout(board_box)
         right.addWidget(board_box)
 
@@ -159,7 +164,7 @@ class ClubFinancesTab(QWidget):
         pr.addWidget(self._price_result)
         right.addWidget(price_box)
 
-        sponsor_box = QGroupBox("Sponsorship, Media & Last Gate")
+        sponsor_box = QGroupBox("Sponsorship, Media && Last Gate")
         self._sponsor_l = QVBoxLayout(sponsor_box)
         right.addWidget(sponsor_box)
 

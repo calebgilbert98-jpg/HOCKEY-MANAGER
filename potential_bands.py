@@ -1024,7 +1024,15 @@ def scout_belief(player: Any, scout_quality: Any = None,
     band = get_band(player)
     center = grade_cap(_displayed_grade(player))
     q = _scout_quality(scout_quality, scout, report)
-    half = (band_half_width(age, goalie) * 0.8 + 0.75) \
+    # Hub-footage lane C: the belief band was uselessly wide -- an A+
+    # teenager read 85-94 (width ~10, a whole tier and a half) at a
+    # typical scout quality, so the band said nothing the grade didn't.
+    # Narrowed to ~0.55x the sealed roll width: A+ at 18 reads ~86-94
+    # for an average judge, ~87-93 for an elite one, wider for a poor
+    # one. Fog is preserved -- the centre still comes from the
+    # displayed (noisy) grade, quality/viewings still scale the width,
+    # and the sealed roll itself is untouched.
+    half = (band_half_width(age, goalie) * 0.55 + 0.5) \
         * _clamp(1.45 - 0.009 * q, 0.52, 1.35)
     views = int(_f(getattr(report, "viewings", 0))) if report else 0
     if views > 0:

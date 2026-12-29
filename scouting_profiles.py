@@ -399,7 +399,8 @@ def is_own_player(player, team) -> bool:
         return False
 
 
-def belief_overall(player, team=None, scout=None, prior_mu=None) -> float:
+def belief_overall(player, team=None, scout=None, prior_mu=None,
+                   viewings=0, bias_free=False) -> float:
     """What the perceiver believes the overall is (1-100 display scale).
 
     scout= overrides the team eye (a specific scout's read, e.g. FA
@@ -408,6 +409,10 @@ def belief_overall(player, team=None, scout=None, prior_mu=None) -> float:
     (belief_prior_mu) + persistent scout bias + seeded noise,
     narrowed (never eliminated) by filed-report viewings.
     prior_mu= overrides the centre (market-consensus pricing eye).
+    viewings=/bias_free= are for consensus reads (hub-footage lane C):
+    a market consensus is many eyes over years of viewings, so it
+    carries no single scout's persistent bias and reads tighter than
+    one scout's first look. Defaults preserve every existing read.
     """
     _ovr = player.overall_rating()
     if type(_ovr) is int and 1 <= _ovr <= 100:
@@ -427,13 +432,13 @@ def belief_overall(player, team=None, scout=None, prior_mu=None) -> float:
         jpa = max(1, min(20, int(round(max(1.0, min(100.0, raw)) / 5.0))))
         sid = _scout_key_fn(scout, getattr(team, "team_name", "") or ""
                             if team is not None else "")
-        viewings = 0
+        viewings = max(0, int(viewings or 0))
     else:
         jpa, sid = team_scout(team)
         viewings = _report_viewings(player, team)
     sigma, k, bias_sd = _belief_params(jpa, viewings)
     pid = getattr(player, "id", "") or getattr(player, "full_name", "")
-    bias = _bias_gauss(sid) * bias_sd
+    bias = 0.0 if bias_free else _bias_gauss(sid) * bias_sd
     z = _ovr_gauss(sid, pid)
     mu = belief_prior_mu(player) if prior_mu is None else float(prior_mu)
     belief = mu + k * (true_ovr - mu) + bias + z * sigma

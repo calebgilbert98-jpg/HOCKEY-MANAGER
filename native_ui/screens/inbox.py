@@ -145,6 +145,139 @@ def _today_iso(game):
 
 
 # ---------------------------------------------------------------------------
+# Continue blockers that are NOT mail (captains, coach meeting, cap, ...)
+#
+# Root cause of "hub says 2 blockers, inbox says 0": get_continue_state()
+# blockers live outside team.inbox.messages, while every inbox count
+# (summary, pills, hub badge/tile) only tier-counted messages.  These
+# helpers are the one bridge: non-mail blockers become pinned task rows
+# in the inbox and are added to every blocker count.  Mail blockers
+# (action_id "inbox" / id "inbox_decision_*") are excluded here because
+# tier_counts already counts the underlying message -- counting both
+# would double-count one decision.
+# ---------------------------------------------------------------------------
+
+# blocker id/action_id -> (screen, destination label for its button)
+_BLOCKER_DESTINATIONS = {
+    "captaincy": ("captains", "Captains"),
+    "captaincy_choice": ("captains", "Captains"),
+    "season_meeting": ("season_meeting", "Coach Meeting"),
+    "fantasy_draft": ("fantasy_draft", "Fantasy Draft"),
+    "entry_draft": ("draft", "Draft War Room"),
+    "trade": ("trades", "Trade Center"),
+    "salary_cap": ("trades", "Trade Center"),
+    "ltir_compliance": ("trades", "Trade Center"),
+    "free_agency": ("free_agents", "Free Agency"),
+    "salary_floor": ("free_agents", "Free Agency"),
+    "roster_limit_23": ("roster", "Roster"),
+    "dress_minimum": ("recall_picker", "Call-Ups"),
+    "inbox": ("inbox", "Inbox"),
+}
+
+
+def _blocker_destination(blocker):
+    """(screen_or_None, button_label) naming where the button goes.
+
+    Never a bare "Open"/"Review": the label is the blocker's own
+    action label when it names the task ("Choose Captains"), else
+    "Open <destination>" derived from the target screen.
+    """
+    if not isinstance(blocker, dict):
+        return None, "Open Hub"
+    screen = label = None
+    for key in (blocker.get("action_id"), blocker.get("id")):
+        hit = _BLOCKER_DESTINATIONS.get(str(key or ""))
+        if hit:
+            screen, label = hit
+            break
+    own = str(blocker.get("action_label") or "").strip()
+    if not own:
+        action = blocker.get("action")
+        if isinstance(action, (tuple, list)) and action:
+            own = str(action[0] or "").strip()
+    if own and own.lower() not in ("open", "review", "go to it"):
+        return screen, own
+    if screen:
+        return screen, "Open %s" % label
+    return None, "Review on Hub"
+
+
+def _continue_blockers(game):
+    """Deduped Continue blockers (one row per decision), [] on failure."""
+    for obj in (game, _resolve_gm(game)):
+        fn = getattr(obj, "get_continue_state", None)
+        if not callable(fn):
+            continue
+        try:
+            _label, blockers = fn()
+        except Exception:
+            continue
+        seen, out = set(), []
+        for b in blockers or []:
+            if not isinstance(b, dict):
+                continue
+            key = (str(b.get("id")), str(b.get("title")),
+                   str(b.get("detail")))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(b)
+        return out
+    return []
+
+
+def _is_mail_blocker(blocker):
+    return (str(blocker.get("action_id") or "") == "inbox"
+            or str(blocker.get("id") or "").startswith("inbox_decision_"))
+
+
+def _external_blockers(game):
+    """Continue blockers with no inbox message behind them."""
+    return [b for b in _continue_blockers(game)
+            if not _is_mail_blocker(b)]
+
+
+def _blocker_total(game, mail_blockers=None):
+    """All Continue-stopping blockers: due mail + non-mail tasks."""
+    if mail_blockers is None:
+        try:
+            import workflow_inbox as _wi
+            mail_blockers = _wi.tier_counts(
+                _all_messages(game), _today(game))["blocker"]
+        except Exception:
+            mail_blockers = 0
+    return int(mail_blockers or 0) + len(_external_blockers(game))
+
+
+def _tier_totals(game):
+    """Blocker/decision/FYI totals shared by pills AND summary line.
+
+    One definition, or the two contradict each other on screen (hub
+    cycle 1: pill "Decisions (2)" beside summary "0 decision(s)").
+    The Decisions view (workflow_inbox.matches_view_filter) shows
+    blocker-tier mail + decision-tier mail + pinned non-mail blocker
+    tasks -- a blocker IS a due decision -- so its count is
+    blocker_total + decision-tier mail.  The summary must quote that
+    same number (labelled "incl. blockers"), not the raw
+    decision-tier mail count.
+    """
+    ext = len(_external_blockers(game))
+    try:
+        import workflow_inbox as _wi
+        tc = _wi.tier_counts(_all_messages(game), _today(game))
+    except Exception:
+        tc = {"blocker": 0, "decision": 0, "fyi": 0, "due_soon": 0}
+    blocker = int(tc.get("blocker") or 0) + ext
+    return {
+        "blocker": blocker,
+        "decision": blocker + int(tc.get("decision") or 0),
+        "fyi": int(tc.get("fyi") or 0),
+        "due_soon": int(tc.get("due_soon") or 0),
+        "external": ext,
+    }
+
+
+# ---------------------------------------------------------------------------
 # filters, indicators, search
 # ---------------------------------------------------------------------------
 
@@ -181,15 +314,15 @@ def _filter_counts(game):
         except Exception:
             continue
     counts["all"] = len(_msgs)
-    try:
-        import workflow_inbox as _wi
-        tc = _wi.tier_counts(_all_messages(game), _today(game))
-        counts["workflow"] = counts["all"]
-        counts["blocker"] = tc["blocker"]
-        counts["decision"] = tc["blocker"] + tc["decision"]
-        counts["fyi"] = tc["fyi"]
-    except Exception:
-        pass
+    # Non-mail Continue blockers (captains/coach meeting/...) are
+    # pinned task rows in workflow/blocker/decision/all -- count them
+    # there too, or the pills contradict the hub's ACTION NEEDED card.
+    totals = _tier_totals(game)
+    counts["all"] += totals["external"]
+    counts["workflow"] = counts["all"]
+    counts["blocker"] = totals["blocker"]
+    counts["decision"] = totals["decision"]
+    counts["fyi"] = totals["fyi"]
     return counts
 
 
@@ -520,9 +653,13 @@ class InboxScreen(BaseScreen):
         toolbar.setSpacing(8)
         pill_scroll = QScrollArea()
         pill_scroll.setWidgetResizable(True)
-        pill_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # Overflow must be reachable, not squeezed/clipped (hub
+        # cycle 1 truncated pill counts): pills keep natural width
+        # and the row scrolls when the window is too narrow.  Height
+        # leaves room for the scrollbar under the pills.
+        pill_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         pill_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        pill_scroll.setFixedHeight(40)
+        pill_scroll.setFixedHeight(54)
         self._pill_scroll = pill_scroll
         pill_host = QWidget()
         self._pill_layout = QHBoxLayout(pill_host)
@@ -534,7 +671,7 @@ class InboxScreen(BaseScreen):
         self._search_box = QLineEdit()
         self._search_box.setPlaceholderText("Search messages…")
         self._search_box.setClearButtonEnabled(True)
-        self._search_box.setMaximumWidth(260)
+        self._search_box.setMaximumWidth(200)
         self._search_box.textChanged.connect(self._on_search_changed)
         toolbar.addWidget(self._search_box)
 
@@ -689,17 +826,20 @@ class InboxScreen(BaseScreen):
     def _apply_scale_heights(self):
         from .base import scaled
         if getattr(self, "_pill_scroll", None) is not None:
-            self._pill_scroll.setFixedHeight(scaled(40))
+            self._pill_scroll.setFixedHeight(scaled(54))
 
     def refresh(self):
         try:
             import workflow_inbox as _wi
             self._name_index = _wi.build_name_index(self.game)
-            tc = _wi.tier_counts(_all_messages(self.game),
-                                 _today(self.game))
+            # Same totals as the pills (_tier_totals): decision count
+            # includes blockers, exactly like the Decisions view, or
+            # pill and summary contradict each other on screen.
+            tc = _tier_totals(self.game)
             self._workflow_summary.setText(
                 f"⛔ {tc['blocker']} blocker(s) stop Continue · "
                 f"⏳ {tc['decision']} decision(s)"
+                f"{' incl. blockers' if tc['blocker'] else ''}"
                 f"{' (' + str(tc['due_soon']) + ' due ≤3d)' if tc['due_soon'] else ''}"
                 f" · {tc['fyi']} FYI")
         except Exception:
@@ -732,11 +872,26 @@ class InboxScreen(BaseScreen):
             n = counts.get(key)
             text = f"{label} ({n})" if n is not None else label
             btn = QPushButton(text)
+            # Never squeeze a pill below its text (hub cycle 1:
+            # "Workflow (2" / "Blockers (2" lost the closing paren
+            # when the scroll-area viewport was narrower than the
+            # pill row).  Fixed width = natural sizeHint; overflow
+            # scrolls instead of truncating counts.  Tighter padding
+            # than the global button style so all 15 pills fit a
+            # 1600px window beside search/mark-all/undo.
+            btn.setStyleSheet("padding: 5px 9px;")
+            btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             btn.setCheckable(True)
             btn.setChecked(key == self._filter)
             btn.setProperty("pill_key", key)
             btn.clicked.connect(self._on_pill_clicked)
             self._pill_layout.addWidget(btn)
+            # Measure AFTER parenting + polish: sizeHint taken on an
+            # unparented button ignores the window stylesheet
+            # (font/padding) and under-measures, clipping the text
+            # on both sides in the real window.
+            btn.ensurePolished()
+            btn.setMinimumWidth(btn.sizeHint().width())
             self._pill_buttons[key] = btn
 
     def _visible_pairs(self):
@@ -759,17 +914,76 @@ class InboxScreen(BaseScreen):
     def _visible_messages(self):
         return [m for m, _n in self._visible_pairs()]
 
+    def _visible_blocker_tasks(self):
+        """Non-mail Continue blockers pinned above the mail rows.
+
+        Shown in the views that count them (workflow/blocker/
+        decision/all); a search must match title/detail.
+        """
+        if self._filter not in ("workflow", "blocker", "decision",
+                                "all"):
+            return []
+        tasks = _external_blockers(self.game)
+        q = (self._search or "").strip().lower()
+        if q:
+            tasks = [b for b in tasks if q in (
+                str(b.get("title") or "") + " "
+                + str(b.get("detail") or "")).lower()]
+        return tasks
+
+    def _make_blocker_row(self, blocker):
+        """Pinned ⛔ task row: title, detail, destination button."""
+        screen, label = _blocker_destination(blocker)
+        row = QFrame()
+        row.setFrameShape(QFrame.NoFrame)
+        row.setStyleSheet(
+            f"background: rgba(220,38,38,0.10);"
+            f" border-left: 3px solid {TOKENS['danger']};")
+        v = QVBoxLayout(row)
+        v.setContentsMargins(8, 6, 8, 6)
+        v.setSpacing(3)
+        head = QLabel("⛔ BLOCKER — stops Continue")
+        style_text(head, "danger", 11, "bold",
+                   extra="background: transparent;")
+        v.addWidget(head)
+        title = QLabel(str(blocker.get("title")
+                           or "Needs attention").strip())
+        style_text(title, "text_strong", 13, "bold",
+                   extra="background: transparent;")
+        title.setWordWrap(True)
+        v.addWidget(title)
+        detail = str(blocker.get("detail") or "").strip()
+        if detail:
+            d = QLabel(detail)
+            style_text(d, "muted", 12, None,
+                       extra="background: transparent;")
+            d.setWordWrap(True)
+            v.addWidget(d)
+        btn = QPushButton(label)
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.setToolTip("Go to %s to clear this blocker"
+                       % label.replace("Open ", ""))
+        btn.clicked.connect(
+            lambda _c=False, s=screen:
+            self.main_window.show_screen(s or "hub"))
+        v.addWidget(btn, 0, Qt.AlignLeft)
+        return row
+
     def _reload_list(self):
         pairs = self._visible_pairs()
         msgs = [m for m, _n in pairs]
+        tasks = self._visible_blocker_tasks()
         if self._search.strip():
             self._count_lbl.setText(
-                f'{len(msgs)} result{"s" if len(msgs) != 1 else ""} '
+                f'{len(msgs) + len(tasks)} result'
+                f'{"s" if len(msgs) + len(tasks) != 1 else ""} '
                 f'for "{self._search.strip()}"')
         else:
             _dups = sum(n - 1 for _m, n in pairs)
             self._count_lbl.setText(
-                f'{len(msgs)} message{"s" if len(msgs) != 1 else ""}'
+                (f'⛔ {len(tasks)} blocker task'
+                 f'{"s" if len(tasks) != 1 else ""} · ' if tasks else '')
+                + f'{len(msgs)} message{"s" if len(msgs) != 1 else ""}'
                 + (f' ({_dups} duplicate{"s" if _dups != 1 else ""} '
                    'collapsed)' if _dups else ''))
         # Mark-all-read disables with its reason when nothing is unread.
@@ -786,7 +1000,7 @@ class InboxScreen(BaseScreen):
                 if _unread else
                 "No unread messages — nothing to mark read")
         self._list.clear()
-        if not msgs:
+        if not msgs and not tasks:
             if self._search.strip():
                 lines = [f'No messages match "{self._search.strip()}".',
                          "Clear the search box to see everything."]
@@ -818,6 +1032,14 @@ class InboxScreen(BaseScreen):
                               & ~Qt.ItemIsEnabled)
                 self._list.addItem(item)
             return
+        for b in tasks:
+            item = QListWidgetItem()
+            item.setData(Qt.UserRole,
+                         "blocker:" + str(b.get("id") or ""))
+            row = self._make_blocker_row(b)
+            item.setSizeHint(row.sizeHint())
+            self._list.addItem(item)
+            self._list.setItemWidget(item, row)
         for m, dup_n in pairs:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, _msg_id(m))
@@ -1242,6 +1464,14 @@ class InboxScreen(BaseScreen):
     def _on_row_clicked(self, item):
         mid = item.data(Qt.UserRole)
         if not mid:
+            return
+        if str(mid).startswith("blocker:"):
+            bid = str(mid)[len("blocker:"):]
+            for b in _external_blockers(self.game):
+                if str(b.get("id") or "") == bid:
+                    screen, _label = _blocker_destination(b)
+                    self.main_window.show_screen(screen or "hub")
+                    return
             return
         m = _find_message(self.game, mid)
         if m is not None:

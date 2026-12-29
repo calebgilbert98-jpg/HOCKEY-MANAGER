@@ -66,6 +66,22 @@ PROTECTION_HAIRCUT = {"top-3": 0.15, "top-10": 0.25, "lottery": 0.35}
 # helpers (ported from web_ui/screens/trades.py, Flask removed)
 # ---------------------------------------------------------------------------
 
+_ACRONYMS = {"pp": "PP", "pk": "PK", "nhl": "NHL", "ahl": "AHL",
+             "gm": "GM", "inj": "INJ"}
+
+
+def _humanize(value):
+    """Display label for a raw engine key/value: never show snake_case
+    (``awaiting_ai`` -> "Awaiting AI"). Human text passes through."""
+    text = str(value or "").strip()
+    if "_" not in text:
+        return text
+    if " " in text:
+        return text.replace("_", " ")
+    return " ".join(_ACRONYMS.get(part.lower(), part.capitalize())
+                    for part in text.split("_") if part)
+
+
 def _fmt_money(n):
     try:
         n = int(n or 0)
@@ -102,8 +118,10 @@ def _league(game):
 
 def _team_name(t):
     if isinstance(t, str):
-        return t
-    return safe_call(lambda: getattr(t, "team_name", str(t)), "?", context='trades/_team_name') or "?"
+        return _humanize(t)
+    return _humanize(safe_call(
+        lambda: getattr(t, "team_name", str(t)), "?",
+        context='trades/_team_name') or "?")
 
 
 def _today(game):
@@ -116,7 +134,9 @@ def _today(game):
 
 
 def _player_name(p):
-    return safe_call(lambda: getattr(p, "full_name", "?"), "?", context='trades/_player_name') or "?"
+    return _humanize(safe_call(
+        lambda: getattr(p, "full_name", "?"), "?",
+        context='trades/_player_name') or "?")
 
 
 _POSITION_ABBR = {
@@ -310,7 +330,7 @@ def _pick_label(pk):
     suffix = {1: "st", 2: "nd", 3: "rd"}.get(rnd % 10, "th") \
         if not (11 <= (rnd % 100) <= 13) else "th"
     if orig and cur and orig != cur:
-        return f"{year} {rnd}{suffix} (from {orig})"
+        return f"{year} {rnd}{suffix} (from {_humanize(orig)})"
     return f"{year} {rnd}{suffix}"
 
 
@@ -319,8 +339,8 @@ def _protection_label(code):
     if te:
         lab = safe_call(lambda: te.protection_label(code), "", context='trades/_protection_label')
         if lab:
-            return lab
-    return code
+            return _humanize(lab)
+    return _humanize(str(code or "").replace("-", " "))
 
 
 def retention_slots_summary(team):
@@ -647,12 +667,14 @@ class TradesScreen(BaseScreen):
         strip = QHBoxLayout()
         strip.setSpacing(8)
         self._my_chip = QLabel("Your club")
+        self._my_chip.setWordWrap(True)
         self._slots_lbl = QLabel("Retention: 0/3 slots")
         style_text(self._slots_lbl, "muted", 11.5)
         mid = QLabel("⇄")
         style_text(mid, "muted2", 16, "bold")
         mid.setAlignment(Qt.AlignCenter)
         self._partner_chip = QLabel("Pick a trade partner →")
+        self._partner_chip.setWordWrap(True)
         style_text(self._partner_chip, "muted2", 12, "bold",
                    extra=f"background: {TOKENS['panel_alt']};"
                          " padding: 4px 10px; border-radius: 4px;")
@@ -688,18 +710,27 @@ class TradesScreen(BaseScreen):
         t = QTableWidget(0, len(headers))
         t.setHorizontalHeaderLabels(headers)
         hdr = t.horizontalHeader()
+        # 28, not 42, and BEFORE the widths below: the larger floor
+        # silently overrode the declared 28/40px check/OVR/AGE
+        # widths, and lowering it afterwards does not restore them.
+        hdr.setMinimumSectionSize(28)
         hdr.setSectionResizeMode(stretch_col, QHeaderView.Stretch)
         for col, w in widths.items():
+            # Fixed, not Interactive: an Interactive section shrinks
+            # below its set width when the table is squeezed on the
+            # first layout pass, eliding TERM to "6y ..." (hub
+            # cycle1) even with ElideNone. PLAYER/PICK stretches.
+            hdr.setSectionResizeMode(col, QHeaderView.Fixed)
             t.setColumnWidth(col, w)
         t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        # POS / FROM headers and values must never elide to "R..".
+        t.setTextElideMode(Qt.ElideNone)
         t.setAlternatingRowColors(True)
         t.setSelectionBehavior(QTableWidget.SelectRows)
         t.verticalHeader().setVisible(False)
         t.verticalHeader().setDefaultSectionSize(22)
         t.setEditTriggers(QTableWidget.NoEditTriggers)
         t.setSortingEnabled(True)
-        # Table font/header density: shared theme style.
-        hdr.setMinimumSectionSize(26)
         t.setMinimumWidth(0)
         t.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
         return t
@@ -725,8 +756,16 @@ class TradesScreen(BaseScreen):
         search.setClearButtonEnabled(True)
         search.textChanged.connect(self._render_asset_lists)
         level = QComboBox()
-        level.addItems(["All levels", "NHL", "AHL", "Prospects"])
-        level.setToolTip("Show only this level")
+        # Default: NHL roster, healthy only — injured/AHL/prospect
+        # rows are noise in most deals. Toggle to All levels (or a
+        # single level) to bring them back; ticked players always
+        # stay visible.
+        level.addItems(["NHL healthy", "All levels", "NHL", "AHL",
+                        "Prospects"])
+        level.setCurrentIndex(0)
+        level.setToolTip(
+            "Default hides injured, AHL and prospect players. "
+            "Pick All levels to show everyone.")
         level.currentIndexChanged.connect(self._render_asset_lists)
         filt.addWidget(search, 1)
         filt.addWidget(level)
@@ -737,7 +776,12 @@ class TradesScreen(BaseScreen):
         lay.addWidget(phdr)
         players = self._make_asset_table(
             ["✓", "OVR", "PLAYER", "POS", "AGE", "CAP", "TERM", "FORM"],
-            {0: 26, 1: 36, 3: 32, 4: 32, 5: 68, 6: 68, 7: 60}, 2)
+            # TERM 96: longest cell "1y NMC EXP" is ~73px of text
+            # at the themed 13px, but item padding + delegate
+            # margins push resizeColumnToContents to 88px in a real
+            # career; at 64 it clipped to "6y ..." and even 84
+            # still elided "1y NTC ..." (hub cycle1/2).
+            {0: 28, 1: 40, 3: 48, 4: 40, 5: 64, 6: 96, 7: 72}, 2)
         players.setMinimumHeight(52)
         players.itemChanged.connect(
             lambda item, s=side: self._on_asset_toggled(item, s))
@@ -748,7 +792,7 @@ class TradesScreen(BaseScreen):
         lay.addWidget(khdr)
         picks = self._make_asset_table(
             ["✓", "PICK", "FROM", "VALUE", "PROT."],
-            {0: 26, 2: 44, 3: 74, 4: 54}, 1)
+            {0: 28, 2: 56, 3: 76, 4: 72}, 1)
         picks.setMinimumHeight(64)
         picks.setMaximumHeight(112)
         picks.itemChanged.connect(
@@ -777,7 +821,7 @@ class TradesScreen(BaseScreen):
         # Partner rail: club colours, records, cap room, block tags
         rail = QFrame()
         rail.setObjectName("panel")
-        rail.setFixedWidth(204)
+        rail.setFixedWidth(238)
         self._partner_rail = rail
         rail_l = QVBoxLayout(rail)
         rail_l.setContentsMargins(6, 6, 6, 6)
@@ -792,7 +836,12 @@ class TradesScreen(BaseScreen):
         self._team_search.textChanged.connect(self._render_teams)
         rail_l.addWidget(self._team_search)
         self._team_list = QListWidget()
-        # Team list density: shared theme list style.
+        # Team list density: shared theme list style. Partner names
+        # wrap to a second line rather than truncating.
+        self._team_list.setWordWrap(True)
+        self._team_list.setTextElideMode(Qt.ElideNone)
+        self._team_list.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff)
         self._team_list.setMinimumHeight(0)
         self._team_list.setSizePolicy(QSizePolicy.Ignored,
                                       QSizePolicy.Ignored)
@@ -934,11 +983,13 @@ class TradesScreen(BaseScreen):
                 self._strip_hint.setVisible(w >= 1180)
             if hasattr(self, "_partner_rail"):
                 self._partner_rail.setFixedWidth(
-                    164 if w < 1120 else 204)
+                    190 if w < 1120 else 238)
         except Exception:
             pass
 
     def _band(self, label, text, team_name):
+        label.setWordWrap(True)
+        label.setToolTip(_humanize(text))
         if team_name:
             c = _team_colors(team_name)
             label.setText(text)
@@ -969,6 +1020,7 @@ class TradesScreen(BaseScreen):
                        + cap_txt, my_name)
             c = _team_colors(my_name)
             self._my_chip.setText(f"{c['abbr']}  {my_name}")
+            self._my_chip.setToolTip(my_name)
             style_text(self._my_chip, c["on_primary"], 12, 800,
                        extra=f"background: {c['primary']};"
                              f" border: 1px solid {c['secondary']};"
@@ -982,8 +1034,9 @@ class TradesScreen(BaseScreen):
             space = _cap_space(partner)
             cap_txt = (f" · cap space {_fmt_money(space)}"
                        if space is not None else "")
-            div = safe_call(lambda: getattr(partner, "division", ""),
-                            "", context='trades/side_headers') or ""
+            div = _humanize(safe_call(
+                lambda: getattr(partner, "division", ""), "",
+                context='trades/side_headers') or "")
             self._band(
                 self._partner_name_lbl,
                 f"YOU GET · {_team_colors(self._partner_name)['abbr']} "
@@ -994,6 +1047,7 @@ class TradesScreen(BaseScreen):
             c = _team_colors(self._partner_name)
             self._partner_chip.setText(
                 f"{c['abbr']}  {self._partner_name}")
+            self._partner_chip.setToolTip(self._partner_name)
             style_text(self._partner_chip, c["on_primary"], 12, 800,
                        extra=f"background: {c['primary']};"
                              f" border: 1px solid {c['secondary']};"
@@ -1101,8 +1155,9 @@ class TradesScreen(BaseScreen):
                 rec, pts = _team_record(t)
                 on_block = name in getattr(self, "_block_teams", set())
                 tag = "  ● block" if on_block else ""
-                div0 = safe_call(lambda: getattr(t, "division", ""),
-                                 "", context='trades/_render_teams') or ""
+                div0 = _humanize(safe_call(
+                    lambda: getattr(t, "division", ""), "",
+                    context='trades/_render_teams') or "")
                 sub = (f"{rec} · {pts} pts" if rec != "0-0-0"
                        else (div0 or "Preseason"))
                 item = QListWidgetItem(
@@ -1112,8 +1167,9 @@ class TradesScreen(BaseScreen):
                 item.setBackground(QColor(c["soft"]))
                 item.setForeground(QColor(TOKENS["text"]))
                 space = _cap_space(t)
-                div = safe_call(lambda: getattr(t, "division", ""), "",
-                                context='trades/_render_teams') or ""
+                div = _humanize(safe_call(
+                    lambda: getattr(t, "division", ""), "",
+                    context='trades/_render_teams') or "")
                 item.setToolTip(
                     f"{name} · {rec} · {pts} pts"
                     + (f" · {div}" if div else "")
@@ -1193,7 +1249,7 @@ class TradesScreen(BaseScreen):
                 f"{_player_ovr(obj)}"), name
 
     def _fill_table(self, table, items, kind, selected, query="",
-                    level_filter="All levels", team_name=""):
+                    level_filter="NHL healthy", team_name=""):
         """Fill one asset table. Rows are real columns with numeric
         sort keys (was one text string per row, defect 11); the
         checkbox item carries (kind, pid) so toggling after a header
@@ -1203,7 +1259,14 @@ class TradesScreen(BaseScreen):
             q = (query or "").strip().lower()
             if kind == "player":
                 rows = sorted(items, key=lambda pl: -_player_ovr(pl[0]))
-                if level_filter != "All levels":
+                if level_filter == "NHL healthy":
+                    # Default view: NHL roster, not injured. Ticked
+                    # players stay visible so a staged deal never
+                    # loses a row when the filter flips.
+                    rows = [(p, lv) for p, lv in rows
+                            if (lv == "NHL" and not _player_injured(p))
+                            or _pid(p) in selected]
+                elif level_filter != "All levels":
                     rows = [(p, lv) for p, lv in rows
                             if lv == level_filter
                             or _pid(p) in selected]
@@ -1272,13 +1335,13 @@ class TradesScreen(BaseScreen):
         if _player_injured(p):
             tags.append("[INJ]")
         if level and level != "NHL":
-            tags.append(f"· {level}")
+            tags.append(f"· {_humanize(level)}")
         name_it = SortItem(name + (" " + " ".join(tags) if tags else ""),
                            name.lower())
         name_it.setData(Qt.UserRole + 1, p)  # name click/right-click
         name_it.setToolTip(
             f"{name} · {_pos_str(p)} · Age {_player_age(p)} · "
-            f"{level}\nCap hit {_fmt_money(_player_cap_hit(p))} · "
+            f"{_humanize(level)}\nCap hit {_fmt_money(_player_cap_hit(p))} · "
             f"{_contract_years(p)} yr left"
             + (f" · {_clause(p)}" if _clause(p) else "")
             + "\nTick the box to add to the deal · "
@@ -1332,7 +1395,7 @@ class TradesScreen(BaseScreen):
         from_it.setTextAlignment(Qt.AlignCenter)
         if orig:
             from_it.setForeground(QColor(_team_fg(orig)))
-            from_it.setToolTip(f"Originally {orig}'s pick")
+            from_it.setToolTip(f"Originally {_humanize(orig)}'s pick")
         table.setItem(r, 2, from_it)
         te = _trade_engine()
         val = safe_call(lambda: int(te.pick_trade_value(pk)), 0,
@@ -1344,7 +1407,14 @@ class TradesScreen(BaseScreen):
         prot = safe_call(lambda: str(getattr(pk, "protection", "")
                                      or ""), "",
                          context='trades/_pick_row') or ""
-        prot_it = SortItem(prot or "—", prot)
+        prot_label = _protection_label(prot) if prot else "—"
+        # Short form in the cell ("Top 10"), full label in tooltip:
+        # the long engine label truncated to "Top-10 ..." here.
+        prot_short = prot_label.replace(" protected", "").replace(
+            "-", " ")
+        prot_it = SortItem(prot_short, prot)
+        if prot:
+            prot_it.setToolTip(prot_label)
         prot_it.setTextAlignment(Qt.AlignCenter)
         if prot:
             prot_it.setForeground(QColor(TOKENS["warn2"]))
@@ -1567,7 +1637,7 @@ class TradesScreen(BaseScreen):
         def row(layout, text, tooltip, on_remove, combo=None):
             h = QHBoxLayout()
             h.setSpacing(4)
-            b = QPushButton(text + "  ✕")
+            b = QPushButton(str(text).replace("&", "&&") + "  ✕")
             b.setToolTip(tooltip)
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(
@@ -1896,7 +1966,7 @@ class TradesScreen(BaseScreen):
     def _reset_verdict(self, msg):
         self._verdict_badge.setText("AI GM verdict")
         style_text(self._verdict_badge, "muted2", 15, "bold")
-        self._verdict_reason.setText(msg)
+        self._verdict_reason.setText(_humanize(msg))
         self._render_bars(0, 0)
         self._verdict_terms.setVisible(False)
 
@@ -1915,7 +1985,7 @@ class TradesScreen(BaseScreen):
             badge += f" · {lbl}"
         self._verdict_badge.setText(badge)
         style_text(self._verdict_badge, color, 15, "bold")
-        self._verdict_reason.setText(d.get("reason", ""))
+        self._verdict_reason.setText(_humanize(d.get("reason", "")))
         self._render_bars(d.get("give_value", 0) or 0,
                           d.get("get_value", 0) or 0)
         bits = []
@@ -1931,7 +2001,8 @@ class TradesScreen(BaseScreen):
         if d.get("retention_acquire_errors"):
             bits.append("⚠ Partner retention problem: "
                         + " ".join(d["retention_acquire_errors"]))
-        self._verdict_terms.setText("\n".join(bits))
+        self._verdict_terms.setText(
+            "\n".join(_humanize(b) for b in bits))
         self._verdict_terms.setVisible(bool(bits))
 
     def _update_propose_state(self, data):
@@ -2333,7 +2404,7 @@ class TradesScreen(BaseScreen):
             elif status == "awaiting_user":
                 status_txt = "Their move — answer from the inbox or below"
             else:
-                status_txt = status
+                status_txt = _humanize(status)
             card = QGroupBox(f"{_team_colors(partner)['abbr']}  "
                             f"{partner}  ·  round {rounds}  ·  "
                             f"patience {patience:.0%}")
@@ -2356,11 +2427,11 @@ class TradesScreen(BaseScreen):
                         getattr(n, "partner_assets", [])), "?", context='trades/_load_negotiations')
             else:
                 you_send = you_get = "?"
-            terms = QLabel(f"You send: {you_send}\nYou get: {you_get}")
+            terms = QLabel(f"You send: {_humanize(you_send)}\nYou get: {_humanize(you_get)}")
             terms.setWordWrap(True)
             cl.addWidget(terms)
             if last:
-                lm = QLabel(last)
+                lm = QLabel(_humanize(last))
                 lm.setWordWrap(True)
                 style_text(lm, "muted2", None, None, italic=True)
                 cl.addWidget(lm)
@@ -2369,8 +2440,8 @@ class TradesScreen(BaseScreen):
             if hist:
                 htxt = "\n".join(
                     f"{h.get('date', '')} — "
-                    f"{'You' if h.get('by') == 'user' else h.get('by', '')}: "
-                    f"{h.get('summary', '')}"
+                    f"{'You' if h.get('by') == 'user' else _humanize(h.get('by', ''))}: "
+                    f"{_humanize(h.get('summary', ''))}"
                     for h in hist if isinstance(h, dict))
                 h = QLabel(htxt)
                 h.setWordWrap(True)
@@ -2497,31 +2568,31 @@ class TradesScreen(BaseScreen):
                 dt = str(safe_call(lambda: getattr(r, "date", ""), "", context='trades/_load_completed_log') or "")
                 ta = str(safe_call(lambda: getattr(r, "team_a", ""), "", context='trades/_load_completed_log') or "")
                 tb = str(safe_call(lambda: getattr(r, "team_b", ""), "", context='trades/_load_completed_log') or "")
-                a_gave = [str(x) for x in
+                a_gave = [_humanize(x) for x in
                           (safe_call(lambda: list(
                               getattr(r, "a_gave", None) or []), [], context='trades/_load_completed_log') or [])]
-                b_gave = [str(x) for x in
+                b_gave = [_humanize(x) for x in
                           (safe_call(lambda: list(
                               getattr(r, "b_gave", None) or []), [], context='trades/_load_completed_log') or [])]
                 summ = str(safe_call(lambda: getattr(r, "summary", ""),
                                  "", context='trades/_load_completed_log') or "")
-                card = QGroupBox(f"{_team_colors(ta)['abbr']} {ta} ⇄ "
-                                 f"{_team_colors(tb)['abbr']} {tb}"
+                card = QGroupBox(f"{_team_colors(ta)['abbr']} {_humanize(ta)} ⇄ "
+                                 f"{_team_colors(tb)['abbr']} {_humanize(tb)}"
                                  f"  ·  {dt}")
                 card.setStyleSheet(
                     "QGroupBox { border-left: 4px solid "
                     f"{_team_colors(ta)['primary']}; }}")
                 cl = QVBoxLayout(card)
-                d1 = QLabel(f"{ta} sent: "
+                d1 = QLabel(f"{_humanize(ta)} sent: "
                             f"{', '.join(a_gave) if a_gave else '—'}")
-                d2 = QLabel(f"{tb} sent: "
+                d2 = QLabel(f"{_humanize(tb)} sent: "
                             f"{', '.join(b_gave) if b_gave else '—'}")
                 d1.setWordWrap(True)
                 d2.setWordWrap(True)
                 cl.addWidget(d1)
                 cl.addWidget(d2)
                 if summ:
-                    s = QLabel(summ)
+                    s = QLabel(_humanize(summ))
                     s.setWordWrap(True)
                     style_text(s, "muted2")
                     cl.addWidget(s)

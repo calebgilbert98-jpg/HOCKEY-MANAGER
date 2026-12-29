@@ -2357,6 +2357,52 @@ def _staff_attr_100() -> int:
     return max(30, min(99, int(random.gauss(65, 12))))
 
 
+# Hub-footage lane C: staff quality is a LATENT trait, not 22 independent
+# dice. Independent gauss(65,12) attributes averaged out in
+# Staff.overall_rating (a 4-6 attribute mean), so a whole league of staff
+# rated 54-67 with almost no elites and no liabilities -- every club's
+# bench was interchangeable. Now one latent quality per staffer (role /
+# assignment centred, sd 8.5) anchors every attribute, which then varies
+# around it (sd 6): overall ratings spread realistically (mean ~67,
+# elite 80s present on every staff list, weak hires visibly weak) while
+# individual strengths/weaknesses still exist on the card.
+_STAFF_ATTRS = (
+    "coaching_forwards", "coaching_defensemen", "coaching_goalies",
+    "tactical_knowledge", "game_preparation", "match_preparation",
+    "working_with_youngsters", "player_development",
+    "man_management", "motivating", "discipline", "leadership",
+    "judging_player_ability", "judging_player_potential",
+    "media_handling", "determination", "adaptability",
+    "level_of_discipline", "attacking_coaching", "defensive_coaching",
+    "mental_coaching", "technical_coaching",
+)
+
+_STAFF_QUALITY_CENTRE = {
+    StaffRole.HEAD_COACH: 70.0,
+    StaffRole.GENERAL_MANAGER: 70.0,
+    StaffRole.ASSOCIATE_COACH: 68.0,
+    StaffRole.ASSISTANT_GENERAL_MANAGER: 68.0,
+    StaffRole.HEAD_SCOUT: 68.0,
+    StaffRole.ASSISTANT_COACH: 67.0,
+    StaffRole.GOALIE_COACH: 67.0,
+    StaffRole.POWER_PLAY_COACH: 67.0,
+    StaffRole.PENALTY_KILL_COACH: 67.0,
+    StaffRole.ANALYTICS_DIRECTOR: 67.0,
+}
+
+
+def _roll_staff_quality(role, assignment="nhl") -> float:
+    """Latent staff quality: role-centred bell, farm/overseas chairs a
+    step below the NHL bench they feed."""
+    centre = _STAFF_QUALITY_CENTRE.get(role, 66.0)
+    asg = str(assignment or "nhl").lower()
+    if asg == "ahl":
+        centre -= 4.0
+    elif asg == "overseas":
+        centre -= 2.0
+    return max(40.0, min(92.0, random.gauss(centre, 8.5)))
+
+
 # ---------------------------------------------------------------------------
 # Staff market: budgets, asks, and approach rules (Sept 2026)
 #
@@ -3223,40 +3269,40 @@ class Staff:
     nationality: str = field(default_factory=lambda: random.choice(['USA', 'Canada', 'Russia', 'Sweden', 'Finland', 'Czech Republic']))
     
     # Core Coaching Attributes (1-100 scale)
-    coaching_forwards: int = field(default_factory=lambda: _staff_attr_100())
-    coaching_defensemen: int = field(default_factory=lambda: _staff_attr_100())
-    coaching_goalies: int = field(default_factory=lambda: _staff_attr_100())
+    coaching_forwards: int = None  # filled from latent quality in __post_init__
+    coaching_defensemen: int = None  # filled from latent quality in __post_init__
+    coaching_goalies: int = None  # filled from latent quality in __post_init__
     
     # Tactical Knowledge
-    tactical_knowledge: int = field(default_factory=lambda: _staff_attr_100())
-    game_preparation: int = field(default_factory=lambda: _staff_attr_100())
-    match_preparation: int = field(default_factory=lambda: _staff_attr_100())
+    tactical_knowledge: int = None  # filled from latent quality in __post_init__
+    game_preparation: int = None  # filled from latent quality in __post_init__
+    match_preparation: int = None  # filled from latent quality in __post_init__
     
     # Player Development
-    working_with_youngsters: int = field(default_factory=lambda: _staff_attr_100())
-    player_development: int = field(default_factory=lambda: _staff_attr_100())
+    working_with_youngsters: int = None  # filled from latent quality in __post_init__
+    player_development: int = None  # filled from latent quality in __post_init__
     
     # Management Skills
-    man_management: int = field(default_factory=lambda: _staff_attr_100())
-    motivating: int = field(default_factory=lambda: _staff_attr_100())
-    discipline: int = field(default_factory=lambda: _staff_attr_100())
-    leadership: int = field(default_factory=lambda: _staff_attr_100())
+    man_management: int = None  # filled from latent quality in __post_init__
+    motivating: int = None  # filled from latent quality in __post_init__
+    discipline: int = None  # filled from latent quality in __post_init__
+    leadership: int = None  # filled from latent quality in __post_init__
     
     # Scouting Abilities
-    judging_player_ability: int = field(default_factory=lambda: _staff_attr_100())
-    judging_player_potential: int = field(default_factory=lambda: _staff_attr_100())
+    judging_player_ability: int = None  # filled from latent quality in __post_init__
+    judging_player_potential: int = None  # filled from latent quality in __post_init__
     
     # Communication & Relationships
-    media_handling: int = field(default_factory=lambda: _staff_attr_100())
-    determination: int = field(default_factory=lambda: _staff_attr_100())
-    adaptability: int = field(default_factory=lambda: _staff_attr_100())
+    media_handling: int = None  # filled from latent quality in __post_init__
+    determination: int = None  # filled from latent quality in __post_init__
+    adaptability: int = None  # filled from latent quality in __post_init__
     
     # Specialized Skills (position-dependent)
-    level_of_discipline: int = field(default_factory=lambda: _staff_attr_100())
-    attacking_coaching: int = field(default_factory=lambda: _staff_attr_100())
-    defensive_coaching: int = field(default_factory=lambda: _staff_attr_100())
-    mental_coaching: int = field(default_factory=lambda: _staff_attr_100())
-    technical_coaching: int = field(default_factory=lambda: _staff_attr_100())
+    level_of_discipline: int = None  # filled from latent quality in __post_init__
+    attacking_coaching: int = None  # filled from latent quality in __post_init__
+    defensive_coaching: int = None  # filled from latent quality in __post_init__
+    mental_coaching: int = None  # filled from latent quality in __post_init__
+    technical_coaching: int = None  # filled from latent quality in __post_init__
 
     # Morale (1-100 scale). Living system as of the 2026-09-30 staff morale
     # audit: staff_morale.staff_morale_tick moves it monthly toward a target
@@ -3269,7 +3315,7 @@ class Staff:
     contract_years: int = field(default_factory=lambda: random.randint(1, 5))
     
     # Performance Tracking (reputation on the 1-100 scale)
-    reputation: int = field(default_factory=lambda: max(10, min(95, int(random.gauss(50, 15)))))
+    reputation: int = None  # filled from latent quality in __post_init__
     experience: int = field(default_factory=lambda: random.randint(1, 30))  # Years of experience
     years_with_team: int = field(default_factory=lambda: random.randint(0, 4))  # Tenure with current team (room-status shelf life)
     gm_trust: int = 70  # 0-100 GM-coach trust; evolves as advice is taken/ignored
@@ -3331,6 +3377,24 @@ class Staff:
     # GM style (same): "trader", "draft_builder", "cap_wizard", "win_now",
     # "patient", "balanced", "" (unset).
     gm_style: str = ""
+
+    def __post_init__(self):
+        # Latent-quality fill (hub-footage lane C): attributes left as
+        # None are dealt around one latent quality for this staffer;
+        # explicitly-passed attributes (save restore, hand-built staff,
+        # archetype-seeded hires) are never re-rolled. Reputation tracks
+        # quality with its own noise instead of an independent dice roll
+        # that made elite coaches unknowns and weak ones famous.
+        missing = [a for a in _STAFF_ATTRS if getattr(self, a, None) is None]
+        if missing or self.reputation is None:
+            quality = _roll_staff_quality(
+                self.role, getattr(self, "assignment", "nhl"))
+            for attr in missing:
+                setattr(self, attr, max(25, min(97, int(round(
+                    random.gauss(quality, 6.0))))))
+            if self.reputation is None:
+                self.reputation = max(10, min(95, int(round(
+                    random.gauss(quality - 13.0, 7.0)))))
 
     @property
     def full_name(self) -> str:
