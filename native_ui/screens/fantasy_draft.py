@@ -28,6 +28,8 @@ Game methods used (all real, same as the web bridge called):
     gm.user_team, gm._web_fantasy_completed (completion record)
   - coach_season_meeting.on_fantasy_draft_complete
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
@@ -78,7 +80,7 @@ def _player_ovr(p):
         if v:
             return int(v)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return 0
 
 
@@ -114,6 +116,170 @@ def _fmt_salary(v):
     except Exception:
         return "$0"
 
+# ---------------------------------------------------------------------------
+# PD-03/09: full contract + identity (archetype/personality/ambition).
+# Shared by draft.py + compare.py (imported lazily there). Fog-safe:
+# archetype is how he plays (fog_display.archetype_label, visible on
+# the ice), personality is the public attitude label the profile shows
+# for other clubs, ambition is the public label -- all read-only, no
+# ensure_*/RNG seeding from a display path.
+# ---------------------------------------------------------------------------
+
+AMBITION_LABELS = {"cup": "Stanley Cup", "money": "Money",
+                   "ice_time": "Ice Time", "stability": "Stability",
+                   "home": "Hometown"}
+PERSONALITY_LABELS = ("Model professional", "Even-keeled", "Emotional",
+                      "Fiery", "Volatile")
+ARCHETYPE_NAMES = (
+    "Sniper", "Playmaker", "Power Forward", "Two-Way Forward",
+    "Grinder", "Enforcer", "Depth Forward", "Offensive Defenseman",
+    "Defensive Defenseman", "Two-Way Defenseman",
+    "Physical Defenseman", "Puck-Moving Defenseman",
+    "Depth Defenseman", "Butterfly Goalie", "Hybrid Goalie",
+    "Athletic Goalie", "Puck-Handling Goalie", "Backup Goalie")
+
+
+def _money_short(v):
+    try:
+        v = int(v or 0)
+    except Exception:
+        return "$0"
+    if abs(v) >= 1_000_000:
+        return f"${v / 1e6:.2f}M"
+    if abs(v) >= 1_000:
+        return f"${v / 1e3:.0f}K"
+    return f"${v:,}"
+
+
+def season_year_of(game):
+    """League season start year (2026 = 2026-27) or 0 if unknown."""
+    try:
+        gm = _resolve_gm(game)
+        league = getattr(gm, "league", None) or getattr(game, "league", None)
+        return int(getattr(league, "season_year", 0) or 0)
+    except Exception:
+        return 0
+
+
+def contract_info(player, season_year=0, salary_override=None):
+    """Full contract read (game_classes.Contract): AAV x years,
+    expiry, clause, type, bonuses. Never raises; no contract ->
+    summary 'No contract on file'."""
+    c = getattr(player, "contract", None)
+    def _i(attr):
+        try:
+            return int(getattr(c, attr, 0) or 0) if c is not None else 0
+        except Exception:
+            return 0
+    salary = int(salary_override or 0) or _i("salary") or int(
+        getattr(player, "salary", 0) or 0)
+    years = _i("years_remaining")
+    if c is None and not salary:
+        return {"salary": 0, "years": 0, "expires": "", "clause": "",
+                "type": "", "bonuses": "", "summary": "No contract on file",
+                "short": "no contract"}
+    # Clause: NMC supersedes NTC supersedes modified NTC.
+    clause = ""
+    if c is not None and getattr(c, "no_movement_clause", False):
+        clause = "NMC"
+    elif c is not None and getattr(c, "no_trade_clause", False):
+        clause = "NTC"
+    elif c is not None and _i("modified_ntc_teams") > 0:
+        n = _i("modified_ntc_teams")
+        clause = (f"m-NTC ({n} approved teams)"
+                  if getattr(c, "modified_ntc_approved", False)
+                  else f"m-NTC ({n}-team no-trade list)")
+    elif c is not None and getattr(c, "no_trade_list", None):
+        clause = f"m-NTC ({len(c.no_trade_list)}-team no-trade list)"
+    types = []
+    if c is not None and getattr(c, "entry_level", False):
+        types.append("ELC")
+    if c is not None and getattr(c, "two_way", False):
+        ahl = _i("ahl_salary")
+        types.append("two-way" + (f" (AHL {_money_short(ahl)})" if ahl else ""))
+    elif c is not None:
+        types.append("one-way")
+    bonuses = []
+    if _i("signing_bonus"):
+        bonuses.append(f"signing bonus {_money_short(_i('signing_bonus'))}")
+    if _i("performance_bonus"):
+        bonuses.append(f"perf. bonus {_money_short(_i('performance_bonus'))}/yr")
+    if years <= 0:
+        expires = "expired"
+    elif season_year:
+        expires = str(int(season_year) + years)
+    else:
+        expires = f"in {years} yr{'s' if years != 1 else ''}"
+    # Status at expiry, only when it is actually imminent.
+    status = ""
+    if years <= 1:
+        try:
+            import rfa_system as _rs
+            status = "UFA" if _rs.is_ufa_eligible(player) else "RFA"
+        except Exception:
+            status = ""
+    if years > 0:
+        parts = [f"{_money_short(salary)} AAV",
+                 f"× {years} yr{'s' if years != 1 else ''}",
+                 f"expires {expires}" + (f" → {status}" if status else "")]
+    else:
+        # Unsigned / expired deal (incl. draft prospects on the
+        # default contract): never dress it up as a live AAV term.
+        parts = ["Unsigned" + (f" ({status})" if status else "")]
+        if salary:
+            parts.append(f"last AAV {_money_short(salary)}")
+    if clause:
+        parts.append(clause)
+    parts.extend(types)
+    parts.extend(bonuses)
+    if _i("pending_extension_years") and _i("pending_extension_salary"):
+        parts.append(f"extension signed: "
+                     f"{_money_short(_i('pending_extension_salary'))} AAV "
+                     f"× {_i('pending_extension_years')} yrs")
+    short_bits = [f"{_money_short(salary)}"] if years > 0 else ["unsigned"]
+    if years > 0:
+        short_bits.append(f"{years}yr")
+    if clause:
+        short_bits.append(clause.split(" (")[0])
+    if "ELC" in types:
+        short_bits.append("ELC")
+    elif any(t.startswith("two-way") for t in types):
+        short_bits.append("2-way")
+    return {"salary": salary, "years": years, "expires": expires,
+            "status_at_expiry": status, "clause": clause,
+            "type": " / ".join(types), "bonuses": " · ".join(bonuses),
+            "summary": " · ".join(parts), "short": " · ".join(short_bits)}
+
+
+def identity_info(player):
+    """{archetype, personality, ambition, ambition_key, nationality,
+    junior_league} -- public/fog-safe labels only, read-only."""
+    try:
+        from .fog_display import archetype_label
+        arch = archetype_label(player)
+    except Exception:
+        arch = str(getattr(player, "archetype", "") or "—")
+    personality = ""
+    controversy = getattr(player, "controversy", None)
+    if controversy is not None:
+        try:
+            score = int(controversy or 0)
+            personality = next(
+                lab for thr, lab in ((80, "Volatile"), (60, "Fiery"),
+                                     (40, "Emotional"), (20, "Even-keeled"),
+                                     (0, "Model professional"))
+                if score >= thr)
+        except Exception:
+            personality = ""
+    amb_key = str(getattr(player, "ambition", "") or "")
+    return {"archetype": arch or "—", "personality": personality,
+            "ambition": AMBITION_LABELS.get(amb_key, ""),
+            "ambition_key": amb_key if amb_key in AMBITION_LABELS else "",
+            "nationality": str(getattr(player, "nationality", "") or ""),
+            "junior_league": str(getattr(player, "junior_league", "")
+                                 or "").strip()}
+
+
 
 # ---------------------------------------------------------------------------
 # fantasy-draft manager lifecycle (ported from web_ui/bridge.py;
@@ -147,14 +313,14 @@ def _get_manager(game, create=False):
         try:
             league.fantasy_draft_manager = None
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         mgr = None
     if mgr is not None and _fd.fantasy_session_valid(mgr, league):
         try:
             mgr.gm_difficulty = str((getattr(gm, "startup_settings", None) or {}).get("gm_difficulty", getattr(mgr, "gm_difficulty", "Normal")) or "Normal")
             mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return mgr, ""
     if mgr is not None:
         return None, ("The saved fantasy draft session is damaged and "
@@ -195,11 +361,11 @@ def _get_manager(game, create=False):
     try:
         mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         league.fantasy_draft_manager = mgr
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return mgr, ""
 
 
@@ -213,7 +379,7 @@ def _collect_players(nhl_teams, gm):
             try:
                 team_players.extend(list(getattr(team, attr, None) or []))
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         for player in team_players:
             try:
                 if hasattr(player, "full_name"):
@@ -224,7 +390,7 @@ def _collect_players(nhl_teams, gm):
                     player.former_team = getattr(team, "team_name", "")
                     all_players.append(player)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
     if not all_players and gm is not None:
         try:
             league = getattr(gm, "league", None)
@@ -234,10 +400,10 @@ def _collect_players(nhl_teams, gm):
                     try:
                         p.former_team = getattr(p, "team_name", "") or ""
                     except Exception:
-                        pass
+                        _logger.debug("suppressed exception", exc_info=True)
                 all_players = list(league_players)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     return all_players
 
 
@@ -253,14 +419,22 @@ def begin_fantasy_draft(game):
         if gm is not None and hasattr(gm, "_web_fantasy_completed"):
             gm._web_fantasy_completed = None  # fresh draft, clear old record
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
+    # Pre-draft queue homework transfers into the room.
+    try:
+        gm0 = _resolve_gm(game)
+        pre = list(getattr(gm0, "fantasy_prequeue_ids", None) or [])
+        if pre and not getattr(mgr, "user_queue", None):
+            mgr.user_queue = [str(x) for x in pre]
+    except Exception:
+        _logger.debug("suppressed exception", exc_info=True)
     if bool(getattr(mgr, "draft_started", False)):
         try:
             gm = _resolve_gm(game)
             if gm is not None and hasattr(gm, "pending_fantasy_draft"):
                 gm.pending_fantasy_draft = True
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         if mgr.is_draft_complete():
             _complete_draft(game, mgr)
         return ""
@@ -274,7 +448,7 @@ def begin_fantasy_draft(game):
                     else:
                         setattr(team, attr, [])
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
             try:
                 players = getattr(team, "players", None)
                 if isinstance(players, dict):
@@ -284,7 +458,7 @@ def begin_fantasy_draft(game):
                 elif isinstance(players, list):
                     players.clear()
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         mgr.draft_started = True
     except Exception as e:
         return f"could not start draft: {e}"
@@ -323,7 +497,7 @@ def _run_ai(mgr, max_picks=4000, live_rounds=40):
         try:
             mgr.assign_drafted_player(cur.team, ai_pick)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         n += 1
 
 
@@ -335,12 +509,12 @@ def _complete_draft(game, mgr):
         if gm is not None and hasattr(gm, "pending_fantasy_draft"):
             gm.pending_fantasy_draft = False
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         from coach_season_meeting import on_fantasy_draft_complete
         on_fantasy_draft_complete(gm)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         mgr.normalize_post_draft_rosters()
         mgr.enforce_salary_floor()
@@ -357,14 +531,14 @@ def _complete_draft(game, mgr):
                     p.captain_tenure_years = 0
                     p.alternate_tenure_years = 0
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         if gm is not None:
             gm._fantasy_draft_captaincy_deferred = True
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     # Completion inbox message.
     try:
         from game_classes import EmailMessage
@@ -374,7 +548,7 @@ def _complete_draft(game, mgr):
             _fd = _fd_module()
             issues = _fd.audit_fantasy_draft(mgr, league) or []
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         audit_line = ""
         if issues:
             audit_line = ("\n\nLEAGUE AUDIT NOTE:\n"
@@ -429,13 +603,13 @@ def _complete_draft(game, mgr):
                     getattr(mgr, "draft_picks", None) or []), 0, context="fantasy_draft/_complete_draft"),
             }
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         if (league is not None
                 and getattr(league, "fantasy_draft_manager", None) is mgr):
             league.fantasy_draft_manager = None
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def advance_fantasy_draft(game, whole=False, step=False):
@@ -457,7 +631,7 @@ def advance_fantasy_draft(game, whole=False, step=False):
         if pick is None or not mgr.make_pick(pick):
             return "pick failed"
         try: mgr.assign_drafted_player(cur.team, pick)
-        except Exception: pass
+        except Exception: _logger.debug("suppressed exception", exc_info=True)
     elif whole:
         n = 0
         while not mgr.is_draft_complete() and n < 4000:
@@ -473,7 +647,7 @@ def advance_fantasy_draft(game, whole=False, step=False):
             try:
                 mgr.assign_drafted_player(cur.team, pick)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
             n += 1
     else:
         _run_ai(mgr)
@@ -500,7 +674,7 @@ def make_fantasy_pick(game, player_id):
             user_team = _user_team(game)
             mgr.user_team = user_team
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     if not _same_team(getattr(cur, "team", None), user_team):
         tn = safe_call(lambda: getattr(cur.team, "team_name", "?"), "?", context="fantasy_draft/make_fantasy_pick")
         return f"not your turn -- {tn} is on the clock"
@@ -512,7 +686,7 @@ def make_fantasy_pick(game, player_id):
                 player = p
                 break
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     if player is None:
         return "that player is not available"
     try:
@@ -524,7 +698,7 @@ def make_fantasy_pick(game, player_id):
     try:
         mgr.assign_drafted_player(cur.team, player)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
     return ""
@@ -568,7 +742,28 @@ def set_projected_team(game, team_name):
 def queue_action(game, action, player_id):
     mgr, _ = _get_manager(game, create=False)
     if mgr is None:
-        return "No active draft."
+        # Pending draft: the queue lives on the GM until Begin, then
+        # transfers into the manager (see begin_fantasy_draft), so
+        # pre-draft homework survives into the room.
+        gm = _resolve_gm(game)
+        if gm is None or not getattr(gm, "pending_fantasy_draft", False):
+            return "No active draft."
+        q = list(getattr(gm, "fantasy_prequeue_ids", None) or [])
+        pid = str(player_id)
+        if action == "add":
+            if pid not in q:
+                q.append(pid)
+        elif action == "remove":
+            q = [x for x in q if x != pid]
+        elif action in ("up", "down") and pid in q:
+            i = q.index(pid)
+            j = i - 1 if action == "up" else i + 1
+            if 0 <= j < len(q):
+                q[i], q[j] = q[j], q[i]
+        else:
+            return "Unknown queue action."
+        gm.fantasy_prequeue_ids = q
+        return None
     fn = {"add": mgr.queue_add, "remove": mgr.queue_remove}.get(action)
     if fn is not None:
         fn(player_id); return None
@@ -642,6 +837,130 @@ def trade_pick_swap(game, target_overall):
     return ""
 
 
+def _pending_pool(game):
+    """[(team_name, player)] every NHL roster/AHL/prospect player --
+    the pool Begin will redistribute, read without creating the
+    manager (no checkpoint, no roster wipe, no side effects)."""
+    gm = _resolve_gm(game)
+    league = getattr(gm, "league", None) if gm else None
+    out, seen = [], set()
+    for team in getattr(league, "teams", None) or []:
+        if str(getattr(team, "league_name", "") or "") not in (
+                "", "National Hockey League"):
+            continue
+        for attr in ("roster", "ahl_roster", "prospects"):
+            for pl in getattr(team, attr, None) or []:
+                pid = getattr(pl, "id", id(pl))
+                if pid in seen or not hasattr(pl, "full_name"):
+                    continue
+                seen.add(pid)
+                out.append((getattr(team, "team_name", ""), pl))
+    return out
+
+
+def _pd_dict(pl, former_team="", season_year=0, salary_override=None):
+    ci = contract_info(pl, season_year, salary_override)
+    return {"id": str(getattr(pl, "id", id(pl))),
+            "name": getattr(pl, "full_name", "?"),
+            "position": _clean_pos(pl),
+            "age": int(getattr(pl, "age", 0) or 0),
+            "overall": _player_ovr(pl),
+            "potential_grade": str(getattr(pl, "potential_grade", "")
+                                   or ""),
+            "salary": ci["salary"],
+            "contract": ci["summary"], "contract_short": ci["short"],
+            "contract_years": ci["years"],
+            "former_team": former_team
+            or getattr(pl, "former_team", "") or "",
+            **identity_info(pl)}
+
+
+def pending_status(game):
+    """Status-shaped dict for the pending (not begun) draft so the
+    room tabs surface before Begin: pool preview, pre-queue,
+    assistant scarcity picks, projected current roster, compare.
+    Honest labels: nothing here is drafted yet."""
+    gm = _resolve_gm(game)
+    pool = _pending_pool(game)
+    by_id = {str(getattr(pl, "id", id(pl))): (t, pl) for t, pl in pool}
+    ranked = sorted(pool, key=lambda tp: -_player_ovr(tp[1]))
+    _sy = season_year_of(game)
+    # PD-05: full pool, not top-250 -- search/filters see everyone;
+    # the Available tab caps rendered rows and reports the count.
+    available = [_pd_dict(pl, t, _sy) for t, pl in ranked]
+    pre = [str(x) for x in
+           (getattr(gm, "fantasy_prequeue_ids", None) or [])]
+    queue = [_pd_dict(by_id[i][1], by_id[i][0], _sy)
+             for i in pre if i in by_id]
+    # Assistant: best available per scarce group, with a why.
+    assistant = []
+    for label, positions in (("Best player in pool", None),
+                             ("Top centre", ("C",)),
+                             ("Top defenceman", ("LD", "RD")),
+                             ("Top goalie", ("G",)),
+                             ("Best young upside", None)):
+        cands = [(t, pl) for t, pl in ranked
+                 if positions is None
+                 or _clean_pos(pl) in positions]
+        if label == "Best young upside":
+            cands = [(t, pl) for t, pl in cands
+                     if int(getattr(pl, "age", 99) or 99) <= 23]
+        seen_ids = {a["id"] for a in assistant}
+        pick = next(((t, pl) for t, pl in cands
+                     if str(getattr(pl, "id", id(pl))) not in seen_ids),
+                    None)
+        if pick:
+            d = _pd_dict(pick[1], pick[0], _sy)
+            d["why"] = label + " — queue him before Begin"
+            d["score"] = float(d["overall"])
+            assistant.append(d)
+    # Projected: your CURRENT roster in lines (what you would lose /
+    # try to win back), quotas for the 40-round draft.
+    team = _user_team(game)
+    roster = list(getattr(team, "roster", None) or []) if team else []
+    def _grp(pl):
+        pos = _clean_pos(pl)
+        return "G" if pos == "G" else "D" if pos in ("LD", "RD") else "F"
+    counts = {"F": 0, "D": 0, "G": 0}
+    for pl in roster:
+        counts[_grp(pl)] += 1
+    fwds = sorted((p for p in roster if _grp(p) == "F"),
+                  key=lambda p: -_player_ovr(p))
+    defs = sorted((p for p in roster if _grp(p) == "D"),
+                  key=lambda p: -_player_ovr(p))
+    goalies = sorted((p for p in roster if _grp(p) == "G"),
+                     key=lambda p: -_player_ovr(p))
+    lines = {}
+    for i in range(4):
+        lines[f"F{i + 1}"] = [_pd_dict(p, season_year=_sy) for p in fwds[i * 3:i * 3 + 3]]
+    for i in range(3):
+        lines[f"D{i + 1}"] = [_pd_dict(p, season_year=_sy) for p in defs[i * 2:i * 2 + 2]]
+    lines["G"] = [_pd_dict(p, season_year=_sy) for p in goalies[:2]]
+    lines["PP1"] = [_pd_dict(p, season_year=_sy) for p in (fwds[:3] + defs[:2])]
+    lines["PP2"] = [_pd_dict(p, season_year=_sy) for p in (fwds[3:6] + defs[2:4])]
+    lines["PK1"] = [_pd_dict(p, season_year=_sy) for p in (fwds[6:8] + defs[:2])]
+    lines["PK2"] = [_pd_dict(p, season_year=_sy) for p in (fwds[8:10] + defs[2:4])]
+    committed = sum(_pd_dict(p)["salary"] for p in roster)
+    projected = {
+        "team": getattr(team, "team_name", "?") if team else "?",
+        "counts": counts, "quotas": {"F": 26, "D": 14, "G": 4},
+        "committed": committed,
+        "cap": int(getattr(team, "salary_cap", 0) or 104_000_000),
+        "floor_payroll": committed, "floor": 0,
+        "picks": 0, "lines": lines,
+        "extras": [_pd_dict(p, season_year=_sy) for p in fwds[12:] + defs[6:]],
+        "roster": [_pd_dict(p, season_year=_sy) for p in roster],
+    }
+    return {"active": False, "pending": True, "started": False,
+            "available": available, "available_count": len(pool),
+            "queue": queue, "assistant": assistant,
+            "projected": projected,
+            "roster_teams": [projected["team"]],
+            "user_team": projected["team"],
+            "my_picks": [], "recent_picks": [],
+            "draft_order": [], "upcoming": []}
+
+
 def get_fantasy_status(game):
     """Status dict mirroring the web _fantasy_status. Never raises."""
     try:
@@ -696,33 +1015,19 @@ def get_fantasy_status(game):
                 for t in (getattr(mgr, "draft_order", None) or [])]
         except Exception:
             status["draft_order"] = []
-        # Available players: top 60 by overall (the real rating method).
+        # Available players: FULL pool by overall (PD-05 -- was
+        # scored[:250], so search/filters never saw anyone below
+        # the top 250; the tab caps rendered rows + counts matches).
         try:
             avail = mgr.get_available_players() or []
-            scored = sorted(
-                ((_player_ovr(p), p) for p in avail),
-                key=lambda t: t[0], reverse=True)
+            _sy = season_year_of(game)
+            scored = sorted(avail, key=lambda p: -_player_ovr(p))
             players = []
-            for ovr, p in scored[:250]:
-                players.append({
-                    "id": safe_call(lambda: str(getattr(p, "id", id(p))),
-                                str(id(p)), context="fantasy_draft/get_fantasy_status"),
-                    "name": safe_call(lambda: getattr(p, "full_name", "?"),
-                                  "?", context="fantasy_draft/get_fantasy_status"),
-                    "position": _clean_pos(p),
-                    "age": safe_call(lambda: int(getattr(p, "age", 0) or 0),
-                                 0, context="fantasy_draft/get_fantasy_status"),
-                    "overall": int(ovr),
-                    "salary": safe_call(lambda: int(
-                        getattr(p, "salary", 0)
-                        or getattr(getattr(p, "contract", None),
-                                   "salary", 0) or 0), 0, context="fantasy_draft/get_fantasy_status"),
-                    "former_team": safe_call(lambda: getattr(
-                        p, "former_team", ""), "", context="fantasy_draft/get_fantasy_status") or "",
-                    "potential_grade": str(getattr(p, "potential_grade", "") or ""),
-                    "height": safe_call(lambda: getattr(p, "height", ""), "", context="fantasy_draft/get_fantasy_status"),
-                    "weight": safe_call(lambda: getattr(p, "weight", ""), "", context="fantasy_draft/get_fantasy_status"),
-                })
+            for p in scored:
+                d = _pd_dict(p, season_year=_sy)
+                d["height"] = getattr(p, "height", "") or ""
+                d["weight"] = getattr(p, "weight", "") or ""
+                players.append(d)
             status["available"] = players
             status["available_count"] = len(avail)
         except Exception:
@@ -758,6 +1063,9 @@ def get_fantasy_status(game):
                 "age": int(getattr(pk.player, "age", 0) or 0),
                 "potential_grade": str(getattr(pk.player, "potential_grade", "") or ""),
                 "salary": int(mgr._aav(pk.player)) if hasattr(mgr, "_aav") else 0,
+                **{k: _pd_dict(pk.player, season_year=season_year_of(game))[k]
+                   for k in ("contract", "contract_short", "archetype",
+                             "personality", "ambition")},
             } for pk in done
                 if safe_call(lambda: getattr(
                     getattr(pk, "team", None), "team_name", ""), "", context="fantasy_draft/get_fantasy_status") == uname]
@@ -768,13 +1076,10 @@ def get_fantasy_status(game):
         # NHL14-tool parity: queue, Assistant GM, full board, needs/cap.
         try:
             def _pd(pl):
-                return {"id": str(getattr(pl, "id", id(pl))),
-                        "name": getattr(pl, "full_name", "?"),
-                        "position": _clean_pos(pl),
-                        "age": int(getattr(pl, "age", 0) or 0),
-                        "overall": _player_ovr(pl),
-                        "potential_grade": str(getattr(pl, "potential_grade", "") or ""),
-                        "salary": int(mgr._aav(pl)) if hasattr(mgr, "_aav") else 0}
+                return _pd_dict(
+                    pl, season_year=season_year_of(game),
+                    salary_override=(int(mgr._aav(pl))
+                                     if hasattr(mgr, "_aav") else None))
             status["queue"] = [_pd(pl) for pl in mgr.queue_players()]
             status["settings"] = draft_settings(game)
             status["assistant"] = [
@@ -876,13 +1181,21 @@ def player_card_data(game, player_id):
     displayed_attribute, potential GRADE only (never exact potential),
     season stats, contract. Returns dict or None."""
     mgr, _ = _get_manager(game, create=False)
-    if mgr is None:
-        return None
-    pl = next((x for x in (getattr(mgr, "all_players", None) or [])
+    pool = (getattr(mgr, "all_players", None) or []) if mgr else []
+    _former = ""
+    if not pool:
+        # Pending draft: card/compare read the league pool directly.
+        _pairs = _pending_pool(game)
+        pool = [pl for _t, pl in _pairs]
+        _former = next((t for t, pl in _pairs
+                        if str(getattr(pl, "id", id(pl)))
+                        == str(player_id)), "")
+    pl = next((x for x in pool
                if str(getattr(x, "id", id(x))) == str(player_id)), None)
     if pl is None:
         return None
-    user_team = getattr(mgr, "user_team", None) or _user_team(game)
+    user_team = (getattr(mgr, "user_team", None) if mgr else None) \
+        or _user_team(game)
     goalie = _clean_pos(pl) == "G"
     try:
         from scouting_profiles import displayed_attribute as _dattr
@@ -917,14 +1230,21 @@ def player_card_data(game, player_id):
         g, a = int(_s("goals") or 0), int(_s("assists") or 0)
         stats = [("GP", _s("games_played")), ("G", g), ("A", a),
                  ("PTS", g + a)]
+    _ci = contract_info(
+        pl, season_year_of(game),
+        int(mgr._aav(pl)) if mgr is not None and hasattr(mgr, "_aav")
+        else None)
     return {
         "id": str(getattr(pl, "id", id(pl))),
         "name": getattr(pl, "full_name", "?"),
         "position": _clean_pos(pl), "age": int(getattr(pl, "age", 0) or 0),
         "overall": _player_ovr(pl),
         "potential_grade": str(getattr(pl, "potential_grade", "") or "—"),
-        "salary": int(mgr._aav(pl)) if hasattr(mgr, "_aav") else 0,
-        "former_team": getattr(pl, "former_team", "") or "",
+        "salary": _ci["salary"],
+        "contract": _ci["summary"], "contract_short": _ci["short"],
+        "contract_years": _ci["years"],
+        **identity_info(pl),
+        "former_team": getattr(pl, "former_team", "") or _former,
         "height": getattr(pl, "height", "") or "",
         "weight": getattr(pl, "weight", "") or "",
         "shoots": getattr(pl, "shoots", "") or getattr(pl, "handedness", "") or "",
@@ -991,6 +1311,36 @@ class _VsBar(QWidget):
             p.drawText(w - num_w, 0, num_w, h,
                        Qt.AlignLeft | Qt.AlignVCenter, txt)
         p.end()
+
+
+def filter_available(rows, q="", pos="", archetype="", ambition="",
+                     personality="", min_ovr=0, max_sal=0):
+    """Full-pool Available filter (PD-05/09): every row is tested,
+    search also matches archetype/personality/ambition/nationality/
+    former team. Pure -- unit-tested without Qt widgets."""
+    q = (q or "").strip().lower()
+    out = []
+    for p in rows or []:
+        if pos and p.get("position") != pos:
+            continue
+        if archetype and p.get("archetype") != archetype:
+            continue
+        if ambition and p.get("ambition_key") != ambition:
+            continue
+        if personality and p.get("personality") != personality:
+            continue
+        if (p.get("overall") or 0) < (min_ovr or 0):
+            continue
+        if max_sal and (p.get("salary") or 0) > max_sal:
+            continue
+        if q:
+            hay = " ".join(str(p.get(k) or "") for k in (
+                "name", "archetype", "personality", "ambition",
+                "nationality", "former_team", "contract")).lower()
+            if q not in hay:
+                continue
+        out.append(p)
+    return out
 
 
 class FantasyDraftScreen(BaseScreen):
@@ -1178,6 +1528,32 @@ class FantasyDraftScreen(BaseScreen):
         self._max_sal = QComboBox(); self._max_sal.addItems(["Max salary: any","Max salary: $2M","Max salary: $5M","Max salary: $10M"])
         self._max_sal.currentIndexChanged.connect(self._on_filter_changed); flt.addWidget(self._max_sal)
         al.addLayout(flt)
+        flt2 = QHBoxLayout(); flt2.setSpacing(5)
+        self._arch_filter = QComboBox()
+        self._arch_filter.addItem("Archetype: any", "")
+        for _a in ARCHETYPE_NAMES:
+            self._arch_filter.addItem(_a, _a)
+        self._arch_filter.currentIndexChanged.connect(self._on_filter_changed)
+        flt2.addWidget(self._arch_filter)
+        self._amb_filter = QComboBox()
+        self._amb_filter.addItem("Ambition: any", "")
+        for _k, _lab in AMBITION_LABELS.items():
+            self._amb_filter.addItem(f"Ambition: {_lab}", _k)
+        self._amb_filter.currentIndexChanged.connect(self._on_filter_changed)
+        flt2.addWidget(self._amb_filter)
+        self._pers_filter = QComboBox()
+        self._pers_filter.addItem("Personality: any", "")
+        for _lab in PERSONALITY_LABELS:
+            self._pers_filter.addItem(_lab, _lab)
+        self._pers_filter.currentIndexChanged.connect(self._on_filter_changed)
+        flt2.addWidget(self._pers_filter)
+        self._avail_count = QLabel("")
+        style_text(self._avail_count, "muted", 12)
+        flt2.addWidget(self._avail_count, 1)
+        self._btn_clear_filters = _compact_btn(QPushButton("Clear filters"))
+        self._btn_clear_filters.clicked.connect(self._clear_filters)
+        flt2.addWidget(self._btn_clear_filters)
+        al.addLayout(flt2)
         self._avail_scroll = QScrollArea()
         self._avail_scroll.setWidgetResizable(True); self._avail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._avail_inner = QWidget()
@@ -1272,7 +1648,7 @@ class FantasyDraftScreen(BaseScreen):
             try:
                 fn(name)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
 
     @staticmethod
     def _clear(layout):
@@ -1284,15 +1660,32 @@ class FantasyDraftScreen(BaseScreen):
 
     def _on_filter_changed(self, *_args):
         st = self._state
-        if st and st.get("active"):
+        if st and (st.get("active") or st.get("pending")):
             cur = (st.get("current") or {}).get("is_user_pick", False)
             self._render_available(st, cur)
+
+    def _clear_filters(self):
+        for combo in (getattr(self, "_sort", None),
+                      getattr(self, "_min_ovr", None),
+                      getattr(self, "_max_sal", None),
+                      getattr(self, "_arch_filter", None),
+                      getattr(self, "_amb_filter", None),
+                      getattr(self, "_pers_filter", None)):
+            if combo is not None:
+                combo.blockSignals(True); combo.setCurrentIndex(0)
+                combo.blockSignals(False)
+        if getattr(self, "_pos_group", None) is not None:
+            self._pos_group.buttons()[0].setChecked(True)
+        if getattr(self, "_search", None) is not None:
+            self._search.blockSignals(True); self._search.clear()
+            self._search.blockSignals(False)
+        self._on_filter_changed()
 
     def _poll_tick(self):
         try:
             self.refresh()
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
 
 
     def _dense_panel(self, title, rows, accent):
@@ -1450,6 +1843,40 @@ class FantasyDraftScreen(BaseScreen):
                 if idx >= 0 and idx != combo.currentIndex():
                     combo.blockSignals(True); combo.setCurrentIndex(idx); combo.blockSignals(False)
 
+        if not st.get("active") and st.get("pending"):
+            # Pending: surface the room tabs BEFORE Begin -- pool
+            # preview, pre-queue (transfers into the room), assistant
+            # scarcity picks, projected current roster, compare.
+            self._idle_host.setVisible(False)
+            self._status_wrap.setVisible(True)
+            self._begin_wrap.setVisible(True)
+            self._board_wrap.setVisible(False)
+            self._split.setVisible(True)
+            self._count_lbl.setText(
+                "Pre-draft — queue and compare now; Begin when ready")
+            self._kicker_lbl.setText("DRAFT PENDING")
+            self._big_lbl.setText("Your league is ready to draft.")
+            self._dim_lbl.setText(
+                "Press Begin Draft when you're ready. Queue, "
+                "Assistant GM, Projected Lines and Compare below "
+                "work right now.")
+            pst = pending_status(self.game)
+            self._state = pst
+            self._render_available(pst, False)
+            self._render_mypicks(pst)
+            self._render_recent(pst)
+            self._render_order(pst)
+            self._render_assistant(pst, False)
+            self._render_queue(pst, False)
+            self._render_projected(pst)
+            for _src in (pst.get("available") or [],
+                         pst.get("assistant") or [],
+                         pst.get("queue") or []):
+                for _p in _src:
+                    if _p.get("id") is not None:
+                        self._known[str(_p["id"])] = _p
+            self._render_compare(pst)
+            return
         if not st.get("active"):
             self._render_idle(st)
             self._begin_wrap.setVisible(bool(st.get("pending")))
@@ -1499,6 +1926,7 @@ class FantasyDraftScreen(BaseScreen):
         self._status_wrap.setVisible(True)
         self._idle_host.setVisible(False)
         self._begin_wrap.setVisible(False)
+        self._board_wrap.setVisible(True)
         self._split.setVisible(True)
         cur = st.get("current") or {}
         mine = bool(cur.get("is_user_pick"))
@@ -1627,9 +2055,6 @@ class FantasyDraftScreen(BaseScreen):
         _sb = self._avail_scroll.verticalScrollBar()
         _pos = _sb.value()
         self._clear(self._avail_list)
-        q = self._search.text().strip().lower()
-        pos = self._current_pos_filter()
-        shown = 0
         rows = list(st.get("available") or [])
         grade_rank = {"A+":13,"A":12,"A-":11,"B+":10,"B":9,"B-":8,"C+":7,"C":6,"C-":5,"D+":4,"D":3,"D-":2,"F":1}
         mode = self._sort.currentIndex() if hasattr(self, "_sort") else 0
@@ -1637,25 +2062,42 @@ class FantasyDraftScreen(BaseScreen):
         elif mode == 2: rows.sort(key=lambda p: p.get("age") or 99)
         elif mode == 3: rows.sort(key=lambda p: p.get("salary") or 0)
         elif mode == 4: rows.sort(key=lambda p: (p.get("overall") or 0)/max(0.775,(p.get("salary") or 0)/1e6), reverse=True)
-        for p in rows:
-            if pos and p.get("position") != pos:
-                continue
-            if q and q not in (p.get("name") or "").lower():
-                continue
-            min_ovr = [0,80,85,90][self._min_ovr.currentIndex()] if hasattr(self,"_min_ovr") else 0
-            if (p.get("overall") or 0) < min_ovr: continue
-            max_sal = [0,2_000_000,5_000_000,10_000_000][self._max_sal.currentIndex()] if hasattr(self,"_max_sal") else 0
-            if max_sal and (p.get("salary") or 0) > max_sal: continue
+        def _data(combo):
+            return combo.currentData() if combo is not None else ""
+        matched = filter_available(
+            rows, q=self._search.text(),
+            pos=self._current_pos_filter(),
+            archetype=_data(getattr(self, "_arch_filter", None)),
+            ambition=_data(getattr(self, "_amb_filter", None)),
+            personality=_data(getattr(self, "_pers_filter", None)),
+            min_ovr=[0,80,85,90][self._min_ovr.currentIndex()] if hasattr(self,"_min_ovr") else 0,
+            max_sal=[0,2_000_000,5_000_000,10_000_000][self._max_sal.currentIndex()] if hasattr(self,"_max_sal") else 0)
+        # Search/filter ran over the full pool; cap only the rendered
+        # widgets (1,280 QFrames would crawl) and say so honestly.
+        shown_rows = matched[:250]
+        for p in shown_rows:
             sub = (f"{p.get('position')} · Age {p.get('age')} · "
-                   f"POT {p.get('potential_grade') or '—'} · {p.get('former_team')}")
+                   f"POT {p.get('potential_grade') or '—'} · "
+                   f"{p.get('archetype') or '—'}"
+                   + (f" · {p['personality']}" if p.get("personality") else "")
+                   + (f" · wants {p['ambition']}" if p.get("ambition") else "")
+                   + f" · {p.get('contract') or _fmt_salary(p.get('salary'))}"
+                   + (f" · {p.get('former_team')}" if p.get("former_team") else ""))
             row = self._player_row(p.get("name"), sub, p.get("overall"),
-                                   _fmt_salary(p.get("salary")),
+                                   p.get("contract_short")
+                                   or _fmt_salary(p.get("salary")),
                                    pid=p.get("id"), can_pick=mine, queue_btn=True)
             self._avail_list.addWidget(row)
-            shown += 1
+        shown = len(shown_rows)
+        if hasattr(self, "_avail_count"):
+            self._avail_count.setText(
+                f"{len(matched)} of {len(rows)} in pool match"
+                + (f" — showing first {shown}, refine to narrow"
+                   if len(matched) > shown else ""))
         if not shown:
-            self._avail_list.addWidget(self._empty_note("No players match."))
-        # Preserve scroll (refresh rebuild used to jump the list).
+            self._avail_list.addWidget(self._empty_note(
+                "No players match — Clear filters to see the full pool."))
+        self._avail_inner.setMinimumHeight(max(1, shown) * 35 + 8)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
     def _render_mypicks(self, st):
@@ -1668,7 +2110,9 @@ class FantasyDraftScreen(BaseScreen):
             self._mypicks_list.addWidget(self._player_row(
                 f"#{p.get('overall')} — {p.get('player')}",
                 f"{p.get('position','')} · Age {p.get('age','?')} · "
-                f"POT {p.get('potential_grade') or '—'} · {_fmt_salary(p.get('salary'))}",
+                f"POT {p.get('potential_grade') or '—'} · "
+                f"{p.get('archetype') or '—'} · "
+                f"{p.get('contract') or _fmt_salary(p.get('salary'))}",
                 p.get("ovr"), pid=p.get("id")))
 
     def _render_recent(self, st):
@@ -1714,7 +2158,8 @@ class FantasyDraftScreen(BaseScreen):
         for i, p in enumerate(recs, 1):
             self._assistant_list.addWidget(self._player_row(
                 f"{i}. {p.get('name')}",
-                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'} · {p.get('why')}",
+                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'} · "
+                f"{p.get('archetype') or '—'} · {p.get('contract_short') or ''} · {p.get('why')}",
                 p.get("overall"), _fmt_salary(p.get("salary")),
                 pid=p.get("id"), can_pick=mine, queue_btn=True))
 
@@ -1728,8 +2173,9 @@ class FantasyDraftScreen(BaseScreen):
         for i, p in enumerate(q, 1):
             frame = self._player_row(
                 f"{i}. {p.get('name')}",
-                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'}",
-                p.get("overall"), _fmt_salary(p.get("salary")),
+                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'} · "
+                f"{p.get('archetype') or '—'} · {p.get('contract') or _fmt_salary(p.get('salary'))}",
+                p.get("overall"), p.get("contract_short") or _fmt_salary(p.get("salary")),
                 pid=p.get("id"), can_pick=mine)
             # append queue controls into row layout
             lay = frame.layout()
@@ -1961,6 +2407,16 @@ class FantasyDraftScreen(BaseScreen):
             ll.setAlignment(Qt.AlignCenter)
             box.addWidget(vv); box.addWidget(ll); row2.addLayout(box)
         v.addLayout(row2)
+        ident = " · ".join(x for x in (
+            c.get("archetype"), c.get("personality"),
+            (f"ambition: {c['ambition']}" if c.get("ambition") else ""))
+            if x and x != "—")
+        if ident:
+            il = QLabel(ident); style_text(il, "muted_blue", 11.5, 700)
+            il.setWordWrap(True); v.addWidget(il)
+        con = QLabel(c.get("contract") or "")
+        con.setWordWrap(True); style_text(con, "muted", 11.5)
+        v.addWidget(con)
         return fr
 
     def _render_compare(self, st):
@@ -2155,11 +2611,20 @@ class FantasyDraftScreen(BaseScreen):
         head = QLabel(f"{card['name']}  ·  {card['position']}  ·  "
                       f"{card['overall']} OVR  ·  POT {card['potential_grade']}")
         style_text(head, None, 19, "bold"); lay.addWidget(head)
-        sub = QLabel(f"Age {card['age']} · {_fmt_salary(card['salary'])} · "
-                     f"formerly {card['former_team'] or '—'}"
+        sub = QLabel(f"Age {card['age']} · formerly "
+                     f"{card['former_team'] or '—'}"
                      + (f" · {card['height']} / {card['weight']}" if card['height'] else "")
-                     + (f" · shoots {card['shoots']}" if card['shoots'] else ""))
+                     + (f" · shoots {card['shoots']}" if card['shoots'] else "")
+                     + (f" · {card['nationality']}" if card.get('nationality') else ""))
         style_text(sub, "muted", 13); lay.addWidget(sub)
+        ident = QLabel(" · ".join(x for x in (
+            card.get('archetype'), card.get('personality'),
+            (f"ambition: {card['ambition']}" if card.get('ambition')
+             else "")) if x and x != "—"))
+        style_text(ident, "muted_blue", 12.5, 700); lay.addWidget(ident)
+        con = QLabel(f"Contract: {card.get('contract') or _fmt_salary(card['salary'])}")
+        con.setWordWrap(True)
+        style_text(con, None, 13, "bold"); lay.addWidget(con)
         stats = QLabel(card.get("stats_label", "Last season") + ":   "
                        + "   ".join(f"{k} {v}" for k, v in card["stats"]))
         style_text(stats, None, 15, "bold"); lay.addWidget(stats)

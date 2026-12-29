@@ -67,3 +67,17 @@ fail loud instead of swallowing errors.
   at import (pairing code now required) — pre-existing, untouched.
 - Snapshot pushes cannot delete files on GitHub: quarantined modules
   remain at the remote root until a real git push lands the move.
+  Route investigated 2026-12-29 (local 2a31784): origin/native-ui
+  (c5b6f36) is a strict ancestor of local HEAD -- 133 commits behind,
+  0 ahead -- so `git push origin HEAD:native-ui` is a plain
+  fast-forward and carries all 74 root deletions (no-renames diff)
+  plus the 135 files the snapshot tree is missing (1,351 remote vs
+  1,486 local tracked). No force-push, no history rewrite needed.
+  The Build Native workflow failing on snapshot pushes is consistent
+  with that incomplete tree (legacy root modules present, spec
+  datas/modules absent); locally the workflow's syntax check (430
+  files, py3.11 grammar) and lockfile check both pass. A
+  "Legacy quarantine guard" step now fails snapshot trees loud with
+  the push route named, instead of a cryptic bundle failure.
+  Not pushed from the batch that wrote this (local-commit-only
+  instruction); the push is the one remaining step.

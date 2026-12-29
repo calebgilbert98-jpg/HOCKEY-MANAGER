@@ -610,3 +610,189 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             "events": events, "commentary": _commentary,
             "sides": {s.name: s for s in sides},
             "injuries": injuries}
+
+
+# ---------------------------------------------------------------------------
+# Replay/boxscore adapters: bulk finals used to record event_log=[]
+# and no game_stats, so Replay/Box Score were empty for every
+# bulk/lightweight final (most of the schedule). Convert the real
+# generated events/rows into the canonical stored shapes the replay
+# screen and boxscore dialog read -- same events, no invention.
+# ---------------------------------------------------------------------------
+
+_TYPE_MAP = {
+    "goal": "GOAL", "shootout_goal": "SHOOTOUT_GOAL", "save": "SAVE",
+    "penalty": "PENALTY", "hit": "HIT", "faceoff": "FACEOFF",
+    "blocked_shot": "SHOT", "missed_shot": "SHOT",
+    "zone_entry": "ZONE_ENTRY", "injury": "INJURY",
+}
+_GRADE_QUALITY_NAME = {"A": "high", "B": "medium", "C": "low"}
+
+
+def _pid(p):
+    return getattr(p, "id", None) if p is not None else None
+
+
+# Types the replay renderer turns into text from ids alone; for
+# these the commentary ``desc`` is dead weight in every stored log
+# (the single biggest field). Unknown/other types keep their desc.
+_DESC_FREE_TYPES = frozenset({
+    "GOAL", "SHOOTOUT_GOAL", "SAVE", "PENALTY", "HIT", "FACEOFF",
+    "SHOT", "GOAL_ADVANCED", "SAVE_ADVANCED", "PENALTY_SHOT",
+    "FIGHT", "PERIOD_START", "PERIOD_END"})
+
+
+def compact_event_log(events):
+    """Stored event_log -> lean equivalent (save-size compaction).
+
+    256 retained finals x ~350 events: the old shape repeated the
+    team name, the same player id under shooter/player/scorer,
+    period twice, running scores on every event and a commentary
+    sentence the renderer never reads for known types. This keeps
+    exactly what the consumers read (replay text/anim, boxscore
+    scoring summary, season-wrapped comeback scan):
+
+    - desc dropped for _DESC_FREE_TYPES (kept otherwise),
+    - home/away_score kept only where they change (goal events;
+      the comeback scan's max deficit is unchanged),
+    - duplicate id aliases collapsed (shooter==player==scorer),
+    - details.period dropped when it duplicates the top level,
+    - timestamp rounded to 0.1s (renderer shows mm:ss).
+
+    Idempotent; non-dict entries pass through. Never raises.
+    """
+    out = []
+    for e in events or []:
+        if not isinstance(e, dict):
+            out.append(e)
+            continue
+        try:
+            t = str(e.get("type") or "")
+            ne = {"type": t}
+            ts = e.get("timestamp")
+            if ts is not None:
+                ne["timestamp"] = round(float(ts), 1)
+            if e.get("period") is not None:
+                ne["period"] = e["period"]
+            d = e.get("details")
+            if isinstance(d, dict) and d:
+                nd = dict(d)
+                if nd.get("period") == ne.get("period"):
+                    nd.pop("period", None)
+                # Alias collapse: one id, one key. Consumers read
+                # scorer_id (GOAL), shooter_id (SHOT/SAVE) and
+                # player_id (PENALTY) -- keep the type's own key.
+                ids = {nd.get(k) for k in
+                       ("shooter_id", "player_id", "scorer_id")}
+                ids.discard(None)
+                if len(ids) == 1:
+                    keep = ("scorer_id" if "GOAL" in t else
+                            "player_id" if "PENALTY" in t else
+                            "shooter_id")
+                    if keep in nd:
+                        for k in ("shooter_id", "player_id",
+                                  "scorer_id"):
+                            if k != keep:
+                                nd.pop(k, None)
+                nd.pop("team", None)  # no consumer reads it
+                if nd:
+                    ne["details"] = nd
+            if "GOAL" in t:
+                if e.get("home_score") is not None:
+                    ne["home_score"] = e["home_score"]
+                if e.get("away_score") is not None:
+                    ne["away_score"] = e["away_score"]
+            desc = e.get("desc")
+            if desc and t not in _DESC_FREE_TYPES:
+                ne["desc"] = desc
+            out.append(ne)
+        except Exception:
+            out.append(e)
+    return out
+
+
+def replay_event_log(events):
+    """Bulk events -> canonical event_log dicts (type/timestamp/
+    details), player objects reduced to ids, already compacted
+    (see compact_event_log) so live results and saves carry the
+    lean shape from birth."""
+    out = []
+    for e in events or []:
+        if not isinstance(e, dict):
+            continue
+        t = float(e.get("t") or 0.0)
+        period = e.get("period")
+        try:
+            period = int(period)
+        except (TypeError, ValueError):
+            period = min(5, int(t // 1200) + 1)
+        ts = t - (period - 1) * 1200.0 if period <= 4 else 0.0
+        ts = max(0.0, min(1200.0, ts))
+        etype = _TYPE_MAP.get(str(e.get("type") or ""),
+                              str(e.get("type") or "").upper())
+        details = {}
+        shooter = e.get("shooter") or e.get("player")
+        if shooter is not None:
+            # Only the key this type's consumers read.
+            key = ("scorer_id" if etype == "GOAL" else
+                   "player_id" if etype in ("PENALTY", "INJURY")
+                   else "shooter_id")
+            if etype != "FACEOFF":  # renderer: bare "Faceoff."
+                details[key] = _pid(shooter)
+        assists = e.get("assists") or []
+        if assists:
+            details["assist_ids"] = [_pid(a) for a in assists]
+        if e.get("goalie") is not None:
+            details["goaltender_id"] = _pid(e.get("goalie"))
+        if e.get("minutes"):
+            details["minutes"] = int(e["minutes"])
+        if e.get("strength"):
+            details["strength"] = str(e["strength"]).upper()
+        grade = e.get("grade")
+        if grade in _GRADE_QUALITY_NAME:
+            details["shot_quality"] = _GRADE_QUALITY_NAME[grade]
+        if e.get("hitting_player") is not None:
+            details["hitting_player_id"] = _pid(e["hitting_player"])
+        if e.get("target_player") is not None:
+            details["target_player_id"] = _pid(e["target_player"])
+        entry = {"type": etype, "timestamp": round(ts, 1),
+                 "period": period, "details": details}
+        if etype in ("GOAL", "SHOOTOUT_GOAL"):
+            entry["home_score"] = e.get("home_score")
+            entry["away_score"] = e.get("away_score")
+        if etype not in _DESC_FREE_TYPES and e.get("commentary"):
+            entry["desc"] = e["commentary"]
+        out.append(entry)
+    return out
+
+
+def replay_game_stats(result):
+    """Bulk result sides -> boxscore game_stats {pid: row}."""
+    out = {}
+    for side in (result.get("sides") or {}).values():
+        for row in (getattr(side, "stats", None) or {}).values():
+            p = row.get("player")
+            if p is None:
+                continue
+            out[str(_pid(p))] = {
+                "player": p,
+                "g": int(row.get("goals", 0) or 0),
+                "a": int(row.get("assists", 0) or 0),
+                "shots_on_goal": int(row.get("shots", 0) or 0),
+                "hits": int(row.get("hits", 0) or 0),
+                "blocked_shots": int(row.get("blocks", 0) or 0),
+                "faceoffs_won": int(row.get("fo_wins", 0) or 0),
+                "faceoffs_lost": int(row.get("fo_losses", 0) or 0),
+                "pim": int(row.get("pim", 0) or 0),
+                "toi_s": float(row.get("toi_s", 0) or 0),
+            }
+        gl = getattr(side, "goalie_line", None) or {}
+        gp = gl.get("player")
+        if gp is not None:
+            out[str(_pid(gp))] = {
+                "player": gp,
+                "saves": int(gl.get("saves", 0) or 0),
+                "shots_against": int(gl.get("shots_against", 0) or 0),
+                "goals_against": int(gl.get("goals_against", 0) or 0),
+            }
+    return out

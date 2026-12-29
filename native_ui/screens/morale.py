@@ -24,6 +24,8 @@ Data sources (all called on self.game, wrapped in try/except):
       resolve_captaincy_crisis
   media_engine:      gm_public_backing
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 from PySide6.QtWidgets import (
     QTabWidget, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView, QFrame,
@@ -251,7 +253,7 @@ class AdviseCoachDialog(QDialog):
             for _k, _v in _ROLES.items():
                 self._role_type.addItem(_v, _k)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         role_layout.addWidget(self._role_type)
         role_req = QPushButton("Ask Coach")
         role_req.clicked.connect(self._send_role_request)
@@ -677,7 +679,7 @@ class MoraleScreen(BaseScreen):
                 if "head coach" in _role_str(s).lower():
                     return s
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return None
 
     def _team_context(self):
@@ -712,7 +714,7 @@ class MoraleScreen(BaseScreen):
                         getattr(p, "leadership", 50) or 50
                         for p in leaders) / len(leaders)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return ctx
 
     def _mp_send(self, action, params):
@@ -853,10 +855,18 @@ class MoraleScreen(BaseScreen):
         self._response_table = make_table(
             ["Player", "Engagement", "Response", "Happiness", "Morale", "Tier"],
             [248, 140, 180, 130, 110, 110])
+        # Columns fill the frame (fixed widths summed to ~918px and
+        # left a dead void on the right at desktop widths); the
+        # table itself stretches so the room tab fills its height
+        # instead of ending in a bottom void.
+        _hdr = self._response_table.horizontalHeader()
+        for _c in range(6):
+            _hdr.setSectionResizeMode(_c, QHeaderView.Stretch)
+        self._response_table.setMinimumHeight(240)
         self._response_table.cellClicked.connect(
             self._on_response_name_click)
-        resp_layout.addWidget(self._response_table)
-        layout.addWidget(resp_frame)
+        resp_layout.addWidget(self._response_table, 1)
+        layout.addWidget(resp_frame, 3)
 
         # Feed + hierarchy
         bottom_row = QHBoxLayout()
@@ -869,7 +879,7 @@ class MoraleScreen(BaseScreen):
         self._feed_body = QLabel("")
         self._feed_body.setWordWrap(True)
         self._feed_body.setAlignment(Qt.AlignTop)
-        feed_layout.addWidget(self._feed_body)
+        feed_layout.addWidget(self._feed_body, 1)
         bottom_row.addWidget(feed_frame, 1)
 
         hier_frame = QFrame()
@@ -881,9 +891,9 @@ class MoraleScreen(BaseScreen):
         self._hierarchy_body = QLabel("")
         self._hierarchy_body.setWordWrap(True)
         self._hierarchy_body.setAlignment(Qt.AlignTop)
-        hier_layout.addWidget(self._hierarchy_body)
+        hier_layout.addWidget(self._hierarchy_body, 1)
         bottom_row.addWidget(hier_frame, 1)
-        layout.addLayout(bottom_row)
+        layout.addLayout(bottom_row, 2)
 
         scroll.setWidget(inner)
         return scroll
@@ -905,9 +915,9 @@ class MoraleScreen(BaseScreen):
                 score = chem.get("score", 0)
                 label = chem.get("label", "")
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         else:
-            vals = [safe_call(lambda: int(getattr(p, "morale", 0) or 0) * 10, 0)
+            vals = [safe_call(lambda: max(0, min(100, int(getattr(p, "morale", 0) or 0))), 0)
                     for p in roster]
             score = round(sum(vals) / len(vals)) if vals else 0
         self._headline.setText(
@@ -1018,19 +1028,19 @@ class MoraleScreen(BaseScreen):
                         "engagement": eng,
                         "response": resp.get("label", "Neutral"),
                         "happiness": safe_call(lambda: int(getattr(p, "happiness", 70) or 0), 70),
-                        "morale": safe_call(lambda: int(getattr(p, "morale", 0) or 0) * 10, 0),
+                        "morale": safe_call(lambda: max(0, min(100, int(getattr(p, "morale", 0) or 0))), 0),
                         "tier": tier_of.get(id(p), "-"),
                         "player": p,
                     })
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         if not players:
             for p in roster:
                 players.append({
                     "name": safe_call(lambda: getattr(p, "full_name", "?"), "?"),
                     "engagement": "", "response": "Neutral",
                     "happiness": 70,
-                    "morale": safe_call(lambda: int(getattr(p, "morale", 0) or 0) * 10, 0),
+                    "morale": safe_call(lambda: max(0, min(100, int(getattr(p, "morale", 0) or 0))), 0),
                     "tier": "-",
                     "player": p,
                 })
@@ -1051,7 +1061,7 @@ class MoraleScreen(BaseScreen):
                     (1, QTableWidgetItem(p["engagement"] or "—")),
                     (2, resp_item),
                     (3, SortItem(f"{p['happiness']}/100", p["happiness"])),
-                    (4, SortItem(str(p["morale"]), p["morale"])),
+                    (4, SortItem(f"{p['morale']}/100", p["morale"])),
                     (5, QTableWidgetItem(str(p["tier"])))):
                 self._response_table.setItem(row, col, item)
             decorate_player_row(self._response_table, row,
@@ -1084,7 +1094,7 @@ class MoraleScreen(BaseScreen):
                         for p in ps[:5])
                     hier_lines.append(f"<b>{tier}</b> ({len(ps)}): {names}")
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         self._hierarchy_body.setText(
             "<br>".join(hier_lines) if hier_lines else "No hierarchy data.")
 
@@ -1464,7 +1474,7 @@ class MoraleScreen(BaseScreen):
                     if not thread.is_alive():
                         return None, False
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
             # Check if the user's team is in this game.
             my_name = getattr(team, "team_name", "")
             home_name = _watch.get("home_name", "")
@@ -1521,7 +1531,7 @@ class MoraleScreen(BaseScreen):
                 ctx["streak"] = -losing
             ctx["streak"] = max(-20, min(20, ctx["streak"]))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         # Rivalry: is the next opponent a declared rival?
         try:
             if _rs is not None and league is not None:
@@ -1533,7 +1543,7 @@ class MoraleScreen(BaseScreen):
                         rivalries, team, opp))
                     ctx["rival"] = bool(r)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         # Score state: derived from the authoritative live game sim when
         # available. For pregame (no game in progress), the score is 0-0
         # which is genuinely "tied". For intermission, we need a live game;
@@ -1544,7 +1554,7 @@ class MoraleScreen(BaseScreen):
             try:
                 situation = self._talk_situation.value() or "pregame"
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
             live_state, authoritative = self._live_game_score(team)
             if authoritative and live_state:
                 ctx["score_state"] = live_state
@@ -1556,7 +1566,7 @@ class MoraleScreen(BaseScreen):
             # Else: intermission with no live game — score_state stays None
             # (unavailable). The UI will show this and block the talk.
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return ctx
 
     def _next_opponent(self, team, league):
@@ -1646,7 +1656,7 @@ class MoraleScreen(BaseScreen):
                 st_txt = "—"
             self._talk_streak_label.setText(f"Streak: <b>{st_txt}</b>")
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             if inp["speaker"] == "captain":
                 cap = _dr.captain_of(team)
@@ -1740,7 +1750,7 @@ class MoraleScreen(BaseScreen):
                 "<br>".join(pend_lines) if pend_lines
                 else "No talk pending — the room is waiting to hear something.")
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         self._update_talk_preview()
 
     def _deliver_talk(self):
@@ -1965,7 +1975,7 @@ class MoraleScreen(BaseScreen):
                     "intensity": round(r.get("intensity", 0)),
                 })
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
 
         icons = {"coach": "\U0001F525", "team": "🏒",
                  "player": "\U0001F94A"}
@@ -2197,7 +2207,7 @@ class MoraleScreen(BaseScreen):
                     html += (f" Reprieve odds if he pleads his case: "
                              f"{round(hot['reprieve_p'] * 100)}%.")
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
             if hot.get("pitch"):
                 html += (f"<br><span style='color:{TOKENS["muted"]}'>His pitch: "
                          f"\"{hot.get('pitch')}\"</span>")
@@ -2255,7 +2265,7 @@ class MoraleScreen(BaseScreen):
             try:
                 self._fire_timer.stop()
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
             self._fire_timer = None
         self._fire_btn.setText("Fire Coach")
 
@@ -2268,7 +2278,7 @@ class MoraleScreen(BaseScreen):
                 try:
                     self._fire_timer.stop()
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
             self._fire_timer = QTimer(self)
             self._fire_timer.setSingleShot(True)
             self._fire_timer.timeout.connect(self._disarm_fire)
@@ -2343,7 +2353,7 @@ class MoraleScreen(BaseScreen):
                         "severity": crisis.get("severity", 1),
                     }
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         if not detail:
             self._crisis_frame.hide()
             return
@@ -2465,7 +2475,7 @@ class MoraleScreen(BaseScreen):
                     try:
                         self._coach_body.setText(outcome)
                     except Exception:
-                        pass
+                        _logger.debug("suppressed exception", exc_info=True)
                 self.refresh()
                 return
             if coach is None:

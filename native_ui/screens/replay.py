@@ -25,6 +25,8 @@ ANIMATED PLAYBACK (mainline pbp_visual_sim.py parity, STEP 0):
   itself is reused from native_ui/screens/watch.py:draw_rink -- no
   second rendering stack.
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 import random
 import re
 import time
@@ -169,7 +171,7 @@ def _roster_lookup(result):
             except Exception:
                 continue
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return by_id
 
 
@@ -284,6 +286,8 @@ def _event_text(e, by_id):
     ts = _fmt_ts(e.get("timestamp", 0))
     pre = (f'<span style="color:{TOKENS["muted2"]}">{_period_label(period)} '
            f'{ts}</span> ')
+    if t == "SHOOTOUT_GOAL":
+        return pre + "🚨 <b>Shootout winner</b>."
     if "GOAL" in t:
         a = d.get("assist_ids") or []
         al = (f" <span style=\"color:{TOKENS["muted2"]}\">(assists: "
@@ -496,7 +500,20 @@ class ReplayScreen(BaseScreen):
         # vertically on narrow windows (resizeEvent).
         self._split = QSplitter(Qt.Horizontal)
         self._split.setChildrenCollapsible(False)
-        self._split.addWidget(self._view)
+        # Rink + info strip: the rink is width-constrained in a tall
+        # pane, so a bare view left a void above/below the ice. The
+        # strip carries the final, event counts and scoring summary.
+        left = QWidget()
+        llay = QVBoxLayout(left)
+        llay.setContentsMargins(0, 0, 0, 0); llay.setSpacing(6)
+        llay.addWidget(self._view, 1)
+        self._info_strip = QLabel("")
+        self._info_strip.setObjectName("tile")
+        self._info_strip.setWordWrap(True)
+        style_text(self._info_strip, "text_soft", 13)
+        self._info_strip.setMinimumHeight(74)
+        llay.addWidget(self._info_strip)
+        self._split.addWidget(left)
         right = QWidget()
         rlay = QVBoxLayout(right)
         rlay.setContentsMargins(0, 0, 0, 0); rlay.setSpacing(6)
@@ -605,7 +622,7 @@ class ReplayScreen(BaseScreen):
             try:
                 self._combo.blockSignals(False)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
 
     # -- loading / static rendering -----------------------------------
 
@@ -634,12 +651,13 @@ class ReplayScreen(BaseScreen):
             self._feed_anim_rows = None
             self._feed_placeholder = None
             self._row_html_cache = {}
-            self._feed.setHtml(
-                f'<div style="color:{TOKENS["faint"]};padding:24px" align="center">'
-                "No completed games yet — play some games first.<br><br>"
-                "When a game finishes you can replay it here: animated "
-                "rink playback, play-by-play feed, highlights, text "
-                "mode and the full box score.</div>")
+            self._feed.setHtml(self._empty_feed_html())
+            self._info_strip.setText(
+                "<b>No final on file yet.</b> Your first completed game "
+                "lands here with its full event log — animated rink, "
+                "play-by-play, highlights, text mode and box score. "
+                "Preseason exhibitions count: sim one from the "
+                "Schedule and come back.")
             self._status.setText(
                 "Next step: Schedule → play / sim a game → Replay.")
             self._btn_box.setEnabled(False)
@@ -659,11 +677,74 @@ class ReplayScreen(BaseScreen):
                         if isinstance(e, dict)]
         self._cursor = 0
         self._build_anim()
+        self._update_info_strip(g, r)
         self._btn_box.setEnabled(True)
         self._btn_box.setToolTip("Open this game's box score")
         self._render_feed()
         self._update_ctrl_state()
         self._start_or_stop()
+
+    def _empty_feed_html(self):
+        """Empty replay feed: next fixtures + what each mode does,
+        instead of two lines over a void."""
+        rows = []
+        try:
+            gm = getattr(self.game, "game_manager", None) or self.game
+            league = getattr(gm, "league", None)
+            team = getattr(gm, "user_team", None)
+            name = getattr(team, "team_name", "") or ""
+            for g in getattr(league, "schedule", None) or []:
+                if not isinstance(g, dict) or g.get("home_score") is not None:
+                    continue
+                home = _team_name(g.get("home_team"))
+                away = _team_name(g.get("away_team"))
+                if name and name in (home, away):
+                    rows.append(
+                        f"<tr><td>{_date_str(g.get('date'))}</td>"
+                        f"<td>{away} @ {home}"
+                        f"{' (PRE)' if g.get('preseason') else ''}</td></tr>")
+                if len(rows) >= 8:
+                    break
+        except Exception:
+            rows = []
+        fixtures = ("".join(rows) if rows else
+                    "<tr><td>No fixtures on file</td><td></td></tr>")
+        return (
+            f'<div style="color:{TOKENS["text_soft"]};padding:14px">'
+            "<b>No completed games yet — your first final will be "
+            "replayable here.</b><br><br>"
+            "<b>Animated</b> — rink playback with puck flights and "
+            "big-moment beats.<br>"
+            "<b>Watch All</b> — every logged event, in order.<br>"
+            "<b>Highlights</b> — goals, penalties, fights, penalty "
+            "shots only.<br>"
+            "<b>Text</b> — the play-by-play wire, fast.<br>"
+            "<b>Box Score</b> — full skater/goalie lines for the "
+            "final.<br><br>"
+            "<b>Your next fixtures</b> (sim one, then replay it):"
+            f'<table cellspacing="6">{fixtures}</table><br>'
+            "Scrub the slider, step event by event with ←/→, or jump "
+            "big moment to big moment. Nothing is invented: the "
+            "replay reads the stored event log of the real final."
+            "</div>")
+
+    def _update_info_strip(self, g, r):
+        ev = self._events
+        goals = sum(1 for e in ev
+                    if "GOAL" in str(e.get("type", "")).upper())
+        shots = sum(1 for e in ev
+                    if "SHOT" in str(e.get("type", "")).upper()
+                    or "SAVE" in str(e.get("type", "")).upper())
+        pens = sum(1 for e in ev
+                   if "PENALTY" in str(e.get("type", "")).upper())
+        self._info_strip.setText(
+            f"<b>{g['away_name']} {g['away_score']} @ "
+            f"{g['home_name']} {g['home_score']}</b> · "
+            f"{_date_str(g.get('date'))} · {len(ev)} logged events · "
+            f"{goals} goal events · {shots} shot/save events · "
+            f"{pens} penalty events<br>"
+            "Press Play, scrub, or step with ←/→. Next Big Moment "
+            "jumps goal to goal; Box Score has the full lines.")
 
     def _set_mode(self, mode):
         self._mode = mode
@@ -691,7 +772,7 @@ class ReplayScreen(BaseScreen):
                 b.style().unpolish(b)
                 b.style().polish(b)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
 
     def _row_html(self, e, big, compact):
         # Beta9 perf: seek re-consumption regenerated every row's
@@ -852,7 +933,7 @@ class ReplayScreen(BaseScreen):
                 w.setEnabled(ok)
                 w.setToolTip(why)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         # Next Big Moment works in every mode with events: animated
         # seeks the stream, static modes scroll the feed.
         try:
@@ -861,7 +942,7 @@ class ReplayScreen(BaseScreen):
                 "" if self._events else
                 "No events yet — pick a completed game first")
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         self._sync_play_btn()
         if not self._has_anim_events() and self._meta:
             if not self._events:
@@ -891,7 +972,7 @@ class ReplayScreen(BaseScreen):
             self._btn_play.setText(
                 "⏸ Pause" if self._playing else "▶ Play")
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
 
     # -- playback controls --------------------------------------------
 
@@ -991,7 +1072,7 @@ class ReplayScreen(BaseScreen):
             try:
                 self._checkpoints[a["cursor"]] = self._snapshot()
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
 
     def _restore_snapshot(self, cursor, snap):
         a = self._anim
@@ -1190,7 +1271,7 @@ class ReplayScreen(BaseScreen):
             try:
                 self._puck_item.setPos(x, y)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
 
     def _ensure_dot(self, pid, side, goalie):
         """Create (or fetch) a rink dot for a player, watch.py style."""
@@ -1224,7 +1305,7 @@ class ReplayScreen(BaseScreen):
                 else:
                     item.setPen(QPen(QColor(TOKENS["bg"]), 0.8))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return item
 
     def _clear_dots(self):
@@ -1232,7 +1313,7 @@ class ReplayScreen(BaseScreen):
             try:
                 self._scene.removeItem(item)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         self._dots = {}
 
     def _launch_flight(self, segs):
@@ -1295,7 +1376,7 @@ class ReplayScreen(BaseScreen):
             try:
                 dot.setPen(QPen(_POSS_COLOR, 1.2))
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         # Helpers drift near the play.
         for k, aid in enumerate((d.get("assist_ids") or [])[:2]):
             ad = self._ensure_dot(aid, side, False)
@@ -1333,7 +1414,7 @@ class ReplayScreen(BaseScreen):
             try:
                 sdot.setPen(QPen(_POSS_COLOR, 1.2))
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         gdot = self._ensure_dot(goalie, 1 - side, True)
         if gdot is not None:
             gdot.setPos(*crease)
@@ -1396,7 +1477,7 @@ class ReplayScreen(BaseScreen):
                     [520, 420] if want == Qt.Vertical
                     else [1150, 700])
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         self._apply_camera(fit=True)
         # The splitter/layout settles after resizeEvent; refit once
         # the viewport has its real size or the rink stays tiny.
@@ -1475,7 +1556,7 @@ class ReplayScreen(BaseScreen):
                         self._scrub.setValue(a["cursor"])
                         self._scrub.blockSignals(False)
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
                 self._status.setText(
                     f"Event {a['cursor']} of {len(a['events'])}"
                     f" · {_fmt_ts(a['playhead'])} of game time"

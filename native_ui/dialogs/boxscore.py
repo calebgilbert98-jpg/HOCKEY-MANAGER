@@ -179,11 +179,12 @@ def _scoring_summary(r, by_id, home_name, away_name):
     """Goals grouped by period with running score."""
     events = safe_call(lambda: list(r.get("event_log") or []), [], context="boxscore/load_event_log") or []
     goals = [e for e in events
-             if isinstance(e, dict) and e.get("type") == "GOAL_ADVANCED"]
+             if isinstance(e, dict) and e.get("type") in ("GOAL", "GOAL_ADVANCED")]
 
     def _key(e):
         d = e.get("details", {}) if isinstance(e.get("details"), dict) else {}
-        return (d.get("period", 99), e.get("timestamp", 0))
+        return (d.get("period", e.get("period", 99)),
+                e.get("timestamp", 0))
 
     goals.sort(key=_key)
     if not goals:
@@ -207,11 +208,21 @@ def _scoring_summary(r, by_id, home_name, away_name):
     for e in goals:
         try:
             d = e.get("details", {}) if isinstance(e.get("details"), dict) else {}
-            period = d.get("period", 1)
+            period = d.get("period", e.get("period", 1))
             scorer_id = d.get("scorer_id")
-            sp = by_id.get(scorer_id)
+            sp = by_id.get(scorer_id) or by_id.get(str(scorer_id))
             scorer_team = safe_call(lambda: getattr(sp, "team_name", ""), "", context="boxscore/get_team_name") or ""
-            if scorer_team == home_name:
+            if e.get("home_score") is not None and \
+                    e.get("away_score") is not None:
+                # Stored running score (bulk finals): truth even if
+                # the scorer has since been traded.
+                if not scorer_team:
+                    scorer_team = (home_name
+                                   if int(e["home_score"]) > home_running
+                                   else away_name)
+                home_running = int(e["home_score"])
+                away_running = int(e["away_score"])
+            elif scorer_team == home_name:
                 home_running += 1
             elif scorer_team == away_name:
                 away_running += 1
@@ -220,7 +231,10 @@ def _scoring_summary(r, by_id, home_name, away_name):
             out.append({
                 "period": period,
                 "period_label": _period_label(period),
-                "time_str": str(d.get("time_str", "") or ""),
+                "time_str": str(d.get("time_str", "") or "") or (
+                    f"{int(e.get('timestamp', 0) or 0) // 60}:"
+                    f"{int(e.get('timestamp', 0) or 0) % 60:02d}"
+                    if e.get("timestamp") is not None else ""),
                 "scorer": _player_name(by_id, scorer_id),
                 "assists": assists,
                 "team": scorer_team,
@@ -244,7 +258,7 @@ def _box_player_stats(r, by_id, home_name, away_name):
     try:
         events = safe_call(lambda: list(r.get("event_log") or []), [], context="boxscore/load_event_log") or []
         for e in events:
-            if isinstance(e, dict) and e.get("type") == "GOAL_ADVANCED":
+            if isinstance(e, dict) and e.get("type") in ("GOAL", "GOAL_ADVANCED"):
                 gid = (e.get("details", {}) or {}).get("goaltender_id")
                 if gid:
                     ga_by_goalie[gid] = ga_by_goalie.get(gid, 0) + 1
@@ -321,7 +335,7 @@ def _box_team_stats(r, by_id, home_name, away_name):
                 if not isinstance(e, dict):
                     continue
                 d = e.get("details", {}) or {}
-                if e.get("type") == "GOAL_ADVANCED":
+                if e.get("type") in ("GOAL", "GOAL_ADVANCED"):
                     p = by_id.get(d.get("scorer_id"))
                     if p is not None and safe_call(lambda: getattr(
                             p, "team_name", ""), "",
@@ -329,7 +343,7 @@ def _box_team_stats(r, by_id, home_name, away_name):
                         shots_h += 1
                     else:
                         shots_a += 1
-                elif e.get("type") == "SAVE_ADVANCED":
+                elif e.get("type") in ("SAVE", "SAVE_ADVANCED"):
                     p = by_id.get(d.get("goaltender_id"))
                     if p is not None and safe_call(lambda: getattr(
                             p, "team_name", ""), "",

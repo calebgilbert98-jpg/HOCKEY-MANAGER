@@ -80,7 +80,10 @@ class AttributeBar(QWidget):
         if self._bar.styleSheet() != sheet:
             self._bar.setStyleSheet(sheet)
 
-    def __init__(self, name, value, parent=None, compact=False, card=False):
+    def __init__(self, name, value, parent=None, compact=False,
+                 card=False, value_text=None):
+        # value_text: display string instead of the exact value
+        # (scout-belief range; fill still tracks the centre).
         super().__init__(parent)
         self._compact = compact
         self._card = card
@@ -110,8 +113,11 @@ class AttributeBar(QWidget):
         # prominent, bar short and fixed -- a full-width bar pushed
         # the small number to the far edge where it was hard to read
         # (Chris playtest 2026-12-28: bars 1100-1500px at 1300-1700w).
-        self._val_label = QLabel(str(int(value)))
-        self._val_label.setFixedWidth(40 if card else 32 if compact else 36)
+        self._val_label = QLabel(value_text or str(int(value)))
+        self._val_label.setFixedWidth(
+            max(40 if card else 32 if compact else 36,
+                self._val_label.fontMetrics().horizontalAdvance(
+                    self._val_label.text()) + 4))
         self._val_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         style_text(self._val_label, color,
                    16 if card else 13 if compact else 12,

@@ -4,6 +4,8 @@ Every screen gets a direct reference to the game object and a reference
 to the main window for navigation. No HTTP, no serialization -- just
 Python method calls.
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QTableWidgetItem,
                                QFrame, QGridLayout, QTableWidget, QHeaderView,
@@ -97,7 +99,7 @@ def left_click(fn):
             if event is not None and event.button() == Qt.LeftButton:
                 fn()
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     return handler
 
 
@@ -142,11 +144,11 @@ def dispose_widget(w):
     try:
         w.setParent(None)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         w.deleteLater()
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def clear_tab_pages(tabs):
@@ -187,7 +189,7 @@ class SortItem(QTableWidgetItem):
             if b is not None:
                 return False
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return self.text() < other.text()
 
 
@@ -553,7 +555,7 @@ def decorate_player_row(table, row, player, name_col=0, pos_col=None,
                 item.setData(Qt.UserRole + 2, bg)
                 item.setData(Qt.UserRole + 3, fg)
             except (ValueError, TypeError):
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
             item.setTextAlignment(Qt.AlignCenter)
 
 
@@ -811,7 +813,7 @@ def health_text(player):
         if st and st != "None":
             return str(st), False
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     if getattr(player, "is_injured", False):
         return "INJ", False
     return "Healthy", True
@@ -1462,11 +1464,25 @@ def empty_state_panels(game, note="", _data=None, context="", title="",
         lay.addWidget(lab)
     spec = panels if panels is not None else context_panels(
         game, context=context, note=note, title=title)
-    row = QHBoxLayout()
-    row.setSpacing(8)
-    for panel_title, rows in spec:
-        row.addWidget(make_panel(panel_title, rows, accent), 1)
-    lay.addLayout(row, 1)
+    if len(spec) > 3:
+        # Two rows of three: six panels in one row squeezed every
+        # card to a sliver (analytics preseason).
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for i, (panel_title, rows) in enumerate(spec):
+            grid.addWidget(make_panel(panel_title, rows, accent),
+                           i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        for r in range((len(spec) + 2) // 3):
+            grid.setRowStretch(r, 1)
+        lay.addLayout(grid, 1)
+    else:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        for panel_title, rows in spec:
+            row.addWidget(make_panel(panel_title, rows, accent), 1)
+        lay.addLayout(row, 1)
     return wrap
 
 

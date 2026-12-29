@@ -104,6 +104,45 @@ def _perceived_grade(p, team=None):
         return str(getattr(p, "potential_grade", "?") or "?")
 
 
+def _ovr_text(p, team=None):
+    """Fogged OVR display (range around the belief centre; exact
+    only when belief confidence is total). The centre in
+    ``overall`` is a sort key, never a display value."""
+    try:
+        from .fog_display import ovr_estimate
+        return ovr_estimate(p, team)[0]
+    except Exception:
+        _logger.debug("suppressed exception", exc_info=True)
+        return str(_player_ovr(p, team))
+
+
+def _pot_text(p, team=None):
+    try:
+        from .fog_display import pot_band
+        return pot_band(p, team=team)[0]
+    except Exception:
+        _logger.debug("suppressed exception", exc_info=True)
+        return _perceived_grade(p, team)
+
+
+def _identity(p, game=None):
+    """PD-09/08/03: archetype/personality/ambition + nationality/
+    junior league + contract summary, fog-safe public labels via
+    fantasy_draft's shared helpers. Never raises."""
+    try:
+        from .fantasy_draft import contract_info, identity_info, season_year_of
+        ci = contract_info(p, season_year_of(game) if game is not None else 0)
+        return {**identity_info(p), "contract": ci["summary"],
+                "contract_short": ci["short"],
+                "contract_years": ci["years"], "salary": ci["salary"]}
+    except Exception:
+        _logger.exception("draft identity failed")
+        return {"archetype": "—", "personality": "", "ambition": "",
+                "ambition_key": "", "nationality": "",
+                "junior_league": "", "contract": "",
+                "contract_short": "", "contract_years": 0, "salary": 0}
+
+
 def _prospect_pos(p):
     """Position string from primary_position enum or position attr."""
     try:
@@ -115,7 +154,7 @@ def _prospect_pos(p):
                 "_WING", "W").replace("CENTER", "C").replace("GOALIE", "G")
             return v
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return safe_call(lambda: str(getattr(p, "primary_position", "?") or "?"), "?", context="draft/get_primary_position")
 
 
@@ -187,6 +226,8 @@ def get_draft_state(game):
             "position": _prospect_pos(p),
             "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), context="draft/get_age"),
             "overall": _player_ovr(p, team),
+            "ovr_text": _ovr_text(p, team),
+            **_identity(p, game),
         }
 
     board = []
@@ -243,7 +284,7 @@ def available_prospects(game):
             try:
                 picked_ids.add(str(p.get("player_id")))
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
     prospects = safe_call(lambda: list(getattr(league, "draft_prospects",
                                           None) or []), [], context="draft/load_draft_prospects") or []
     _ut = _user_team(game)
@@ -266,17 +307,19 @@ def available_prospects(game):
                 "ovr_text": ovr_estimate(p, _ut)[0],
                 "potential": _perceived_grade(p, _ut),
                 "pot_text": pot_band(p, team=_ut)[0],
+                **_identity(p, game),
             })
         except Exception:
             continue
     try:
         out.sort(key=lambda d: d.get("overall", 0), reverse=True)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return out
 
 
-def filter_prospects(prospects, pos, q):
+def filter_prospects(prospects, pos, q, archetype="", ambition="",
+                     personality=""):
     out = prospects
     if pos != "All":
         out = [p for p in out
@@ -285,9 +328,19 @@ def filter_prospects(prospects, pos, q):
                    in ("LD", "RD"))
                or (pos == "W" and (p.get("position") or "").upper()
                    in ("LW", "RW"))]
+    if archetype:
+        out = [p for p in out if p.get("archetype") == archetype]
+    if ambition:
+        out = [p for p in out if p.get("ambition_key") == ambition]
+    if personality:
+        out = [p for p in out if p.get("personality") == personality]
     q = (q or "").strip().lower()
     if q:
-        out = [p for p in out if q in (p.get("name") or "").lower()]
+        def _hay(p):
+            return " ".join(str(p.get(k) or "") for k in (
+                "name", "archetype", "personality", "ambition",
+                "nationality", "junior_league")).lower()
+        out = [p for p in out if q in _hay(p)]
     return out
 
 
@@ -314,14 +367,16 @@ def scout_report(game, pid):
             from scouting_profiles import displayed_attribute
             attrs[a] = int(round(displayed_attribute(target, a, _ut)))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     return {
         "id": str(pid),
         "name": safe_call(lambda: getattr(target, "full_name", "?"), "?", context="draft/get_full_name"),
         "position": _prospect_pos(target),
         "age": safe_call(lambda: int(getattr(target, "age", 0) or 0), 0, context="draft/get_age"),
         "overall": _player_ovr(target, _ut),
+        "ovr_text": _ovr_text(target, _ut),
         "potential": _perceived_grade(target, _ut),
+        "pot_text": _pot_text(target, _ut),
         "attributes": attrs,
         "report": safe_call(lambda: getattr(target, "scout_report", "") or "",
                         "", context="draft/get_scout_report"),
@@ -329,6 +384,7 @@ def scout_report(game, pid):
                                                None) or []), [], context="draft/load_strengths") or [],
         "weaknesses": safe_call(lambda: list(getattr(target, "weaknesses",
                                                 None) or []), [], context="draft/load_weaknesses") or [],
+        **_identity(target, game),
     }
 
 
@@ -378,7 +434,7 @@ def do_draft_pick(game, pid):
         try:
             getattr(league, "draft_prospects").remove(prospect)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             plist = getattr(team, "prospects", None)
             if plist is None:
@@ -386,16 +442,16 @@ def do_draft_pick(game, pid):
                 plist = team.prospects
             plist.append(prospect)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             league.stamp_draft_rights(prospect, tname,
                                       int(getattr(session, "year", 0) or 0))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             prospect.draft_reentry_from = ""
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return True, f"{tname} select {getattr(prospect, 'full_name', '?')} " \
                      f"#{overall} overall."
     except Exception as e:
@@ -461,7 +517,7 @@ def do_sim_pick(game):
             try:
                 picked.add(str(p.get("player_id")))
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         avail = [q for q in list(getattr(league, "draft_prospects",
                                         None) or [])
                  if str(getattr(q, "id", "")) not in picked]
@@ -544,7 +600,7 @@ def do_sim_pick(game):
         try:
             getattr(league, "draft_prospects").remove(pick)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             plist = getattr(oteam, "prospects", None)
             if plist is None:
@@ -566,7 +622,7 @@ def do_sim_pick(game):
         try:
             pick.draft_reentry_from = ""
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return True, f"{owner} select " \
                      f"{getattr(pick, 'full_name', '?')} #{overall}."
     except Exception as e:
@@ -670,7 +726,7 @@ def buzz_items(game):
                     "tags": list(s.get("tags", []) or []),
                 })
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             gm = _resolve_gm(game)
             d = safe_call(lambda: gm.current_date, context="draft/load_current_date")
@@ -691,7 +747,7 @@ def buzz_items(game):
                     "tags": list(s.get("tags", []) or []),
                 })
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     finally:
         _random.setstate(state)
 
@@ -740,7 +796,7 @@ def buzz_items(game):
                 "tags": ["draft", "steal"],
             })
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return items
 
 
@@ -762,7 +818,7 @@ def trade_feed(game):
             if s:
                 date_by_summary.setdefault(s, d)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
     team_names = []
     for t in (safe_call(lambda: list(getattr(league, "teams", None)
@@ -921,7 +977,7 @@ def trade_pick_info(game):
                         dp_by_overall[int(s.get("overall", 0) or 0)] = dp
                         break
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
     class _SlotPick:
         def __init__(self, slot):
@@ -941,7 +997,7 @@ def trade_pick_info(game):
             try:
                 val = int(_dn.pick_slot_value(b["overall"]))
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
             pe = next((p for p in partners if p["name"] == pname), None)
             if pe is None:
                 pe = {"name": pname, "picks": []}
@@ -960,7 +1016,7 @@ def trade_pick_info(game):
     try:
         my_value = int(_dn.pick_slot_value(cur))
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return {
         "can_trade": True,
         "overall": cur,
@@ -1070,7 +1126,7 @@ def do_trade_pick_propose(game, partner, partner_overall, info=None):
                             try:
                                 dp.current_team = nm
                             except Exception:
-                                pass
+                                _logger.debug("suppressed exception", exc_info=True)
                         gm = _resolve_gm(game)
                         summary = (f"{user_name} acquires pick "
                                    f"#{partner_overall} from {partner} "
@@ -1088,7 +1144,7 @@ def do_trade_pick_propose(game, partner, partner_overall, info=None):
                                         [f"#{partner_overall} pick"],
                                         summary))
                             except Exception:
-                                pass
+                                _logger.debug("suppressed exception", exc_info=True)
                         try:
                             deals = getattr(league, "draft_day_deals",
                                             None)
@@ -1097,11 +1153,11 @@ def do_trade_pick_propose(game, partner, partner_overall, info=None):
                                 deals = league.draft_day_deals
                             deals.append("DRAFT TRADE: " + summary)
                         except Exception:
-                            pass
+                            _logger.debug("suppressed exception", exc_info=True)
                         try:
                             game.add_news("DRAFT TRADE: " + summary)
                         except Exception:
-                            pass
+                            _logger.debug("suppressed exception", exc_info=True)
                         result = {"ok": True, "summary": summary}
         return result
     except Exception as e:
@@ -1141,6 +1197,148 @@ def shortlist_remove(game, pid):
     return len(ids)
 
 
+# --- fantasy-room parity: queue / assistant / projected ---------------
+# The entry draft had a shortlist but no ordered queue with auto-pick,
+# no Assistant GM recommendations and no projected depth view -- the
+# three surfaces the fantasy room has. Queue is ordered (cap 20),
+# persisted on the GM so it survives screen revisits; auto-pick takes
+# the top still-available queued prospect on the user's clock.
+
+def _queue_ids(game):
+    gm = _resolve_gm(game)
+    q = getattr(gm, "entry_draft_queue_ids", None)
+    if not isinstance(q, list):
+        q = []
+        try:
+            gm.entry_draft_queue_ids = q
+        except Exception:
+            _logger.debug("suppressed exception", exc_info=True)
+    return q
+
+
+def queue_get(game):
+    avail = {p["id"]: p for p in available_prospects(game)}
+    return [avail[i] for i in _queue_ids(game) if i in avail]
+
+
+def queue_action(game, action, pid):
+    q = _queue_ids(game)
+    pid = str(pid or "")
+    if action == "add":
+        if pid and pid not in q:
+            q.append(pid)
+            del q[20:]
+    elif action == "remove":
+        if pid in q:
+            q.remove(pid)
+    elif action in ("up", "down") and pid in q:
+        i = q.index(pid)
+        j = i - 1 if action == "up" else i + 1
+        if 0 <= j < len(q):
+            q[i], q[j] = q[j], q[i]
+    else:
+        return "Unknown queue action."
+    return ""
+
+
+def queue_auto_pick(game):
+    """Draft the top queued available prospect (user on the clock)."""
+    state = get_draft_state(game)
+    if not state.get("active"):
+        return False, "Draft is not active."
+    cur = next((b for b in state.get("board", [])
+                if b.get("is_current")), None)
+    if not cur or not cur.get("is_user_pick"):
+        return False, "Not your pick."
+    queued = queue_get(game)
+    if queued:
+        return do_draft_pick(game, queued[0]["id"])
+    recs = assistant_recommendations(game, 1)
+    if recs:
+        return do_draft_pick(game, recs[0]["id"])
+    return False, "Queue empty and no recommendation available."
+
+
+_GRADE_RANK = {"A+": 13, "A": 12, "A-": 11, "B+": 10, "B": 9,
+               "B-": 8, "C+": 7, "C": 6, "C-": 5, "D+": 4,
+               "D": 3, "D-": 2, "F": 1}
+
+
+def assistant_recommendations(game, n=8):
+    """Needs-aware board: belief OVR + potential grade + positional
+    need (thin/old spots on the user roster + pipeline). Fog-safe:
+    reads the same belief fields available_prospects exposes."""
+    team = _user_team(game)
+    roster = list(getattr(team, "roster", None) or []) if team else []
+    pipeline = (list(getattr(team, "ahl_roster", None) or [])
+                + list(getattr(team, "prospects", None) or [])) \
+        if team else []
+    def _grp(pos):
+        pos = str(pos or "").upper()
+        return "G" if pos == "G" else "D" if pos in ("LD", "RD", "D") \
+            else "F"
+    have = {"F": 0, "D": 0, "G": 0}
+    young = {"F": 0, "D": 0, "G": 0}
+    for pl in roster + pipeline:
+        g = _grp(_prospect_pos(pl))
+        have[g] += 1
+        if int(getattr(pl, "age", 99) or 99) <= 24:
+            young[g] += 1
+    target = {"F": 30, "D": 18, "G": 5}
+    need = {g: max(0.0, (target[g] - have[g]) / target[g])
+            + (0.5 if young[g] < 3 else 0.0) for g in have}
+    out = []
+    for p in available_prospects(game):
+        g = _grp(p.get("position"))
+        score = (float(p.get("overall") or 0)
+                 + _GRADE_RANK.get(str(p.get("potential") or ""), 0) * 1.5
+                 + need[g] * 6.0)
+        why_bits = []
+        if need[g] >= 0.5:
+            why_bits.append(f"{g} pipeline is thin/young-poor")
+        elif need[g] > 0.15:
+            why_bits.append(f"{g} depth could use help")
+        if _GRADE_RANK.get(str(p.get("potential") or ""), 0) >= 10:
+            why_bits.append("high ceiling")
+        if int(p.get("age") or 99) <= 18:
+            why_bits.append("young for the class")
+        out.append({**p, "score": round(score, 1),
+                    "why": "; ".join(why_bits) or "best available value"})
+    out.sort(key=lambda d: -d["score"])
+    return out[:n]
+
+
+def projected_depth(game):
+    """Projected depth chart: current roster + pipeline + this
+    draft's haul, by position group, with ages. Honest counts."""
+    team = _user_team(game)
+    state = get_draft_state(game)
+    haul = [b for b in state.get("board", [])
+            if b.get("is_user_pick") and b.get("made")
+            and b.get("prospect")]
+    groups = {}
+    for label, players in (
+            ("NHL roster", list(getattr(team, "roster", None) or [])
+             if team else []),
+            ("Farm", list(getattr(team, "ahl_roster", None) or [])
+             if team else []),
+            ("Prospects", list(getattr(team, "prospects", None) or [])
+             if team else [])):
+        rows = []
+        for pl in sorted(players, key=lambda x: -_player_ovr(x, team)):
+            rows.append({
+                "name": getattr(pl, "full_name", "?"),
+                "position": _prospect_pos(pl),
+                "age": int(getattr(pl, "age", 0) or 0),
+                "overall": _player_ovr(pl, team)})
+        groups[label] = rows
+    return {"team": getattr(team, "team_name", "?") if team else "?",
+            "groups": groups,
+            "haul": [{"overall_pick": b["overall"],
+                      **(b.get("prospect") or {})} for b in haul],
+            "user_picks_left": state.get("user_picks") or []}
+
+
 # ---------------------------------------------------------------------------
 # Batch D: draft-day incoming calls (port of web_ui/screens/draft.py's DDT
 # helpers; desktop parity via draft_day_trades.incoming_offer_for_user).
@@ -1166,7 +1364,7 @@ def _ddt_store(game, call):
     try:
         game._native_ddt_call = call
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _ddt_offered(game):
@@ -1177,7 +1375,7 @@ def _ddt_mark_offered(game, overall):
     try:
         game._native_ddt_offered_pick = int(overall)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _ddt_declined(game):
@@ -1373,7 +1571,7 @@ def ddt_answer(game, action):
         try:
             _ddt_declined(game).add(int(call.get("overall", 0) or 0))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         _ddt_store(game, None)
         return True, "declined", None
     if action == "counter":
@@ -1387,7 +1585,7 @@ def ddt_answer(game, action):
         try:
             game._native_draft_counter = deeplink
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return True, "counter", deeplink
     if action == "accept":
         league = _league(game)
@@ -1423,7 +1621,7 @@ def ddt_answer(game, action):
             _ddt._sync_pick_lists(caller, user_team, caller_gives,
                                   user_gives)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             sess = getattr(league, "entry_draft_session", None)
             slots = list(getattr(sess, "slots", None) or [])
@@ -1444,7 +1642,7 @@ def ddt_answer(game, action):
                 except Exception:
                     continue
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             deals = getattr(league, "draft_day_deals", None)
             if deals is None:
@@ -1453,7 +1651,7 @@ def ddt_answer(game, action):
             deals.append("DRAFT TRADE: " + str(getattr(
                 done, "summary", "Draft-day trade completed.")))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         _ddt_store(game, None)
         return True, str(getattr(done, "summary",
                                  "Trade completed.")), None
@@ -1488,10 +1686,25 @@ class ScoutDialog(QDialog):
         head = QLabel(f"<b>{report.get('name', '?')}</b>  "
                       f"{report.get('position', '')} · "
                       f"Age {report.get('age', 0)} · "
-                      f"{report.get('overall', 0)} OVR · "
-                      f"Potential {report.get('potential', '?')}")
+                      f"{report.get('ovr_text') or report.get('overall', 0)}"
+                      f" OVR (scout est.) · "
+                      f"Potential {report.get('pot_text') or report.get('potential', '?')}")
         head.setWordWrap(True)
         layout.addWidget(head)
+        _ident = " · ".join(x for x in (
+            report.get("archetype"), report.get("personality"),
+            (f"ambition: {report['ambition']}"
+             if report.get("ambition") else ""),
+            report.get("nationality"), report.get("junior_league"))
+            if x and x != "—")
+        if _ident:
+            il = QLabel(_ident); il.setWordWrap(True)
+            style_text(il, "muted_blue", 12.5, 700)
+            layout.addWidget(il)
+        if report.get("contract") and \
+                report["contract"] != "No contract on file":
+            cl = QLabel(f"Contract: {report['contract']}")
+            cl.setWordWrap(True); layout.addWidget(cl)
 
         if report.get("report"):
             r = QLabel(report["report"])
@@ -1530,11 +1743,17 @@ class ProspectRow(QWidget):
         layout.setContentsMargins(8, 6, 8, 6)
         layout.setSpacing(10)
 
-        ovr = QLabel(str(prospect.get("overall", 0)))
-        ovr.setFixedSize(44, 44)
+        centre = prospect.get("overall", 0) or 0
+        ovr_text = str(prospect.get("ovr_text") or centre)
+        ovr = QLabel(ovr_text)
+        ovr.setFixedSize(64 if "–" in ovr_text else 44, 44)
         ovr.setAlignment(Qt.AlignCenter)
-        c = _ovr_color(prospect.get("overall", 0))
-        style_text(ovr, "panel", 16, "bold", extra=f"background: {c}; border-radius: 6px;")
+        ovr.setToolTip("Scout estimate — range around your staff's "
+                       "belief; file viewings to narrow it.")
+        c = _ovr_color(centre)
+        style_text(ovr, "panel", 13 if "–" in ovr_text else 16,
+                   "bold",
+                   extra=f"background: {c}; border-radius: 6px;")
         layout.addWidget(ovr)
 
         info = QVBoxLayout()
@@ -1549,16 +1768,26 @@ class ProspectRow(QWidget):
         info.addWidget(name_btn)
         sub = QLabel(f"{prospect.get('position', '')} · "
                      f"Age {prospect.get('age', 0)} · "
-                     f"Potential {prospect.get('potential', '?')}")
+                     f"Potential {prospect.get('pot_text') or prospect.get('potential', '?')}")
         style_text(sub, "muted", 12)
         info.addWidget(sub)
+        _bits = [x for x in (
+            prospect.get("archetype"), prospect.get("nationality"),
+            prospect.get("junior_league"), prospect.get("personality"),
+            (f"wants {prospect['ambition']}"
+             if prospect.get("ambition") else "")) if x and x != "—"]
+        if _bits:
+            sub2 = QLabel(" · ".join(_bits))
+            style_text(sub2, "muted_blue", 11.5, 700)
+            sub2.setToolTip(" · ".join(_bits))
+            info.addWidget(sub2)
         layout.addLayout(info, 1)
 
         bar_wrap = QWidget()
         bar_l = QVBoxLayout(bar_wrap)
         bar_l.setContentsMargins(0, 0, 0, 0)
-        bar_l.addWidget(AttributeBar("OVR",
-                                     prospect.get("overall", 0) or 0))
+        bar_l.addWidget(AttributeBar(
+            "OVR est.", centre, value_text=ovr_text))
         bar_wrap.setFixedWidth(180)
         layout.addWidget(bar_wrap)
 
@@ -1826,6 +2055,13 @@ class DraftScreen(BaseScreen):
         self._tabs.addTab(self._avail_tab, "Available")
         self._short_tab = self._make_tab()
         self._tabs.addTab(self._short_tab, "Shortlist")
+        # Fantasy-room parity tabs.
+        self._assistant_tab = self._make_tab()
+        self._tabs.addTab(self._assistant_tab, "Assistant GM")
+        self._queue_tab = self._make_tab()
+        self._tabs.addTab(self._queue_tab, "Queue")
+        self._projected_tab = self._make_tab()
+        self._tabs.addTab(self._projected_tab, "Projected")
         self._mypicks_tab = self._make_tab()
         self._tabs.addTab(self._mypicks_tab, "My Picks")
         self._buzz_tab = self._make_tab()
@@ -1897,6 +2133,32 @@ class DraftScreen(BaseScreen):
             lambda *_: self._reload_available())
         filt.addWidget(self._av_sort)
         inner.layout().addLayout(filt)
+        from .fantasy_draft import (AMBITION_LABELS, ARCHETYPE_NAMES,
+                                    PERSONALITY_LABELS)
+        filt2 = QHBoxLayout()
+        self._av_arch = QComboBox()
+        self._av_arch.addItem("Archetype: any", "")
+        for _a in ARCHETYPE_NAMES:
+            self._av_arch.addItem(_a, _a)
+        self._av_amb = QComboBox()
+        self._av_amb.addItem("Ambition: any", "")
+        for _k, _lab in AMBITION_LABELS.items():
+            self._av_amb.addItem(f"Ambition: {_lab}", _k)
+        self._av_pers = QComboBox()
+        self._av_pers.addItem("Personality: any", "")
+        for _lab in PERSONALITY_LABELS:
+            self._av_pers.addItem(_lab, _lab)
+        for _combo in (self._av_arch, self._av_amb, self._av_pers):
+            _combo.currentIndexChanged.connect(
+                lambda *_: self._reload_available())
+            filt2.addWidget(_combo)
+        self._av_count = QLabel("")
+        style_text(self._av_count, "muted", 12)
+        filt2.addWidget(self._av_count, 1)
+        _clear = QPushButton("Clear filters")
+        _clear.clicked.connect(self._clear_av_filters)
+        filt2.addWidget(_clear)
+        inner.layout().addLayout(filt2)
 
         acts = QHBoxLayout()
         self._btn_draft = QPushButton("Draft Selected")
@@ -1914,6 +2176,12 @@ class DraftScreen(BaseScreen):
         self._btn_short.setEnabled(False)
         self._btn_short.clicked.connect(self._on_shortlist_add)
         acts.addWidget(self._btn_short)
+        self._btn_queue = QPushButton("+ Queue")
+        self._btn_queue.setEnabled(False)
+        self._btn_queue.setToolTip(
+            "Ordered queue: auto-pick takes the top available name")
+        self._btn_queue.clicked.connect(self._on_queue_add)
+        acts.addWidget(self._btn_queue)
         self._btn_tradepick = QPushButton("\u21c4 Trade This Pick")
         self._btn_tradepick.setVisible(False)
         self._btn_tradepick.clicked.connect(self._on_trade_pick)
@@ -1934,7 +2202,7 @@ class DraftScreen(BaseScreen):
             try:
                 fn(name)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
 
     def _open_profile(self, prospect):
         # Prospect profile deep-link: hands to the player profile screen
@@ -1947,7 +2215,7 @@ class DraftScreen(BaseScreen):
                 fn("player_profile")
                 return
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         rep = scout_report(self.game, pid)
         if not rep.get("error"):
             modal.exec_dialog(ScoutDialog(rep, self))
@@ -2029,6 +2297,12 @@ class DraftScreen(BaseScreen):
             self._reload_available()
         elif name == "Shortlist":
             self._reload_shortlist()
+        elif name == "Assistant GM":
+            self._reload_assistant()
+        elif name == "Queue":
+            self._reload_queue()
+        elif name == "Projected":
+            self._reload_projected()
         elif name == "My Picks":
             self._refresh_mypicks(get_draft_state(self.game))
         elif name == "Buzz":
@@ -2060,7 +2334,7 @@ class DraftScreen(BaseScreen):
                 if rows:
                     by_year[str(year)] = sorted(rows)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return by_year
 
 
@@ -2240,7 +2514,7 @@ class DraftScreen(BaseScreen):
                             f"<span style='color:{TOKENS["muted"]}'>"
                             f"{pr.get('position', '')}"
                             f"{' · ' + str(pr['age']) + ' yrs' if pr.get('age') else ''}"
-                            f"{' · OVR ' + str(pr['overall']) if pr.get('overall') else ''}"
+                            f"{' · OVR ' + str(pr.get('ovr_text') or pr['overall']) if pr.get('overall') else ''}"
                             f"</span>")
             else:
                 pl = QLabel("<i>On the clock\u2026</i>"
@@ -2265,9 +2539,34 @@ class DraftScreen(BaseScreen):
         self._avail_q = text
         self._reload_available()
 
+    def _clear_av_filters(self):
+        self._avail_pos = "All"; self._avail_q = ""
+        for _combo in (getattr(self, "_av_arch", None),
+                       getattr(self, "_av_amb", None),
+                       getattr(self, "_av_pers", None),
+                       getattr(self, "_av_sort", None)):
+            if _combo is not None:
+                _combo.blockSignals(True); _combo.setCurrentIndex(0)
+                _combo.blockSignals(False)
+        if getattr(self, "_pos_group", None) is not None:
+            self._pos_group.buttons()[0].setChecked(True)
+        if getattr(self, "_av_q", None) is not None:
+            self._av_q.blockSignals(True); self._av_q.clear()
+            self._av_q.blockSignals(False)
+        self._reload_available()
+
     def _reload_available(self):
-        self._avail = filter_prospects(available_prospects(self.game),
-                                       self._avail_pos, self._avail_q)
+        _all = available_prospects(self.game)
+        def _data(name):
+            _c = getattr(self, name, None)
+            return _c.currentData() if _c is not None else ""
+        self._avail = filter_prospects(
+            _all, self._avail_pos, self._avail_q,
+            archetype=_data("_av_arch"), ambition=_data("_av_amb"),
+            personality=_data("_av_pers"))
+        if hasattr(self, "_av_count"):
+            self._av_count.setText(
+                f"{len(self._avail)} of {len(_all)} prospects match")
         mode = (self._av_sort.currentIndex()
                 if hasattr(self, "_av_sort") else 0)
         if mode == 1:
@@ -2283,6 +2582,8 @@ class DraftScreen(BaseScreen):
         self._selected = None
         self._btn_draft.setEnabled(False)
         self._btn_short.setEnabled(False)
+        if hasattr(self, "_btn_queue"):
+            self._btn_queue.setEnabled(False)
         self._avail_list.clear()
         if not self._avail:
             self._avail_list.addItem(
@@ -2302,6 +2603,8 @@ class DraftScreen(BaseScreen):
         self._selected = p
         self._btn_draft.setEnabled(True)
         self._btn_short.setEnabled(True)
+        if hasattr(self, "_btn_queue"):
+            self._btn_queue.setEnabled(True)
 
     def _on_avail_double_clicked(self, item):
         p = item.data(Qt.UserRole)
@@ -2312,7 +2615,8 @@ class DraftScreen(BaseScreen):
     def _ask_draft_confirm(self, p):
         reply = modal.question(
             self, "Confirm Draft Pick",
-            f"Draft {p['name']} ({p['position']}, {p['overall']} OVR)? "
+            f"Draft {p['name']} ({p['position']}, "
+            f"{p.get('ovr_text') or p['overall']} OVR est.)? "
             "This cannot be undone.",
             QMessageBox.Cancel | QMessageBox.Ok,
             QMessageBox.Cancel)
@@ -2328,9 +2632,10 @@ class DraftScreen(BaseScreen):
                 play("confirm")
                 self.main_window.statusBar().showMessage(
                     f"🎉 Drafted {p['name']} ({p['position']}, "
-                    f"{p['overall']} OVR)", 6000)
+                    f"{p.get('ovr_text') or p['overall']} OVR est.)",
+                    6000)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         self.set_pace("off")
         self.refresh()
 
@@ -2397,6 +2702,144 @@ class DraftScreen(BaseScreen):
     def _shortlist_remove(self, pid):
         shortlist_remove(self.game, pid)
         self._reload_shortlist()
+
+    # -- Assistant GM / Queue / Projected (fantasy-room parity) -------
+    def _on_queue_add(self):
+        if self._selected:
+            queue_action(self.game, "add", self._selected["id"])
+            self._reload_queue()
+
+    def _queue_act(self, action, pid):
+        queue_action(self.game, action, pid)
+        self._reload_queue()
+
+    def _prospect_row_with(self, p, buttons):
+        h = QHBoxLayout()
+        h.addWidget(ProspectRow(p, on_name=self._open_profile), 1)
+        for label, fn in buttons:
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            h.addWidget(b)
+        wrap = QWidget()
+        wrap.setLayout(h)
+        return wrap
+
+    def _reload_assistant(self):
+        inner = self._tab_inner(self._assistant_tab)
+        layout = inner.layout()
+        self._clear_layout(layout)
+        layout.setAlignment(Qt.AlignTop)
+        note = QLabel("Assistant GM — needs-aware board (belief OVR + "
+                      "ceiling + thin/old spots in your pipeline).")
+        style_text(note, "muted", 12)
+        layout.addWidget(note)
+        recs = assistant_recommendations(self.game, 12)
+        if not recs:
+            layout.addWidget(QLabel(
+                "No prospects to recommend — the class may not be "
+                "generated yet."))
+            return
+        for i, p in enumerate(recs, 1):
+            head = QLabel(f"{i}. {p['name']} — {p['why']} "
+                          f"(score {p['score']})")
+            style_text(head, None, 13, "bold")
+            layout.addWidget(head)
+            layout.addWidget(self._prospect_row_with(p, [
+                ("+ Queue", lambda pid=p["id"]:
+                    self._queue_act("add", pid)),
+                ("+ Shortlist", lambda pid=p["id"]:
+                    shortlist_add(self.game, pid)),
+            ]))
+
+    def _reload_queue(self):
+        inner = self._tab_inner(self._queue_tab)
+        layout = inner.layout()
+        self._clear_layout(layout)
+        layout.setAlignment(Qt.AlignTop)
+        note = QLabel("Ordered queue — auto-pick drafts the top "
+                      "still-available name on your clock; if the "
+                      "queue is empty it takes Assistant GM #1.")
+        style_text(note, "muted", 12)
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        auto = QPushButton("Auto-pick (top queued / Assistant #1)")
+        auto.setObjectName("primary-btn")
+        auto.clicked.connect(self._on_queue_auto)
+        layout.addWidget(auto)
+        rows = queue_get(self.game)
+        if not rows:
+            layout.addWidget(QLabel(
+                "Queue empty — add prospects from Available or "
+                "Assistant GM, or quick-add the Assistant's top five:"))
+            for p in assistant_recommendations(self.game, 5):
+                layout.addWidget(self._prospect_row_with(p, [
+                    ("+ Queue", lambda pid=p["id"]:
+                        self._queue_act("add", pid)),
+                ]))
+            return
+        for i, p in enumerate(rows, 1):
+            head = QLabel(f"#{i} in queue")
+            style_text(head, "muted", 12, "bold")
+            layout.addWidget(head)
+            layout.addWidget(self._prospect_row_with(p, [
+                ("↑", lambda pid=p["id"]: self._queue_act("up", pid)),
+                ("↓", lambda pid=p["id"]: self._queue_act("down", pid)),
+                ("Remove", lambda pid=p["id"]:
+                    self._queue_act("remove", pid)),
+            ]))
+
+    def _on_queue_auto(self):
+        ok, msg = queue_auto_pick(self.game)
+        if not ok:
+            modal.warning(self, "Queue", msg)
+        self.set_pace("off")
+        self.refresh()
+
+    def _reload_projected(self):
+        inner = self._tab_inner(self._projected_tab)
+        layout = inner.layout()
+        self._clear_layout(layout)
+        layout.setAlignment(Qt.AlignTop)
+        d = projected_depth(self.game)
+        head = QLabel(
+            f"{d['team']} projected depth — roster, farm, prospects"
+            + (f" · picks left: "
+               f"{', '.join('#%d' % x for x in d['user_picks_left'][:8])}"
+               if d["user_picks_left"] else ""))
+        style_text(head, None, 14, "bold")
+        head.setWordWrap(True)
+        layout.addWidget(head)
+        if d["haul"]:
+            haul = QLabel("Drafted this year: " + ", ".join(
+                f"#{h['overall_pick']} {h.get('name', '?')} "
+                f"({h.get('position', '')})" for h in d["haul"]))
+            haul.setWordWrap(True)
+            layout.addWidget(haul)
+        for label, rows in d["groups"].items():
+            title = QLabel(f"{label.upper()} ({len(rows)})")
+            style_text(title, "muted", 12, "bold")
+            layout.addWidget(title)
+            for pos in ("C", "LW", "RW", "LD", "RD", "G"):
+                at = [r for r in rows if r["position"] == pos]
+                if not at:
+                    continue
+                line = QLabel(pos + ": " + " · ".join(
+                    f"{r['name']} ({r['overall']}, {r['age']})"
+                    for r in at[:8]))
+                line.setWordWrap(True)
+                layout.addWidget(line)
+        # Needs read under the depth chart (was a bottom void).
+        recs = assistant_recommendations(self.game, 3)
+        if recs:
+            title = QLabel("ASSISTANT GM — DRAFT FOR THE HOLES")
+            style_text(title, "muted", 12, "bold")
+            layout.addWidget(title)
+            for p in recs:
+                line = QLabel(
+                    f"{p['name']} ({p['position']}, {p['age']}, "
+                    f"POT {p.get('potential') or '—'}) — {p['why']}")
+                line.setWordWrap(True)
+                layout.addWidget(line)
 
     # -- My Picks tab ----------------------------------------------------
     def _refresh_mypicks(self, state):

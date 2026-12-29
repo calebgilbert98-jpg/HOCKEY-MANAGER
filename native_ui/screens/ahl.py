@@ -592,6 +592,26 @@ class AhIScreen(BaseScreen):
                         series_rows.append(
                             (f"{an} vs {hn}",
                              line.split(" — ", 1)[-1]))
+                        # Game scores + allocated player lines:
+                        # who actually drove the series (old
+                        # brackets lack both -- rows just absent).
+                        scores = s.get("scores") or []
+                        if scores:
+                            series_rows.append((
+                                "    Games",
+                                " · ".join(
+                                    f"{_tname(teams, sc[1])} {sc[3]}"
+                                    f"–{sc[2]} {_tname(teams, sc[0])}"
+                                    for sc in scores
+                                    if isinstance(sc, (list, tuple))
+                                    and len(sc) >= 4)))
+                        for ld in (s.get("leaders") or [])[:3]:
+                            series_rows.append((
+                                f"    {ld.get('name', '?')} "
+                                f"({_tname(teams, ld.get('team_idx'))})",
+                                f"{ld.get('g', 0)}G {ld.get('a', 0)}A "
+                                f"{ld.get('pts', 0)} PTS · "
+                                f"{ld.get('gp', 0)} GP"))
                     except Exception:
                         continue
                 layout.addWidget(make_panel(

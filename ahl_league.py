@@ -34,6 +34,8 @@ lazily: the first daily tick generates a fresh schedule.
 
 Never raises: every public entry point is try/except guarded.
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 
 import math
 import random
@@ -662,22 +664,27 @@ def simulate_ahl_scheduled_day(league, current_date):
                 # dressed clubs (player GP can never exceed team GP).
                 if _ahls is not None:
                     try:
-                        _ahls.log_scheduled_game_for_club(teams[hi])
-                        _ahls.log_scheduled_game_for_club(teams[ai])
+                        # Allocate the actual final to dressed players:
+                        # skater goals sum to GF, goalie GA/W-L-OTL
+                        # match the result (was independent Poissons).
+                        _ahls.log_scheduled_game_for_club(
+                            teams[hi], hs, aws, ot)
+                        _ahls.log_scheduled_game_for_club(
+                            teams[ai], aws, hs, ot)
                     except Exception:
-                        pass
+                        _logger.debug("suppressed exception", exc_info=True)
                 # Record the final for the UI scores tab (ring buffer).
                 try:
                     _record_result(league, dstr, hi, ai, hs, aws, ot)
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
             except Exception:
                 continue
         if len(played) >= len(sched) and len(sched) > 0:
             try:
                 maybe_run_calder_cup(league, current_date)
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         return simmed
     except Exception:
         return 0
@@ -688,10 +695,15 @@ def simulate_ahl_scheduled_day(league, current_date):
 # ---------------------------------------------------------------------------
 
 def _sim_series(home_idx, away_idx, teams, wins_needed=SERIES_WINS_NEEDED):
-    """Best-of-5 series, 2-2-1 home format (higher seed hosts 1,2,5).
+    """Best-of-5 series, 2-2-1 home format (higher seed hosts 1, 2, 5).
 
-    Returns (winner_idx, loser_idx, games_played). Never raises.
+    Returns (winner_idx, loser_idx, games_played, games) where games
+    is [(home_idx, away_idx, home_goals, away_goals, went_ot), ...]
+    -- the real finals, so player lines can be allocated from them
+    (Calder games used to move no player's ledger at all). Never
+    raises.
     """
+    games = []
     try:
         hw = aw = gp = 0
         # Game slots: higher seed hosts games 1, 2, 5.
@@ -700,21 +712,85 @@ def _sim_series(home_idx, away_idx, teams, wins_needed=SERIES_WINS_NEEDED):
             higher_home = gp in (1, 2, 5)
             h, a = (home_idx, away_idx) if higher_home else (away_idx, home_idx)
             try:
-                hs, aws, _ot = simulate_ahl_game(teams[h], teams[a])
+                hs, aws, ot = simulate_ahl_game(teams[h], teams[a])
             except Exception:
-                hs, aws = 3, 2
+                hs, aws, ot = 3, 2, False
+            games.append((h, a, int(hs), int(aws), bool(ot)))
             if (hs > aws and h == home_idx) or (aws > hs and a == home_idx):
                 hw += 1
             else:
                 aw += 1
         if hw >= wins_needed:
-            return home_idx, away_idx, gp
+            return home_idx, away_idx, gp, games
         if aw >= wins_needed:
-            return away_idx, home_idx, gp
+            return away_idx, home_idx, gp, games
         # Defensive: award it to the higher seed.
-        return home_idx, away_idx, gp
+        return home_idx, away_idx, gp, games
     except Exception:
-        return home_idx, away_idx, 3
+        return home_idx, away_idx, max(3, len(games)), games
+
+
+def _series_player_lines(teams, hi, ai, games):
+    """Allocate a Calder series' finals to dressed players; return
+    its scoring leaders.
+
+    Each game logs through ahl_system.log_scheduled_game_for_club
+    into the separate ``ahl_playoff_stats`` ledger (skater goals sum
+    to club GF, goalie GA/W-L from the final -- same one-truth
+    allocation as the regular season, never mixed into it). Leaders
+    are the before/after delta for the two farm rosters, so a player
+    who appears in two series is credited per series. Returns
+    [{name, team_idx, gp, g, a, pts}, ...] top 5 by points.
+    Never raises.
+    """
+    try:
+        import ahl_system as _ahls
+    except Exception:
+        return []
+
+    def _snap(idx):
+        out = {}
+        for p in get_ahl_roster(teams[idx]) or []:
+            led = getattr(p, "ahl_playoff_stats", None)
+            out[id(p)] = (p, idx,
+                          int(getattr(led, "games_played", 0) or 0),
+                          int(getattr(led, "goals", 0) or 0),
+                          int(getattr(led, "assists", 0) or 0))
+        return out
+
+    try:
+        before = {}
+        before.update(_snap(hi))
+        before.update(_snap(ai))
+        for (h, a, hs, aws, ot) in games or []:
+            try:
+                _ahls.log_scheduled_game_for_club(
+                    teams[h], hs, aws, ot,
+                    ledger_attr="ahl_playoff_stats")
+                _ahls.log_scheduled_game_for_club(
+                    teams[a], aws, hs, ot,
+                    ledger_attr="ahl_playoff_stats")
+            except Exception:
+                _logger.debug("suppressed exception", exc_info=True)
+        leaders = []
+        for _pid, (p, idx, gp0, g0, a0) in before.items():
+            led = getattr(p, "ahl_playoff_stats", None)
+            if led is None:
+                continue
+            gp = int(getattr(led, "games_played", 0) or 0) - gp0
+            g = int(getattr(led, "goals", 0) or 0) - g0
+            a = int(getattr(led, "assists", 0) or 0) - a0
+            if gp <= 0 or (g + a) <= 0:
+                continue
+            leaders.append({
+                "name": str(getattr(p, "full_name", "?") or "?"),
+                "team_idx": idx, "gp": gp, "g": g, "a": a,
+                "pts": g + a})
+        leaders.sort(key=lambda r: (-r["pts"], -r["g"], r["name"]))
+        return leaders[:5]
+    except Exception:
+        _logger.debug("suppressed exception", exc_info=True)
+        return []
 
 
 def _bracket_pairings(seeds):
@@ -757,10 +833,16 @@ def run_calder_cup(league):
             winners = []
             rnd_results = []
             for (hi, ai) in alive:
-                w, l, gp = _sim_series(hi, ai, teams)
+                w, l, gp, games = _sim_series(hi, ai, teams)
                 winners.append(w)
-                rnd_results.append({"home": hi, "away": ai,
-                                    "winner": w, "games": gp})
+                rnd_results.append({
+                    "home": hi, "away": ai, "winner": w, "games": gp,
+                    # Real finals + allocated player lines: the
+                    # bracket screen shows who drove the series.
+                    "scores": [[h, a, hs, aws]
+                               for (h, a, hs, aws, _ot) in games],
+                    "leaders": _series_player_lines(teams, hi, ai,
+                                                    games)})
                 if rnd == 3:
                     champion, runner_up = w, l
             bracket_rounds.append(rnd_results)
@@ -801,14 +883,14 @@ def run_calder_cup(league):
         try:
             _bank_calder_accolades(teams[champion], label)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
 
         # The champion headline: one inbox note for the user. Light by
         # design -- no per-series narratives.
         try:
             _post_calder_headline(league, info)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         return info
     except Exception:
         return None
@@ -836,7 +918,7 @@ def _bank_calder_accolades(ahl_team, season_label):
             except Exception:
                 continue
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     try:
         parent = getattr(ahl_team, "parent_team", None)
         for stf in getattr(parent, "staff", None) or []:
@@ -847,7 +929,7 @@ def _bank_calder_accolades(ahl_team, season_label):
             except Exception:
                 continue
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _post_calder_headline(league, info):
@@ -882,9 +964,9 @@ def _post_calder_headline(league, info):
         try:
             inbox.add_message(msg)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def maybe_run_calder_cup(league, current_date):
@@ -911,7 +993,7 @@ def maybe_run_calder_cup(league, current_date):
             today = _datestr(current_date)
             past_end = bool(today) and today > last.isoformat()
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         # Never crown a champion from a schedule nobody played (e.g. a
         # save first opened mid-offseason): the Cup needs real games.
         if not complete and len(played) == 0:
@@ -943,7 +1025,7 @@ def _value(p):
     try:
         age = int(getattr(p, "age", 27) or 27)
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     pot = getattr(p, "potential", None)
     upside = 0.0
     if isinstance(pot, (int, float)) and not isinstance(pot, bool):
@@ -979,7 +1061,7 @@ def _release(league, p, stats, key):
             if getattr(p, attr, ""):
                 setattr(p, attr, "")
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     fa = getattr(league, "free_agents", None)
     if isinstance(fa, list) and all(
             getattr(q, "id", None) != getattr(p, "id", None) for q in fa):
@@ -1024,7 +1106,7 @@ def prune_fa_pool(league, fa_max=FA_POOL_MAX):
                 archive_deleted_player(
                     league, _p, getattr(league, "season_year", 0))
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         league.free_agents = keep
         return len(dropped)
     except Exception:
@@ -1097,7 +1179,7 @@ def prune_long_run(league, ahl_max=AHL_ROSTER_MAX, fa_max=FA_POOL_MAX,
             try:
                 shell.ahl_roster = []
             except Exception:
-                pass
+                _logger.debug("suppressed exception", exc_info=True)
         # Global duplicate sweep (S2): same id in two buckets/clubs or
         # roster+FA (soak: Brock Lewis on Buffalo roster AND in FA,
         # then signed by Vegas = triple ownership). Priority keeps the
@@ -1127,7 +1209,7 @@ def prune_long_run(league, ahl_max=AHL_ROSTER_MAX, fa_max=FA_POOL_MAX,
                 try:
                     setattr(_owner, _b, _kept)
                 except Exception:
-                    pass
+                    _logger.debug("suppressed exception", exc_info=True)
         try:
             import rfa_system as _rfa
         except Exception:
@@ -1274,7 +1356,7 @@ def prune_long_run(league, ahl_max=AHL_ROSTER_MAX, fa_max=FA_POOL_MAX,
         try:
             league._long_run_prune_stats = dict(stats)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     return stats
 
 
@@ -1303,7 +1385,7 @@ def ahl_season_rollover(league):
                     and len(old_played) > 0):
                 run_calder_cup(league)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         prune_long_run(league)
         generate_ahl_schedule(league)
         return True

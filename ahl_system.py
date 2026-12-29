@@ -29,6 +29,8 @@ never exceed his club's GP, so the ledger stays truthful. The daily
 probability rolls in simulate_ahl_day then only cover farm lists with
 no AHL club, and remain the fallback when no schedule exists.
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 
 import math
 import random
@@ -44,9 +46,13 @@ GAME_PROBABILITY = 0.26
 GOALIE_START_PROBABILITY = 0.45
 
 
-def ensure_ahl_stats(player):
-    """Backfill the AHL ledger on players from old saves. Idempotent."""
-    ledger = getattr(player, "ahl_stats", None)
+def ensure_ahl_stats(player, ledger_attr="ahl_stats"):
+    """Backfill an AHL ledger on players from old saves. Idempotent.
+
+    ``ledger_attr`` is "ahl_stats" (regular season) or
+    "ahl_playoff_stats" (Calder Cup) -- separate ledgers so playoff
+    GP/points never inflate the regular-season line."""
+    ledger = getattr(player, ledger_attr, None)
     if ledger is None:
         try:
             from game_classes import PlayerStats
@@ -54,19 +60,20 @@ def ensure_ahl_stats(player):
         except Exception:
             return None
         try:
-            player.ahl_stats = ledger
+            setattr(player, ledger_attr, ledger)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     return ledger
 
 
 def reset_ahl_stats(player):
-    """Zero the AHL ledger at season rollover (mirrors stats/playoff_stats)."""
+    """Zero the AHL ledgers at season rollover (mirrors stats/playoff_stats)."""
     try:
         from game_classes import PlayerStats
         player.ahl_stats = PlayerStats()
+        player.ahl_playoff_stats = PlayerStats()
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _poisson(lam):
@@ -136,7 +143,7 @@ def _goalie_game(player, ledger):
     try:
         ledger._update_goalie_stats()
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +176,7 @@ def stamp_ahl_assignment(player):
     try:
         player.ahl_games_since_assignment = 0
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def ahl_recall_block_reason(player):
@@ -211,7 +218,7 @@ def note_ahl_appearance(player):
     try:
         player.ahl_games_since_assignment = int(n) + 1
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _pipeline_unavailable(player):
@@ -230,7 +237,7 @@ def _pipeline_unavailable(player):
             if st.get("route") == "europe":
                 return True
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return False
 
 
@@ -330,7 +337,7 @@ def simulate_ahl_day(league, only_unscheduled=False):
                     except Exception:
                         continue
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     for team in teams:
         try:
             if only_unscheduled and id(team) in scheduled_ids:
@@ -361,17 +368,139 @@ def simulate_ahl_day(league, only_unscheduled=False):
                 continue
 
 
-def log_scheduled_game_for_club(ahl_team):
-    """Log one dressed AHL game for every player on a club's farm roster.
+def _pos_group(player):
+    pos = str(getattr(getattr(player, "primary_position", None),
+                      "value", "") or "").upper()
+    if pos in ("LD", "RD", "D") or "DEFENSE" in pos:
+        return "D"
+    return "F"
+
+
+def _weighted_pick(players, weights, exclude=()):
+    pool = [(p, w) for p, w in zip(players, weights)
+            if p not in exclude and w > 0]
+    if not pool:
+        return None
+    total = sum(w for _p, w in pool)
+    r = random.random() * total
+    for p, w in pool:
+        r -= w
+        if r <= 0:
+            return p
+    return pool[-1][0]
+
+
+def _log_final_for_club(farm, team_goals, opp_goals, went_ot,
+                        ledger_attr="ahl_stats"):
+    """Allocate one real final to the dressed players (one truth).
+
+    The scheduled path used to roll every skater/goalie line from its
+    own independent Poisson: summed skater goals did not equal the
+    club's GF, the goalie's GA/W-L had nothing to do with the final,
+    and all ~25 farm skaters dressed every night. Now 18 skaters
+    (12F+6D by overall) and 2 goalies dress, the club's actual goals
+    are allocated to scorers (weighted by talent, D discounted),
+    assists run 0/1/2 per goal (~1.65 A/G) to distinct teammates, and
+    the starter's GA / W-L-OTL / shutout come from the final itself.
+    Returns players logged.
+    """
+    avail = [p for p in farm if not _pipeline_unavailable(p)]
+    skaters = [p for p in avail if not _is_goalie(p)]
+    goalies = sorted((p for p in avail if _is_goalie(p)),
+                     key=_overall, reverse=True)
+    fwds = sorted((p for p in skaters if _pos_group(p) == "F"),
+                  key=_overall, reverse=True)
+    defs = sorted((p for p in skaters if _pos_group(p) == "D"),
+                  key=_overall, reverse=True)
+    dressed = fwds[:12] + defs[:6]
+    if len(dressed) < 18:  # thin farm: fill from whoever is left
+        rest = [p for p in sorted(skaters, key=_overall, reverse=True)
+                if p not in dressed]
+        dressed += rest[:18 - len(dressed)]
+    ledgers = {}
+    for p in dressed:
+        led = ensure_ahl_stats(p, ledger_attr)
+        if led is None:
+            continue
+        ledgers[p] = led
+        led.games_played += 1
+        led.shots += _poisson(2.2 if _pos_group(p) == "F" else 1.4)
+        if random.random() < 0.16:
+            led.penalties_in_minutes += 2 if random.random() < 0.85 else 5
+            led.penalties += 1
+        note_ahl_appearance(p)
+    dressed = [p for p in dressed if p in ledgers]
+    weights = [max(0.5, _overall(p) - 50)
+               * (0.45 if _pos_group(p) == "D" else 1.0)
+               for p in dressed]
+    for _ in range(max(0, int(team_goals))):
+        scorer = _weighted_pick(dressed, weights)
+        if scorer is None:
+            break
+        led = ledgers[scorer]
+        led.goals += 1
+        if led.shots < led.goals:  # a goal is a shot on goal
+            led.shots = led.goals
+        n_ast = random.choices((0, 1, 2), weights=(0.18, 0.37, 0.45))[0]
+        helpers = []
+        for _i in range(n_ast):
+            helper = _weighted_pick(dressed, weights,
+                                    exclude=[scorer] + helpers)
+            if helper is None:
+                break
+            helpers.append(helper)
+            ledgers[helper].assists += 1
+    n = len(dressed)
+    if goalies:
+        starter = goalies[0] if (len(goalies) == 1
+                                 or random.random() < 0.7) else goalies[1]
+        led = ensure_ahl_stats(starter, ledger_attr)
+        if led is not None:
+            ga = max(0, int(opp_goals))
+            ovr = _overall(starter)
+            svp = max(0.85, min(0.95, 0.880 + (ovr - 55) * 0.0012
+                                + random.gauss(0, 0.012)))
+            if ga == 0:
+                sa = random.randint(24, 34)
+            else:
+                sa = max(ga + 12, min(48, int(round(ga / (1.0 - svp)))))
+            led.games_played += 1
+            led.minutes_played = (float(getattr(led, "minutes_played", 0.0)
+                                        or 0.0)
+                                  + (63.0 if went_ot else 60.0))
+            led.shots_against += sa
+            led.saves += sa - ga
+            led.goals_against += ga
+            if ga == 0:
+                led.shutouts += 1
+            if int(team_goals) > ga:
+                led.wins += 1
+            elif went_ot:
+                led.ot_losses += 1
+            else:
+                led.losses += 1
+            try:
+                led._update_goalie_stats()
+            except Exception:
+                _logger.debug("suppressed exception", exc_info=True)
+            note_ahl_appearance(starter)
+            n += 1
+    return n
+
+
+def log_scheduled_game_for_club(ahl_team, team_goals=None,
+                                opp_goals=None, went_ot=False,
+                                ledger_attr="ahl_stats"):
+    """Log one dressed AHL game for a club's farm roster.
 
     Called by ahl_league.simulate_ahl_scheduled_day once per real
-    scheduled game. Skaters all dress (background fidelity -- the same
-    per-game lines the old daily system generated); goalies roll the
-    usual starter probability and non-starters don't dress. Because
-    lines are logged per scheduled game, a player's GP can never
-    exceed his club's GP -- the ledger stays truthful. Dressed
-    appearances count toward the new-CBA recall gate via
-    note_ahl_appearance. Returns players logged. Never raises.
+    scheduled game, with the final score: player lines are allocated
+    FROM that final (see _log_final_for_club), so summed skater goals
+    == club GF and the goalie's record matches the result. Without a
+    final (legacy callers) it falls back to the old per-player Poisson
+    lines for every farm player. Dressed appearances count toward the
+    new-CBA recall gate via note_ahl_appearance. Returns players
+    logged. Never raises.
     """
     try:
         parent = getattr(ahl_team, "parent_team", None)
@@ -379,6 +508,10 @@ def log_scheduled_game_for_club(ahl_team):
                 if parent is not None else None)
         if not farm:
             return 0
+        if team_goals is not None and opp_goals is not None:
+            return _log_final_for_club(list(farm), team_goals,
+                                       opp_goals, went_ot,
+                                       ledger_attr=ledger_attr)
         n = 0
         for player in list(farm):
             try:
@@ -390,13 +523,10 @@ def log_scheduled_game_for_club(ahl_team):
                 if _is_goalie(player):
                     if random.random() < GOALIE_START_PROBABILITY:
                         _goalie_game(player, ledger)
-                        # He dressed: counts toward the recall gate.
                         note_ahl_appearance(player)
                         n += 1
-                    # Non-starters don't dress: no GP, no line.
                 else:
                     _skater_game(player, ledger)
-                    # He dressed: counts toward the recall gate.
                     note_ahl_appearance(player)
                     n += 1
             except Exception:
@@ -471,7 +601,7 @@ def top_skaters(league, limit=25):
             if _is_goalie(p):
                 continue
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         rows.append((p, tname, ledger))
     rows.sort(key=lambda r: (r[2].goals + r[2].assists,
                              r[2].goals), reverse=True)
@@ -512,7 +642,7 @@ def cooking(league, limit=15, min_gp=10):
             if _is_goalie(p):
                 continue
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         gp = max(1, ledger.games_played)
         ppg = (ledger.goals + ledger.assists) / gp
         rows.append((ppg, p, tname, ledger))
@@ -730,7 +860,7 @@ def weekly_farm_confidence(league, user_team=None):
                 except Exception:
                     continue
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
         try:
             farm = list(getattr(team, "ahl_roster", None) or [])
         except Exception:
@@ -819,7 +949,7 @@ def reset_ahl_record(team):
         team.ahl_record = {"w": 0, "l": 0, "otl": 0, "pts": 0,
                            "gf": 0, "ga": 0, "gp": 0}
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _farm_strength(team) -> float:
@@ -867,7 +997,7 @@ def simulate_ahl_standings_day(league):
                     if not in_window:
                         return
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
 
         strengths = {id(t): _farm_strength(t) for t in teams}
         order = list(teams)
@@ -905,7 +1035,7 @@ def simulate_ahl_standings_day(league):
             except Exception:
                 continue
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def _apply_ahl_result(winner, loser, gf_w, gf_l, ot=False):
@@ -927,7 +1057,7 @@ def _apply_ahl_result(winner, loser, gf_w, gf_l, ot=False):
         else:
             lr["l"] += 1
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
 
 
 def ahl_standings(league):

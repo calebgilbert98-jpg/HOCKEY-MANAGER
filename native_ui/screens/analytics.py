@@ -10,6 +10,8 @@ assist_pairs, and lines. The aggregation functions below are ported
 from analytics_hub.py (mainline) so this screen has zero dependency
 on customtkinter, which is not installed in the native build.
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 from collections import Counter, defaultdict
 
 from PySide6.QtWidgets import (
@@ -112,7 +114,7 @@ def _momentum_points(rec, team_name=""):
                 "trigger": str(m.get("trigger", "")),
             })
     except Exception:
-        pass
+        _logger.debug("suppressed exception", exc_info=True)
     return pts
 
 
@@ -738,9 +740,10 @@ class AnalyticsScreen(BaseScreen):
                                    "Until then, last season is the "
                                    "evidence:",
             }.get(tab, "Play a game and the hub will light up.")
+            # Fill the tab height (was: half-height panels over a
+            # bottom void, preseason felt empty).
             layout.addWidget(empty_state_panels(
-                self.game, note, panels=self._preseason_panels()))
-            layout.addStretch()
+                self.game, note, panels=self._preseason_panels()), 1)
         else:
             render = (lambda: self._render_shots(self._rec, self._rec_name),
                       lambda: self._render_momentum(self._rec, self._rec_name),
@@ -767,16 +770,24 @@ class AnalyticsScreen(BaseScreen):
         ls_rows.sort(key=lambda x: -x[0])
         prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
                  f"{ls['gp']} GP · {ls['g']}G {ls['a']}A · {pts} PTS")
-                for pts, p, ls, pos in ls_rows[:6]] or \
+                for pts, p, ls, pos in ls_rows[:12]] or \
             [("No prior season on file", "xG starts game one")]
         counts = {}
         for p in roster:
             pos = str(getattr(getattr(p, "primary_position", None),
                               "value", "") or "?")
             counts[pos] = counts.get(pos, 0) + 1
-        depth = [(pos, str(counts[pos]))
-                 for pos in ("LW", "C", "RW", "LD", "RD", "G")
-                 if counts.get(pos)] or [("No roster loaded", "")]
+        # Depth with the actual names, not bare counts.
+        depth = []
+        for pos in ("LW", "C", "RW", "LD", "RD", "G"):
+            names = [str(getattr(p, "full_name", "?")) for p in roster
+                     if str(getattr(getattr(p, "primary_position", None),
+                                    "value", "") or "") == pos]
+            if names:
+                depth.append((pos, f"{len(names)} · "
+                              + ", ".join(names[:3])
+                              + ("…" if len(names) > 3 else "")))
+        depth = depth or [("No roster loaded", "")]
         nxt = []
         league = getattr(getattr(self.game, "game_manager", None),
                          "league", None) or getattr(self.game,
@@ -798,8 +809,52 @@ class AnalyticsScreen(BaseScreen):
         nxt.sort()
         return [("Last season's production (LS)", prod),
                 ("Roster depth by position", depth),
-                ("First fixtures", nxt[:6] or
-                 [("No fixtures on file", "")])]
+                ("First fixtures", nxt[:12] or
+                 [("No fixtures on file", "")]),
+                ("What lights up after game one", [
+                    ("Shots & xG", "shot map + chance grades"),
+                    ("Momentum", "swing chart by period"),
+                    ("Zone Entries", "carry vs dump mix"),
+                    ("Lines", "line xG trends"),
+                    ("Ask the Analyst", "reads on your club"),
+                    ("Game picker", "every final, top right"),
+                    ("xG honesty", "engine xG, never invented"),
+                    ("Preseason", "exhibitions count here too"),
+                    ("Sample size", "one game is a hint"),
+                    ("Ten games", "trends start to mean it"),
+                    ("Shot quality", "A/B/C grade split"),
+                    ("Finishing", "G-xG by player"),
+                ]),
+                ("Questions for the analyst", [
+                    ("Are we creating enough?", "xG for vs against"),
+                    ("Who drives play?", "line xG share"),
+                    ("Carry or dump?", "entry mix + success"),
+                    ("Finishing or luck?", "G-xG regression"),
+                    ("Where do shots come from?", "map clusters"),
+                    ("Period splits", "starts vs finishes"),
+                    ("Special teams", "PP/PK chance quality"),
+                    ("Goalie workload", "shots + grade faced"),
+                    ("Depth scoring", "bottom-six xG"),
+                    ("Matchups", "hard vs soft minutes"),
+                    ("Home vs road", "split by venue"),
+                    ("Trend line", "rolling 5-game xG"),
+                ]),
+                ("Your club at a glance", [
+                    ("Roster size", str(len(roster))),
+                    ("Forwards", str(sum(counts.get(k, 0)
+                                         for k in ("LW", "C", "RW")))),
+                    ("Defencemen", str(counts.get("LD", 0)
+                                       + counts.get("RD", 0))),
+                    ("Goalies", str(counts.get("G", 0))),
+                    ("LS scorers on file", str(len(ls_rows))),
+                    ("Fixtures listed", str(len(nxt))),
+                    ("Games analysed", "0 yet"),
+                    ("Next step", "play / sim game one"),
+                    ("Then", "pick the final above"),
+                    ("Compare", "two players side by side"),
+                    ("Lines", "set combinations first"),
+                    ("Tactics", "systems shape the xG"),
+                ])]
 
     def _on_game_changed(self, idx):
         if idx < 0:

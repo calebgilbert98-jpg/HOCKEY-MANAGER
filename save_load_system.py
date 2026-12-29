@@ -2108,7 +2108,8 @@ class GameSaveManager:
                 # _serialize_potential). The int ``potential`` most
                 # players carry falls through untouched below.
                 player_data[key] = _serialize_potential(value)
-            elif key in ('stats', 'playoff_stats', 'ahl_stats') and value:
+            elif key in ('stats', 'playoff_stats', 'ahl_stats',
+                         'ahl_playoff_stats') and value:
                 player_data[key] = self._serialize_player_stats(value)
             elif isinstance(value, (date, datetime)):
                 player_data[key] = value.isoformat()
@@ -2236,18 +2237,34 @@ class GameSaveManager:
         the full retained history are kept."""
         results = getattr(self.game_manager, 'game_results', []) or []
         keep = 256
-        if len(results) <= keep:
-            return list(results)
         heavy = ("game_stats", "event_log", "player_toi",
                  "player_fatigue", "lines", "player_ratings",
                  "notable_events", "events", "pbp_events",
                  "shift_chart", "shot_map", "detail")
+        try:
+            from bulk_event_model import compact_event_log
+        except Exception:
+            compact_event_log = None
+
+        def _compact(r):
+            # Retained-window event logs ride the save lean (bulk
+            # logs are born compact; spatial/quick logs and old
+            # saves are not). Copy only when there is a log to
+            # shrink; live dicts are never mutated.
+            if (compact_event_log is not None
+                    and isinstance(r, dict) and r.get("event_log")):
+                r = dict(r)
+                r["event_log"] = compact_event_log(r["event_log"])
+            return r
+
         out = []
-        for r in results[:-keep]:
-            if isinstance(r, dict) and "game_stats" in r:
+        for r in results[:-keep] if len(results) > keep else []:
+            # Any heavy key, not just game_stats: a result carrying
+            # event_log alone used to keep it forever.
+            if isinstance(r, dict) and any(k in r for k in heavy):
                 r = {k: v for k, v in r.items() if k not in heavy}
             out.append(r)
-        out.extend(results[-keep:])
+        out.extend(_compact(r) for r in results[-keep:])
         return out
 
     def _serialize_media_storylines(self) -> List[Dict[str, Any]]:
@@ -4654,7 +4671,8 @@ class GameSaveManager:
                 for _k in _POTENTIAL_KEYS:
                     if isinstance(data.get(_k), dict):
                         data[_k] = _restore_potential(data[_k])
-                for _k in ('stats', 'playoff_stats', 'ahl_stats'):
+                for _k in ('stats', 'playoff_stats', 'ahl_stats',
+                           'ahl_playoff_stats'):
                     if data.get(_k):
                         data[_k] = self._restore_player_stats(data[_k])
                 for _k in [k for k in data if k.endswith('_date')]:
@@ -4683,8 +4701,9 @@ class GameSaveManager:
                     player.stats = self._restore_player_stats(value)
                 elif key == 'playoff_stats' and value:
                     player.playoff_stats = self._restore_player_stats(value)
-                elif key == 'ahl_stats' and value:
-                    player.ahl_stats = self._restore_player_stats(value)
+                elif key in ('ahl_stats', 'ahl_playoff_stats') and value:
+                    setattr(player, key,
+                            self._restore_player_stats(value))
                 elif key.endswith('_date') and value:
                     # Handle date fields
                     try:

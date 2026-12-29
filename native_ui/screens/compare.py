@@ -5,6 +5,8 @@ Direct Python calls -- no HTTP. Winner highlighting per row is
 direction-aware (higher_better per attribute/stat), matching the web
 logic: best = green, worst = red, ties get no highlight.
 """
+import logging as _logging
+_logger = _logging.getLogger(__name__)
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QTableWidget, QTableWidgetItem, QFrame, QPushButton,
@@ -300,6 +302,16 @@ class CompareScreen(BaseScreen):
         self._table.hide()
         self._layout.addWidget(self._table, 1)
 
+        # Lower scorecard: category wins + biggest gaps under the
+        # table (the compare lower half was sparse/void once the
+        # table rows ran out, esp. goalie compares).
+        self._scorecard = QWidget()
+        self._scorecard_lay = QHBoxLayout(self._scorecard)
+        self._scorecard_lay.setContentsMargins(0, 0, 0, 0)
+        self._scorecard_lay.setSpacing(8)
+        self._scorecard.hide()
+        self._layout.addWidget(self._scorecard)
+
         self._rebuild_table()
 
     def _suggestions(self):
@@ -390,7 +402,7 @@ class CompareScreen(BaseScreen):
                 self.game, "Or start from your best:", context="compare")
             self._suggest_layout.addWidget(panels, 1)
         except Exception:
-            pass
+            _logger.debug("suppressed exception", exc_info=True)
     def _add_player(self, p):
         if p in self._players or len(self._players) >= self.MAX_PLAYERS:
             return
@@ -605,23 +617,39 @@ class CompareScreen(BaseScreen):
                               "display": str(num), "numval": num,
                               "higher_better": hb, "bar": False})
 
-        # contract
-        c = safe_call(lambda: getattr(p, "contract", None), context="compare/_player_data")
-        sal = safe_call(lambda: int(getattr(c, "salary", 0) or 0),
-                    0, context="compare/_player_data") if c is not None else 0
-        yrs = safe_call(lambda: getattr(c, "years_remaining", None),
-                    None, context="compare/_player_data") if c is not None else None
+        # contract (PD-03: full deal, not salary-only)
+        try:
+            from .fantasy_draft import contract_info, identity_info, \
+                season_year_of
+            _ci = contract_info(p, season_year_of(self.game))
+            _ident = identity_info(p)
+        except Exception:
+            _logger.exception("compare contract/identity failed")
+            _ci = {"salary": 0, "years": 0, "expires": "", "clause": "",
+                   "type": "", "bonuses": "", "summary": "—",
+                   "status_at_expiry": ""}
+            _ident = {"archetype": "—", "personality": "",
+                      "ambition": "", "nationality": "",
+                      "junior_league": ""}
+        sal, yrs = _ci["salary"], _ci["years"]
+        def _row(key, label, disp, num=None, hb=True):
+            return {"key": key, "label": label, "display": disp or "—",
+                    "numval": num, "higher_better": hb, "bar": False}
         contract = [
-            {"key": "CAPHIT", "label": "Cap Hit",
-             "display": _fmt_money(sal) if sal else "--",
-             # No contract is missing data, not a $0 bargain win.
-             "numval": sal if sal else None,
-             "higher_better": False, "bar": False},
-            {"key": "TERM", "label": "Term Remaining",
-             "display": (f"{yrs} yr{'s' if yrs != 1 else ''}"
-                         if yrs is not None else "--"),
-             "numval": yrs if yrs is not None else None,
-             "higher_better": True, "bar": False},
+            _row("CONTRACT", "Contract", _ci["summary"]),
+            _row("CAPHIT", "Cap Hit (AAV)",
+                 _fmt_money(sal) if sal else "--",
+                 sal if sal else None, hb=False),
+            _row("TERM", "Term Remaining",
+                 (f"{yrs} yr{'s' if yrs != 1 else ''}" if yrs else "--"),
+                 yrs if yrs else None),
+            _row("EXPIRES", "Expires",
+                 _ci["expires"] + (f" → {_ci['status_at_expiry']}"
+                                    if _ci.get("status_at_expiry")
+                                    else "")),
+            _row("CLAUSE", "Clause", _ci["clause"] or "none"),
+            _row("CTYPE", "Contract Type", _ci["type"]),
+            _row("BONUSES", "Bonuses", _ci["bonuses"] or "none"),
         ]
 
         # attribute groups
@@ -680,6 +708,20 @@ class CompareScreen(BaseScreen):
                  lambda: getattr(p, "handedness", "—"), "—",
                  context="compare/_player_data")),
              "numval": None, "higher_better": True, "bar": False},
+            {"key": "ARCH", "label": "Archetype",
+             "display": _ident.get("archetype") or "—",
+             "numval": None, "higher_better": True, "bar": False},
+            {"key": "PERS", "label": "Personality",
+             "display": _ident.get("personality") or "—",
+             "numval": None, "higher_better": True, "bar": False},
+            {"key": "AMB", "label": "Ambition",
+             "display": _ident.get("ambition") or "—",
+             "numval": None, "higher_better": True, "bar": False},
+            {"key": "NAT", "label": "Nationality / Junior",
+             "display": " · ".join(x for x in (
+                 _ident.get("nationality"),
+                 _ident.get("junior_league")) if x) or "—",
+             "numval": None, "higher_better": True, "bar": False},
             {"key": "DRAFT", "label": "Drafted",
              "display": (f"{getattr(p, 'draft_year', '')} "
                          f"{getattr(p, 'draft_position', '')}".strip()
@@ -689,6 +731,7 @@ class CompareScreen(BaseScreen):
         return {"obj": p, "name": str(name), "team": team_name,
                 "position": pos, "age": age, "overall": self._overall(p),
                 "is_goalie": goalie, "stats": stats, "contract": contract,
+                "contract_summary": _ci["summary"], **_ident,
                 "profile": profile, "attr_groups": attr_groups}
 
     # ------------------------------------------------------------------
@@ -704,6 +747,7 @@ class CompareScreen(BaseScreen):
         n = len(datas)
         if n < 2:
             self._table.hide()
+            self._scorecard.hide()
             self._verdict.hide()
             self._empty.show()
             self._empty_panels.show()
@@ -711,6 +755,7 @@ class CompareScreen(BaseScreen):
         self._empty.hide()
         self._empty_panels.hide()
         self._table.show()
+        self._scorecard.show()
         self._verdict.show()
 
         # Build unified row list:
@@ -727,8 +772,8 @@ class CompareScreen(BaseScreen):
             return cells
 
         rows.append(("section", "Profile & Form"))
-        for key in ("AGE", "OVR", "FORM", "HEIGHT", "WEIGHT", "HAND",
-                    "DRAFT"):
+        for key in ("AGE", "OVR", "FORM", "ARCH", "PERS", "AMB", "NAT",
+                    "HEIGHT", "WEIGHT", "HAND", "DRAFT"):
             label = next((s_["label"] for d in datas
                           for s_ in d.get("profile", [])
                           if s_["key"] == key), key)
@@ -745,8 +790,11 @@ class CompareScreen(BaseScreen):
                          _cells_for(key, "stats")))
 
         rows.append(("section", "Contract"))
-        for key in ("CAPHIT", "TERM"):
-            label = "Cap Hit" if key == "CAPHIT" else "Term Remaining"
+        for key in ("CONTRACT", "CAPHIT", "TERM", "EXPIRES", "CLAUSE",
+                    "CTYPE", "BONUSES"):
+            label = next((s_["label"] for d in datas
+                          for s_ in d.get("contract", [])
+                          if s_["key"] == key), key)
             rows.append(("row", label, _cells_for(key, "contract")))
 
         # -- attributes: union of labels per group, in profile order --
@@ -807,11 +855,16 @@ class CompareScreen(BaseScreen):
                 f"<span style='color:{TOKENS["muted"]}'>{d['team']} · {d['position']} "
                 f"· Age {d['age']}</span><br>"
                 f"<span style='background:{_bg}; color:{_fg}; "
-                f"font-weight:800'>&nbsp;{d['overall']} OVR&nbsp;</span>")
+                f"font-weight:800'>&nbsp;{d['overall']} OVR&nbsp;</span><br>"
+                f"<span style='color:{TOKENS["muted"]}'>"
+                f"{' · '.join(x for x in (d.get('archetype'), d.get('personality'), ('ambition: ' + d['ambition']) if d.get('ambition') else '') if x and x != '—')}"
+                f"</span><br>"
+                f"<span style='color:{TOKENS["muted"]}'>"
+                f"{d.get('contract_summary') or ''}</span>")
             head.setAlignment(Qt.AlignCenter)
             head.setWordWrap(True)
             t.setCellWidget(0, c, head)
-        t.setRowHeight(0, 76)
+        t.setRowHeight(0, 118)
         corner = QTableWidgetItem("")
         corner.setFlags(Qt.NoItemFlags)
         t.setItem(0, 0, corner)
@@ -889,7 +942,10 @@ class CompareScreen(BaseScreen):
         # rows used to pad the win total (younger + cheaper + shorter
         # term "won" three rows before a puck dropped).
         _skip = {"Age", "Height", "Weight", "Shoots", "Drafted",
-                 "Cap Hit", "Term Remaining"}
+                 "Archetype", "Personality", "Ambition",
+                 "Nationality / Junior", "Contract", "Cap Hit (AAV)",
+                 "Term Remaining", "Expires", "Clause",
+                 "Contract Type", "Bonuses"}
         for row in rows:
             if row[0] != "row":
                 continue
@@ -923,3 +979,64 @@ class CompareScreen(BaseScreen):
         text += (" Attributes are scout belief for other clubs, "
                  "exact for your own.")
         self._verdict.setText(text)
+        self._render_scorecard(datas, rows)
+
+    def _render_scorecard(self, datas, rows):
+        """Category wins per player + the widest attribute gaps."""
+        from .base import make_panel, team_accent
+        clear_layout(self._scorecard_lay)
+        cats = {}
+        section = "Profile"
+        gaps = []
+        for row in rows:
+            if row[0] == "section":
+                section = row[1]
+                continue
+            _tag, label, cells = row
+            vals = [(i, c["numval"]) for i, c in enumerate(cells)
+                    if isinstance(c.get("numval"), (int, float))]
+            if len(vals) < 2:
+                continue
+            hb = cells[0]["higher_better"]
+            best = (max if hb else min)(v for _i, v in vals)
+            worst = (min if hb else max)(v for _i, v in vals)
+            if best == worst:
+                continue
+            wins = cats.setdefault(section, [0] * len(datas))
+            for i, v in vals:
+                if v == best:
+                    wins[i] += 1
+            if cells[0].get("bar"):
+                bi = next(i for i, v in vals if v == best)
+                gaps.append((abs(best - worst), label,
+                             datas[bi]["name"], best, worst))
+        gaps.sort(reverse=True)
+        accent = team_accent(self.game)
+        score_rows = []
+        for section, wins in cats.items():
+            leader = max(range(len(datas)), key=lambda i: wins[i])
+            score_rows.append((
+                section,
+                " · ".join(f"{d['name'].split()[-1]} {wins[i]}"
+                           for i, d in enumerate(datas))
+                + f"  → {datas[leader]['name']}"))
+        self._scorecard_lay.addWidget(make_panel(
+            "Category scorecard", score_rows or [("No rows yet", "")],
+            accent), 1)
+        gap_rows = [(f"{label} — {name}",
+                     f"{best:.0f} vs {worst:.0f} (+{best - worst:.0f})")
+                    for _g, label, name, best, worst in gaps[:8]]
+        self._scorecard_lay.addWidget(make_panel(
+            "Biggest attribute gaps",
+            gap_rows or [("Dead even", "no attribute gaps")],
+            accent), 1)
+        prof_rows = []
+        for d in datas:
+            prof_rows.append((
+                f"{d['name']} · {d['position']} · age {d['age']}",
+                f"{d['overall']} OVR · {d['team']}"))
+        prof_rows.append(("Reading it",
+                          "green = best in row, red = worst"))
+        prof_rows.append(("Fog", "other clubs = scout belief"))
+        self._scorecard_lay.addWidget(make_panel(
+            "Who's in the compare", prof_rows, accent), 1)

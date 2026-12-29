@@ -1211,6 +1211,11 @@ class Player:
     # Reset alongside stats in league.end_of_season().
     # Old-save safe: always read via getattr(player, 'ahl_stats', None).
     ahl_stats: PlayerStats = field(default_factory=PlayerStats)
+    # Calder Cup ledger: playoff-only AHL lines, allocated from the
+    # real series finals by ahl_league._series_player_lines. Kept
+    # apart from ahl_stats so playoff GP never inflates the regular
+    # line. Reset alongside ahl_stats; old-save safe via getattr.
+    ahl_playoff_stats: PlayerStats = field(default_factory=PlayerStats)
 
     # Salary retention (real NHL retained-salary transactions): when this
     # player is traded, his former club may keep up to 50% of the cap hit.
@@ -8759,9 +8764,10 @@ class League:
                 player.playoff_stats = PlayerStats()
             except Exception:
                 pass
-            # Fresh AHL ledger too -- farm stats never carry across seasons.
+            # Fresh AHL ledgers too -- farm stats never carry across seasons.
             try:
                 player.ahl_stats = PlayerStats()
+                player.ahl_playoff_stats = PlayerStats()
             except Exception:
                 pass
             # Fresh 3-star ledger for the new season. game_stars is a SEASON
