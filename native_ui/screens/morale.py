@@ -37,7 +37,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen, clear_layout, SortItem, make_table, cross_link_row, decorate_player_row
+from .base import BaseScreen, clear_layout, SortItem, make_table, cross_link_row, decorate_player_row, pill_label
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -589,6 +589,7 @@ class MoraleScreen(BaseScreen):
         self._tabs.setTabPosition(QTabWidget.North)
 
         self._room_tab = self._make_room_tab()
+        self._injuries_tab = self._make_injuries_tab()
         self._groups_tab = self._make_groups_tab()
         self._cascades_tab = self._make_cascades_tab()
         self._talk_tab = self._make_talk_tab()
@@ -596,6 +597,10 @@ class MoraleScreen(BaseScreen):
         self._coach_tab = self._make_coach_tab()
 
         self._tabs.addTab(self._room_tab, "Room")
+        # The hub's INJURIES & MORALE panel lands here; the injuries
+        # report itself used to be nowhere (a plain count in the room
+        # summary). Second tab, count in the label.
+        self._tabs.addTab(self._injuries_tab, "Injuries")
         self._tabs.addTab(self._groups_tab, "Social Groups")
         self._tabs.addTab(self._cascades_tab, "Cascades")
         self._tabs.addTab(self._talk_tab, "Team Talk")
@@ -1097,6 +1102,144 @@ class MoraleScreen(BaseScreen):
                 _logger.debug("suppressed exception", exc_info=True)
         self._hierarchy_body.setText(
             "<br>".join(hier_lines) if hier_lines else "No hierarchy data.")
+
+    # ------------------------------------------------------------------
+    # Injuries tab (the injuries report)
+    # ------------------------------------------------------------------
+    def _make_injuries_tab(self):
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        inner = QWidget()
+        layout = QVBoxLayout(inner)
+        layout.setSpacing(8)
+        head = QLabel("INJURIES")
+        head.setObjectName("section-header")
+        layout.addWidget(head)
+        self._injuries_summary = QHBoxLayout()
+        self._injuries_summary.setSpacing(6)
+        layout.addLayout(self._injuries_summary)
+        self._injuries_body = QVBoxLayout()
+        self._injuries_body.setSpacing(6)
+        layout.addLayout(self._injuries_body)
+        layout.addStretch()
+        scroll.setWidget(inner)
+        return scroll
+
+    @staticmethod
+    def _injured_players(team):
+        """Unavailable roster players, longest absence first. Same
+        detection as the hub panel: flag, injury object, or IR/LTIR
+        (IR-only players used to be invisible)."""
+        hurt = []
+        for p in list(getattr(team, "roster", None) or []):
+            try:
+                ir = str(getattr(p, "ir_status", "None") or "None")
+                if not (getattr(p, "is_injured", False)
+                        or getattr(p, "injury", None)
+                        or ir in ("IR", "LTIR")):
+                    continue
+                rem = int(getattr(p, "games_remaining_injured", 0) or 0)
+                hurt.append((rem, p))
+            except Exception:
+                continue
+        hurt.sort(key=lambda t: -t[0])
+        return hurt
+
+    def _update_injuries_tab_label(self):
+        tabs = getattr(self, "_tabs", None)
+        if tabs is None or tabs.count() < 2:
+            return
+        _gm, team, _league = self._resolve()
+        n = len(self._injured_players(team)) if team is not None else 0
+        tabs.setTabText(1, "Injuries (%d)" % n if n else "Injuries")
+
+    def _open_injured_player(self, player):
+        if self.main_window is not None:
+            try:
+                self.main_window.show_player(player)
+            except Exception:
+                _logger.debug("suppressed exception", exc_info=True)
+
+    def _load_injuries(self):
+        body = getattr(self, "_injuries_body", None)
+        if body is None:
+            return
+        clear_layout(body)
+        clear_layout(self._injuries_summary)
+        gm, team, league = self._resolve()
+        if team is None:
+            body.addWidget(QLabel("No team loaded."))
+            return
+        from .availability_rows import (availability_row, injury_progress,
+                                        severity_for, upcoming_team_dates)
+        hurt = self._injured_players(team)
+        team_name = str(getattr(team, "team_name", "") or "")
+        if not hurt:
+            card = QFrame()
+            card.setObjectName("tile")
+            cl = QHBoxLayout(card)
+            cl.addWidget(pill_label("✓ All clear", "#14532d", "#bbf7d0"))
+            ok = QLabel("Full roster available — no injuries. "
+                        "Condition and fatigue live on the Condition "
+                        "screen.")
+            style_text(ok, "text", 13, 600,
+                       extra="background: transparent;")
+            ok.setWordWrap(True)
+            cl.addWidget(ok, 1)
+            body.addWidget(card)
+            return
+        # Summary strip: severity counts + total games still to miss.
+        counts = {}
+        for rem, p in hurt:
+            label, bg, fg = severity_for(
+                rem, str(getattr(p, "ir_status", "") or ""))
+            counts.setdefault(label, [0, bg, fg])[0] += 1
+        for label, (n, bg, fg) in counts.items():
+            self._injuries_summary.addWidget(
+                pill_label("%s × %d" % (label, n), bg, fg))
+        total_out = sum(rem for rem, _p in hurt)
+        self._injuries_summary.addWidget(pill_label(
+            "%d game%s still to miss" % (total_out,
+                                         "s" if total_out != 1 else ""),
+            TOKENS["surface_alt"], TOKENS["muted_blue"]))
+        self._injuries_summary.addStretch(1)
+
+        today = (getattr(gm, "current_date", None)
+                 or getattr(self.game, "current_date", None))
+        upcoming = upcoming_team_dates(league, team_name, today)
+        for rem, p in hurt:
+            itype = str(getattr(p, "injury_type", "") or "").strip()
+            if itype.lower() in ("", "none"):
+                inj = getattr(p, "injury", None)
+                itype = str(getattr(inj, "description", "")
+                            or getattr(inj, "injury_type", "")
+                            or "").strip() or "Undisclosed injury"
+            ir = str(getattr(p, "ir_status", "") or "")
+            detail_bits = []
+            placed = str(getattr(p, "ir_placed_date", "") or "")[:10]
+            if ir in ("IR", "LTIR") and placed:
+                detail_bits.append("on %s since %s" % (ir, placed))
+            served, total, _rem = injury_progress(p)
+            extra = []
+            if getattr(p, "in_concussion_protocol", False) \
+                    or "concussion" in itype.lower():
+                extra.append(("Concussion protocol", "#4c1d95",
+                              "#ddd6fe"))
+            body.addWidget(availability_row(
+                p, team_name=team_name, headline=itype,
+                detail=" · ".join(detail_bits), remaining=rem,
+                ir_status=ir, upcoming_dates=upcoming,
+                served=served, total=total, extra_pills=extra,
+                on_name=self._open_injured_player))
+        note = QLabel(
+            "Return dates are estimates from the club's upcoming "
+            "fixtures — the medical timeline decides. Timeline bars "
+            "show games served against the diagnosed total where "
+            "that total was recorded.")
+        style_text(note, "faint", 11, 600,
+                   extra="background: transparent;")
+        note.setWordWrap(True)
+        body.addWidget(note)
 
     # ------------------------------------------------------------------
     # Social groups tab
@@ -2552,14 +2695,16 @@ class MoraleScreen(BaseScreen):
         if index == 0:
             self._load_room()
         elif index == 1:
-            self._load_groups()
+            self._load_injuries()
         elif index == 2:
-            self._load_cascades()
+            self._load_groups()
         elif index == 3:
-            self._load_talk()
+            self._load_cascades()
         elif index == 4:
-            self._load_rivalries()
+            self._load_talk()
         elif index == 5:
+            self._load_rivalries()
+        elif index == 6:
             self._load_coach()
 
     def _on_response_name_click(self, row, col):
@@ -2572,4 +2717,5 @@ class MoraleScreen(BaseScreen):
 
     def refresh(self):
         self._load_crisis()
+        self._update_injuries_tab_label()
         self._load_tab(self._tabs.currentIndex())

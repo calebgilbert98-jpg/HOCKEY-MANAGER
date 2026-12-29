@@ -6,9 +6,8 @@ re-derived or invented.
 """
 from PySide6.QtWidgets import (QLabel, QFrame, QVBoxLayout, QHBoxLayout,
                                QTableWidget, QTableWidgetItem, QHeaderView)
-from PySide6.QtGui import QColor
 
-from .base import BaseScreen, make_table, decorate_player_row
+from .base import BaseScreen, make_table, decorate_player_row, pill_label
 from .systems_common import (user_team, league_of, today_of, tone_color,
                              explainer_label, section_title, no_game_label,
                              clear_layout, pos_short, player_name,
@@ -58,7 +57,7 @@ class SystemsConditionScreen(BaseScreen):
                 energy = cs.get_game_energy(p)
                 risk = cs.fatigue_injury_risk_mult(p)
                 last_toi = float(getattr(p, "_w3_last_toi_min", 0.0) or 0.0)
-                rows.append({"name": player_name(p), "pos": pos_short(p),
+                rows.append({"player": p, "name": player_name(p), "pos": pos_short(p),
                              "cond": round(float(cond), 0), "tier": tier,
                              "tone": self._TIER_TONES.get(tier, "blue"),
                              "energy": round(float(energy), 0),
@@ -91,10 +90,13 @@ class SystemsConditionScreen(BaseScreen):
             if n:
                 bits.append((tier, n, self._TIER_TONES[tier]))
         crow = QHBoxLayout()
+        _tier_pill = {"FRESH": ("#14532d", "#bbf7d0"),
+                      "GOOD": ("#164e7e", "#bfe3ff"),
+                      "WORN": ("#713f12", "#fde68a"),
+                      "GASSED": ("#7f1d1d", "#fecaca")}
         for tier, n, tone in bits:
-            lbl = QLabel(f"{tier}: {n}")
-            style_text(lbl, tone_color(tone), 14, 700)
-            crow.addWidget(lbl)
+            bg, fg = _tier_pill.get(tier, ("#263449", "#c7d0e0"))
+            crow.addWidget(pill_label(f"{tier} × {n}", bg, fg))
         crow.addStretch()
         gl.addLayout(crow)
         if rest is not None:
@@ -118,20 +120,45 @@ class SystemsConditionScreen(BaseScreen):
         table = make_table(
             ["PLAYER", "POS", "COND", "TIER", "ENERGY", "RISK", "LAST TOI"],
             [248, 56, 72, 110, 84, 72, 92], sortable=False)
+        from PySide6.QtCore import Qt as _Qt
+        _tier_pill = {"FRESH": ("#14532d", "#bbf7d0"),
+                      "GOOD": ("#164e7e", "#bfe3ff"),
+                      "WORN": ("#713f12", "#fde68a"),
+                      "GASSED": ("#7f1d1d", "#fecaca")}
+        try:
+            from native_ui.team_colors import colors as _tc
+            team_colours = _tc(getattr(team, "team_name", "") or "")
+        except Exception:
+            team_colours = None
         table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             tier_item = QTableWidgetItem(r["tier"])
-            tier_item.setForeground(QColor(tone_color(r["tone"])))
+            bg, fg = _tier_pill.get(r["tier"], ("#263449", "#c7d0e0"))
+            tier_item.setData(_Qt.UserRole + 2, bg)
+            tier_item.setData(_Qt.UserRole + 3, fg)
+            tier_item.setTextAlignment(_Qt.AlignCenter)
+            risk_item = QTableWidgetItem(f"{r['risk']:.2f}")
+            if r["risk"] >= 1.25:
+                risk_item.setData(_Qt.UserRole + 2, "#7f1d1d")
+                risk_item.setData(_Qt.UserRole + 3, "#fecaca")
+            elif r["risk"] >= 1.10:
+                risk_item.setData(_Qt.UserRole + 2, "#713f12")
+                risk_item.setData(_Qt.UserRole + 3, "#fde68a")
+            risk_item.setTextAlignment(_Qt.AlignCenter)
             vals = [r["name"], r["pos"], f"{r['cond']:.0f}", None,
-                    f"{r['energy']:.0f}", f"{r['risk']:.2f}",
+                    f"{r['energy']:.0f}", None,
                     f"{r['last_toi']:.0f}"]
             for j, v in enumerate(vals):
                 if j == 3:
                     table.setItem(i, j, tier_item)
+                elif j == 5:
+                    table.setItem(i, j, risk_item)
                 else:
                     table.setItem(i, j, QTableWidgetItem(v))
-        for i in range(len(rows)):
-            decorate_player_row(table, i, None, None, 1)
+            # Portrait + jersey # + pos pill. This used to pass
+            # player=None, so the identity half never rendered.
+            decorate_player_row(table, i, r["player"], 0, 1,
+                                team_colours=team_colours)
         table.setMinimumHeight(min(440, 30 + 26 * max(len(rows), 1)))
         content.addWidget(table)
         content.addStretch()

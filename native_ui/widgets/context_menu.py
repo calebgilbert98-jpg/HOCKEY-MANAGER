@@ -723,14 +723,54 @@ class EntityContextMenu(QMenu):
                     "back-to-backs.")
         dlg = QDialog(main_window)
         dlg.setWindowTitle(f"Physio Report - {getattr(player, 'full_name', '?')}")
-        dlg.setMinimumWidth(440)
+        dlg.setMinimumWidth(480)
         lay = QVBoxLayout(dlg)
-        title = QLabel(f"Physio Report — {getattr(player, 'full_name', '?')}")
+        title = QLabel("Physio Report")
         f = title.font()
         f.setPointSize(14)
         f.setBold(True)
         title.setFont(f)
         lay.addWidget(title)
+        # Light identity header (portrait, club accent, severity +
+        # return pills, recovery timeline) -- same row as the
+        # Injuries report, not the full roster people-row.
+        try:
+            from ..screens.availability_rows import (
+                availability_row, injury_progress, upcoming_team_dates)
+            from ..screens.base import pill_label
+            game = getattr(main_window, "game", None)
+            gm = _resolve_gm(game)
+            team_name = str(getattr(player, "team_name", "") or "")
+            if injured:
+                rem = int(getattr(player, "games_remaining_injured", 0)
+                          or 0)
+                served, total, _r = injury_progress(player)
+                upcoming = upcoming_team_dates(
+                    getattr(gm, "league", None), team_name,
+                    getattr(gm, "current_date", None))
+                lay.addWidget(availability_row(
+                    player, team_name=team_name,
+                    headline=str(getattr(player, "injury_type", "")
+                                 or "Injured"),
+                    remaining=rem,
+                    ir_status=str(getattr(player, "ir_status", "")
+                                  or ""),
+                    upcoming_dates=upcoming,
+                    served=served, total=total))
+                rows = [(k, v) for k, v in rows if k not in
+                        ("Status", "Injury", "Est. games out")]
+            else:
+                head = QHBoxLayout()
+                head.addWidget(pill_label("✓ Fit to play", "#14532d",
+                                          "#bbf7d0"))
+                nm = QLabel(str(getattr(player, "full_name", "?")))
+                style_text(nm, "text_strong", 14, 800)
+                head.addWidget(nm)
+                head.addStretch(1)
+                lay.addLayout(head)
+                rows = [(k, v) for k, v in rows if k != "Status"]
+        except Exception:
+            pass
         grid = QGridLayout()
         for i, (k, v) in enumerate(rows):
             kl, vl = QLabel(k), QLabel(str(v))
