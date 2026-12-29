@@ -12472,6 +12472,12 @@ NHL League Office""",
             _has = bracket is not None and any(
                 bracket.playoff_series.get(r)
                 for r in PlayoffBracket.ROUND_ORDER)
+            # Year-2+: a bracket stamped for a previous season is stale
+            # (automation reused last year's crowned bracket forever).
+            _stamp = getattr(bracket, 'season_year', None)
+            if _has and _stamp is not None and \
+                    _stamp != getattr(league, 'season_year', None):
+                _has = False
         except Exception:
             _has = False
         if not _has:

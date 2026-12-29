@@ -443,6 +443,12 @@ class PlayoffBracket:
         self.eastern_teams = eastern
         self.western_teams = western
         self._assign_conference_seeds()
+        self.season_year = getattr(self.league, 'season_year', None)
+        self.is_projection = False
+        self.stanley_cup_champion = None
+        self.current_round = 'wild_card'
+        for _k in self.playoff_series:
+            self.playoff_series[_k] = []
 
         # Round 1 starts after the regular season breathes: 2 days after
         # the last scheduled regular-season game (never a fixed date).
@@ -727,7 +733,15 @@ class PlayoffBracket:
                 return True
         except Exception:
             pass
-        current_series = self.playoff_series[round_name]
+        current_series = self.playoff_series.get(round_name) or []
+        _expected = {'wild_card': 8, 'division_semifinals': 4,
+                     'division_finals': 2, 'stanley_cup_final': 1}
+        if len(current_series) != _expected.get(round_name, len(current_series)) \
+                or not current_series:
+            print(f"⛔ Cannot advance from {round_name}: "
+                  f"{len(current_series)} series, expected "
+                  f"{_expected.get(round_name)}.")
+            return False
         incomplete = [s for s in current_series if not s.is_complete]
         if incomplete:
             print(f"⛔ Cannot advance from {round_name}: "

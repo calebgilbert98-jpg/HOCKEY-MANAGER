@@ -126,14 +126,14 @@ def _projection_payload(game):
         ps = importlib.import_module("playoff_system")
     except Exception:
         return {"available": False, "rounds": []}
-    bracket = _bracket(game)
-    if bracket is None:
-        try:
-            bracket = ps.PlayoffBracket()
-        except Exception:
-            return {"available": False, "rounds": []}
+    gm = _resolve_gm(game)
+    league = safe_call(lambda: getattr(gm, "league", None), context="playoffs/_projection_payload")
+    if league is None:
+        league = safe_call(lambda: getattr(game, "league", None), context="playoffs/_projection_payload")
+    if league is None:
+        return {"available": False, "rounds": []}
     try:
-        proj = ps.PlayoffBracket()
+        proj = ps.PlayoffBracket(league)
         proj.build_projection()
     except Exception:
         return {"available": False, "rounds": []}
@@ -181,7 +181,11 @@ def _series_detail(game, series_id):
             bracket = _bracket(game)
             try:
                 ps2 = importlib.import_module("playoff_system")
-                pbr = ps2.PlayoffBracket()
+                _gm = _resolve_gm(game)
+                _league = safe_call(lambda: getattr(_gm, "league", None), context="playoffs/_series_detail") or safe_call(lambda: getattr(game, "league", None), context="playoffs/_series_detail")
+                if _league is None:
+                    raise ValueError("no league")
+                pbr = ps2.PlayoffBracket(_league)
                 pbr.build_projection()
                 pbr.is_projection = True
                 sm = safe_call(lambda: dict(getattr(pbr, "playoff_series", None)
