@@ -2031,9 +2031,26 @@ def visual_duration_game_s(ev) -> float:
 
 
 def _dwell_wall_s(ev) -> float:
+    """Line dwell: the commentary table's delay when the event was
+    enriched at emit (Item 8), else the legacy per-type table."""
     if isinstance(ev, dict):
+        delay = ev.get("commentary_delay_s")
+        if isinstance(delay, (int, float)) and delay > 0:
+            return float(delay)
         return _DWELL_WALL_S.get(ev.get("type"), 0.4)
     return _DWELL_WALL_S.get(getattr(ev, "type", None), 0.4)
+
+
+def _is_highlight(ev) -> bool:
+    """Highlight = commentary priority >= 85 when enriched (goal,
+    fight, milestone, injury, period/game boundaries...), else the
+    legacy highlight type set for unenriched streams."""
+    if isinstance(ev, dict):
+        prio = ev.get("commentary_priority")
+        if isinstance(prio, (int, float)):
+            return prio >= 85
+        return ev.get("type") in _SYNC_HIGHLIGHTS
+    return getattr(ev, "type", None) in _SYNC_HIGHLIGHTS
 
 
 class PresentationSync:
@@ -2165,7 +2182,7 @@ class PresentationSync:
             ev = self._events[i]
             if float(ev.get("t") or 0.0) > self.present_t:
                 return None
-            if ev.get("type") in _SYNC_HIGHLIGHTS:
+            if _is_highlight(ev):
                 return i
         return None
 
@@ -2193,7 +2210,7 @@ class PresentationSync:
             et = ev.get("type")
             flushing = flush_until is not None and \
                 self._head <= flush_until
-            if et not in _SYNC_HIGHLIGHTS and not flushing and \
+            if not _is_highlight(ev) and not flushing and \
                     self.wall_t < self._next_release_wall:
                 # Previous visual/dwell still running: next line waits.
                 # Adaptive shrink is baked into _next_release_wall at
@@ -2225,11 +2242,11 @@ class PresentationSync:
                 # same-tick releases, by design.
                 dwell /= min(1.7, 1.0 + 0.6 * (queue - 1))
             # Legibility floor at fastest speed (see constants).
-            floor = (_DWELL_FLOOR_HIGHLIGHT if et in _SYNC_HIGHLIGHTS
+            floor = (_DWELL_FLOOR_HIGHLIGHT if _is_highlight(ev)
                      else _DWELL_FLOOR_ROUTINE)
             dwell = max(floor, dwell)
             self._next_release_wall = self.wall_t + dwell
-            if et in _SYNC_HIGHLIGHTS:
+            if _is_highlight(ev):
                 # One highlight per tick at most; its dwell then
                 # governs what follows.
                 break

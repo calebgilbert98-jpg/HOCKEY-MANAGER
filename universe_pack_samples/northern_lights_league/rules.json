@@ -1,0 +1,10 @@
+{
+  "games_per_team": 44,
+  "salary_cap": 60000000,
+  "salary_floor": 37200000,
+  "playoff_teams": 8,
+  "playoff_format": "divisional",
+  "scoring_rate": 1.0,
+  "roster_limit": 23,
+  "draft_rounds": 7
+}

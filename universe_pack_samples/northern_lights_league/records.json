@@ -1,0 +1,44 @@
+[
+  {
+    "category": "League champion",
+    "holder": "Yarrowfield Harvesters",
+    "team_id": "yarrowfield-harvesters",
+    "season": 2030,
+    "value": "2030 champions"
+  },
+  {
+    "category": "League champion",
+    "holder": "Duskhaven Lanterns",
+    "team_id": "duskhaven-lanterns",
+    "season": 2029,
+    "value": "2029 champions"
+  },
+  {
+    "category": "League champion",
+    "holder": "Icefall Yaks",
+    "team_id": "icefall-yaks",
+    "season": 2028,
+    "value": "2028 champions"
+  },
+  {
+    "category": "League champion",
+    "holder": "Icefall Yaks",
+    "team_id": "icefall-yaks",
+    "season": 2027,
+    "value": "2027 champions"
+  },
+  {
+    "category": "League champion",
+    "holder": "Marrowgate Miners",
+    "team_id": "marrowgate-miners",
+    "season": 2026,
+    "value": "2026 champions"
+  },
+  {
+    "category": "Single-season points (fictional history)",
+    "holder": "Radek Eldermere",
+    "team_id": "breakwater-sharks",
+    "season": 2029,
+    "value": 118
+  }
+]
