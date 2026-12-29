@@ -4241,6 +4241,7 @@ class EmailMessage:
     # user's own team (is_milestone). game_date_sent anchors the TTL to the
     # game calendar instead of the wall clock.
     is_saved: bool = False
+    is_archived: bool = False  # filed away: leaves inbox folders, kept in Archived
     is_milestone: bool = False
     news_ttl_days: Optional[int] = None
     game_date_sent: Optional[date] = None

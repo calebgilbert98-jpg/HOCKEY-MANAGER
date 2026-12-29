@@ -284,12 +284,55 @@ def _tier_totals(game):
 _INBOX_FILTERS = [
     ("Workflow", "workflow"), ("⛔ Blockers", "blocker"),
     ("Decisions", "decision"), ("FYI", "fyi"),
-    ("All", "all"), ("Unread", "unread"), ("Urgent", "urgent"),
-    ("Saved", "saved"), ("Story", "story"),
+    ("All", "all"), ("Unread", "unread"), ("Important", "important"),
+    ("Urgent", "urgent"), ("Saved", "saved"), ("Archived", "archived"),
+    ("Story", "story"),
     ("Trade", "Trade"), ("Scouting", "Scouting"),
     ("Contracts", "Contracts"), ("Injuries", "Injuries"),
     ("Media", "Media"), ("League", "League"),
 ]
+
+# Email-client folder rail: (section, [(icon, label, filter_key), ...]).
+# Labels match _INBOX_FILTERS so counts/text stay one definition.
+_FOLDER_SECTIONS = [
+    ("MAIL", [("✉", "Workflow", "workflow"),
+              ("⛔", "Blockers", "blocker"),
+              ("⏳", "Decisions", "decision"),
+              ("●", "Unread", "unread"),
+              ("❗", "Important", "important"),
+              ("🔥", "Urgent", "urgent"),
+              ("📰", "FYI", "fyi")]),
+    ("LIBRARY", [("🗂", "All", "all"), ("★", "Saved", "saved"),
+                 ("🗄", "Archived", "archived"),
+                 ("📖", "Story", "story")]),
+    ("CATEGORIES", [("🔄", "Trade", "Trade"),
+                    ("🔭", "Scouting", "Scouting"),
+                    ("📝", "Contracts", "Contracts"),
+                    ("🩹", "Injuries", "Injuries"),
+                    ("🎙", "Media", "Media"),
+                    ("🏒", "League", "League")]),
+]
+
+_SENDER_COLORS = {
+    "Owner": TOKENS["gold"], "Staff": TOKENS["accent"],
+    "Scout": TOKENS["teal"], "Media": TOKENS["violet"],
+    "League": TOKENS["orange"], "Agent": TOKENS["pink"],
+    "Player": TOKENS["good"], "System": TOKENS["muted2"],
+}
+
+
+def _is_archived(m):
+    return bool(getattr(m, "is_archived", False))
+
+
+def _initials(name):
+    parts = [p for p in str(name or "?").replace("—", " ").split()
+             if p[:1].isalnum()]
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][:1] + parts[-1][:1]).upper()
 
 
 def _filter_counts(game):
@@ -301,19 +344,35 @@ def _filter_counts(game):
         _msgs = [m for m, _n in _wi.dedupe_messages(_msgs, _today(game))]
     except Exception:
         pass
+    _live = 0
     for m in _msgs:
         try:
+            if _is_archived(m):
+                counts["archived"] = counts.get("archived", 0) + 1
+                continue
+            _live += 1
             cat = str(getattr(m, "category", "General") or "General")
             counts[cat] = counts.get(cat, 0) + 1
             if not bool(getattr(m, "is_read", True)):
                 counts["unread"] = counts.get("unread", 0) + 1
+            if bool(getattr(m, "is_important", False)):
+                counts["important"] = counts.get("important", 0) + 1
             if bool(getattr(m, "is_urgent", False)):
                 counts["urgent"] = counts.get("urgent", 0) + 1
             if bool(getattr(m, "is_saved", False)):
                 counts["saved"] = counts.get("saved", 0) + 1
         except Exception:
             continue
-    counts["all"] = len(_msgs)
+    counts.setdefault("archived", 0)
+    counts.setdefault("important", 0)
+    counts.setdefault("urgent", 0)
+    for _cat in ("Trade", "Scouting", "Contracts", "Injuries",
+                 "Media", "League"):
+        counts.setdefault(_cat, 0)
+    counts["story"] = counts.get("Media", 0) + counts.get("League", 0)
+    counts.setdefault("saved", 0)
+    counts.setdefault("unread", 0)
+    counts["all"] = _live
     # Non-mail Continue blockers (captains/coach meeting/...) are
     # pinned task rows in workflow/blocker/decision/all -- count them
     # there too, or the pills contradict the hub's ACTION NEEDED card.
@@ -328,6 +387,10 @@ def _filter_counts(game):
 
 def _matches_filter(m, fkey, today=None):
     try:
+        if fkey == "archived":
+            return _is_archived(m)
+        if _is_archived(m):
+            return False  # archived mail leaves every inbox folder
         if fkey in ("workflow", "all"):
             return True
         if fkey in ("blocker", "decision", "fyi"):
@@ -335,6 +398,8 @@ def _matches_filter(m, fkey, today=None):
             return _wi.matches_view_filter(m, fkey, today)
         if fkey == "unread":
             return not bool(getattr(m, "is_read", True))
+        if fkey == "important":
+            return bool(getattr(m, "is_important", False))
         if fkey == "urgent":
             return bool(getattr(m, "is_urgent", False))
         if fkey == "saved":
@@ -636,77 +701,58 @@ class InboxScreen(BaseScreen):
     # -- layout -------------------------------------------------------
 
     def _build_body(self):
-        # legend (red = action needed, gold = urgent, blue = unread)
-        legend = QHBoxLayout()
-        legend.setSpacing(16)
-        for color, text in ((TOKENS["danger"], "⛔ Blocker — stops Continue"),
-                            (TOKENS["warn2"], "⏳ Decision — deadline counting"),
-                            (TOKENS["accent"], "FYI — never stops Continue")):
-            lab = QLabel(f'<span style="color:{color}">●</span> {text}')
-            style_text(lab, "muted", 12)
-            legend.addWidget(lab)
-        legend.addStretch()
-        self._layout.addLayout(legend)
-
-        # toolbar: category pills + search + mark-all-read
-        toolbar = QHBoxLayout()
-        toolbar.setSpacing(8)
-        pill_scroll = QScrollArea()
-        pill_scroll.setWidgetResizable(True)
-        # Overflow must be reachable, not squeezed/clipped (hub
-        # cycle 1 truncated pill counts): pills keep natural width
-        # and the row scrolls when the window is too narrow.  Height
-        # leaves room for the scrollbar under the pills.
-        pill_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        pill_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        pill_scroll.setFixedHeight(54)
-        self._pill_scroll = pill_scroll
-        pill_host = QWidget()
-        self._pill_layout = QHBoxLayout(pill_host)
-        self._pill_layout.setContentsMargins(0, 4, 0, 4)
-        self._pill_layout.setSpacing(6)
-        pill_scroll.setWidget(pill_host)
-        toolbar.addWidget(pill_scroll, 1)
-
+        # Email-client chrome in game style: command bar, then
+        # folders | message list | reading pane.
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        title = QLabel("✉  MAIL")
+        style_text(title, "text_strong", 15, "bold")
+        bar.addWidget(title)
+        self._unread_lbl = QLabel("")
+        style_text(self._unread_lbl, "accent_light", 12, "bold")
+        bar.addWidget(self._unread_lbl)
+        bar.addStretch()
         self._search_box = QLineEdit()
-        self._search_box.setPlaceholderText("Search messages…")
+        self._search_box.setPlaceholderText("Search sender, subject, or body…")
         self._search_box.setClearButtonEnabled(True)
-        self._search_box.setMaximumWidth(200)
+        self._search_box.setMinimumWidth(300)
         self._search_box.textChanged.connect(self._on_search_changed)
-        toolbar.addWidget(self._search_box)
-
+        bar.addWidget(self._search_box)
         self._search_timer = QTimer(self)
         self._search_timer.setSingleShot(True)
         self._search_timer.setInterval(350)
         self._search_timer.timeout.connect(self._apply_search)
-
         mark_all = QPushButton("Mark all read")
         mark_all.clicked.connect(self._on_mark_all_read)
         self._mark_all_btn = mark_all
-        toolbar.addWidget(mark_all)
-
-        # B-UX3: undo for mark-all-read (button + Ctrl+Z). Enabled only
-        # while a snapshot exists.
+        bar.addWidget(mark_all)
         self._undo_btn = QPushButton("Undo")
         self._undo_btn.setToolTip(
             "Nothing to undo yet — Undo lights up after Mark all read")
         self._undo_btn.setEnabled(False)
         self._undo_btn.clicked.connect(self._on_undo_mark_all_read)
-        toolbar.addWidget(self._undo_btn)
+        bar.addWidget(self._undo_btn)
         undo_shortcut = QShortcut(QKeySequence("Ctrl+Z"), self)
         undo_shortcut.setContext(
             Qt.ShortcutContext.WidgetWithChildrenShortcut)
         undo_shortcut.activated.connect(self._on_undo_mark_all_read)
-        self._layout.addLayout(toolbar)
+        self._layout.addLayout(bar)
 
-        # Item 7: saved views + custom columns (persisted in QSettings).
+        # Slim status/view strip: workflow truth left, saved views right.
         view_bar = QHBoxLayout()
         view_bar.setSpacing(8)
+        self._workflow_summary = QLabel("")
+        style_text(self._workflow_summary, "muted", 12)
+        view_bar.addWidget(self._workflow_summary)
+        self._count_lbl = QLabel("")
+        style_text(self._count_lbl, "muted2", 12)
+        view_bar.addWidget(self._count_lbl)
+        view_bar.addStretch()
         view_lbl = QLabel("View:")
         style_text(view_lbl, "muted", 12)
         view_bar.addWidget(view_lbl)
         self._view_combo = QComboBox()
-        self._view_combo.setMinimumWidth(220)
+        self._view_combo.setMinimumWidth(200)
         self._view_combo.currentIndexChanged.connect(self._on_view_picked)
         view_bar.addWidget(self._view_combo)
         save_view_btn = QPushButton("Save view…")
@@ -721,35 +767,57 @@ class InboxScreen(BaseScreen):
         cols_btn.setToolTip("Choose which columns each row shows")
         cols_btn.clicked.connect(self._on_columns_menu)
         view_bar.addWidget(cols_btn)
-        self._workflow_summary = QLabel("")
-        style_text(self._workflow_summary, "muted", 12)
-        view_bar.addWidget(self._workflow_summary)
-        view_bar.addStretch()
         self._layout.addLayout(view_bar)
         self._rebuild_view_combo()
 
-        self._count_lbl = QLabel("")
-        style_text(self._count_lbl, "muted", 12)
-        self._layout.addWidget(self._count_lbl)
-
-        # pages: 0 = normal two-pane, 1 = story view
         self._pages = QStackedWidget()
         self._layout.addWidget(self._pages, 1)
 
-        # -- page 0: list + reader --
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        # Folder rail (buttons kept in _pill_buttons: one count source).
+        rail_scroll = QScrollArea()
+        rail_scroll.setWidgetResizable(True)
+        rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rail_scroll.setFrameShape(QFrame.NoFrame)
+        rail = QWidget()
+        rail.setStyleSheet(
+            f"background: {TOKENS['panel']};"
+            f" border-right: 1px solid {TOKENS['border']};")
+        self._pill_layout = QVBoxLayout(rail)
+        self._pill_layout.setContentsMargins(8, 10, 8, 10)
+        self._pill_layout.setSpacing(3)
+        rail_scroll.setWidget(rail)
+        rail_scroll.setMinimumWidth(196)
+        rail_scroll.setMaximumWidth(240)
+        self._pill_scroll = rail_scroll
+        splitter.addWidget(rail_scroll)
+
         self._list = QListWidget()
-        self._list.setMinimumWidth(360)
+        self._list.setMinimumWidth(380)
+        self._list.setFrameShape(QFrame.NoFrame)
+        self._list.setStyleSheet(
+            f"QListWidget {{ background: {TOKENS['panel_alt']};"
+            f" border-right: 1px solid {TOKENS['border']}; outline: 0; }}"
+            f"QListWidget::item {{ border-bottom: 1px solid"
+            f" {TOKENS['border']}; padding: 0; }}"
+            f"QListWidget::item:selected {{ background:"
+            f" {TOKENS['selection']}; }}"
+            f"QListWidget::item:hover {{ background:"
+            f" {TOKENS['surface']}; }}")
+        self._list.setViewportMargins(0, 0, 16, 0)
         self._list.itemClicked.connect(self._on_row_clicked)
+        self._list.currentRowChanged.connect(self._on_row_current)
         splitter.addWidget(self._list)
 
         self._reader = self._build_reader()
         splitter.addWidget(self._reader)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 1)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(2, 3)
+        splitter.setSizes([210, 520, 760])
         self._pages.addWidget(splitter)
 
-        # -- page 1: story view --
         self._story_page = QScrollArea()
         self._story_page.setWidgetResizable(True)
         self._story_host = QWidget()
@@ -758,52 +826,130 @@ class InboxScreen(BaseScreen):
         self._story_page.setWidget(self._story_host)
         self._pages.addWidget(self._story_page)
 
+        for seq, fn in (("j", lambda: self._step_row(1)),
+                        ("k", lambda: self._step_row(-1))):
+            sc = QShortcut(QKeySequence(seq), self._list)
+            sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
+
+    def _step_row(self, delta):
+        row = self._list.currentRow() + delta
+        if 0 <= row < self._list.count():
+            self._list.setCurrentRow(row)
+
+    def _on_row_current(self, row):
+        # Keyboard up/down (and j/k) opens as you move, like real mail.
+        if row < 0 or not self._list.hasFocus():
+            return
+        item = self._list.item(row)
+        if item is not None:
+            self._on_row_clicked(item)
+
+    def _avatar(self, sender, sender_type, size=40):
+        lab = QLabel(_initials(sender))
+        lab.setAlignment(Qt.AlignCenter)
+        lab.setFixedSize(size, size)
+        color = _SENDER_COLORS.get(str(sender_type or ""), TOKENS["muted2"])
+        lab.setStyleSheet(
+            f"background: {TOKENS['surface']}; color: {color};"
+            f" border: 2px solid {color}; border-radius: {size // 2}px;"
+            f" font-size: {max(11, size * 2 // 5)}px; font-weight: bold;")
+        return lab
+
     def _build_reader(self):
         page = QScrollArea()
         page.setWidgetResizable(True)
+        page.setFrameShape(QFrame.NoFrame)
         host = QWidget()
+        host.setStyleSheet(f"background: {TOKENS['bg']};")
         layout = QVBoxLayout(host)
-        layout.setSpacing(8)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(10)
 
-        self._r_deadline = QLabel("")
-        self._r_deadline.setWordWrap(True)
-        layout.addWidget(self._r_deadline)
+        # Empty state (no message open): soul, not a blank pane.
+        self._r_empty = QWidget()
+        ev = QVBoxLayout(self._r_empty)
+        ev.addStretch()
+        big = QLabel("✉")
+        big.setAlignment(Qt.AlignCenter)
+        style_text(big, "faint", 44)
+        ev.addWidget(big)
+        et = QLabel("Select a message to read it here.")
+        et.setAlignment(Qt.AlignCenter)
+        style_text(et, "muted", 14, "bold")
+        ev.addWidget(et)
+        es = QLabel("↑ ↓ or j / k moves through mail · decisions and "
+                    "blockers are badged in the list")
+        es.setAlignment(Qt.AlignCenter)
+        style_text(es, "muted2", 12)
+        ev.addWidget(es)
+        ev.addStretch()
+        layout.addWidget(self._r_empty, 1)
 
+        self._r_content = QWidget()
+        cv = QVBoxLayout(self._r_content)
+        cv.setContentsMargins(0, 0, 0, 0)
+        cv.setSpacing(10)
+
+        self._r_subject = QLabel("")
+        self._r_subject.setWordWrap(True)
+        self._r_subject.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self._r_subject.linkActivated.connect(self._on_link_activated)
+        style_text(self._r_subject, "text_strong", 19, "bold")
+        cv.addWidget(self._r_subject)
+
+        # Header card: avatar, From/To, date, chips.
+        card = QFrame()
+        card.setStyleSheet(
+            f"background: {TOKENS['panel']};"
+            f" border: 1px solid {TOKENS['border']};"
+            f" border-left: 3px solid {TOKENS['gold']};"
+            " border-radius: 8px;")
+        ch = QHBoxLayout(card)
+        ch.setContentsMargins(12, 10, 12, 10)
+        ch.setSpacing(12)
+        self._r_avatar_host = QWidget()
+        self._r_avatar_layout = QVBoxLayout(self._r_avatar_host)
+        self._r_avatar_layout.setContentsMargins(0, 0, 0, 0)
+        ch.addWidget(self._r_avatar_host, 0, Qt.AlignTop)
+        meta_box = QVBoxLayout()
+        meta_box.setSpacing(2)
         self._r_meta = QLabel("")
         self._r_meta.setWordWrap(True)
         self._r_meta.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
         self._r_meta.linkActivated.connect(self._on_link_activated)
-        style_text(self._r_meta, "text_soft", 13)
-        layout.addWidget(self._r_meta)
-
+        style_text(self._r_meta, "text_soft", 13,
+                   extra="background: transparent; border: none;")
+        meta_box.addWidget(self._r_meta)
         self._r_links = QLabel("")
         self._r_links.setWordWrap(True)
         self._r_links.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
         self._r_links.linkActivated.connect(self._on_link_activated)
-        layout.addWidget(self._r_links)
+        style_text(self._r_links, None, 12,
+                   extra="background: transparent; border: none;")
+        meta_box.addWidget(self._r_links)
+        ch.addLayout(meta_box, 1)
+        self._r_date = QLabel("")
+        style_text(self._r_date, "muted2", 12,
+                   extra="background: transparent; border: none;")
+        self._r_date.setAlignment(Qt.AlignRight | Qt.AlignTop)
+        ch.addWidget(self._r_date)
+        cv.addWidget(card)
 
-        self._r_body = QTextBrowser()
-        self._r_body.setOpenExternalLinks(False)
-        self._r_body.setOpenLinks(False)
-        self._r_body.anchorClicked.connect(
-            lambda url: self._on_link_activated(url.toString()))
-        self._r_body.setMinimumHeight(160)
-        layout.addWidget(self._r_body)
+        self._r_deadline = QLabel("")
+        self._r_deadline.setWordWrap(True)
+        cv.addWidget(self._r_deadline)
 
-        # dynamic per-message action buttons (the core of this screen)
-        self._r_actions = QWidget()
-        self._r_actions_layout = QVBoxLayout(self._r_actions)
-        self._r_actions_layout.setContentsMargins(0, 0, 0, 0)
-        self._r_actions_layout.setSpacing(8)
-        layout.addWidget(self._r_actions)
-
-        # reader buttons: save / important / read / delete
+        # Message toolbar (archive/save/important/read/delete).
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self._r_save = QPushButton("Save")
+        self._r_archive = QPushButton("Archive")
+        self._r_archive.clicked.connect(self._on_toggle_archive)
+        btn_row.addWidget(self._r_archive)
+        self._r_save = QPushButton("★ Save")
         self._r_save.clicked.connect(self._on_toggle_save)
         btn_row.addWidget(self._r_save)
-        self._r_important = QPushButton("Mark important")
+        self._r_important = QPushButton("❗ Important")
         self._r_important.clicked.connect(self._on_toggle_important)
         btn_row.addWidget(self._r_important)
         self._r_read = QPushButton("Mark as read")
@@ -814,19 +960,37 @@ class InboxScreen(BaseScreen):
         self._r_delete.clicked.connect(self._on_delete)
         btn_row.addWidget(self._r_delete)
         btn_row.addStretch()
-        layout.addLayout(btn_row)
-        layout.addStretch()
+        cv.addLayout(btn_row)
+
+        self._r_body = QTextBrowser()
+        self._r_body.setOpenExternalLinks(False)
+        self._r_body.setOpenLinks(False)
+        self._r_body.anchorClicked.connect(
+            lambda url: self._on_link_activated(url.toString()))
+        self._r_body.setFrameShape(QFrame.NoFrame)
+        self._r_body.setStyleSheet(
+            f"background: {TOKENS['panel_alt']};"
+            f" border: 1px solid {TOKENS['border']};"
+            " border-radius: 8px; padding: 6px;")
+        self._r_body.setMinimumHeight(220)
+        cv.addWidget(self._r_body, 1)
+
+        self._r_actions = QWidget()
+        self._r_actions_layout = QVBoxLayout(self._r_actions)
+        self._r_actions_layout.setContentsMargins(0, 0, 0, 0)
+        self._r_actions_layout.setSpacing(8)
+        cv.addWidget(self._r_actions)
+        layout.addWidget(self._r_content, 1)
+        self._r_content.setVisible(False)
 
         page.setWidget(host)
-        page.setVisible(False)
         return page
-
-    # -- data loading -------------------------------------------------
 
     def _apply_scale_heights(self):
         from .base import scaled
         if getattr(self, "_pill_scroll", None) is not None:
-            self._pill_scroll.setFixedHeight(scaled(54))
+            self._pill_scroll.setMinimumWidth(scaled(196))
+            self._pill_scroll.setMaximumWidth(scaled(240))
 
     def refresh(self):
         try:
@@ -862,37 +1026,58 @@ class InboxScreen(BaseScreen):
                 self._close_reader()
 
     def _rebuild_pills(self):
+        """Folder rail with true counts (unread/important = actual)."""
         counts = _filter_counts(self.game)
-        for key in list(self._pill_buttons):
-            btn = self._pill_buttons.pop(key)
-            self._pill_layout.removeWidget(btn)
-            btn.setParent(None)
-            btn.deleteLater()
-        for label, key in _INBOX_FILTERS:
-            n = counts.get(key)
-            text = f"{label} ({n})" if n is not None else label
-            btn = QPushButton(text)
-            # Never squeeze a pill below its text (hub cycle 1:
-            # "Workflow (2" / "Blockers (2" lost the closing paren
-            # when the scroll-area viewport was narrower than the
-            # pill row).  Fixed width = natural sizeHint; overflow
-            # scrolls instead of truncating counts.  Tighter padding
-            # than the global button style so all 15 pills fit a
-            # 1600px window beside search/mark-all/undo.
-            btn.setStyleSheet("padding: 5px 9px;")
-            btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            btn.setCheckable(True)
-            btn.setChecked(key == self._filter)
-            btn.setProperty("pill_key", key)
-            btn.clicked.connect(self._on_pill_clicked)
-            self._pill_layout.addWidget(btn)
-            # Measure AFTER parenting + polish: sizeHint taken on an
-            # unparented button ignores the window stylesheet
-            # (font/padding) and under-measures, clipping the text
-            # on both sides in the real window.
-            btn.ensurePolished()
-            btn.setMinimumWidth(btn.sizeHint().width())
-            self._pill_buttons[key] = btn
+        unread = counts.get("unread", 0)
+        if getattr(self, "_unread_lbl", None) is not None:
+            self._unread_lbl.setText(
+                f"{unread} unread" if unread else "all caught up")
+        # Clear rail (section headers + folder buttons).
+        while self._pill_layout.count():
+            item = self._pill_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+        self._pill_buttons = {}
+        labels = dict((k, lbl) for lbl, k in _INBOX_FILTERS)
+        for section, folders in _FOLDER_SECTIONS:
+            head = QLabel(section)
+            style_text(head, "faint", 11, "bold",
+                       extra="background: transparent; padding-top: 8px;")
+            self._pill_layout.addWidget(head)
+            for icon, _lbl, key in folders:
+                label = labels.get(key, _lbl)
+                n = counts.get(key)
+                # Text keeps "Label (n)" -- the count is the truth.
+                text = f"{label} ({n})" if n is not None else label
+                btn = QPushButton(text)
+                btn.setCheckable(True)
+                btn.setChecked(key == self._filter)
+                btn.setProperty("pill_key", key)
+                btn.setCursor(Qt.PointingHandCursor)
+                bold = "font-weight: bold;" if (
+                    key == "unread" and unread) else ""
+                btn.setStyleSheet(
+                    "QPushButton { text-align: left; padding: 6px 10px;"
+                    f" border: none; border-radius: 6px; {bold}"
+                    " background: transparent; }"
+                    f"QPushButton:hover {{ background:"
+                    f" {TOKENS['surface']}; }}"
+                    f"QPushButton:checked {{ background:"
+                    f" {TOKENS['selection']}; color:"
+                    f" {TOKENS['text_strong']};"
+                    f" border-left: 3px solid {TOKENS['gold']}; }}")
+                btn.clicked.connect(self._on_pill_clicked)
+                self._pill_layout.addWidget(btn)
+                btn.ensurePolished()
+                btn.setMinimumWidth(btn.sizeHint().width())
+                self._pill_buttons[key] = btn
+        self._pill_layout.addStretch()
+        note = QLabel("⛔ stops Continue\n⏳ decision\n● unread")
+        style_text(note, "muted2", 11,
+                   extra="background: transparent; padding-top: 10px;")
+        self._pill_layout.addWidget(note)
 
     def _visible_pairs(self):
         """Deduped (message, dup_count) rows, workflow-sorted."""
@@ -989,7 +1174,8 @@ class InboxScreen(BaseScreen):
         # Mark-all-read disables with its reason when nothing is unread.
         try:
             _unread = sum(1 for m in _all_messages(self.game)
-                          if not bool(getattr(m, "is_read", False)))
+                          if not bool(getattr(m, "is_read", False))
+                          and not _is_archived(m))
         except Exception:
             _unread = 0
         btn = getattr(self, "_mark_all_btn", None)
@@ -1004,9 +1190,20 @@ class InboxScreen(BaseScreen):
             if self._search.strip():
                 lines = [f'No messages match "{self._search.strip()}".',
                          "Clear the search box to see everything."]
+            elif self._filter == "unread":
+                lines = ["✉  Inbox zero.",
+                         "Every message read. Continue from the hub — "
+                         "the next offer, report or presser lands here."]
+            elif self._filter == "archived":
+                lines = ["Nothing filed away yet.",
+                         "Archive a message from its reading pane and "
+                         "it lives here, out of your way."]
+            elif self._filter == "important":
+                lines = ["❗  Nothing flagged important.",
+                         "Mark a message important and it collects here."]
             elif self._filter != "all":
-                lines = ["Nothing in this category yet.",
-                         "Pick the All pill above, or Continue from "
+                lines = ["Nothing in this folder yet.",
+                         "Pick All on the left, or Continue from "
                          "the hub — new mail arrives as days pass."]
             else:
                 lines = ["No messages yet — enjoy the quiet, briefly.",
@@ -1026,11 +1223,25 @@ class InboxScreen(BaseScreen):
                     "\u2022 Continue from the hub to advance a day — "
                     "mail, offers and pressers land here",
                 ]
-            for text in lines:
-                item = QListWidgetItem(text)
-                item.setFlags(item.flags() & ~Qt.ItemIsSelectable
-                              & ~Qt.ItemIsEnabled)
-                self._list.addItem(item)
+            host = QWidget()
+            hv = QVBoxLayout(host)
+            hv.setContentsMargins(22, 30, 22, 30)
+            hv.setSpacing(8)
+            for i, text in enumerate(lines):
+                lab = QLabel(text)
+                lab.setWordWrap(True)
+                lab.setAlignment(Qt.AlignCenter)
+                style_text(lab, "text_soft" if i == 0 else "muted2",
+                           15 if i == 0 else 12,
+                           "bold" if i == 0 else None,
+                           extra="background: transparent;")
+                hv.addWidget(lab)
+            item = QListWidgetItem()
+            item.setFlags(item.flags() & ~Qt.ItemIsSelectable
+                          & ~Qt.ItemIsEnabled)
+            item.setSizeHint(host.sizeHint())
+            self._list.addItem(item)
+            self._list.setItemWidget(item, host)
             return
         for b in tasks:
             item = QListWidgetItem()
@@ -1045,16 +1256,16 @@ class InboxScreen(BaseScreen):
             item.setData(Qt.UserRole, _msg_id(m))
             row = self._make_row(m, dup_n)
             _hint = row.sizeHint()
-            _hint.setHeight(min(_hint.height(), 118))
+            _hint.setHeight(min(_hint.height(), 132))
             item.setSizeHint(_hint)
             self._list.addItem(item)
             self._list.setItemWidget(item, row)
 
     def _make_row(self, m, dup_n=1):
-        """Workflow row: tier chip, deadline, sender/subject, flags, date.
+        """Email row: avatar, sender+date, subject, snippet, badges.
 
-        Which fields show is the saved custom-columns choice; subject
-        always shows. Duplicate copies collapse to a xN badge.
+        Unread = bold + accent dot; tier/category/deadline badges only
+        when true. Custom-columns choice still gates sender/date/flags.
         """
         cols = self._columns or []
         today = _today(self.game)
@@ -1064,102 +1275,130 @@ class InboxScreen(BaseScreen):
             dl_label = _wi.deadline_label(m, today)
         except Exception:
             tier, dl_label = "fyi", ""
-        row = QFrame()
-        row.setFrameShape(QFrame.NoFrame)
-        h = QHBoxLayout(row)
-        h.setContentsMargins(4, 6, 4, 6)
-        h.setSpacing(8)
-
-        ind = _indicator(m, today)
-        bar = QLabel("┃")
-        style_text(bar, _IND_COLORS.get(ind, TOKENS["border"]), 18)
-        h.addWidget(bar)
-
-        text = QVBoxLayout()
-        text.setSpacing(1)
+        unread = not bool(getattr(m, "is_read", False))
         sender = str(getattr(m, "sender", "") or "(no sender)")
         subject = str(getattr(m, "subject", "") or "(no subject)")
-        snip = _snippet(m)
-        bold = "" if bool(getattr(m, "is_read", False)) else "font-weight: bold;"
-        head_bits = []
-        if "tier" in cols:
-            chip = {"blocker": "⛔ BLOCKER", "decision": "⏳ DECISION",
-                    "fyi": "FYI"}.get(tier, "FYI")
-            chip_color = {"blocker": TOKENS["danger"],
-                          "decision": TOKENS["warn2"]}.get(
-                              tier, TOKENS["muted2"])
-            head_bits.append(
-                f'<span style="color:{chip_color};font-weight:bold">'
-                f'{chip}</span>')
-        if "sender" in cols:
-            head_bits.append(
-                f'<span style="{bold}">{_esc(sender)}</span>')
-        if "category" in cols:
-            head_bits.append(
-                f'<span style="color:{TOKENS["muted2"]}">'
-                f'[{_esc(str(getattr(m, "category", "General") or "General"))}]</span>')
-        if dup_n > 1:
-            head_bits.append(
-                f'<span style="color:{TOKENS["warn2"]};font-weight:bold">'
-                f'×{dup_n} duplicates collapsed</span>')
-        if head_bits:
-            s_lbl = QLabel(" · ".join(head_bits))
-            s_lbl.setWordWrap(True)
-            style_text(s_lbl, None, 13)
-            text.addWidget(s_lbl)
-        subj_html = f'<span style="{bold}">{_esc(subject)}</span>'
-        if snip:
-            subj_html += f' <span style="color:{TOKENS["muted2"]}">— {_esc(snip)}</span>'
-        j_lbl = QLabel(subj_html)
+        row = QFrame()
+        row.setFrameShape(QFrame.NoFrame)
+        row.setStyleSheet("background: transparent;")
+        h = QHBoxLayout(row)
+        h.setContentsMargins(8, 8, 6, 8)
+        h.setSpacing(10)
+        dot = QLabel("●" if unread else " ")
+        style_text(dot, "accent", 10, extra="background: transparent;")
+        dot.setFixedWidth(12)
+        h.addWidget(dot, 0, Qt.AlignTop)
+        h.addWidget(self._avatar(sender, getattr(m, "sender_type", ""), 38),
+                    0, Qt.AlignTop)
+        text = QVBoxLayout()
+        text.setSpacing(2)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        if "sender" in cols or True:
+            s_lbl = QLabel(_esc(sender))
+            style_text(s_lbl, "text_strong" if unread else "text_soft",
+                       13, "bold" if unread else None,
+                       extra="background: transparent;")
+            top.addWidget(s_lbl, 1)
+        if "date" in cols:
+            d_lbl = QLabel(_date_label(m, today))
+            style_text(d_lbl, "accent_light" if unread else "muted2", 12,
+                       "bold" if unread else None,
+                       extra="background: transparent;")
+            d_lbl.setAlignment(Qt.AlignRight)
+            top.addWidget(d_lbl)
+        text.addLayout(top)
+        j_lbl = QLabel(_esc(subject))
         j_lbl.setWordWrap(True)
-        style_text(j_lbl, None, 12)
+        j_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        style_text(j_lbl, "text" if unread else "muted", 13,
+                   "bold" if unread else None,
+                   extra="background: transparent;")
         text.addWidget(j_lbl)
+        snip = _snippet(m, 58)
+        if snip:
+            sn_lbl = QLabel(_esc(snip) + "…")
+            sn_lbl.setWordWrap(False)
+            sn_lbl.setSizePolicy(QSizePolicy.Ignored,
+                                 QSizePolicy.Preferred)
+            style_text(sn_lbl, "muted2", 12,
+                       extra="background: transparent;")
+            text.addWidget(sn_lbl)
+        badges = []
+        if "tier" in cols and tier in ("blocker", "decision"):
+            chip = "⛔ BLOCKER" if tier == "blocker" else "⏳ DECISION"
+            color = TOKENS["danger"] if tier == "blocker" \
+                else TOKENS["warn2"]
+            badges.append(f'<span style="color:{color};'
+                          f'font-weight:bold">{chip}</span>')
+        if "category" in cols:
+            badges.append(
+                f'<span style="color:{TOKENS["muted_blue"]}">'
+                f'{_esc(str(getattr(m, "category", "General") or "General"))}</span>')
+        if bool(getattr(m, "is_important", False)):
+            badges.append(f'<span style="color:{TOKENS["danger"]}">'
+                          '❗ Important</span>')
+        if bool(getattr(m, "is_saved", False)):
+            badges.append(f'<span style="color:{TOKENS["warn2"]}">'
+                          '★ Saved</span>')
+        if _is_archived(m):
+            badges.append(f'<span style="color:{TOKENS["muted2"]}">'
+                          'Archived</span>')
+        if dup_n > 1:
+            badges.append(f'<span style="color:{TOKENS["warn2"]};'
+                          f'font-weight:bold">×{dup_n} duplicates '
+                          'collapsed</span>')
         if "deadline" in cols and dl_label:
-            d_lbl2 = QLabel(_esc(dl_label))
-            style_text(d_lbl2, "danger" if tier == "blocker" else "warn2",
-                       12, "bold" if tier == "blocker" else None)
-            d_lbl2.setWordWrap(True)
-            text.addWidget(d_lbl2)
+            badges.append(
+                f'<span style="color:'
+                f'{TOKENS["danger"] if tier == "blocker" else TOKENS["warn2"]}">'
+                f'{_esc(dl_label)}</span>')
+        if badges:
+            b_lbl = QLabel(" · ".join(badges))
+            b_lbl.setWordWrap(True)
+            style_text(b_lbl, None, 11, extra="background: transparent;")
+            text.addWidget(b_lbl)
         h.addLayout(text, 1)
-
         if "flags" in cols:
-            flags = QHBoxLayout()
+            flags_host = QWidget()
+            flags_host.setFixedWidth(30)
+            flags = QVBoxLayout(flags_host)
+            flags.setContentsMargins(0, 0, 0, 0)
             flags.setSpacing(2)
             saved = bool(getattr(m, "is_saved", False))
             important = bool(getattr(m, "is_important", False))
+            mid = _msg_id(m)
             star = QPushButton("★")
             star.setFlat(True)
             star.setToolTip("Save")
-            style_text(star, TOKENS["warn2"] if saved else TOKENS["faint"], 14)
-            mid = _msg_id(m)
-            star.clicked.connect(lambda _c, i=mid: self._toggle_flag(i, "saved"))
+            star.setFixedSize(26, 24)
+            style_text(star, TOKENS["warn2"] if saved else TOKENS["faint"],
+                       14, extra="background: transparent; border: none; padding: 0;")
+            star.clicked.connect(
+                lambda _c, i=mid: self._toggle_flag(i, "saved"))
             flags.addWidget(star)
             bang = QPushButton("❗")
             bang.setFlat(True)
             bang.setCheckable(True)
             bang.setChecked(important)
-            bang.setToolTip("Important" if not important else "Unmark important")
+            bang.setFixedSize(26, 24)
+            bang.setToolTip("Important" if not important
+                            else "Unmark important")
             bang.setAccessibleName(
-                "Mark as important" if not important else "Unmark important")
+                "Mark as important" if not important
+                else "Unmark important")
             bang.setAccessibleDescription(
-                f"Message {'is' if important else 'is not'} marked important.")
-            style_text(bang, TOKENS["danger"] if important else TOKENS["faint"], 13)
+                f"Message {'is' if important else 'is not'} "
+                "marked important.")
+            style_text(bang, TOKENS["danger"] if important
+                       else TOKENS["faint"], 12,
+                       extra="background: transparent; border: none; padding: 0;")
             bang.clicked.connect(
                 lambda _c, i=mid: self._toggle_flag(i, "important"))
             flags.addWidget(bang)
-            h.addLayout(flags)
-
-        if "date" in cols:
-            right = QVBoxLayout()
-            right.setSpacing(1)
-            d_lbl = QLabel(_date_label(m, today))
-            style_text(d_lbl, "muted2", 12)
-            d_lbl.setAlignment(Qt.AlignRight)
-            right.addWidget(d_lbl)
-            h.addLayout(right)
+            flags.addStretch()
+            h.addWidget(flags_host)
         return row
-
-    # -- toolbar handlers ----------------------------------------------
 
     def _on_pill_clicked(self):
         btn = self.sender()
@@ -1354,7 +1593,8 @@ class InboxScreen(BaseScreen):
             return
         try:
             unread = [m for m in msgs
-                      if not bool(getattr(m, "is_read", False))]
+                      if not bool(getattr(m, "is_read", False))
+                      and not _is_archived(m)]
         except Exception:
             unread = []
         if not unread:
@@ -1383,8 +1623,14 @@ class InboxScreen(BaseScreen):
                 ))
             except Exception:
                 continue
+        _arch_unread = [m for m in msgs if _is_archived(m)
+                        and not bool(getattr(m, "is_read", False))]
         try:
             inbox.mark_all_read()
+            for m in _arch_unread:  # archived mail keeps its state
+                m.is_read = False
+                m.date_read = None
+            inbox.unread_count = len(_arch_unread)
         except Exception as exc:
             modal.warning(
                 self, "Mark all read failed",
@@ -1479,23 +1725,44 @@ class InboxScreen(BaseScreen):
 
     def _open_message(self, m):
         self._open_id = _msg_id(m)
+        # Opening mail marks it read, like a real client.
+        if not bool(getattr(m, "is_read", False)):
+            inbox = _inbox_of(self.game)
+            try:
+                if inbox is not None:
+                    inbox.mark_message_read(_msg_id(m))
+                else:
+                    m.is_read = True
+            except Exception:
+                pass
+            self._rebuild_pills()
+            self._reload_list()
+        for i in range(self._list.count()):
+            it = self._list.item(i)
+            if it is not None and str(it.data(Qt.UserRole)) == _msg_id(m):
+                self._list.blockSignals(True)
+                self._list.setCurrentRow(i)
+                self._list.blockSignals(False)
+                break
         self._paint_reader(m)
         self._reader.setVisible(True)
 
     def _close_reader(self):
         self._open_id = None
-        self._reader.setVisible(False)
+        if getattr(self, "_r_content", None) is not None:
+            self._r_content.setVisible(False)
+            self._r_empty.setVisible(True)
 
     def _paint_reader(self, m):
         sender = str(getattr(m, "sender", "") or "(no sender)")
         subject = str(getattr(m, "subject", "") or "(no subject)")
         category = str(getattr(m, "category", "General") or "General")
+        stype = str(getattr(m, "sender_type", "") or "")
         try:
             _sent = getattr(m, "game_date_sent", None) or m.date_sent
-            date_s = _sent.strftime("%b %d, %Y")
+            date_s = _sent.strftime("%a, %b %d, %Y")
         except Exception:
             date_s = _date_label(m, _today(self.game))
-        # Item 7: deadline banner, hyperlinked names everywhere feasible.
         links = []
         try:
             import workflow_inbox as _wi
@@ -1506,40 +1773,60 @@ class InboxScreen(BaseScreen):
             links = _wi.message_links(m, self._name_index)
         except Exception:
             tier, dl_label = "fyi", ""
-        if dl_label:
-            self._r_deadline.setText(_esc(dl_label))
-            style_text(self._r_deadline,
-                       "danger" if tier == "blocker" else "warn2",
-                       14, "bold")
-            self._r_deadline.setVisible(True)
-        else:
-            self._r_deadline.setText("FYI — this mail never stops Continue.")
-            style_text(self._r_deadline, "muted", 12)
-            self._r_deadline.setVisible(True)
         try:
             import workflow_inbox as _wi
             from_html = _wi.linkify_html(sender, links)
             subj_html = _wi.linkify_html(subject, links)
         except Exception:
             from_html, subj_html = _esc(sender), _esc(subject)
+        self._r_empty.setVisible(False)
+        self._r_content.setVisible(True)
+        self._r_subject.setText(subj_html)
+        _clear_layout(self._r_avatar_layout)
+        self._r_avatar_layout.addWidget(self._avatar(sender, stype, 46))
+        team_name = _user_team_name(self.game) or "General Manager"
+        chips = [category]
+        if tier == "blocker":
+            chips.append("⛔ Blocker")
+        elif tier == "decision":
+            chips.append("⏳ Decision")
+        if bool(getattr(m, "is_important", False)):
+            chips.append("❗ Important")
+        if _is_archived(m):
+            chips.append("Archived")
         self._r_meta.setText(
-            f"<b>From:</b> {from_html}<br>"
-            f"<b>Date:</b> {_esc(date_s)}<br>"
-            f"<b>Subject:</b> {subj_html}<br>"
-            f"<b>Category:</b> {_esc(category)}")
+            f"<b>{from_html}</b>"
+            + (f' <span style="color:{TOKENS["muted2"]}">· '
+               f'{_esc(stype)}</span>' if stype else "")
+            + f"<br>To: {_esc(team_name)} GM"
+            + f'<br><span style="color:{TOKENS["muted_blue"]}">'
+            + " · ".join(_esc(c) for c in chips) + "</span>")
+        self._r_date.setText(_esc(date_s))
+        if dl_label:
+            self._r_deadline.setText(
+                ("⛔ " if tier == "blocker" else "⏳ ") + _esc(dl_label))
+            style_text(self._r_deadline,
+                       "danger" if tier == "blocker" else "warn2",
+                       13, "bold",
+                       extra=f"background: {TOKENS['danger_bg'] if tier == 'blocker' else TOKENS['panel']};"
+                             " border-radius: 6px; padding: 7px 10px;")
+            self._r_deadline.setVisible(True)
+        else:
+            self._r_deadline.setText("")
+            self._r_deadline.setVisible(False)
         if links:
-            chips = []
+            chips_html = []
             for kind, label, target in links:
                 if kind == "player":
                     pid = getattr(target, "id", None)
                     href = f"player:{pid if pid is not None else label}"
                 else:
                     href = f"team:{label}"
-                chips.append(
+                chips_html.append(
                     f'<a href="{_esc(href)}" '
                     f'style="color:#6db3f2;text-decoration:none;">'
                     f'{_esc(label)}</a>')
-            self._r_links.setText("Linked: " + " · ".join(chips))
+            self._r_links.setText("Linked: " + " · ".join(chips_html))
             self._r_links.setVisible(True)
         else:
             self._r_links.setText("")
@@ -1548,27 +1835,55 @@ class InboxScreen(BaseScreen):
             or "(no content)"
         try:
             import workflow_inbox as _wi
-            self._r_body.setHtml(_wi.linkify_html(content, links))
+            body_html = _wi.linkify_html(content, links)
         except Exception:
-            self._r_body.setPlainText(content)
+            body_html = _esc(content).replace("\n", "<br>")
+        self._r_body.setHtml(
+            f'<div style="font-size:14px; line-height:1.6;'
+            f' color:{TOKENS["text_soft"]};">{body_html}</div>')
 
         saved = bool(getattr(m, "is_saved", False))
         important = bool(getattr(m, "is_important", False))
-        self._r_save.setText("Unsave" if saved else "Save")
+        archived = _is_archived(m)
+        self._r_save.setText("★ Saved" if saved else "★ Save")
         self._r_important.setText(
-            "Unmark important" if important else "Mark important")
+            "❗ Important" if important else "❗ Mark important")
         self._r_read.setText(
             "Mark as unread" if bool(getattr(m, "is_read", False))
             else "Mark as read")
+        pending = bool(getattr(m, "requires_response", False)) and \
+            not bool(getattr(m, "action_done", False))
+        self._r_archive.setText("Unarchive" if archived else "Archive")
+        self._r_archive.setEnabled(archived or not pending)
+        self._r_archive.setToolTip(
+            "Move back to the inbox" if archived else
+            "Decide this first — pending decisions can't be archived"
+            if pending else "File this away (kept in Archived)")
 
         _clear_layout(self._r_actions_layout)
         self._build_special(self._r_actions_layout, m)
         self._build_actions(self._r_actions_layout, m)
+        if self._r_actions_layout.count():
+            head = QLabel("DECISION — answer in this message")
+            style_text(head, "gold", 11, "bold")
+            self._r_actions_layout.insertWidget(0, head)
 
     def _current_message(self):
         if self._open_id is None:
             return None
         return _find_message(self.game, self._open_id)
+
+    def _on_toggle_archive(self):
+        m = self._current_message()
+        if m is None:
+            return
+        try:
+            m.is_archived = not _is_archived(m)
+        except Exception:
+            return
+        self._rebuild_pills()
+        self._reload_list()
+        self._paint_reader(m)
 
     def _on_toggle_save(self):
         m = self._current_message()
