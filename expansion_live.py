@@ -295,8 +295,12 @@ def build_matchups(teams, games_per_team=DEFAULT_GAMES_PER_TEAM, seed=0):
         else:
             mult, single_layers = 1, single_layers + 1
         if k >= (n + 1) // 2:
-            raise ValueError("Cannot build %d-game slate for %d teams"
-                             % (games, n))
+            # Universe-pack slates (e.g. 12 clubs x 44 games) need more
+            # extra degree than one pass over the ring distances holds.
+            # Wrap to the near neighbours: another layer at distance k
+            # is simply more meetings with close rivals. Only slates
+            # that previously raised reach this branch.
+            k = 1
         for i in range(n):
             edges.extend([(i, (i + k) % n)] * mult)
         remaining -= 2 * mult

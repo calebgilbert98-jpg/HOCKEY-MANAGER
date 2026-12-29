@@ -203,6 +203,21 @@ def pregame_crowd(home_team: Any, away_team: Any, ledger: Any = None,
         drivers.append("Still not forgiven: %s" % _hated[0] +
                        (" (+%d more)" % (len(_hated) - 1) if len(_hated) > 1 else ""))
 
+    # Club finances (Item 4): pricing decides how full the building
+    # is, and a full building is a loud one. A priced-out barn
+    # (fill ~0.65) loses ~7 energy; a sellout gains ~3.
+    try:
+        import club_finances as _cf_atm
+        _fill = _cf_atm.expected_fill(home_team, away_team,
+                                      playoff=is_playoff)
+        energy += (_fill - 0.90) * 30.0
+        if _fill >= 0.99:
+            drivers.append("Sellout crowd")
+        elif _fill <= 0.68:
+            drivers.append("Plenty of empty seats")
+    except Exception:
+        pass
+
     energy = max(8.0, min(97.0, energy))
     mood = max(-90.0, min(95.0, mood))
     return {

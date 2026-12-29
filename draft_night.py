@@ -572,6 +572,12 @@ def persist_draft_grades(league, draft_year, picks_made):
         build_entry_draft_recap(league, int(draft_year), picks_made)
     except Exception:
         pass
+    # Decision journal: the whole class, idempotent per year.
+    try:
+        import decision_journal as _dj
+        _dj.record_draft_class(league, int(draft_year), picks_made)
+    except Exception:
+        pass
     return grades
 
 

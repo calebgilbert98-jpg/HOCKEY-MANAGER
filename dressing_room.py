@@ -3211,9 +3211,10 @@ def run_weekly_practice(team: Any, focus: str = "systems",
         for p in young:
             attr = "shooting" if getattr(p, "position", "") != "G" else "reflexes"
             try:
-                cur = float(getattr(p, attr, 60) or 60)
-                setattr(p, attr, min(99.0, cur + 0.4 * eff))
-                bumped += 1
+                # Item 9: authority gate (ceiling + texture budget).
+                import development_authority as _da
+                if _da.grant(p, attr, 0.4 * eff, "weekly_skills"):
+                    bumped += 1
                 _delta(p, 1, "invested")
             except Exception:
                 continue
@@ -4551,6 +4552,19 @@ def ai_hire_assistant_coach(team, league=None, date_str="", app=None,
                 hired = None
         if hired is None:
             return None
+        # Item 9 budget bind + contract stamp: AI hires obey the staff
+        # budget and sign a real deal (was: no check, no term).
+        try:
+            import staff_market as _sm_ai
+            _sal = int(getattr(hired, "salary", 0) or 0) \
+                or _sm_ai.ask_of(hired)
+            if not _sm_ai.can_afford(team, _sal):
+                return None
+            hired.salary = _sal
+            if int(getattr(hired, "contract_years", 0) or 0) <= 0:
+                hired.contract_years = 2
+        except Exception:
+            pass
         # Stamp the chair: ex-HCs arrive with role HEAD_COACH.
         try:
             hired.role = _SR.ASSISTANT_COACH

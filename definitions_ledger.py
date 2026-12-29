@@ -113,7 +113,7 @@ METRICS = {m.name: m for m in (
         "Player-credited goals per team-game. The shootout +1 team goal "
         "has no scorer and is excluded from numerator and from A/G.",
         _g(EMIT, EMIT, EMIT),
-        _g("emergent", "emergent", "allocated")),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "assists_per_goal",
         "assists credited to players, both teams (max 2 per goal)",
@@ -123,38 +123,36 @@ METRICS = {m.name: m for m in (
         "emergent vs bulk/lightweight allocation tables) and must be "
         "stated whenever the number is compared.",
         _g(EMIT, EMIT, EMIT),
-        _g("emergent", "allocated", "allocated")),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "shots_on_goal_per_team_game",
         "shots on goal credited, both teams (goals incl. EN count)",
         "team-games", "SOG/team-game",
         "Shots that score or are saved. Empty-net goals count as SOG.",
         _g(EMIT, EMIT, EMIT),
-        _g("emergent", "emergent", "allocated")),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "shot_attempts_per_team_game",
         "SOG + missed shots + blocked shots, both teams",
         "team-games", "attempts/team-game",
         "All shot attempts (Corsi-for summed over both teams).",
-        _g(EMIT, EMIT,
-           "unavailable: lightweight draws SOG only; no missed/blocked "
-           "ledger exists to form attempts"),
-        _g("emergent", "emergent", "allocated")),
+        _g(EMIT, EMIT, EMIT),  # bulk_event_model shot episodes
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "faceoffs_per_game",
         "faceoff draws taken, both teams (wins+losses of either side)",
         "games", "draws/game",
         "Completed draws. One draw credits one win and one loss.",
         _g(EMIT, EMIT, EMIT),
-        _g("emergent", "emergent", "allocated")),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "offsides_per_game",
         "offside whistles, both teams", "games", "offsides/game",
         "Offside stoppages whistled. Delayed-offside tag-ups that clear "
         "do not count.",
         _g(EMIT, EMIT,
-           "unavailable: lightweight has no offside state or counter"),
-        _g("emergent", "emergent", "allocated")),
+           "unavailable: bulk episodes have no offside whistle state"),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "pp_pct",
         "power-play goals, both teams",
@@ -167,12 +165,8 @@ METRICS = {m.name: m for m in (
         "do not recount). PP goals may exceed opportunities on a "
         "major (multiple goals, one sequence) -- PP% can exceed 1 in "
         "a single game by construction; aggregate PP% is the metric.",
-        _g(EMIT, EMIT,
-           "incommensurable: lightweight opportunities are drawn from a "
-           "weights table independent of penalties and PP goals are "
-           "capped by goals already drawn; numerator/denominator are "
-           "not counts of canonical events"),
-        _g("emergent", "emergent", "allocated")),
+        _g(EMIT, EMIT, EMIT),  # penalty events -> advantage sequences
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "entries_per_team_game",
         "OZ entries (controlled + dump), both teams",
@@ -180,17 +174,15 @@ METRICS = {m.name: m for m in (
         "Puck crossings of the attacking blue line into the OZ, "
         "controlled (carry/pass reception) plus dump (sent in "
         "uncontrolled). Retrieval success does not gate the count.",
-        _g(EMIT, EMIT,
-           "unavailable: lightweight has no zone/entry state"),
-        _g("emergent", "emergent", "allocated")),
+        _g(EMIT, EMIT, EMIT),  # possession episodes are entries
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "controlled_entry_share",
         "controlled entries, both teams",
         "all entries (controlled + dump), both teams", "fraction",
         "Share of canonical entries made under control.",
-        _g(EMIT, EMIT,
-           "unavailable: lightweight has no zone/entry state"),
-        _g("emergent", "emergent", "allocated")),
+        _g(EMIT, EMIT, EMIT),  # possession episodes are entries
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "oz_dwell_share",
         "live-play seconds puck in reference team's OZ",
@@ -203,8 +195,8 @@ METRICS = {m.name: m for m in (
         "so bulk stoppage seconds are 0). Same definition, different "
         "sampling resolution -- stated, not hidden.",
         _g(EMIT, EMIT,
-           "unavailable: lightweight has no clock/zone state"),
-        _g("emergent", "emergent", "allocated")),
+           "unavailable: bulk episodes do not sample zone dwell"),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "nz_dwell_share",
         "live-play seconds puck in the neutral zone",
@@ -215,8 +207,8 @@ METRICS = {m.name: m for m in (
         "counters; neither raw counter is this metric. Both engines "
         "now emit canonical dwell segments natively (pass2 lane1).",
         _g(EMIT, EMIT,
-           "unavailable: lightweight has no clock/zone state"),
-        _g("emergent", "emergent", "allocated")),
+           "unavailable: bulk episodes do not sample zone dwell"),
+        _g("emergent", "emergent", "emergent")),
     MetricDef(
         "dz_dwell_share",
         "live-play seconds puck in reference team's DZ",
@@ -224,8 +216,8 @@ METRICS = {m.name: m for m in (
         "Territorial dwell share, reference-team-relative, stoppage "
         "seconds excluded.",
         _g(EMIT, EMIT,
-           "unavailable: lightweight has no clock/zone state"),
-        _g("emergent", "emergent", "allocated")),
+           "unavailable: bulk episodes do not sample zone dwell"),
+        _g("emergent", "emergent", "emergent")),
 )}
 
 # Raw count fields an adapter may supply.  Anything else is unknown and
@@ -723,15 +715,15 @@ ONE_GENERATOR_CONVERGENCE = {
         "event counts.  Replay-hash equality proves determinism "
         "only, never hockey correctness."),
     "lightweight_status": (
-        "game_manager._simulate_game_lightweight is a scoreline "
-        "allocator, not a hockey-state generator: goals/SOG/assists/"
-        "faceoffs/PP are drawn or table-allocated with no clock, zone, "
-        "possession or penalty sequence.  Attempts/offside/entries/"
-        "dwell are honestly UNAVAILABLE and PP% INCOMMENSURABLE there; "
-        "no adapter can derive them without inventing state.  Its "
-        "legacy team_stats keys (power_play_opportunities = drawn "
-        "count) are kept for boxscore/season-aggregate compatibility "
-        "and must be read as allocated, never canonical."),
+        "game_manager._simulate_game_lightweight now runs "
+        "bulk_event_model (2026-12-29): chronological possession/"
+        "penalty/shot episodes, stats derived from events -- goals/"
+        "assists (touch ledger)/SOG/attempts/faceoffs/PP sequences/"
+        "entries are emergent canonical counts.  Offside whistles "
+        "and zone-dwell sampling remain honestly UNAVAILABLE at "
+        "episode resolution.  The old scoreline allocator "
+        "(_generate_player_stats/_lightweight_team_stats) is "
+        "deprecated, retained only for legacy callers."),
     "lightweight_callers": (
         "GameManager._sim_game_guaranteed tier 0 for non-'full' "
         "detail leagues and tier 1 fallback when full-batch fails; "

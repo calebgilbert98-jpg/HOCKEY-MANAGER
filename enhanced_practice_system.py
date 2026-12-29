@@ -348,11 +348,15 @@ class PracticeEngine:
                     improvement *= 0.8
 
                 if improvement > 0:
-                    new_value = min(100, current_value + improvement)  # native 100-scale cap
-                    setattr(player, attribute, new_value)
-                    # Record what actually landed (cap can eat part
-                    # of the rolled improvement).
-                    applied = new_value - current_value
+                    # Item 9: single development authority -- ceiling +
+                    # shared texture budget, so practice spam cannot
+                    # stack growth on top of the yearly curve.
+                    try:
+                        import development_authority as _da
+                        applied = _da.grant(player, attribute,
+                                            improvement, "practice")
+                    except Exception:
+                        applied = 0
                     if applied > 0:
                         skill_gains[attribute] = applied
 

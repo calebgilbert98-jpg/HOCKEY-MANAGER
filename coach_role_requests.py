@@ -87,7 +87,9 @@ def compliance_probability(coach: Any, player: Any, role: str) -> float:
 
 
 def request_role(coach: Any, team: Any, player: Any, role: str,
-                 rng: Optional[random.Random] = None) -> Dict[str, Any]:
+                 rng: Optional[random.Random] = None,
+                 journal_anchor: Any = None,
+                 date_str: str = "") -> Dict[str, Any]:
     """GM asks the coach to use `player` in `role`. One standing
     request per player; a new ask replaces the old."""
     rng = rng or random
@@ -125,6 +127,15 @@ def request_role(coach: Any, team: Any, player: Any, role: str,
                               tone="up" if listened else "down")
         except Exception:
             pass
+    # Decision journal: agreed AND refused asks are both decisions.
+    # AI asks hold no league ref -> pending on the team, drained by
+    # the journal screen / save (decision_journal.drain_pending).
+    try:
+        import decision_journal as _dj
+        _dj.record_coach_request(journal_anchor, team, coach, player,
+                                 role, listened, p, date=date_str)
+    except Exception:
+        pass
     return {"listened": listened, "probability": round(p, 3),
             "text": text, "gm_trust": coach.gm_trust, "role": role}
 
