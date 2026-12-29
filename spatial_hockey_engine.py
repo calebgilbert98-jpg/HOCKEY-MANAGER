@@ -153,7 +153,7 @@ class SpatialHockeySim:
     GOALIE_POS_COEF = 0.02     # per ft off the shot line beyond 2.5 ft
     GOALIE_POS_LO = 0.94
     GOALIE_POS_HI = 1.14
-    CTX_PP = 1.55              # legacy 1.90 (double-counted seam/screen)
+    CTX_PP = 1.65              # PP quality priced ONCE here; shoot volume 2.1x (was 3.4x x 1.55 multi-priced)
     CTX_REBOUND = 1.44         # legacy 1.50
     CTX_ONE_TIMER = 1.4       # legacy 1.45
     CTX_RUSH = 1.21            # legacy 1.25
@@ -497,6 +497,30 @@ class SpatialHockeySim:
     def _penalty_side(self):
         act = self._active_pens()
         return act[0]["side"] if act else None
+    @staticmethod
+    def special_teams_shoot_mult(edge, prime=False, ahead=1, u=0.0):
+        """ONE special-teams shoot-decision pricing (PP parity lane).
+
+        Targets live in scoring_balance (PP conversion 0.225/opp,
+        SH ~0.012/PK opp -- the bulk prices). Spatial reaches them
+        by VOLUME: PP shoots more (quality priced once in xG via
+        CTX_PP, not again here at the old 3.4x), PK shoots almost
+        never except a true breakaway (prime, nobody ahead) --
+        clear/outlet is the PK decision. Old pricing multi-counted
+        PP (3.4x volume x 1.55 xG) yet PP% still trailed bulk,
+        while PK rushes converted at EV rates: SHG 0.297/tg vs
+        bulk ~0.03, PPG 0.422 vs bulk ~0.60 (n=32 paired seeds).
+        """
+        if edge > 0:
+            return 2.1
+        if edge < 0:
+            if prime and ahead == 0:
+                return 0.9   # breakaway: the real SH chance
+            if prime:
+                return 0.22
+            return 0.07
+        return 1.0
+
     def _team_name(self, side):
         return self.home_name if side == "home" else self.away_name
 
@@ -1259,6 +1283,12 @@ class SpatialHockeySim:
             # positional read rarely offers it in the OZ); support
             # arrives during the hold, then pass/shoot is re-read.
             opts = list(opts) + [("delay", 12.0, None)]
+        if _mp < 0 and u < 25 and not any(
+                n == "chip_out" for n, _, _ in opts):
+            # PK clear must be IN the choice set (positional reads
+            # often omit it in the DZ/NZ, leaving rush/shoot as the
+            # only priced exits -- the SHG volume root).
+            opts = list(opts) + [("chip_out", 14.0, None)]
         weighted = []
         for name, score, o in opts:
             w = math.exp(max(-30.0, min(30.0, score)) / 7.0)
@@ -1275,7 +1305,7 @@ class SpatialHockeySim:
                         and self._gain_kind == "pass"
                         and self.t - self._gain_t < 1.2):
                     w *= 1.7
-                if _mp > 0: w *= 3.4  # PP: shoot through traffic
+                if _mp > 0: w *= self.special_teams_shoot_mult(_mp, _prime, ahead, u)
                 if _mp > 0 and self.PPAG_PP_SETUP_V2:
                     # P: PP quality mix -- seam/slot looks shoot,
                     # static point looks move it (freeze/clear bait).
@@ -1287,8 +1317,9 @@ class SpatialHockeySim:
                         w *= self.PP_SLOT_SHOOT_W
                 if opp_goalie_out: w *= 2.5
                 # Goal-shape solo-attempt pricing (see _solo above).
-                if _mp < 0 and u < 55 and not _prime:
-                    w *= 0.45  # PK: clear/outlet, don't rush solo
+                if _mp < 0:
+                    w *= self.special_teams_shoot_mult(
+                        _mp, _prime, ahead, u)
                 elif opp_goalie_out and u < 25 and _solo:
                     w *= 0.45  # EN: carry/pass to seal, not length solo
                 elif (u > 25 and _solo and not _prime and _mp >= 0
@@ -1312,8 +1343,6 @@ class SpatialHockeySim:
                     w *= 0.30  # PS: wait for screen arrival
                 elif _gs_mode == "ps_seq":
                     w *= 0.45  # PS: partner open, move it D-to-D
-                if _mp < 0 and ahead >= 1 and u < 40 and not _prime:
-                    w *= 0.55  # PK vs a set defender: clear, don't solo
             elif name == "dump_in":
                 w *= 0.78
                 if u < -2 or u > 32: continue
@@ -1359,8 +1388,8 @@ class SpatialHockeySim:
                 if _loose_touch:
                     w *= (self.LOOSE_PASS_W if self.PPAG_SUPPORT_V2
                           else 1.35)
-                if _mp > 0 and u > 25 and self.PPAG_PP_SETUP_V2:
-                    w *= self.PP_PASS_W  # P: PP seam setup touches
+                if _mp > 0 and u > 25:
+                    w *= 1.25  # PP seam setup touch (PPA/PPG parity)
                 if _gs_seq:
                     w *= 1.5  # C: D-to-D/seam second touch
                 if _gs_mode in ("atf_feed", "fs_feed"):
@@ -1376,7 +1405,7 @@ class SpatialHockeySim:
             elif name == "chip_out":
                 pk = _mp < 0
                 if not (pk or pressure < 6 or c.fatigue > 0.8): continue
-                w *= 4.0 if pk else 0.16  # PK clear-first (goal-shape)
+                w *= 10.0 if pk else 0.16  # PK clear-first (PP parity)
             elif name == "carry_out":
                 if _mp > 0: w *= 1.8
             elif name in ("carry_wide", "wheel", "cut_middle"):
@@ -1385,9 +1414,7 @@ class SpatialHockeySim:
                     w *= 3.2  # PP entry: carry with numbers
                 if -25 < u < 25 and not lane_closed: w *= 1.45
                 if pressure < 6: w *= 0.55
-                if _mp < 0 and u < 0: w *= 0.55  # PK solo rush (goal-shape)
-                if _mp < 0 and ahead >= 1 and u < 40:
-                    w *= 0.55  # PK carry into a set defender
+                if _mp < 0: w *= 0.30  # PK: clear/outlet, no solo rush
             if late_tied:
                 if name in ("shoot", "cut_middle"):
                     w *= 0.55

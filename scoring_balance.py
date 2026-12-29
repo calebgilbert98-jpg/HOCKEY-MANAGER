@@ -426,6 +426,14 @@ LIGHTWEIGHT_PP_OPP_WEIGHTS = [3, 12, 26, 30, 18, 8, 2, 1]
 # vs season-form PPG/tg .610 -- split the forms, 0.25 -> 0.235.
 # Iter1 at 0.235: fresh PP still 23.2 -- 0.235 -> 0.225 iter2.
 LIGHTWEIGHT_PP_BASE_P = 0.225
+# Shared special-teams pricing targets (2026-12-28 PP parity lane):
+# ONE definition every generator prices toward. Bulk draws PPG at
+# PP_CONVERSION_TARGET_P per opportunity and allocates SH goals at
+# ~0.032/team-game over ~2.85 opps; spatial must reach the same
+# rates through decision pricing (PK clear-first volume, PP seam
+# quality), not a second conversion table.
+PP_CONVERSION_TARGET_P = LIGHTWEIGHT_PP_BASE_P
+SH_GOALS_PER_PK_OPP_TARGET = 0.012
 
 SCORING_PRESETS = (
     ("Low", 0.85),
