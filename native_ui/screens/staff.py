@@ -731,6 +731,7 @@ class StaffScreen(BaseScreen):
             item = layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()  # film-review: visible orphan becomes white top-level window
                 w.setParent(None)
             child_lay = item.layout()
             if child_lay is not None:

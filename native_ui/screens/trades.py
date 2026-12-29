@@ -917,7 +917,14 @@ class TradesScreen(BaseScreen):
             bar = QProgressBar()
             bar.setMaximum(1000)
             bar.setTextVisible(False)
-            bar.setFixedHeight(10)
+            bar.setFixedHeight(9)
+            # Tier-bar styling (base.py _tier_bar): surface track,
+            # coloured chunk; _render_bars recolours by balance.
+            bar.setStyleSheet(
+                f"QProgressBar{{background:{TOKENS['surface']};"
+                f"border:none;border-radius:4px;}}"
+                f"QProgressBar::chunk{{background:#64748b;"
+                f"border-radius:4px;}}")
             val = QLabel("")
             val.setFixedWidth(64)
             style_text(val, "muted", 11)
@@ -1377,6 +1384,9 @@ class TradesScreen(BaseScreen):
         form_it.setTextAlignment(Qt.AlignCenter)
         form_it.setForeground(QColor(TOKENS["muted"]))
         table.setItem(r, 7, form_it)
+        from .base import decorate_player_row, people_table_style
+        people_table_style(table)
+        decorate_player_row(table, r, p, 2, 3, 1)
 
     def _pick_row(self, table, r, pk):
         label = _pick_label(pk)
@@ -1857,8 +1867,30 @@ class TradesScreen(BaseScreen):
         mx = max(gv, pv, 1)
         self._give_bar.setValue(int(1000 * gv / mx) if gv else 0)
         self._get_bar.setValue(int(1000 * pv / mx) if pv else 0)
+        # Colour by balance, tier-bar style: the side getting more
+        # value reads green/gold, the overpaying side amber/red,
+        # an even deal cyan/blue. Plain default bars read as text.
+        if not gv and not pv:
+            give_col = get_col = "#64748b"
+        elif pv >= gv * 1.08:
+            give_col, get_col = "#3b82f6", TOKENS["good"]
+        elif gv >= pv * 1.08:
+            give_col = (TOKENS["danger"] if gv >= pv * 1.3
+                        else TOKENS["warn2"])
+            get_col = "#06b6d4"
+        else:
+            give_col, get_col = "#06b6d4", "#22c55e"
+        for bar, col in ((self._give_bar, give_col),
+                         (self._get_bar, get_col)):
+            bar.setStyleSheet(
+                f"QProgressBar{{background:{TOKENS['surface']};"
+                f"border:none;border-radius:4px;}}"
+                f"QProgressBar::chunk{{background:{col};"
+                f"border-radius:4px;}}")
         self._give_val_lbl.setText(f"{gv} pts" if gv else "—")
         self._get_val_lbl.setText(f"{pv} pts" if pv else "—")
+        style_text(self._give_val_lbl, give_col, 11, 700)
+        style_text(self._get_val_lbl, get_col, 11, 700)
         return gv, pv
 
     def _evaluate(self):

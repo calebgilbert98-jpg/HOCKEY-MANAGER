@@ -506,6 +506,8 @@ class StatsScreen(BaseScreen):
         # stretch-last gave Value the whole slack, Holder truncated).
         t.horizontalHeader().setMinimumSectionSize(70)
         t.horizontalHeader().setToolTip("Click a column header to sort.")
+        from .base import people_table_style
+        people_table_style(t)
         t.cellClicked.connect(self._on_cell_clicked)
         t._row_players = {}  # row -> player object for click navigation
         # Beta10: headers sort (numeric-aware via SortItem). Sorting
@@ -802,6 +804,9 @@ class StatsScreen(BaseScreen):
             if r.get("player") is not None:
                 name_item.setData(Qt.UserRole + 7, r["player"])
             table.setItem(i, off, name_item)
+            if r.get("player") is not None:
+                from .base import decorate_player_row
+                decorate_player_row(table, i, r["player"], off, None, None)
             table._row_players[i] = r.get("player")
             for j, (key, _h, fmt) in enumerate(cols):
                 try:
@@ -1312,6 +1317,9 @@ class StatsScreen(BaseScreen):
             if r["player"] is not None:
                 nm_item.setData(Qt.UserRole + 7, r["player"])
             t.setItem(i, 1, nm_item)
+            if r.get("player") is not None:
+                from .base import decorate_player_row
+                decorate_player_row(t, i, r["player"], 1, None, None)
             t.setItem(i, 2, QTableWidgetItem(r["team"]))
             sc = SortItem(str(r["score"]), r["score"])
             sc.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -1393,6 +1401,9 @@ class StatsScreen(BaseScreen):
             if r.get("player") is not None:
                 nm_item.setData(Qt.UserRole + 7, r["player"])
             t.setItem(i, 0, nm_item)
+            if r.get("player") is not None:
+                from .base import decorate_player_row
+                decorate_player_row(t, i, r["player"], 0, None, None)
             t.setItem(i, 1, QTableWidgetItem(r["milestone"]))
             for j, k in enumerate(("current", "needed", "season"), start=2):
                 it = SortItem(str(r[k]), r[k])
@@ -1950,6 +1961,9 @@ class StatsScreen(BaseScreen):
                 if r.get("player") is not None:
                     nm_item.setData(Qt.UserRole + 7, r["player"])
                 t.setItem(i, 1, nm_item)
+            if r.get("player") is not None:
+                from .base import decorate_player_row
+                decorate_player_row(t, i, r["player"], 1, None, None)
                 t.setItem(i, 2, QTableWidgetItem(r["record"]))
                 for j, k in enumerate(("current", "target", "needed"),
                                       start=3):

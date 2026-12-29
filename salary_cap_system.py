@@ -825,6 +825,16 @@ def salary_prior_weight(player, perceiver_team=None) -> float:
 # ---------------------------------------------------------------------------
 GEN_PRICING_EXPAND = 1.08  # hub-footage lane C: undoes belief shrinkage now that the consensus eye is bias-free with viewings (the 2026-12-29 pricing-95 tail came from the old wide-noise eye, not the expansion)
 GEN_PAYROLL_TARGET_SCALE = 0.96
+# Fantasy-draft pool (2026-12-29 film census, seeds 42/7): priced to
+# real cap posture, the pool's drafted best-23 averaged $90.4M
+# against the $104M cap (max $99.1M, 0/32 over) -- the cap never
+# bound and every club finished ~$14M under. A fantasy start is an
+# even playing field with no dead cap, so its pool is shaped to a
+# flat near-cap payroll per club instead of real-life posture:
+# pool total ~= 32 x 95% of cap puts a drafted 23-man roster
+# ~$95M, close enough that cap pressure actually prices stars
+# against depth. Normal starts keep real posture untouched.
+FANTASY_POOL_PAYROLL_TARGET_FRAC = 0.95
 
 
 def _pedigree_adj(player) -> float:
@@ -1035,12 +1045,17 @@ def generation_band_ceiling(pricing) -> int:
     return 3_000_000
 
 
-def _reprice_roster(team) -> None:
+def _reprice_roster(team, fantasy_draft=False) -> None:
     roster = list(getattr(team, "roster", None) or [])
     rows = [(p, _gen_contract_terms(p)) for p in roster]
     if not rows:
         return
-    target = _public_payroll_target(team)
+    if fantasy_draft:
+        # Even-field pool: flat near-cap target for every club (see
+        # FANTASY_POOL_PAYROLL_TARGET_FRAC), no real-life posture.
+        target = int(DEFAULT_CAP * FANTASY_POOL_PAYROLL_TARGET_FRAC)
+    else:
+        target = _public_payroll_target(team)
     if target is None:
         # Unknown/synthetic club: no public posture exists, preserve
         # its current payroll total (first-pass behaviour). Generated
@@ -1161,20 +1176,23 @@ def _reprice_roster(team) -> None:
 
 
 def apply_generation_perceived_salaries(teams, free_agents=None,
-                                        draft_prospects=None) -> None:
+                                        draft_prospects=None,
+                                        fantasy_draft=False) -> None:
     """Price every day-one contract from perceived/public inputs.
 
-    NHL roster (rescaled to public club posture), org AHL/prospect
-    pools, free agents and draft prospects (raw perceived). Talent
-    quotas are untouched -- this runs after assembly/rarity and
-    reads no sealed truth beyond the scout-belief channel itself.
-    Raises on failure so the generation call site can log it rather
-    than silently leaving truth-priced deals in place."""
+    NHL roster (rescaled to public club posture, or to the flat
+    near-cap fantasy-pool target when ``fantasy_draft``), org
+    AHL/prospect pools, free agents and draft prospects (raw
+    perceived). Talent quotas are untouched -- this runs after
+    assembly/rarity and reads no sealed truth beyond the
+    scout-belief channel itself. Raises on failure so the
+    generation call site can log it rather than silently leaving
+    truth-priced deals in place."""
     for team in teams or []:
         if getattr(team, "league_name", "") not in (
                 "", "National Hockey League"):
             continue
-        _reprice_roster(team)
+        _reprice_roster(team, fantasy_draft=fantasy_draft)
         for p in list(getattr(team, "ahl_roster", None) or []):
             t = _gen_contract_terms(p, "AHL_VETERAN")
             _assign_gen_contract(p, t, t[1])

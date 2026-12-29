@@ -63,30 +63,65 @@ _WEIGHTS = {
 
 def _roll_ambition(player) -> str:
     """Seed ambition from career stage + personality, the way real players
-    sort themselves: kids want ice, primes want money/cups, vets chase."""
+    sort themselves: kids want ice, primes want money/cups, vets chase.
+
+    PD-09: one weighted roll. The old stacked pre-rolls (star 30%
+    cup/money, then blend, then an age table already 62% cup/money
+    in prime years, home/stability reachable only through loyalty
+    gates) compounded to cup+money = 67-70% of the fantasy top 100
+    vs 47% overall -- top rows all read the same. Base weights by
+    career stage now give every ambition a real share at every age
+    (home included), and talent/personality/loyalty apply as
+    multiplicative leans on top: stars still sort toward cup/money,
+    just not to the exclusion of role, stability, or home.
+    """
     age = int(getattr(player, "age", 27) or 27)
     controversy = int(getattr(player, "controversy", 0) or 0)
     loyalty = int(getattr(player, "loyalty", 50) or 50)
-    r = random.random()
+    try:
+        ovr = float(player.overall_rating())
+    except Exception:
+        ovr = 65.0
+    blend = str(getattr(player, "personality_blend", "") or "")
     if age <= 24:
         # kids want opportunity first, then the bag
-        if r < 0.45: return AMBITION_ICE
-        if r < 0.70: return AMBITION_MONEY
-        if r < 0.85: return AMBITION_CUP
-        return AMBITION_STABILITY
-    if age <= 30:
-        if controversy >= 60 and r < 0.55: return AMBITION_MONEY
-        if r < 0.35: return AMBITION_MONEY
-        if r < 0.62: return AMBITION_CUP
-        if r < 0.77: return AMBITION_ICE
-        if loyalty >= 65: return AMBITION_STABILITY
-        return AMBITION_HOME if r < 0.90 else AMBITION_STABILITY
-    # 31+: the window is closing
-    if r < 0.45: return AMBITION_CUP
-    if r < 0.65: return AMBITION_STABILITY
-    if r < 0.78: return AMBITION_MONEY
-    if r < 0.90: return AMBITION_HOME
-    return AMBITION_ICE
+        w = {AMBITION_ICE: 38.0, AMBITION_MONEY: 24.0,
+             AMBITION_CUP: 16.0, AMBITION_STABILITY: 12.0,
+             AMBITION_HOME: 10.0}
+    elif age <= 30:
+        w = {AMBITION_MONEY: 27.0, AMBITION_CUP: 24.0,
+             AMBITION_STABILITY: 19.0, AMBITION_ICE: 16.0,
+             AMBITION_HOME: 14.0}
+    else:
+        # 31+: the window is closing
+        w = {AMBITION_CUP: 34.0, AMBITION_STABILITY: 24.0,
+             AMBITION_MONEY: 16.0, AMBITION_HOME: 16.0,
+             AMBITION_ICE: 10.0}
+    # Talent/role lean: a lean, never a lock.
+    if ovr >= 86 and age >= 25:
+        w[AMBITION_CUP] *= 1.35; w[AMBITION_MONEY] *= 1.25
+        w[AMBITION_ICE] *= 0.75
+    elif ovr >= 82 and age >= 25:
+        w[AMBITION_CUP] *= 1.2; w[AMBITION_MONEY] *= 1.15
+        w[AMBITION_ICE] *= 0.85
+    elif ovr <= 62 and age >= 25:
+        w[AMBITION_ICE] *= 1.5; w[AMBITION_STABILITY] *= 1.2
+        w[AMBITION_CUP] *= 0.7
+    if blend in ("showman", "volatile"):
+        w[AMBITION_MONEY] *= 1.5; w[AMBITION_HOME] *= 0.8
+    elif blend == "tough_sell":
+        w[AMBITION_MONEY] *= 1.25; w[AMBITION_STABILITY] *= 0.8
+    elif blend in ("quiet", "professional"):
+        w[AMBITION_STABILITY] *= 1.3
+        if loyalty >= 65:
+            w[AMBITION_STABILITY] *= 1.25
+    if controversy >= 60:
+        w[AMBITION_MONEY] *= 1.4; w[AMBITION_STABILITY] *= 0.75
+    if loyalty >= 75:
+        w[AMBITION_STABILITY] *= 1.4; w[AMBITION_HOME] *= 1.2
+    elif loyalty <= 35:
+        w[AMBITION_MONEY] *= 1.2; w[AMBITION_STABILITY] *= 0.7
+    return random.choices(list(w), weights=list(w.values()))[0]
 
 
 def ensure_decision_fields(player) -> None:
@@ -109,23 +144,26 @@ def seed_identity_fields(players) -> int:
 
     Established/fantasy pools bypassed draft-prospect generation, so
     controversy stayed at the dataclass 0 ("Model professional" for
-    everyone) and ambition stayed empty. Personality is dealt from
-    existing traits (no trait reshaping / rating change), then ambition
-    rolls from age/personality/loyalty. Idempotent: locked
-    base_controversy and valid ambition are never re-dealt.
+    everyone) and ambition stayed empty. Single identity source
+    (PD-08 integration): undealt players get the same personality
+    blend generation deals (deal_generation_blend), not a second
+    controversy-only path; ambition rolls from age/personality/
+    loyalty/talent. Idempotent: locked base_controversy and valid
+    ambition are never re-dealt, so database-generated players
+    (already dealt at creation) pass through untouched.
     """
     try:
-        import reputation_system as _rs
+        from generation_diversity import deal_personality as _deal
     except Exception:
-        _rs = None
+        _deal = None
     seen, seeded = set(), 0
     for player in players or []:
         if id(player) in seen:
             continue
         seen.add(id(player))
         try:
-            if _rs is not None:
-                _rs.generate_personality(player)
+            if _deal is not None:
+                _deal(player)
             ensure_decision_fields(player)
             seeded += 1
         except Exception:

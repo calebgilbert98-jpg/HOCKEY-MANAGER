@@ -26,17 +26,52 @@ Game methods used (all real, same as the web bridge called):
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QAbstractItemView, QComboBox, QListWidget, QListWidgetItem,
-    QFrame, QMessageBox, QPushButton, QScrollArea,
+    QFrame, QMessageBox, QProgressBar, QPushButton, QScrollArea,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
-from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
+from .base import (BaseScreen, clear_layout, people_panel,
                    soul_hero, team_accent, user_team)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
-from native_ui.theme import style_text
+from native_ui.theme import TOKENS, style_text
+
+
+def _coloured_bar_panel(title, rows, accent):
+    """rows: [(label, value, vmax, right_text, colour)] -> coloured
+    QProgressBar rows, styled like base.py _tier_bar (surface track,
+    coloured chunk, coloured value) instead of the single-accent
+    QFrame bars. Local copy: base.py is another lane's file. Colour
+    is semantic here: green = healthy/surplus, amber = tight,
+    red = over/short, blue/cyan = neutral reference."""
+    frame = QFrame(); frame.setObjectName("panel")
+    frame.setStyleSheet(
+        f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(5)
+    head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+    lay.addWidget(head)
+    for label, value, vmax, right, colour in rows:
+        h = QHBoxLayout(); h.setSpacing(8)
+        ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600)
+        ll.setMinimumWidth(110); h.addWidget(ll)
+        frac = (max(0.0, min(1.0, float(value) / float(vmax)))
+                if vmax else 0.0)
+        bar = QProgressBar(); bar.setRange(0, 1000)
+        bar.setValue(int(frac * 1000)); bar.setTextVisible(False)
+        bar.setFixedHeight(9)
+        bar.setStyleSheet(
+            f"QProgressBar{{background:{TOKENS['surface']};border:none;"
+            f"border-radius:4px;}}QProgressBar::chunk{{background:"
+            f"{colour};border-radius:4px;}}")
+        h.addWidget(bar, 1)
+        rl = QLabel(str(right)); style_text(rl, colour, 12, 700)
+        h.addWidget(rl)
+        lay.addLayout(h)
+    lay.addStretch()
+    return frame
 
 
 # ---------------------------------------------------------------------------
@@ -570,7 +605,8 @@ class _AddPlayersDialog(QDialog):
             item.setData(Qt.UserRole, _pid(p))
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Unchecked)
-            self._list.addItem(item)
+            from .base import add_people_item
+            add_people_item(self._list, item, p)
         self._list.blockSignals(False)
 
     def _on_check(self, item):
@@ -786,7 +822,9 @@ class TradeBlockScreen(BaseScreen):
                 f"{_player_ovr(p)} OVR  {_player_name(p)}  ·  "
                 f"{_pos_str(p)} · Age {age} · {_fmt_money(sal)}")
             item.setData(Qt.UserRole, _pid(p))
-            self._block_list.addItem(item)
+            from .base import add_people_item
+            add_people_item(self._block_list, item, p,
+                            badge=_fmt_money(sal))
         # Empty block: cap the list so context panels take the space
         # instead of a 70% void under one hint row.
         self._block_list.setMaximumHeight(
@@ -898,14 +936,23 @@ class TradeBlockScreen(BaseScreen):
         cap_col = QWidget(); cl = QVBoxLayout(cap_col)
         cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(4)
         if cap and cap.get("cap"):
-            cl.addWidget(bar_panel(
+            _committed_frac = (float(cap.get("total", 0) or 0)
+                               / float(cap["cap"]))
+            cl.addWidget(_coloured_bar_panel(
                 "Cap picture",
                 [("Committed", cap.get("total", 0), cap["cap"],
-                  _fmt_money(cap.get("total", 0))),
+                  _fmt_money(cap.get("total", 0)),
+                  TOKENS["danger"] if _committed_frac > 0.97 else
+                  TOKENS["warn2"] if _committed_frac > 0.88 else
+                  "#06b6d4"),
                  ("Space", max(0, cap.get("space", 0)), cap["cap"],
-                  _fmt_money(cap.get("space", 0))),
+                  _fmt_money(cap.get("space", 0)),
+                  TOKENS["danger"] if cap.get("over_cap") else
+                  TOKENS["good"]),
                  ("Floor", cap.get("floor", 0), cap["cap"],
-                  _fmt_money(cap.get("floor", 0)))], accent))
+                  _fmt_money(cap.get("floor", 0)),
+                  TOKENS["danger"] if cap.get("under_floor") else
+                  "#3b82f6")], accent))
         cl.addWidget(people_panel(
             "Top cap hits",
             [(pl, _fmt_money(_player_salary(pl)))
@@ -932,18 +979,24 @@ class TradeBlockScreen(BaseScreen):
                 (names[g], d["nhl"],
                  max(d["spots"], d["nhl"], 1),
                  f"{d['nhl']}/{d['spots']} {tag} · {d['ahl']} AHL · "
-                 f"{d['avg_ovr']} avg"))
+                 f"{d['avg_ovr']} avg",
+                 TOKENS["good"] if diff > 0 else
+                 TOKENS["danger"] if diff < 0 else "#06b6d4"))
         pc = ctx.get("pos_counts", {})
-        pos_rows = [(pos, pc.get(pos, 0),
-                     max(1, max(pc.values()) if pc else 1),
-                     str(pc.get(pos, 0)))
+        _pos_max = max(1, max(pc.values()) if pc else 1)
+        pos_rows = [(pos, pc.get(pos, 0), _pos_max,
+                     str(pc.get(pos, 0)),
+                     "#e8b34b" if pc.get(pos, 0) >= _pos_max else
+                     "#22c55e" if pc.get(pos, 0) >= 0.66 * _pos_max else
+                     "#06b6d4" if pc.get(pos, 0) >= 0.4 * _pos_max else
+                     "#64748b")
                     for pos in ("C", "LW", "RW", "LD", "RD", "G")]
         depth_col = QWidget(); dl = QVBoxLayout(depth_col)
         dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(4)
         bars_row = QHBoxLayout(); bars_row.setSpacing(8)
-        bars_row.addWidget(bar_panel("Positional depth", depth_rows,
+        bars_row.addWidget(_coloured_bar_panel("Positional depth", depth_rows,
                                      accent), 1)
-        bars_row.addWidget(bar_panel("By position", pos_rows,
+        bars_row.addWidget(_coloured_bar_panel("By position", pos_rows,
                                      accent), 1)
         dl.addLayout(bars_row)
         weakest = min(ctx["depth"].items(),
@@ -1302,7 +1355,15 @@ class TradeBlockScreen(BaseScreen):
             if status != "Open":
                 bits.append(f"[{status}]")
             item = QListWidgetItem(" ".join(b for b in bits if b))
-            self._interest_list.addItem(item)
+            _idx = self._player_index()
+            _pl = _idx.get(str(r.get("player_id") or "")) or \
+                _idx.get(r.get("player") or "")
+            if _pl is not None:
+                from .base import add_people_item
+                add_people_item(self._interest_list, item, _pl,
+                                badge=f"{r.get('team','')} wants him")
+            else:
+                self._interest_list.addItem(item)
 
     def _interest_row(self):
         row = self._interest_list.currentRow()
@@ -1429,7 +1490,15 @@ class TradeBlockScreen(BaseScreen):
             item = QListWidgetItem(
                 f"{d['player']}  ·  {d['position']} · {d['overall']} OVR  "
                 f"({d['team']})")
-            self._others_list.addItem(item)
+            _idx = self._player_index()
+            _pl = _idx.get(str(d.get("player_id") or "")) or \
+                _idx.get(d.get("player") or "")
+            if _pl is not None:
+                from .base import add_people_item
+                add_people_item(self._others_list, item, _pl,
+                                team_name=d.get("team", ""))
+            else:
+                self._others_list.addItem(item)
 
     def _on_express(self):
         row = self._others_list.currentRow()

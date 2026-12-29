@@ -554,6 +554,110 @@ def _report_grade(report) -> str:
     return _norm_grade(getattr(report, "scouted_potential", None))
 
 
+# ---------------------------------------------------------------------------
+# Age-aware veteran potential (fantasy-pool film, 2026-12-29)
+# ---------------------------------------------------------------------------
+# A 27+ player's remaining ceiling is roughly the player he already
+# is, declining with age -- not the prospect upside his dealt grade
+# may still carry. Generation dealt veterans a low rolled grade then
+# truthful-bumped it to cover current overall, and rarity
+# normalization later scaled 90+ stars down to 84-89 without
+# re-dealing the grade, so the top of the fantasy board read A+ for
+# most veterans (85+ OVR veterans: ~half to two-thirds A+). The band
+# below maps a remaining-ceiling overall to a grade monotonically
+# (the grade_cap table is not monotonic in ladder order: B+ caps at
+# 85, A- at 84), and the headroom over current overall shrinks with
+# age. Prospects (<27) keep their upside untouched.
+#
+# Fog safety: the cap is computed from the perceiver's belief
+# overall (belief_overall -- own players exact, everyone else the
+# JPA-shrunk read already shown as his OVR estimate), never from
+# sealed truth directly, and it only ever caps a grade DOWN: a
+# scout who believes less than the band keeps his lower read.
+
+_POT_LADDER = ("F", "D", "D+", "C-", "C", "C+", "B-", "B", "B+",
+               "A-", "A", "A+")
+# (remaining-ceiling floor, grade), best first.
+_VETERAN_CEILING_BANDS = (
+    (89.0, "A+"), (87.0, "A"), (85.0, "A-"), (83.0, "B+"),
+    (81.0, "B"), (79.0, "B-"), (77.0, "C+"), (74.0, "C"),
+    (71.0, "C-"), (68.0, "D+"), (64.0, "D"),
+)
+VETERAN_POT_AGE = 27
+
+
+def _veteran_headroom(age, goalie=False) -> float:
+    """Ceiling headroom over current overall, declining with age.
+
+    Goalies resolve two years later (potential_bands growth end
+    28 vs 26), so their clock runs two years behind."""
+    a = int(age) - (2 if goalie else 0)
+    if a <= 27:
+        return 1.0
+    if a <= 29:
+        return 0.0
+    if a <= 31:
+        return -1.0
+    if a <= 33:
+        return -2.0
+    if a <= 34:
+        return -3.0
+    return -4.0
+
+
+def _is_goalie_player(player) -> bool:
+    pos = str(getattr(getattr(player, "primary_position", None),
+                      "value", "") or "").strip().upper()
+    return pos in ("G", "GOALIE")
+
+
+def veteran_ceiling_grade(age, overall, goalie=False) -> str:
+    """Grade for a veteran's remaining ceiling at ``overall``.
+
+    The one band table generation assignment and perceived-grade
+    capping share, so source and display can never disagree."""
+    ceiling = float(overall) + _veteran_headroom(age, goalie)
+    for floor, grade in _VETERAN_CEILING_BANDS:
+        if ceiling >= floor:
+            return grade
+    return "F"
+
+
+def age_aware_potential_grade(player, grade, team=None,
+                              belief_ovr=None) -> str:
+    """Cap ``grade`` at the veteran ceiling band for age 27+.
+
+    ``belief_ovr`` lets a caller that already holds the perceiver's
+    belief overall (or generation, which knows the dealt overall)
+    pass it in; otherwise the perceiver's belief_overall is read.
+    Under-27 and unknown grades pass through unchanged."""
+    g = _norm_grade(grade)
+    if not g or player is None:
+        return g
+    try:
+        age = int(getattr(player, "age", 0) or 0)
+    except (TypeError, ValueError):
+        return g
+    if age < VETERAN_POT_AGE:
+        return g
+    if belief_ovr is None:
+        try:
+            belief_ovr = float(belief_overall(player, team=team))
+        except Exception:
+            _logger.exception(
+                "age_aware_potential_grade: belief failed for %s; "
+                "using prior centre", getattr(player, "full_name", "?"))
+            try:
+                belief_ovr = float(belief_prior_mu(player))
+            except Exception:
+                return g
+    cap_grade = veteran_ceiling_grade(
+        age, belief_ovr, goalie=_is_goalie_player(player))
+    if _POT_LADDER.index(g) <= _POT_LADDER.index(cap_grade):
+        return g
+    return cap_grade
+
+
 def perceived_potential_grade(player, team=None, report=None,
                               perceiver_key=None) -> str:
     """The perceiving club's potential-grade belief for ``player``.
@@ -563,34 +667,39 @@ def perceived_potential_grade(player, team=None, report=None,
     a GM identity's team_name when no team object is at hand). With no
     perceiver at all this is the public consensus grade. Never the
     sealed true grade; "" when no grade is known anywhere.
+
+    Whichever source wins, a 27+ player's grade is capped at his
+    age-aware remaining-ceiling band (age_aware_potential_grade):
+    veterans do not carry prospect upside, whatever grade an old
+    save or another generation path dealt them.
     """
+    g = ""
     try:
         g = _report_grade(report)
-        if g:
-            return g
-        if team is not None and not isinstance(team, str):
+        if not g and team is not None and not isinstance(team, str):
             try:
                 reports = getattr(team, "scouting_reports", None) or {}
                 g = _report_grade(reports.get(getattr(player, "id", None)))
-                if g:
-                    return g
             except Exception:
                 _logger.exception(
                     "perceived_potential_grade: report lookup failed for %s",
                     getattr(player, "full_name", "?"))
-        key = (str(perceiver_key).strip() if perceiver_key
-               else perceiver_key_for_team(team))
-        if key:
-            beliefs = getattr(player, "scout_belief_grades", None) or {}
-            if isinstance(beliefs, dict):
-                g = _norm_grade(beliefs.get(key))
-                if g:
-                    return g
+        if not g:
+            key = (str(perceiver_key).strip() if perceiver_key
+                   else perceiver_key_for_team(team))
+            if key:
+                beliefs = getattr(player, "scout_belief_grades",
+                                  None) or {}
+                if isinstance(beliefs, dict):
+                    g = _norm_grade(beliefs.get(key))
     except Exception:
         _logger.exception(
             "perceived_potential_grade: belief lookup failed for %s; "
             "using public consensus", getattr(player, "full_name", "?"))
-    return _norm_grade(getattr(player, "potential_grade", ""))
+        g = ""
+    if not g:
+        g = _norm_grade(getattr(player, "potential_grade", ""))
+    return age_aware_potential_grade(player, g, team=team)
 
 
 def belief_overall_fail_closed(player, team=None, scout=None,

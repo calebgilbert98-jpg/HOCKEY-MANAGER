@@ -772,8 +772,14 @@ class PlayerGenerator:
         # is scenario. The blend gives every generated batch a real mix of
         # drama, temper, and difficulty instead of one flat type.
         try:
-            import reputation_system as _rs
-            _rs.deal_generation_blend(player)
+            # PD-09: deal_personality = blend + label spread.
+            from generation_diversity import deal_personality as _deal_pers
+            _deal_pers(player)
+        except Exception:
+            pass
+        try:
+            from player_decision import ensure_decision_fields as _edf
+            _edf(player)
         except Exception:
             pass
 

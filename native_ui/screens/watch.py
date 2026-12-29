@@ -4199,6 +4199,10 @@ class WatchScreen(BaseScreen):
                         # Store the player object for click-through.
                         item.setData(Qt.UserRole, s["player"])
                     tbl.setItem(i, j, item)
+                if s.get("player") is not None:
+                    from .base import decorate_player_row, people_table_style
+                    people_table_style(tbl)
+                    decorate_player_row(tbl, i, s["player"], 0, 1, None)
             # Click a player name to open their profile (web parity).
             tbl.cellClicked.connect(
                 lambda r, c, _t=tbl: self._box_player_click(_t, r, c))

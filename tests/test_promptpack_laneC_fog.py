@@ -70,7 +70,10 @@ def test_potential_grade_no_true_fallback():
     p = _player(potential_grade="", true_potential_grade="A+")
     assert aep._potential_grade(p) == ""
     assert dn._pot(p) == ""
-    p2 = _player(potential_grade="B", true_potential_grade="A+")
+    # Age 24: a 27+ grade is age-capped to his remaining-ceiling
+    # band (test_veteran_pot_salary_scale), which is not what this
+    # no-true-fallback pin is about.
+    p2 = _player(age=24, potential_grade="B", true_potential_grade="A+")
     assert aep._potential_grade(p2) == "B"
     assert dn._pot(p2) == "B"
 

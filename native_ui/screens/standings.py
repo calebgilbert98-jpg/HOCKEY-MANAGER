@@ -582,6 +582,7 @@ class StandingsScreen(BaseScreen):
             _w = _item.widget() if _item else None
             if _w:
                 lay.addWidget(_w)
+        pillbox.hide()  # film-review: visible orphan becomes white top-level window
         pillbox.setParent(None)
         pillbox.deleteLater()
 
@@ -742,6 +743,7 @@ class StandingsScreen(BaseScreen):
             _w = _item.widget() if _item else None
             if _w:
                 lay.addWidget(_w)
+        pillbox.hide()  # film-review: visible orphan becomes white top-level window
         pillbox.setParent(None)
         pillbox.deleteLater()
 
@@ -854,6 +856,7 @@ class StandingsScreen(BaseScreen):
             _w = _item.widget() if _item else None
             if _w:
                 lay.addWidget(_w)
+        pillbox.hide()  # film-review: visible orphan becomes white top-level window
         pillbox.setParent(None)
         pillbox.deleteLater()
 
