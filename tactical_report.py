@@ -743,28 +743,6 @@ def report_from_sim(sim, home_team, away_team, generator=None,
         focus_name=focus_name, date=date, commentary=commentary)
 
 
-def report_from_bulk(result, home_team, away_team, focus_name=None,
-                     date=None):
-    sides = (result or {}).get("sides") or {}
-    hn, an = _name(home_team), _name(away_team)
-    def stats(name):
-        side = sides.get(name)
-        return dict(getattr(side, "team_stats", {}) or {})
-    score = (result or {}).get("score") or (0, 0)
-    commentary = (result or {}).get("commentary")
-    if not commentary and (result or {}).get("events"):
-        try:
-            import commentary_micro_events as _cme_bulk_rep
-            commentary = _cme_bulk_rep.feed_summary(result["events"])
-        except Exception:
-            commentary = None
-    return build_report(home_team, away_team, score[0], score[1],
-                        stats(hn), stats(an),
-                        (result or {}).get("matchups") or [],
-                        generator="bulk", focus_name=focus_name, date=date,
-                        commentary=commentary)
-
-
 def report_from_game_result(result, focus_name=None):
     """Stored report if present; else rebuild from recorded team_stats."""
     stored = (result or {}).get("tactical_report")

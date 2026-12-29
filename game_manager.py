@@ -6151,19 +6151,19 @@ NHL League Office""",
                     try:
                         self._deadline_tick_activity(mgr, tick)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     if tick.get('expired'):
                         break
                 try:
                     self._close_trade_deadline(mgr)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     debug_print(f"[simulate_day] deadline clock drained "
                                 f"headless ({_ticks} ticks, "
                                 f"date={self.current_date})")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 return False
             tick = mgr.advance_clock()
             # Instant AI answers: any due negotiations resolve right now.
@@ -6186,13 +6186,13 @@ NHL League Office""",
             try:
                 self._refresh_dashboard()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 dl = self.open_windows.get('trade_deadline')
                 if dl is not None and dl.winfo_exists():
                     dl.refresh()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return True
 
     def _maybe_send_cup_recap(self) -> bool:
@@ -6232,7 +6232,7 @@ NHL League Office""",
                 for hit in _ms.check_hits(getattr(self, "league", None), watches):
                     _ms.record_milestone_hit(self, hit)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _milestone_pregame(self, todays_games):
             """One milestone scan per day + pre-game presentation.
@@ -6293,13 +6293,13 @@ NHL League Office""",
                     except Exception:
                         continue
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Bucket 4: cross-season chase continuity -- "the chase resumes".
             try:
                 import milestones as _ms2
                 _ms2.carryover_chases(self)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _post_draft_season_beat(self):
             """Post the monthly draft build-up beat (Jan-Jun), once per month.
@@ -6335,10 +6335,10 @@ NHL League Office""",
                             "%s — %s" % (_beat.get('title', 'Draft'),
                                          _beat.get('text', '')))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 posted.add(key)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Rights-lifecycle flush: post + clear any collected messages.
             try:
                 _league = getattr(self, "league", None)
@@ -6347,13 +6347,13 @@ NHL League Office""",
                     try:
                         self.add_news(str(_m))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 try:
                     _live = getattr(_league, "rights_news", None)
                     if _live is not None:
                         del _live[:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Prospect junior/college award headlines (same pattern).
                 try:
                     _pmsgs = list(getattr(_league, "prospect_awards_news", None)
@@ -6362,12 +6362,12 @@ NHL League Office""",
                         try:
                             self.add_news("🏆 " + str(_m))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     _plive = getattr(_league, "prospect_awards_news", None)
                     if _plive is not None:
                         del _plive[:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Rivalry-review verdicts from end_of_season (same pattern).
                 try:
                     _rmsgs = list(getattr(_league, "rivalry_review_news", None)
@@ -6376,12 +6376,12 @@ NHL League Office""",
                         try:
                             self.add_news("⚔️ " + str(_m))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     _rlive = getattr(_league, "rivalry_review_news", None)
                     if _rlive is not None:
                         del _rlive[:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Staff breakthrough headlines (same pattern).
                 try:
                     _bmsgs = list(getattr(_league, "staff_breakthrough_news",
@@ -6390,12 +6390,12 @@ NHL League Office""",
                         try:
                             self.add_news("📈 " + str(_m))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     _blive = getattr(_league, "staff_breakthrough_news", None)
                     if _blive is not None:
                         del _blive[:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # ELC slide headlines (same pattern).
                 try:
                     _smsgs = list(getattr(_league, "elc_slide_news", None) or [])
@@ -6403,14 +6403,14 @@ NHL League Office""",
                         try:
                             self.add_news("📝 " + str(_m))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     _slive = getattr(_league, "elc_slide_news", None)
                     if _slive is not None:
                         del _slive[:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _process_daily_maintenance(self):
             """Process daily maintenance tasks with performance optimizations"""
@@ -6443,7 +6443,7 @@ NHL League Office""",
                 import ufa_consideration as _uc
                 _uc.tick_ufa_considerations(self, getattr(self, "league", None))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Eastside-style auto fillers (user side): release fill-ins no
             # longer needed and auto-summon any dressed-lineup shortfall, so
@@ -6460,7 +6460,7 @@ NHL League Office""",
                         _utm, league=getattr(self, "league", None),
                         app=self)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # AI roster safety net: every AI club maintains >=18 on NHL
             # roster. AI trades can leave rosters short; auto-recall best
@@ -6486,9 +6486,9 @@ NHL League Office""",
                                 _ahl.remove(_p)
                                 _roster.append(_p)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Narrative ledger clock: one cheap setup per day. Drives callback
             # cooldowns; season rollover prunes old low-weight events once.
@@ -6503,13 +6503,13 @@ NHL League Office""",
                             self.current_date >= _season_start:
                         _day = (self.current_date - _season_start).days
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 if _sy is not None and _led.season != _sy:
                     _led.advance_season(_sy)
                 else:
                     _led.set_clock(_sy, _day)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Practice fatigue recovery (P1): practice sessions accrue fatigue
             # on the shared player histories, but recover_fatigue had no live
@@ -6529,7 +6529,7 @@ NHL League Office""",
                         except Exception:
                             continue
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # R1 (roster limits): Dec-1 RFA ineligibility stamping + emergency
             # filler auto-release, league-wide. Guarded: never breaks the day.
@@ -6537,7 +6537,7 @@ NHL League Office""",
                 import roster_limits as _rl
                 _rl.daily_roster_tick(self)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Event-day hubs: prompt once per year when a tentpole day arrives.
             # (Entry draft is handled daily inside _check_for_event_day; it must
@@ -6583,23 +6583,15 @@ NHL League Office""",
                             _ss.cross_check(
                                 _ut, _pool, season=_season,
                                 date_str=_date_str, limit=8)
-                            _everyone = {}
-                            for _t2 in _teams:
-                                for _attr in ("roster", "ahl_roster",
-                                              "prospects"):
-                                    for _p in getattr(
-                                            _t2, _attr, None) or []:
-                                        _everyone.setdefault(
-                                            str(getattr(_p, "id", "")
-                                                or ""), _p)
-                            for _p in _pool:
-                                _everyone.setdefault(
-                                    str(getattr(_p, "id", "") or ""), _p)
+                            # Full observability index (FA/re-entry/
+                            # retired archive included): roster-only
+                            # grading lost exactly the busts.
                             _ss.grade_outcomes(
-                                _ut, _everyone, season=_season,
-                                date_str=_date_str)
+                                _ut, _ss.league_player_index(
+                                    self.league),
+                                season=_season, date_str=_date_str)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     for _t in _teams:
                         for _ev in _rs.check_steal_watch(_t, self.league,
                                                          _date_str):
@@ -6608,7 +6600,7 @@ NHL League Office""",
                                 try:
                                     self.add_news(_news)
                                 except Exception:
-                                    pass
+                                    _log.debug("suppressed exception", exc_info=True)
                         for _ev in _rs.check_sell_watch(_t, _teams,
                                                         self.league,
                                                         _date_str):
@@ -6617,9 +6609,9 @@ NHL League Office""",
                                 try:
                                     self.add_news(_news)
                                 except Exception:
-                                    pass
+                                    _log.debug("suppressed exception", exc_info=True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # AI arms race: clubs evaluate, renew and poach scouting staff
                 # twice a season. Reads improve only when the people improve.
                 if self.current_date.month in (1, 7):
@@ -6628,7 +6620,7 @@ NHL League Office""",
                         _as2.ai_scout_staff_review(
                             self.league, str(self.current_date))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             # Analytics storylines: mid-month (15th), season-aware, deduped,
             # significance-gated. The press reads the same numbers the
             # analytics department does -- but only the loud ones.
@@ -6643,7 +6635,7 @@ NHL League Office""",
                         _players, list(self.league.teams),
                         game_manager=self, limit=3)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             # Process scouting assignments - optimized to run every 3 days instead of daily
             if self.current_date.day % 3 == 0:  # Every 3 days
@@ -6653,13 +6645,13 @@ NHL League Office""",
                     scouting_mod.process_regional_scouting(self.game_manager
                                                            if hasattr(self, 'game_manager') else self)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     import scouting as _scouting_pro
                     _scouting_pro.process_pro_scouting(self.game_manager
                                                        if hasattr(self, 'game_manager') else self)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             # Process waivers - reduced frequency
             # Waiver clock: exactly 2 calendar days on the wire, as the UI
@@ -6684,7 +6676,7 @@ NHL League Office""",
                     if _wp.on_waivers and _wp.waiver_days > 0:
                         _wp.waiver_days -= 1
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if self.current_date.weekday() in [0, 3]:  # Monday and Thursday only
                 self.process_waivers()
 
@@ -6716,7 +6708,7 @@ NHL League Office""",
                         try:
                             self.league._waiver_camp_year = _mdate.year
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     _wl.process_ai_waivers(
                         self.league, app=self,
                         rng=getattr(self, "_rng", None), camp_cuts=_camp)
@@ -6756,7 +6748,7 @@ NHL League Office""",
                         _in_window = (_d(_sy, 10, 1) <= self.current_date
                                       <= _d(_sy + 1, 4, 20))
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 _bracket = getattr(getattr(self, "league", None),
                                    "playoff_bracket", None)
                 _playoffs_live = bool(
@@ -6786,9 +6778,9 @@ NHL League Office""",
                         try:
                             _ahl.simulate_ahl_standings_day(self.league)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Long-run bounds year-round (AHL window above is Oct-Apr;
             # Sep camp + July FA flood need enforcement too).
             try:
@@ -6803,7 +6795,7 @@ NHL League Office""",
                 import ahl_league as _ahl2b
                 _ahl2b.maybe_run_calder_cup(self.league, self.current_date)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # AHL UI story ecosystem: Calder Cup races, prospect watch,
             # Cinderella runs -- wired into the shared headline system.
             try:
@@ -6811,7 +6803,7 @@ NHL League Office""",
                 _ahln.maybe_fire_ahl_narratives(self, self.league,
                                                 self.current_date)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _process_todays_games(self, todays_games):
             """Process all games scheduled for today - OPTIMIZED"""
@@ -6915,7 +6907,7 @@ NHL League Office""",
                     try:
                         self._update_day_sim_overlay(False)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     use_game_viewer = self._ask_game_mode_dialog(home_team, away_team) == 'watch'
                     if not use_game_viewer:
                         # Quick Sim picked: re-show the toast for the rest of
@@ -6924,7 +6916,7 @@ NHL League Office""",
                         try:
                             self._update_day_sim_overlay(True, "Simulating games...")
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                 else:
                     use_game_viewer = False
                 if is_preseason:
@@ -6969,7 +6961,7 @@ NHL League Office""",
                             went_ot=_nwent_ot, roll_incidents=False,
                             deliver_headlines=True, game_date=game_date)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 else:
                     # FM-style pre-match team talk (interactive, skipped in bulk sim)
                     opponent = away_team if home_team == self.user_team else home_team
@@ -6999,7 +6991,7 @@ NHL League Office""",
                                 getattr(self, 'game_results', []))
                             _qs_adapted = opponent
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     # Standard full simulation for user games
                     # Standard full simulation for user games
                     # Narrative ledger: grudge-week presentation. (Skipped for
@@ -7043,7 +7035,7 @@ NHL League Office""",
                                     if _deliver_spec(self, _spec):
                                         _led.mark_referenced(_cand["id"])
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         self._grudge_week_market(game_date, home_team, away_team)
                     # Unified engine 2026-10-04: GameSim replaces AdvancedGameSim
                     from simulation import GameSim
@@ -7081,14 +7073,14 @@ NHL League Office""",
                             sim_engine.set_coach_instruction(
                                 self.user_team.team_name, _bundle_instruction)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     # Pregame ceremony (if one is queued): electric building via
                     # the atmosphere flag above, plus the room's one-game bump.
                     try:
                         import immortality as _im2
                         _im2.consume_ceremony(self, home_team, sim_engine)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     winner, loser, scores, events, notable_events = sim_engine.run()
                     # Career service time (waiver-exemption input). Preseason
                     # exhibitions don't count toward the 160-game threshold.
@@ -7096,7 +7088,7 @@ NHL League Office""",
                         self._credit_nhl_games_played(home_team, away_team,
                                                       preseason=is_preseason)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     # Narrative: the quick-sim never modeled fights/brawls, so
                     # roll them post-game through the shared incident module
                     # (same dice GameSim uses live); record the night's stories
@@ -7116,14 +7108,14 @@ NHL League Office""",
                                 roll_incidents=True, deliver_headlines=True,
                                 game_date=game_date)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     # Revert AI tactics + file tactical intel on the user's systems
                     if _qs_adapted is not None:
                         try:
                             from adaptive_rivals import revert_adaptation
                             revert_adaptation(_qs_adapted, _qs_plan)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         try:
                             import tactics as _tx
                             _uname = self.user_team.team_name
@@ -7139,7 +7131,7 @@ NHL League Office""",
                                                       _ugoals, _agoals,
                                                       _ushots or None, None)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     # S2-1: GameSim already wrote/flushed season stats
                     # live (GP/hits/goalie/...); the event pass would
                     # double-count (GP 38->79). Preseason: GameSim
@@ -7158,7 +7150,7 @@ NHL League Office""",
                         import headlines
                         headlines.drain_sim_headlines(self, sim_engine)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # Legacy events: permanent season memory for outdoor games.
                 if locals().get("_outdoor_info") is not None:
                     try:
@@ -7166,7 +7158,7 @@ NHL League Office""",
                         _ogr.record_outdoor_result(self, _outdoor_info,
                                                    scores[0], scores[1])
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # Media engine: post-game interviews, narratives, fines, beefs.
                 # (Not for preseason -- September hockey gets box scores only.)
                 # went_ot is computed up here (it used to be read before
@@ -7183,7 +7175,7 @@ NHL League Office""",
                             tonight_recorded=True)
                         media_engine.route_events(self, _mev, game_date)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # FM-style: board, profile, morale, post-match presser.
                 # (Not for preseason -- the board doesn't judge exhibitions.)
                 if not is_preseason:
@@ -7268,7 +7260,7 @@ NHL League Office""",
                     except Exception:
                         continue
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _simulate_playoff_day(self):
             """Advance one playoff day through the date-driven path.
@@ -7283,7 +7275,7 @@ NHL League Office""",
             try:
                 self._set_continue_feedback(True, "Simulating playoff games...")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 league = getattr(self, 'league', None)
                 bracket = getattr(league, 'playoff_bracket', None)
@@ -7295,7 +7287,7 @@ NHL League Office""",
                     try:
                         bracket.app = self
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 today = getattr(self, 'current_date', None)
                 # Normalize today to a date for comparison (save/load can leave
                 # datetime vs date mismatches that silently skip all games).
@@ -7304,7 +7296,7 @@ NHL League Office""",
                     if isinstance(today, _dt):
                         today = today.date()
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 _po_played = set()
                 _po_entries_today = 0
                 for entry in list(getattr(league, 'schedule', None) or []):
@@ -7346,7 +7338,7 @@ NHL League Office""",
                         self._process_injury_recovery(None)
                         self._process_suspension_service(None)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # A finished round publishes the next one (dynamic start:
                 # REST_DAYS after the last completed series). Idempotent --
                 # safe if the bracket window already advanced it. Only try
@@ -7360,27 +7352,27 @@ NHL League Office""",
                             getattr(s, 'is_complete', False) for s in _series):
                         bracket.advance_to_next_round(_cur)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Champion crowned -> Cup recap, then the offseason. The Cup
                 # is never skipped: no offseason before a champion.
                 if getattr(bracket, 'stanley_cup_champion', None) is not None:
                     try:
                         self._maybe_send_cup_recap()
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     try:
                         self._start_offseason()
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     return
                 try:
                     self.current_date += timedelta(days=1)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     self.game_manager.current_date = self.current_date
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Narrative ignition (Muck 2026-10-02): deliver the day's
                 # "Around the League" digest -- the top AI-game stories the
                 # user didn't see live.
@@ -7388,22 +7380,22 @@ NHL League Office""",
                     import league_digest as _ld
                     _ld.deliver_digest(self)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     if hasattr(self, 'dashboard') and hasattr(
                             self.dashboard, 'refresh_dashboard'):
                         self.dashboard.refresh_dashboard()
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     self.after_idle(self.update_all_views)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             finally:
                 try:
                     self._set_continue_feedback(False)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
     def _trim_history_logs(self):
             """Bound game_results/news_log so saves and scans stay O(season)."""
@@ -7424,7 +7416,7 @@ NHL League Office""",
                                    "shot_map", "detail"):
                             _r.pop(_k, None)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             if len(self.game_results) > \
                     self.RESULTS_HISTORY_CAP + self.RESULTS_TRIM_BATCH:
                 # Trim straight to the cap (not one batch): a loaded
@@ -7458,7 +7450,7 @@ NHL League Office""",
                 _ahl.prune_fa_pool(_lg)
                 _ahl.prune_staff_pool(_lg)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 import enhanced_practice_system as _eps
                 if _eps._SHARED_PLAYER_HISTORIES:
@@ -7474,7 +7466,7 @@ NHL League Office""",
                     _live.discard(None)
                     _eps.prune_practice_histories(_live)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Lane B RSS caps: bound append-only logs that have no
             # almanac/record reader (see constants). Almanac state
             # (league_history, retired_players, player season_history,
@@ -7517,10 +7509,10 @@ NHL League Office""",
                             if isinstance(e, dict)
                             and int(e.get("season", -1)) >= int(_sy)]
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             release_allocator_memory()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _playoffs_in_progress(self) -> bool:
         """True while a generated bracket is alive and uncrowned.
@@ -7556,7 +7548,7 @@ NHL League Office""",
                 if _has_series:
                     return True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Fallback: the original season-complete gate.
             if not self._check_season_complete():
                 return False
@@ -7585,11 +7577,11 @@ NHL League Office""",
             try:
                 self._simulate_playoffs_headless()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 self._maybe_send_cup_recap()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             if self._playoffs_complete():
                 self._start_offseason()
             else:
@@ -7598,7 +7590,7 @@ NHL League Office""",
                         "Playoff bracket could not complete headless; "
                         "day advance gated until resolved.")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
         elif getattr(self, '_bulk_simming', False):
             # Bulk sim: drive the bracket to completion automatically.
             self.open_playoffs_window()
@@ -7621,9 +7613,9 @@ NHL League Office""",
                 try:
                     self._maybe_send_cup_recap()
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             if self._playoffs_complete():
                 self._start_offseason()
         else:
@@ -7646,7 +7638,7 @@ NHL League Office""",
                     represent_dialog("playoffs_mode", "playoffs_mode_card",
                                      parent=self)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             elif getattr(self, '_playoffs_mode_deferred_year',
                          None) == season_year:
                 # Native-UI defer (Dev 2): the user dismissed the
@@ -7656,13 +7648,13 @@ NHL League Office""",
                 try:
                     self._playoffs_mode_deferred_year = None
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 _interactive = self._ask_playoffs_mode_dialog()
                 if _interactive is None:
                     try:
                         self._playoffs_mode_deferred_year = season_year
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 else:
                     _playoffs_mode_answer(
                         "playoffs_mode", "playoffs_mode_card",
@@ -7699,7 +7691,7 @@ NHL League Office""",
         try:
             self._conduct_vezina_vote()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Bank regular-season reputations before anything else touches stats.
         # (Has its own once-per-season guard; safe under the re-entry guard above.)
         # Never raises -- a reputation failure must not stall the season-end
@@ -7707,7 +7699,7 @@ NHL League Office""",
         try:
             self._update_player_reputations()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Wave B D48: season-end respect decay -- a season's dealings fade
         # toward each GM's stature-derived baseline (goodwill k=0.25,
         # forgiveness k=0.10). Fires once per season, under the guard above.
@@ -7715,7 +7707,7 @@ NHL League Office""",
             import reputation_system as _rs
             _rs.decay_gm_respect(getattr(self, "league", None))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Show season summary first (skip the modal dialog when bulk simming)
         if not getattr(self, '_bulk_simming', False):
             self._show_season_summary()
@@ -7784,7 +7776,7 @@ NHL League Office""",
                     try:
                         self._playoffs_mode_deferred_year = season_year
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 else:
                     _playoffs_mode_answer(
                         "playoffs_mode", "playoffs_mode_card",
@@ -7885,7 +7877,7 @@ NHL League Office""",
                         getattr(self, 'current_date', None)):
                     return None
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 # Pending wire resolves it -- not a hard block. The filler
                 # charge is excluded first (the league exception: emergency
@@ -7897,13 +7889,13 @@ NHL League Office""",
                     import ir_system as _irs
                     _ltir_relief = int(_irs.ltir_relief(team) or 0)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 if (int(compliance_charge(team)) - _filler_charge
                         <= int(bd.get("summer_ceiling", bd["cap"]))
                         + _ltir_relief):
                     return None
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             over = -bd["space"]
             detail = (f"Cap charge ${bd['total']/1e6:.2f}M is ${over/1e6:.2f}M over "
                       f"the ${bd['cap']/1e6:.2f}M cap "
@@ -8019,7 +8011,7 @@ NHL League Office""",
                 if _healed_ir:
                     _rl_ir.scrub_team_lineup(team)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             blocked = _irs.healed_ltir_blocked(team)
         except Exception:
             return None
@@ -8083,13 +8075,13 @@ NHL League Office""",
                 self.add_news(
                     f"LTIR auto-compliance: {'; '.join(msgs) or 'nothing to do'}")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return progressed
         except Exception as e:
             try:
                 self.add_news(f"LTIR auto-compliance failed: {e}")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return False
 
     def _report_ltir_stuck(self, team, stuck):
@@ -8124,7 +8116,7 @@ NHL League Office""",
                 except Exception:
                     continue
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _career_after_user_game(self, winner, loser, scores, home_team, away_team,
                                     went_ot: bool, sim_engine=None):
@@ -8290,7 +8282,7 @@ NHL League Office""",
                         "parked": bool(tt.get("parked", False)),
                     })
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             # Stale sessions (other dates) can never be resumed -- their game
             # is gone. Prune so the dict stays small and honest.
@@ -8303,7 +8295,7 @@ NHL League Office""",
                     if prev.get("answered"):
                         return float(prev.get("boost", 1.0))
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 return None
 
             prev_boost = _session_boost()
@@ -8338,14 +8330,14 @@ NHL League Office""",
                     return 1.0
                 self.wait_variable(wake)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             finally:
                 try:
                     if getattr(self, "_active_team_talk", None) is not None and \
                             self._active_team_talk.get("wake") is wake:
                         self._active_team_talk = None
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if getattr(self, "_team_talk_epoch", 0) != _epoch:
                 return None
             prev_boost = _session_boost()
@@ -8428,7 +8420,7 @@ NHL League Office""",
                             lotto_held.add(year)
                             league.lottery_held_years = sorted(lotto_held)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # International windows: Olympics (rosters announced Feb 9, medals
             # Feb 22 of Olympic years -- the NHL goes dark Feb 10-24 via the
@@ -8448,7 +8440,7 @@ NHL League Office""",
             try:
                 mgr.deadline_passed = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 from game_classes import EmailGenerator
                 email = EmailGenerator.create_league_announcement_email(
@@ -8470,7 +8462,7 @@ NHL League Office""",
                 import reputation_system as _rs
                 _rs.decay_gm_respect(getattr(self, "league", None))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _credit_nhl_games_played(self, home_team, away_team, preseason=False):
             """Career NHL GP counter: one credit per rostered player per
@@ -8487,9 +8479,9 @@ NHL League Office""",
                             _p.nhl_games_played = int(
                                 getattr(_p, "nhl_games_played", 0) or 0) + 1
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
     def _deadline_tick_activity(self, mgr, tick):
             """Real AI-vs-AI trades for one 30-minute deadline window, scaled
@@ -8551,7 +8543,7 @@ NHL League Office""",
                     "involved": (home_team.team_name, away_team.team_name),
                 })
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _dispatch_scout_value_tips(self):
             """Monthly pro-scout value reads -- for the USER and every AI GM.
@@ -8661,14 +8653,14 @@ NHL League Office""",
                                     s, team, "buy", tip["player"], date_str,
                                     reason=tip.get("reason", ""))
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                         for tip in sell_tips:
                             try:
                                 scout_mod.record_tip_call(
                                     s, team, "sell", tip["player"], date_str,
                                     reason=tip.get("reason", ""))
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                         # Tips are private to the club whose scout filed them --
                         # filed where the trade engine reads them, and shown on
                         # the scout's own staff card (open reads). They are
@@ -8708,7 +8700,7 @@ NHL League Office""",
                                        "risks": list(tip.get("risks", "") or []),
                                        "confidence": tip.get("confidence", "")}
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _find_inbox_player(self, data):
             """Locate a player referenced by an inbox action (id, then name)."""
@@ -8721,7 +8713,7 @@ NHL League Office""",
                     pools.append(list(getattr(t, "roster", []) or []))
                 pools.append(list(getattr(league, "free_agents", []) or []))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             for pool in pools:
                 for p in pool:
                     if pid and getattr(p, "id", None) == pid:
@@ -8780,7 +8772,7 @@ NHL League Office""",
                         try:
                             _aim._league_ref = getattr(_a, 'league', None)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         _n = _aim._enforce_salary_floor(
                             _t, _a.free_agents,
                             getattr(_a, 'current_date', None))
@@ -8814,7 +8806,7 @@ NHL League Office""",
                 if sim.get('use_game_viewer', False):
                     return 'watch'
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return 'ask'
 
     def _grudge_week_market(self, game_date, home_team, away_team):
@@ -8967,7 +8959,7 @@ NHL League Office""",
                         if not getattr(sim_engine, "_fights_total", 0):
                             sim_engine._fights_total = int(res.get("fights", 0))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # Drama layer: turn tonight's incidents into consequences --
                 # rivalry heat, headlines, DoPS fines, room morale, press
                 # hooks. Single consumer per game (fed only by rolled
@@ -8990,7 +8982,7 @@ NHL League Office""",
                         self, sim_engine, home_team, away_team,
                         (home_score, away_score), game_date, _ut, rivalries)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 if deliver_headlines and res.get("stories"):
                     try:
                         from headlines import deliver_spec as _deliver_spec
@@ -9007,7 +8999,7 @@ NHL League Office""",
                                 "epithet": _st.get("epithet", ""),
                             })
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 elif res.get("stories"):
                     # Narrative ignition (Muck 2026-10-02): AI-game stories
                     # don't vanish anymore -- they accumulate for the end-of-day
@@ -9016,7 +9008,7 @@ NHL League Office""",
                         import league_digest as _ld
                         _ld.collect_game_stories(self, res["stories"])
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 return res
             except Exception:
                 return {}
@@ -9035,7 +9027,7 @@ NHL League Office""",
                     try:
                         career.board.auto_expectation(strength)
                     except AttributeError:
-                        pass  # SimpleNamespace board in headless mode
+                        _log.debug("suppressed exception", exc_info=True)  # SimpleNamespace board in headless mode
                     ages = [getattr(p, "age", 27) or 27
                             for p in (getattr(team, "roster", []) or [])]
                     avg_age = sum(ages) / len(ages) if ages else 27.0
@@ -9116,7 +9108,7 @@ NHL League Office""",
                                     if team == self.user_team:
                                         weekly_rate *= self.career.training.weekly_effects()["development_mult"]
                                 except Exception:
-                                    pass
+                                    _log.debug("suppressed exception", exc_info=True)
 
                                 # Apply development to attributes based on player age and stage.
                                 # The age gates slide with the player's development arc
@@ -9215,7 +9207,7 @@ NHL League Office""",
                 try:
                     date_str = self.current_date.isoformat()
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 for team in teams:
                     try:
                         # Multiplayer parity: a club run by a remote human gets
@@ -9228,7 +9220,7 @@ NHL League Office""",
                                 import game_classes as _gc
                                 _human = bool(_gc.is_human_managed(team))
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                         if _human:
                             _urt = _dr.user_room_politics_tick(
                                 team, date_str=date_str, league=league)
@@ -9245,14 +9237,14 @@ NHL League Office""",
                                         self._alert_coach_hot_seat(
                                             team, _hs, date_str)
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                         else:
                             _dr.ai_room_politics_tick(
                                 team, date_str=date_str, league=league, app=self)
                     except Exception:
                         continue
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _alert_coach_hot_seat(self, team, hot, date_str):
         """Surface the coach hot-seat flag to the human GM (S3: this
@@ -9282,7 +9274,7 @@ NHL League Office""",
                 content=body, category="General",
                 is_important=True, priority=3), involved=(tname,))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _process_single_game_result(self, game_date, home_team, away_team, winner, loser, scores, events, notable_events, sim_engine,
                                           stats_from_events=True, preseason=False):
@@ -9327,7 +9319,7 @@ NHL League Office""",
                         home_team, away_team, game_date,
                         preseason=bool(preseason))
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             except Exception as _psr_e:
                 # Roll back every mutation the body above can make, in place
@@ -9433,7 +9425,7 @@ NHL League Office""",
                             _statline_snap[id(_pl)] = (
                                 _pso, dict(vars(_pso)))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     # Three-star counters live on the Player, not the stat
                     # sheet -- and record_game_stars bumps them even for
                     # players without a stat object -- so they get their
@@ -9455,7 +9447,7 @@ NHL League Office""",
                                 _sattrs[_an] = (True, _v)
                         _starattr_snap[id(_pl)] = (_pl, _sattrs)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
         # -- append-list / set snapshots (preseason included; see above) --
         _media_snap = None
         try:
@@ -9537,7 +9529,7 @@ NHL League Office""",
                         # team has 30 entries.
                         list(_rr) if isinstance(_rr, list) else None)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
         except Exception:
             _recent_snap = {}
         _grudge_snap = None
@@ -9598,7 +9590,7 @@ NHL League Office""",
                                     home_score, away_score, went_to_ot,
                                     fights=_ufights)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Winner gets 2 points (regular season only -- preseason
         # exhibitions never touch the table).  RW/ROW book with it.
@@ -9620,7 +9612,7 @@ NHL League Office""",
                 away_team.goals_for = getattr(away_team, 'goals_for', 0) + away_score
                 away_team.goals_against = getattr(away_team, 'goals_against', 0) + home_score
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
         # Store game result for later viewing
         player_ratings = self._calculate_player_ratings(getattr(sim_engine, 'stats', {}), events)
@@ -9669,7 +9661,7 @@ NHL League Office""",
                                    'team_name', None),
                 date=game_date)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # NEW-A6: per-game TOI + fatigue snapshots from the sim that ran
         # the game (integration read; missing data stays missing).
         try:
@@ -9678,7 +9670,7 @@ NHL League Office""",
             game_result['player_toi'] = _toi
             game_result['player_fatigue'] = _fat
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         self._record_game_result(game_result)
 
@@ -9716,7 +9708,7 @@ NHL League Office""",
                 if isinstance(_gs, dict):
                     _gs.pop("_def_roll", None)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Update news log for user team games
         if self.user_team in (home_team, away_team):
@@ -9761,7 +9753,7 @@ NHL League Office""",
                                 self.league.standings.get(_tn), dict):
                             del self.league.standings[_tn]
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 elif isinstance(_srow, dict):
                     _live = self.league.standings.get(_tn)
                     if isinstance(_live, dict):
@@ -9775,13 +9767,13 @@ NHL League Office""",
                     try:
                         setattr(_tm, _a, _v)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             for _pso, _sv in _statline_snap.values():
                 try:
                     vars(_pso).clear()
                     vars(_pso).update(_sv)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             for _pl, _sattrs in _starattr_snap.values():
                 for _an, (_present, _val) in _sattrs.items():
                     try:
@@ -9790,7 +9782,7 @@ NHL League Office""",
                             try:
                                 delattr(_pl, _an)
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                         else:
                             _cur = getattr(_pl, _an, _MISSING)
                             if isinstance(_val, dict) and isinstance(
@@ -9803,7 +9795,7 @@ NHL League Office""",
                             else:
                                 setattr(_pl, _an, _val)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             if _media_snap is not None:
                 try:
                     _me, _melen = _media_snap
@@ -9813,7 +9805,7 @@ NHL League Office""",
                         _me_live = _me
                     del _me_live[_melen:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if _newslog_snap is not None:
                 try:
                     _nl_had, _nl, _nl_copy = _newslog_snap
@@ -9834,9 +9826,9 @@ NHL League Office""",
                                     self, 'news_log', None), list):
                                 delattr(self, 'news_log')
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if _newsstories_snap is not None:
                 try:
                     _ns_had, _nst, _ns_copy = _newsstories_snap
@@ -9854,9 +9846,9 @@ NHL League Office""",
                                     list):
                                 delattr(_gm_live, 'news_stories')
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if _gameresults_snap is not None:
                 try:
                     _grl, _grlen = _gameresults_snap
@@ -9865,7 +9857,7 @@ NHL League Office""",
                         _grl_live = _grl
                     del _grl_live[_grlen:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if _rbd_snap is not None:
                 try:
                     _rbk, _rblen = _rbd_snap
@@ -9881,7 +9873,7 @@ NHL League Office""",
                             if isinstance(_bkt_live, list):
                                 del _bkt_live[_rblen:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if _rbm_snap is not None:
                 try:
                     _mbk, _mb_had, _mb_old = _rbm_snap
@@ -9893,7 +9885,7 @@ NHL League Office""",
                         else:
                             _rbm_live.pop(_mbk, None)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             for _tn, _rrt in _recent_snap.items():
                 try:
                     _tm, _rr, _rrcopy = _rrt
@@ -9904,7 +9896,7 @@ NHL League Office""",
                             try:
                                 delattr(_tm, 'recent_results')
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                     elif isinstance(_rr_live, list):
                         # Slice-restore, not length-truncate: the
                         # failed body may have front-trimmed at 30
@@ -9913,7 +9905,7 @@ NHL League Office""",
                         # the list's object identity for aliases.
                         _rr_live[:] = _rrcopy
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             if _grudge_snap is not None:
                 try:
                     _gs, _gk, _ghad = _grudge_snap
@@ -9924,9 +9916,9 @@ NHL League Office""",
                         else:
                             _gs_live.discard(_gk)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
 
     def _build_game_stats_fallback(self, sim_engine, home_team, away_team,
@@ -9999,7 +9991,7 @@ NHL League Office""",
                             game_stats[_fpid]['faceoffs_won'] = _fw
                             game_stats[_fpid]['faceoffs_lost'] = _fl
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Team aggregates for the box-score team-stats section
             # (AdvGS has no team_stats of its own).
             try:
@@ -10053,9 +10045,9 @@ NHL League Office""",
                                     setattr(_pl.stats, _gk,
                                             (getattr(_pl.stats, _gk, 0) or 0) + (_st.get(_gk, 0) or 0))
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
         return game_result_team_stats
 
     def _apply_stats_from_events(self, notable_events, home_team, away_team,
@@ -10252,7 +10244,7 @@ NHL League Office""",
                         except Exception:
                             continue
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Plus/minus + flat-field mirrors: AdvGS credits on-ice
             # skaters in sim.stats (EV/SH only); flush to season stats
             # and sync player.plus_minus/penalty_minutes (PIM already
@@ -10300,7 +10292,7 @@ NHL League Office""",
                     _opp.stats.saves += 1
                     _opp.stats.shots_against += 1
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Recompute GAA/SV% + flat mirrors (events path wrote raw
             # saves/GA only; derived stats stayed 0.00).
             try:
@@ -10310,7 +10302,7 @@ NHL League Office""",
                         _g.stats._update_goalie_stats()
                         _sync_ev(_g)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
 
     def _process_training_programs(self):
@@ -10460,7 +10452,7 @@ NHL League Office""",
                 _set_tdir({home_team.team_name: _ts.stance(self, home_team.team_name),
                            away_team.team_name: _ts.stance(self, away_team.team_name)})
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Adaptive Rivals: AI scouts the user and adjusts tactics for this game.
             # Reverts to base identity afterwards.
@@ -10480,7 +10472,7 @@ NHL League Office""",
                         ai_team, user, getattr(self, 'game_results', []))
                     _adapted_team = ai_team
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             holder = {}
             win_ref = {}
@@ -10511,12 +10503,12 @@ NHL League Office""",
                         }
                         self.shot_chart_store.add(game_dict)
                 except Exception:
-                    pass  # shot chart export is non-fatal
+                    _log.debug("suppressed exception", exc_info=True)  # shot chart export is non-fatal
                 # Only allow closing once the final whistle has played
                 try:
                     win_ref['win'].protocol("WM_DELETE_WINDOW", win_ref['win'].destroy)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             win_ref['win'] = None
 
@@ -10527,7 +10519,7 @@ NHL League Office""",
             try:
                 self._update_day_sim_overlay(False)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             win = open_pbp_window(self, home_team, away_team, on_complete=_on_done,
                                   rivalries=getattr(getattr(self, "league", None),
@@ -10550,18 +10542,18 @@ NHL League Office""",
                         win.protocol("WM_DELETE_WINDOW", win.destroy)
                         return
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     win.after(60000, _failsafe)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             win.after(180000, _failsafe)
             # Absolute backstop: never trap the user longer than 12 minutes.
             try:
                 win.after(720000,
                           lambda: win.protocol("WM_DELETE_WINDOW", win.destroy))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             self.wait_window(win)
 
@@ -10594,7 +10586,7 @@ NHL League Office""",
             try:
                 self._credit_nhl_games_played(home_team, away_team)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # GameSim notable events lack period info; derive OT/shootout from the
             # played PBP stream so standings award the OTL point correctly.
@@ -10613,7 +10605,7 @@ NHL League Office""",
                     from adaptive_rivals import revert_adaptation
                     revert_adaptation(_adapted_team, _adapted_plan)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 try:
                     import tactics as _tx
                     _ts = ((getattr(sim, 'team_stats', None) or {})
@@ -10629,7 +10621,7 @@ NHL League Office""",
                                               _agoals, _ts.get('shots_on_goal'),
                                               _pp_pct)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             return winner, loser, scores, events, notable_events, sim
 
@@ -10712,7 +10704,7 @@ NHL League Office""",
                                 if _deliver_spec(self, _spec):
                                     _led.mark_referenced(_cand["id"])
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
 
                     # Grudge-week presentation for genuine feuds (sellout talk,
                     # loud-building billing); hollow overhype gets graded post-game.
@@ -10734,7 +10726,7 @@ NHL League Office""",
                         import immortality as _im4
                         _im4.consume_ceremony(self, home_team, None)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                 except Exception as _pre_e:
                     # Pregame presentation failed -- log it loudly, keep the
@@ -10769,7 +10761,7 @@ NHL League Office""",
                         self._credit_nhl_games_played(home_team, away_team,
                                                       preseason=is_preseason)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                     # Update standings immediately (no batch delay) -- never for
                     # preseason exhibitions.  Full sims flag shootouts
@@ -10789,7 +10781,7 @@ NHL League Office""",
                             _ogr.record_outdoor_result(self, _outdoor_info,
                                                        scores[0], scores[1])
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
 
                     # Media engine: post-game coverage (cheap, additive).
                     try:
@@ -10802,7 +10794,7 @@ NHL League Office""",
                             tonight_recorded=False)
                         media_engine.route_events(self, _mev, game_date)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                     # Tactics: rooms learn their systems one game at a time.
                     try:
@@ -10810,7 +10802,7 @@ NHL League Office""",
                         _tx.tick_tactics_familiarity(home_team)
                         _tx.tick_tactics_familiarity(away_team)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                 except Exception as _post_e:
                     # Post-game processing failed -- log it loudly (BUG-001
@@ -10839,7 +10831,7 @@ NHL League Office""",
                         home_team, away_team, game_date,
                         preseason=bool(is_preseason))
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
                 # Lore: deliver any headlines the sim collected (line brawls,
                 # ...), including CPU-vs-CPU games.
@@ -10848,7 +10840,7 @@ NHL League Office""",
                         import headlines
                         headlines.drain_sim_headlines(self, full_sim)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                 # Narrative: quick-simmed games never modeled fights/brawls, so
                 # roll them post-game through the shared incident module; record
@@ -10889,7 +10881,7 @@ NHL League Office""",
                                             and _gf.get(getattr(_p, 'id', None), 100) < 100:
                                         _toi[_p.id] = _gsec  # dressed goalie: whole game
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         _intensity = max(0.8, min(1.4, float(
                             getattr(full_sim, 'physical_intensity', 1.0) or 1.0)))
                         if went_to_ot:
@@ -10899,7 +10891,7 @@ NHL League Office""",
                             getattr(self.league, 'schedule', None),
                             toi_by_id=_toi, intensity=_intensity)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                 # Store minimal game result
                 game_result = {
@@ -10970,7 +10962,7 @@ NHL League Office""",
                                     'team_name', None),
                                 date=game_date)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     # NEW-A6: same TOI/fatigue snapshot as the detailed path.
                     try:
                         _toi, _fat = self._snapshot_game_toi_fatigue(
@@ -10978,7 +10970,7 @@ NHL League Office""",
                         game_result['player_toi'] = _toi
                         game_result['player_fatigue'] = _fat
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
 
                 # Add to game results (keeps the date/matchup indexes in sync)
                 self._record_game_result(game_result)
@@ -11048,13 +11040,13 @@ NHL League Office""",
             try:
                 self._validate_season_continuity()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Cup recap backstop: if the champion was decided outside the daily
             # loop (bulk sims), the inbox still gets the awarding story. Once.
             try:
                 self._maybe_send_cup_recap()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Controversy cooldown + staff rep + Cup bonus. Reads standings before
             # league.end_of_season() wipes them.
             self._update_offseason_reputations()
@@ -11076,14 +11068,14 @@ NHL League Office""",
                         f"Season goals settled: {_hits}/{len(_goal_report)} "
                         f"targets hit.")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Captaincy torch-passing (captaincy_change.py): AI clubs rarely
             # and conservatively hand the C to a plainly worthier successor.
             # Same assess/apply logic the human GM faces -- no free lunch.
             try:
                 self._ai_offseason_captaincy_changes()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # League Memory: record the completed season (champion, awards,
             # standings) before league.end_of_season() wipes the stats.
             # A failed archive must be LOUD, not silent: without it the
@@ -11103,14 +11095,14 @@ NHL League Office""",
             try:
                 self._offseason_board_review()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Immortality (immortality.py): retirements, HOF ballot, retired
             # numbers, era arguments. Runs on recorded career totals, before
             # league.end_of_season() wipes the stats. Purely additive.
             try:
                 self._offseason_immortality()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Copycat league: AI teams steal the Cup champion's systems.
             # (Familiarity cost included -- copying isn't free.)
             try:
@@ -11129,7 +11121,7 @@ NHL League Office""",
                         f"{_CAT_LABEL.get(_cat, 'system')} after watching the "
                         f"champions win with it{_lorebit}.")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Buyout window (June 15-30, real NHL timing): AI GMs clear dead
             # weight; the user's candidates arrive as an interactive inbox
             # message (same pattern as RFA qualifying). The stamped date moves
@@ -11140,7 +11132,7 @@ NHL League Office""",
             try:
                 self._set_current_date(date(self.league.season_year + 1, 6, 15))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 import buyout_window as _bw
                 _bw_summary = _bw.process_buyout_window(
@@ -11174,7 +11166,7 @@ NHL League Office""",
                         list(getattr(self.league, "staff_contract_news", None)
                              or []) + [str(_m) for _m in _pn5])
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Age players and reset stats
             self.league.end_of_season()
 
@@ -11196,7 +11188,7 @@ NHL League Office""",
                         except Exception:
                             continue
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 if not _human:
                     _uq = getattr(self, "user_team", None)
                     if _uq is not None:
@@ -11204,7 +11196,7 @@ NHL League Office""",
                 for _hq in _human:
                     _srq.queue_user_renewal_message(self.league, _hq, self)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Draft rights lifecycle: end_of_season() (game_classes) collected
             # re-entry / UFA / retirement / warning messages on league.rights_news.
@@ -11216,11 +11208,11 @@ NHL League Office""",
                     try:
                         self.add_news(str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _rn:
                     self.league.rights_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Prospect junior/college award headlines from end_of_season.
             try:
                 _pn = list(getattr(self.league, "prospect_awards_news", None)
@@ -11229,11 +11221,11 @@ NHL League Office""",
                     try:
                         self.add_news("🏆 " + str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _pn:
                     self.league.prospect_awards_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Rivalry-review verdicts from end_of_season.
             try:
                 _rn = list(getattr(self.league, "rivalry_review_news", None)
@@ -11242,11 +11234,11 @@ NHL League Office""",
                     try:
                         self.add_news("⚔️ " + str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _rn:
                     self.league.rivalry_review_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # D5: staff contract expiries + offseason poach moves.
             try:
                 _sn = list(getattr(self.league, "staff_contract_news", None)
@@ -11255,11 +11247,11 @@ NHL League Office""",
                     try:
                         self.add_news("🧑‍💼 " + str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _sn:
                     self.league.staff_contract_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Item 9: veterans who retired into the staff market.
             try:
                 _vn = list(getattr(self.league, "staff_market_news",
@@ -11268,11 +11260,11 @@ NHL League Office""",
                     try:
                         self.add_news("🧑‍💼 " + str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _vn:
                     self.league.staff_market_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Snapshot staff breakthrough headlines for the year-end recap
             # (delivered below), which runs after these lists are drained.
             try:
@@ -11288,11 +11280,11 @@ NHL League Office""",
                     try:
                         self.add_news("📈 " + str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _bn:
                     self.league.staff_breakthrough_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # ELC slide headlines from end_of_season (CBA 9.1(d)).
             try:
                 _sn = list(getattr(self.league, "elc_slide_news", None) or [])
@@ -11300,11 +11292,11 @@ NHL League Office""",
                     try:
                         self.add_news("📝 " + str(_msg))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _sn:
                     self.league.elc_slide_news = []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Restricted free agency (rfa_system.py): qualifying offers at the
             # real CBA minimums, rare AI offer sheets with real pick
@@ -11316,7 +11308,7 @@ NHL League Office""",
                 import player_decision as _pd
                 _pd.seed_league_decision_fields(self.league)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 import rfa_system as _rfa
                 _rfa_summary = _rfa.process_rfa_offseason(
@@ -11327,7 +11319,7 @@ NHL League Office""",
                         f"{_rfa_summary['arbitration_filings']} filed, "
                         f"{len(_rfa_summary['arbitration_awards'])} resolved.")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # BUG-015: generate the new season's slate. generate_schedule() was
             # only ever called on new-career paths, so after the first rollover
@@ -11343,7 +11335,7 @@ NHL League Office""",
                     import outdoor_games as _og
                     _og.schedule_outdoor_games(self.league)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             except Exception:
                 import traceback
                 traceback.print_exc()
@@ -11374,7 +11366,7 @@ NHL League Office""",
                 if "reentries" in _params:
                     _gen_kwargs["reentries"] = getattr(self.league, "draft_reentries", None) or []
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self.league.draft_prospects = generate_draft_class(**_gen_kwargs)  # 336 = 224 picks + ~112 undrafted
             # Stamp the class year (comment above promised it; code
             # didn't): prune_long_run/invariant stale-pool checks key
@@ -11398,7 +11390,7 @@ NHL League Office""",
                     if _efa_summary.get("added"):
                         self.league._euro_fa_year = _efa_year
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Post-draft "steal of the draft" retrospective: late-round picks whose
             # displayed stock has exploded since draft day get their retrospective
@@ -11409,7 +11401,7 @@ NHL League Office""",
                     self.add_news(
                         f"{_story.get('title', 'Draft')} — {_story.get('text', '')}")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Reset the deadline manager's per-season state so last year's
             # trade activity doesn't leak into the new season's intel panel.
@@ -11417,7 +11409,7 @@ NHL League Office""",
                 from trade_deadline_manager import get_deadline_manager
                 get_deadline_manager(getattr(self, 'game_manager', None)).reset_for_new_season()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Update the current date to offseason
             self._set_current_date(date(self.league.season_year, 7, 1))  # Jump to July 1st (Free Agency)
@@ -11454,7 +11446,7 @@ NHL League Office""",
                         try:
                             overlay.set_status(status)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                 else:
                     # Auto-advance owns the overlay between days: keep it up
                     # (no flicker) and show the new date instead of tearing it
@@ -11466,19 +11458,19 @@ NHL League Office""",
                                     "Auto-advancing… %s  (ESC to stop)"
                                     % self.current_date.strftime('%b %d, %Y'))
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                         return
                     if overlay is not None:
                         try:
                             overlay.destroy()
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         try:
                             self._day_sim_overlay = None
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _update_team_colors(self):
             """Update button colors to match the user's team colors"""
@@ -11511,7 +11503,7 @@ NHL League Office""",
                     AppColors.ACCENT_ON_DARK = ensure_text_contrast(
                         accent, AppColors.ACCENT_BG)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     # --- Critical sim methods from HockeyManagerGUI ---
 
@@ -11530,7 +11522,7 @@ NHL League Office""",
                 game_result,
                 focus_name=_focus if _focus in _names else None)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self.game_results.append(game_result)
         # Stamp the schedule entry itself (played/score/OT/SO/preseason):
         # entries were never stamped, so once game_results trimmed (or
@@ -11561,7 +11553,7 @@ NHL League Office""",
                         _e["preseason"] = True
                     break
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # League-memory recording (lane4): every recorded game (user
         # + batch) feeds blowout memory, and a win by a club holding
         # an active revenge flag vs the loser settles that flag --
@@ -11644,7 +11636,7 @@ NHL League Office""",
                                       "team_name", None),
                 })
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         if self._results_index_src is self.game_results:
             key = self._result_date_key(game_result.get('date'))
             if key is not None:
@@ -11679,7 +11671,7 @@ NHL League Office""",
                     rr.append('L')
                 del rr[:-30]
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Season PP/PK aggregates on Team (advanced_metrics.team_advanced
         # and team_analytics read team.power_play_*; engines only wrote
         # per-game team_stats, so PP%/PK% read permanent 0 there).
@@ -11826,7 +11818,7 @@ NHL League Office""",
             away_team.goals_for = getattr(away_team, 'goals_for', 0) + away_score
             away_team.goals_against = getattr(away_team, 'goals_against', 0) + home_score
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def process_waivers(self):
         """Process waiver claims and update waiver days for all players on waivers."""
@@ -11923,7 +11915,7 @@ NHL League Office""",
                                 _relief = (_rl_w._player_nhl_salary(_worst)
                                            - _rl_w._buried_charge(_worst))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     from salary_cap_system import cap_headroom as _chr
                     _merit_claim = bool(
                         _worst is not None
@@ -11989,7 +11981,7 @@ NHL League Office""",
                         elif _band_w == "bargain":
                             claim_chance *= 1.25
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     claim_chance = min(0.9, claim_chance)
                     
                     if random.random() < claim_chance:
@@ -12042,9 +12034,9 @@ NHL League Office""",
                                 import ahl_system as _ahl_c
                                 _ahl_c.stamp_ahl_assignment(_worst_c)
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
                 # Mark as claimed
                 claimed_players.append(player)
@@ -12061,7 +12053,7 @@ NHL League Office""",
                             f"Your waiver claim for {player.full_name} "
                             f"lapsed (roster or cap space changed).")
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 try:
                     _lapsed = list(getattr(player, "mp_claim_teams", None)
                                    or [])
@@ -12074,11 +12066,11 @@ NHL League Office""",
                             f"{player.full_name} lapsed (roster or cap "
                             f"space changed before processing).")
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 try:
                     player.mp_claim_teams = []
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 
                 # Add to original team's AHL roster on clearance: waiving is
                 # always a demotion move (cap burial or AHL shuttle), for
@@ -12105,7 +12097,7 @@ NHL League Office""",
                             player.playing_where = \
                                 _gcw.junior_assignment_label(player)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         if player not in original_team.prospects:
                             original_team.prospects.append(player)
                     else:
@@ -12121,7 +12113,7 @@ NHL League Office""",
                                 int(getattr(getattr(self, "league", None),
                                             "season_year", 2026) or 2026))
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                         # New-CBA paper-transaction rule: the assignment
                         # stamps the recall gate -- he must play an AHL
                         # game before he can come back up.
@@ -12129,7 +12121,7 @@ NHL League Office""",
                             import ahl_system as _ahl_stamp2
                             _ahl_stamp2.stamp_ahl_assignment(player)
                         except Exception:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                 else:
                     _to_junior = False
                 # Clearance is league news regardless of who runs the club.
@@ -12222,7 +12214,7 @@ NHL League Office""",
         try:
             self._ui_notify("scouting_reports_updated", {})
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _audit_season_slate(self):
         """SLATE GUARANTEE, Part 2 (2026-10-02, BUG-003/004/005).
@@ -12328,7 +12320,7 @@ NHL League Office""",
                               f"{_detail}. The season cannot advance until "
                               f"the missing games are investigated.")})
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         try:
             _ut = getattr(self, 'user_team', None)
             if _ut is not None and getattr(_ut, 'inbox', None) is not None:
@@ -12354,7 +12346,7 @@ NHL League Office""",
                     requires_response=False,
                 ))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         if getattr(self, '_bulk_simming', False):
             raise SeasonIntegrityError(
                 f"Season slate shortfall -- season halted: {_detail}")
@@ -12416,7 +12408,7 @@ NHL League Office""",
                 if b:
                     ballots.append(b)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         # The human GM's ballot (auto-filled when bulk simming).
         try:
             if getattr(self, "_bulk_simming", False):
@@ -12427,7 +12419,7 @@ NHL League Office""",
             if human:
                 ballots.append(human)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         try:
             winner, results = ar.tally_vezina_ballots(ballots, candidates)
         except Exception:
@@ -12449,14 +12441,14 @@ NHL League Office""",
         try:
             league.vezina_votes = votes
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # News: the vote happened.
         try:
             self.add_news(
                 f"Vezina Trophy vote: {votes[str(season_year)]['winner_name']} "
                 f"wins the 5-3-1 ballot of {len(ballots)} GMs.")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _update_player_reputations(self):
         """End-of-regular-season player reputation update.
@@ -12490,7 +12482,7 @@ NHL League Office""",
                     for k, v in awards.items() if isinstance(v, dict)
                 }
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         award_key_map = {
             'Hart Trophy (MVP)': 'hart',
             'Ted Lindsay Award (Most Outstanding Player)': 'ted_lindsay',
@@ -12533,7 +12525,7 @@ NHL League Office""",
                             p, _akey,
                             str(getattr(self.league, "season_year", 0) + 1))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # Award bump: a player still on the development path
                 # (age < 27) who wins a major award proves the ceiling was
                 # wrong -- potential jumps one full letter grade (C+ -> B+).
@@ -12551,7 +12543,7 @@ NHL League Office""",
                         if _sn and _sn == p.full_name:
                             _won.append('conn_smythe')
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _won and getattr(p, 'age', 99) < 27:
                     try:
                         _bumped, _old, _new = p.bump_potential_full_grade()
@@ -12570,9 +12562,9 @@ NHL League Office""",
                                     f"🏆 {p.full_name} wins the {_lbl}! "
                                     f"Potential rises from {_old} to {_new}.")
                             except Exception:
-                                pass
+                                _log.debug("suppressed exception", exc_info=True)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
         self._reputation_updated_for_season = self.league.season_year
 
     def _playoffs_complete(self) -> bool:
@@ -12596,7 +12588,7 @@ NHL League Office""",
             if lb is not None and getattr(lb, 'stanley_cup_champion', None):
                 return True
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return False
 
     def _ensure_playoff_bracket(self):
@@ -12638,12 +12630,12 @@ NHL League Office""",
             try:
                 bracket.app = self
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             bracket.generate_playoff_bracket()
             try:
                 league.playoff_bracket = bracket
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         return bracket
 
     def _simulate_playoffs_headless(self):
@@ -12661,9 +12653,10 @@ NHL League Office""",
         if bracket is None:
             return
         try:
-            rounds = PlayoffBracket.ROUND_ORDER
+            # Pack fields play fewer (or more) rounds than the NHL 4.
+            rounds = bracket.round_plan_keys()
         except Exception:
-            rounds = ()
+            rounds = PlayoffBracket.ROUND_ORDER
         for round_name in rounds:
             try:
                 bracket.current_round = round_name
@@ -12701,7 +12694,7 @@ NHL League Office""",
             import headlines
             headlines.drain_bracket_headlines(self, bracket)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _quick_sim_playoffs_to_offseason(self):
         """Declined playoffs (or no UI to ask): decide the tournament
@@ -12733,7 +12726,7 @@ NHL League Office""",
         try:
             self.add_news(_msg)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         print(f"[playoffs] QUICK-SIM FAILURE: {_msg}")
         return False
 
@@ -12745,7 +12738,7 @@ NHL League Office""",
             self._ui_notify("info", "Season Complete",
                 f"{season_str} season has ended. Awards and summaries available in History.")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
     def open_playoffs_window(self):
         """Open the NHL Playoffs window (UI-safe: routes via _ui_notify)."""
         self._ui_notify('open_screen', screen='playoffs', title='Playoffs')
@@ -12992,12 +12985,12 @@ NHL League Office""",
             try:
                 self._update_team_colors()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             if label:
                 try:
                     self._rebuild_news_log_from_stories()
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             self._mp_toast(f"Synced: {label}")
         except Exception as e:
             print(f"Snapshot view refresh failed (non-fatal): {e}")
@@ -13052,7 +13045,7 @@ NHL League Office""",
             try:
                 self._mp_show_promote_card(_reason)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _handle_host_event(self, kind, payload):
         if kind == "action":
@@ -13116,7 +13109,7 @@ NHL League Office""",
                                 _t.mp_gm_token = ""
                                 _t.mp_gm_name = ""
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     team.mp_gm_token = _gtok
                     team.mp_gm_name = _gname
             self._mp_toast(
@@ -13171,7 +13164,7 @@ NHL League Office""",
         try:
             player.last_practice_game_date = self._practice_day_key()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _rebuild_news_log_from_stories(self):
         """Rebuild the GUI news feed from the canonical news_stories list.
@@ -13191,11 +13184,11 @@ NHL League Office""",
                         try:
                             d = _date.fromisoformat(d)
                         except ValueError:
-                            pass
+                            _log.debug("suppressed exception", exc_info=True)
                     rebuilt.append({'date': d, 'story': item.get('story', '')})
             self.news_log = rebuilt
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
 
     def _apply_rivalry_action(self, action, params, team):
@@ -13222,7 +13215,7 @@ NHL League Office""",
                         self, getattr(team, "team_name", "?"),
                         getattr(target_team, "team_name", "?"), label, kind)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 return True, (f"Rivalry declared vs {label} "
                               f"(heat {rec['intensity']:.0f})")
             ok = rs.renounce_rivalry_for_gm(league, team, target_team, kind)
@@ -13322,7 +13315,7 @@ NHL League Office""",
                     if st.get('fatigue'):
                         fatigue[pid] = float(st.get('fatigue') or 0)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # GameSim ledgers
         try:
             for pid, sec in (getattr(sim, 'player_toi_seconds', None)
@@ -13330,14 +13323,14 @@ NHL League Office""",
                 if sec:
                     toi[pid] = float(sec)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         try:
             _pf = getattr(sim, 'player_fatigue', None) or {}
             _gf = getattr(sim, 'goaltender_fatigue', None) or {}
             for pid, energy in list(_pf.items()) + list(_gf.items()):
                 fatigue[pid] = max(0.0, 100.0 - float(energy or 0))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Dressed goalies skate the whole game (mirrors the post-game wear
         # read): only fill in when the ledger has no entry.
         try:
@@ -13348,7 +13341,7 @@ NHL League Office""",
                         if getattr(p, 'primary_position', None) is PlayerPosition.GOALIE:
                             toi.setdefault(getattr(p, 'id', None), _gsec)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return toi, fatigue
 
     @staticmethod
@@ -13606,7 +13599,7 @@ NHL League Office""",
                     f"fizzles {_margin} goals apart -- the fans feel sold "
                     f"a bill of goods.")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     @staticmethod
 
@@ -13620,7 +13613,7 @@ NHL League Office""",
             if isinstance(value, date):
                 return value
         except (ValueError, AttributeError, TypeError):
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return None
 
     def is_trade_deadline_day(self):
@@ -13644,7 +13637,7 @@ NHL League Office""",
             if getattr(self, "league", None) is not None:
                 self.league.current_date = d
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def update_inbox_notification(self):
         """Update the inbox button notification (UI shim: routes via _ui_notify)."""
@@ -13672,11 +13665,11 @@ NHL League Office""",
                     try:
                         _rs.append(float(_p.overall_rating()))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 if _rs:
                     return sum(_rs) / len(_rs)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return 75.0  # neutral rating when the roster is unreadable
 
         _hn = getattr(home_team, 'team_name', None) or '?'
@@ -13724,7 +13717,7 @@ NHL League Office""",
             try:
                 self.add_news(summary)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         apply_user_reactions(self, rows)
         # Ledger memory: the lottery is a league event worth remembering.
         try:
@@ -13743,7 +13736,7 @@ NHL League Office""",
                         text=(f"{winner} won the {year} draft lottery "
                               f"(#1 overall)."))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _hold_entry_draft(self, year):
         """Hold the annual entry draft"""
@@ -13782,12 +13775,12 @@ NHL League Office""",
                                 try:
                                     _up.draft_reentry = True
                                 except Exception:
-                                    pass
+                                    _log.debug("suppressed exception", exc_info=True)
                             else:
                                 try:
                                     _up.team_name = "Free Agent"
                                 except Exception:
-                                    pass
+                                    _log.debug("suppressed exception", exc_info=True)
                                 # Belt-and-suspenders: an aged-out player is a
                                 # true free agent -- no stale rights stamps or
                                 # re-entry flags may survive on him.
@@ -13799,7 +13792,7 @@ NHL League Office""",
                                     _up.draft_reentry = False
                                     _up.draft_reentry_from = ""
                                 except Exception:
-                                    pass
+                                    _log.debug("suppressed exception", exc_info=True)
                                 if isinstance(_fa, list) and \
                                         _up not in _fa:
                                     _fa.append(_up)
@@ -13819,7 +13812,7 @@ NHL League Office""",
                 if "reentries" in _params:
                     _gen_kwargs["reentries"] = getattr(self.league, "draft_reentries", None)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self.league.draft_prospects = generate_draft_class(**_gen_kwargs)
             print(f"Generated {len(self.league.draft_prospects)} draft prospects")
             self.league.draft_prospects_year = year
@@ -13855,7 +13848,7 @@ NHL League Office""",
                             "%s — %s" % (_story.get('title', 'Draft'),
                                          _story.get('text', '')))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             except Exception as _ahse:
                 print(f"Draft headline storylines failed (non-fatal): {_ahse}")
         
@@ -13960,7 +13953,7 @@ NHL League Office""",
                                 if isinstance(_rivs, list):
                                     _rar(_rivs, p1, p2, award_name)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 return top
             except Exception:
                 return None
@@ -14034,7 +14027,7 @@ NHL League Office""",
                     except Exception:
                         continue
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         awards["Vezina Trophy (Best Goalie)"] = info
 
         # Norris - best defenseman (modern offense-first voting)
@@ -14122,9 +14115,9 @@ NHL League Office""",
                             f"season {getattr(league, 'season_year', '?')} -- "
                             f"using game state for the {draft_year} draft.")
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # 1. Lottery -- fully automatic, no user input needed.
             lotto_done = set(getattr(league, 'lottery_held_years', None) or [])
             if draft_year not in lotto_done:
@@ -14201,7 +14194,7 @@ NHL League Office""",
                 lines.append("Their answer to your systems:")
                 lines += ["• " + _l for _l in _adapt_lines]
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self.send_email_to_user(EmailMessage(
             sender="Chief Scout", sender_type="Scout",
             subject=f"Opposition report: {report['team']}",
@@ -14233,7 +14226,7 @@ NHL League Office""",
                     if p.id == best_id:
                         return f"{p.first_name} {p.last_name}"
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Fallback: captain or random skater
         for p in (getattr(team, "roster", []) or []):
             if getattr(p, "captaincy", None) == "C":
@@ -14299,7 +14292,7 @@ NHL League Office""",
                     except Exception:
                         continue
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Fan sentiment (Wave C D34): slow weekly drift toward the
         # results baseline keeps the persistent fanbase mood honest
         # between the discrete presser/win nudges.
@@ -14307,7 +14300,7 @@ NHL League Office""",
             from fan_sentiment import tick_fan_sentiment
             tick_fan_sentiment(team, current_date=self.current_date)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Bucket 5 (Muck 2026-10-02): fan-driven narratives fire on
         # sentiment tier changes / extreme tiers (with cooldown).
         try:
@@ -14315,7 +14308,7 @@ NHL League Office""",
             maybe_fire_fan_narrative(team, game_manager=self,
                                      current_date=self.current_date)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # L4 wire (Muck 2026-10-02): boardroom narratives -- the board
         # pressure nudge made visible ("Ownership losing patience...").
         # Same weekly cadence, own cooldown.
@@ -14324,7 +14317,7 @@ NHL League Office""",
             maybe_fire_board_narrative(team, game_manager=self,
                                        current_date=self.current_date)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Training effects: morale + injury risk
         fx = self.career.training.weekly_effects()
         if fx["morale_delta"]:
@@ -14360,7 +14353,7 @@ NHL League Office""",
                                  "concussion": False})
                     victim.injury_history = _hist[-8:]
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 self.add_news(f"🤕 {victim.first_name} {victim.last_name} injured in training "
                               f"({victim.games_remaining_injured} games).")
         # Player concerns -> inbox (max 2 per week)
@@ -14398,9 +14391,9 @@ NHL League Office""",
             try:
                 self.refresh_screen_navbar()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _create_awards_section(self, parent):
         """Create the awards section of the season summary."""
@@ -14533,7 +14526,7 @@ NHL League Office""",
                     bind_player_context = importlib.import_module("player_context_menu").bind_player_context
                     bind_player_context(_tsl, player, self)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
     
     def _deliver_intl_card(self, res):
         """Inbox card for a finished international tournament.
@@ -14553,7 +14546,7 @@ NHL League Office""",
                 from international import result_card_text
                 self.add_news(result_card_text(res))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _daily_international_window(self, today, year, league) -> None:
         """Fire the day's international window legs (Olympics announce /
@@ -14674,7 +14667,7 @@ NHL League Office""",
             self.add_news(f"Board season review: {headline} "
                           f"(confidence {board.confidence}/100).")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # The season-review card: big moments, standouts/tough-go, story of
         # the year, prospect pipeline report, four-corner season score --
         # delivered to the inbox. Must run before league.end_of_season()
@@ -14684,7 +14677,7 @@ NHL League Office""",
             from season_review import deliver_season_review
             deliver_season_review(self)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _offseason_immortality(self):
         """Retirements, HOF vote, retired numbers, era arguments. One pass."""
@@ -14706,7 +14699,7 @@ NHL League Office""",
                         f"{', ' + str(snap['wins']) + ' wins' if snap.get('goalie') else ''}. "
                         f"A career worthy of the Hall conversation.")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
         # 2. Raise the numbers.
         for snap in retired:
@@ -14730,7 +14723,7 @@ NHL League Office""",
                             "involved": (getattr(team, 'team_name', ''),),
                         })
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     self.add_news(
                         f"{getattr(team, 'team_name', '')} will retire "
                         f"{snap['name']}'s No. {snap['number']} -- "
@@ -14750,7 +14743,7 @@ NHL League Office""",
                         f"Hall of Fame: {ind['name']} is in "
                         f"({ind['votes']}/12 votes){_arc}.")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             for bl in report.get("borderline", []):
                 try:
                     self.add_news(
@@ -14759,7 +14752,7 @@ NHL League Office""",
                         f"the compilers and the peak-value crowd. "
                         f"Back on the ballot next year.")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
             # 4. Greatest team ever? Only when there's a real argument.
             arg = _im.era_argument(hist)
@@ -14800,7 +14793,7 @@ NHL League Office""",
                     _opp, "team_name",
                     context.get("opponent_name", "the opposition"))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         def _on_done(result):
             try:
@@ -14828,11 +14821,11 @@ NHL League Office""",
                     if isinstance(t2, dict):
                         t2["parked"] = False
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 self.refresh_screen_navbar()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             if wake is not None:
                 try:
                     # Don't wake a stale frame: if a load bumped the
@@ -14841,7 +14834,7 @@ NHL League Office""",
                     if getattr(self, "_team_talk_epoch", 0) == epoch:
                         wake.set(True)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
 
         try:
             view = self.show_screen("team_talk", "Pre-Match Team Talk",
@@ -14861,7 +14854,7 @@ NHL League Office""",
                     self._on_team_talk_destroyed(e, v, s),
                 add="+")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return view
 
     def _prune_team_talk_sessions(self, keep_date):
@@ -14879,7 +14872,7 @@ NHL League Office""",
                 except Exception:
                     continue
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _record_season_to_history(self):
         """Record the completed season to League Memory.
@@ -14933,7 +14926,7 @@ NHL League Office""",
                         lw = s.team2_wins if wname == t1 else s.team1_wins
                         series_score = f"{ww}-{lw}"
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Awards (calculate from current stats before wipe)
         awards = {}
@@ -14954,7 +14947,7 @@ NHL League Office""",
                         awards[str(award_name)] = getattr(
                             winner, 'full_name', getattr(winner, 'name', str(winner)))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Conn Smythe: decided at Cup-win time and stashed on the bracket
         # (playoff_system._decide_conn_smythe) -- the awards calculator only
@@ -14964,7 +14957,7 @@ NHL League Office""",
             if smythe_name:
                 awards["Conn Smythe"] = smythe_name
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Presidents' Trophy: best regular-season record
         presidents = None
@@ -14996,7 +14989,7 @@ NHL League Office""",
             for _rank, _row in enumerate(standings_snapshot, 1):
                 _row["rank"] = _rank
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Conn Smythe: from awards if present, else None
         conn_smythe = awards.get("Conn Smythe")
@@ -15074,7 +15067,7 @@ NHL League Office""",
             if _sa_tot:
                 leaders["avg_save_pct"] = round(_sv_tot / _sa_tot, 3)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         hist.record_season(
             year=year,
@@ -15118,9 +15111,9 @@ NHL League Office""",
                         hist.franchise_records.record_streak(
                             team.team_name, "win", _streak, season_label)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _simulate_game_full_batch(self, home_team, away_team):
         """Full event-by-event sim for batch games in 'full'-detail leagues.
@@ -15153,7 +15146,7 @@ NHL League Office""",
             _set_tdir({home_team.team_name: _ts.stance(self, home_team.team_name),
                        away_team.team_name: _ts.stance(self, away_team.team_name)})
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         periods = set()
         had_shootout = {'v': False}
 
@@ -15169,7 +15162,7 @@ NHL League Office""",
             import immortality as _im3
             _im3.consume_ceremony(self, home_team, sim)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         winner, loser, scores, _game_log, _notable = sim.run()
         went_to_ot = any(p > 3 for p in periods)
         return winner, loser, scores, went_to_ot, sim
@@ -15435,7 +15428,7 @@ NHL League Office""",
                                if kind == "goal"
                                else _gt_lw(player, "pass") ** 0.8)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     out.append(_w)
                 return out
             _goal_weights = _weights("goal")
@@ -15592,7 +15585,7 @@ NHL League Office""",
                         _ap.stats.power_play_assists = \
                             getattr(_ap.stats, 'power_play_assists', 0) + 1
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Penalty minutes cohere with opponent PP opps (2/opps +
             # coincidental/misconduct extras), ~6-12/team.
             _opp_name = (away_team.team_name if team is home_team
@@ -15662,7 +15655,7 @@ NHL League Office""",
                         _rest, _travel = _ngt(_sched, team, _today,
                                               home_team)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 _toi_map = getattr(self, '_lw_toi_accum', None)
                 if _toi_map is None:
                     _toi_map = self._lw_toi_accum = {}
@@ -15675,7 +15668,7 @@ NHL League Office""",
                     _apw(_p, _mins * 60, 1.0, _rest, travel=_travel)
                     _toi_map[_p.id] = _mins * 60
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
             # Defensive record: every dressed skater leaves a hits /
             # takeaways / blocks trail (shutdown defensemen need a
@@ -15692,7 +15685,7 @@ NHL League Office""",
                     player.stats.blocked_shots += _b
                 _pp[team.team_name]['hits'] = _team_hits
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         
         # Faceoff ledger: shared per-game model (bulk previously had no
         # faceoff record at all). Team totals mirror by construction.
@@ -15708,7 +15701,7 @@ NHL League Office""",
                 _pp[_tn_fo]['faceoffs_lost'] = sum(
                     v[1] for v in _fo_map.values())
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Goalie stats: shots_against MUST equal opposing team's shots (coherence!)
         for team, team_goals, opp_goals in [(home_team, home_goals, away_goals), (away_team, away_goals, home_goals)]:
@@ -15809,7 +15802,7 @@ NHL League Office""",
             if len(_stash) > 64:  # bound if recorder never pops
                 _stash.clear()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Canonical block stash (ledger v2): the only canonical
         # counts lightweight can honestly emit (allocated goals/
         # assists/SOG/faceoffs).  No RNG, no outcome change; the
@@ -15889,7 +15882,7 @@ NHL League Office""",
             if callable(_add):
                 _add(_story)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _check_player_records(self, player):
         """Check if player broke any records and notify if so"""
@@ -15948,10 +15941,10 @@ NHL League Office""",
             try:
                 self.add_news(f"RECORD ALERT: {message}")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._ui_notify("achievement", "Record Broken", message)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
 
     def _select_starting_goalie(self, team):
@@ -16076,7 +16069,7 @@ NHL League Office""",
             try:
                 self.add_news(f"Auto cap fix failed: {e}")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return False
 
 
@@ -16109,7 +16102,7 @@ NHL League Office""",
                     try:
                         self.add_news(line)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             except Exception:
                 continue
 
@@ -16238,7 +16231,7 @@ NHL League Office""",
                 body += (f" The board also notes your standing around the "
                          f"league ({'growing' if _drift > 0 else 'slipping'}).")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self.send_email_to_user(EmailMessage(
             sender="Board of Directors", sender_type="Owner",
             subject=headline, content=body, date_sent=self.current_date,
@@ -16274,7 +16267,7 @@ NHL League Office""",
                 "The board has lost faith and terminated your contract. "
                 "Your career at this club is over.")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Disable further prompts; user can keep browsing but career is over
         self.career.prompts_enabled = False
 
@@ -16315,7 +16308,7 @@ NHL League Office""",
                     _opps = int(_scaled) + (1 if random.random()
                                             < _scaled - int(_scaled) else 0)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 _gap = (self._calculate_team_strength(_t)
                         - self._calculate_team_strength(_opp))
@@ -16409,7 +16402,7 @@ NHL League Office""",
             _mst[(home_team.team_name, away_team.team_name)] = \
                 list(result.get("matchups") or [])
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return _pp
 
     def _lightweight_league_context(self):
@@ -16528,12 +16521,12 @@ NHL League Office""",
                         _rest, _travel = _ngt(_sched, _team, _today,
                                               home_team)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 for _row in _side.stats.values():
                     _apw(_row["player"], _row["toi_s"], 1.0, _rest,
                          travel=_travel)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Goalie line derived from on-net events (EN/SO excluded).
             _gl = _side.goalie_line
             _goalie = _gl["player"]
@@ -16561,7 +16554,7 @@ NHL League Office""",
                 for _row in _side.stats.values():
                     _spm(_row["player"])
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         self._last_lightweight_team_stats = _pp
         try:
             _stash = getattr(self, "_lightweight_stats_by_game", None)
@@ -16597,7 +16590,7 @@ NHL League Office""",
             _gst[(home_team.team_name, away_team.team_name)] = \
                 _rgs(result)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         if not preseason:
             _fat = {pid: round(sec / 60.0 * 2.2, 1)
                     for pid, sec in _toi_map.items()}
@@ -16631,7 +16624,7 @@ NHL League Office""",
                         if len(self.notable_events) > 200:
                             del self.notable_events[:-200]
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         # Canonical block: bulk events are canonical counts now
         # (entries/attempts/PP sequences generated, not drawn).
         try:
@@ -16735,7 +16728,7 @@ NHL League Office""",
                     else:
                         away_goal_expectation += _term
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         
         # Apply defensive effects (elite goalies/defense reduce opponent scoring)
         home_goal_expectation -= away_star_effects['defensive_reduction']
@@ -16804,7 +16797,7 @@ NHL League Office""",
                              * _HOME_ICE_EDGE)
                     away_goal_expectation *= max(0.70, 1.0 - _rxhi)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # Situations channel: room + bench + hunger move goal expectation a
         # few percent either way -- the same factor the detailed engines
@@ -16816,7 +16809,7 @@ NHL League Office""",
             home_goal_expectation *= float(_home_sit.get("xg_mult", 1.0))
             away_goal_expectation *= float(_away_sit.get("xg_mult", 1.0))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # FM-style squad confidence: raw morale average nudges expectations
         # +/-3% (own channel -- situations reads room structure, this reads
@@ -16847,7 +16840,7 @@ NHL League Office""",
                     else:
                         away_goal_expectation *= _cond_mult
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # In-game fatigue (team_fatigue.py): the event sim scales each
         # shooter's shot/deke/pass volume by shift fatigue, paced by the
@@ -16868,7 +16861,7 @@ NHL League Office""",
             home_goal_expectation *= _tff(home_team) * _fat_recenter
             away_goal_expectation *= _tff(away_team) * _fat_recenter
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         
         # Scoring Rate slider: same league rule as the event engines,
         # applied once to goal expectation before the score draw.
@@ -16884,7 +16877,7 @@ NHL League Office""",
                 home_goal_expectation *= _sr
                 away_goal_expectation *= _sr
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
         # ONE TRUTH (2026-12-29): goals are no longer drawn and then
         # allocated backwards.  The expectations above (strength,
@@ -16904,7 +16897,7 @@ NHL League Office""",
             away_goal_expectation -= max(-0.08, min(0.08,
                                                     _clutch_diff * 0.10))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         from bulk_event_model import simulate_bulk_game as _sbg
         _result = _sbg(
             home_team, away_team, home_goal_expectation,
@@ -16957,7 +16950,7 @@ NHL League Office""",
             vets.sort(key=lambda p: te.player_trade_value(
                 p, perceiver_team=seller), reverse=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         piece = None
         for _vet in vets:
             _vetoes = te.trade_vetoes(seller, buyer, [_vet])
@@ -16970,7 +16963,7 @@ NHL League Office""",
                     _vet.contract.ntc_waiver_for = getattr(
                         buyer, 'team_name', '')
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 piece = _vet
                 break
             print(f"deadline: {getattr(_vet, 'full_name', '?')} vetoed "
@@ -16999,7 +16992,7 @@ NHL League Office""",
                 prospects.sort(key=lambda p: te.player_trade_value(
                     p, perceiver_team=buyer))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             payment = prospects[0] if prospects else None
         if payment is None:
             return False
@@ -17025,7 +17018,7 @@ NHL League Office""",
                         is not None:
                     piece.contract.ntc_waiver_for = ""
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return False
         try:
             trade = te.execute_trade(seller, buyer, [piece], [payment],
@@ -17037,7 +17030,7 @@ NHL League Office""",
                         is not None:
                     piece.contract.ntc_waiver_for = ""
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return False
         if getattr(trade, 'summary', '').startswith("BLOCKED:"):
             # Clause veto at completion -- nothing moved, announce nothing.
@@ -17046,7 +17039,7 @@ NHL League Office""",
                         is not None:
                     piece.contract.ntc_waiver_for = ""
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             print(f"deadline deal blocked: {trade.summary}")
             return False
         # (Fresh start + steal watch now fire authoritatively inside
@@ -17060,7 +17053,7 @@ NHL League Office""",
             mgr.breaking_news.append({'time': mgr.clock_display(),
                                       'story': story})
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         try:
             from game_classes import EmailGenerator
             email = EmailGenerator.create_league_announcement_email(
@@ -17074,7 +17067,7 @@ NHL League Office""",
             mgr.deadline_stats['total_trades'] += 1
             mgr.deadline_stats['players_moved'] += 1
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         print(f"⏰ {story}")
         return True
 
@@ -17103,7 +17096,7 @@ NHL League Office""",
                 champ = getattr(bracket, 'stanley_cup_champion', None)
                 champion_name = getattr(champ, 'team_name', None)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Bucket 5 (Muck 2026-10-02): cross-season fanbase memory.
         # Cup wins buy goodwill; missing playoffs extends the losing streak.
         try:
@@ -17120,7 +17113,7 @@ NHL League Office""",
                                 if tn:
                                     playoff_teams.add(str(tn))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             for _t in getattr(getattr(self, 'league', None), 'teams', []) or []:
                 try:
                     _tn = str(getattr(_t, 'name', ''))
@@ -17128,9 +17121,9 @@ NHL League Office""",
                     _po = _tn in playoff_teams or _won
                     apply_season_memory(_t, won_cup=_won, made_playoffs=_po)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # League-average scoring pace for the reputation recompute below.
         league_avg_ppg = 0.8
         try:
@@ -17146,7 +17139,7 @@ NHL League Office""",
             if _tg > 0:
                 league_avg_ppg = _tp / _tg
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Jack Adams: most overachieving coach -- the same race the awards
         # ceremony uses. Matched to a Staff object once, up front.
         adams_staff = None
@@ -17159,7 +17152,7 @@ NHL League Office""",
                     self.league.teams, _race[0].get("coach"),
                     _race[0].get("team"))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         season_start = f"{self.league.season_year}-09-01"
         for team in self.league.teams:
             st = self.league.standings.get(team.team_name, {})
@@ -17182,7 +17175,7 @@ NHL League Office""",
                     "Lost Division Finals": 2, "Lost Division Semifinals": 1,
                 }.get(playoff_result, 0)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 import accolades as _acc
                 import coach_records as _crr
@@ -17205,7 +17198,7 @@ NHL League Office""",
                         _cl = float(getattr(_cap, "leadership", 0) or 0)
                         _cg_mentor_lead = max(_cl, _cg_mentor_lead or 0)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             for p in team.roster:
                 incidents = sum(
                     1 for e in getattr(p, 'controversy_history', []) or []
@@ -17232,7 +17225,7 @@ NHL League Office""",
                                 getattr(self.league, "season_year", 0)
                                 or 0))
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     # Trophy case: bank the Cup on every champion-roster
                     # player, labeled by season (e.g. "2026-27").
                     # Idempotent -- re-runs never duplicate.
@@ -17248,7 +17241,7 @@ NHL League Office""",
                             p.stanley_cups = int(
                                 getattr(p, "stanley_cups", 0) or 0) + 1
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # Playoff success builds reputation for every playoff team,
                 # scaled by round. Recomputed from the trophy case (single
                 # source of truth) so the Conn Smythe stacks with
@@ -17273,7 +17266,7 @@ NHL League Office""",
                             awards=_awards,
                             playoff_rounds_won=playoff_rounds_won)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                 # Captaincy forges leaders: tenure + team results + personal
                 # impact grow leadership (the Toews/Crosby arc). Additive --
                 # the development engine is never touched. Season-stamped
@@ -17329,7 +17322,7 @@ NHL League Office""",
                                 f"captain's arc: a LEGENDARY CAPTAIN, the "
                                 f"face of {_cg_tn}.")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             for s in getattr(team, 'staff', []) or []:
                 is_adams = adams_staff is not None and s is adams_staff
                 # +12 for a Cup on the 0-100 career scale; +8 for a Jack
@@ -17354,12 +17347,12 @@ NHL League Office""",
                         if is_champ:
                             _acc2.bank_accolade(s, "stanley_cup", _slabel2)
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Another year with the club: the shelf-life clock ticks.
                 try:
                     s.years_with_team = (getattr(s, 'years_with_team', 0) or 0) + 1
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 # Coach volatility: losing humbles, a new sweater reforms.
                 rs.decay_controversy(s, team=team, win_pct=win_pct)
                 # Coach influence: recent success builds it, losing burns it.
@@ -17380,13 +17373,13 @@ NHL League Office""",
                     "adams_id": getattr(adams_staff, "id", None),
                 }
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             # Roster churn snapshot for next season's situations factor
             # (gelling vs battle-tested core). Once per team per offseason.
             try:
                 rs.snapshot_roster_churn(team)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _validate_season_continuity(self) -> bool:
         """Guard: season year must follow recorded history without gaps.
@@ -17435,7 +17428,7 @@ NHL League Office""",
                         f"skipped by date manipulation -- numbering will "
                         f"not auto-correct; check the save.")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 return False
             # Internal gap check: recorded history itself must be gapless.
             for prev, cur in zip(years, years[1:]):
@@ -17445,7 +17438,7 @@ NHL League Office""",
                             f"⚠️ Season history gap: recorded seasons jump "
                             f"from {prev} to {cur}.")
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
                     return False
             return True
         except Exception:
@@ -17609,7 +17602,7 @@ NHL League Office""",
             import traceback as _tb
             _tb.print_exc()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         try:
             _nl = getattr(self, 'news_log', None)
             if isinstance(_nl, list):
@@ -17619,7 +17612,7 @@ NHL League Office""",
                     'story': (f"🛟 Slate guarantee ({tier}): {_an} @ {_hn} "
                               f"simmed via fallback sim ({err}).")})
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def career(self):
         """Lazy FM-style career state, stored on the GameManager so it survives."""
@@ -17633,7 +17626,7 @@ NHL League Office""",
             can_sack = self.get_settings().get('career', {}).get('gm_can_be_sacked', True)
             career.board.can_be_sacked = bool(can_sack)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return career
 
     def prompts_enabled(self, *args, **kwargs):
@@ -17711,7 +17704,7 @@ def _tier_sort_value(val):
         if any(_tv == _name for _name, _lo, _hi in TALENT_TIERS):
             return (0, tier_index(_tv))
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     try:
         return (1, float(str(val).replace('$', '').replace(',', '')))
     except (ValueError, TypeError):
@@ -17774,7 +17767,7 @@ def _pregame_atmosphere(home_team, away_team, is_playoff=False, series_game=1,
                 except Exception:
                     continue
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return pregame_crowd(
             home_team, away_team, ledger=active_ledger(),
             is_playoff=is_playoff, series_game=series_game,
@@ -17804,14 +17797,14 @@ def qol_confirm(parent, title, message, confirm_text="Confirm", cancel_text="Can
     try:
         dlg.grab_set()
     except tk.TclError:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
 
     def _close(ok):
         result['ok'] = ok
         try:
             dlg.grab_release()
         except tk.TclError:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         dlg.destroy()
 
     tk.Label(dlg, text=title, bg='#0e0e11', fg='#ffffff',
@@ -17845,7 +17838,7 @@ def qol_confirm(parent, title, message, confirm_text="Confirm", cancel_text="Can
         y = py + max(0, (ph - dh) // 3)
         dlg.geometry(f"+{x}+{y}")
     except tk.TclError:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     dlg.wait_window()
     return result['ok']
 

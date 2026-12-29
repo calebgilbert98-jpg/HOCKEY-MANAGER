@@ -246,12 +246,10 @@ def test_game_manager_except_pass_top_sample():
         n.body[0].lineno for n in ast.walk(tree)
         if isinstance(n, ast.ExceptHandler)
         and len(n.body) == 1 and isinstance(n.body[0], ast.Pass))
-    # 522 at batch start; top 150 converted to debug-log.
-    assert len(pass_lines) == 372, len(pass_lines)
-    assert src.count('_log.debug("suppressed exception"') >= 150
-    # The converted sample is the file-order top: first remaining
-    # pass-only handler sits past the converted range.
-    assert pass_lines[0] > 6150
+    # 522 at batch start; top 150 converted in that batch, the
+    # remaining 372 in the follow-up batch -- none left.
+    assert len(pass_lines) == 0, len(pass_lines)
+    assert src.count('_log.debug("suppressed exception"') == 522
 
 
 # -- ProspectRow belief-centre audit -------------------------------------

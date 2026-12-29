@@ -24,7 +24,12 @@ synthesis layer; Scouting > Synthesis is the dense screen.
 - **Reliability** — snapshots grade once the outcome is public
   knowledge (3+ seasons on and age 23+, or age 26+ a season on):
   outcome tier from career NHL games/production (public counting
-  stats; goalies cap at B+, no public career save% is carried).
+  stats via the canonical career ledger -- season_history + live
+  season, never the seeded flat career_points field, which never
+  accrues; goalies cap at B+, no public career save% is carried).
+  Grading observes every pool plus the retired archive, and a
+  player gone from every pool five seasons on grades F, so busts
+  cannot dodge the track record.
   Per scout: graded n, MAE (rungs), bias (+ optimistic), exact/±1.
   Reliability **weights the consensus** once a scout has 5+ graded
   calls (shrunk by sample; MAE 0 → ×~1.25, MAE 4+ → ×0.45 floor).

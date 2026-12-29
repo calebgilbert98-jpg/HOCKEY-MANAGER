@@ -416,13 +416,18 @@ class PlayoffBracket:
             self.playoff_series[key] = []
         self._create_wild_card_round(schedule_games=False)
         self.is_projection = True
-        self.current_round = 'wild_card'
+        self.current_round = self.round_plan_keys()[0]
         return self
 
     def _assign_conference_seeds(self):
-        """standings_position = conference rank by points (display only)."""
+        """standings_position = conference rank by points (display only).
+
+        Pack brackets seed by list position (division winners may sit
+        above a higher-points club), so the list order is the seed."""
         for conf_teams in (self.eastern_teams, self.western_teams):
-            ranked = sorted(conf_teams, key=self._standings_sort_key)
+            ranked = list(conf_teams) \
+                if self._pack_playoff_total() is not None else \
+                sorted(conf_teams, key=self._standings_sort_key)
             for i, team in enumerate(ranked):
                 try:
                     team.standings_position = i + 1
@@ -446,7 +451,7 @@ class PlayoffBracket:
         self.season_year = getattr(self.league, 'season_year', None)
         self.is_projection = False
         self.stanley_cup_champion = None
-        self.current_round = 'wild_card'
+        self.current_round = self.round_plan_keys()[0]
         for _k in self.playoff_series:
             self.playoff_series[_k] = []
 
@@ -468,7 +473,7 @@ class PlayoffBracket:
         # Hype: one "circle the dates" story for the round's marquee
         # series (silent without an app, e.g. projections).
         try:
-            self._announce_round_hype('wild_card')
+            self._announce_round_hype(self.current_round)
         except Exception:
             pass
 
@@ -490,7 +495,13 @@ class PlayoffBracket:
                     -((st.get('GF', 0) or 0) - (st.get('GA', 0) or 0)))
 
     def _conference_of(self, team):
-        """Conference for qualification; division-mapped fallback."""
+        """Conference for qualification; division-mapped fallback.
+
+        Fictional pack conferences (Aurora/Boreal, ...) map by order
+        of appearance: first conference is the eastern side of the
+        bracket, second the western. Without this every pack club
+        defaulted Eastern and the western half of the bracket was
+        empty."""
         conf = getattr(team, 'conference', '') or ''
         if conf in ('Eastern', 'Western'):
             return conf
@@ -499,7 +510,107 @@ class PlayoffBracket:
             return 'Eastern'
         if div in ('Central', 'Pacific'):
             return 'Western'
+        if conf:
+            seen = []
+            for t in getattr(self.league, 'teams', None) or []:
+                c = getattr(t, 'conference', '') or ''
+                if c and c not in seen:
+                    seen.append(c)
+            if conf in seen:
+                return 'Eastern' if seen.index(conf) == 0 else 'Western'
         return 'Eastern'
+
+    # -- universe-pack bracket (Item 3 consumer) ----------------------
+    # A pack league's playoff field is rules.playoff_teams (power of
+    # two, validated), not the NHL's 16. The legacy bracket below
+    # hard-coded 8-per-conference and advance expected 8 first-round
+    # series, so a 12-club / 8-team-field pack deadlocked in April:
+    # 4 series created, advance refused forever, no champion, no
+    # offseason. Pack leagues run a seeded power-of-two bracket over
+    # the same round keys; NHL leagues keep the legacy path exactly.
+
+    def _pack_playoff_total(self):
+        """Playoff field size for a universe-pack league, else None."""
+        pack = getattr(getattr(self, 'league', None),
+                       'universe_pack', None)
+        if not isinstance(pack, dict):
+            return None
+        try:
+            total = int((pack.get('rules') or {}).get(
+                'playoff_teams') or 0)
+        except (TypeError, ValueError):
+            return None
+        if total < 2 or total & (total - 1):
+            return None
+        return total
+
+    def round_plan_keys(self):
+        """Round keys in play order for this league's field size."""
+        total = self._pack_playoff_total()
+        if total is None:
+            return list(self.ROUND_ORDER)
+        stages = total.bit_length() - 1
+        keys = {1: ['stanley_cup_final'],
+                2: ['wild_card', 'stanley_cup_final'],
+                3: ['wild_card', 'division_semifinals',
+                    'stanley_cup_final'],
+                4: ['wild_card', 'division_semifinals',
+                    'division_finals', 'stanley_cup_final'],
+                5: ['wild_card', 'division_semifinals',
+                    'division_finals', 'conference_finals',
+                    'stanley_cup_final']}
+        return keys.get(stages, list(self.ROUND_ORDER))
+
+    def _pack_qualified_teams(self, total):
+        """Seeded qualifiers per bracket side, best seed first.
+
+        Divisional format: division winners take the top seeds, the
+        rest fill by points. Conference format: straight points.
+        A single-conference pack seeds the whole field on one side."""
+        teams = [t for t in getattr(self.league, 'teams', None) or []
+                 if getattr(t, 'league_name', '')
+                 == 'National Hockey League']
+        confs = []
+        for t in teams:
+            c = getattr(t, 'conference', '') or ''
+            if c not in confs:
+                confs.append(c)
+        sides = {'Eastern': [], 'Western': []}
+        for t in teams:
+            sides[self._conference_of(t)].append(t)
+        if len([c for c in confs if c]) <= 1:
+            sides = {'Eastern': teams, 'Western': []}
+            quotas = {'Eastern': total, 'Western': 0}
+        else:
+            quotas = {'Eastern': total // 2, 'Western': total // 2}
+        out = {}
+        for side, pool in sides.items():
+            ranked = sorted(pool, key=self._standings_sort_key)
+            if self._playoff_format() == 'divisional' and ranked:
+                winners, seen_divs = [], set()
+                for t in ranked:
+                    d = getattr(t, 'division', '') or ''
+                    if d not in seen_divs:
+                        seen_divs.add(d)
+                        winners.append(t)
+                rest = [t for t in ranked if t not in winners]
+                ranked = winners + rest
+            out[side] = ranked[:quotas[side]]
+        return out['Eastern'], out['Western']
+
+    @staticmethod
+    def _seed_pairs(seeds):
+        """Standard bracket pairings in bracket order (winners of
+        adjacent series meet next round): 1v8, 4v5, 2v7, 3v6."""
+        n = len(seeds)
+        if n < 2:
+            return []
+        order = [0, 1]
+        while len(order) < n:
+            m = len(order) * 2
+            order = [x for s in order for x in (s, m - 1 - s)]
+        return [(seeds[order[i]], seeds[order[i + 1]])
+                for i in range(0, n, 2)]
 
     def _playoff_format(self):
         """'divisional' (current NHL) or 'conference' (classic 1v8).
@@ -541,6 +652,9 @@ class PlayoffBracket:
         per conference (bracket order). Conference: classic top-8-by-points
         per conference (seed order).
         """
+        _pack_total = self._pack_playoff_total()
+        if _pack_total is not None:
+            return self._pack_qualified_teams(_pack_total)
         if self._playoff_format() == 'conference':
             return self._conference_qualified_teams()
         """NHL qualification: top 3 per division + 2 wild cards per conference.
@@ -661,6 +775,49 @@ class PlayoffBracket:
                 self.playoff_series[round_key].append(series)
                 self._schedule_new_series(series, round_key, start_date)
 
+    def _create_pack_first_round(self, schedule_games=True,
+                                 start_date=None):
+        """Seeded first round for a pack field (see _pack_qualified_teams)."""
+        key = self.round_plan_keys()[0]
+        names = {'wild_card': 'Wild Card Round',
+                 'stanley_cup_final': 'Stanley Cup Final'}
+        if key == 'stanley_cup_final':
+            finalists = list(self.eastern_teams) + \
+                list(self.western_teams)
+            if len(finalists) >= 2:
+                series = PlayoffSeries(names[key], finalists[0],
+                                       finalists[1])
+                series.bracket_side = 'F'
+                self.playoff_series[key].append(series)
+                if schedule_games:
+                    self._schedule_new_series(series, key, start_date)
+            return
+        for conf_teams, tag in ((self.eastern_teams, 'E'),
+                                (self.western_teams, 'W')):
+            for i, (t1, t2) in enumerate(self._seed_pairs(conf_teams)):
+                series = PlayoffSeries(names.get(key, 'Playoff Round'),
+                                       t1, t2)
+                series.bracket_side = f'{tag}{i + 1}'
+                self.playoff_series[key].append(series)
+                if schedule_games:
+                    self._schedule_new_series(series, key, start_date)
+
+    def _create_pack_next_round(self, winners, next_key, start_date=None):
+        """Pair adjacent series winners; better seed hosts."""
+        names = {'division_semifinals': 'Division Semifinals',
+                 'division_finals': 'Division Finals',
+                 'conference_finals': 'Conference Finals',
+                 'stanley_cup_final': 'Stanley Cup Final'}
+        for i in range(0, len(winners) - 1, 2):
+            a, b = winners[i], winners[i + 1]
+            if self._standings_sort_key(b) < self._standings_sort_key(a):
+                a, b = b, a
+            series = PlayoffSeries(names.get(next_key, 'Playoff Round'),
+                                   a, b)
+            series.bracket_side = f'{next_key[:1].upper()}{i // 2 + 1}'
+            self.playoff_series[next_key].append(series)
+            self._schedule_new_series(series, next_key, start_date)
+
     def _create_wild_card_round(self, schedule_games=True, start_date=None):
         """Create Round 1 matchups in the NHL divisional format.
 
@@ -669,6 +826,9 @@ class PlayoffBracket:
         D2#3, DW2 vs WC1. Fixed bracket — round 2 pairs winners (A,B)
         and (C,D), no reseeding.
         """
+        if self._pack_playoff_total() is not None:
+            self._create_pack_first_round(schedule_games, start_date)
+            return
         if self._playoff_format() == 'conference':
             self._create_conference_first_round(schedule_games, start_date)
             return
@@ -714,13 +874,22 @@ class PlayoffBracket:
         # (Also covers callers that rewind current_round manually: if
         # the next round already holds series -- or the Cup already has
         # a champion -- the advance happened.)
+        _pack_total = self._pack_playoff_total()
+        _plan = self.round_plan_keys()
+        if _pack_total is not None and round_name not in _plan:
+            # A round this field size skips (e.g. division_finals in
+            # an 8-team field): advancing it is a no-op once a later
+            # round or the champion exists, never a deadlock.
+            return bool(getattr(self, 'stanley_cup_champion', None)
+                        or any(self.playoff_series.get(k)
+                               for k in _plan))
         try:
-            _order = self.ROUND_ORDER
+            _order = _plan
             _cur = getattr(self, 'current_round', '')
-            _next_key = {'wild_card': 'division_semifinals',
-                         'division_semifinals': 'division_finals',
-                         'division_finals': 'stanley_cup_final'}.get(
-                             round_name)
+            _next_key = (_plan[_plan.index(round_name) + 1]
+                         if round_name in _plan
+                         and _plan.index(round_name) + 1 < len(_plan)
+                         else None)
             if _cur == 'complete':
                 return True
             if _cur in _order and round_name in _order \
@@ -734,8 +903,12 @@ class PlayoffBracket:
         except Exception:
             pass
         current_series = self.playoff_series.get(round_name) or []
-        _expected = {'wild_card': 8, 'division_semifinals': 4,
-                     'division_finals': 2, 'stanley_cup_final': 1}
+        if _pack_total is not None:
+            _expected = {k: _pack_total // (2 ** (i + 1))
+                         for i, k in enumerate(_plan)}
+        else:
+            _expected = {'wild_card': 8, 'division_semifinals': 4,
+                         'division_finals': 2, 'stanley_cup_final': 1}
         if len(current_series) != _expected.get(round_name, len(current_series)) \
                 or not current_series:
             print(f"⛔ Cannot advance from {round_name}: "
@@ -840,7 +1013,10 @@ class PlayoffBracket:
             if w is not None:
                 side_of[id(w)] = getattr(s, 'bracket_side', '')
 
-        if round_name == 'wild_card':
+        if _pack_total is not None and round_name != 'stanley_cup_final':
+            _nk = _plan[_plan.index(round_name) + 1]
+            self._create_pack_next_round(winners, _nk, next_start)
+        elif round_name == 'wild_card':
             self._create_division_semifinals(winners, next_start,
                                              prev_sides=side_of)
         elif round_name == 'division_semifinals':
@@ -863,10 +1039,10 @@ class PlayoffBracket:
         # Hype: one "circle the dates" story for the new round's marquee
         # series. Not for the completed final (the Cup recap covers it).
         try:
-            _next_key = {'wild_card': 'division_semifinals',
-                         'division_semifinals': 'division_finals',
-                         'division_finals': 'stanley_cup_final'}.get(
-                             round_name)
+            _next_key = (_plan[_plan.index(round_name) + 1]
+                         if round_name in _plan
+                         and _plan.index(round_name) + 1 < len(_plan)
+                         else None)
             if _next_key:
                 self._announce_round_hype(_next_key)
         except Exception:
@@ -874,9 +1050,9 @@ class PlayoffBracket:
 
         # Move the current-round pointer forward
         try:
-            next_idx = self.ROUND_ORDER.index(round_name) + 1
-            self.current_round = (self.ROUND_ORDER[next_idx]
-                                  if next_idx < len(self.ROUND_ORDER) else 'complete')
+            next_idx = _plan.index(round_name) + 1
+            self.current_round = (_plan[next_idx]
+                                  if next_idx < len(_plan) else 'complete')
         except ValueError:
             pass
         return True

@@ -52,10 +52,12 @@ fail loud instead of swallowing errors.
 
 ## Not done / still owed (named, not hidden)
 
-- ~4,150 silent `except: pass` remain in the native closure
-  (`game_manager.py` ~520, `simulation.py`, `quick_sim.py`, …).
-  This slice converted only touched paths; a closure-wide conversion
-  needs per-site triage (many are expected optional-UI probes).
+- Silent `except: pass` remain in the native closure
+  (`simulation.py`, `quick_sim.py`, …; ~4,150 at Item 10 time).
+  `game_manager.py` is done: all 522 pass-only handlers converted
+  to debug-log in chunks (150 + 372, 2026-12-29), zero remain.
+  A closure-wide conversion still needs per-site triage (many are
+  expected optional-UI probes).
 - 14 Tk-importing modules remain in the native closure behind guarded
   imports/stub bases (`popup_system`, `playoff_system`,
   `fantasy_draft`, `save_load_system`, …). They are load-bearing

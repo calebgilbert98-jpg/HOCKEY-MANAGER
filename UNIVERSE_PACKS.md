@@ -21,7 +21,7 @@ A pack is a directory, a `.pdpack`/`.zip` archive, or a single
 | `manifest.json` | `format` (`puck-dynasty-universe-pack`), `format_version` (1), `id` (slug), `name`, `league_name`, `author`, `fictional: true`, `description`, `version` |
 | `teams.json` | list of `{id, name, city, abbr, division, conference, arena, primary_color, secondary_color, founded}` — 4..40 clubs, unique ids/names/abbrs, colours `#RRGGBB` |
 | `players.json` | list of `{id, first_name, last_name, position (C/LW/RW/LD/RD/G), age, rating 40..99, potential, salary, contract_years 0..8, team_id, pool, nationality?, attributes?}` |
-| `rules.json` | `{games_per_team, salary_cap, salary_floor, playoff_teams, playoff_format (divisional/conference), scoring_rate 0.70..1.40, roster_limit, draft_rounds}` |
+| `rules.json` | `{games_per_team, salary_cap, salary_floor, playoff_teams (power of two), playoff_format (divisional/conference), scoring_rate 0.70..1.40, roster_limit, draft_rounds}` |
 | `era.json` | `{name, start_year, description}` |
 | `records.json` | list of `{category, holder, team_id?, season?, value?}` — fictional history |
 
@@ -50,3 +50,10 @@ up.export_pack(pack, "my-league.pdpack") # or .json / a directory
 pack = up.load_pack("my-league.pdpack")
 up.apply_pack_to_game(game, pack, "Port Sable Voyagers", "GM Name")
 ```
+
+Playoff field, cap and floor are consumed in play: the bracket is a
+seeded power-of-two tournament sized by `playoff_teams` (at most
+two conferences), and the pack cap/floor run through a custom-base
+cap system that grows from the pack base instead of jumping to the
+real league's cap path. `roster_limit`/`draft_rounds` are validated
+but not yet consumed in play (fixed 23 / 7).

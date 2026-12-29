@@ -9052,10 +9052,16 @@ class League:
             if cap_sys is None:
                 cap_sys = SalaryCapSystem()
                 self.salary_cap_system = cap_sys
+            _old_cap = int(getattr(cap_sys, "current_cap", 0) or 0)
             new_cap = cap_sys.advance_cap_year(self.season_year)
             for team in self.teams:
                 team.salary_cap = new_cap
                 team._cap_season_year = int(self.season_year)
+                # An explicit pack floor scales with its cap.
+                _floor = int(getattr(team, "salary_floor", 0) or 0)
+                if _floor > 0 and _old_cap > 0:
+                    team.salary_floor = int(round(
+                        _floor * new_cap / _old_cap))
         except Exception:
             pass
 

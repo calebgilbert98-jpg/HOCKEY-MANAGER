@@ -333,7 +333,14 @@ def test_bulk_events_enriched_and_report_block():
     entries = [e for e in evs if e["type"] == "zone_entry"]
     assert entries and all(e["kind"] in ("controlled", "dump")
                            for e in entries)
-    rep = tr.report_from_bulk(out, home, away)
+    # Live bulk path: commentary summary rides the game_result dict.
+    rep = tr.attach_to_result({
+        "home_team": home, "away_team": away,
+        "home_score": out["score"][0], "away_score": out["score"][1],
+        "generator": "bulk", "commentary": out["commentary"],
+        "matchup_rows": out.get("matchups") or [],
+        "team_stats": {home.team_name: out["sides"][home.team_name].team_stats,
+                       away.team_name: out["sides"][away.team_name].team_stats}})
     assert rep["commentary"]["available"]
     assert rep["commentary"]["total_lines"] == len(evs)
     assert rep["commentary"]["highlights"]

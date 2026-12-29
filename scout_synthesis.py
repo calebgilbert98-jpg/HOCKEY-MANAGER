@@ -295,20 +295,63 @@ def cross_check(team: Any, players: List[Any], season: int = 0,
 # Reliability: scout grades vs realized outcomes (public stats only)
 # ---------------------------------------------------------------------------
 
+def _field(player: Any, name: str, default: Any = None) -> Any:
+    """Attribute or dict-snapshot read (retired archive rows are dicts)."""
+    if isinstance(player, dict):
+        return player.get(name, default)
+    return getattr(player, name, default)
+
+
 def outcome_grade(player: Any) -> Optional[str]:
     """Realized tier from PUBLIC career counting stats.
 
     Skaters: career NHL games + points/game. Goalies: career games
     (no public career save% field is carried, so goalie outcomes cap
     at B+ -- named, not hidden). None when there is nothing public
-    to judge yet (no career line at all)."""
+    to judge yet (no career line at all).
+
+    Production comes from the canonical career ledger
+    (league_history.career_totals: sealed season_history stints +
+    live season, floored at seeded flat fields) -- NOT the flat
+    career_points field, which is seeded once at generation and
+    never accrues in play (Player.add_game_stats has no production
+    caller), so reading it graded every matured prospect D/F
+    regardless of what he became. Longevity uses the widest public
+    GP count (nhl_games_played accrues per dressed game); the
+    points rate uses the matching ledger pair so a veteran's seeded
+    GP cannot dilute a rate whose points only cover sim seasons."""
     from grade_ladder import grade_at_rank
-    pos = str(getattr(getattr(player, "primary_position", None),
-                      "value", getattr(player, "primary_position", ""))
-              or "").upper()
-    gp = int(getattr(player, "nhl_games_played", 0) or
-             getattr(player, "career_games", 0) or 0)
-    if pos in ("G", "GOALIE"):
+    _pos = _field(player, "primary_position",
+                  _field(player, "position", ""))
+    pos = str(getattr(_pos, "value", _pos) or "").upper()
+    totals = {}
+    if not isinstance(player, dict):
+        try:
+            from league_history import career_totals
+            totals = career_totals(player) or {}
+        except Exception:
+            totals = {}
+    else:
+        for row in player.get("season_history") or []:
+            if isinstance(row, dict):
+                totals["games_played"] = totals.get(
+                    "games_played", 0) + int(row.get("gp", 0) or 0)
+                totals["points"] = totals.get("points", 0) + \
+                    int(row.get("g", 0) or 0) + int(row.get("a", 0) or 0)
+    ledger_gp = int(totals.get("games_played", 0) or 0)
+    ledger_pts = int(totals.get("points", 0) or 0)
+    flat_gp = int(_field(player, "career_games", 0) or 0)
+    flat_pts = int(_field(player, "career_points", 0) or 0)
+    # A coherent seeded flat pair (euro/legacy) wins when it covers
+    # more than the ledger; otherwise the ledger pair is the rate.
+    if flat_pts > ledger_pts and flat_gp >= ledger_gp and flat_gp:
+        rate_gp, rate_pts = flat_gp, flat_pts
+    else:
+        rate_gp, rate_pts = ledger_gp, ledger_pts
+    gp = max(int(_field(player, "nhl_games_played", 0) or 0),
+             ledger_gp, flat_gp,
+             int(_field(player, "career_games_goalie", 0) or 0))
+    if pos in ("G", "GOALIE", "GOALTENDER"):
         if gp >= 400:
             return "B+"
         if gp >= 200:
@@ -320,8 +363,7 @@ def outcome_grade(player: Any) -> Optional[str]:
         if gp >= 10:
             return "C-"
         return "F"
-    pts = int(getattr(player, "career_points", 0) or 0)
-    ppg = (pts / gp) if gp else 0.0
+    ppg = (rate_pts / rate_gp) if rate_gp else 0.0
     # (min GP, min PPG, grade) best first.
     for min_gp, min_ppg, grade in (
             (250, 0.95, "A"), (200, 0.85, "A-"), (200, 0.70, "B+"),
@@ -338,13 +380,64 @@ def _is_mature(snapshot: Dict[str, Any], player: Any,
     """Outcome is public knowledge: enough seasons have passed and
     the player is old enough that the tier is realized, not promised.
     Grading earlier would leak sealed truth through the error."""
-    age = int(getattr(player, "age", 0) or 0)
     elapsed = int(season or 0) - int(snapshot.get("season", 0) or 0)
+    # A retired/archived player's outcome is final and public.
+    retired_year = int(_field(player, "retired_year", 0) or 0)
+    if retired_year and int(season or 0) >= retired_year:
+        return True
+    age = int(_field(player, "age", 0) or 0)
+    if not age:
+        age = int(snapshot.get("age_then", 0) or 0) + max(0, elapsed)
     if elapsed >= 3 and age >= 23:
         return True
     if elapsed >= 1 and age >= 26:
         return True
     return False
+
+
+def _missing_is_mature(snapshot: Dict[str, Any], season: int) -> bool:
+    """Snapshot player is in NO pool (see league_player_index).
+
+    Unsigned busts retire out of the prospects list without an
+    archive row, so 'unobservable forever' was survivorship bias:
+    the most informative optimistic misses never graded. Five
+    seasons on (the unsigned-rights expiry), absence from every
+    pool is itself the public outcome. Earlier absence stays
+    pending -- he may be in a pool the index cannot see."""
+    elapsed = int(season or 0) - int(snapshot.get("season", 0) or 0)
+    if elapsed >= 5:
+        return True
+    age_then = int(snapshot.get("age_then", 0) or 0)
+    return elapsed >= 3 and age_then + elapsed >= 26
+
+
+def league_player_index(league: Any) -> Dict[str, Any]:
+    """Every observable player by id, for outcome grading.
+
+    Rosters/AHL/prospects alone lose exactly the busts reliability
+    exists to catch: free agents, draft re-entries, the undrafted
+    pool and the retired archive (plain-dict snapshots) are public
+    outcomes too. Live objects win over archive rows."""
+    out: Dict[str, Any] = {}
+
+    def _add(p):
+        pid = str(_field(p, "id", "") or
+                  _field(p, "player_id", "") or "")
+        if pid and pid not in out:
+            out[pid] = p
+
+    for team in getattr(league, "teams", None) or []:
+        for attr in ("roster", "ahl_roster", "prospects"):
+            for p in getattr(team, attr, None) or []:
+                _add(p)
+    for attr in ("free_agents", "draft_prospects", "draft_reentries",
+                 "undrafted_pool"):
+        for p in getattr(league, attr, None) or []:
+            _add(p)
+    for snap in getattr(league, "retired_players", None) or []:
+        if isinstance(snap, dict):
+            _add(snap)
+    return out
 
 
 def grade_outcomes(team: Any, players_by_id: Dict[Any, Any],
@@ -362,11 +455,15 @@ def grade_outcomes(team: Any, players_by_id: Dict[Any, Any],
         player = players_by_id.get(snap.get("player_id")) or \
             players_by_id.get(str(snap.get("player_id")))
         if player is None:
-            continue  # unobservable: never punish the scout
-        if not _is_mature(snap, player, season):
+            if not _missing_is_mature(snap, season):
+                pending += 1
+                continue
+            outcome = "F"  # gone from every pool: realized bust
+        elif not _is_mature(snap, player, season):
             pending += 1
             continue
-        outcome = outcome_grade(player)
+        else:
+            outcome = outcome_grade(player)
         filed_rank = _grade_rank(snap.get("grade"))
         outcome_rank = _grade_rank(outcome)
         if outcome is None or filed_rank is None or outcome_rank is None:
@@ -419,6 +516,10 @@ def reliability_rows(team: Any) -> List[Dict[str, Any]]:
         for r in rows:
             names.setdefault(str(r.get("scout_id") or ""),
                              r.get("scout_name", ""))
+    # A scout whose snapshots all graded and whose live opinions were
+    # replaced/pruned still owns his track record.
+    for sid, rec in (state["reliability"] or {}).items():
+        names.setdefault(str(sid), (rec or {}).get("name", str(sid)))
     out = []
     for sid, name in names.items():
         rec = state["reliability"].get(sid) or {}

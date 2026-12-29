@@ -54,8 +54,12 @@ def salary_floor_for_cap(cap) -> int:
 
 
 def salary_floor_for_team(team) -> int:
-    """This club's floor, from its own (league-synced) ceiling."""
+    """This club's floor: an explicit pack floor when stamped, else
+    derived from its own (league-synced) ceiling."""
     try:
+        explicit = int(getattr(team, "salary_floor", 0) or 0)
+        if explicit > 0:
+            return explicit
         return salary_floor_for_cap(
             int(getattr(team, "salary_cap", DEFAULT_CAP) or DEFAULT_CAP))
     except Exception:
@@ -170,8 +174,15 @@ class SalaryCapSystem:
     """
 
     def __init__(self, initial_cap: int = DEFAULT_CAP,
-                 seed: Optional[int] = None, era: str = "growth"):
-        self.current_cap: int = max(MIN_CAP, min(MAX_CAP, int(initial_cap)))
+                 seed: Optional[int] = None, era: str = "growth",
+                 custom_base: bool = False):
+        # custom_base: a universe pack's own cap. It may sit below
+        # the NHL sanity floor and must never jump to the real
+        # league's announced cap path at rollover.
+        self.custom_base = bool(custom_base)
+        _low = min(MIN_CAP, int(initial_cap)) if self.custom_base \
+            else MIN_CAP
+        self.current_cap: int = max(_low, min(MAX_CAP, int(initial_cap)))
         self.initial_cap: int = self.current_cap
         self.era: str = era if era in CAP_ERAS else "growth"
         self.cap_history: List[Dict] = []   # [{season, cap, growth_pct}]
@@ -188,7 +199,9 @@ class SalaryCapSystem:
         randomness. Occasionally (10%) the league has a flat year
         (0-1% growth) like the COVID flat-cap era.
         """
-        if season_year in ANNOUNCED_CAPS:
+        _low = min(MIN_CAP, int(getattr(self, 'initial_cap', MIN_CAP) or MIN_CAP)) \
+            if getattr(self, 'custom_base', False) else MIN_CAP
+        if season_year in ANNOUNCED_CAPS and not getattr(self, 'custom_base', False):
             new_cap = ANNOUNCED_CAPS[season_year]
             actual_growth = (new_cap - self.current_cap) / self.current_cap
             self.current_cap = new_cap
@@ -202,7 +215,7 @@ class SalaryCapSystem:
             # an announced cap above: that is a signed league path).
             growth = CAP_ERA_GROWTH[self.era]
             new_cap = int(self.current_cap * (1 + growth))
-            new_cap = max(MIN_CAP, min(MAX_CAP, new_cap))
+            new_cap = max(_low, min(MAX_CAP, new_cap))
             new_cap = round(new_cap / 100_000) * 100_000
             actual_growth = (new_cap - self.current_cap) / self.current_cap
             self.current_cap = new_cap
@@ -221,7 +234,7 @@ class SalaryCapSystem:
                 growth = self._rng.uniform(MIN_GROWTH, MAX_GROWTH)
 
             new_cap = int(self.current_cap * (1 + growth))
-            new_cap = max(MIN_CAP, min(MAX_CAP, new_cap))
+            new_cap = max(_low, min(MAX_CAP, new_cap))
             # Round to nearest $100K for clean numbers
             new_cap = round(new_cap / 100_000) * 100_000
 
@@ -349,13 +362,15 @@ class SalaryCapSystem:
             "initial_cap": self.initial_cap,
             "cap_history": list(self.cap_history),
             "era": getattr(self, "era", "growth"),
+            "custom_base": bool(getattr(self, "custom_base", False)),
             "market_comps": [c.to_dict() for c in self.market_comps],
         }
 
     @classmethod
     def from_dict(cls, d: Optional[Dict]) -> "SalaryCapSystem":
         d = d or {}
-        obj = cls(initial_cap=int(d.get("current_cap", DEFAULT_CAP)))
+        obj = cls(initial_cap=int(d.get("current_cap", DEFAULT_CAP)),
+                  custom_base=bool(d.get("custom_base", False)))
         obj.initial_cap = int(d.get("initial_cap", obj.current_cap))
         obj.cap_history = list(d.get("cap_history", []))
         # Old saves have no era: growth = historical behaviour.

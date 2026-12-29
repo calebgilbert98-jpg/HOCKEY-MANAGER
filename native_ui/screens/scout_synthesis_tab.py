@@ -237,15 +237,13 @@ class ScoutSynthesisTab(QWidget):
         pool = _pool(self.game)
         self._by_id = {str(getattr(p, "id", "") or ""): p for p in pool}
         # Outcome grading needs players beyond the draft pool (they
-        # graduate to rosters); index the whole league cheaply.
+        # graduate to rosters -- or bust out to FA/retirement, which
+        # is the outcome reliability most needs to see).
         gm = _gm(self.game)
         league = safe_call(lambda: gm.league, context="synthesis/league")
         everyone = dict(self._by_id)
-        for t in getattr(league, "teams", None) or []:
-            for attr in ("roster", "ahl_roster", "prospects"):
-                for p in getattr(t, attr, None) or []:
-                    everyone.setdefault(
-                        str(getattr(p, "id", "") or ""), p)
+        for pid, p in ss.league_player_index(league).items():
+            everyone.setdefault(pid, p)
         safe_call(lambda: ss.grade_outcomes(
             team, everyone, season=season, date_str=date_str), None,
             context="synthesis/grade")

@@ -196,8 +196,34 @@ def validate_pack(pack):
     playoff_teams = rules.get("playoff_teams")
     if playoff_teams is not None and (
             not _is_int(playoff_teams)
-            or not (2 <= playoff_teams <= max(2, len(teams)))):
-        errors.append("rules.playoff_teams must be in 2..team count")
+            or not (2 <= playoff_teams <= max(2, len(teams)))
+            or playoff_teams & (playoff_teams - 1)):
+        # The bracket is a seeded power-of-two tournament; a field
+        # like 12 previously validated, then deadlocked in April
+        # because the bracket hard-coded 16. Reject it at the door.
+        errors.append(
+            "rules.playoff_teams must be a power of two "
+            "(2, 4, 8, 16, 32) no larger than the team count")
+        playoff_teams = None
+    _confs = []
+    for t in teams:
+        if isinstance(t, dict):
+            c = str(t.get("conference") or "").strip()
+            if c and c not in _confs:
+                _confs.append(c)
+    if len(_confs) > 2:
+        errors.append(
+            "pack needs at most two conferences (the bracket seeds "
+            "one field per conference)")
+    elif playoff_teams and len(_confs) == 2:
+        _quota = playoff_teams // 2
+        for c in _confs:
+            _n = sum(1 for t in teams if isinstance(t, dict)
+                     and str(t.get("conference") or "").strip() == c)
+            if _n < _quota:
+                errors.append(
+                    f"conference {c!r} has {_n} teams but the "
+                    f"playoff field needs {_quota} per conference")
     team_ids, team_names, abbrs = set(), set(), set()
     for i, t in enumerate(teams):
         where = f"teams[{i}]"
@@ -784,6 +810,15 @@ def build_league(pack):
     league.playoff_format = rules.get("playoff_format", "divisional")
     league.scoring_rate = float(rules.get("scoring_rate", 1.0))
     league.season_games_count = int(rules["games_per_team"])
+    # The pack cap is the league cap system, not a team sticker the
+    # NHL cap tracker overwrites at the first rollover (a $60M pack
+    # became ~$107M in year two, announced-cap path included).
+    try:
+        from salary_cap_system import SalaryCapSystem
+        league.salary_cap_system = SalaryCapSystem(
+            initial_cap=int(rules["salary_cap"]), custom_base=True)
+    except Exception:
+        pass
     # Plain-data provenance: survives save/load, shown by the UI.
     league.universe_pack = {
         "manifest": copy.deepcopy(manifest),
@@ -806,6 +841,8 @@ def build_league(pack):
         team.primary_color = spec.get("primary_color") or ""
         team.secondary_color = spec.get("secondary_color") or ""
         team.salary_cap = int(rules["salary_cap"])
+        if rules.get("salary_floor"):
+            team.salary_floor = int(rules["salary_floor"])
         team.player_budget = int(rules["salary_cap"] * 1.15)
         _seed_staff(team, manifest["id"])
         league.teams.append(team)

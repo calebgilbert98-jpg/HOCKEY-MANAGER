@@ -97,15 +97,19 @@ def test_missing_channels_unavailable_not_invented():
 def test_bulk_generator_records_grades_entries_matchups():
     # Real bulk game on stub rosters via the production dress() path
     # needs real players; use the report extractor on a synthetic
-    # bulk-shaped result + the module's own recording is covered by
-    # the footage run. Here: extractor shape + normalization.
-    side = lambda stats: NS(team_stats=stats)
-    result = {"score": (2, 4), "matchups": MATCHUPS, "sides": {
-        "Carolina Hurricanes": side(dict(
-            HOME_STATS, entries=32, controlled_entries=18)),
-        "New York Islanders": side(dict(
-            AWAY_STATS, entries=40, controlled_entries=30))}}
-    rep = tr.report_from_bulk(result, HOME, AWAY)
+    # bulk-shaped game_result + the module's own recording is
+    # covered by the footage run. Here: live-path shape.
+    # Live bulk path: _record_game_result stamps via attach_to_result
+    # on the game_result dict (team_stats/matchup_rows stashed pops).
+    result = {"home_team": HOME, "away_team": AWAY,
+              "home_score": 2, "away_score": 4,
+              "generator": "bulk", "matchup_rows": MATCHUPS,
+              "team_stats": {
+                  "Carolina Hurricanes": dict(
+                      HOME_STATS, entries=32, controlled_entries=18),
+                  "New York Islanders": dict(
+                      AWAY_STATS, entries=40, controlled_entries=30)}}
+    rep = tr.attach_to_result(result)
     assert rep["generator"] == "bulk"
     assert rep["entries"]["diff"] == -8
     assert rep["matchup_losses"]

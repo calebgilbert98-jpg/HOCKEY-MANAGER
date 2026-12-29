@@ -1950,6 +1950,7 @@ class GameSaveManager:
                 'buyout_cap_hits': {str(k): v for k, v in
                                     (getattr(team, 'buyout_cap_hits', {}) or {}).items()},
                 'salary_cap': int(getattr(team, 'salary_cap', 0) or 0),
+                'salary_floor': int(getattr(team, 'salary_floor', 0) or 0),
                 'cap_season_year': int(getattr(team, '_cap_season_year', 0) or 0),
                 # In-game retained-salary ledger (real NHL retained
                 # transactions). Absent in old saves -> empty.
@@ -4437,6 +4438,9 @@ class GameSaveManager:
             _saved_cap = int(team_data.get('salary_cap', 0) or 0)
             if _saved_cap:
                 team.salary_cap = _saved_cap
+            _saved_floor = int(team_data.get('salary_floor', 0) or 0)
+            if _saved_floor:
+                team.salary_floor = _saved_floor
             team._cap_season_year = int(
                 team_data.get('cap_season_year', 0) or 0)
             # Retained-salary ledger. Absent in old saves -> empty.
