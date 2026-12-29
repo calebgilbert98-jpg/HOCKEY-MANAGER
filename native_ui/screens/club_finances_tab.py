@@ -38,17 +38,13 @@ def _table(columns, rows, height=None):
     tbl = QTableWidget()
     tbl.setColumnCount(len(columns))
     tbl.setHorizontalHeaderLabels(columns)
-    tbl.setRowCount(len(rows))
-    for r, row in enumerate(rows):
-        for c, val in enumerate(row):
-            item = QTableWidgetItem(str(val))
-            item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            tbl.setItem(r, c, item)
+    from .base import fill_people_table
+    fill_people_table(tbl, rows)
     tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
     tbl.setSelectionBehavior(QTableWidget.SelectRows)
     tbl.setEditTriggers(QTableWidget.NoEditTriggers)
     tbl.verticalHeader().setVisible(False)
-    tbl.verticalHeader().setDefaultSectionSize(22)
+    tbl.verticalHeader().setDefaultSectionSize(30)
     if height:
         tbl.setMaximumHeight(height)
         tbl.setMinimumHeight(height)
@@ -56,17 +52,13 @@ def _table(columns, rows, height=None):
 
 
 def _set_rows(tbl, rows):
-    tbl.setRowCount(len(rows))
-    for r, row in enumerate(rows):
-        for c, val in enumerate(row):
-            item = QTableWidgetItem(str(val))
-            item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            tbl.setItem(r, c, item)
+    from .base import fill_people_table
+    fill_people_table(tbl, rows)
 
 
 def _kv(pairs):
     return _table(["Item", "Value"], pairs,
-                  height=22 * (len(pairs) + 1) + 6)
+                  height=30 * (len(pairs) + 1) + 6)
 
 
 class ClubFinancesTab(QWidget):
@@ -422,4 +414,5 @@ class ClubFinancesTab(QWidget):
             child = layout.takeAt(0)
             w = child.widget()
             if w is not None:
+                w.hide()  # film-review: visible orphan becomes white top-level window
                 w.setParent(None)

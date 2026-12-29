@@ -9,17 +9,66 @@ defaulting to the user's affiliate.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QTabWidget,
     QTableWidget, QTableWidgetItem, QScrollArea, QFrame,
-    QAbstractItemView, QHeaderView,
+    QAbstractItemView, QHeaderView, QProgressBar,
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 
 from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
-                   people_panel, bar_panel, make_panel,
+                   people_panel, make_panel,
                    team_accent, user_team)
 from .stats import fit_table_weights
 from native_ui.safe import safe_call
-from native_ui.theme import style_text
+from native_ui.theme import TOKENS, style_text
+
+
+def _tier_colour(value):
+    """Same palette as base.py _tier_bar (OVR tiers)."""
+    v = float(value or 0)
+    return ("#e8b34b" if v >= 90 else "#22c55e" if v >= 85 else
+            "#06b6d4" if v >= 80 else "#3b82f6" if v >= 75 else
+            "#8b5cf6" if v >= 70 else "#64748b")
+
+
+def _frac_colour(frac):
+    """Tier palette by share of the leader (points bars)."""
+    return ("#e8b34b" if frac >= 0.92 else "#22c55e" if frac >= 0.78
+            else "#06b6d4" if frac >= 0.6 else "#3b82f6"
+            if frac >= 0.42 else "#8b5cf6" if frac >= 0.25
+            else "#64748b")
+
+
+def _coloured_bar_panel(title, rows, accent):
+    """rows: [(label, value, vmax, right_text, colour)] -> coloured
+    QProgressBar rows, styled like base.py _tier_bar (surface track,
+    tier-coloured chunk, coloured value) instead of the single-accent
+    text/QFrame bars. Local copy: base.py is another lane's file."""
+    frame = QFrame(); frame.setObjectName("panel")
+    frame.setStyleSheet(
+        f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(5)
+    head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+    lay.addWidget(head)
+    for label, value, vmax, right, colour in rows:
+        h = QHBoxLayout(); h.setSpacing(8)
+        ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600)
+        ll.setMinimumWidth(150); h.addWidget(ll)
+        frac = (max(0.0, min(1.0, float(value) / float(vmax)))
+                if vmax else 0.0)
+        bar = QProgressBar(); bar.setRange(0, 1000)
+        bar.setValue(int(frac * 1000)); bar.setTextVisible(False)
+        bar.setFixedHeight(9)
+        bar.setStyleSheet(
+            f"QProgressBar{{background:{TOKENS['surface']};border:none;"
+            f"border-radius:4px;}}QProgressBar::chunk{{background:"
+            f"{colour};border-radius:4px;}}")
+        h.addWidget(bar, 1)
+        rl = QLabel(str(right)); style_text(rl, colour, 12, 700)
+        h.addWidget(rl)
+        lay.addLayout(h)
+    lay.addStretch()
+    return frame
 
 
 def _gm(game):
@@ -440,12 +489,15 @@ class AhIScreen(BaseScreen):
             base = 50.0 if preseason else 0.0
             vmax = max((r[metric] - base for r in top6),
                        default=0) or 1
-            self._stand_hero.addWidget(bar_panel(
+            self._stand_hero.addWidget(_coloured_bar_panel(
                 "Strongest farm clubs (avg OVR, bars from 50)"
                 if preseason else "Top of the AHL",
                 [(r["name"], r[metric] - base, vmax,
                   f"{r['farm_ovr']:.1f} OVR" if preseason
-                  else f"{r['pts']} PTS") for r in top6],
+                  else f"{r['pts']} PTS",
+                  _tier_colour(r["farm_ovr"]) if preseason else
+                  _frac_colour((r[metric] - base) / vmax if vmax else 0))
+                 for r in top6],
                 self._accent()))
         if not rows:
             table.setRowCount(1)
@@ -665,11 +717,11 @@ class AhIScreen(BaseScreen):
                          _avg_ovr(roster)))
             contenders.sort(key=lambda r: -r[1])
             if contenders:
-                layout.addWidget(bar_panel(
+                layout.addWidget(_coloured_bar_panel(
                     "Calder contenders — on paper (avg OVR, bars from 50)",
                     [(name, ovr - 50.0,
                       max(contenders[0][1] - 50.0, 1.0),
-                      f"{ovr:.1f} OVR")
+                      f"{ovr:.1f} OVR", _tier_colour(ovr))
                      for name, ovr in contenders[:8]],
                     self._accent()))
             layout.addWidget(self._empty(
@@ -756,7 +808,7 @@ class AhIScreen(BaseScreen):
                         g = int(getattr(led, "goals", 0) or 0)
                         a = int(getattr(led, "assists", 0) or 0)
                     roster_rows.append((
-                        _pname(p), _pos_str(p), str(getattr(p, "age", "")),
+                        p, _pos_str(p), str(getattr(p, "age", "")),
                         str(safe_call(lambda: int(p.overall_rating()), "", context="ahl/roster_overall")),
                         str(gp), str(g), str(a), str(g + a)))
                 except Exception:
@@ -809,16 +861,8 @@ class AhIScreen(BaseScreen):
         rtable.setAlternatingRowColors(True)
         fit_table_weights(rtable, [3.4, 0.7, 0.6, 0.7, 0.7, 0.7, 0.7, 0.8])
         rtable.setSortingEnabled(False)
-        rtable.setRowCount(len(roster_rows))
-        for i, r_ in enumerate(roster_rows):
-            for col, txt in enumerate(r_):
-                item = SortItem(txt)
-                if col >= 2:
-                    try:
-                        item._sort_key = int(txt); item.setData(Qt.UserRole, item._sort_key)
-                    except Exception:
-                        pass
-                rtable.setItem(i, col, item)
+        from .base import fill_people_table
+        fill_people_table(rtable, roster_rows)
         rtable.setSortingEnabled(True)
         self._team_body_layout.addWidget(rtable)
 
@@ -887,7 +931,7 @@ class AhIScreen(BaseScreen):
                 pts = (int(getattr(led, "goals", 0) or 0)
                        + int(getattr(led, "assists", 0) or 0))
                 skaters.append((
-                    str(i), _pname(p), tname, _pos_str(p),
+                    str(i), p, tname, _pos_str(p),
                     str(getattr(p, "age", "")),
                     str(int(getattr(led, "games_played", 0) or 0)),
                     str(int(getattr(led, "goals", 0) or 0)),
@@ -909,7 +953,7 @@ class AhIScreen(BaseScreen):
                 pts = (int(getattr(led, "goals", 0) or 0)
                        + int(getattr(led, "assists", 0) or 0))
                 cooks.append((
-                    str(i), _pname(p), tname, _pos_str(p),
+                    str(i), p, tname, _pos_str(p),
                     str(getattr(p, "age", "")),
                     str(int(getattr(led, "games_played", 0) or 0)),
                     str(pts), f"{round(float(ppg or 0), 2):.2f}"))
@@ -931,7 +975,7 @@ class AhIScreen(BaseScreen):
             for i, (p, tname, led) in enumerate(
                     _ahl.top_goalies(farm, limit=12), 1):
                 goalies.append((
-                    str(i), _pname(p), tname,
+                    str(i), p, tname,
                     str(int(getattr(led, "games_played", 0) or 0)),
                     str(int(getattr(led, "wins", 0) or 0)),
                     f"{round(float(getattr(led, 'goals_against_avg', 0) or 0), 2):.2f}",
@@ -993,16 +1037,8 @@ class AhIScreen(BaseScreen):
         fit_table_weights(t, [0.45, 3.4] + [
             2.4 if h == "Team" else 0.9 for h in headers[2:]])
         t.setSortingEnabled(False)
-        t.setRowCount(len(rows))
-        for i, r_ in enumerate(rows):
-            for col, txt in enumerate(r_):
-                item = SortItem(txt)
-                if col not in (1, 2, 3):
-                    try:
-                        item._sort_key = float(txt); item.setData(Qt.UserRole, item._sort_key)
-                    except Exception:
-                        pass
-                t.setItem(i, col, item)
+        from .base import fill_people_table
+        fill_people_table(t, rows)
         t.setSortingEnabled(True)
         layout.addWidget(t)
 

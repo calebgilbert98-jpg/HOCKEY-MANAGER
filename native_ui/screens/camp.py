@@ -539,6 +539,14 @@ class CampScreen(BaseScreen):
                         except (ValueError, TypeError):
                             pass
                     table.setItem(row, col, item)
+                from .base import decorate_player_row, people_table_style
+                people_table_style(table)
+                decorate_player_row(table, row, p, 0, 2, None)
+                _arch = table.item(row, 3)
+                if _arch is not None:
+                    _arch.setData(Qt.UserRole + 2, "#164e7e")
+                    _arch.setData(Qt.UserRole + 3, "#bfe3ff")
+                    _arch.setTextAlignment(Qt.AlignCenter)
         else:
             item = QTableWidgetItem(
                 "No camp data yet — camp opens September 12.")

@@ -184,11 +184,13 @@ class AlmanacScreen(BaseScreen):
         while self.season_tiles_host.count():
             item = self.season_tiles_host.takeAt(0)
             if item.widget():
+                item.widget().hide()  # film-review: visible orphan becomes white top-level window
                 item.widget().setParent(None)
             elif item.layout():
                 while item.layout().count():
                     w = item.layout().takeAt(0).widget()
                     if w:
+                        w.hide()  # film-review: visible orphan becomes white top-level window
                         w.setParent(None)
         if season is None:
             self.season_note.setText(

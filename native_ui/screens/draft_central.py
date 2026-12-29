@@ -408,27 +408,8 @@ class DraftCentralScreen(BaseScreen):
 
     # -- preseason preview (fills the screen, real data only) ----------
     def _dense_panel(self, title, rows, accent):
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
-            ll.setWordWrap(True); ll.setMinimumHeight(28)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right)); style_text(rl, "text_strong", 14, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
     def _render_preview(self):
         from collections import Counter

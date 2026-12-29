@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QTableWidget, QTableWidgetItem, QFrame, QPushButton,
     QScrollArea, QAbstractItemView, QMessageBox, QHeaderView,
-    QGridLayout,
+    QGridLayout, QSizePolicy,
 )
 from PySide6.QtCore import Qt, QTimer
 
@@ -152,6 +152,66 @@ def _fmt_money(v):
     return f"${v}" if v else "--"
 
 
+_DIFF_COLORS = ("#38bdf8", "#f59e0b", "#a78bfa", "#34d399")
+
+
+class _DiffBars(QWidget):
+    """Attribute-diff bars: one row per attribute, one bar per
+    player (30-100 scale so real gaps read), winner full colour,
+    others dimmed, value at the bar end. Fills the compare lower
+    half with the actual gaps instead of a void under the table."""
+
+    def __init__(self, rows, parent=None):
+        # rows: [(label, [value|None per player], winner_idx)]
+        super().__init__(parent)
+        self._rows = list(rows or [])
+        self._n = max((len(r[1]) for r in self._rows), default=2)
+        self._row_h = 12 + self._n * 11
+        self.setMinimumHeight(max(1, len(self._rows)) * self._row_h + 4)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QColor, QFont, QPainter
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = self.width()
+        label_w = min(132, max(84, w // 4))
+        track_x = label_w + 8
+        track_w = max(30, w - track_x - 40)
+        f = QFont(); f.setPixelSize(11)
+        for ri, (label, vals, winner) in enumerate(self._rows):
+            y0 = 2 + ri * self._row_h
+            p.setFont(f)
+            p.setPen(QColor(TOKENS["muted"]))
+            p.drawText(0, y0, label_w, self._row_h,
+                       Qt.AlignRight | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(
+                           str(label), Qt.ElideRight, label_w))
+            for i, v in enumerate(vals):
+                y = y0 + 4 + i * 11
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(30, 42, 68, 160))
+                p.drawRoundedRect(track_x, y, track_w, 7, 3, 3)
+                if v is None:
+                    continue
+                frac = max(0.04, min(1.0, (float(v) - 30) / 70.0))
+                col = QColor(_DIFF_COLORS[i % len(_DIFF_COLORS)])
+                if i != winner:
+                    col.setAlpha(110)
+                p.setBrush(col)
+                p.drawRoundedRect(track_x, y, track_w * frac, 7, 3, 3)
+                p.setPen(QColor("#34d399" if i == winner
+                                else TOKENS["muted"]))
+                bf = QFont(); bf.setPixelSize(11)
+                bf.setBold(i == winner)
+                p.setFont(bf)
+                p.drawText(track_x + track_w + 5, y - 3, 36, 14,
+                           Qt.AlignLeft | Qt.AlignVCenter,
+                           str(int(round(float(v)))))
+        p.end()
+
+
 class CompareScreen(BaseScreen):
     """Side-by-side player comparison, up to 4 players."""
 
@@ -253,6 +313,7 @@ class CompareScreen(BaseScreen):
             frame = QFrame()
             frame.setObjectName("tile")
             frame.setMinimumHeight(86)
+            frame.setMinimumWidth(0)
             lay = QVBoxLayout(frame)
             lay.setContentsMargins(10, 8, 10, 8)
             self._slot_frames.append(frame)
@@ -289,28 +350,43 @@ class CompareScreen(BaseScreen):
         # verdict strip (category wins + biggest gaps, derived live)
         self._verdict = QLabel("")
         self._verdict.setWordWrap(True)
+        self._verdict.setMinimumWidth(0)
+        self._verdict.setMinimumHeight(38)
         self._verdict.setObjectName("tile")
-        style_text(self._verdict, "text_soft", 13, 600)
+        style_text(self._verdict, "text_soft", 13, 600,
+                   extra="padding: 8px 10px;")
         self._verdict.hide()
         self._layout.addWidget(self._verdict)
 
-        # comparison table
+        # Head-to-head fill ABOVE the table: attribute diff bars,
+        # contract comparison, category scorecard. It used to sit
+        # under a 91-row table, so at 1600x1000 the visible lower
+        # half was void and the scorecard needed a long scroll.
+        self._scorecard = QWidget()
+        self._scorecard.setMinimumWidth(0)
+        self._scorecard.setMinimumHeight(238)
+        self._scorecard_lay = QHBoxLayout(self._scorecard)
+        self._scorecard_lay.setContentsMargins(0, 0, 0, 0)
+        self._scorecard_lay.setSpacing(10)
+        self._scorecard.hide()
+        self._layout.addWidget(self._scorecard)
+
+        # comparison table: stretches to the bottom edge (its own
+        # scrollbar handles the 91 rows), minimum height small
+        # enough that the whole screen fits a 1000px viewport
+        # instead of forcing the page scroll into a void.
         self._table = QTableWidget()
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._table.verticalHeader().setVisible(False)
         self._table.horizontalHeader().setVisible(False)
+        self._table.setMinimumHeight(240)
+        self._table.setMinimumWidth(0)
+        # Ignored: the table's content sizeHint (91 rows) must not
+        # force the page taller than the viewport (scroll void).
+        self._table.setSizePolicy(QSizePolicy.Ignored,
+                                  QSizePolicy.Expanding)
         self._table.hide()
         self._layout.addWidget(self._table, 1)
-
-        # Lower scorecard: category wins + biggest gaps under the
-        # table (the compare lower half was sparse/void once the
-        # table rows ran out, esp. goalie compares).
-        self._scorecard = QWidget()
-        self._scorecard_lay = QHBoxLayout(self._scorecard)
-        self._scorecard_lay.setContentsMargins(0, 0, 0, 0)
-        self._scorecard_lay.setSpacing(8)
-        self._scorecard.hide()
-        self._layout.addWidget(self._scorecard)
 
         self._rebuild_table()
 
@@ -382,16 +458,12 @@ class CompareScreen(BaseScreen):
             row = QGridLayout()
             row.setSpacing(8)
             for _i, p in enumerate(roster[:12]):
-                chip = QPushButton(
-                    f"{p.full_name} · {player_pos(p)} · "
-                    f"{self._overall(p)} OVR")
-                chip.setObjectName("chip-btn")
+                from .base import draft_people_row, people_dict
+                chip = draft_people_row(
+                    people_dict(p), on_name=lambda q=p: self._add_player(q))
                 chip.setCursor(Qt.PointingHandCursor)
-                chip.clicked.connect(
-                    lambda _c=False, q=p: self._add_player(q))
-                chip.setMinimumHeight(40)
-                row.addWidget(chip, _i // 4, _i % 4)
-            for _c in range(4):
+                row.addWidget(chip, _i // 2, _i % 2)
+            for _c in range(2):
                 row.setColumnStretch(_c, 1)
             self._suggest_layout.addLayout(row)
         # Fill the empty state with the club's own boards instead
@@ -502,7 +574,8 @@ class CompareScreen(BaseScreen):
             item.setData(Qt.UserRole, p)
             if pid in added_ids:
                 item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
-            self._results.addItem(item)
+            from .base import add_people_item
+            add_people_item(self._results, item, p, team_name=tname)
             shown += 1
         if shown == 0:
             self._results.addItem(QListWidgetItem("No matches"))
@@ -879,7 +952,7 @@ class CompareScreen(BaseScreen):
                 item.setBackground(Qt.darkBlue)
                 t.setItem(r, 0, item)
                 t.setSpan(r, 0, 1, n + 1)
-                t.setRowHeight(r, 26)
+                t.setRowHeight(r, 28)
                 continue
             _tag, label, cells = row
             lab = QTableWidgetItem(label)
@@ -917,7 +990,7 @@ class CompareScreen(BaseScreen):
                     else:
                         wrap.setStyleSheet(NEUTRAL_STYLE)
                     t.setCellWidget(r, c, wrap)
-                    t.setRowHeight(r, 30)
+                    t.setRowHeight(r, 32)
                 else:
                     item = QTableWidgetItem(str(cell["display"]))
                     item.setFlags(Qt.NoItemFlags)
@@ -930,8 +1003,8 @@ class CompareScreen(BaseScreen):
                     elif i in lose_idx:
                         item.setForeground(Qt.red)
                     t.setItem(r, c, item)
-                    if t.rowHeight(r) < 24:
-                        t.setRowHeight(r, 24)
+                    if t.rowHeight(r) < 26:
+                        t.setRowHeight(r, 26)
         from PySide6.QtCore import QTimer as _QT
         _QT.singleShot(0, lambda: _sb.setValue(min(_pos,_sb.maximum())))
 
@@ -982,7 +1055,9 @@ class CompareScreen(BaseScreen):
         self._render_scorecard(datas, rows)
 
     def _render_scorecard(self, datas, rows):
-        """Category wins per player + the widest attribute gaps."""
+        """Head-to-head fill: attribute diff bars + contract
+        comparison + category scorecard, all derived from the same
+        rows as the table (fog-safe: belief values only)."""
         from .base import make_panel, team_accent
         clear_layout(self._scorecard_lay)
         cats = {}
@@ -1006,12 +1081,80 @@ class CompareScreen(BaseScreen):
             for i, v in vals:
                 if v == best:
                     wins[i] += 1
-            if cells[0].get("bar"):
+            if cells[0].get("bar") and "Attributes" in section:
                 bi = next(i for i, v in vals if v == best)
-                gaps.append((abs(best - worst), label,
-                             datas[bi]["name"], best, worst))
-        gaps.sort(reverse=True)
+                per = [c["numval"] if isinstance(c.get("numval"),
+                                                 (int, float)) else None
+                       for c in cells]
+                gaps.append((abs(best - worst), label, per, bi))
+        gaps.sort(key=lambda g: -g[0])
         accent = team_accent(self.game)
+
+        # 1) Attribute diff bars (widest gaps, per-player bars).
+        diff_frame = QFrame()
+        diff_frame.setObjectName("panel")
+        diff_frame.setMinimumWidth(0)
+        diff_frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        dl = QVBoxLayout(diff_frame)
+        dl.setContentsMargins(10, 8, 10, 10); dl.setSpacing(4)
+        head = QLabel("Biggest attribute gaps".upper())
+        head.setObjectName("panel-title")
+        dl.addWidget(head)
+        legend = QLabel("  ".join(
+            f"<span style='color:{_DIFF_COLORS[i % 4]}'>■</span> "
+            f"{d['name']}" for i, d in enumerate(datas)))
+        legend.setTextFormat(Qt.RichText)
+        legend.setWordWrap(True)
+        legend.setMinimumWidth(0)
+        style_text(legend, "muted", 11.5, 700)
+        dl.addWidget(legend)
+        if gaps:
+            dl.addWidget(_DiffBars(
+                [(label, per, bi) for _g, label, per, bi in gaps[:6]]), 1)
+        else:
+            even = QLabel("Dead even — no attribute gaps.")
+            style_text(even, "muted", 12)
+            dl.addWidget(even, 1)
+        self._scorecard_lay.addWidget(diff_frame, 2)
+
+        # 2) Contract comparison (cap / term / expiry / clause /
+        #    value per OVR point), not just a salary line.
+        contract_rows = []
+        values = []
+        for d in datas:
+            by_key = {c["key"]: c for c in d.get("contract", [])}
+            last = d["name"].split()[-1]
+            cap = by_key.get("CAPHIT", {})
+            contract_rows.append((
+                f"{last} cap hit",
+                f"{cap.get('display', '--')} · "
+                f"{by_key.get('TERM', {}).get('display', '--')}"))
+            contract_rows.append((
+                f"{last} expires",
+                str(by_key.get("EXPIRES", {}).get("display", "—"))))
+            contract_rows.append((
+                f"{last} clause / type",
+                f"{by_key.get('CLAUSE', {}).get('display', 'none')} · "
+                f"{by_key.get('CTYPE', {}).get('display', '—')}"))
+            sal = cap.get("numval")
+            if sal and d.get("overall"):
+                values.append((sal / d["overall"], d["name"]))
+        if values:
+            per_ovr, vname = min(values)
+            contract_rows.append((
+                "Best value",
+                f"{vname} · ${per_ovr / 1000:.0f}K per OVR pt"))
+            dear = max(values)
+            if dear[1] != vname:
+                contract_rows.append((
+                    "Priciest per OVR",
+                    f"{dear[1]} · ${dear[0] / 1000:.0f}K per OVR pt"))
+        panel = make_panel("Contract comparison", contract_rows, accent)
+        panel.setMinimumWidth(0)
+        self._scorecard_lay.addWidget(panel, 1)
+
+        # 3) Category scorecard + who's in it / how to read it.
         score_rows = []
         for section, wins in cats.items():
             leader = max(range(len(datas)), key=lambda i: wins[i])
@@ -1019,24 +1162,15 @@ class CompareScreen(BaseScreen):
                 section,
                 " · ".join(f"{d['name'].split()[-1]} {wins[i]}"
                            for i, d in enumerate(datas))
-                + f"  → {datas[leader]['name']}"))
-        self._scorecard_lay.addWidget(make_panel(
-            "Category scorecard", score_rows or [("No rows yet", "")],
-            accent), 1)
-        gap_rows = [(f"{label} — {name}",
-                     f"{best:.0f} vs {worst:.0f} (+{best - worst:.0f})")
-                    for _g, label, name, best, worst in gaps[:8]]
-        self._scorecard_lay.addWidget(make_panel(
-            "Biggest attribute gaps",
-            gap_rows or [("Dead even", "no attribute gaps")],
-            accent), 1)
-        prof_rows = []
+                + f"  → {datas[leader]['name'].split()[-1]}"))
         for d in datas:
-            prof_rows.append((
+            score_rows.append((
                 f"{d['name']} · {d['position']} · age {d['age']}",
                 f"{d['overall']} OVR · {d['team']}"))
-        prof_rows.append(("Reading it",
-                          "green = best in row, red = worst"))
-        prof_rows.append(("Fog", "other clubs = scout belief"))
-        self._scorecard_lay.addWidget(make_panel(
-            "Who's in the compare", prof_rows, accent), 1)
+        score_rows.append(("Reading it",
+                           "green = best in row, red = worst"))
+        score_rows.append(("Fog", "other clubs = scout belief"))
+        panel = make_panel("Category scorecard",
+                           score_rows or [("No rows yet", "")], accent)
+        panel.setMinimumWidth(0)
+        self._scorecard_lay.addWidget(panel, 1)

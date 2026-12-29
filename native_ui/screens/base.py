@@ -122,6 +122,7 @@ def clear_layout(layout, keep_stretch=False):
             continue
         w = item.widget()
         if w is not None:
+            w.hide()  # film-review: visible orphan becomes white top-level window
             w.setParent(None)
             w.deleteLater()
             continue
@@ -142,6 +143,7 @@ def dispose_widget(w):
     if w is None:
         return
     try:
+        w.hide()  # film-review: visible orphan becomes white top-level window
         w.setParent(None)
     except Exception:
         _logger.debug("suppressed exception", exc_info=True)
@@ -910,7 +912,7 @@ def _tier_bar(label, value, text):
     val=QLabel(str(text)); style_text(val,bg,11,800); val.setMinimumWidth(38); lay.addWidget(val)
     return wrap
 
-def draft_people_row(d, team_name="", on_name=None, selected=False):
+def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
     """Caleb lifeless-text fix: draft Available people-row (fantasy+entry).
     Portrait, team-colour accent stripe (never text fill), pos pill,
     archetype/personality/ambition chips, OVR+POT tier bars, contract
@@ -954,7 +956,19 @@ def draft_people_row(d, team_name="", on_name=None, selected=False):
         if text and text!="—":
             _ch=pill_label(text,bg,fg); _ch.setMaximumHeight(22); chips.addWidget(_ch)
     chips.addStretch(1); info.addLayout(chips)
-    row.addLayout(info,1)
+    row.addLayout(info,0)
+    # film-review: middle was a void between identity and bars.
+    _mid_bits=[str(d.get(k) or "") for k in ("height","weight","shoots")]
+    _mid=" · ".join(x for x in _mid_bits if x)
+    _summ=str(d.get("contract") or "")
+    if _mid or _summ:
+        _mv=QVBoxLayout(); _mv.setSpacing(3)
+        if _mid:
+            _ml=QLabel(_mid); style_text(_ml,"muted",11,700); _mv.addWidget(_ml)
+        if _summ:
+            _sl=QLabel(_summ); style_text(_sl,"muted",11,600)
+            _sl.setWordWrap(True); _sl.setMaximumWidth(380); _mv.addWidget(_sl)
+        _mv.addStretch(1); row.addLayout(_mv,1)
     bars=QVBoxLayout(); bars.setSpacing(4)
     ovr=d.get("overall") or 0
     bars.addWidget(_tier_bar("OVR",ovr,d.get("ovr_text") or ovr or "—"))
@@ -962,6 +976,8 @@ def draft_people_row(d, team_name="", on_name=None, selected=False):
     pot_val=_GRADE_POT.get(grade, ovr)
     bars.addWidget(_tier_bar("POT",pot_val,d.get("pot_text") or grade or "—"))
     row.addLayout(bars)
+    if badge:
+        _bd=pill_label(badge,"#713f12","#fde68a"); _bd.setMaximumHeight(26); row.addWidget(_bd)
     contract=d.get("contract_short") or d.get("contract") or ""
     if contract:
         _ct=pill_label(contract,"#14532d","#bbf7d0","Contract"); _ct.setMaximumHeight(26); row.addWidget(_ct)
@@ -970,6 +986,169 @@ def draft_people_row(d, team_name="", on_name=None, selected=False):
 def set_draft_row_selected(frame, selected):
     frame.setProperty("selected", bool(selected))
     frame.style().unpolish(frame); frame.style().polish(frame)
+
+
+def people_dict(player, team_name="", badge="", ovr_override=None):
+    """Player object -> fog-safe dict for draft_people_row. Retains
+    identity/contract; POT is scout band, never sealed ceiling."""
+    if isinstance(player, dict):
+        d=dict(player)
+    else:
+        d={"name": str(getattr(player,"full_name","?") or "?"),
+           "id": str(getattr(player,"id","") or ""),
+           "position": player_pos(player),
+           "age": getattr(player,"age",""),
+           "overall": _ovr(player),
+           "team": team_name or str(getattr(player,"team_name","") or "")}
+        try:
+            from .fantasy_draft import contract_info, identity_info
+            d.update(identity_info(player))
+            d["contract_short"]=contract_info(player).get("short","")
+        except Exception:
+            pass
+        try:
+            txt,_sort,_tip=pot_text(player)
+            d["pot_text"]=txt
+            # grade letter drives POT bar; band text stays visible
+            d["potential_grade"]=str(txt).split()[0] if txt else ""
+        except Exception:
+            pass
+    if ovr_override is not None:
+        # fog: (bar_value, display_text) e.g. scout estimate range
+        d["overall"], d["ovr_text"] = ovr_override
+    if team_name: d["team"]=team_name
+    if badge: d["badge"]=badge
+    return d
+
+
+def add_people_item(list_widget, item, player, team_name="", badge="",
+                    on_name=None, ovr_override=None):
+    """Add QListWidgetItem as a people-row widget, preserving its
+    data/flags/check state. Selection paints the row accent."""
+    from PySide6.QtWidgets import QListWidgetItem as _Item
+    if item is None:
+        item=_Item("")
+    if item.text() and not item.toolTip():
+        item.setToolTip(item.text())
+    list_widget.addItem(item)
+    row=draft_people_row(people_dict(player, team_name, badge, ovr_override),
+                         team_name=team_name, on_name=on_name,
+                         selected=item.isSelected(), badge=badge)
+    # checkable pickers: real checkbox synced to item state
+    if item.flags() & Qt.ItemIsUserCheckable:
+        cb=QCheckBox(); cb.setChecked(item.checkState()==Qt.Checked)
+        def _sync(state, _item=item):
+            _item.setCheckState(Qt.Checked if state else Qt.Unchecked)
+        cb.toggled.connect(_sync)
+        row.layout().insertWidget(0, cb)
+    item.setSizeHint(QSize(0, 64))
+    list_widget.setItemWidget(item, row)
+    if not getattr(list_widget, "_people_sel_wired", False):
+        list_widget._people_sel_wired=True
+        def _paint(_lw=list_widget):
+            for i in range(_lw.count()):
+                it=_lw.item(i); w=_lw.itemWidget(it)
+                if w is not None and w.objectName()=="draft-people-row":
+                    set_draft_row_selected(w, it.isSelected())
+        list_widget.itemSelectionChanged.connect(_paint)
+    return item
+
+
+def team_icon(team_name, size=28):
+    """Club disc (abbr initials in club colour) for team cells."""
+    from types import SimpleNamespace
+    try:
+        from native_ui.team_colors import colors as _c, abbr as _a
+        tc = _c(team_name)
+        proxy = SimpleNamespace(full_name=_a(team_name) or str(team_name),
+                                id=f"team:{team_name}",
+                                primary_position="")
+        return avatar_icon(proxy, tc, size)
+    except Exception:
+        return None
+
+
+def people_table_style(table):
+    """Pill delegate + face size + row height on any table."""
+    table.setItemDelegate(PillDelegate(table))
+    table.setIconSize(QSize(28, 28))
+    if table.verticalHeader().defaultSectionSize() < 30:
+        table.verticalHeader().setDefaultSectionSize(32)
+    table.setAlternatingRowColors(True)
+    return table
+
+
+def fill_people_table(table, rows):
+    """Fill table from rows; player-object cells retain identity
+    (avatar/bold), POS/OVR/archetype cells become pills, team cells
+    get club discs. Numeric cells sort numerically."""
+    people_table_style(table)
+    headers = [(table.horizontalHeaderItem(c).text().upper()
+                if table.horizontalHeaderItem(c) else "")
+               for c in range(table.columnCount())]
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        player = None; name_c = None
+        for c, val in enumerate(row):
+            if isinstance(val, dict) and val.get("name"):
+                from types import SimpleNamespace
+                player = SimpleNamespace(
+                    full_name=val["name"], id=val.get("id", val["name"]),
+                    primary_position=val.get("position", ""))
+                name_c = c
+                item = SortItem(str(val["name"]))
+                item.setData(Qt.UserRole + 9, player)
+            elif hasattr(val, "full_name"):
+                player = val; name_c = c
+                item = SortItem(str(val.full_name))
+                item.setData(Qt.UserRole + 9, val)
+            else:
+                txt = str(val)
+                try:
+                    key = float(txt.replace("$", "").replace("M", "")
+                                .replace("%", "").replace(",", ""))
+                    item = SortItem(txt, key)
+                except (ValueError, TypeError):
+                    item = SortItem(txt)
+                if headers[c:c+1] and headers[c] in (
+                        "TEAM", "CLUB", "NHL AFFILIATE", "FARM CLUB",
+                        "CHAMPION", "RUNNER-UP", "OPPONENT", "HOME",
+                        "AWAY") and txt and txt != "—":
+                    icon = team_icon(txt)
+                    if icon is not None:
+                        item.setIcon(icon)
+                        from PySide6.QtGui import QFont
+                        f = QFont(); f.setBold(True); item.setFont(f)
+            table.setItem(r, c, item)
+        pos_c = next((c for c, h in enumerate(headers)
+                      if h in ("POS", "POSITION")), None)
+        ovr_c = next((c for c, h in enumerate(headers)
+                      if h in ("OVR", "OVERALL")), None)
+        if player is not None or pos_c is not None or ovr_c is not None:
+            decorate_player_row(table, r, player, name_c, pos_c, ovr_c)
+        for c, h in enumerate(headers):
+            if h in ("ARCHETYPE", "PERSONALITY", "TIER", "STATUS",
+                     "ROLE", "TYPE"):
+                it = table.item(r, c)
+                if it is not None and it.text() and it.text() != "—":
+                    bg, fg = {"ARCHETYPE": ("#164e7e", "#bfe3ff"),
+                              "PERSONALITY": ("#4c1d95", "#ddd6fe"),
+                              }.get(h, ("#263449", "#c7d0e0"))
+                    it.setData(Qt.UserRole + 2, bg)
+                    it.setData(Qt.UserRole + 3, fg)
+                    it.setTextAlignment(Qt.AlignCenter)
+    return table
+
+
+def decorate_table_people(table, rows, name_col=0, pos_col=None,
+                          ovr_col=None, team_name=""):
+    """rows: player objects aligned to table rows (None = skip)."""
+    from native_ui.team_colors import colors as _colors
+    tc=_colors(team_name) if team_name else None
+    for r, player in enumerate(rows):
+        if player is not None:
+            decorate_player_row(table, r, player, name_col, pos_col,
+                                ovr_col, team_colours=tc)
 
 
 def section_header_row(title, accent, right=""):
@@ -1059,6 +1238,11 @@ def make_panel(title, rows, accent=TOKENS["accent"]):
             left, right = (list(row) + [""])[:2]
         else:
             left, right = row, ""
+        if hasattr(left, "full_name"):
+            # retained player object -> people-row, badge = right
+            lay.addWidget(draft_people_row(
+                people_dict(left), badge=str(right or "")))
+            continue
         h = QHBoxLayout()
         h.setSpacing(8)
         ll = QLabel(str(left))
@@ -1217,8 +1401,7 @@ def top_player_rows(game, n=8, pool="roster"):
     team = user_team(game)
     players = list(getattr(team, pool, []) or []) if team else []
     players.sort(key=_ovr, reverse=True)
-    return [(f"{getattr(p, 'full_name', '?')}  ({_pos(p)})", str(_ovr(p)))
-            for p in players[:n]] or [("No players", "")]
+    return [(p, f"{_ovr(p)} OVR") for p in players[:n]] or [("No players", "")]
 
 
 def league_snapshot_rows(game, n=8):
@@ -1264,7 +1447,7 @@ def league_best_rows(game, n=8):
     import heapq
     scored = [(_ovr(p), i, p, tn) for i, (p, tn) in enumerate(pool)]
     top = heapq.nlargest(n, scored, key=lambda x: (x[0], -x[1]))
-    return [(f"{getattr(p, 'full_name', '?')} ({abbr(tn)})", str(ovr))
+    return [(p, f"{abbr(tn)} · {ovr} OVR")
             for ovr, _i, p, tn in top] or [("No players", "")]
 
 
@@ -1326,8 +1509,7 @@ def _last_season_rows(game, n=8):
         if ls and player_pos(p) != "G":
             out.append((ls["pts"], p, ls["gp"], ls["g"], ls["a"]))
     out.sort(key=lambda x: -x[0])
-    return [(f"{getattr(p, 'full_name', '?')} ({player_pos(p)})",
-             f"{gp} GP · {g}G {a}A · {pts} PTS")
+    return [(p, f"{gp} GP · {g}G {a}A · {pts} PTS")
             for pts, p, gp, g, a in out[:n]]
 
 
@@ -1364,8 +1546,7 @@ def _contract_rows(game):
         if yrs <= 1:
             expiring.append((hit, p, yrs))
     expiring.sort(key=lambda x: -x[0])
-    rows = [(f"{getattr(p, 'full_name', '?')} ({player_pos(p)})",
-             f"${hit / 1e6:.2f}M · {'expiring' if yrs <= 0 else '1 yr'}")
+    rows = [(p, f"${hit / 1e6:.2f}M · {'expiring' if yrs <= 0 else '1 yr'}")
             for hit, p, yrs in expiring[:6]]
     return rows or [("No expiring deals", f"payroll ${total / 1e6:.1f}M")]
 

@@ -1745,6 +1745,7 @@ class ProspectRow(QWidget):
         self._frame = draft_people_row(
             prospect,
             on_name=(lambda: on_name(prospect)) if on_name else None)
+        self._frame.setMinimumHeight(AVAIL_ROW_H)
         layout.addWidget(self._frame)
 
     def set_selected(self, selected):
@@ -1956,6 +1957,13 @@ class IncomingCallDialog(QDialog):
 # Chris: AI picks land every 5 seconds at normal pace.
 _PACE_SECS = {"1x": 5, "4x": 1}
 
+# Board density (film: board/available rows dense, text clipped):
+# board pick rows and available people-rows get real height and
+# eliding labels instead of squeezed single lines.
+BOARD_ROW_H = 48
+BOARD_ROW_SPACING = 6
+AVAIL_ROW_H = 68
+
 _BUZZ_KINDS = {
     "headline": "Headline",
     "beat": "Beat",
@@ -2149,6 +2157,7 @@ class DraftScreen(BaseScreen):
         inner.layout().addLayout(acts)
 
         self._avail_list = QListWidget()
+        self._avail_list.setSpacing(4)
         self._avail_list.itemClicked.connect(self._on_avail_clicked)
         self._avail_list.itemDoubleClicked.connect(
             self._on_avail_double_clicked)
@@ -2207,13 +2216,33 @@ class DraftScreen(BaseScreen):
             self._avail_cache_sig=sig
         return self._avail_cache
 
+    def _state(self):
+        """Cached draft state: sim ticks were re-serializing the whole
+        board (224 slots + prospect index) 2-3x per 150ms tick."""
+        session = _session(self.game)
+        if session is None:
+            return get_draft_state(self.game)
+        slots = getattr(session, "slots", None) or []
+        sig = (id(session),
+               int(getattr(session, "current_pick", 0) or 0),
+               len(getattr(session, "picks", None) or []),
+               tuple(str(x.get("owner", "")) if isinstance(x, dict)
+                     else "" for x in slots))
+        if getattr(self, "_state_sig", None) != sig:
+            self._state_cache = get_draft_state(self.game)
+            self._state_sig = sig
+        return self._state_cache
+
     def refresh(self):
-        state = get_draft_state(self.game)
+        # Dirty-only: mark every tab stale, render summary/clock +
+        # the visible tab only. Hidden board (224 rows) / My Picks /
+        # projected used to rebuild on every sim tick.
+        state = self._state()
         self._refresh_summary(state)
         self._refresh_clock(state)
-        self._refresh_board(state)
-        self._refresh_mypicks(state)
-        self._on_tab_changed(self._tabs.currentIndex())
+        self._dirty_tabs = {self._tabs.tabText(i)
+                            for i in range(self._tabs.count())}
+        self._render_tab(self._tabs.currentIndex())
 
     def _refresh_summary(self, state):
         if not state.get("active"):
@@ -2264,7 +2293,16 @@ class DraftScreen(BaseScreen):
     # -- tabs ------------------------------------------------------------
     def _on_tab_changed(self, idx):
         name = self._tabs.tabText(idx)
-        if name == "Available":
+        if name not in getattr(self, "_dirty_tabs", {name}):
+            return
+        self._render_tab(idx)
+
+    def _render_tab(self, idx):
+        name = self._tabs.tabText(idx)
+        getattr(self, "_dirty_tabs", set()).discard(name)
+        if name == "Draft Board":
+            self._refresh_board(self._state())
+        elif name == "Available":
             self._reload_available()
         elif name == "Shortlist":
             self._reload_shortlist()
@@ -2275,7 +2313,7 @@ class DraftScreen(BaseScreen):
         elif name == "Projected":
             self._reload_projected()
         elif name == "My Picks":
-            self._refresh_mypicks(get_draft_state(self.game))
+            self._refresh_mypicks(self._state())
         elif name == "Buzz":
             self._reload_buzz()
         elif name == "Trade Feed":
@@ -2310,32 +2348,8 @@ class DraftScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        """Panel whose rows are tall enough to fill it (no top-cluster
-        over a void inside the card)."""
-        from PySide6.QtWidgets import QFrame
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); ll.setObjectName("panel-row")
-            style_text(ll, "text_soft", 14)
-            ll.setWordWrap(True); ll.setMinimumHeight(28)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right)); rl.setObjectName("panel-row-b")
-                style_text(rl, "text_strong", 14, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
     def _preseason_widget(self, kind="board"):
         from collections import Counter
@@ -2449,6 +2463,7 @@ class DraftScreen(BaseScreen):
         layout.addWidget(self._preseason_widget(kind), 1)
 
     def _refresh_board(self, state):
+        from .fantasy_draft import _ElideLabel
         inner = self._tab_inner(self._board_tab)
         layout = inner.layout()
         self._clear_layout(layout)
@@ -2456,6 +2471,8 @@ class DraftScreen(BaseScreen):
             self._fill_preseason(layout, "board")
             return
         layout.setAlignment(Qt.AlignTop)
+        layout.setSpacing(BOARD_ROW_SPACING)
+        layout.setContentsMargins(6, 6, 6, 6)
         last_round = None
         for b in state.get("board", []):
             if b.get("round") != last_round:
@@ -2463,38 +2480,53 @@ class DraftScreen(BaseScreen):
                 h = QLabel(f"Round {last_round}"
                            if last_round else "Picks")
                 h.setObjectName("section-header")
+                h.setMinimumHeight(32)
                 layout.addWidget(h)
             row = QHBoxLayout()
+            row.setContentsMargins(10, 7, 10, 7)
+            row.setSpacing(10)
             num = QLabel(f"#{b['overall']}")
-            num.setFixedWidth(56)
-            style_text(num, None, None, "bold")
+            num.setFixedWidth(64)
+            style_text(num, None, 13, "bold")
             row.addWidget(num)
-            owner = QLabel(b.get("owner", "")
-                           + (" \u2b50" if b.get("is_user_pick") else "")
-                           + ("  \u23f1 ON THE CLOCK"
-                              if b.get("is_current") and not b.get("made")
-                              else ""))
-            owner.setMinimumWidth(120)
-            owner.setMaximumWidth(280)
-            owner.setWordWrap(False)
+            owner = _ElideLabel(
+                b.get("owner", "")
+                + (" \u2b50" if b.get("is_user_pick") else "")
+                + ("  \u23f1 ON THE CLOCK"
+                   if b.get("is_current") and not b.get("made")
+                   else ""))
+            style_text(owner, None, 13, 600)
+            owner.setMaximumWidth(320)
             owner.setToolTip(b.get("owner", ""))
-            row.addWidget(owner, 1)
+            row.addWidget(owner, 2)
             pr = b.get("prospect") or {}
             if b.get("made"):
-                pl = QLabel(f"{pr.get('name', '?')}  "
-                            f"<span style='color:{TOKENS["muted"]}'>"
-                            f"{pr.get('position', '')}"
-                            f"{' · ' + str(pr['age']) + ' yrs' if pr.get('age') else ''}"
-                            f"{' · OVR ' + str(pr.get('ovr_text') or pr['overall']) if pr.get('overall') else ''}"
-                            f"</span>")
+                from .base import avatar_icon, pos_pill
+                from types import SimpleNamespace
+                _face = QLabel(); _face.setPixmap(avatar_icon(
+                    SimpleNamespace(full_name=pr.get("name", "?"),
+                                    id=pr.get("id", pr.get("name")),
+                                    primary_position=pr.get("position", "")),
+                    size=32).pixmap(32, 32))
+                _face.setFixedSize(32, 32)
+                row.addWidget(_face)
+                row.addWidget(pos_pill(pr.get("position") or "?"))
+                pl = _ElideLabel(
+                    f"{pr.get('name', '?')}"
+                    f"{'  ' + str(pr['position']) if pr.get('position') else ''}"
+                    f"{' · ' + str(pr['age']) + ' yrs' if pr.get('age') else ''}"
+                    f"{' · OVR ' + str(pr.get('ovr_text') or pr['overall']) if pr.get('overall') else ''}")
+                style_text(pl, None, 13, 700)
             else:
-                pl = QLabel("<i>On the clock\u2026</i>"
-                            if b.get("is_current")
-                            else "<i>To be selected...</i>")
-                style_text(pl, "muted")
-            row.addWidget(pl, 1)
+                pl = _ElideLabel("On the clock\u2026"
+                                 if b.get("is_current")
+                                 else "To be selected...")
+                style_text(pl, "muted", 13)
+            row.addWidget(pl, 3)
             wrap = QWidget()
             wrap.setLayout(row)
+            wrap.setMinimumHeight(BOARD_ROW_H)
+            wrap.setMinimumWidth(0)
             if b.get("is_current"):
                 style_text(wrap, None, None, None, extra=f"background: {TOKENS['border']}; border: 1px solid {TOKENS['accent']}; border-radius: 6px;")
             elif b.get("is_user_pick"):
@@ -2554,11 +2586,15 @@ class DraftScreen(BaseScreen):
                 key=lambda d: -_g.get(str(d.get("potential") or ""), 0))
         elif mode == 3:
             self._avail.sort(key=lambda d: d.get("age") or 99)
-        self._selected = None
-        self._btn_draft.setEnabled(False)
-        self._btn_short.setEnabled(False)
-        if hasattr(self, "_btn_queue"):
-            self._btn_queue.setEnabled(False)
+        _sel_id = str(self._selected.get("id")) if self._selected else None
+        _sel = next((p for p in _all
+                     if str(p.get("id")) == _sel_id), None) \
+            if _sel_id else None
+        self._selected = _sel
+        for _b in (self._btn_draft, self._btn_short,
+                   getattr(self, "_btn_queue", None)):
+            if _b is not None:
+                _b.setEnabled(_sel is not None)
         self._avail_list.clear()
         self._avail_rows = []
         if not self._avail:
@@ -2574,6 +2610,9 @@ class DraftScreen(BaseScreen):
             self._avail_list.setItemWidget(item, row)
             self._avail_rows.append(row)
             item.setData(Qt.UserRole, p)
+            if _sel is not None and str(p.get("id")) == _sel_id:
+                row.set_selected(True)
+                self._avail_list.setCurrentItem(item)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
     def _on_avail_clicked(self, item):
@@ -2790,11 +2829,15 @@ class DraftScreen(BaseScreen):
         head.setWordWrap(True)
         layout.addWidget(head)
         if d["haul"]:
-            haul = QLabel("Drafted this year: " + ", ".join(
-                f"#{h['overall_pick']} {h.get('name', '?')} "
-                f"({h.get('position', '')})" for h in d["haul"]))
-            haul.setWordWrap(True)
-            layout.addWidget(haul)
+            title = QLabel("DRAFTED THIS YEAR")
+            style_text(title, "muted", 12, "bold"); layout.addWidget(title)
+            for h in d["haul"]:
+                from .base import draft_people_row, pill_label
+                frame = draft_people_row(h)
+                frame.layout().insertWidget(
+                    0, pill_label(f"#{h['overall_pick']}",
+                                  "#713f12", "#fde68a"))
+                layout.addWidget(frame)
         for label, rows in d["groups"].items():
             title = QLabel(f"{label.upper()} ({len(rows)})")
             style_text(title, "muted", 12, "bold")
@@ -2803,11 +2846,9 @@ class DraftScreen(BaseScreen):
                 at = [r for r in rows if r["position"] == pos]
                 if not at:
                     continue
-                line = QLabel(pos + ": " + " · ".join(
-                    f"{r['name']} ({r['overall']}, {r['age']})"
-                    for r in at[:8]))
-                line.setWordWrap(True)
-                layout.addWidget(line)
+                from .base import draft_people_row
+                for r in at[:8]:
+                    layout.addWidget(draft_people_row(r))
         # Needs read under the depth chart (was a bottom void).
         recs = assistant_recommendations(self.game, 3)
         if recs:
@@ -2815,11 +2856,11 @@ class DraftScreen(BaseScreen):
             style_text(title, "muted", 12, "bold")
             layout.addWidget(title)
             for p in recs:
-                line = QLabel(
-                    f"{p['name']} ({p['position']}, {p['age']}, "
-                    f"POT {p.get('potential') or '—'}) — {p['why']}")
-                line.setWordWrap(True)
-                layout.addWidget(line)
+                layout.addWidget(self._prospect_row_with(p, [
+                    ("+ Queue", lambda pid=p["id"]:
+                        self._queue_act("add", pid))]))
+                why = QLabel(p["why"]); why.setWordWrap(True)
+                style_text(why, "muted", 12); layout.addWidget(why)
 
     # -- My Picks tab ----------------------------------------------------
     def _refresh_mypicks(self, state):
@@ -2837,15 +2878,19 @@ class DraftScreen(BaseScreen):
             return
         for b in mine:
             if b.get("made"):
-                pr = b.get("prospect") or {}
-                txt = f"#{b['overall']}  Round {b['round']}  -- " \
-                      f"{pr.get('name', 'picked')}"
+                pr = dict(b.get("prospect") or {})
+                from .base import draft_people_row, pill_label
+                frame = draft_people_row(
+                    pr, on_name=lambda _pr=pr: self._open_profile(_pr))
+                frame.layout().insertWidget(
+                    0, pill_label(f"#{b['overall']} R{b['round']}",
+                                  "#713f12", "#fde68a"))
+                layout.addWidget(frame)
             else:
-                txt = f"#{b['overall']}  Round {b['round']}  -- Available"
-            lab = QLabel(txt)
-            if not b.get("made"):
+                lab = QLabel(f"#{b['overall']}  Round {b['round']}  -- "
+                             "Available (your pick to make)")
                 style_text(lab, None, None, "bold")
-            layout.addWidget(lab)
+                layout.addWidget(lab)
 
     # -- Buzz tab --------------------------------------------------------
     def _reload_buzz(self):
@@ -2970,15 +3015,24 @@ class DraftScreen(BaseScreen):
             top = QTreeWidgetItem(
                 tree, [f"{i + 1}. {g['name']}", g["grade"],
                        f"{g['score']:.2f}\u00d7"])
+            from .base import team_icon
+            _ic = team_icon(g["name"])
+            if _ic is not None:
+                top.setIcon(0, _ic)
             top.setBackground(1, self._grade_bg(g.get("color")))
             for p in g.get("picks") or []:
                 delta = p.get("delta", 0)
                 dstr = f"{'+' if delta >= 0 else ''}{delta:,}"
-                QTreeWidgetItem(
+                _child = QTreeWidgetItem(
                     top, [f"#{p['overall']} Rd {p['round']} "
                           f"{p['player']}", "",
                           f"slot {p['expected']:,} vs value "
                           f"{p['value']:,} ({dstr})"])
+                from .base import avatar_icon
+                from types import SimpleNamespace
+                _child.setIcon(0, avatar_icon(SimpleNamespace(
+                    full_name=p["player"], id=p["player"],
+                    primary_position="")))
             if not g.get("picks"):
                 QTreeWidgetItem(
                     top, ["Graded on total player value vs expected slot "
@@ -3022,7 +3076,7 @@ class DraftScreen(BaseScreen):
     def _pace_tick(self):
         # Never pace-sim the user's own pick: starting pace while on
         # the clock (or arriving there) used to auto-draft for him.
-        state = get_draft_state(self.game)
+        state = self._state()
         cur = next((b for b in state.get("board", [])
                     if b.get("is_current")), None)
         if not state.get("active") or (
@@ -3037,7 +3091,7 @@ class DraftScreen(BaseScreen):
                 self.set_pace("off")
                 return
             self.refresh()
-            state = get_draft_state(self.game)
+            state = self._state()
             if not state.get("active") or getattr(self, "_on_clock_user",
                                                   False):
                 self.set_pace("off")

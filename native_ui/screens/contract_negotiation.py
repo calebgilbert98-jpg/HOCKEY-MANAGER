@@ -333,30 +333,9 @@ class ContractNegotiationScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); style_text(ll, "text_soft", 13)
-            ll.setWordWrap(True); ll.setMinimumHeight(38)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right))
-                style_text(rl, "text_strong", 13, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
-    # -- player picker ---------------------------------------------------
     def _set_picker_cat(self, cat):
         self._picker_cat = cat
         self._render_picker()
@@ -429,27 +408,19 @@ class ContractNegotiationScreen(BaseScreen):
             self._picker_list.addWidget(lab)
             return
         for p in pool[:60]:
-            row = QFrame(); row.setObjectName("tile")
-            row.setMinimumHeight(54)
-            if self._player is p:
-                row.setStyleSheet(
-                    f"QFrame#tile {{ border-left: 4px solid "
-                    f"{TOKENS['accent']}; }}")
-            h = QHBoxLayout(row)
-            h.setContentsMargins(10, 5, 8, 5); h.setSpacing(8)
+            from .base import draft_people_row, people_dict
+            row = draft_people_row(people_dict(p),
+                                   selected=self._player is p)
+            h = row.layout()
             c = getattr(p, "contract", None)
             yrs = int(getattr(c, "years_remaining", 0) or 0) if c else 0
             hit = float(getattr(c, "cap_hit",
                                 getattr(c, "salary", 0)) or 0) if c else 0
             deal = (f"${hit / 1e6:.2f}M · {yrs} yr left" if hit
                     else "unsigned" if is_elc else "free agent")
-            info = QLabel(
-                f"<b>{getattr(p, 'full_name', '?')}</b>  "
-                f"{player_pos(p)} · age {getattr(p, 'age', '?')} · "
-                f"{self._ovr(p)} OVR<br>"
-                f"<span style='color:{TOKENS['muted2']}'>{deal}</span>")
-            info.setWordWrap(True); info.setMinimumHeight(36)
-            h.addWidget(info, 1)
+            info = QLabel(deal)
+            style_text(info, "muted", 12, 700)
+            h.addWidget(info)
             btn = QPushButton(
                 "Negotiating" if self._player is p else "Negotiate")
             btn.setEnabled(self._player is not p)

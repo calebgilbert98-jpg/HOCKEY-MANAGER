@@ -96,7 +96,12 @@ def fill_table(t, rows):
     t.setRowCount(len(rows))
     for i, row in enumerate(rows):
         for c, val in enumerate(row):
-            item = QTableWidgetItem(str(val))
+            # retained player object cell -> people-row identity
+            if hasattr(val, "full_name"):
+                item = QTableWidgetItem(str(val.full_name))
+                item.setData(Qt.UserRole + 9, val)
+            else:
+                item = QTableWidgetItem(str(val))
             if c > 0:
                 item.setTextAlignment(Qt.AlignCenter)
             t.setItem(i, c, item)
@@ -109,9 +114,19 @@ def fill_table(t, rows):
         cap = 248 if c == 1 else 180
         if t.columnWidth(c) > cap:
             t.setColumnWidth(c, cap)
-    # Pos pills wherever a POS column exists.
-    for c in range(t.columnCount()):
-        item = t.horizontalHeaderItem(c)
-        if item and item.text().upper() in ("POS", "POSITION"):
-            for r in range(t.rowCount()):
-                decorate_player_row(t, r, None, None, c)
+    # People identity + pos/OVR pills by header, wherever present.
+    headers = [(t.horizontalHeaderItem(c).text().upper()
+                if t.horizontalHeaderItem(c) else "")
+               for c in range(t.columnCount())]
+    pos_c = next((c for c, h in enumerate(headers)
+                  if h in ("POS", "POSITION")), None)
+    ovr_c = next((c for c, h in enumerate(headers)
+                  if h in ("OVR", "OVERALL")), None)
+    for r in range(t.rowCount()):
+        player = None; name_c = None
+        for c in range(t.columnCount()):
+            it = t.item(r, c)
+            if it is not None and it.data(Qt.UserRole + 9) is not None:
+                player = it.data(Qt.UserRole + 9); name_c = c; break
+        if player is not None or pos_c is not None or ovr_c is not None:
+            decorate_player_row(t, r, player, name_c, pos_c, ovr_c)

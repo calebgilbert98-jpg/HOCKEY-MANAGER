@@ -916,6 +916,11 @@ class BoxscoreDialog(QDialog):
                     item.setData(Qt.UserRole, s["pid"])
                     item.setForeground(QColor(TOKENS["accent"]))
                 sk.setItem(i, j, item)
+            _pl = (getattr(self, "_by_id", None) or {}).get(s.get("pid"))
+            if _pl is not None:
+                from ..screens.base import decorate_player_row, people_table_style
+                people_table_style(sk)
+                decorate_player_row(sk, i, _pl, 0, 1, None)
         sk.cellClicked.connect(self._on_player_cell_clicked)
         layout.addWidget(sk)
         if t["goalies"]:
@@ -939,6 +944,11 @@ class BoxscoreDialog(QDialog):
                         item.setData(Qt.UserRole, gg["pid"])
                         item.setForeground(QColor(TOKENS["accent"]))
                     gl.setItem(i, j, item)
+                _pl = (getattr(self, "_by_id", None) or {}).get(gg.get("pid"))
+                if _pl is not None:
+                    from ..screens.base import decorate_player_row, people_table_style
+                    people_table_style(gl)
+                    decorate_player_row(gl, i, _pl, 0, None, None)
             gl.cellClicked.connect(self._on_player_cell_clicked)
             layout.addWidget(gl)
         layout.addStretch()

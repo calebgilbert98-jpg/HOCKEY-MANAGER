@@ -981,7 +981,9 @@ class DatabaseGenerator:
                 apply_generation_perceived_salaries as _perceived)
             _perceived(main_league.teams,
                        getattr(main_league, "free_agents", None),
-                       getattr(main_league, "draft_prospects", None))
+                       getattr(main_league, "draft_prospects", None),
+                       fantasy_draft=bool(
+                           getattr(self, "fantasy_draft_mode", False)))
         except Exception as _e_perc:
             debug_print(f"generation perceived pricing FAILED: "
                         f"{_e_perc}")
@@ -1050,6 +1052,25 @@ class DatabaseGenerator:
                 if _v is None or _v >= 96:
                     continue
                 setattr(player, _attr, int(_v) + 1)
+        # A rescaled veteran's dealt grade is stale (rarity
+        # normalization scaled 90+ A+ stars down to 84-89 and left
+        # the A+ on the card -- the fantasy-board defect). Re-deal
+        # the age-aware ceiling band at the new overall and reseed
+        # the potential band on it. Under-27 upside is untouched:
+        # their grade is a projection, not a ceiling read.
+        try:
+            _age = int(getattr(player, "age", 0) or 0)
+            if _age >= 27:
+                from scouting_profiles import veteran_ceiling_grade
+                _grade = veteran_ceiling_grade(
+                    _age, int(player.overall_rating()),
+                    goalie=(_group == "goalie"))
+                player.potential_grade = _grade
+                player.true_potential_grade = _grade
+                import potential_bands as _pb_scale
+                _pb_scale.seed_band(player, force=True)
+        except Exception:
+            pass  # grade stays; never break generation on this
     
     # Two roster salary-share curves for a 23-man NHL roster, largest to
     # smallest, blended per club by payroll target (see
@@ -2396,10 +2417,16 @@ class DatabaseGenerator:
         # Get appropriate names. Re-roll full-name duplicates within
         # this database (beta11 lane C: org pools were only ~88%
         # unique, max duplicate x4) -- bounded, always terminates.
-        _first_pool = EXTENDED_FIRST_NAMES.get(
-            nationality, EXTENDED_FIRST_NAMES["Other"])
-        _last_pool = EXTENDED_LAST_NAMES.get(
-            nationality, EXTENDED_LAST_NAMES["Other"])
+        _first_pool = EXTENDED_FIRST_NAMES.get(nationality)
+        _last_pool = EXTENDED_LAST_NAMES.get(nationality)
+        if not _first_pool or not _last_pool:
+            try:
+                from draft_generator import FIRST_NAMES as _FN, LAST_NAMES as _LN
+                _first_pool = _FN.get(nationality, EXTENDED_FIRST_NAMES["Other"])
+                _last_pool = _LN.get(nationality, EXTENDED_LAST_NAMES["Other"])
+            except Exception:
+                _first_pool = EXTENDED_FIRST_NAMES["Other"]
+                _last_pool = EXTENDED_LAST_NAMES["Other"]
         try:
             import name_safety as _ns
             _pick_last = lambda: _ns.pick_surname(_last_pool)
@@ -2415,7 +2442,14 @@ class DatabaseGenerator:
                 first_name = random.choice(_first_pool)
                 last_name = _pick_last()
             _used.add(f"{first_name} {last_name}".lower())
-        birthplace = random.choice(EXTENDED_BIRTHPLACES.get(nationality, EXTENDED_BIRTHPLACES["Other"]))
+        _bp = EXTENDED_BIRTHPLACES.get(nationality)
+        if not _bp:
+            try:
+                from draft_generator import BIRTHPLACES as _BPS
+                _bp = _BPS.get(nationality, EXTENDED_BIRTHPLACES["Other"])
+            except Exception:
+                _bp = EXTENDED_BIRTHPLACES["Other"]
+        birthplace = random.choice(_bp)
         
         # Create base player
         player = Player(
@@ -2549,6 +2583,32 @@ class DatabaseGenerator:
         
         # Generate enhanced attributes based on age and quality
         self._set_enhanced_attributes(player, age, quality_modifier)
+
+        # PD-08 diversity: intended archetype shape + personality blend
+        # + ambition (was: iid attributes, controversy 0, ambition empty
+        # for the whole database -- 100% Model professional).
+        try:
+            from generation_diversity import deal_generation_identity
+            deal_generation_identity(player)
+        except Exception:
+            pass
+
+        # Archetype shaping above moves attributes (and overall)
+        # after _set_enhanced_attributes dealt the veteran ceiling
+        # band, stranding off-band grades (82 OVR veterans carrying
+        # A). Re-deal the band at the final overall.
+        if age >= 27:
+            try:
+                from scouting_profiles import veteran_ceiling_grade
+                _grade = veteran_ceiling_grade(
+                    age, int(player.overall_rating()),
+                    goalie=(position == PlayerPosition.GOALIE))
+                player.potential_grade = _grade
+                player.true_potential_grade = _grade
+                import potential_bands as _pb_final
+                _pb_final.seed_band(player, force=True)
+            except Exception:
+                pass
 
         # Numeric potential/peak anchored to actual overall + age
         # headroom, clamped to the 1-100 scale.
@@ -2752,7 +2812,32 @@ class DatabaseGenerator:
             player.offensive_positioning = _comp3(_off * current_factor)
             player.defensive_positioning = _comp3(_dfn * current_factor)
         
-        # Set potential grade
+        # Set potential grade. Veterans (27+): remaining ceiling is
+        # ~the player he already is, declining with age -- assign the
+        # shared age-aware band grade exactly (scouting_profiles.
+        # veteran_ceiling_grade, the same table perceived display
+        # caps with), no dice and no truthful-bump. The old path
+        # rolled B-/C then bumped to cover overall, and rarity
+        # normalization later scaled 90+ stars to 84-89 keeping A+,
+        # so most top-of-board veterans read A+ in the fantasy pool.
+        if age >= 27:
+            try:
+                if int(player.overall_rating()) > 94:
+                    self._scale_player_to_overall(player, 94)
+                from scouting_profiles import veteran_ceiling_grade
+                _grade = veteran_ceiling_grade(
+                    age, int(player.overall_rating()),
+                    goalie=is_goalie)
+                player.potential_grade = _grade
+                player.true_potential_grade = _grade
+            except Exception:
+                pass  # grade stays as dealt; never break generation
+            try:
+                import potential_bands as _pb_vet
+                _pb_vet.seed_band(player, force=True)
+            except Exception:
+                pass
+            return
         if age < 23:
             potential_grades = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-", "D", "F"]
             # 2026-12-24: was [0.5,2,5,8,12,15,20,20,12,4,1.5] -- cap-80+
@@ -2889,6 +2974,12 @@ class DatabaseGenerator:
             "Germany": 0.015,
             "Latvia": 0.01,
             "Denmark": 0.005,
+            # Real NHL tail (~2% combined): hockey nations beyond the
+            # big eleven, dealt from draft_generator name pools.
+            "Norway": 0.003, "Austria": 0.003, "France": 0.002,
+            "Slovenia": 0.002, "Belarus": 0.003, "Ukraine": 0.002,
+            "Kazakhstan": 0.002, "Italy": 0.001, "Great Britain": 0.001,
+            "Japan": 0.001,
         }
         
         # Increase international representation
@@ -2909,7 +3000,7 @@ class DatabaseGenerator:
         
         # Ensure values are positive and sum to 1
         total = sum(base_dist.values())
-        base_dist = {k: max(0.01, v/total) for k, v in base_dist.items()}
+        base_dist = {k: max(0.0005, v/total) for k, v in base_dist.items()}  # 1% floor dealt every tail nation ~1% (PD-08)
         
         countries = list(base_dist.keys())
         weights = list(base_dist.values())

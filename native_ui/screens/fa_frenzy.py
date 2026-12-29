@@ -232,45 +232,30 @@ class FaFrenzyScreen(BaseScreen):
             self._ufas_list.addWidget(note)
             return
         for c in cards:
-            frame = QFrame()
-            frame.setObjectName("tile")
-            fl = QVBoxLayout(frame)
-            fl.setSpacing(4)
-            top = QHBoxLayout()
-            rank = QLabel(f"#{c['rank']}")
-            style_text(rank, "gold", None, "bold")
-            top.addWidget(rank)
-            name = QLabel(str(c["name"]))
-            style_text(name, None, 14, "bold")
-            name.setWordWrap(True)
-            top.addWidget(name, 1)
-            meta = QLabel(f"{c['position']} · Age {c['age']} · "
-                          f"{c.get('fa_type', '')}")
-            style_text(meta, "muted", 12)
-            top.addWidget(meta)
-            fl.addLayout(top)
-
-            mid = QHBoxLayout()
-            tier = QLabel(str(c.get("tier") or "—"))
-            style_text(tier, "accent_light", 12)
-            mid.addWidget(tier)
+            from .base import draft_people_row
+            from .base import people_dict
+            _pl = c.get("player")
+            _d = people_dict(_pl) if _pl is not None else {
+                "name": c.get("name", "?"), "id": c.get("id", ""),
+                "position": c.get("position", ""), "age": c.get("age", "")}
+            # fog: scout belief, never true OVR
+            _bel = c.get("ovr_belief") or 0
+            _d["overall"] = _bel
+            _d["ovr_text"] = f"est {int(round(_bel))}" if _bel else "—"
+            _d["archetype"] = _d.get("archetype") or c.get("tier") or ""
+            _d["contract_short"] = f"Ask {_fmt_money(c.get('ask'))}/yr"
+            frame = draft_people_row(_d, badge=f"#{c['rank']}")
+            fl = frame.layout()
             season = QLabel(str(c.get("season_line") or ""))
             style_text(season, "muted", 12)
             season.setWordWrap(True)
-            mid.addWidget(season, 1)
-            fl.addLayout(mid)
-
-            bot = QHBoxLayout()
-            ask = QLabel(f"Ask: {_fmt_money(c.get('ask'))}/yr")
-            style_text(ask, None, 13)
-            bot.addWidget(ask, 1)
+            fl.addWidget(season)
             offer = QPushButton("Make offer")
             offer.setObjectName("primary-btn")
             pid = c.get("id")
             offer.clicked.connect(lambda _=False, _pid=pid:
                                   self._on_offer(_pid))
-            bot.addWidget(offer)
-            fl.addLayout(bot)
+            fl.addWidget(offer)
             self._ufas_list.addWidget(frame)
 
     def _render_deals(self, data):

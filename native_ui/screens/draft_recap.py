@@ -183,7 +183,8 @@ class DraftRecapScreen(BaseScreen):
         return [
             f"#{p.get('overall_pick')}",
             str(p.get("round") or ""),
-            str(p.get("player_name") or "?"),
+            {"name": str(p.get("player_name") or "?"),
+             "position": str(p.get("position") or "")},
             str(ovr) if ovr is not None else "--",
             str(age) if age is not None else "--",
             str(pot) if pot is not None else "--",
@@ -200,10 +201,8 @@ class DraftRecapScreen(BaseScreen):
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.verticalHeader().setVisible(False)
         table.setAlternatingRowColors(True)
-        table.setRowCount(len(rows))
-        for i, row in enumerate(rows):
-            for col, txt in enumerate(row):
-                table.setItem(i, col, QTableWidgetItem(str(txt)))
+        from .base import fill_people_table
+        fill_people_table(table, rows)
         table.horizontalHeader().setSectionResizeMode(
             2, QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(
@@ -227,28 +226,8 @@ class DraftRecapScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
-            ll.setWordWrap(True); ll.setMinimumHeight(28)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right))
-                style_text(rl, "text_strong", 14, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
     def _render_empty(self):
         """Honest preseason state: no recap exists yet, so show the

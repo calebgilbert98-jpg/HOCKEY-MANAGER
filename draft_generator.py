@@ -772,7 +772,18 @@ def get_archetype_for_position(position: PlayerPosition) -> Tuple[str, dict]:
     else:  # Goalie
         category = "GOALIES"
         
-    archetype_name = random.choice(list(ARCHETYPES[category].keys()))
+    # Modern proportions (PD-08): uniform dice dealt Enforcer to 1/7
+    # of forward prospects; real drafts take a handful league-wide.
+    _W = {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
+          "Two-Way Forward": 24, "Grinder": 20, "Skilled Finesse": 9,
+          "Enforcer": 1, "Offensive Defenseman": 17,
+          "Defensive Defenseman": 20, "Two-Way Defenseman": 28,
+          "Physical Defenseman": 12, "Puck-Moving Defenseman": 23,
+          "Butterfly Goalie": 44, "Hybrid Goalie": 30,
+          "Athletic Goalie": 15, "Puck-Handling Goalie": 11}
+    _names = list(ARCHETYPES[category].keys())
+    archetype_name = random.choices(
+        _names, weights=[_W.get(n, 5) for n in _names])[0]
     return archetype_name, ARCHETYPES[category][archetype_name]
 
 def get_base_attribute_value(min_val: int = 20, max_val: int = 60) -> int:
@@ -1241,8 +1252,14 @@ def create_prospect(age: int = 18,
     except Exception:
         pass
     try:
-        import reputation_system as _rs
-        _rs.deal_generation_blend(player, tilt=personality_tilt)
+        # PD-09: deal_personality = blend + label spread (single source).
+        from generation_diversity import deal_personality as _deal_pers
+        _deal_pers(player, tilt=personality_tilt)
+    except Exception:
+        pass
+    try:
+        from player_decision import ensure_decision_fields as _edf
+        _edf(player)
     except Exception:
         pass
 
