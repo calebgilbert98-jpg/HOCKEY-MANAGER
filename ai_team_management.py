@@ -1360,7 +1360,10 @@ class AITeamManager:
         if strategy.priority == ManagementPriority.REBUILD:
             factor = min(factor, 1.0)
 
-        return max(0.90, min(1.25, factor))
+        # GM difficulty: Easy GMs overpay, Elite GMs bid disciplined.
+        from gm_difficulty import for_obj as _gmd_for
+        factor *= _gmd_for(team).overpay
+        return max(0.85, min(1.30, factor))
 
     def _analytics_offer_multiplier(self, player: Player,
                                     team: Team) -> float:

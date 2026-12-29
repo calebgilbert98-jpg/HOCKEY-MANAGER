@@ -290,7 +290,10 @@ def ai_gm_role_requests(team: Any, coach: Any,
     try:
         day = int(getattr(team, "_role_request_day", 0) or 0) + 1
         team._role_request_day = day
-        if day % 25 != 1 or coach is None:
+        # GM difficulty: sharper GMs have the conversation more often.
+        from gm_difficulty import for_obj as _gmd_for
+        _cadence = max(7, int(round(25 / _gmd_for(team).claim_bar)))
+        if day % _cadence != 1 or coach is None:
             return 0
         roster = [p for p in (getattr(team, "roster", None) or [])
                   if not getattr(p, "is_injured", False)]

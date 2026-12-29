@@ -481,6 +481,12 @@ class GameManager:
                         else "divisional")
                 except Exception:
                     pass
+                try:
+                    import gm_difficulty as _gmd
+                    self.gm_difficulty = _gmd.stamp(
+                        self.league, settings.get('gm_difficulty', 'Normal'))
+                except Exception:
+                    self.gm_difficulty = 'Normal'
                 self.user_league = settings.get('user_league', 'NHL')
                 self.gm_name = settings.get('gm_name', 'General Manager')
                 try:

@@ -140,7 +140,9 @@ def _gm_trigger_prob(team):
     except Exception:
         abil = 0.5
     abil = max(0.0, min(1.0, abil))
-    return 0.35 + 0.5 * abil
+    # GM difficulty: Elite GMs work the wire, Easy GMs neglect it.
+    from gm_difficulty import for_obj as _gmd_for
+    return max(0.05, min(0.95, (0.35 + 0.5 * abil) * _gmd_for(team).claim_bar))
 
 
 def _wire(league, app):

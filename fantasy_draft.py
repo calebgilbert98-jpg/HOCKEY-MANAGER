@@ -623,8 +623,8 @@ class FantasyDraftManager:
             if forced:
                 pool = forced
         from draft_engine import weighted_top_choice
-        _temp = {"Easy": 1.8, "Normal": 1.0, "Hard": 0.55,
-                 "Elite": 0.30}.get(str(getattr(self, "gm_difficulty", "Normal")), 1.0)
+        from gm_difficulty import params as _gmd_params
+        _temp = _gmd_params(getattr(self, "gm_difficulty", "Normal")).temp_scale
         selected = weighted_top_choice(
             ((score(p), p) for p in pool), progress=progress * (0.5 + (strategy.risk_tolerance if strategy else 0.5)),
             temp_scale=_temp)

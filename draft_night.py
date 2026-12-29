@@ -480,18 +480,22 @@ def ai_select_prospect(team, available, team_board, needs, round_num,
                 base *= _fpm(p, priority)
             except Exception:
                 pass
+        from gm_difficulty import for_obj as _gmd_for
+        _noise = 0.06 + _gmd_for(team).noise
         try:
-            base *= rng.uniform(0.94, 1.06)
+            base *= rng.uniform(1.0 - _noise, 1.0 + _noise)
         except Exception:
-            base *= random.uniform(0.94, 1.06)
+            base *= random.uniform(1.0 - _noise, 1.0 + _noise)
         scored.append((base, p))
     # Shared draft engine selection (NHL14 tool logic, Python port):
     # weighted-random among top 5 within ~3% of best, same core the
     # fantasy draft uses. Board/needs/scout scoring above unchanged.
     from draft_engine import weighted_top_choice
     _best = max(s for s, _p in scored)
+    from gm_difficulty import for_obj as _gmd_for2
     selected = weighted_top_choice(
         scored, progress=min(1.0, round_num / 7.0), rng=rng,
+        temp_scale=_gmd_for2(team).temp_scale,
         within=max(1.0, abs(_best) * 0.03)) or scored[0][1]
     # Reach / steal detection for the ticker
     try:

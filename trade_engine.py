@@ -2889,7 +2889,9 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # (loyalty/aggression), and team situation (sellers move veterans).
     # Low patience (late counter rounds) still pushes the demand higher
     # and can turn a would-be counter into a flat rejection.
-    greed = (1.0 + random.uniform(-0.02, 0.06)
+    from gm_difficulty import for_obj as _gmd_for
+    _gmd = _gmd_for(partner_team)
+    greed = (1.0 + random.uniform(-0.02 - _gmd.noise, 0.06 + _gmd.noise)
              + _stinginess_delta(partner_team, partner_assets, _ident,
                                  _tiers, situational)) / max(patience, 0.35)
     # The rivalry gate's tax multiplies the threshold (D40): bad blood
@@ -2909,6 +2911,7 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # shortfall costs the user real value, priced like the futures a
     # real club would charge for the cap service.
     greed += _dump_toll46b
+    greed *= _gmd.toughness  # GM difficulty: negotiation toughness
 
     if effective >= greed:
         return AIResponse('accept', "You've got a deal." + _why_tail(),

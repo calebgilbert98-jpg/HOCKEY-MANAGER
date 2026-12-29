@@ -2159,6 +2159,10 @@ def ai_offer_sheet_target_score(offering_team, player, aav: int) -> float:
     # roster math intact) -- poaching is discretionary, never desperate.
     if aav > _spending_budget(offering_team, incoming=True):
         return 0.0
+    from gm_difficulty import for_obj as _gmd_for
+    _gmd = _gmd_for(offering_team)
+    if premium > 1.35 / _gmd.overpay:
+        return 0.0
     score = (ovr - 78) / 12.0  # 0..1 across 78..90
     if age <= 24:
         score += 0.25
@@ -2177,7 +2181,9 @@ def ai_match_decision(original_team, player, aav: int,
         # version of the Carolina/Aho outcome.)
         return False
     market = _market_value(player, team=original_team)
-    if aav > market * 1.45:
+    from gm_difficulty import for_obj as _gmd_for
+    _match_bar = 1.45 / _gmd_for(original_team).overpay
+    if aav > market * _match_bar:
         # Walk away and take the picks — the Carolina/Aho exception in
         # reverse; real clubs do this when the overpay is absurd.
         return False
@@ -2185,7 +2191,7 @@ def ai_match_decision(original_team, player, aav: int,
     # Core young players are virtually always matched.
     if ovr >= 84 and _age(player) <= 26:
         return True
-    return aav <= market * 1.2
+    return aav <= market * (1.2 / _gmd_for(original_team).overpay)
 
 
 # ---------------------------------------------------------------------------
