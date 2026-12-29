@@ -142,11 +142,13 @@ def test_roster_table_columns_and_cells(app):
                for c in range(tbl.columnCount())]
     assert "HEALTH" in headers and "MORALE" in headers
     health_col = headers.index("HEALTH")
-    assert tbl.columnWidth(health_col) <= 100  # was ~25% of table
+    assert tbl.columnWidth(health_col) <= 140  # icon+word, was ~25%
     pot_col = headers.index("POT")
     mor_col = headers.index("MORALE")
     role_col = headers.index("ROLE")
     for r in range(tbl.rowCount()):
+        if tbl.row_player(r) is None:
+            continue  # FORWARDS/DEFENCE/GOALIES group header
         assert re.match(r"^[A-F] \d+–\d+$", tbl.item(r, pot_col).text())
         assert tbl.item(r, mor_col).text() in (
             "Elated", "Happy", "Content", "Unhappy", "Angry")
@@ -156,7 +158,8 @@ def test_roster_table_columns_and_cells(app):
                for r in range(tbl.rowCount()))
     # sorting by POT uses band lean, name identity survives sort
     tbl.sortByColumn(pot_col, __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.DescendingOrder)
-    assert tbl.row_player(0) is not None
+    assert tbl.row_player(0) is None  # group header stays on top
+    assert tbl.row_player(1) is not None
 
 
 # --- lines ------------------------------------------------------------------

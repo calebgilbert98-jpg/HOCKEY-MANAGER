@@ -520,6 +520,88 @@ def _atomic_write_pickle(filepath, data, compress=True):
     zlib-compressed). No new save is ever written as pickle.
     """
     _atomic_write_bytes(filepath, encode_save_bytes(data))
+    write_save_metadata_sidecar(filepath, data)
+
+
+# -- save-list metadata sidecar (Lane B) --------------------------------
+# get_save_files() is stat-only by design (decoding every .hm to list
+# them is slow), so Team/Game date showed "Unknown" for every row.
+# A tiny JSON sidecar next to each .hm carries the real values,
+# written at save time; legacy saves get one cached decode on first
+# list (cached_save_metadata) and are stat+sidecar ever after.
+# The sidecar is a cache only -- validated against size+mtime, and
+# the .hm itself stays authoritative (Properties/load re-read it).
+
+def save_metadata_sidecar_path(filepath):
+    return str(filepath) + ".meta.json"
+
+
+def _metadata_from_save_data(data):
+    if not isinstance(data, dict):
+        return {}
+    enhanced = data.get("enhanced_data") or {}
+    return {
+        "user_team": data.get("user_team") or "",
+        "game_date": str(data.get("game_date")
+                         or data.get("current_date") or "")[:10],
+        "season_year": data.get("season_year"),
+        "version": data.get("version") or "",
+        "timestamp": data.get("timestamp") or "",
+        "description": (enhanced.get("description", "")
+                        if isinstance(enhanced, dict) else ""),
+        "category": (enhanced.get("category", "")
+                     if isinstance(enhanced, dict) else ""),
+    }
+
+
+def write_save_metadata_sidecar(filepath, data):
+    """Best-effort sidecar write; never fails the save itself."""
+    try:
+        meta = _metadata_from_save_data(data)
+        if not meta.get("user_team") and not meta.get("game_date"):
+            return False
+        st = os.stat(filepath)
+        meta["_size"] = st.st_size
+        meta["_mtime"] = st.st_mtime
+        import json as _json
+        _atomic_write_bytes(save_metadata_sidecar_path(filepath),
+                            _json.dumps(meta).encode("utf-8"))
+        return True
+    except Exception:
+        return False
+
+
+def read_save_metadata_sidecar(filepath):
+    """Sidecar dict if present AND still matching the .hm, else None."""
+    try:
+        import json as _json
+        with open(save_metadata_sidecar_path(filepath),
+                  "r", encoding="utf-8") as fh:
+            meta = _json.load(fh)
+        st = os.stat(filepath)
+        if (meta.get("_size") != st.st_size
+                or abs(float(meta.get("_mtime") or 0) - st.st_mtime) > 1.0):
+            return None
+        return meta
+    except Exception:
+        return None
+
+
+def cached_save_metadata(filepath):
+    """Real {user_team, game_date, ...} for one save: sidecar if
+    fresh, else one safe decode whose result is cached to the
+    sidecar. {} when the file is unreadable (caller shows —)."""
+    meta = read_save_metadata_sidecar(filepath)
+    if meta is not None:
+        return meta
+    try:
+        data = read_save_file(filepath)
+    except Exception:
+        return {}
+    meta = _metadata_from_save_data(data)
+    if meta.get("user_team") or meta.get("game_date"):
+        write_save_metadata_sidecar(filepath, data)
+    return meta
 
 
 # Serializes save-data creation / save / load process-wide. Autosave
@@ -2676,16 +2758,17 @@ class GameSaveManager:
                     logger.warning("Skipping unreadable save %s: %s",
                                    filepath, e)
                     continue
+                _meta = read_save_metadata_sidecar(filepath) or {}
                 save_files.append({
                     'filename': filename,
                     'filepath': filepath,
                     'size': stat.st_size,
                     'modified': datetime.fromtimestamp(stat.st_mtime),
                     'is_autosave': 'autosave' in filename.lower(),
-                    'category': category,
-                    'description': '',
-                    'team': 'Unknown',
-                    'game_date': 'Unknown',
+                    'category': _meta.get('category') or category,
+                    'description': _meta.get('description') or '',
+                    'team': _meta.get('user_team') or 'Unknown',
+                    'game_date': _meta.get('game_date') or 'Unknown',
                 })
         except OSError as e:
             # Missing/unreadable directory (e.g. no saves yet) is not an
@@ -2848,7 +2931,7 @@ class GameSaveManager:
                     if _true_gm is not _mgr:
                         for _attr in ('user_team', 'league', 'current_date'):
                             _v = getattr(_mgr, _attr, None)
-                            if _v is not None:
+                            if _v is not None or _attr == 'user_team':
                                 try:
                                     setattr(_true_gm, _attr, _v)
                                 except Exception:
@@ -2857,7 +2940,7 @@ class GameSaveManager:
                     if _app is not None and _app is not _mgr:
                         for _attr in ('league', 'user_team', 'current_date'):
                             _v = getattr(_true_gm, _attr, None)
-                            if _v is not None:
+                            if _v is not None or _attr == 'user_team':
                                 try:
                                     setattr(_app, _attr, _v)
                                 except Exception:
@@ -3013,9 +3096,24 @@ class GameSaveManager:
             except Exception as _cse:
                 print(f"board/chair restore skipped (non-fatal): {_cse}")
             
-            # Restore user team
-            if 'user_team' in save_data and save_data['user_team']:
-                self._restore_user_team(save_data['user_team'])
+            # Restore user team. Fail closed: clear any stale club
+            # first (a Boston load must never land on the previous
+            # Toronto career because the name lookup silently
+            # no-opped), and a named-but-unrestorable user team is a
+            # structural load failure (rollback), not a wrong-team
+            # landing.
+            _saved_user_team = save_data.get('user_team')
+            try:
+                self.game_manager.user_team = None
+            except Exception:
+                pass
+            if _saved_user_team:
+                if not self._restore_user_team(_saved_user_team):
+                    _structural_failure = True
+                    self._note_restore_warning(
+                        f"ERROR: save's user team {_saved_user_team!r} "
+                        "is not in the restored league; refusing to "
+                        "land on a different club")
             
             # Restore schedule
             if 'schedule' in save_data:
@@ -4680,8 +4778,9 @@ class GameSaveManager:
             from types import SimpleNamespace
             return SimpleNamespace()
     
-    def _restore_user_team(self, user_team_name: str):
-        """Restore the user's selected team"""
+    def _restore_user_team(self, user_team_name: str) -> bool:
+        """Restore the user's selected team. True only when the named
+        club was found and stamped; False leaves user_team cleared."""
         try:
             if hasattr(self.game_manager, 'league') and self.game_manager.league:
                 for team in self.game_manager.league.teams:
@@ -4697,9 +4796,10 @@ class GameSaveManager:
                             team.is_user_team = True
                         except Exception:
                             pass
-                        break
+                        return True
         except Exception as e:
             print(f"Error restoring user team: {e}")
+        return False
     
     def _restore_schedule(self, schedule_data: list):
         """Restore the game schedule"""

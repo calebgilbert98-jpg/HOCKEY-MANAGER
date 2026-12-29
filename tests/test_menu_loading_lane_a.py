@@ -134,11 +134,12 @@ def test_loading_bar_honest_from_zero_monotonic():
     assert ov._bar.value() == 88
     ov.set_progress(10, "Generating league database")
     assert ov._bar.value() == 88
+    # Saving is a monolithic write with no fraction: indeterminate,
+    # never a frozen determinate 94% for the whole write.
     ov.set_progress(None, "Saving your career")
-    seen.append(ov._bar.value())
-    assert ov._bar.value() == 94
+    assert ov._bar.maximum() == 0
+    assert "94" not in ov._bar.format()
     assert seen == sorted(seen)
-    assert ov._bar.value() < 100  # never claims done before close
     # Chunk flush with the track's left edge (no offset/inset).
     qss = ov._bar.styleSheet()
     assert "border: none" in qss and "margin: 0px" in qss

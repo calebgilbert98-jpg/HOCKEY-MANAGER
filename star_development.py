@@ -50,11 +50,8 @@ _GOALIE_DEVELOPABLE = ("goaltending", "reflexes", "positioning")
 
 
 def _is_goalie(player: Any) -> bool:
-    try:
-        return getattr(getattr(player, "primary_position", None),
-                       "name", "") == "GOALIE"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _monthly_star_delta(player: Any) -> int:

@@ -86,11 +86,8 @@ GOAL_TARGET_RANGES = {
 
 
 def is_goalie(player) -> bool:
-    try:
-        from game_classes import PlayerPosition as _PP
-        return getattr(player, "primary_position", None) == _PP.GOALIE
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def available_goal_types(player) -> Dict[str, tuple]:

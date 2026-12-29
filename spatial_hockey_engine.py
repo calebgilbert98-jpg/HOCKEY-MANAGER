@@ -2978,7 +2978,14 @@ class SpatialHockeySim:
                                   and abs(b.y - a.y) < 13 for b in men)
                     vmax *= stand if blocked else 1.0
             if a.role == "G": vmax = 14.0
-            desired = min(vmax, dist*1.4)
+            # Structure glide: only the chaser/pressure/carrier skate at
+            # full speed; everyone else arrives under control and holds
+            # his lane. All five at vmax toward shifting anchors is the
+            # peewee-swarm read (Caleb footage Dec 29).
+            _urgent = a.job in ("chase", "chase2", "F1", "pressure_plus1",
+                                "backcheck_middle", "carrier") \
+                or a is self.carrier or a.changing or a.role == "G"
+            desired = min(vmax if _urgent else vmax * 0.90, dist*1.4)
             if a.job in ("chase", "chase2") \
                     and int(getattr(self, "NZLOOSE_V2", 0) or 0) >= 1 \
                     and self._nz_loose_live():
@@ -3005,8 +3012,24 @@ class SpatialHockeySim:
                     push = (want-dd) * 2.2
                     dvx += dxb/dd*push; dvy += dyb/dd*push
             accel = 38.0
-            a.vx += max(-accel*dt, min(accel*dt, dvx-a.vx))
-            a.vy += max(-accel*dt, min(accel*dt, dvy-a.vy))
+            dvx_c = max(-accel*dt, min(accel*dt, dvx-a.vx))
+            dvy_c = max(-accel*dt, min(accel*dt, dvy-a.vy))
+            # Turn-rate limit: lateral (perpendicular to current velocity)
+            # acceleration is capped well below straight-line accel, so
+            # skaters carve arcs instead of pivoting instantly toward
+            # every new anchor -- direct-line direction changes are the
+            # other half of the peewee read.
+            sp0 = a.speed
+            if sp0 > 4.0 and a.role != "G":
+                ux, uy = a.vx / sp0, a.vy / sp0
+                lat = -uy * dvx_c + ux * dvy_c
+                lat_cap = (16.0 + skating * 0.20) * dt
+                if abs(lat) > lat_cap:
+                    excess = lat - math.copysign(lat_cap, lat)
+                    dvx_c += uy * excess
+                    dvy_c -= ux * excess
+            a.vx += dvx_c
+            a.vy += dvy_c
             sp = a.speed
             if sp > vmax*1.15:
                 a.vx *= vmax*1.15/sp; a.vy *= vmax*1.15/sp

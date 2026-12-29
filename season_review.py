@@ -76,11 +76,8 @@ def _num(v, default=0):
 
 
 def _is_goalie(p):
-    try:
-        pos = str(getattr(p, "primary_position", "")).lower()
-    except Exception:
-        pos = ""
-    return "goalie" in pos or _num(getattr(p, "saves", 0)) > 0
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p) or _num(getattr(p, "saves", 0)) > 0
 
 
 def _skater_line(p):
