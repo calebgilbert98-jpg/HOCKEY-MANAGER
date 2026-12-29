@@ -1771,7 +1771,10 @@ def ai_scout_staff_review(league: Any, date_str: str, rng=None) -> Dict[str, int
                 if getattr(s, "role", None) not in roles:
                     continue
                 calls, hits = _record(s)
-                if calls >= 15 and (hits / calls) >= 0.65:
+                # Item 9 approach rules: only expiring scouts can be
+                # poached (contracted staff are not free agents).
+                if calls >= 15 and (hits / calls) >= 0.65 and int(
+                        getattr(s, "contract_years", 0) or 0) <= 1:
                     targets.append((s, team))
         for scout, home in targets:
             if rng.random() > 0.25:

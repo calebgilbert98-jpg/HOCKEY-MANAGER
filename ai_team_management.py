@@ -349,6 +349,17 @@ class AITeamManager:
         if strategy is not None:
             room = min(room, self._budget_limit_live(team, strategy)
                        - int(gate_charge(team)))
+        # Board player budget (Item 4): a cash-poor club's board
+        # envelope binds harder than cap or strategy. Room may go
+        # negative (committed over budget) -- then no additions until
+        # cash is shed; floor compliance has its own league path.
+        try:
+            import club_finances as _cf_ai
+            _board_room = _cf_ai.board_room(team)
+            if _board_room is not None:
+                room = min(room, int(_board_room))
+        except Exception:
+            pass
         return room
     
     def _analyze_roster(self, team: Team) -> Dict:
@@ -2285,6 +2296,14 @@ class AITeamManager:
                         pass
             if p in fa_pool: fa_pool.remove(p)
             team.add_player(p, "roster")
+            try:
+                import decision_journal as _dj
+                _dj.record_signing(
+                    league, team, p, salary, years,
+                    source='ai_team_management._execute_free_agent_signing',
+                    asking=_ask or 0)
+            except Exception:
+                pass
             # Rivalry lifecycle: a signing is a transfer.
             try:
                 from reputation_system import on_player_transfer as _opt
@@ -2534,6 +2553,14 @@ class AITeamManager:
                 _cd = {}
             try:
                 _pname = getattr(p, "full_name", "Unknown")
+                try:
+                    import decision_journal as _dj
+                    _dj.record_signing(
+                        league, team, p, offered, years,
+                        source='ai_team_management._execute_contract_extension',
+                        extension=True, asking=_ask or 0)
+                except Exception:
+                    pass
                 _stories = [
                     f"The {team.team_name} have signed {_pname} to a "
                     f"{years}-year, ${offered:,}/yr extension."]
