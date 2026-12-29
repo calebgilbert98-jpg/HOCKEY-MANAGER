@@ -1043,9 +1043,14 @@ class HockeyManagerGUI(tk.Tk):
                 else:
                     self.add_news(f"{player.full_name} cleared waivers.")
 
-        # Remove claimed players from waiver list
+        # Remove claimed players from waiver list -- unless the
+        # claimant already re-waived him this same pass (merit-claim
+        # demotion of a just-claimed player): he is back on the wire
+        # with a fresh clock and must stay listed or he orphans
+        # (on_waivers=True, never ticks, never resolves).
         for player in claimed_players:
-            if player in self.waiver_list:
+            if player in self.waiver_list and \
+                    not getattr(player, "on_waivers", False):
                 self.waiver_list.remove(player)
 
         # Remove players who cleared waivers (on_waivers=False now).

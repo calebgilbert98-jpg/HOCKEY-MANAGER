@@ -2455,9 +2455,9 @@ def ai_roster_compliance(team, league=None, rng=None):
             if pick is None:
                 break  # every demotable player is needed to dress
             try:
-                roster.remove(pick)
-                if pick not in ahl:
-                    ahl.append(pick)
+                import waiver_system as _ws
+                if not _ws.demote_or_waive(team, pick, league=league):
+                    break
                 done["demoted"] += 1
             except Exception:
                 break

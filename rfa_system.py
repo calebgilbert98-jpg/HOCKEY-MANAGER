@@ -1171,7 +1171,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
     # demote (two-ways first: fully exempt) until compliant. AI teams never
     # enter the season over the cap, so no unsolvable states exist.
     for team in ai_teams:
-        _ai_cap_compliance_sweep(team)
+        _ai_cap_compliance_sweep(team, league=league, app=app)
 
     # --- 6c. UFA re-sign window (Chris 2026-10-04) ---------------------------
     # A short period after the season ends and before the draft for final
@@ -2798,13 +2798,16 @@ def _is_two_way(player) -> bool:
         return False
 
 
-def _ai_cap_compliance_sweep(team) -> int:
+def _ai_cap_compliance_sweep(team, league=None, app=None) -> int:
     """Demote until gate-compliant. Returns number of paper moves made.
 
     Gate target (cap + LTIR relief, fillers exempt), worst-first
     dress-safe demotions with real relief -- the old raw-over_cap /
     biggest-hit order exiled stars and shed on LTIR-compliant clubs.
     Buyout-grade residue is daily_compliance's job, not this sweep's.
+    league/app are plumbed so eligible demotees land on the canonical
+    league wire (claim scan / daily tick), not the team-list fallback;
+    league=None keeps the bounded fallback for engine-only callers.
     """
     try:
         from salary_cap_system import (gate_charge, effective_ceiling,
@@ -2850,10 +2853,9 @@ def _ai_cap_compliance_sweep(team) -> int:
         else:
             p, _r = max(cands, key=lambda pr: (pr[1], -_ovr(pr[0])))
         try:
-            getattr(team, "roster").remove(p)
-            ahl = getattr(team, "ahl_roster", None)
-            if ahl is not None and p not in ahl:
-                ahl.append(p)
+            import waiver_system as _ws
+            if not _ws.demote_or_waive(team, p, league=league, app=app):
+                break
             moves += 1
         except Exception:
             break

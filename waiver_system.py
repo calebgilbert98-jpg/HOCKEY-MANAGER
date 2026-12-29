@@ -14,9 +14,21 @@ returns False and prints instead of silently orphaning the player.
 from __future__ import annotations
 
 
+def _has_nmc(player):
+    return bool(getattr(getattr(player, "contract", None),
+                        "no_movement_clause", False)) or bool(
+        getattr(player, "no_movement_clause", False))
+
+
 def place_on_waivers(team, player, league=None, app=None):
     """Put `player` on waivers from `team`. Returns True on success."""
     try:
+        # Real NHL: an NMC blocks waiver placement (and the AHL
+        # assignment after it) without consent; AI paths don't ask.
+        if _has_nmc(player):
+            print(f"WARNING: place_on_waivers refused: "
+                  f"{getattr(player, 'full_name', player)!r} has an NMC")
+            return False
         # Ownership (lane2 round 3): a club can only waive its own
         # player. The demotion paths call this after removing him
         # from the NHL roster, so org-list membership OR a matching
@@ -52,5 +64,46 @@ def place_on_waivers(team, player, league=None, app=None):
         return True
     except Exception as exc:
         print(f"WARNING: place_on_waivers failed for "
+              f"{getattr(player, 'full_name', player)!r}: {exc}")
+        return False
+
+
+def demote_or_waive(team, player, league=None, app=None):
+    """AI demotion, user/AI shared mechanics (audit C2).
+
+    Waiver-eligible players are exposed on the wire (2-day clock;
+    active count and gate already treat wire players as in transit
+    at expected buried charge, so same-day compliance survives).
+    Waiver-exempt players assign straight to the AHL. NMC players
+    are never demoted here. Returns True if the player left the
+    active NHL roster (wire or AHL), False if he stayed.
+    """
+    try:
+        if _has_nmc(player):
+            return False
+        if getattr(player, "on_waivers", False):
+            return True  # already in transit off the active roster
+        try:
+            from waiver_logic import is_waiver_eligible
+            eligible = bool(is_waiver_eligible(player))
+        except Exception:
+            eligible = int(getattr(player, "age", 0) or 0) >= 25
+        if eligible:
+            return place_on_waivers(team, player, league=league, app=app)
+        roster = getattr(team, "roster", None)
+        ahl = getattr(team, "ahl_roster", None)
+        if roster is not None and player in roster:
+            roster.remove(player)
+        if ahl is not None and player not in ahl:
+            ahl.append(player)
+        try:
+            import ahl_system as _ahl
+            _ahl.stamp_ahl_assignment(player)
+        except Exception:
+            pass
+        player.team_name = getattr(team, "team_name", player.team_name)
+        return True
+    except Exception as exc:
+        print(f"WARNING: demote_or_waive failed for "
               f"{getattr(player, 'full_name', player)!r}: {exc}")
         return False

@@ -607,8 +607,12 @@ class AITeamManager:
                             _demoted = False
                             for pick, _r in ordered:
                                 try:
-                                    team.remove_player(pick)
-                                    team.add_player(pick, "ahl_roster")
+                                    import waiver_system as _ws
+                                    if not _ws.demote_or_waive(
+                                            team, pick,
+                                            league=getattr(
+                                                self, "_league_ref", None)):
+                                        continue
                                     actions.append(
                                         f"cap-demote "
                                         f"{getattr(pick, 'full_name', '?')}")
@@ -748,8 +752,12 @@ class AITeamManager:
                             _progressed = False
                             for pick, _r in ordered:
                                 try:
-                                    team.remove_player(pick)
-                                    team.add_player(pick, "ahl_roster")
+                                    import waiver_system as _ws
+                                    if not _ws.demote_or_waive(
+                                            team, pick,
+                                            league=getattr(
+                                                self, "_league_ref", None)):
+                                        continue
                                 except Exception:
                                     continue
                                 try:
@@ -2709,16 +2717,9 @@ class AITeamManager:
                 _demoted = 0
                 for _p in _sorted[:_need]:
                     try:
-                        team.remove_player(_p)
-                        try:
-                            team.add_player(_p, "ahl_roster")
-                        except Exception:
-                            try:
-                                import waiver_system as _ws
-                                _ws.place_on_waivers(team, _p)
-                            except Exception:
-                                pass
-                        _demoted += 1
+                        import waiver_system as _ws
+                        if _ws.demote_or_waive(team, _p, league=league):
+                            _demoted += 1
                     except Exception:
                         continue
                 roster = getattr(team, "roster", None) or []
@@ -2907,20 +2908,20 @@ class AITeamManager:
             depth -- Eastside-style). Returns the demoted player, or None."""
             try:
                 _nhl = [pl for pl in (getattr(team, "roster", None) or [])
-                        if _counts_active(pl)]
+                        if _counts_active(pl)
+                        and not getattr(pl, "is_injured", False)
+                        and not bool(getattr(
+                            getattr(pl, "contract", None),
+                            "no_movement_clause", False))
+                        and not bool(getattr(
+                            pl, "no_movement_clause", False))]
                 if not _nhl:
                     return None
                 _nhl.sort(key=_demote_key)
                 _worst = _nhl[0]
-                team.remove_player(_worst)
-                try:
-                    team.add_player(_worst, "ahl_roster")
-                except Exception:
-                    try:
-                        import waiver_system as _ws
-                        _ws.place_on_waivers(team, _worst)
-                    except Exception:
-                        pass
+                import waiver_system as _ws
+                if not _ws.demote_or_waive(team, _worst, league=league):
+                    return None
                 return _worst
             except Exception:
                 return None
@@ -3050,6 +3051,11 @@ class AITeamManager:
                 if _got2 <= 0:
                     # Signing failed after the demotion: try to restore.
                     try:
+                        _demoted.on_waivers = False
+                        _demoted.waiver_days = 0
+                        _wire = getattr(league, "waiver_list", None)
+                        if isinstance(_wire, list) and _demoted in _wire:
+                            _wire.remove(_demoted)
                         team.add_player(_demoted, "roster")
                     except Exception:
                         pass
@@ -3092,22 +3098,17 @@ class AITeamManager:
                 [p for p in roster if _counts_active(p)], key=_ovr)
             _to_cut = _active - 23
             demoted = 0
-            for _p in _sorted[:_to_cut]:
+            for _p in _sorted:
+                if demoted >= _to_cut:
+                    break
                 try:
-                    # DEMOTE to AHL: stays in organization as depth.
-                    # (Waiver logic handled by the demotion itself if
-                    # the player is waiver-eligible.)
-                    team.remove_player(_p)
-                    try:
-                        team.add_player(_p, "ahl_roster")
-                    except Exception:
-                        # If AHL add fails, try waivers as fallback
-                        try:
-                            import waiver_system as _ws
-                            _ws.place_on_waivers(team, _p)
-                        except Exception:
-                            pass
-                    demoted += 1
+                    # Waiver-eligible veterans go on the wire;
+                    # exempt players assign straight to the AHL.
+                    import waiver_system as _ws
+                    if _ws.demote_or_waive(
+                            team, _p,
+                            league=getattr(self, "_league_ref", None)):
+                        demoted += 1
                 except Exception:
                     continue
             return demoted
@@ -3210,7 +3211,13 @@ class AITeamManager:
                 fa_pos = getattr(fa, "primary_position", None)
                 fa_ovr = _perceived(fa)
                 # Find worst roster player at this position
-                _candidates = _by_pos.get(fa_pos, [])
+                _candidates = [
+                    q for q in _by_pos.get(fa_pos, [])
+                    if not getattr(q, "is_injured", False)
+                    and not bool(getattr(
+                        getattr(q, "contract", None),
+                        "no_movement_clause", False))
+                    and not bool(getattr(q, "no_movement_clause", False))]
                 if not _candidates:
                     continue
                 _worst = min(_candidates, key=_ovr)
@@ -3243,16 +3250,9 @@ class AITeamManager:
                 # terminating is last resort. Demotion keeps the player
                 # available for injuries, slumps, and matchups.
                 try:
-                    team.remove_player(_worst)
-                    try:
-                        team.add_player(_worst, "ahl_roster")
-                    except Exception:
-                        # Fallback to waivers if AHL add fails
-                        try:
-                            import waiver_system as _ws
-                            _ws.place_on_waivers(team, _worst)
-                        except Exception:
-                            pass
+                    import waiver_system as _ws
+                    if not _ws.demote_or_waive(team, _worst, league=league):
+                        continue
                     # Sign the FA
                     fa.salary = fa_salary
                     fa.contract_years = 1
