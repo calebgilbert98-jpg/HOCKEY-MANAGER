@@ -286,6 +286,18 @@ def _nhl_teams(league):
         return []
 
 
+def _human_managed(team):
+    """MP integrity: a human-claimed club (local user or remote MP guest)
+    is never auto-listed, never an AI bidder, and never a party to an
+    AI market deal. Human-human trades go through consent, not here."""
+    try:
+        from game_classes import is_human_managed
+        return bool(is_human_managed(team))
+    except Exception:
+        return bool(getattr(team, "is_user_team", False)
+                    or getattr(team, "is_human_managed", False))
+
+
 def _team_by_name(league, name):
     try:
         for t in (getattr(league, "teams", None) or []):
@@ -750,8 +762,8 @@ def _auto_list(app, league, market, today, ramp, params=None, heat=0.0):
         user_name = getattr(getattr(app, "user_team", None), "team_name", "")
         for team in _nhl_teams(league):
             tname = getattr(team, "team_name", "")
-            if tname == user_name:
-                continue  # user's block is manual; requests still auto-list
+            if tname == user_name or _human_managed(team):
+                continue  # human clubs: block is manual, never auto-listed
             # 1) Trade requests are always shopped, ramp or not.
             try:
                 for p in (getattr(team, "roster", None) or []):
@@ -855,7 +867,7 @@ def _find_bidders(app, league, listing, today, ramp):
         bidders = []
         for team in _nhl_teams(league):
             tname = getattr(team, "team_name", "")
-            if tname in (sname, user_name):
+            if tname in (sname, user_name) or _human_managed(team):
                 continue
             if tname in _stance_cache:
                 stance = _stance_cache[tname]
@@ -2570,6 +2582,8 @@ def _escalate_bid(app, league, listing, bidder, player, seller, ask,
 
 def _execute_market_deal(app, league, listing, player, seller, bidder, assets, today):
     """Execute through Caleb's gate. Returns True on a completed deal."""
+    if _human_managed(seller) or _human_managed(bidder):
+        return False  # MP integrity backstop: no AI deals for human clubs
     try:
         import trade_engine as te
         sname = getattr(seller, "team_name", "")

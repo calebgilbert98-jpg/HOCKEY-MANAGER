@@ -138,11 +138,8 @@ def _open_camp(league, on_date, app=None, rng=None):
 # ---------------------------------------------------------------------------
 
 def _is_goalie(p):
-    try:
-        return str(getattr(getattr(p, "primary_position", None),
-                           "name", "")) == "GOALIE"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _ovr(p):
