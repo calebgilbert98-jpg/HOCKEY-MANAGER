@@ -3,6 +3,9 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.70] - 2026-12-28 (native beta31)
+Playtest release: fantasy draft deep fix + NHL14-tool engine ported to Python native (queue, Assistant GM, board, projected lines live, pick trades, undo, timer/live rounds in draft room), GM difficulty whole game (startup, personalities from in-game GMs), watched injuries, playoff bracket, goalie stats/record, waivers, cap guards, PP mechanism, salary floor/board deadlock, staff bars, GM coach role requests, topbar/fantasy/main menu. HOME/awards/narratives/ticker batch not included.
+
 ## [0.26.69] - 2026-12-28 (native beta30)
 Structural pass10 good-enough automated gate (Caleb authorized, human blockers removed): LaneA feed-only AT FAIL ship nothing flags off; LaneB NZ loose/PP FAIL ship nothing legacy; LaneC RSS bounded-growth PASS provisional + advance fingerprint PASS; LaneD automated footage PASS defects named. Automated gate FAIL honest, no silent band widening.
 
