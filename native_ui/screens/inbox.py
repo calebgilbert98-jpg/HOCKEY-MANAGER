@@ -1052,6 +1052,7 @@ class InboxScreen(BaseScreen):
             item = self._pill_layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.hide()  # film-review: visible orphan becomes white top-level window
                 w.setParent(None)
                 w.deleteLater()
         self._pill_buttons = {}

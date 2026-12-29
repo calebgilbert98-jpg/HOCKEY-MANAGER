@@ -603,7 +603,9 @@ class OfferSheetsScreen(BaseScreen):
                     f"Est. value {_fmt_money(market)}/yr")
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, _pid(p))
-            self._target_list.addItem(item)
+            from .base import add_people_item
+            add_people_item(self._target_list, item, p, team_name=tname,
+                            badge=f"est {_fmt_money(market)}/yr")
             self._items.append((p, team, market))
         if not targets:
             empty = QListWidgetItem(

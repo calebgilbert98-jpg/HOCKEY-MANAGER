@@ -1073,6 +1073,7 @@ class NewsScreen(BaseScreen):
         for key in list(self._cat_buttons):
             btn = self._cat_buttons.pop(key)
             self._chip_layout.removeWidget(btn)
+            btn.hide()  # film-review: visible orphan becomes white top-level window
             btn.setParent(None)
             btn.deleteLater()
         for c in ["All"] + cats:

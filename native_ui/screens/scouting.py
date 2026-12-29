@@ -445,6 +445,8 @@ class AssignDialog(QDialog):
                 if c == 4:
                     item.setToolTip(pot_tip)
                 tbl.setItem(r, c, item)
+            from .base import decorate_player_row
+            decorate_player_row(tbl, r, p, 0, 1, None)
         if page:
             tbl.selectRow(0)
             self._selected = page[0]
@@ -816,6 +818,7 @@ class ProfileEditorDialog(QDialog):
 
     def _remove_row(self, row_widget):
         self._attr_rows = [r for r in self._attr_rows if r[2] is not row_widget]
+        row_widget.hide()  # film-review: visible orphan becomes white top-level window
         row_widget.setParent(None)
         row_widget.deleteLater()
 
@@ -1021,6 +1024,8 @@ class ScoutDbTable(PlayerTable):
             elif key in ("pos", "age"):
                 item.setTextAlignment(Qt.AlignCenter)
             self.setItem(row, col, item)
+        from .base import decorate_player_row
+        decorate_player_row(self, row, p, 0, 1, None)
 
 
 class ScoutingScreen(BaseScreen):
@@ -1232,12 +1237,25 @@ class ScoutingScreen(BaseScreen):
             entries = safe_call(
                 lambda: _trade_market.get_unified_targets(league), [],
                 context="scouting/load_suggestions") or []
+        _by_name = {str(getattr(pl, "full_name", "")): pl
+                    for pl, _s, _t in self._db_pool()}
         for e in entries:
             try:
                 name = _humanize(e.get("player_name", "?"))
                 notes = _humanize(e.get("notes", "") or "")
-                self._suggest_list.addItem(
-                    f"{name} — {notes}" if notes else name)
+                _pl = _by_name.get(str(e.get("player_name", "")))
+                if _pl is not None:
+                    from .base import add_people_item
+                    _est, _bel, _h, _x = ovr_estimate(
+                        _pl, _user_team(self.game))
+                    add_people_item(
+                        self._suggest_list,
+                        QListWidgetItem(f"{name} — {notes}" if notes else name),
+                        _pl, badge=notes[:28],
+                        ovr_override=(_bel, _est))
+                else:
+                    self._suggest_list.addItem(
+                        f"{name} — {notes}" if notes else name)
             except Exception:
                 continue
         if getattr(self, "_suggest_box", None) is not None:
@@ -1284,12 +1302,13 @@ class ScoutingScreen(BaseScreen):
                     pool.sort(key=lambda p: ovr_estimate(p, team)[1],
                               reverse=True)
                     for p in pool[:6]:
-                        self._suggest_list.addItem(
-                            f"  {_humanize(getattr(p, 'full_name', '?'))}"
-                            f" · {_pos_str(p)} · age "
-                            f"{getattr(p, 'age', '?')} · OVR est. "
-                            f"{ovr_estimate(p, team)[0]} · POT "
-                            f"{pot_band(p, team)[0]}")
+                        from .base import add_people_item
+                        _est, _bel, _h, _x = ovr_estimate(p, team)
+                        add_people_item(
+                            self._suggest_list, QListWidgetItem(
+                                f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
+                            p, badge="unscouted",
+                            ovr_override=(_bel, _est))
             except Exception:
                 pass
 
@@ -1946,7 +1965,11 @@ class ScoutingScreen(BaseScreen):
                 f"{_humanize(sname)} → {_humanize(pname)} · ETA {eta} · "
                 f"{views} viewings · accuracy {_humanize(acc)}")
             item.setData(Qt.UserRole, player)
-            self._assign_list.addItem(item)
+            from .base import add_people_item
+            _est, _bel, _h, _x = ovr_estimate(player, team)
+            add_people_item(self._assign_list, item, player,
+                            badge=f"{_humanize(sname)} · ETA {eta}",
+                            ovr_override=(_bel, _est))
         if getattr(self, "_assign_box", None) is not None:
             self._assign_box.setTitle(
                 f"Active Assignments "
@@ -1967,12 +1990,12 @@ class ScoutingScreen(BaseScreen):
                 pool.sort(key=lambda p: ovr_estimate(p, team)[1],
                           reverse=True)
                 for p in pool[:10]:
-                    est = ovr_estimate(p, team)[0]
-                    pot = pot_band(p, team)[0]
-                    self._assign_list.addItem(
-                        f"  {_humanize(getattr(p, 'full_name', '?'))} · "
-                        f"{_pos_str(p)} · age {getattr(p, 'age', '?')} · "
-                        f"OVR est. {est} · POT {pot}")
+                    from .base import add_people_item
+                    _est, _bel, _h, _x = ovr_estimate(p, team)
+                    add_people_item(
+                        self._assign_list, QListWidgetItem(
+                            f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
+                        p, badge="target", ovr_override=(_bel, _est))
             except Exception:
                 pass
         # Communicate the 30-assignment cap up front (D-13).
@@ -2036,7 +2059,15 @@ class ScoutingScreen(BaseScreen):
                 f"{_humanize(pname)} — accuracy {_humanize(acc)} "
                 f"({viewings} viewings)")
             item.setData(Qt.UserRole, (player, r))
-            self._report_list.addItem(item)
+            if player is not None:
+                from .base import add_people_item
+                _est, _bel, _h, _x = ovr_estimate(player, team)
+                add_people_item(
+                    self._report_list, item, player,
+                    badge=f"{_humanize(acc)} · {viewings} viewings",
+                    ovr_override=(_bel, _est))
+            else:
+                self._report_list.addItem(item)
         if getattr(self, "_report_box", None) is not None:
             self._report_box.setTitle(
                 f"Scouting Reports ({len(reports)})")
@@ -2060,11 +2091,12 @@ class ScoutingScreen(BaseScreen):
                 ranked = sorted(pool, key=lambda p: pot_band(p, team)[1],
                                 reverse=True)
                 for p in ranked[:8]:
-                    self._report_list.addItem(
-                        f"  {_humanize(getattr(p, 'full_name', '?'))} · "
-                        f"{_pos_str(p)} · age {getattr(p, 'age', '?')} · "
-                        f"POT {pot_band(p, team)[0]} · "
-                        f"OVR est. {ovr_estimate(p, team)[0]}")
+                    from .base import add_people_item
+                    _est, _bel, _h, _x = ovr_estimate(p, team)
+                    add_people_item(
+                        self._report_list, QListWidgetItem(
+                            f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
+                        p, badge="no report", ovr_override=(_bel, _est))
             except Exception:
                 pass
 
@@ -2106,6 +2138,12 @@ class ScoutingScreen(BaseScreen):
                 if c in (2, 3, 5, 6, 7):
                     item.setTextAlignment(Qt.AlignCenter)
                 self._staff_table.setItem(i, c, item)
+            from .base import avatar_icon
+            _nm = self._staff_table.item(i, 0)
+            if _nm is not None:
+                _nm.setIcon(avatar_icon(s))
+                from PySide6.QtGui import QFont as _QF
+                _f = _QF(); _f.setBold(True); _nm.setFont(_f)
         self._staff_table.setSortingEnabled(True)
         if getattr(self, "_staff_summary", None) is not None:
             jpas = [int(getattr(x, "judging_player_ability", 0) or 0)

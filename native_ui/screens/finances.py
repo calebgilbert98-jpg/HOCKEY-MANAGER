@@ -324,12 +324,8 @@ def _make_table(columns, rows, stretch_last=True):
     tbl = QTableWidget()
     tbl.setColumnCount(len(columns))
     tbl.setHorizontalHeaderLabels(columns)
-    tbl.setRowCount(len(rows))
-    for r, row in enumerate(rows):
-        for c, val in enumerate(row):
-            item = QTableWidgetItem(str(val))
-            item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-            tbl.setItem(r, c, item)
+    from .base import fill_people_table
+    fill_people_table(tbl, rows)
     tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
     tbl.setSelectionBehavior(QTableWidget.SelectRows)
     tbl.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -726,8 +722,7 @@ class FinancesScreen(BaseScreen):
         rows = []
         for i, h in enumerate(hits[:15], 1):
             pct = f"{100 * h['salary'] / cap:.1f}%" if cap else "--"
-            name = h["name"] + ("  (IR)" if h["injured"] else "")
-            rows.append([i, name, h["position"], h["age"], h["overall"],
+            rows.append([i, h["player"], h["position"], h["age"], h["overall"],
                          _fmt_money(h["salary"]), pct])
         self._set_table(self._hits_table, rows)
 
@@ -770,7 +765,7 @@ class FinancesScreen(BaseScreen):
         self._proj_space.setText(_fmt_money(cap - committed))
         self._proj_note.setText(
             f"{len(expiring)} expiring contract(s) before the {year} season")
-        rows = [[e["name"], e["position"], e["age"], e["status"],
+        rows = [[e["player"], e["position"], e["age"], e["status"],
                  _fmt_money(e["salary"]), _fmt_money(e["estimated_ask"])]
                 for e in expiring]
         self._set_table(self._proj_table, rows)
@@ -828,7 +823,7 @@ class FinancesScreen(BaseScreen):
         else:
             rows.sort(key=lambda r: -r["salary"])
         self._ctr_players = rows
-        tbl_rows = [[r["name"], r["position"], r["age"], r["status"],
+        tbl_rows = [[r["player"], r["position"], r["age"], r["status"],
                      _fmt_money(r["salary"]), r["years_left"],
                      _fmt_money(r["estimated_ask"]),
                      "✓" if r["ntc"] else "", "✓" if r["nmc"] else ""]
@@ -912,7 +907,7 @@ class FinancesScreen(BaseScreen):
         rows = []
         for p in sorted(roster, key=_contract_salary, reverse=True)[:10]:
             s = _contract_salary(p)
-            rows.append([_player_name(p), _pos_str(p), _fmt_money(s),
+            rows.append([p, _pos_str(p), _fmt_money(s),
                          f"{100 * s / payroll:.1f}%" if payroll else "--"])
         posd = _position_breakdown(team)
         pos_rows = [[k, d["count"], _fmt_money(d["total"]),
@@ -941,7 +936,7 @@ class FinancesScreen(BaseScreen):
                 yr = season + yl
                 age = safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age")
                 groups.setdefault(yr, []).append({
-                    "name": _player_name(p),
+                    "player": p, "name": _player_name(p),
                     "salary": _contract_salary(p),
                     "age_at_expiry": age + yl,
                     "status": "RFA" if age + yl < 25 else "UFA",
@@ -952,7 +947,7 @@ class FinancesScreen(BaseScreen):
         for yr in sorted(groups):
             ps = sorted(groups[yr], key=lambda r: -r["salary"])
             total = sum(r["salary"] for r in ps)
-            rows = [[r["name"], _fmt_money(r["salary"]), r["age_at_expiry"],
+            rows = [[r["player"], _fmt_money(r["salary"]), r["age_at_expiry"],
                      r["status"]] for r in ps]
             widgets.append(
                 (f"{yr} — {len(ps)} contract(s), {_fmt_money(total)}",
@@ -994,7 +989,7 @@ class FinancesScreen(BaseScreen):
                 avg_ovr = 0
             avg_age = sum(safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age")
                           for p in ps) / len(ps)
-            rows = [[_player_name(p), _fmt_money(_contract_salary(p)),
+            rows = [[p, _fmt_money(_contract_salary(p)),
                      safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="finances/get_age")]
                     for p in sorted(ps, key=_contract_salary, reverse=True)]
             widgets.append(
@@ -1014,7 +1009,7 @@ class FinancesScreen(BaseScreen):
                   if lo <= safe_call(lambda: int(getattr(p, "age", 27) or 27), 27, context="finances/get_age")
                   <= hi]
             total = sum(_contract_salary(p) for p in ps)
-            rows = [[_player_name(p),
+            rows = [[p,
                      safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="finances/get_age"),
                      _fmt_money(_contract_salary(p))]
                     for p in sorted(ps, key=_contract_salary, reverse=True)]
@@ -1044,7 +1039,7 @@ class FinancesScreen(BaseScreen):
                     pts = safe_call(lambda: int(getattr(p, "points", 0) or 0), 0, context="finances/get_points")
                     metric, label = pts, "PTS"
                 per = s / metric if metric else None
-                rows.append([_player_name(p), pos, _fmt_money(s),
+                rows.append([p, pos, _fmt_money(s),
                              f"{metric:g}" if metric else "--",
                              label,
                              _fmt_money(int(per)) if per else "--",
@@ -1269,7 +1264,7 @@ class FinancesScreen(BaseScreen):
                 clause = "NMC"
             elif c["ntc"]:
                 clause = "NTC"
-            rows.append([c["name"], c["position"], c["age"],
+            rows.append([c["player"], c["position"], c["age"],
                          _fmt_money(c["cap_hit"]), c["years_left"],
                          _fmt_money(c["buyout_cost"]),
                          _fmt_money(c["annual_dead"]), c["dead_years"],
@@ -1387,12 +1382,8 @@ class FinancesScreen(BaseScreen):
 
     @staticmethod
     def _set_table(tbl, rows):
-        tbl.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            for c, val in enumerate(row):
-                item = QTableWidgetItem(str(val))
-                item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-                tbl.setItem(r, c, item)
+        from .base import fill_people_table
+        fill_people_table(tbl, rows)
 
     @staticmethod
     def _clear_layout(layout):
@@ -1400,6 +1391,7 @@ class FinancesScreen(BaseScreen):
             child = layout.takeAt(0)
             w = child.widget()
             if w is not None:
+                w.hide()  # film-review: visible orphan becomes white top-level window
                 w.setParent(None)
             sub = child.layout()
             if sub is not None:

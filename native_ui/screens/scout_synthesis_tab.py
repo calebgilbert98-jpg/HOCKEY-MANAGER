@@ -385,6 +385,18 @@ class ScoutSynthesisTab(QWidget):
                     item.setForeground(QColor("#e74c3c"))
                 self._board.setItem(i, c, item)
             name_item = self._board.item(i, 1)
+            _pl = self._by_id.get(str(r["player_id"]))
+            if _pl is not None:
+                from .base import decorate_player_row, people_table_style
+                people_table_style(self._board)
+                decorate_player_row(self._board, i, _pl, 1, None, None)
+                _pa = self._board.item(i, 2)
+                if _pa is not None:
+                    from .base import POS_PILL, player_pos
+                    _bg, _fg = POS_PILL.get(player_pos(_pl),
+                                            ("#263449", "#c7d0e0"))
+                    _pa.setData(Qt.UserRole + 2, _bg)
+                    _pa.setData(Qt.UserRole + 3, _fg)
             if name_item is not None:
                 name_item.setData(Qt.UserRole, r["player_id"])
                 name_item.setToolTip(
@@ -429,6 +441,14 @@ class ScoutSynthesisTab(QWidget):
                 if c:
                     item.setTextAlignment(Qt.AlignCenter)
                 self._rel.setItem(i, c, item)
+            from .base import avatar_icon, people_table_style
+            from types import SimpleNamespace
+            people_table_style(self._rel)
+            _sc = self._rel.item(i, 0)
+            if _sc is not None:
+                _sc.setIcon(avatar_icon(SimpleNamespace(
+                    full_name=r["name"], id=f"scout:{r['name']}",
+                    primary_position="")))
             if r["history"]:
                 last = r["history"][-3:]
                 self._rel.item(i, 0).setToolTip(

@@ -213,6 +213,7 @@ class ManagerScreen(BaseScreen):
             item = self._layout.takeAt(1)
             child = item.widget()
             if child is not None:
+                child.hide()  # film-review: visible orphan becomes white top-level window
                 child.setParent(None)
                 child.deleteLater()
             elif item.layout() is not None:
@@ -1847,6 +1848,8 @@ class ManagerScreen(BaseScreen):
                 f"{getattr(p, 'playing_time_concern', 0) or 0}%"))
             for c in range(7):
                 t.item(r, c).setData(Qt.UserRole + 1, p)
+            from .base import decorate_player_row
+            decorate_player_row(t, r, p, 0, 1, None)
         t.resizeColumnsToContents()
         t.setSortingEnabled(True)
 

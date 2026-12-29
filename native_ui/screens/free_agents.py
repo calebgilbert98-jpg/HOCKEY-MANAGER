@@ -212,6 +212,7 @@ def _fa_row(game, p, _ctx=None):
         "position": _fa_pos_label(p),
         "pos_short": _pos_str(p),
         "fa_type": _fa_type(p),
+                    "player": p, "ovr_belief": ovr,
         "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="free_agents/fa_row_age"),
         "overall": _player_ovr(p, _user_team(game)),
         "ask": ask,
@@ -473,6 +474,7 @@ def _frenzy_data(game):
                     "season_line": _frenzy_season_line(p),
                     "ask": _fa_ask(game, p),
                     "fa_type": _fa_type(p),
+                    "player": p, "ovr_belief": ovr,
                 })
             except Exception:
                 continue

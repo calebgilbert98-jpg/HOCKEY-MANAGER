@@ -29,6 +29,7 @@ Game methods used (all real, same as the web bridge called):
   - coach_season_meeting.on_fantasy_draft_complete
 """
 import logging as _logging
+import time as _time
 _logger = _logging.getLogger(__name__)
 
 from PySide6.QtWidgets import (
@@ -837,6 +838,17 @@ def trade_pick_swap(game, target_overall):
     return ""
 
 
+def _pot_grade(pl):
+    """Age-capped perceived POT grade (never raw dealt grade: old
+    saves dealt A+ to scaled-down veterans)."""
+    try:
+        from scouting_profiles import perceived_potential_grade
+        return perceived_potential_grade(pl) or str(
+            getattr(pl, "potential_grade", "") or "")
+    except Exception:
+        return str(getattr(pl, "potential_grade", "") or "")
+
+
 def _pending_pool(game):
     """[(team_name, player)] every NHL roster/AHL/prospect player --
     the pool Begin will redistribute, read without creating the
@@ -865,13 +877,15 @@ def _pd_dict(pl, former_team="", season_year=0, salary_override=None):
             "position": _clean_pos(pl),
             "age": int(getattr(pl, "age", 0) or 0),
             "overall": _player_ovr(pl),
-            "potential_grade": str(getattr(pl, "potential_grade", "")
-                                   or ""),
+            "potential_grade": _pot_grade(pl),
             "salary": ci["salary"],
             "contract": ci["summary"], "contract_short": ci["short"],
             "contract_years": ci["years"],
             "former_team": former_team
             or getattr(pl, "former_team", "") or "",
+            "height": getattr(pl, "height", "") or "",
+            "weight": getattr(pl, "weight", "") or "",
+            "shoots": getattr(pl, "shoots", "") or getattr(pl, "handedness", "") or "",
             **identity_info(pl)}
 
 
@@ -1061,7 +1075,7 @@ def get_fantasy_status(game):
                 "id": str(getattr(pk.player, "id", id(pk.player))),
                 "position": _clean_pos(pk.player),
                 "age": int(getattr(pk.player, "age", 0) or 0),
-                "potential_grade": str(getattr(pk.player, "potential_grade", "") or ""),
+                "potential_grade": _pot_grade(pk.player),
                 "salary": int(mgr._aav(pk.player)) if hasattr(mgr, "_aav") else 0,
                 **{k: _pd_dict(pk.player, season_year=season_year_of(game))[k]
                    for k in ("contract", "contract_short", "archetype",
@@ -1239,7 +1253,7 @@ def player_card_data(game, player_id):
         "name": getattr(pl, "full_name", "?"),
         "position": _clean_pos(pl), "age": int(getattr(pl, "age", 0) or 0),
         "overall": _player_ovr(pl),
-        "potential_grade": str(getattr(pl, "potential_grade", "") or "—"),
+        "potential_grade": _pot_grade(pl) or "—",
         "salary": _ci["salary"],
         "contract": _ci["summary"], "contract_short": _ci["short"],
         "contract_years": _ci["years"],
@@ -1257,6 +1271,125 @@ def player_card_data(game, player_id):
 def _compact_btn(b):
     b.setStyleSheet("QPushButton{padding:2px 9px;font-size:11.5px;}")
     return b
+
+
+# Board density (film: cards cramped/overlapping at the top of the
+# room, available rows dense). One round = 4 rows of 8 cards; the
+# wrap height is derived from the card height so the grid can never
+# be squeezed into less room than the cards need (the old fixed
+# 228px wrap held 4x52px cards + header = ~260px of content, so Qt
+# compressed/overlapped the text lines).
+BOARD_CARD_H = 60
+BOARD_GRID_SPACING = 6
+BOARD_HEADER_H = 34
+BOARD_WRAP_H = (BOARD_HEADER_H + 4 * BOARD_CARD_H
+                + 3 * BOARD_GRID_SPACING + 20)
+AVAIL_ROW_H = 68
+AVAIL_ROW_SPACING = 6
+
+
+class _ElideLabel(QLabel):
+    """Single-line label that elides with … to its actual width
+    instead of clipping/overlapping neighbours (plain QLabel with
+    an Ignored size policy just cuts text off mid-glyph)."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self._full = str(text or "")
+        self.setWordWrap(False)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        if self._full:
+            self.setToolTip(self._full)
+        self._apply()
+
+    def set_full_text(self, text):
+        self._full = str(text or "")
+        self.setToolTip(self._full)
+        self._apply()
+
+    def full_text(self):
+        return self._full
+
+    def _apply(self):
+        w = self.width()
+        if w <= 0:
+            super().setText(self._full)
+            return
+        super().setText(self.fontMetrics().elidedText(
+            self._full, Qt.ElideMiddle, max(0, w - 2)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply()
+
+
+class _PaceScheduler:
+    """Deadline-grid scheduling for AI auto-advance.
+
+    Picks land on an exact interval grid (5.0s default): the next
+    deadline is previous deadline + interval, anchored BEFORE the
+    pick/refresh work runs, so advance + render time is subtracted
+    from the wait instead of added to it (the old code restarted a
+    fresh 5s QTimer at the end of refresh(), so every pick drifted
+    by the full refresh duration). Pause freezes the remaining
+    time exactly; resume re-arms with that remainder, not a fresh
+    interval. Pure arithmetic on a monotonic clock -- unit-tested
+    with fake times.
+    """
+
+    def __init__(self):
+        self.interval = 0.0        # seconds per pick (0 = manual)
+        self.deadline = None       # monotonic time of next pick
+        self.remaining = None      # frozen remainder while paused
+
+    def arm(self, now, interval):
+        """Ensure a deadline exists for `interval`; return seconds
+        to wait from `now`. Re-arming with the same interval (every
+        refresh does this) never moves the deadline. Changing the
+        interval restarts the wait at the new pace from `now`.
+        A paused remainder is consumed exactly."""
+        interval = float(interval or 0)
+        if interval <= 0:
+            self.clear()
+            return None
+        if self.deadline is not None and interval == self.interval:
+            return max(0.0, self.deadline - now)
+        self.interval = interval
+        if self.remaining is not None:
+            self.deadline = now + self.remaining
+            self.remaining = None
+        else:
+            self.deadline = now + interval
+        return max(0.0, self.deadline - now)
+
+    def due_in(self, now):
+        if self.deadline is None:
+            return None
+        return self.deadline - now
+
+    def advance_grid(self):
+        """A pick is firing at the deadline: roll the grid forward
+        one interval BEFORE doing the pick/refresh work, so that
+        work counts inside the interval. Returns the new deadline.
+        If work overruns, the next wait clamps to 0 (immediate
+        catch-up) and the grid stays put -- no accumulated drift."""
+        if self.deadline is None or self.interval <= 0:
+            return None
+        self.deadline += self.interval
+        return self.deadline
+
+    def pause(self, now):
+        """Freeze the exact remainder; returns it (or None)."""
+        if self.deadline is not None:
+            self.remaining = max(0.0, self.deadline - now)
+            self.deadline = None
+        return self.remaining
+
+    def clear(self):
+        self.interval = 0.0
+        self.deadline = None
+        self.remaining = None
 
 
 class _VsBar(QWidget):
@@ -1472,7 +1605,7 @@ class FantasyDraftScreen(BaseScreen):
         # Draft board is PRIMARY (like the NHL fantasy draft app):
         # prominent round grid above the working tabs, always visible.
         self._board_wrap = QFrame(); self._board_wrap.setObjectName("tile")
-        bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(8,4,8,6); bl2.setSpacing(4)
+        bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(10,6,10,8); bl2.setSpacing(6)
         bh = QHBoxLayout()
         bt = QLabel("DRAFT BOARD"); style_text(bt, None, 14, "bold")
         bh.addWidget(bt)
@@ -1495,7 +1628,7 @@ class FantasyDraftScreen(BaseScreen):
         self._board_scroll = QScrollArea(); self._board_scroll.setWidgetResizable(True); self._board_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self._board_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self._board_scroll.setFrameShape(QFrame.NoFrame)
         self._board_inner = QWidget()
         self._board_grid = QGridLayout(self._board_inner)
-        self._board_grid.setSpacing(4); self._board_grid.setAlignment(Qt.AlignTop)
+        self._board_grid.setSpacing(BOARD_GRID_SPACING); self._board_grid.setAlignment(Qt.AlignTop)
         self._board_scroll.setWidget(self._board_inner)
         bl2.addWidget(self._board_scroll, 1)
         self._board_sig = None; self._board_round = 1
@@ -1504,8 +1637,8 @@ class FantasyDraftScreen(BaseScreen):
         self._tabs = QTabWidget()
         self._split.addWidget(self._tabs)
         self._split.setStretchFactor(0, 0); self._split.setStretchFactor(1, 1)
-        self._board_wrap.setFixedHeight(228)  # all 4 rows of the round, no scroll
-        self._split.setSizes([228, 640])
+        self._board_wrap.setFixedHeight(BOARD_WRAP_H)  # 4 card rows + header, no squeeze
+        self._split.setSizes([BOARD_WRAP_H, 640])
         self._tabs.setStyleSheet("QTabBar::tab{padding:4px 11px;}")
         self._split.setVisible(False)
         self._layout.addWidget(self._split, 1)
@@ -1571,7 +1704,7 @@ class FantasyDraftScreen(BaseScreen):
         self._avail_scroll.setWidgetResizable(True); self._avail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._avail_inner = QWidget()
         self._avail_list = QVBoxLayout(self._avail_inner)
-        self._avail_list.setContentsMargins(2,2,2,2); self._avail_list.setSpacing(3)
+        self._avail_list.setContentsMargins(4,4,4,4); self._avail_list.setSpacing(AVAIL_ROW_SPACING)
         self._avail_list.setAlignment(Qt.AlignTop)
         self._avail_scroll.setWidget(self._avail_inner)
         al.addWidget(self._avail_scroll, 1)
@@ -1631,7 +1764,11 @@ class FantasyDraftScreen(BaseScreen):
         self._poll.setInterval(2000)
         self._poll.timeout.connect(self._poll_tick)
         self._pace_timer = QTimer(self)
+        self._pace_timer.setSingleShot(True)
+        self._pace_timer.setTimerType(Qt.PreciseTimer)
         self._pace_timer.timeout.connect(self._pace_tick)
+        self._pace_sched = _PaceScheduler()
+        self._pace_clock = _time.monotonic
 
         self._state = None
         self._timer_left = None
@@ -1645,7 +1782,7 @@ class FantasyDraftScreen(BaseScreen):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
         lst = QVBoxLayout(inner)
-        lst.setContentsMargins(2, 2, 2, 2); lst.setSpacing(3)
+        lst.setContentsMargins(4, 4, 4, 4); lst.setSpacing(AVAIL_ROW_SPACING)
         lst.setAlignment(Qt.AlignTop)
         scroll.setWidget(inner)
         wrap = QWidget()
@@ -1696,9 +1833,37 @@ class FantasyDraftScreen(BaseScreen):
             self._search.blockSignals(False)
         self._on_filter_changed()
 
+    # -- AI pace: exact deadline grid (see _PaceScheduler) -------
+    def _arm_pace(self, pace):
+        """Arm the single-shot timer for the scheduler's deadline.
+        Called at the END of refresh, but the deadline was fixed
+        before the pick/refresh work, so the wait shrinks by however
+        long that work took -- picks stay exactly `pace` apart."""
+        wait = self._pace_sched.arm(self._pace_clock(), pace)
+        if wait is None:
+            self._pace_timer.stop()
+        else:
+            self._pace_timer.start(max(0, int(round(wait * 1000))))
+
+    def _stop_pace(self, clear=False):
+        self._pace_timer.stop()
+        if clear:
+            self._pace_sched.clear()
+
+    def _reset_pace_grid(self):
+        """A manual pick just landed: anchor the next AI pick one
+        full interval from now (before refresh, so refresh time
+        counts inside the interval), discarding any old deadline."""
+        self._pace_sched.clear()
+        pace = float(self._pace.currentData() or 0)
+        if pace and not self._btn_pause.isChecked():
+            self._pace_sched.arm(self._pace_clock(), pace)
+
     def _on_pause_toggled(self, paused):
         self._btn_pause.setText("Resume" if paused else "Pause")
         if paused:
+            # Freeze the exact remainder; resume spends only that.
+            self._pace_sched.pause(self._pace_clock())
             self._pace_timer.stop()
         else:
             self.refresh()
@@ -1707,14 +1872,25 @@ class FantasyDraftScreen(BaseScreen):
         st = self._state or {}
         cur = st.get("current") or {}
         if (not st.get("active") or cur.get("is_user_pick")
-                or self._btn_pause.isChecked()
                 or not (self._pace.currentData() or 0)):
+            self._stop_pace(clear=True)
+            return
+        if self._btn_pause.isChecked():
+            self._pace_sched.pause(self._pace_clock())
             self._pace_timer.stop()
             return
+        due = self._pace_sched.due_in(self._pace_clock())
+        if due is not None and due > 0.002:
+            # Never fire early: re-arm for the true remainder.
+            self._pace_timer.start(int(round(due * 1000)))
+            return
+        # Roll the grid BEFORE the pick + refresh work so that work
+        # is inside the interval, not added after it.
+        self._pace_sched.advance_grid()
         err = advance_fantasy_draft(self.game, step=True)
+        self.refresh()  # arms for (deadline - now): exact spacing
         if err:
-            self._pace_timer.stop()
-        self.refresh()
+            self._stop_pace(clear=True)
 
     def _poll_tick(self):
         try:
@@ -1724,28 +1900,8 @@ class FantasyDraftScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
-            ll.setWordWrap(True); ll.setMinimumHeight(28)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right))
-                style_text(rl, "text_strong", 14, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
     def _render_idle(self, st):
         """Pending / not-pending / complete: honest state + the league
@@ -1870,6 +2026,9 @@ class FantasyDraftScreen(BaseScreen):
         self._controls_wrap.setVisible(bool(
             st.get("active") and st.get("started")
             and not st.get("complete")))
+        if not (st.get("active") and st.get("started")
+                and not st.get("complete")):
+            self._stop_pace(clear=True)
         _set = st.get("settings") or {}
         for combo, val in ((getattr(self, "_room_live", None), _set.get("live_rounds", 23)),
                            (getattr(self, "_room_timer", None), _set.get("timer_seconds", 0))):
@@ -2007,16 +2166,22 @@ class FantasyDraftScreen(BaseScreen):
         self._render_compare(st)
 
         # PD-06: AI auto-advance at chosen pace (5s default), Pause
-        # holds it, and it always stops on the user's pick.
-        pace = self._pace.currentData() or 0
+        # holds it, and it always stops on the user's pick. Arming
+        # here does NOT restart the interval: the scheduler keeps
+        # the deadline fixed before the last pick/refresh, so
+        # refresh time counts inside the 5.0s, never on top of it.
+        pace = float(self._pace.currentData() or 0)
         if pace and not mine and not self._btn_pause.isChecked():
-            self._pace_timer.start(int(pace) * 1000)
+            self._arm_pace(pace)
             self._count_lbl.setText(self._count_lbl.text()
-                                    + f" · AI pace {pace}s/pick")
-        else:
+                                    + f" · AI pace {pace:g}s/pick")
+        elif pace and not mine and self._btn_pause.isChecked():
+            if self._pace_sched.deadline is not None:
+                self._pace_sched.pause(self._pace_clock())
             self._pace_timer.stop()
-            if self._btn_pause.isChecked() and not mine:
-                self._count_lbl.setText(self._count_lbl.text() + " · PAUSED")
+            self._count_lbl.setText(self._count_lbl.text() + " · PAUSED")
+        else:
+            self._stop_pace(clear=True)
         self._btn_step.setEnabled(not mine)
         self._btn_advance.setEnabled(not mine)
         self._btn_auto.setEnabled(mine)
@@ -2028,10 +2193,10 @@ class FantasyDraftScreen(BaseScreen):
         compact Card/Compare/Queue/Draft. Sub clips before name does."""
         frame = QFrame()
         frame.setObjectName("tile")
-        frame.setFixedHeight(32)
+        frame.setFixedHeight(40)
         h = QHBoxLayout(frame)
-        h.setContentsMargins(9, 2, 6, 2)
-        h.setSpacing(8)
+        h.setContentsMargins(10, 4, 8, 4)
+        h.setSpacing(9)
         if pid is not None:
             nm = QPushButton(str(name))
             nm.setFlat(True)
@@ -2101,6 +2266,7 @@ class FantasyDraftScreen(BaseScreen):
         lifeless text fix)."""
         pid=p.get("id")
         frame=draft_people_row(p, on_name=(lambda _pid=pid: self._open_card(_pid)) if pid is not None else None)
+        frame.setMinimumHeight(AVAIL_ROW_H)  # readable rows, not dense strips
         lay=frame.layout()
         if pid is not None:
             cb=_compact_btn(QPushButton("Card")); cb.clicked.connect(lambda _=False,_pid=pid: self._open_card(_pid)); lay.addWidget(cb)
@@ -2149,7 +2315,8 @@ class FantasyDraftScreen(BaseScreen):
         if not shown:
             self._avail_list.addWidget(self._empty_note(
                 "No players match — Clear filters to see the full pool."))
-        self._avail_inner.setMinimumHeight(max(1, shown) * 64 + 8)
+        self._avail_inner.setMinimumHeight(
+            max(1, shown) * (AVAIL_ROW_H + AVAIL_ROW_SPACING) + 8)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
     def _render_mypicks(self, st):
@@ -2159,13 +2326,15 @@ class FantasyDraftScreen(BaseScreen):
             self._mypicks_list.addWidget(self._empty_note("No picks yet."))
             return
         for p in mine:
-            self._mypicks_list.addWidget(self._player_row(
-                f"#{p.get('overall')} — {p.get('player')}",
-                f"{p.get('position','')} · Age {p.get('age','?')} · "
-                f"POT {p.get('potential_grade') or '—'} · "
-                f"{p.get('archetype') or '—'} · "
-                f"{p.get('contract') or _fmt_salary(p.get('salary'))}",
-                p.get("ovr"), pid=p.get("id")))
+            d = dict(p)
+            d.update({"name": p.get("player"), "overall": p.get("ovr"),
+                      "contract_short": p.get("contract") or
+                      _fmt_salary(p.get("salary"))})
+            frame = self._people_row(d)
+            from .base import pill_label
+            frame.layout().insertWidget(
+                0, pill_label(f"#{p.get('overall')}", "#713f12", "#fde68a"))
+            self._mypicks_list.addWidget(frame)
 
     def _render_recent(self, st):
         self._clear(self._recent_list)
@@ -2174,9 +2343,13 @@ class FantasyDraftScreen(BaseScreen):
             self._recent_list.addWidget(self._empty_note("No picks yet."))
             return
         for p in recent:
-            self._recent_list.addWidget(self._player_row(
-                f"#{p.get('overall')} — {p.get('player')}",
-                str(p.get("team") or ""), p.get("ovr")))
+            d = dict(p)
+            d.update({"name": p.get("player"), "overall": p.get("ovr"),
+                      "former_team": p.get("team") or ""})
+            frame = draft_people_row(d, team_name=p.get("team") or "",
+                                     badge=f"#{p.get('overall')}")
+            frame.setMinimumHeight(AVAIL_ROW_H)
+            self._recent_list.addWidget(frame)
 
     def _render_order(self, st):
         self._clear(self._order_list)
@@ -2284,38 +2457,63 @@ class FantasyDraftScreen(BaseScreen):
                 f"QFrame{{border:{'2px' if c['is_current'] else '1px'} solid {border};"
                 f"border-left:4px solid {col['primary']};border-radius:8px;background:{bg};}}"
                 "QLabel{border:none;background:transparent;}")
-            v = QVBoxLayout(card); v.setContentsMargins(7,3,7,3); v.setSpacing(0)
+            v = QVBoxLayout(card)
+            v.setContentsMargins(9, 6, 9, 6); v.setSpacing(4)
             _nick = {"Toronto Maple Leafs": "Maple Leafs", "Detroit Red Wings": "Red Wings",
                      "Columbus Blue Jackets": "Blue Jackets",
                      "Vegas Golden Knights": "Golden Knights",
                      "Utah Hockey Club": "Hockey Club"}.get(
                          c["team"], c["team"].split()[-1] if c["team"] else "")
-            top = QLabel(f"#{c['overall']}  "
-                         f"<span style='background:{col['primary']};color:{col['on_primary']};"
-                         f"font-weight:800;'>&nbsp;{col['abbr']}&nbsp;</span> {_nick}"
-                         + ("  (you)" if c["is_user"] else ""))
-            top.setTextFormat(Qt.RichText); style_text(top, "muted", 10.5)
-            top.setWordWrap(False); top.setMinimumWidth(0)
-            top.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            # Plain-text eliding lines (rich-text labels clipped
+            # mid-glyph and overlapped at card width): pick/team on
+            # line 1, face+pos+name+OVR on line 2, each elides to
+            # the card's real width with the full text as tooltip.
+            top = _ElideLabel(f"#{c['overall']} {col['abbr']} {_nick}"
+                              + (" (you)" if c["is_user"] else ""))
+            style_text(top, "muted", 11, 700)
+            top.setMinimumHeight(16)
             v.addWidget(top)
             if c["player"]:
-                nm = QLabel(f"<b>{c['player']}</b> "
-                            f"<span style='color:#8b95ab;'>{c['position']} {c['ovr']}</span>")
-                nm.setTextFormat(Qt.RichText); style_text(nm, None, 12.5)
+                from .base import avatar_icon
+                from types import SimpleNamespace
+                _pr = QHBoxLayout(); _pr.setSpacing(6)
+                _face = QLabel(); _face.setPixmap(avatar_icon(
+                    SimpleNamespace(full_name=c["player"],
+                                    id=c["player"],
+                                    primary_position=c["position"]),
+                    col, 28).pixmap(28, 28))
+                _face.setFixedSize(28, 28)
+                _pr.addWidget(_face)
+                # Initial + surname fits card width; full name in
+                # the tooltip (first-name-only elision lost identity).
+                _parts = str(c["player"]).split()
+                _disp = (f"{_parts[0][0]}. {' '.join(_parts[1:])}"
+                         if len(_parts) > 1 else str(c["player"]))
+                nm = _ElideLabel(_disp)
+                style_text(nm, None, 13, 700)
+                _pr.addWidget(nm, 1)
+                # Pos+OVR as one compact label: a pos pill + OVR
+                # ate ~72px and starved the name at card width.
+                ov = QLabel(f"{c['position']} {c['ovr']}")
+                style_text(ov, "muted", 12, 800)
+                _pr.addWidget(ov)
+                v.addLayout(_pr)
             elif c["is_current"]:
-                nm = QLabel("<b>ON THE CLOCK</b>"
-                            + (" <span style='color:#34d399;'>★ you</span>" if c["is_user"] else ""))
-                nm.setTextFormat(Qt.RichText); style_text(nm, None, 12.5)
+                nm = _ElideLabel("ON THE CLOCK"
+                                 + ("  ★ you" if c["is_user"] else ""))
+                style_text(nm, None, 13, 800)
+                nm.setMinimumHeight(28)
+                v.addWidget(nm)
             else:
-                nm = QLabel("<span style='color:#55617a;'>— upcoming</span>")
-                nm.setTextFormat(Qt.RichText); style_text(nm, "muted", 12)
-            nm.setWordWrap(False); nm.setMinimumWidth(0)
-            nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                nm = _ElideLabel("— upcoming")
+                style_text(nm, "muted", 12)
+                nm.setMinimumHeight(28)
+                v.addWidget(nm)
             nm.setToolTip(f"#{c['overall']} {c['team']}"
                           + (f" — {c['player']} ({c['position']} {c['ovr']} OVR)"
                              if c["player"] else ""))
-            v.addWidget(nm)
-            card.setFixedHeight(40)
+            card.setFixedHeight(BOARD_CARD_H)
+            card.setMinimumWidth(0)
             self._board_grid.addWidget(card, i // 8, i % 8)
         for col_i in range(8):
             self._board_grid.setColumnStretch(col_i, 1)
@@ -2359,11 +2557,27 @@ class FantasyDraftScreen(BaseScreen):
             tag.setFixedWidth(34); tag.setAlignment(Qt.AlignCenter)
             tag.setStyleSheet("background:#1e2c47;border-radius:4px;padding:2px 0;")
             h.addWidget(tag)
-            body = QLabel("  ·  ".join(fmt(pl) for pl in pls) or "—")
-            body.setTextFormat(Qt.RichText); style_text(body, None, 12)
-            body.setWordWrap(True)
-            body.setToolTip(" · ".join(plain(pl) for pl in pls))
-            h.addWidget(body, 1)
+            if not pls:
+                h.addWidget(QLabel("—"), 1)
+            for pl in pls:
+                from .base import avatar_icon, pos_pill, ovr_pill, pill_label
+                from types import SimpleNamespace
+                chip = QFrame(); chip.setObjectName("tile")
+                ch = QHBoxLayout(chip); ch.setContentsMargins(5, 2, 5, 2)
+                ch.setSpacing(5)
+                proxy = SimpleNamespace(
+                    full_name=pl.get("name", "?"), id=pl.get("id", pl.get("name")),
+                    primary_position=pl.get("position", ""))
+                face = QLabel(); face.setPixmap(
+                    avatar_icon(proxy, size=28).pixmap(28, 28)); ch.addWidget(face)
+                ch.addWidget(pos_pill(pl.get("position") or "?"))
+                nm = QLabel(str(pl.get("name", "?")))
+                style_text(nm, "text_strong", 12, 700); ch.addWidget(nm)
+                _ov = int(pl.get("overall") or 0)
+                _bg, _fg = ovr_pill(_ov)
+                ch.addWidget(pill_label(str(_ov), _bg, _fg))
+                chip.setToolTip(plain(pl))
+                h.addWidget(chip, 1)
             return fr
         # 2-col grid: F lines | D pairs + G, then PP | PK — all of
         # F/D/G/PP/PK on screen without scrolling at 1280+.
@@ -2384,10 +2598,11 @@ class FantasyDraftScreen(BaseScreen):
             h = QHBoxLayout(fr); h.setContentsMargins(8,3,8,3); h.setSpacing(8)
             tag = QLabel(label); style_text(tag, None, 12, "bold")
             h.addWidget(tag)
-            body = QLabel(", ".join(fmt(pl) for pl in pls) or "—")
-            body.setTextFormat(Qt.RichText); style_text(body, None, 12)
-            body.setWordWrap(True)
-            h.addWidget(body, 1)
+            if not pls:
+                h.addWidget(QLabel("—"), 1)
+            for pl in pls[:12]:
+                d = dict(pl); d["overall"] = pl.get("overall")
+                h.addWidget(draft_people_row(d), 1)
             self._proj_list.addWidget(fr)
 
     def _toggle_compare(self, pid):
@@ -2719,11 +2934,14 @@ class FantasyDraftScreen(BaseScreen):
         err = auto_pick_user(self.game)
         if err:
             modal.warning(self, "Auto-pick", str(err))
+        else:
+            self._reset_pace_grid()
         self.refresh()
 
     def _on_undo(self):
         err = undo_last_user_pick(self.game)
         if err: modal.warning(self, "Undo", str(err))
+        else: self._reset_pace_grid()
         self.refresh()
 
     def _on_trade(self, overall):
@@ -2757,6 +2975,8 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_begin.setText("Begin Draft")
         if err:
             modal.warning(self, "Draft failed", str(err))
+        else:
+            self._reset_pace_grid()
         self.refresh()  # pauses on pick #1; GM advances
 
     def _on_advance(self, whole=False, step=False):
@@ -2770,10 +2990,14 @@ class FantasyDraftScreen(BaseScreen):
         err = advance_fantasy_draft(self.game, whole=whole, step=step)
         if err:
             modal.warning(self, "Draft failed", str(err))
+        else:
+            self._reset_pace_grid()
         self.refresh()
 
     def _on_draft(self, pid):
         err = make_fantasy_pick(self.game, pid)
         if err:
             modal.warning(self, "Pick failed", str(err))
+        else:
+            self._reset_pace_grid()
         self.refresh()

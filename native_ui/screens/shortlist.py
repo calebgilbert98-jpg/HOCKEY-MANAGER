@@ -391,7 +391,12 @@ class ShortlistScreen(BaseScreen):
                 item = QListWidgetItem(text)
                 item.setData(Qt.UserRole, getattr(e, "player_id", ""))
                 item.setData(Qt.UserRole + 1, player_obj)
-                self._list.addItem(item)
+                if player_obj is not None:
+                    from .base import add_people_item
+                    add_people_item(self._list, item, player_obj,
+                                    badge=f"{prio.split()[0].upper()} · {cat}")
+                else:
+                    self._list.addItem(item)
                 shown += 1
             self._hero(entries, tracked)
             if not shown:

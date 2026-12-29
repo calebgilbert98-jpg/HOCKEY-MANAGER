@@ -745,6 +745,7 @@ class HistoryScreen(BaseScreen):
         for i in items[start:]:
             w = i.widget()
             if w is not None:
+                w.hide()  # film-review: visible orphan becomes white top-level window
                 w.setParent(None)
                 w.deleteLater()
             sub = i.layout()

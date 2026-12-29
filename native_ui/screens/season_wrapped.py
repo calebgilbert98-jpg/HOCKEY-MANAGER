@@ -1735,6 +1735,7 @@ class SeasonWrappedScreen(BaseScreen):
             item = self.dots_row.takeAt(0)
             w = item.widget() if item is not None else None
             if w is not None:
+                w.hide()  # film-review: visible orphan becomes white top-level window
                 w.setParent(None)
                 w.deleteLater()
         if has:

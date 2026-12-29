@@ -143,7 +143,13 @@ class DraftPickDialog(QDialog):
                 ovr = 0
             item = QListWidgetItem(f"{name} ({pos}) -- OVR {ovr}")
             item.setData(Qt.UserRole, pid)
-            self._list.addItem(item)
+            from .base import add_people_item
+            _d = p if isinstance(p, dict) else {
+                "name": name, "id": pid, "position": pos,
+                "overall": ovr, "age": getattr(p, "age", "")}
+            if isinstance(_d, dict):
+                _d.setdefault("name", name); _d.setdefault("overall", ovr)
+            add_people_item(self._list, item, _d)
         self._list.itemDoubleClicked.connect(self._on_double_click)
         layout.addWidget(self._list, 1)
         btn_row = QHBoxLayout()
@@ -358,28 +364,8 @@ class MultiplayerScreen(BaseScreen):
                 "No league loaded — start or load a career, then host.")
 
     def _dense_panel(self, title, rows, accent):
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); style_text(ll, "text_soft", 13)
-            ll.setWordWrap(True); ll.setMinimumHeight(26)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right))
-                style_text(rl, "text_strong", 13, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
     def _render_rail(self):
         if not hasattr(self, "_rail_lay"):

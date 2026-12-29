@@ -65,6 +65,17 @@ def pot_band(player, team=None):
     except Exception:
         _logger.exception("pot_band: perceived grade failed for %s",
                           getattr(player, "full_name", "?"))
+    # Age-aware veteran ceiling, applied here too so the raw-grade
+    # fallback above can never resurrect a 27+ A+ the perceived read
+    # capped (idempotent when perceived already capped it). The
+    # band-centre shift below then moves the numeric band down with
+    # the capped grade, so text and range stay one story.
+    try:
+        from scouting_profiles import age_aware_potential_grade as _aapg
+        grade = _aapg(player, grade, team=team) or grade
+    except Exception:
+        _logger.exception("pot_band: age-aware grade failed for %s",
+                          getattr(player, "full_name", "?"))
     try:
         import potential_bands as _pb
         _scout = _report = None
@@ -93,8 +104,18 @@ def pot_band(player, team=None):
         lean_grade = grade or belief.get("lean_grade")
         text = (f"{lean_grade} {lo:.0f}–{hi:.0f}" if lean_grade
                 else f"{lo:.0f}–{hi:.0f}")
-        tip = ("Scout potential band (not an exact ceiling): "
-               + belief["text"] + ". " + _pb.explain_line())
+        _cons_tip = str(getattr(player, "potential_grade", "")
+                        or "").strip().upper()
+        if grade and _cons_tip and grade != _cons_tip:
+            # Belief text is centred on the raw consensus grade; when
+            # the perceiver/veteran cap moved the grade, quoting it
+            # would claim the old ceiling (A+ lean under an A- band).
+            tip = ("Scout potential band (not an exact ceiling): "
+                   f"remaining ceiling {text} at his age. "
+                   + _pb.explain_line())
+        else:
+            tip = ("Scout potential band (not an exact ceiling): "
+                   + belief["text"] + ". " + _pb.explain_line())
         return text, float(lean), tip
     except Exception:
         # Fail closed + loud in the log: show only the displayed grade

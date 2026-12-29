@@ -578,6 +578,7 @@ class SettingsScreen(BaseScreen):
             sim_layout = self._tab_layouts.get("simulation")
             if sim_layout is not None:
                 sim_layout.removeWidget(card)
+            card.hide()  # film-review: visible orphan becomes white top-level window
             card.setParent(None)
         for tab_id, _title in _TAB_TITLES.items():
             self._clear_tab(tab_id)
@@ -605,28 +606,8 @@ class SettingsScreen(BaseScreen):
 
 
     def _dense_panel(self, title, rows, accent):
-        frame = QFrame(); frame.setObjectName("panel")
-        frame.setStyleSheet(
-            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-        lay = QVBoxLayout(frame)
-        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
-        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-        lay.addWidget(head)
-        for row in rows or [("—", "")]:
-            left, right = (list(row) + [""])[:2] if isinstance(
-                row, (tuple, list)) else (row, "")
-            h = QHBoxLayout(); h.setSpacing(8)
-            ll = QLabel(str(left)); style_text(ll, "text_soft", 13)
-            ll.setWordWrap(True); ll.setMinimumHeight(42)
-            h.addWidget(ll, 1)
-            if str(right) != "":
-                rl = QLabel(str(right))
-                style_text(rl, "text_strong", 13, 700)
-                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                h.addWidget(rl)
-            lay.addLayout(h)
-        lay.addStretch()
-        return frame
+        from .base import make_panel
+        return make_panel(title, rows, accent)
 
     def _tab_fill(self, tab_id, settings):
         from PySide6.QtWidgets import QGridLayout

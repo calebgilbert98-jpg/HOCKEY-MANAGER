@@ -821,6 +821,7 @@ class MediaCenterScreen(BaseScreen):
     def _rebuild_event_cards(self, ms):
         for card in self._event_cards:
             try:
+                card["frame"].hide()  # film-review: visible orphan becomes white top-level window
                 card["frame"].setParent(None)
                 card["frame"].deleteLater()
             except Exception:
