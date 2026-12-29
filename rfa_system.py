@@ -505,7 +505,8 @@ def _market_value(player, team=None) -> int:
                + int(performance_bonus or 0))
 
 
-def _sign_player(team, player, aav: int, years: int) -> bool:
+def _sign_player(team, player, aav: int, years: int,
+                 _binding: bool = False) -> bool:
     # R1 (roster limits): Dec-1 ineligible RFAs can't sign anywhere, and
     # emergency fill-ins can't take standard deals. Refuse (False), don't
     # corrupt -- fail-safe: every caller ignores the return value.
@@ -526,6 +527,18 @@ def _sign_player(team, player, aav: int, years: int) -> bool:
     if aav_i <= 0 or not (1 <= years_i <= 7):
         return False
     aav, years = aav_i, years_i
+    # Roster/cap guard (audit: offer-sheet/UFA had none -- a $10M UFA
+    # signed into $1M of room). _binding exempts deals the club cannot
+    # refuse: arbitration awards and the sign-and-trade first leg
+    # (trade_engine cap-checks the destination club).
+    if not _binding:
+        try:
+            from salary_cap_system import signing_fits as _fits
+            _ok, _why = _fits(team, player, aav, years)
+            if not _ok:
+                return False
+        except Exception:
+            pass
     c = getattr(player, "contract", None)
     if c is not None:
         c.salary = int(aav)
@@ -585,8 +598,9 @@ def apply_offer_sheet_matched(league, offering_team, original_team, player,
     The player does not move and no picks change hands on a match.
     """
     if not _sign_player(original_team, player, aav, years):
-        return {"ok": False, "reason": "illegal_terms",
-                "detail": f"${aav:,}/yr x {years}y is not a legal deal."}
+        return {"ok": False, "reason": "cannot_fit",
+                "detail": (f"Matching ${aav:,}/yr x {years}y would breach "
+                           f"the cap / contract limit.")}
     try:
         player.offer_sheet_match_no_trade_until = int(
             getattr(league, "season_year", 2026) or 2026) + 1
@@ -1554,6 +1568,21 @@ def execute_offer_sheet(league, offering_team, original_team, player,
     if not _in_orig:
         return {"ok": False, "reason": "not_owned",
                 "detail": "That club doesn't hold his rights."}
+    # Cap/SPC guard BEFORE picks or the player move: an offering club
+    # that cannot fit the sheet under the ceiling (or is at 50 SPCs)
+    # never signs it -- previously compensation transferred and the
+    # player landed over cap. (Trade-alternative above may shed the
+    # money first; this checks the compensation path as it stands.)
+    try:
+        from salary_cap_system import signing_fits as _fits
+        _ok, _why = _fits(offering_team, player, aav, years)
+        if not _ok:
+            return {"ok": False, "reason": _why,
+                    "detail": (f"{_team_name(offering_team)} cannot fit "
+                               f"${aav:,}/yr under the cap / contract "
+                               f"limit.")}
+    except Exception:
+        pass
     r = rng or random  # career stream (rng_state.py)
     label, picks = offer_sheet_compensation(aav, years=years)
     year = int(getattr(league, "season_year", 2026) or 2026) + 1
@@ -1865,7 +1894,7 @@ def execute_offer_sheet_trade(league, offering_team, original_team, player,
         # "available" for the dress-minimum gate (an unsigned RFA's rights
         # don't count as a roster player, which would incorrectly block
         # the trade).
-        _sign_player(original_team, player, aav, years)
+        _sign_player(original_team, player, aav, years, _binding=True)
         done = _te.execute_trade(offering_team, original_team, package,
                                  [player], date_str=_date_str,
                                  league=league)
@@ -2242,7 +2271,7 @@ def resolve_arbitration(league, team, player, filed_by: str = "player",
         walked_away = True
         _move_to_free_agents(league, player)
     else:
-        _sign_player(team, player, aav, term)
+        _sign_player(team, player, aav, term, _binding=True)
     try:
         player.arbitration_filed = False
     except Exception:
@@ -2583,6 +2612,11 @@ def apply_offer_sheet_match(app, league, player_id, match: bool,
         # engine learns, exactly like every other signing.
         res = apply_offer_sheet_matched(league, offering, original, player,
                                         aav, years, app=app)
+        if not res.get("ok"):
+            # e.g. matching would breach the cap: refuse, leave the
+            # decision open so the user can take the picks instead.
+            return {"ok": False, "reason": res.get("reason", "failed"),
+                    "detail": res.get("detail", "")}
         story = res.get("story", "")
     else:
         res = execute_offer_sheet(league, offering, original, player, aav,

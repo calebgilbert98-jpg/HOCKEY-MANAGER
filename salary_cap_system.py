@@ -1615,6 +1615,68 @@ def cap_headroom(team) -> int:
     return effective_ceiling(team) - gate_charge(team)
 
 
+def signing_fits(team, player, aav, years, season_year=None):
+    """Shared roster/cap guard for every signing path (offer sheet,
+    UFA, RFA re-sign, human finalize). Returns (ok, reason).
+
+    Terms: league minimum .. 20% of cap, 1..7 years. Cap: the DELTA
+    this deal adds to gate_charge (new hit minus the charge the
+    player already carries on this club) must fit cap_headroom --
+    re-signing your own man cheaper always fits, signing a $10M UFA
+    with $1M of room never does. Contracts: a player not already on
+    an active SPC may not become the 51st. Fail closed on bad terms,
+    open only if cap accounting itself is unavailable."""
+    try:
+        aav, years = int(aav), int(years)
+    except (TypeError, ValueError):
+        return False, "illegal_terms"
+    try:
+        cap = int(getattr(team, "salary_cap", DEFAULT_CAP) or DEFAULT_CAP)
+    except Exception:
+        cap = DEFAULT_CAP
+    if not (1 <= years <= MAX_TERM_RESIGN):
+        return False, "illegal_terms"
+    if aav < league_minimum_salary(season_year) or aav > int(0.20 * cap):
+        return False, "illegal_terms"
+    roster = getattr(team, "roster", None) or []
+    ahl = getattr(team, "ahl_roster", None) or []
+    if any(player is p for p in roster):
+        delta = aav - _active_roster_hit(player)
+    elif any(player is p for p in ahl):
+        c = getattr(player, "contract", None)
+        if bool(getattr(c, "two_way", False)):
+            new_charge = 0
+        else:
+            try:
+                bury = burial_exemption()
+            except Exception:
+                bury = BURY_EXEMPTION
+            new_charge = max(0, aav - bury)
+        delta = new_charge - minor_league_cap_charge(player)
+    else:
+        delta = aav
+    try:
+        if delta > cap_headroom(team):
+            return False, "over_cap"
+    except Exception:
+        pass
+    # 50-SPC limit: only binds a genuinely new contract.
+    try:
+        c = getattr(player, "contract", None)
+        already = (c is not None
+                   and int(getattr(c, "years_remaining", 0) or 0) > 0
+                   and any(player is p for p in
+                           list(roster) + list(ahl)
+                           + list(getattr(team, "prospects", None) or [])))
+        if not already:
+            import roster_limits as _rl
+            if _rl.spc_count(team) >= _rl.SPC_LIMIT:
+                return False, "contract_limit"
+    except Exception:
+        pass
+    return True, ""
+
+
 def floor_space(team) -> int:
     """Cap payroll above the salary floor (negative when under it). D46."""
     try:

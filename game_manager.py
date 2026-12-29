@@ -5882,6 +5882,17 @@ NHL League Office""",
         """Apply an agreed contract: cap records, market tracking, news,
         media, roster moves. Shared by the negotiation window and the
         inbox counter-offer accept button."""
+        # Roster/cap guard at the shared root (audit: human UFA path
+        # had none here). Extensions park future terms, current hit
+        # stands, so only new deals are cap-checked.
+        if not extension:
+            try:
+                from salary_cap_system import signing_fits as _fits
+                _ok, _why = _fits(self.user_team, person, salary, years)
+                if not _ok:
+                    return False
+            except Exception:
+                pass
         person.salary = salary
         person.contract_years = years
         # A new SPC starts with no retained salary: the old deal's discount
