@@ -30,7 +30,7 @@ Game methods used (all real, same as the web bridge called):
 """
 
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
@@ -281,13 +281,13 @@ def begin_fantasy_draft(game):
         return f"could not start draft: {e}"
     # AI clubs ahead of the user pick immediately (Tk/headless builds
     # run the chain on start; native only polled, so no picks happened).
-    _run_ai(mgr)
+    _run_ai(mgr, live_rounds=draft_settings(game)["live_rounds"])
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
     return ""
 
 
-def _run_ai(mgr, max_picks=4000):
+def _run_ai(mgr, max_picks=4000, live_rounds=40):
     """Run AI picks until the user's next pick or draft completion."""
     n = 0
     while n < max_picks and not mgr.is_draft_complete():
@@ -299,7 +299,18 @@ def _run_ai(mgr, max_picks=4000):
             break
         if _same_team(getattr(cur, "team", None),
                       getattr(mgr, "user_team", None)):
-            break
+            if int(getattr(cur, "round_num", 1) or 1) <= live_rounds:
+                break
+            # Auto phase (tool live/auto split): queue, else Assistant.
+            queued = mgr.queue_players()
+            pick = queued[0] if queued else (
+                mgr.assistant_recommendations(cur.team, 1)[0][1]
+                if mgr.assistant_recommendations(cur.team, 1) else None)
+            if pick is None or not mgr.make_pick(pick):
+                break
+            try: mgr.assign_drafted_player(cur.team, pick)
+            except Exception: pass
+            n += 1; continue
         try:
             ai_pick = mgr.make_ai_pick(cur.team)
         except Exception:
@@ -456,7 +467,7 @@ def advance_fantasy_draft(game, whole=False):
                 pass
             n += 1
     else:
-        _run_ai(mgr)
+        _run_ai(mgr, live_rounds=draft_settings(game)["live_rounds"])
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
     return ""
@@ -505,9 +516,90 @@ def make_fantasy_pick(game, player_id):
         mgr.assign_drafted_player(cur.team, player)
     except Exception:
         pass
-    _run_ai(mgr)
+    _run_ai(mgr, live_rounds=draft_settings(game)["live_rounds"])
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
+    return ""
+
+
+
+def draft_settings(game):
+    gm = _resolve_gm(game)
+    st = getattr(gm, "startup_settings", None) or {}
+    return {"live_rounds": int(st.get("fantasy_live_rounds", 40) or 40),
+            "timer_seconds": int(st.get("fantasy_timer_seconds", 0) or 0),
+            "assistant": bool(st.get("fantasy_assistant", True))}
+
+
+def queue_action(game, action, player_id):
+    mgr, _ = _get_manager(game, create=False)
+    if mgr is None:
+        return "No active draft."
+    fn = {"add": mgr.queue_add, "remove": mgr.queue_remove}.get(action)
+    if fn is not None:
+        fn(player_id); return None
+    if action == "up": mgr.queue_move(player_id, -1); return None
+    if action == "down": mgr.queue_move(player_id, 1); return None
+    return "Unknown queue action."
+
+
+def auto_pick_user(game):
+    """Tool auto-pick: top queued available, else Assistant GM #1."""
+    mgr, _ = _get_manager(game, create=False)
+    if mgr is None:
+        return "No active draft."
+    queued = mgr.queue_players()
+    if queued:
+        return make_fantasy_pick(game, str(getattr(queued[0], "id", "")))
+    team = getattr(mgr, "user_team", None) or _user_team(game)
+    recs = mgr.assistant_recommendations(team, 1) if team else []
+    if not recs:
+        return "No recommendation available."
+    return make_fantasy_pick(game, str(getattr(recs[0][1], "id", "")))
+
+
+
+def undo_last_user_pick(game):
+    """Tool undo: rewind to just before user's last pick, unassigning
+    that pick and every AI pick after it."""
+    mgr, _ = _get_manager(game, create=False)
+    if mgr is None: return "No active draft."
+    picks = mgr.draft_picks or []
+    idx = None
+    for i in range(min(mgr.current_pick, len(picks))-1, -1, -1):
+        if _same_team(picks[i].team, mgr.user_team) and picks[i].player:
+            idx = i; break
+    if idx is None: return "No user pick to undo."
+    for pk in picks[idx:mgr.current_pick]:
+        pl = pk.player
+        if pl is not None:
+            for attr in ("roster", "ahl_roster", "prospects"):
+                lst = getattr(pk.team, attr, None)
+                if isinstance(lst, list) and pl in lst: lst.remove(pl)
+            mgr._drafted_ids.discard(getattr(pl, "id", None))
+        pk.player = None
+    mgr.current_pick = idx
+    return ""
+
+
+def trade_pick_swap(game, target_overall):
+    """Tool pick trade (simple swap): swap user's next upcoming pick
+    slot with target upcoming slot; AI accepts within pick-value
+    tolerance (earlier pick worth more, curve 1000/overall^0.7)."""
+    mgr, _ = _get_manager(game, create=False)
+    if mgr is None: return "No active draft."
+    picks = mgr.draft_picks or []
+    mine = next((pk for pk in picks[mgr.current_pick:]
+                 if _same_team(pk.team, mgr.user_team) and not pk.player), None)
+    target = next((pk for pk in picks[mgr.current_pick:]
+                   if pk.overall_pick == int(target_overall) and not pk.player
+                   and not _same_team(pk.team, mgr.user_team)), None)
+    if mine is None or target is None: return "Pick not available to trade."
+    val = lambda o: 1000.0 / (o ** 0.7)
+    # AI gives up target, receives mine; accepts if not losing >15%
+    if val(mine.overall_pick) < 0.85 * val(target.overall_pick):
+        return f"{target.team.team_name} rejects: pick value too far apart."
+    mine.team, target.team = target.team, mine.team
     return ""
 
 
@@ -572,7 +664,7 @@ def get_fantasy_status(game):
                 ((_player_ovr(p), p) for p in avail),
                 key=lambda t: t[0], reverse=True)
             players = []
-            for ovr, p in scored[:60]:
+            for ovr, p in scored[:250]:
                 players.append({
                     "id": safe_call(lambda: str(getattr(p, "id", id(p))),
                                 str(id(p)), context="fantasy_draft/get_fantasy_status"),
@@ -588,6 +680,9 @@ def get_fantasy_status(game):
                                    "salary", 0) or 0), 0, context="fantasy_draft/get_fantasy_status"),
                     "former_team": safe_call(lambda: getattr(
                         p, "former_team", ""), "", context="fantasy_draft/get_fantasy_status") or "",
+                    "potential_grade": str(getattr(p, "potential_grade", "") or ""),
+                    "height": safe_call(lambda: getattr(p, "height", ""), "", context="fantasy_draft/get_fantasy_status"),
+                    "weight": safe_call(lambda: getattr(p, "weight", ""), "", context="fantasy_draft/get_fantasy_status"),
                 })
             status["available"] = players
             status["available_count"] = len(avail)
@@ -625,6 +720,49 @@ def get_fantasy_status(game):
         except Exception:
             status["recent_picks"] = []
             status["my_picks"] = []
+
+        # NHL14-tool parity: queue, Assistant GM, full board, needs/cap.
+        try:
+            def _pd(pl):
+                return {"id": str(getattr(pl, "id", id(pl))),
+                        "name": getattr(pl, "full_name", "?"),
+                        "position": _clean_pos(pl),
+                        "age": int(getattr(pl, "age", 0) or 0),
+                        "overall": _player_ovr(pl),
+                        "potential_grade": str(getattr(pl, "potential_grade", "") or ""),
+                        "salary": int(mgr._aav(pl)) if hasattr(mgr, "_aav") else 0}
+            status["queue"] = [_pd(pl) for pl in mgr.queue_players()]
+            status["settings"] = draft_settings(game)
+            status["assistant"] = [
+                {**_pd(pl), "score": round(float(sc), 1), "why": why}
+                for sc, pl, why in mgr.assistant_recommendations(user_team, 5)] if (user_team and draft_settings(game)["assistant"]) else []
+            picks_all = getattr(mgr, "draft_picks", None) or []
+            status["upcoming"] = [{
+                "overall": int(getattr(pk, "overall_pick", 0) or 0),
+                "round": int(getattr(pk, "round_num", 0) or 0),
+                "team": getattr(getattr(pk, "team", None), "team_name", "?"),
+                "is_user": _same_team(pk.team, user_team),
+            } for pk in picks_all[mgr.current_pick:mgr.current_pick+64]]
+            status["board"] = [{
+                "overall": int(getattr(pk, "overall_pick", 0) or 0),
+                "round": int(getattr(pk, "round_num", 0) or 0),
+                "team": getattr(getattr(pk, "team", None), "team_name", "?"),
+                "player": getattr(pk.player, "full_name", "?") if getattr(pk, "player", None) else "",
+                "ovr": _player_ovr(pk.player) if getattr(pk, "player", None) else 0,
+            } for pk in picks_all if getattr(pk, "player", None) is not None]
+            mine_pl = [pk.player for pk in picks_all
+                       if getattr(pk, "player", None) is not None
+                       and getattr(getattr(pk, "team", None), "team_name", "") == uname]
+            counts = {"F": 0, "D": 0, "G": 0}
+            for pl in mine_pl:
+                counts[mgr._pos_group(pl)] += 1
+            status["needs"] = {"counts": counts, "quotas": mgr._quotas(),
+                               "committed": int(sum(mgr._aav(pl) for pl in mine_pl)),
+                               "cap": int(getattr(user_team, "salary_cap", 0) or 104_000_000)}
+        except Exception:
+            status["queue"] = []; status["settings"] = draft_settings(game)
+            status["assistant"] = []
+            status["board"] = []; status["needs"] = {}
         return status
     except Exception:
         return {"active": False, "pending": False}
@@ -700,6 +838,12 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_sim_rest.clicked.connect(
             lambda: self._on_advance(True))
         cl.addWidget(self._btn_sim_rest)
+        self._btn_auto = QPushButton("Auto-pick (Queue / Assistant)")
+        self._btn_auto.clicked.connect(self._on_auto)
+        cl.addWidget(self._btn_auto)
+        self._btn_undo = QPushButton("Undo My Last Pick")
+        self._btn_undo.clicked.connect(self._on_undo)
+        cl.addWidget(self._btn_undo)
         self._btn_leave = QPushButton("Leave Draft")
         self._btn_leave.setToolTip(
             "Draft stays saved; return any time from Transactions")
@@ -736,6 +880,14 @@ class FantasyDraftScreen(BaseScreen):
             self._pos_group.addButton(btn)
             flt.addWidget(btn)
         self._pos_group.buttons()[0].setChecked(True)
+        self._sort = QComboBox()
+        self._sort.addItems(["Sort: Overall", "Sort: Potential", "Sort: Age (young)", "Sort: Salary (low)", "Sort: Value"])
+        self._sort.currentIndexChanged.connect(self._on_filter_changed)
+        flt.addWidget(self._sort)
+        self._min_ovr = QComboBox(); self._min_ovr.addItems(["Min OVR: any","Min OVR: 80","Min OVR: 85","Min OVR: 90"])
+        self._min_ovr.currentIndexChanged.connect(self._on_filter_changed); flt.addWidget(self._min_ovr)
+        self._max_sal = QComboBox(); self._max_sal.addItems(["Max salary: any","Max salary: $2M","Max salary: $5M","Max salary: $10M"])
+        self._max_sal.currentIndexChanged.connect(self._on_filter_changed); flt.addWidget(self._max_sal)
         al.addLayout(flt)
         self._avail_scroll = QScrollArea()
         self._avail_scroll.setWidgetResizable(True)
@@ -754,6 +906,12 @@ class FantasyDraftScreen(BaseScreen):
         self._recent_inner, self._recent_list = self._make_list_tab()
         self._tabs.addTab(self._recent_inner, "Recent Picks")
 
+        self._assistant_inner, self._assistant_list = self._make_list_tab()
+        self._tabs.addTab(self._assistant_inner, "Assistant GM")
+        self._queue_inner, self._queue_list = self._make_list_tab()
+        self._tabs.addTab(self._queue_inner, "Queue")
+        self._board_inner, self._board_list = self._make_list_tab()
+        self._tabs.addTab(self._board_inner, "Board")
         # -- Order tab.
         self._order_inner, self._order_list = self._make_list_tab()
         self._tabs.addTab(self._order_inner, "Draft Order")
@@ -772,6 +930,10 @@ class FantasyDraftScreen(BaseScreen):
         self._poll.timeout.connect(self._poll_tick)
 
         self._state = None
+        self._timer_left = None
+        self._pick_timer = QTimer(self)
+        self._pick_timer.setInterval(1000)
+        self._pick_timer.timeout.connect(self._timer_tick)
 
     def _make_list_tab(self):
         scroll = QScrollArea()
@@ -885,12 +1047,28 @@ class FantasyDraftScreen(BaseScreen):
             + ("— you are up!" if mine else "selecting…"))
         self._dim_lbl.setText(
             f"{st.get('picks_made', 0)} of {st.get('total_picks', 0)} "
-            f"picks made · {st.get('available_count', 0)} players in the pool")
+            f"picks made · {st.get('available_count', 0)} in pool · "
+            f"needs {((st.get('needs') or {}).get('counts') or {})} / "
+            f"{((st.get('needs') or {}).get('quotas') or {})} · "
+            f"committed {_fmt_salary((st.get('needs') or {}).get('committed'))} "
+            f"of {_fmt_salary((st.get('needs') or {}).get('cap'))}")
 
         self._render_available(st, mine)
         self._render_mypicks(st)
         self._render_recent(st)
         self._render_order(st)
+        self._render_assistant(st, mine)
+        secs = (st.get("settings") or {}).get("timer_seconds", 0)
+        if mine and secs:
+            if self._timer_left is None:
+                self._timer_left = secs
+            self._count_lbl.setText(self._count_lbl.text() + f" · ⏱ {self._timer_left}s")
+            self._pick_timer.start()
+        else:
+            self._timer_left = None
+            self._pick_timer.stop()
+        self._render_queue(st, mine)
+        self._render_board(st)
 
         # While the AI chain runs (not your pick), keep polling until
         # it's your turn again or the draft completes.
@@ -899,7 +1077,7 @@ class FantasyDraftScreen(BaseScreen):
 
     # -- tab renderers ---------------------------------------------------
     def _player_row(self, name, sub, ovr, extra=None, pid=None,
-                    can_pick=False):
+                    can_pick=False, queue_btn=False):
         frame = QFrame()
         frame.setObjectName("tile")
         h = QHBoxLayout(frame)
@@ -923,6 +1101,10 @@ class FantasyDraftScreen(BaseScreen):
             ex = QLabel(extra)
             style_text(ex, "muted", 13)
             h.addWidget(ex)
+        if queue_btn and pid is not None:
+            qb = QPushButton("Queue")
+            qb.clicked.connect(lambda _=False, _pid=pid: self._on_queue("add", _pid))
+            h.addWidget(qb)
         if can_pick and pid is not None:
             btn = QPushButton("Draft")
             btn.setObjectName("primary-btn")
@@ -942,16 +1124,27 @@ class FantasyDraftScreen(BaseScreen):
         q = self._search.text().strip().lower()
         pos = self._current_pos_filter()
         shown = 0
-        for p in (st.get("available") or []):
+        rows = list(st.get("available") or [])
+        grade_rank = {"A+":13,"A":12,"A-":11,"B+":10,"B":9,"B-":8,"C+":7,"C":6,"C-":5,"D+":4,"D":3,"D-":2,"F":1}
+        mode = self._sort.currentIndex() if hasattr(self, "_sort") else 0
+        if mode == 1: rows.sort(key=lambda p: grade_rank.get(p.get("potential_grade"),0), reverse=True)
+        elif mode == 2: rows.sort(key=lambda p: p.get("age") or 99)
+        elif mode == 3: rows.sort(key=lambda p: p.get("salary") or 0)
+        elif mode == 4: rows.sort(key=lambda p: (p.get("overall") or 0)/max(0.775,(p.get("salary") or 0)/1e6), reverse=True)
+        for p in rows:
             if pos and p.get("position") != pos:
                 continue
             if q and q not in (p.get("name") or "").lower():
                 continue
+            min_ovr = [0,80,85,90][self._min_ovr.currentIndex()] if hasattr(self,"_min_ovr") else 0
+            if (p.get("overall") or 0) < min_ovr: continue
+            max_sal = [0,2_000_000,5_000_000,10_000_000][self._max_sal.currentIndex()] if hasattr(self,"_max_sal") else 0
+            if max_sal and (p.get("salary") or 0) > max_sal: continue
             sub = (f"{p.get('position')} · Age {p.get('age')} · "
-                   f"{p.get('former_team')}")
+                   f"POT {p.get('potential_grade') or '—'} · {p.get('former_team')}")
             row = self._player_row(p.get("name"), sub, p.get("overall"),
                                    _fmt_salary(p.get("salary")),
-                                   pid=p.get("id"), can_pick=mine)
+                                   pid=p.get("id"), can_pick=mine, queue_btn=True)
             self._avail_list.addWidget(row)
             shown += 1
         if not shown:
@@ -980,6 +1173,17 @@ class FantasyDraftScreen(BaseScreen):
 
     def _render_order(self, st):
         self._clear(self._order_list)
+        for u in (st.get("upcoming") or []):
+            frame = self._player_row(
+                f"#{u.get('overall')} R{u.get('round')} — {u.get('team')}"
+                + (" (you)" if u.get("is_user") else ""), "", "")
+            if not u.get("is_user"):
+                b = QPushButton("Trade my next pick for this")
+                b.clicked.connect(lambda _=False, o=u.get("overall"): self._on_trade(o))
+                frame.layout().addWidget(b)
+            self._order_list.addWidget(frame)
+        if st.get("upcoming"):
+            return
         order = st.get("draft_order") or []
         if not order:
             self._order_list.addWidget(self._empty_note("—"))
@@ -989,6 +1193,85 @@ class FantasyDraftScreen(BaseScreen):
                                                        ""))
 
     # -- actions ----------------------------------------------------------
+
+    def _render_assistant(self, st, mine):
+        self._clear(self._assistant_list)
+        recs = st.get("assistant") or []
+        if not recs:
+            self._assistant_list.addWidget(self._empty_note("No recommendations."))
+            return
+        for i, p in enumerate(recs, 1):
+            self._assistant_list.addWidget(self._player_row(
+                f"{i}. {p.get('name')}",
+                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'} · {p.get('why')}",
+                p.get("overall"), _fmt_salary(p.get("salary")),
+                pid=p.get("id"), can_pick=mine, queue_btn=True))
+
+    def _render_queue(self, st, mine):
+        self._clear(self._queue_list)
+        q = st.get("queue") or []
+        if not q:
+            self._queue_list.addWidget(self._empty_note(
+                "Queue empty — add players from Available. Auto-pick takes your top queued player."))
+            return
+        for i, p in enumerate(q, 1):
+            frame = self._player_row(
+                f"{i}. {p.get('name')}",
+                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'}",
+                p.get("overall"), _fmt_salary(p.get("salary")),
+                pid=p.get("id"), can_pick=mine)
+            # append queue controls into row layout
+            lay = frame.layout()
+            for label, act in (("↑", "up"), ("↓", "down"), ("Remove", "remove")):
+                b = QPushButton(label)
+                b.clicked.connect(lambda _=False, a=act, pid=p.get("id"): self._on_queue(a, pid))
+                lay.addWidget(b)
+            self._queue_list.addWidget(frame)
+
+    def _render_board(self, st):
+        self._clear(self._board_list)
+        board = st.get("board") or []
+        if not board:
+            self._board_list.addWidget(self._empty_note("No picks yet."))
+            return
+        for p in reversed(board):
+            self._board_list.addWidget(self._player_row(
+                f"#{p.get('overall')} R{p.get('round')} — {p.get('player')}",
+                str(p.get("team") or ""), p.get("ovr")))
+
+    def _on_queue(self, action, pid):
+        err = queue_action(self.game, action, pid)
+        if err:
+            modal.warning(self, "Queue", str(err))
+        self.refresh()
+
+    def _on_auto(self):
+        err = auto_pick_user(self.game)
+        if err:
+            modal.warning(self, "Auto-pick", str(err))
+        self.refresh()
+
+    def _on_undo(self):
+        err = undo_last_user_pick(self.game)
+        if err: modal.warning(self, "Undo", str(err))
+        self.refresh()
+
+    def _on_trade(self, overall):
+        err = trade_pick_swap(self.game, overall)
+        if err: modal.warning(self, "Trade", str(err))
+        self.refresh()
+
+    def _timer_tick(self):
+        if self._timer_left is None:
+            self._pick_timer.stop(); return
+        self._timer_left -= 1
+        if self._timer_left <= 0:
+            self._timer_left = None
+            self._pick_timer.stop()
+            self._on_auto()
+        else:
+            self.refresh()
+
     def _on_begin(self):
         confirm = modal.question(
             self, "Begin fantasy draft",

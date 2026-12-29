@@ -127,6 +127,7 @@ class FantasyDraftManager:
         # the user turn with cheap fake players, so it never showed.
         self._drafted_ids = set()
         self._ovr_cache = {}
+        self.user_queue = []  # NHL14 tool pick queue/watchlist (ids)
         
         self.setup_draft_order()
         self.setup_draft_picks()
@@ -166,15 +167,34 @@ class FantasyDraftManager:
         debug_print(f"DEBUG: Created {len(self.draft_picks)} total picks ({self.config.rounds} rounds)")
     
     def setup_team_strategies(self):
-        """Initialize AI drafting strategies for each team"""
+        """AI draft behaviour from EXISTING in-game GM personality
+        (Caleb: no separate difficulty/personality system). Reads the
+        club's actual GM staff via ai_gm_identity: patience -> youth /
+        potential weight, aggression -> risk/temperature, adaptability
+        -> needs-vs-BPA. No GM staff -> neutral identity, not random."""
+        try:
+            from ai_gm_identity import gm_identity_from_staff
+            from game_classes import StaffRole
+        except Exception:
+            gm_identity_from_staff = None
         for team in self.teams:
-            # Create unique strategy for each team
-            strategy = TeamDraftStrategy(
-                team=team,
-                risk_tolerance=random.uniform(0.3, 0.8),
-                youth_preference=random.uniform(0.4, 0.9),
-                needs_vs_bpa=random.uniform(0.4, 0.8)
-            )
+            identity = None
+            if gm_identity_from_staff is not None:
+                gm_staff = next((x for x in (getattr(team, "staff", []) or [])
+                                 if getattr(x, "role", None) == StaffRole.GENERAL_MANAGER), None)
+                identity = gm_identity_from_staff(team.team_name, gm_staff)
+            if identity is not None:
+                strategy = TeamDraftStrategy(
+                    team=team,
+                    risk_tolerance=float(identity.aggression),
+                    youth_preference=float(identity.patience),
+                    needs_vs_bpa=float(1.0 - identity.adaptability * 0.5),
+                )
+                strategy.gm_archetype = identity.archetype
+                strategy.gm_name = identity.gm_name
+            else:
+                strategy = TeamDraftStrategy(team=team, risk_tolerance=0.5,
+                                             youth_preference=0.5, needs_vs_bpa=0.6)
             
             # Adjust position weights based on team philosophy
             if strategy.youth_preference > 0.7:
@@ -567,8 +587,8 @@ class FantasyDraftManager:
             age = int(getattr(player, "age", 27) or 27)
             pot = self._potential_proxy(player, ovr)
             grp = self._pos_group(player)
-            market = market_value(ovr, pot, age, grp, youth_w=youth_w)
-            need = quota_need(counts, quotas, picks_made, target, grp)
+            market = market_value(ovr, pot, age, grp, youth_w=youth_w, potential_weight=0.15 + 0.45 * youth_w)
+            need = quota_need(counts, quotas, picks_made, target, grp) * (0.6 + 0.8 * (strategy.needs_vs_bpa if strategy else 0.6))
             # Cap surplus vs expected salary for this market value.
             sal_m = self._aav(player) / 1e6
             cap_term = 0.0
@@ -598,12 +618,74 @@ class FantasyDraftManager:
                 pool = forced
         from draft_engine import weighted_top_choice
         selected = weighted_top_choice(
-            ((score(p), p) for p in pool), progress=progress)
+            ((score(p), p) for p in pool), progress=progress * (0.5 + (strategy.risk_tolerance if strategy else 0.5)))
         if selected is None:
             return None
         debug_print(f"DEBUG: {team.team_name} selects {selected.full_name}")
         return selected
 
+
+
+    # -- NHL14 tool parity: queue/watchlist + Assistant GM ----------
+    def queue_add(self, player_id):
+        q = getattr(self, "user_queue", None)
+        if q is None: q = self.user_queue = []
+        pid = str(player_id)
+        avail = {str(getattr(p, "id", "")) for p in self.get_available_players()}
+        if pid not in avail or pid in q or len(q) >= 50:
+            return False
+        q.append(pid); return True
+
+    def queue_remove(self, player_id):
+        q = getattr(self, "user_queue", []) or []
+        pid = str(player_id)
+        if pid in q: q.remove(pid); return True
+        return False
+
+    def queue_move(self, player_id, delta):
+        q = getattr(self, "user_queue", []) or []
+        pid = str(player_id)
+        if pid not in q: return False
+        i = q.index(pid); j = max(0, min(len(q)-1, i+delta))
+        q.insert(j, q.pop(i)); return True
+
+    def queue_players(self):
+        avail = {str(getattr(p, "id", "")): p for p in self.get_available_players()}
+        q = [pid for pid in (getattr(self, "user_queue", []) or []) if pid in avail]
+        self.user_queue = q
+        return [avail[pid] for pid in q]
+
+    def assistant_recommendations(self, team, n=5):
+        """Assistant GM top-n with reasons, same market/need/cap terms
+        as make_ai_pick (tool Assistant GM). Returns [(score, player, why)]."""
+        from draft_engine import market_value, quota_need
+        avail = self.get_available_players()
+        picks = self._team_drafted_players(team); made = len(picks)
+        target = self.config.rounds; quotas = self._quotas()
+        counts = {"F":0,"D":0,"G":0}
+        for pl in picks: counts[self._pos_group(pl)] += 1
+        committed = sum(self._aav(pl) for pl in picks)
+        cap = float(getattr(team, "salary_cap", 0) or 104_000_000)
+        strat = self.team_strategies.get(team.team_name)
+        youth = strat.youth_preference if strat else 0.5
+        out = []
+        for pl in avail:
+            ovr = self._overall(pl); age = int(getattr(pl,"age",27) or 27)
+            pot = self._potential_proxy(pl, ovr); grp = self._pos_group(pl)
+            market = market_value(ovr, pot, age, grp, youth_w=youth)
+            need = quota_need(counts, quotas, made, target, grp)
+            sal_m = self._aav(pl)/1e6
+            expected = max(0.775, (market-68)*0.55)
+            cap_term = max(-3.0, min(2.0, (expected-sal_m)*0.13))
+            why = []
+            if need > 0.5: why.append(f"fills {grp} need ({counts[grp]}/{quotas[grp]})")
+            if pot - ovr >= 6: why.append(f"upside to ~{int(pot)}")
+            if expected - sal_m > 1: why.append("below-market salary")
+            if age <= 23: why.append("young core piece")
+            if not why: why.append("best market value available")
+            out.append((market+need+cap_term, pl, "; ".join(why[:2])))
+        out.sort(key=lambda t: t[0], reverse=True)
+        return out[:n]
 
     def enforce_salary_floor(self, floor=None, cap=None):
         """Post-draft floor guarantee, shared native/headless.
@@ -1047,6 +1129,7 @@ class FantasyDraftManager:
             'picks': picks,
             'pool': pool,
             'drafted': drafted,
+            'user_queue': list(getattr(self, 'user_queue', []) or []),
         }
 
     @classmethod
@@ -1164,6 +1247,7 @@ class FantasyDraftManager:
         mgr._auto_draft_gen = 0
         mgr._auto_draft_after_id = None
         mgr.user_team = None
+        mgr.user_queue = list(state.get('user_queue') or [])
         # Strategies: plain numbers back into TeamDraftStrategy.
         for name, s in ((state.get('strategies') or {}).items()):
             try:
