@@ -276,31 +276,36 @@ class PlayerProfileScreen(BaseScreen):
         header.setObjectName("tile")
         self._header_frame = header
         hl = QHBoxLayout(header)
-        hl.setContentsMargins(12, 4, 12, 4)
-        hl.setSpacing(12)
+        hl.setContentsMargins(16, 8, 16, 8)
+        hl.setSpacing(16)
         self._portrait = QLabel("?")
-        self._portrait.setFixedSize(48, 48)
+        self._portrait.setFixedSize(84, 84)
         self._portrait.setAlignment(Qt.AlignCenter)
-        style_text(self._portrait, "muted", 19, 700, extra=f"background: {TOKENS['surface']}; border-radius: 24px;")
+        style_text(self._portrait, "muted", 30, 800, extra=f"background: {TOKENS['surface']}; border-radius: 12px;")
         hl.addWidget(self._portrait)
         info = QVBoxLayout()
-        info.setSpacing(2)
+        info.setSpacing(5)
         self._name = QLabel("--")
-        style_text(self._name, "text_strong", 21, 800, extra="background: transparent;")
+        style_text(self._name, "text_strong", 30, 800, extra="background: transparent;")
         info.addWidget(self._name)
         self._pills = QHBoxLayout()
         self._pills.setSpacing(6)
         self._pills.addStretch()
         info.addLayout(self._pills)
         self._strip = QLabel("")
-        style_text(self._strip, "muted", 12, None, extra="background: transparent;")
+        style_text(self._strip, "text_soft", 14, 600, extra="background: transparent;")
         self._strip.setWordWrap(True)
         info.addWidget(self._strip)
         self._rights_strip = QLabel("")
-        style_text(self._rights_strip, "faint", 11, None, extra="background: transparent;")
+        style_text(self._rights_strip, "muted", 12, None, extra="background: transparent;")
         self._rights_strip.setWordWrap(True)
         info.addWidget(self._rights_strip)
         hl.addLayout(info, 1)
+        # Hero tiles: OVR / POT / tier-role, big enough to read across
+        # the room (filled in _fill_header; belief values, fog-safe).
+        self._hero_tiles = QHBoxLayout()
+        self._hero_tiles.setSpacing(10)
+        hl.addLayout(self._hero_tiles)
         # Custom header suppresses the identity band, so carry the
         # shared ⌂ HOME button here (career-gated by BaseScreen).
         self._home_btn = make_home_button(self)
@@ -377,8 +382,8 @@ class PlayerProfileScreen(BaseScreen):
                 "scouting to view their profile. Club at a glance:",
                 _data=self._empty_data))
         else:
-            lay.setContentsMargins(8, 2, 8, 2)
-            lay.setSpacing(2)
+            lay.setContentsMargins(14, 6, 14, 6)
+            lay.setSpacing(6)
             builders = {
                 "overview": self._tab_overview,
                 "health": self._tab_health,
@@ -413,12 +418,12 @@ class PlayerProfileScreen(BaseScreen):
 
     def _section_title(self, text):
         lab = QLabel(text.upper())
-        style_text(lab, "text_strong", 12, 800, extra="letter-spacing: 1px; background: transparent;")
+        style_text(lab, "text_strong", 14, 800, extra="letter-spacing: 1px; background: transparent;")
         return lab
 
     def _kv(self, k, v):
         lab = QLabel()
-        style_text(lab, None, 12, None, extra="background: transparent;")
+        style_text(lab, None, 13, None, extra="background: transparent;")
         lab.setText(f"<span style='color:{TOKENS["muted"]}'>{k}:</span> "
                     f"<b style='color:{TOKENS["text_strong"]}'>{v}</b>")
         lab.setWordWrap(True)
@@ -432,16 +437,17 @@ class PlayerProfileScreen(BaseScreen):
 
     def _stat_cards(self, lay, items):
         grid = QGridLayout()
-        grid.setSpacing(6)
+        grid.setSpacing(10)
         for i, (label, value) in enumerate(items):
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(10, 2, 10, 2)
+            cl.setContentsMargins(16, 8, 16, 8)
+            cl.setSpacing(0)
             lv = QLabel(str(value))
-            style_text(lv, "text_strong", 15, 800, extra="background: transparent;")
+            style_text(lv, "text_strong", 28, 800, extra="background: transparent;")
             kv = QLabel(str(label))
-            style_text(kv, "muted", 11)
+            style_text(kv, "muted", 12, 700)
             cl.addWidget(lv)
             cl.addWidget(kv)
             grid.addWidget(card, 0, i)
@@ -467,7 +473,7 @@ class PlayerProfileScreen(BaseScreen):
         pix = QPixmap(path) if path else QPixmap()
         if not pix.isNull():
             self._portrait.setPixmap(
-                pix.scaled(96, 96, Qt.KeepAspectRatioByExpanding,
+                pix.scaled(184, 184, Qt.KeepAspectRatioByExpanding,
                            Qt.SmoothTransformation))
             self._portrait.setText("")
         else:
@@ -481,10 +487,15 @@ class PlayerProfileScreen(BaseScreen):
             _tname = (getattr(team, "team_name", "") or
                       getattr(p, "team_name", "") or "")
             _c = _tc(_tname)
+            # Neutral panel, club colour as accent rule only -- a
+            # solid gold/navy slab behind the name reads awful
+            # (Caleb 2026-12-29, same call as the hub hero).
             self._header_frame.setStyleSheet(
-                f"QFrame#tile {{ border-top: 4px solid {_c['primary']};"
-                f" background: {_c['soft']}; }}")
-            style_text(self._portrait, _c['on_primary'], 19, 800, extra=f"background:{_c['primary']}; border:2px solid {_c['secondary']}; border-radius:24px;")
+                f"QFrame#tile {{ border: 1px solid {TOKENS['border']};"
+                f" border-left: 6px solid {_c['primary']};"
+                f" background: {TOKENS['panel_alt']};"
+                f" border-radius: 12px; }}")
+            style_text(self._portrait, "text_strong", 30, 800, extra=f"background:{TOKENS['surface']}; border:2px solid {_c['primary']}; border-radius:12px;")
             self._team_chip = (_tname, _c)
         except Exception as e:
             print(f"[profile] team identity failed: {e}")
@@ -595,6 +606,75 @@ class PlayerProfileScreen(BaseScreen):
                 r += f" thru {rt_exp}"
             rights_bits.append(r)
         self._rights_strip.setText("   \u2022   ".join(rights_bits))
+        self._fill_hero_tiles(p)
+
+    def _hero_tile(self, value, label, color):
+        tile = QFrame()
+        tile.setObjectName("tile")
+        tile.setFixedSize(104, 84)
+        tile.setStyleSheet(
+            f"QFrame#tile {{ background: {TOKENS['surface']};"
+            f" border: 1px solid {TOKENS['border_strong']};"
+            f" border-top: 4px solid {color}; border-radius: 10px; }}")
+        v = QVBoxLayout(tile)
+        v.setContentsMargins(6, 6, 6, 6)
+        v.setSpacing(0)
+        num = QLabel(str(value))
+        num.setAlignment(Qt.AlignCenter)
+        style_text(num, color, 34, 800, extra="background: transparent;")
+        cap = QLabel(label)
+        cap.setAlignment(Qt.AlignCenter)
+        style_text(cap, "muted", 11, 800,
+                   extra="letter-spacing: 1px; background: transparent;")
+        v.addWidget(num)
+        v.addWidget(cap)
+        return tile
+
+    def _fill_hero_tiles(self, p):
+        clear_layout(self._hero_tiles)
+        from native_ui.widgets.attribute_bar import card_tier_color
+        ut = self._user_team()
+        ovr = None
+        try:
+            from scouting_profiles import belief_overall_fail_closed
+            ovr = belief_overall_fail_closed(p, team=ut)
+        except Exception:
+            ovr = None
+        if ovr:
+            ovr_i = int(round(float(ovr)))
+            self._hero_tiles.addWidget(
+                self._hero_tile(ovr_i, "OVR", card_tier_color(ovr_i)))
+        pot = ""
+        try:
+            from scouting_profiles import perceived_potential_grade
+            pot = perceived_potential_grade(p, team=ut) or ""
+        except Exception:
+            pot = ""
+        if pot:
+            self._hero_tiles.addWidget(
+                self._hero_tile(pot, "POTENTIAL", TOKENS["gold"]))
+        # Role tile: archetype + tier word (belief tier, as the pill).
+        arch = str(safe_call(lambda: getattr(p, "archetype", "") or "",
+                             "", context='player_profile/hero') or "")
+        tier = ""
+        try:
+            from attribute_composites import talent_tier
+            if ovr:
+                tier = str(talent_tier(ovr) or "")
+        except Exception:
+            tier = ""
+        role = arch or tier
+        if role:
+            tile = self._hero_tile(role, tier.upper() if arch and tier
+                                   else "ROLE", TOKENS["accent_light"])
+            tile.setFixedWidth(150)
+            # Archetype words are long; shrink the value font to fit.
+            num = tile.findChildren(QLabel)[0]
+            style_text(num, TOKENS["accent_light"],
+                       20 if len(role) > 9 else 24, 800,
+                       extra="background: transparent;")
+            num.setWordWrap(True)
+            self._hero_tiles.addWidget(tile)
 
     def _edit_jersey(self, p, user_team):
         cur = safe_call(lambda: int(getattr(p, "jersey_number", 0) or 0), 0, context='player_profile/_edit_jersey')
@@ -641,8 +721,17 @@ class PlayerProfileScreen(BaseScreen):
                 ("GP", safe_call(lambda: getattr(st, "games_played", 0), 0, context='player_profile/_tab_overview')),
                 ("G", g), ("A", a), ("PTS", g + a),
             ]
-        lay.addWidget(self._section_title("Season Stats"))
-        self._stat_cards(lay, items)
+        # Top row: season stats left, contract right -- one band,
+        # no full-width void cards, attributes start higher.
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        left.addWidget(self._section_title("Season Stats"))
+        self._stat_cards(left, items)
+        top.addLayout(left, 5)
+        self._ov_top = top
+        lay.addLayout(top)
 
         # per-team splits
         try:
@@ -662,8 +751,7 @@ class PlayerProfileScreen(BaseScreen):
         except Exception:
             pass
 
-        # contract card
-        lay.addWidget(self._section_title("Contract"))
+        # contract card (right half of the top band)
         rows = []
         team_name = (safe_call(lambda: getattr(team, "team_name", None), context='player_profile/_tab_overview')
                      or str(safe_call(lambda: getattr(p, "team_name", ""),
@@ -719,13 +807,20 @@ class PlayerProfileScreen(BaseScreen):
             rows.append(("Drafted", f"{dy or '?'} {dp}".strip()))
         if not rows:
             rows.append(("Contract", "No contract on file"))
-        # Contract facts in a dense 3-column grid, not a text dump.
+        panel = QFrame()
+        panel.setObjectName("tile")
+        pv = QVBoxLayout(panel)
+        pv.setContentsMargins(16, 8, 16, 10)
+        pv.setSpacing(3)
+        pv.addWidget(self._section_title("Contract"))
         cgrid = QGridLayout()
-        cgrid.setHorizontalSpacing(18)
+        cgrid.setHorizontalSpacing(22)
         cgrid.setVerticalSpacing(2)
         for i, (k, v) in enumerate(rows):
             cgrid.addWidget(self._kv(k, v), i // 3, i % 3)
-        lay.addLayout(cgrid)
+        pv.addLayout(cgrid)
+        pv.addStretch()
+        self._ov_top.addWidget(panel, 4)
 
         # Composite ratings as the user club perceives them (pass-2
         # lane C): own players exact; others through the scout's
@@ -748,14 +843,23 @@ class PlayerProfileScreen(BaseScreen):
                 if key in comp:
                     bars.append((label, _to100(comp[key])))
             if bars:
-                lay.addWidget(self._section_title("Composite Ratings"))
+                panel = QFrame()
+                panel.setObjectName("tile")
+                pv = QVBoxLayout(panel)
+                pv.setContentsMargins(16, 8, 16, 8)
+                pv.setSpacing(2)
+                pv.addWidget(self._section_title(
+                    "Composite Ratings  \u00b7  bar scale 40\u2013100"))
                 bgrid = QGridLayout()
-                bgrid.setHorizontalSpacing(22)
-                bgrid.setVerticalSpacing(1)
+                bgrid.setHorizontalSpacing(36)
+                bgrid.setVerticalSpacing(2)
                 for i, (label, val) in enumerate(bars):
-                    bgrid.addWidget(AttributeBar(label, val, compact=True),
+                    bgrid.addWidget(AttributeBar(label, val, card=True),
                                     i // 4, i % 4)
-                lay.addLayout(bgrid)
+                for c in range(4):
+                    bgrid.setColumnStretch(c, 1)
+                pv.addLayout(bgrid)
+                lay.addWidget(panel)
         except Exception:
             pass
 
@@ -763,19 +867,18 @@ class PlayerProfileScreen(BaseScreen):
         # (Technical | Mental | Physical), thin bars -- every
         # attribute visible at once, no scrolling (EHM card).
         lay.addWidget(self._section_title(
-            "Attributes" if _belief_delta == 0.0
-            else "Attributes (scout belief)"))
+            ("Attributes" if _belief_delta == 0.0
+             else "Attributes (scout belief)")
+            + "  \u00b7  bar scale 40\u2013100"))
         groups = [("Technical", _GOALIE_TECHNICAL if goalie else _SKATER_TECHNICAL),
                   ("Mental", _GOALIE_MENTAL if goalie else _SKATER_MENTAL),
                   ("Physical", _GOALIE_PHYSICAL if goalie else _SKATER_PHYSICAL)]
+        from native_ui.widgets.attribute_bar import card_tier_color
         cols = QHBoxLayout()
-        cols.setSpacing(22)
+        cols.setSpacing(12)
+        _all_vals = []
         for gname, attrs in groups:
-            col = QVBoxLayout()
-            col.setSpacing(1)
-            sub = QLabel(gname.upper())
-            style_text(sub, "accent_light", 11, 800, extra="letter-spacing: 1px; background: transparent;")
-            col.addWidget(sub)
+            vals = []
             for label, field in attrs:
                 # Lane E: displayed_attribute = JPA belief for
                 # non-own players, exact for own (fog of war).
@@ -788,12 +891,58 @@ class PlayerProfileScreen(BaseScreen):
                     continue
                 _flavour = field in _UNSCALED_FLAVOUR_ATTRS[
                     "goalie" if goalie else "skater"]
-                col.addWidget(AttributeBar(
-                    label + (" \u25e6" if _flavour else ""),
-                    _to100(val), compact=True))
+                vals.append((label + (" \u25e6" if _flavour else ""),
+                             _to100(val)))
+            _all_vals.extend(vals)
+            panel = QFrame()
+            panel.setObjectName("tile")
+            col = QVBoxLayout(panel)
+            col.setContentsMargins(16, 8, 16, 8)
+            col.setSpacing(1)
+            head = QHBoxLayout()
+            sub = QLabel(gname.upper())
+            style_text(sub, "accent_light", 15, 800, extra="letter-spacing: 1px; background: transparent;")
+            head.addWidget(sub)
+            head.addStretch()
+            if vals:
+                avg = round(sum(v for _, v in vals) / len(vals))
+                avg_lab = QLabel(f"avg {avg}")
+                style_text(avg_lab, card_tier_color(avg), 16, 800,
+                           extra="background: transparent;")
+                head.addWidget(avg_lab)
+            col.addLayout(head)
+            for label, v100 in vals:
+                col.addWidget(AttributeBar(label, v100, card=True))
             col.addStretch()
-            cols.addLayout(col, 1)
-        lay.addLayout(cols)
+            if vals:
+                hi = max(vals, key=lambda kv: kv[1])
+                lo = min(vals, key=lambda kv: kv[1])
+                foot = QLabel(f"Top {hi[0]} {hi[1]}   \u00b7   "
+                              f"Low {lo[0]} {lo[1]}")
+                style_text(foot, "muted", 12, 700,
+                           extra="background: transparent;")
+                col.addWidget(foot)
+            cols.addWidget(panel, 1)
+        lay.addLayout(cols, 1)
+        if _all_vals:
+            ranked = sorted(_all_vals, key=lambda kv: kv[1],
+                            reverse=True)
+            top = "   ".join(f"{n} {v}" for n, v in ranked[:4])
+            bot = "   ".join(f"{n} {v}" for n, v in ranked[-4:][::-1])
+            tile = QFrame()
+            tile.setObjectName("tile")
+            tv = QHBoxLayout(tile)
+            tv.setContentsMargins(16, 6, 16, 6)
+            tv.setSpacing(28)
+            for title, body, color in (
+                    ("STRENGTHS", top, TOKENS["good_light"]),
+                    ("WATCH", bot, TOKENS["danger_light"])):
+                lab = QLabel(f"<span style='color:{color}'><b>{title}</b></span>"
+                             f"  <b>{body}</b>")
+                style_text(lab, "text_strong", 14, 700,
+                           extra="background: transparent;")
+                tv.addWidget(lab, 1)
+            lay.addWidget(tile)
         _note = QLabel("\u25e6 flavour attribute: not quality-scaled "
                        "by generation; treat as personality, not skill.")
         style_text(_note, "faint", 10, None,
