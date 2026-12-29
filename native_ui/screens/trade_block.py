@@ -39,39 +39,10 @@ from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
 
-def _coloured_bar_panel(title, rows, accent):
-    """rows: [(label, value, vmax, right_text, colour)] -> coloured
-    QProgressBar rows, styled like base.py _tier_bar (surface track,
-    coloured chunk, coloured value) instead of the single-accent
-    QFrame bars. Local copy: base.py is another lane's file. Colour
-    is semantic here: green = healthy/surplus, amber = tight,
-    red = over/short, blue/cyan = neutral reference."""
-    frame = QFrame(); frame.setObjectName("panel")
-    frame.setStyleSheet(
-        f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-    lay = QVBoxLayout(frame)
-    lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(5)
-    head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-    lay.addWidget(head)
-    for label, value, vmax, right, colour in rows:
-        h = QHBoxLayout(); h.setSpacing(8)
-        ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600)
-        ll.setMinimumWidth(110); h.addWidget(ll)
-        frac = (max(0.0, min(1.0, float(value) / float(vmax)))
-                if vmax else 0.0)
-        bar = QProgressBar(); bar.setRange(0, 1000)
-        bar.setValue(int(frac * 1000)); bar.setTextVisible(False)
-        bar.setFixedHeight(9)
-        bar.setStyleSheet(
-            f"QProgressBar{{background:{TOKENS['surface']};border:none;"
-            f"border-radius:4px;}}QProgressBar::chunk{{background:"
-            f"{colour};border-radius:4px;}}")
-        h.addWidget(bar, 1)
-        rl = QLabel(str(right)); style_text(rl, colour, 12, 700)
-        h.addWidget(rl)
-        lay.addLayout(h)
-    lay.addStretch()
-    return frame
+# Spice sweep: shared coloured bars (pos/severity pills, team disc)
+# instead of the local plain-label copy -- see spice.py.
+from .spice import heatmap_panel as _heatmap_panel
+from .spice import spice_bar_panel as _coloured_bar_panel
 
 
 # ---------------------------------------------------------------------------
@@ -940,19 +911,29 @@ class TradeBlockScreen(BaseScreen):
                                / float(cap["cap"]))
             cl.addWidget(_coloured_bar_panel(
                 "Cap picture",
-                [("Committed", cap.get("total", 0), cap["cap"],
-                  _fmt_money(cap.get("total", 0)),
-                  TOKENS["danger"] if _committed_frac > 0.97 else
-                  TOKENS["warn2"] if _committed_frac > 0.88 else
-                  "#06b6d4"),
-                 ("Space", max(0, cap.get("space", 0)), cap["cap"],
-                  _fmt_money(cap.get("space", 0)),
-                  TOKENS["danger"] if cap.get("over_cap") else
-                  TOKENS["good"]),
-                 ("Floor", cap.get("floor", 0), cap["cap"],
-                  _fmt_money(cap.get("floor", 0)),
-                  TOKENS["danger"] if cap.get("under_floor") else
-                  "#3b82f6")], accent))
+                [{"label": "Committed", "value": cap.get("total", 0),
+                  "max": cap["cap"],
+                  "right": f"{_fmt_money(cap.get('total', 0))} "
+                           f"({_committed_frac:.0%})",
+                  "pill": ("OVER" if cap.get("over_cap") else
+                           "TIGHT" if _committed_frac > 0.88 else
+                           "HEALTHY"),
+                  "pill_kind": ("bad" if _committed_frac > 0.97 else
+                                "warn" if _committed_frac > 0.88
+                                else "good")},
+                 {"label": "Space", "value": max(0, cap.get("space", 0)),
+                  "max": cap["cap"],
+                  "right": _fmt_money(cap.get("space", 0)),
+                  "pill": "OVER CAP" if cap.get("over_cap") else "ROOM",
+                  "pill_kind": "bad" if cap.get("over_cap") else "good"},
+                 {"label": "Floor", "value": cap.get("floor", 0),
+                  "max": cap["cap"],
+                  "right": _fmt_money(cap.get("floor", 0)),
+                  "pill": ("UNDER FLOOR" if cap.get("under_floor")
+                           else "CLEARED"),
+                  "pill_kind": ("bad" if cap.get("under_floor")
+                                else "info")}], accent,
+                team_name=getattr(team, "team_name", "") or ""))
         cl.addWidget(people_panel(
             "Top cap hits",
             [(pl, _fmt_money(_player_salary(pl)))
@@ -976,28 +957,32 @@ class TradeBlockScreen(BaseScreen):
             tag = (f"surplus +{diff}" if diff > 0 else
                    f"shortage {diff}" if diff < 0 else "at spots")
             depth_rows.append(
-                (names[g], d["nhl"],
-                 max(d["spots"], d["nhl"], 1),
-                 f"{d['nhl']}/{d['spots']} {tag} · {d['ahl']} AHL · "
-                 f"{d['avg_ovr']} avg",
-                 TOKENS["good"] if diff > 0 else
-                 TOKENS["danger"] if diff < 0 else "#06b6d4"))
+                {"label": names[g], "pos": g if g in ("G", "D") else "C",
+                 "value": d["nhl"], "max": max(d["spots"], d["nhl"], 1),
+                 "right": f"{d['nhl']}/{d['spots']} · {d['ahl']} AHL · "
+                          f"{d['avg_ovr']} avg OVR",
+                 "pill": tag.upper(),
+                 "pill_kind": ("good" if diff > 0 else
+                               "bad" if diff < 0 else "info")})
         pc = ctx.get("pos_counts", {})
         _pos_max = max(1, max(pc.values()) if pc else 1)
-        pos_rows = [(pos, pc.get(pos, 0), _pos_max,
-                     str(pc.get(pos, 0)),
-                     "#e8b34b" if pc.get(pos, 0) >= _pos_max else
-                     "#22c55e" if pc.get(pos, 0) >= 0.66 * _pos_max else
-                     "#06b6d4" if pc.get(pos, 0) >= 0.4 * _pos_max else
-                     "#64748b")
+        pos_rows = [{"label": "", "pos": pos, "value": pc.get(pos, 0),
+                     "max": _pos_max, "right": str(pc.get(pos, 0)),
+                     "pill": ("DEEPEST" if pc.get(pos, 0) >= _pos_max
+                              else "THIN" if pc.get(pos, 0) <= 1
+                              else "COVERED"),
+                     "pill_kind": ("gold" if pc.get(pos, 0) >= _pos_max
+                                   else "bad" if pc.get(pos, 0) <= 1
+                                   else "good")}
                     for pos in ("C", "LW", "RW", "LD", "RD", "G")]
         depth_col = QWidget(); dl = QVBoxLayout(depth_col)
         dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(4)
         bars_row = QHBoxLayout(); bars_row.setSpacing(8)
-        bars_row.addWidget(_coloured_bar_panel("Positional depth", depth_rows,
-                                     accent), 1)
-        bars_row.addWidget(_coloured_bar_panel("By position", pos_rows,
-                                     accent), 1)
+        _tname = getattr(team, "team_name", "") or ""
+        bars_row.addWidget(_heatmap_panel(
+            "Positional depth", depth_rows, accent, team_name=_tname), 1)
+        bars_row.addWidget(_heatmap_panel(
+            "By position", pos_rows, accent, team_name=_tname), 1)
         dl.addLayout(bars_row)
         weakest = min(ctx["depth"].items(),
                       key=lambda kv: kv[1]["avg_ovr"])

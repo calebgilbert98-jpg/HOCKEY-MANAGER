@@ -113,7 +113,9 @@ def test_draft_preseason_board_fills_with_real_class_and_capital(app):
     text = _texts(scr)
     assert "Draft war room — preseason" in text
     assert "64 prospects" in text
-    assert "2027 · Round 1" in text
+    # Pick-capital timeline grid: year rows x round columns.
+    assert "YOUR PICK CAPITAL" in text
+    assert "2027" in text and "R1" in text and "R7" in text
     assert "June 23" in text
     # Every tab's empty state is the filled preseason board.
     for idx in (2, 3, 4, 5, 6):

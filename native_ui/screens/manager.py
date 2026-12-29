@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, cross_link_row
+from .base import BaseScreen, clear_layout, cross_link_row, team_accent
+from .spice import (apply_table_spice, identity_header, kpi_card_grid,
+                    spice_bar_panel)
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -747,27 +749,39 @@ class ManagerScreen(BaseScreen):
             lay.addWidget(QLabel("Profile unavailable — no career loaded."))
             return
         p = d["profile"]
+        appt = d["appointment"]
+        club_name = appt.get("club") or ""
+        if club_name or p:
+            since = f" since {appt['since']}" if appt.get("since") else ""
+            lay.addWidget(identity_header(
+                f"GM of the {club_name}" if club_name else "Your profile",
+                (p.get("level") or "General manager") + since,
+                team_name=club_name, accent=team_accent(self.game),
+                person=not club_name,
+                chips=[(f"REPUTATION {p['reputation']}",
+                        "gold" if p.get("reputation", 0) >= 75 else
+                        "good" if p.get("reputation", 0) >= 55 else
+                        "warn") if p else ("", "neutral"),
+                       (str(p.get("level") or "").upper(), "violet")
+                       if p and p.get("level") else ("", "neutral")]))
         if p:
             rec = (f"{p['career_wins']}-{p['career_losses']}-"
                    f"{p['career_otl']}")
-            stats = (f"Reputation {p['reputation']} · {p['level']} · "
-                     f"Career {rec} · {p['titles_won']} titles · "
-                     f"{p['playoff_appearances']} playoff apps · "
-                     f"{p['seasons_managed']} seasons")
-            stats_lbl = QLabel(stats)
-            stats_lbl.setWordWrap(True)
-            style_text(stats_lbl, "text_soft", 13)
-            lay.addWidget(stats_lbl)
-        appt = d["appointment"]
-        if appt.get("club"):
-            since = f" since {appt['since']}" if appt.get("since") else ""
-            club = QLabel(f"GM of the {appt['club']}{since}")
-            style_text(club, None, 14, 700)
-            lay.addWidget(club)
-        sr = d["season_record"]
-        if sr:
-            lay.addWidget(QLabel(
-                f"This season: {sr['w']}-{sr['l']}-{sr['otl']}"))
+            sr = d["season_record"]
+            lay.addWidget(kpi_card_grid([
+                ("Reputation", p["reputation"], p.get("level") or "",
+                 "gold" if p["reputation"] >= 75 else
+                 "good" if p["reputation"] >= 55 else "warn"),
+                ("Career record", rec, "W-L-OTL", "info"),
+                ("Titles", p["titles_won"], "championships",
+                 "gold" if p["titles_won"] else "neutral"),
+                ("Playoff apps", p["playoff_appearances"], "postseasons",
+                 "good" if p["playoff_appearances"] else "neutral"),
+                ("Seasons", p["seasons_managed"], "managed", "violet"),
+                ("This season",
+                 f"{sr['w']}-{sr['l']}-{sr['otl']}" if sr else "—",
+                 "W-L-OTL", "info"),
+            ], accent=team_accent(self.game), columns=3))
         for line in d["bio"]:
             if not line:
                 continue
@@ -996,8 +1010,17 @@ class ManagerScreen(BaseScreen):
         t.setSelectionMode(QTableWidget.SingleSelection)
         t.setSortingEnabled(False)
         t.setRowCount(len(self._rels_rows))
+        apply_table_spice(t)
+        from .spice import team_disc_icon as _team_icon
+        from PySide6.QtGui import QColor as _QColor
+        _tier_col = {"warm": TOKENS["good"], "cordial": TOKENS["good_light"],
+                     "wary": TOKENS["warn2"], "cold": TOKENS["danger"]}
         for r, row in enumerate(self._rels_rows):
-            t.setItem(r, 0, QTableWidgetItem(row["team"]))
+            _team_item = QTableWidgetItem(row["team"])
+            _ic = _team_icon(row["team"], 24)
+            if _ic is not None:
+                _team_item.setIcon(_ic)
+            t.setItem(r, 0, _team_item)
             t.setItem(r, 1, QTableWidgetItem(row["gm"]))
             t.setItem(r, 2, _NumericItem(str(row["stature"]),
                                          row["stature"]))
@@ -1008,6 +1031,16 @@ class ManagerScreen(BaseScreen):
             t.setItem(r, 5, _NumericItem(str(row["heat"]), row["heat"]))
             t.setItem(r, 6, QTableWidgetItem(
                 f"{row['arrow']} {row['trend']}"))
+            t.item(r, 3).setForeground(_QColor(
+                TOKENS["good"] if row["respect"] >= 50 else
+                TOKENS["danger"] if row["respect"] <= -25
+                else TOKENS["text_soft"]))
+            t.item(r, 4).setForeground(_QColor(
+                _tier_col.get(row["tier"], TOKENS["muted"])))
+            t.item(r, 5).setForeground(_QColor(
+                TOKENS["danger"] if row["heat"] >= 60 else
+                TOKENS["good"] if row["heat"] <= 20
+                else TOKENS["text_soft"]))
             for c in range(len(cols)):
                 t.item(r, c).setData(Qt.UserRole + 1, row)
         t.resizeColumnsToContents()
@@ -1022,6 +1055,10 @@ class ManagerScreen(BaseScreen):
         self._rel_detail.setWordWrap(True)
         style_text(self._rel_detail, "muted", 12)
         lay.addWidget(self._rel_detail)
+        self._rel_detail_host = QWidget()
+        self._rel_detail_lay = QVBoxLayout(self._rel_detail_host)
+        self._rel_detail_lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._rel_detail_host)
 
     def _on_rel_selected(self):
         t = self._rels_table
@@ -1035,6 +1072,44 @@ class ManagerScreen(BaseScreen):
             return
         detail = self._rel_detail_data(row)
         if detail:
+            try:
+                clear_layout(self._rel_detail_lay)
+                self._rel_detail_lay.addWidget(identity_header(
+                    detail["gm"], detail["team"],
+                    team_name=detail["team"],
+                    accent=team_accent(self.game), person=True,
+                    chips=[(detail["tier"].upper(),
+                            "good" if detail["tier"] in ("warm", "cordial")
+                            else "warn" if detail["tier"] == "wary"
+                            else "bad"),
+                           (f"{detail['trend'].upper()} "
+                            f"{_TREND_ARROW.get(detail['trend'], '')}",
+                            "info")]))
+                self._rel_detail_lay.addWidget(spice_bar_panel(
+                    "Relationship", [
+                        {"label": "Respect",
+                         "value": detail["respect"] + 100, "max": 200,
+                         "right": f"{detail['respect']:+d}",
+                         "pill": detail["tier"].upper(),
+                         "pill_kind": ("good" if detail["respect"] >= 50
+                                       else "bad"
+                                       if detail["respect"] <= -25
+                                       else "warn")},
+                        {"label": "Heat", "value": detail["heat"],
+                         "max": 100, "right": str(detail["heat"]),
+                         "pill": ("HOT" if detail["heat"] >= 60 else
+                                  "CALM" if detail["heat"] <= 20
+                                  else "WARM"),
+                         "pill_kind": ("bad" if detail["heat"] >= 60
+                                       else "good"
+                                       if detail["heat"] <= 20
+                                       else "warn")},
+                        {"label": "Stature", "value": detail["stature"],
+                         "max": 100, "right": str(detail["stature"]),
+                         "pill_kind": "gold"}],
+                    team_accent(self.game), team_name=detail["team"]))
+            except Exception:
+                pass
             self._rel_detail.setText(
                 f"{detail['gm']} ({detail['team']}): stature "
                 f"{detail['stature']}, respect {detail['respect']} "

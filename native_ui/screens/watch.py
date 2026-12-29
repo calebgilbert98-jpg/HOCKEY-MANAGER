@@ -3067,16 +3067,29 @@ class WatchScreen(BaseScreen):
             ("STARTING GOALIE", [pick("G1", ("G", "GOALIE"))]),
         ]
         lines = []
+        from .spice import html_ovr_pill, html_pill, html_pos_pill
+        _tc = {}
+        try:
+            from native_ui.team_colors import colors as _colors
+            _tc = _colors(getattr(team, "team_name", "") or "")
+        except Exception:
+            pass
         for label, players in units:
             players = [p for p in players if p is not None]
             if not players:
                 continue
-            lines.append(f"<b style='color:{TOKENS["muted2"]}'>{label}</b>")
+            lines.append(f"<b style='color:{TOKENS['muted2']}'>{label}</b>")
             for p in players:
+                _num = getattr(p, "jersey_number", None)
+                _chip = (html_pill(f"#{_num}",
+                                   _tc.get("primary", "#263449"),
+                                   _tc.get("on_primary", "#fff")) + " "
+                         if _num else "")
                 lines.append(
-                    f"{getattr(p, 'full_name', '?')} "
-                    f"<span style='color:{TOKENS["muted2"]}'>{_pos(p)}</span> "
-                    f"<b style='color:{TOKENS["text_strong"]}'>{_ovr(p)}</b>")
+                    f"{_chip}{html_pos_pill(_pos(p))} "
+                    f"<b style='color:{TOKENS['text_strong']}'>"
+                    f"{getattr(p, 'full_name', '?')}</b> "
+                    f"{html_ovr_pill(_ovr(p))}")
         return "<br>".join(lines) or "No eligible lineup."
 
     def _on_ice_rows(self, side):
@@ -3107,14 +3120,16 @@ class WatchScreen(BaseScreen):
             surname = nm.split()[-1] if nm else "?"
             num = m.get("jersey") or ""
             tag = " G" if goalie else ""
+            from .spice import html_pill, html_pos_pill
+            _gtag = (" " + html_pos_pill("G")) if goalie else ""
             if pid == carrier:
                 lines.append(
                     f"<span style='color:{TOKENS['gold']}'>●</span> "
-                    f"<b style='color:{TOKENS['gold']}'>{num} {surname}{tag}</b>")
+                    f"{html_pill('PUCK', '#e8b34b', '#1a1205')} "
+                    f"<b style='color:{TOKENS['gold']}'>{num} {surname}</b>"
+                    f"{_gtag}")
             else:
-                lines.append(
-                    f"&nbsp;&nbsp;{num} {surname}"
-                    f"<span style='color:{TOKENS['muted2']}'>{tag}</span>")
+                lines.append(f"&nbsp;&nbsp;{num} {surname}{_gtag}")
         return "<br>".join(lines)
 
     def _fill_side_panel(self, panel, team, name, live_stats="",

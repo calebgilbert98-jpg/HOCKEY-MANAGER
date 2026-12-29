@@ -22,7 +22,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, team_accent
+from .spice import (apply_table_spice, heatmap_panel, initials_disc,
+                    kpi_card_grid, severity_pill, team_disc)
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -379,10 +381,27 @@ class AwardsCeremonyScreen(BaseScreen):
                     ("Vezina", "best goaltender"),
                     ("Calder", "best rookie"),
                     ("Jack Adams", "coach of the year")]
-        self._body_layout.addWidget(empty_state_panels(
-            self.game, "", panels=[
-                ("Your candidates (LS)", prod),
-                ("Trophies", trophies)]))
+        self._body_layout.addWidget(kpi_card_grid(
+            [(name, "🏆", desc, "gold") for name, desc in trophies],
+            accent=team_accent(self.game), columns=4))
+        if ls_rows:
+            _max_pts = max(pts for pts, _p, _ls, _pos in ls_rows) or 1
+            self._body_layout.addWidget(heatmap_panel(
+                "Your candidates (last season)",
+                [{"label": getattr(p, "full_name", "?"), "player": p,
+                  "pos": pos if pos in ("C", "LW", "RW", "LD", "RD", "G")
+                  else "",
+                  "sub": f"LS {ls['g']}G {ls['a']}A",
+                  "value": pts, "max": _max_pts,
+                  "right": f"{pts} PTS",
+                  "pill": "CANDIDATE" if i == 0 else "LS",
+                  "pill_kind": "gold" if i == 0 else "info"}
+                 for i, (pts, p, ls, pos) in enumerate(ls_rows[:6])],
+                team_accent(self.game),
+                team_name=getattr(team, "team_name", "") or ""))
+        else:
+            self._body_layout.addWidget(empty_state_panels(
+                self.game, "", panels=[("Your candidates (LS)", prod)]))
         self._reveal_btn.setVisible(False)
         self._next_btn.setVisible(False)
         self._all_btn.setVisible(False)
@@ -450,7 +469,27 @@ class AwardsCeremonyScreen(BaseScreen):
         for f in finals[:3]:
             card = QFrame()
             card.setObjectName("tile")
+            try:
+                from native_ui.team_colors import colors as _tc
+                _accent = _tc(f.get("team", ""))["primary"]
+            except Exception:
+                _accent = TOKENS["gold"]
+            card.setStyleSheet(
+                f"QFrame#tile {{ border-top: 4px solid {_accent}; }}")
             cl = QVBoxLayout(card)
+            cl.setAlignment(Qt.AlignCenter)
+            _disc_row = QHBoxLayout()
+            _disc_row.setAlignment(Qt.AlignCenter)
+            _disc_row.addWidget(initials_disc(
+                f.get("name", "?"), f.get("team", ""), 44))
+            _td = team_disc(f.get("team", ""), 32)
+            if _td is not None:
+                _disc_row.addWidget(_td)
+            cl.addLayout(_disc_row)
+            _chip_row = QHBoxLayout()
+            _chip_row.setAlignment(Qt.AlignCenter)
+            _chip_row.addWidget(severity_pill("FINALIST", "gold"))
+            cl.addLayout(_chip_row)
             nl = QLabel(str(f.get("name", "?")))
             style_text(nl, "text", 14, 700)
             nl.setAlignment(Qt.AlignCenter)
@@ -479,6 +518,18 @@ class AwardsCeremonyScreen(BaseScreen):
             style_text(glyph, None, 44)
             glyph.setAlignment(Qt.AlignCenter)
             wcl.addWidget(glyph)
+            _wdisc = QHBoxLayout()
+            _wdisc.setAlignment(Qt.AlignCenter)
+            _wdisc.addWidget(initials_disc(
+                w.get("name", "?"), w.get("team", ""), 52))
+            _wtd = team_disc(w.get("team", ""), 36)
+            if _wtd is not None:
+                _wdisc.addWidget(_wtd)
+            wcl.addLayout(_wdisc)
+            _wchip = QHBoxLayout()
+            _wchip.setAlignment(Qt.AlignCenter)
+            _wchip.addWidget(severity_pill("WINNER", "gold"))
+            wcl.addLayout(_wchip)
             wname = QLabel(str(w.get("name", "")))
             style_text(wname, "gold", 22, 800)
             wname.setAlignment(Qt.AlignCenter)
@@ -520,14 +571,23 @@ class AwardsCeremonyScreen(BaseScreen):
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.verticalHeader().setVisible(False)
         table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        table.setAlternatingRowColors(True)
+        apply_table_spice(table)
         table.setRowCount(len(self._script))
         for i, s in enumerate(self._script):
             w = s.get("winner", {})
             for col, txt in enumerate(
                     [str(s.get("trophy", "")), str(w.get("name", "")),
                      str(w.get("team", ""))]):
-                table.setItem(i, col, QTableWidgetItem(txt))
+                _item = QTableWidgetItem(txt)
+                if col == 2:
+                    try:
+                        from .spice import team_disc_icon as _ti
+                        _ic = _ti(txt, 24)
+                        if _ic is not None:
+                            _item.setIcon(_ic)
+                    except Exception:
+                        pass
+                table.setItem(i, col, _item)
         self._body_layout.addWidget(table)
         self._reveal_btn.setVisible(False)
         self._next_btn.setVisible(False)

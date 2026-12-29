@@ -18,7 +18,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 
 from .base import (BaseScreen, SortItem, clear_layout, soul_hero,
-                   people_panel, bar_panel, team_accent, user_team)
+                   people_panel, team_accent, user_team)
+from .spice import (apply_table_spice, frac_colour, frac_word,
+                    heatmap_panel, sparkline_panel)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
@@ -1348,11 +1350,16 @@ class StatsScreen(BaseScreen):
             lay.addWidget(self._people(
                 f"{name} frontrunners", entries))
         elif rows:  # team awards (Jennings/Adams): bars, not people
-            lay.addWidget(bar_panel(
+            _mx = max((x["score"] for x in rows), default=1) or 1
+            lay.addWidget(heatmap_panel(
                 f"{name} frontrunners",
-                [(r["name"], r["score"],
-                  max((x["score"] for x in rows), default=1) or 1,
-                  str(r["score"])) for r in rows[:6]],
+                [{"rank": i + 1, "label": r["name"], "team": r["name"],
+                  "value": r["score"], "max": _mx,
+                  "right": str(r["score"]),
+                  "colour": frac_colour(r["score"] / _mx),
+                  "pill": frac_word(r["score"] / _mx),
+                  "pill_kind": "gold" if i == 0 else "info"}
+                 for i, r in enumerate(rows[:6])],
                 self._accent()))
         lay.addWidget(self._card(f"{name} · Top 15 candidates",
                                  self._table_min(t, len(rows))))
@@ -1425,11 +1432,21 @@ class StatsScreen(BaseScreen):
              ("Closest", f"{closest['needed']} to go" if closest else "—"),
              ("Shown", len(rows))], self._accent()))
         if rows:
-            lay.addWidget(bar_panel(
+            lay.addWidget(heatmap_panel(
                 "Closest to the mark",
-                [(f"{r['name']} — {r['milestone']}", r["current"],
-                  r["current"] + r["needed"],
-                  f"{r['needed']} to go") for r in rows[:6]],
+                [{"label": r["name"], "player": r.get("player"),
+                  "team": r["team"], "pos": r["pos"],
+                  "sub": r["milestone"], "value": r["current"],
+                  "max": r["current"] + r["needed"],
+                  "right": f"{r['needed']} to go",
+                  "colour": frac_colour(
+                      r["current"] / (r["current"] + r["needed"])),
+                  "pill": ("IMMINENT" if r["needed"] <= 3 else
+                           "CLOSING" if r["needed"] <= 10 else "WATCH"),
+                  "pill_kind": ("gold" if r["needed"] <= 3 else
+                                "warn" if r["needed"] <= 10
+                                else "info")}
+                 for r in rows[:6]],
                 self._accent()))
         lay.addWidget(self._card(
             "Milestone Watch · players closing in on career marks",
@@ -1676,21 +1693,33 @@ class StatsScreen(BaseScreen):
                            if c.get("champion"))
             top_cups = cups.most_common(6)
             if top_cups:
-                self._records_layout.addWidget(bar_panel(
+                self._records_layout.addWidget(heatmap_panel(
                     "Stanley Cups by club",
-                    [(name, n, top_cups[0][1], f"{n} Cup"
-                      + ("s" if n != 1 else ""))
-                     for name, n in top_cups], self._accent()))
+                    [{"rank": i + 1, "label": name, "team": name,
+                      "value": n, "max": top_cups[0][1],
+                      "right": f"{n} Cup" + ("s" if n != 1 else ""),
+                      "colour": frac_colour(n / top_cups[0][1]),
+                      "pill": "DYNASTY" if i == 0 else frac_word(
+                          n / top_cups[0][1]),
+                      "pill_kind": "gold" if i == 0 else "info"}
+                     for i, (name, n) in enumerate(top_cups)],
+                    self._accent()))
         elif data["teams"]:
             counts = sorted(
                 ((tm["team"], sum(len(g["records"])
                                    for g in tm["groups"]))
                  for tm in data["teams"]), key=lambda x: -x[1])[:6]
             if counts and counts[0][1] > counts[-1][1]:
-                self._records_layout.addWidget(bar_panel(
+                self._records_layout.addWidget(heatmap_panel(
                     "Records on file by club",
-                    [(name, n, counts[0][1], f"{n} records")
-                     for name, n in counts], self._accent()))
+                    [{"rank": i + 1, "label": name, "team": name,
+                      "value": n, "max": counts[0][1],
+                      "right": f"{n} records",
+                      "colour": frac_colour(n / counts[0][1]),
+                      "pill": frac_word(n / counts[0][1]),
+                      "pill_kind": "gold" if i == 0 else "info"}
+                     for i, (name, n) in enumerate(counts)],
+                    self._accent()))
 
         # champions card
         champ_box = QGroupBox("Stanley Cup Champions")
@@ -1941,10 +1970,17 @@ class StatsScreen(BaseScreen):
              ("On the chase", len(data.get("chase", [])))],
             self._accent()))
         if self.rtab == "chase" and _rows_now:
-            pg.layout().addWidget(bar_panel(
+            pg.layout().addWidget(heatmap_panel(
                 "Closest to history",
-                [(f"{r['name']} — {r['record']}", r["pct"], 100,
-                  f"{r['current']}/{r['target']} · {r['pct']}%")
+                [{"label": r["name"], "sub": r["record"],
+                  "player": r.get("player"), "team": r.get("team", ""),
+                  "value": r["pct"], "max": 100,
+                  "right": f"{r['current']}/{r['target']} · {r['pct']}%",
+                  "colour": frac_colour(r["pct"] / 100.0),
+                  "pill": ("ON THE BRINK" if r["pct"] >= 90 else
+                           "CHASING" if r["pct"] >= 60 else "DISTANT"),
+                  "pill_kind": ("gold" if r["pct"] >= 90 else
+                                "warn" if r["pct"] >= 60 else "info")}
                  for r in _rows_now[:6]], self._accent()))
         if self.rtab == "chase":
             t = self._make_table([])
@@ -2118,11 +2154,16 @@ class StatsScreen(BaseScreen):
         fit_table_weights(zt, [3.0, 1.4, 1.4])
         zt.setSortingEnabled(True)
         if rows:
-            self._xg_layout.addWidget(bar_panel(
+            self._xg_layout.addWidget(heatmap_panel(
                 "Where the shots came from",
-                [(z.replace("_", " ").title(), c, rows[0][1],
-                  f"{c} shots · {zone_xg.get(z, 0.0):.2f} xG")
-                 for z, c in rows], self._accent()))
+                [{"label": z.replace("_", " ").title(), "value": c,
+                  "max": rows[0][1],
+                  "right": f"{c} shots · {zone_xg.get(z, 0.0):.2f} xG",
+                  "colour": frac_colour(c / rows[0][1]),
+                  "pill": ("HOT ZONE" if i == 0 else
+                           frac_word(c / rows[0][1])),
+                  "pill_kind": "bad" if i == 0 else "info"}
+                 for i, (z, c) in enumerate(rows)], self._accent()))
         self._xg_layout.addWidget(self._card("Shot Quality by Zone", zt))
         self._xg_layout.addStretch()
 

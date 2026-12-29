@@ -1055,15 +1055,37 @@ def add_people_item(list_widget, item, player, team_name="", badge="",
 
 
 def team_icon(team_name, size=28):
-    """Club disc (abbr initials in club colour) for team cells."""
-    from types import SimpleNamespace
+    """Club disc (abbr initials in club colour) for team cells.
+
+    Drawn directly -- routing through avatar_icon hash-picked a
+    stock portrait face inside the disc (Caleb: no portrait spam
+    in tables/reports)."""
+    if not team_name:
+        return None
     try:
+        from PySide6.QtGui import (QBrush, QColor, QFont, QIcon,
+                                   QPainter, QPixmap)
+        from PySide6.QtCore import QRectF
         from native_ui.team_colors import colors as _c, abbr as _a
         tc = _c(team_name)
-        proxy = SimpleNamespace(full_name=_a(team_name) or str(team_name),
-                                id=f"team:{team_name}",
-                                primary_position="")
-        return avatar_icon(proxy, tc, size)
+        bg = tc.get("primary") or "#263449"
+        fg = tc.get("on_primary") or "#ffffff"
+        text = _a(team_name) or str(team_name)[:3].upper()
+        pm = QPixmap(size, size)
+        pm.fill(Qt.transparent)
+        pt = QPainter(pm)
+        pt.setRenderHint(QPainter.Antialiasing)
+        pt.setBrush(QBrush(QColor(bg)))
+        pt.setPen(Qt.NoPen)
+        pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
+        pt.setPen(QColor(fg))
+        f = QFont()
+        f.setBold(True)
+        f.setPixelSize(max(8, size * 3 // 8))
+        pt.setFont(f)
+        pt.drawText(QRectF(0, 0, size, size), Qt.AlignCenter, text)
+        pt.end()
+        return QIcon(pm)
     except Exception:
         return None
 

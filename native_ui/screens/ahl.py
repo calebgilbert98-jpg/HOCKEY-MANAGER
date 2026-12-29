@@ -38,37 +38,12 @@ def _frac_colour(frac):
             else "#64748b")
 
 
-def _coloured_bar_panel(title, rows, accent):
-    """rows: [(label, value, vmax, right_text, colour)] -> coloured
-    QProgressBar rows, styled like base.py _tier_bar (surface track,
-    tier-coloured chunk, coloured value) instead of the single-accent
-    text/QFrame bars. Local copy: base.py is another lane's file."""
-    frame = QFrame(); frame.setObjectName("panel")
-    frame.setStyleSheet(
-        f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
-    lay = QVBoxLayout(frame)
-    lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(5)
-    head = QLabel(str(title).upper()); head.setObjectName("panel-title")
-    lay.addWidget(head)
-    for label, value, vmax, right, colour in rows:
-        h = QHBoxLayout(); h.setSpacing(8)
-        ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600)
-        ll.setMinimumWidth(150); h.addWidget(ll)
-        frac = (max(0.0, min(1.0, float(value) / float(vmax)))
-                if vmax else 0.0)
-        bar = QProgressBar(); bar.setRange(0, 1000)
-        bar.setValue(int(frac * 1000)); bar.setTextVisible(False)
-        bar.setFixedHeight(9)
-        bar.setStyleSheet(
-            f"QProgressBar{{background:{TOKENS['surface']};border:none;"
-            f"border-radius:4px;}}QProgressBar::chunk{{background:"
-            f"{colour};border-radius:4px;}}")
-        h.addWidget(bar, 1)
-        rl = QLabel(str(right)); style_text(rl, colour, 12, 700)
-        h.addWidget(rl)
-        lay.addLayout(h)
-    lay.addStretch()
-    return frame
+# Spice sweep: heatmap bars + standings discs + relative tier words.
+# Farm avg OVR sits ~62-64 league-wide, so absolute tier colour
+# painted every bar grey; colour/word are relative to the leader.
+from .spice import frac_colour as _frac_colour2  # noqa: F401
+from .spice import frac_word as _frac_word
+from .spice import heatmap_panel as _coloured_bar_panel
 
 
 def _gm(game):
@@ -441,6 +416,12 @@ class AhIScreen(BaseScreen):
         table.setColumnCount(len(headers))
         table.setHorizontalHeaderLabels(headers)
         table.setRowCount(len(rows))
+        _uf = _user_farm_idx(league, self.game)
+        _uf_name = (_tname(_ahl_teams(league), _uf)
+                    if _uf is not None else "")
+        from .spice import team_disc_icon as _team_icon
+        from PySide6.QtGui import QBrush as _QBrush, QColor as _QColor
+        table.setIconSize(table.iconSize().__class__(24, 24))
         for i, r in enumerate(rows):
             for col, txt in enumerate(cells_of(i, r)):
                 item = SortItem(txt)
@@ -451,6 +432,26 @@ class AhIScreen(BaseScreen):
                     pass
                 if headers[col] in ("PTS", "Farm Strength"):
                     _f = QFont(); _f.setBold(True); item.setFont(_f)
+                if headers[col] == "Farm Club":
+                    _ic = _team_icon(r["affiliate"], 24)
+                    if _ic is not None:
+                        item.setIcon(_ic)
+                    if r["name"] == _uf_name:
+                        _f = QFont(); _f.setBold(True); item.setFont(_f)
+                if headers[col] == "NHL Affiliate":
+                    _ic = _team_icon(r["affiliate"], 24)
+                    if _ic is not None:
+                        item.setIcon(_ic)
+                if headers[col] in ("Farm Strength", "Parent Strength"):
+                    try:
+                        _v = float(txt)
+                        item.setForeground(_QColor(
+                            _frac_colour((_v - 50.0) / 20.0)))
+                    except Exception:
+                        pass
+                if r["name"] == _uf_name:
+                    item.setBackground(_QBrush(_QColor(
+                        TOKENS["selection"])))
                 table.setItem(i, col, item)
         fit_table_weights(table, weights)
         table.setSortingEnabled(True)
@@ -489,16 +490,27 @@ class AhIScreen(BaseScreen):
             base = 50.0 if preseason else 0.0
             vmax = max((r[metric] - base for r in top6),
                        default=0) or 1
+            def _stand_row(i, r):
+                frac = (r[metric] - base) / vmax if vmax else 0
+                return {"rank": i + 1, "label": r["name"],
+                        "sub": r["affiliate"], "team": r["affiliate"],
+                        "value": r[metric] - base, "max": vmax,
+                        "right": (f"{r['farm_ovr']:.1f} OVR" if preseason
+                                  else f"{r['pts']} PTS"),
+                        "colour": _frac_colour(frac),
+                        "pill": ("YOUR FARM" if r["name"] == farm_name
+                                 else _frac_word(frac)),
+                        "pill_kind": ("gold" if r["name"] == farm_name
+                                      else "good" if frac >= 0.78 else
+                                      "info" if frac >= 0.42
+                                      else "neutral")}
             self._stand_hero.addWidget(_coloured_bar_panel(
                 "Strongest farm clubs (avg OVR, bars from 50)"
                 if preseason else "Top of the AHL",
-                [(r["name"], r[metric] - base, vmax,
-                  f"{r['farm_ovr']:.1f} OVR" if preseason
-                  else f"{r['pts']} PTS",
-                  _tier_colour(r["farm_ovr"]) if preseason else
-                  _frac_colour((r[metric] - base) / vmax if vmax else 0))
-                 for r in top6],
-                self._accent()))
+                [_stand_row(i, r) for i, r in enumerate(top6)],
+                self._accent(),
+                note="Disc = NHL parent club; tier word is relative "
+                     "to the leader (farm strength clusters tightly)."))
         if not rows:
             table.setRowCount(1)
             table.setSpan(0, 0, 1, len(headers))
@@ -714,15 +726,22 @@ class AhIScreen(BaseScreen):
                 if roster:
                     contenders.append(
                         (getattr(farm_team, "team_name", "?"),
-                         _avg_ovr(roster)))
+                         _avg_ovr(roster),
+                         affiliate_name(farm_team, league)))
             contenders.sort(key=lambda r: -r[1])
             if contenders:
+                _cmax = max(contenders[0][1] - 50.0, 1.0)
                 layout.addWidget(_coloured_bar_panel(
                     "Calder contenders — on paper (avg OVR, bars from 50)",
-                    [(name, ovr - 50.0,
-                      max(contenders[0][1] - 50.0, 1.0),
-                      f"{ovr:.1f} OVR", _tier_colour(ovr))
-                     for name, ovr in contenders[:8]],
+                    [{"rank": i + 1, "label": name, "sub": aff,
+                      "team": aff, "value": ovr - 50.0, "max": _cmax,
+                      "right": f"{ovr:.1f} OVR",
+                      "colour": _frac_colour((ovr - 50.0) / _cmax),
+                      "pill": _frac_word((ovr - 50.0) / _cmax),
+                      "pill_kind": ("gold" if i == 0 else
+                                    "good" if (ovr - 50.0) / _cmax >= 0.78
+                                    else "info")}
+                     for i, (name, ovr, aff) in enumerate(contenders[:8])],
                     self._accent()))
             layout.addWidget(self._empty(
                 "No Calder Cup played yet — the playoffs run when the "

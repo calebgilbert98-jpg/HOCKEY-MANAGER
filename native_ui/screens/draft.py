@@ -29,7 +29,7 @@ MP fantasy-draft contract (see native_ui/MP_FANTASY_DRAFT_BUG.md):
 
 from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QGroupBox,
+    QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QScrollArea, QTabWidget, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -158,6 +158,639 @@ def _prospect_pos(p):
     return safe_call(lambda: str(getattr(p, "primary_position", "?") or "?"), "?", context="draft/get_primary_position")
 
 
+# ---- spice: light people/team rows for the preseason left panels ----
+# Caleb plain-text sweep (initials discs, no portrait spam):
+# Top-of-class / pick capital / needs+holes /
+# age curve were tiny (left, right) text tuples in make_panel while the
+# neighbouring panels were people-rows. These builders are shared by
+# the war room, Draft Central and Draft Recap empty/preseason states.
+# Fog-safe: class rows show only the scout-belief OVR range + POT band
+# already in the available_prospects dict -- never sealed truth.
+
+def _spice_panel(title, accent):
+    frame = QFrame()
+    frame.setObjectName("panel")
+    frame.setStyleSheet(
+        f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+    lay = QVBoxLayout(frame)
+    lay.setContentsMargins(10, 6, 10, 8)
+    lay.setSpacing(4)
+    # Coloured header: accent rule + strong title (was muted tiny).
+    hrow = QHBoxLayout(); hrow.setSpacing(7)
+    rule = QFrame(); rule.setFixedWidth(4); rule.setMinimumHeight(16)
+    rule.setStyleSheet(f"background:{accent}; border-radius:2px;")
+    hrow.addWidget(rule)
+    head = QLabel(str(title).upper())
+    style_text(head, "text_strong", 12, 900,
+               extra="letter-spacing:1px;")
+    hrow.addWidget(head); hrow.addStretch()
+    lay.addLayout(hrow)
+    return frame, lay
+
+
+def _spice_empty(lay, text):
+    lab = QLabel(text)
+    style_text(lab, "muted", 13)
+    lab.setWordWrap(True)
+    lay.addWidget(lab)
+    lay.addStretch()
+    return lay.parentWidget()
+
+
+def _pot_heat_bar(pot_text, grade=""):
+    """POT heatmap bar: scout-belief band segment on a 50–99 scale.
+
+    Segment position = where the band sits, segment width = how
+    unsure the scouts are, colour = band top tier. Fog-safe: reads
+    only the displayed band text/grade, never a sealed ceiling."""
+    from .base import ovr_pill
+    text = str(pot_text or grade or "")
+    nums = [int(n) for n in re.findall(r"\d+", text)]
+    if len(nums) >= 2:
+        lo, hi = nums[0], nums[-1]
+    elif nums:
+        lo = hi = nums[0]
+    else:
+        hi = {"A+": 96, "A": 93, "A-": 90, "B+": 87, "B": 84,
+              "B-": 81, "C+": 78, "C": 75, "C-": 72, "D+": 68,
+              "D": 64, "D-": 60}.get(text.strip().upper(), 70)
+        lo = hi - 8
+    lo = max(50, min(99, lo)); hi = max(lo, min(99, hi))
+    bg, _fg = ovr_pill(hi)
+    heat = ("#e8b34b" if hi >= 90 else "#22c55e" if hi >= 85 else
+            "#06b6d4" if hi >= 80 else "#3b82f6" if hi >= 75 else
+            "#8b5cf6" if hi >= 70 else "#64748b")
+    wrap = QWidget()
+    wrap.setToolTip(f"Scout POT band {text or '—'} on a 50–99 scale")
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(4)
+    lab = QLabel("POT")
+    style_text(lab, "muted", 10, 800)
+    lab.setFixedWidth(26)
+    lay.addWidget(lab)
+    track = QFrame()
+    track.setFixedHeight(9)
+    track.setStyleSheet(
+        f"background:{TOKENS['surface']}; border-radius:4px;")
+    seg = QFrame(track)
+    seg.setFixedHeight(9)
+    seg.setStyleSheet(f"background:{heat}; border-radius:4px;")
+    th = QHBoxLayout(track)
+    th.setContentsMargins(0, 0, 0, 0)
+    th.setSpacing(0)
+    th.addStretch(max(0, lo - 50))
+    th.addWidget(seg, max(2, hi - lo))
+    th.addStretch(max(0, 99 - hi))
+    lay.addWidget(track, 1)
+    val = QLabel(text or "—")
+    style_text(val, heat, 11, 800)
+    val.setMinimumWidth(62)
+    lay.addWidget(val)
+    return wrap
+
+
+def _initials_disc(name, colour, size=30, text=None):
+    """Initials disc (Caleb: portrait NOT everywhere -- the light
+    war-room columns get disc/stripe/chips, no portrait spam)."""
+    parts = [w for w in str(name or "?").split() if w]
+    ini = text or ((parts[0][0] +
+                    (parts[-1][0] if len(parts) > 1 else "")
+                    ).upper() if parts else "?")
+    disc = QLabel(ini)
+    disc.setAlignment(Qt.AlignCenter)
+    disc.setFixedSize(size, size)
+    disc.setStyleSheet(
+        f"background:{colour}; color:#ffffff;"
+        f" font-size:{max(9, size * 11 // 30)}px;"
+        f" font-weight:900; border-radius:{size // 2}px;")
+    disc.setToolTip(str(name))
+    return disc
+
+
+def _light_person_row(rank, name, pid, position, meta, right_widgets,
+                      accent=None, bottom=None, zebra=False):
+    """People card/row: rank, face, pos pill, name+meta, chips,
+    optional bottom strip (POT heatmap bar on ranked cards)."""
+    from PySide6.QtWidgets import QSizePolicy
+    from .base import pill_label, pos_pill
+    frame = QFrame()
+    frame.setObjectName("draft-light-row")
+    stripe = accent or TOKENS["border"]
+    bg = TOKENS["surface"] if zebra else TOKENS["panel_alt"]
+    frame.setStyleSheet(
+        f"QFrame#draft-light-row {{ background:{bg};"
+        f" border:1px solid {TOKENS['border']};"
+        f" border-left:4px solid {stripe}; border-radius:6px; }}")
+    outer = QVBoxLayout(frame)
+    outer.setContentsMargins(6, 3, 6, 4 if bottom is not None else 3)
+    outer.setSpacing(3)
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(6)
+    outer.addLayout(row)
+    if rank:
+        rk = pill_label(rank, "#713f12", "#fde68a")
+        rk.setMaximumHeight(22)
+        row.addWidget(rk)
+    from .base import POS_PILL
+    disc_colour = accent or POS_PILL.get(
+        str(position or "").upper(), ("#263449", ""))[0]
+    row.addWidget(_initials_disc(name, disc_colour))
+    pp = pos_pill(position or "?")
+    pp.setMaximumHeight(22)
+    row.addWidget(pp)
+    info = QVBoxLayout()
+    info.setSpacing(0)
+    nm = QLabel(str(name))
+    style_text(nm, "text_strong", 13, 800)
+    nm.setToolTip(str(name))
+    nm.setMinimumWidth(0)
+    nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    info.addWidget(nm)
+    if meta:
+        ml = QLabel(str(meta))
+        style_text(ml, "muted", 11, 600)
+        ml.setMinimumWidth(0)
+        ml.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        info.addWidget(ml)
+    row.addLayout(info, 1)
+    for w in right_widgets or []:
+        row.addWidget(w)
+    if bottom is not None:
+        outer.addWidget(bottom)
+    return frame
+
+
+def class_panel(cls, accent, title="Top of the class (scout belief)",
+                n=7):
+    """Card grid: #1 hero card (the ONLY portrait in these columns)
+    over a 2-col grid of initials-disc cards, POT heat bar on each,
+    zebra card fills. Scout-belief OVR/POT only."""
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QGridLayout, QSizePolicy
+    from .base import POS_PILL, avatar_icon, pill_label, pos_pill
+    frame, lay = _spice_panel(title, accent)
+    if not cls:
+        return _spice_empty(lay, "No draft class generated yet — "
+                                 "scout the league meanwhile.")
+
+    def meta_of(c):
+        return " · ".join(str(x) for x in (
+            f"Age {c['age']}" if c.get("age") else "",
+            c.get("archetype") if c.get("archetype") not in
+            ("", "—", None) else "",
+            c.get("nationality") or "") if x)
+
+    def ovr_chip(c):
+        chip = pill_label(f"OVR {c.get('ovr_text') or '—'}",
+                          TOKENS["surface_alt"],
+                          TOKENS["muted_blue"],
+                          "Scout-belief overall range")
+        chip.setMaximumHeight(22)
+        return chip
+
+    # Hero: #1, portrait, bigger type.
+    c = cls[0]
+    hero = QFrame(); hero.setObjectName("draft-hero-card")
+    hero.setStyleSheet(
+        f"QFrame#draft-hero-card {{ background:{TOKENS['surface']};"
+        f" border:1px solid {accent}; border-left:6px solid {accent};"
+        " border-radius:8px; }")
+    hl = QVBoxLayout(hero)
+    hl.setContentsMargins(8, 6, 8, 6); hl.setSpacing(4)
+    hrow = QHBoxLayout(); hrow.setSpacing(8)
+    face = QLabel()
+    face.setPixmap(avatar_icon(SimpleNamespace(
+        full_name=c.get("name", "?"), id=c.get("id") or c.get("name"),
+        primary_position=c.get("position") or ""),
+        size=56).pixmap(56, 56))
+    face.setFixedSize(56, 56)
+    hrow.addWidget(face)
+    info = QVBoxLayout(); info.setSpacing(2)
+    trow = QHBoxLayout(); trow.setSpacing(5)
+    rk = pill_label("#1", "#e8b34b", "#1a1205"); rk.setMaximumHeight(22)
+    trow.addWidget(rk)
+    pp = pos_pill(c.get("position") or "?"); pp.setMaximumHeight(22)
+    trow.addWidget(pp); trow.addStretch()
+    info.addLayout(trow)
+    nm = QLabel(str(c.get("name", "?")))
+    style_text(nm, "text_strong", 17, 900)
+    nm.setToolTip(str(c.get("name", "?")))
+    nm.setMinimumWidth(0)
+    nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    info.addWidget(nm)
+    if meta_of(c):
+        ml = QLabel(meta_of(c)); style_text(ml, "muted", 11, 600)
+        info.addWidget(ml)
+    hrow.addLayout(info, 1)
+    hrow.addWidget(ovr_chip(c))
+    hl.addLayout(hrow)
+    hl.addWidget(_pot_heat_bar(c.get("pot_text"), c.get("potential")))
+    lay.addWidget(hero)
+
+    # Grid: #2.. initials discs only, zebra fills.
+    grid = QGridLayout(); grid.setSpacing(5)
+    for i, c in enumerate(cls[1:n], 2):
+        card = QFrame(); card.setObjectName("draft-grid-card")
+        bg = TOKENS["surface"] if i % 2 else TOKENS["panel_alt"]
+        card.setStyleSheet(
+            f"QFrame#draft-grid-card {{ background:{bg};"
+            f" border:1px solid {TOKENS['border']};"
+            f" border-top:3px solid {accent if i <= 3 else TOKENS['border']};"
+            " border-radius:7px; }")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(7, 5, 7, 5); cl.setSpacing(3)
+        top = QHBoxLayout(); top.setSpacing(5)
+        rk = pill_label(f"#{i}", "#713f12", "#fde68a")
+        rk.setMaximumHeight(20); top.addWidget(rk)
+        disc_colour = POS_PILL.get(
+            str(c.get("position") or "").upper(),
+            ("#263449", ""))[0]
+        top.addWidget(_initials_disc(c.get("name", "?"),
+                                     disc_colour, size=26))
+        pp = pos_pill(c.get("position") or "?")
+        pp.setMaximumHeight(20); top.addWidget(pp)
+        top.addStretch(); top.addWidget(ovr_chip(c))
+        cl.addLayout(top)
+        nm = QLabel(str(c.get("name", "?")))
+        style_text(nm, "text_strong", 13, 800)
+        nm.setToolTip(str(c.get("name", "?")))
+        nm.setMinimumWidth(0)
+        nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        cl.addWidget(nm)
+        if meta_of(c):
+            ml = QLabel(meta_of(c)); style_text(ml, "muted", 10, 600)
+            ml.setMinimumWidth(0)
+            ml.setSizePolicy(QSizePolicy.Ignored,
+                             QSizePolicy.Preferred)
+            cl.addWidget(ml)
+        cl.addWidget(_pot_heat_bar(c.get("pot_text"),
+                                   c.get("potential")))
+        grid.addWidget(card, (i - 2) // 2, (i - 2) % 2)
+    for col in range(2):
+        grid.setColumnStretch(col, 1)
+    lay.addLayout(grid)
+    if len(cls) > n:
+        more = QLabel(f"+{len(cls) - n} more on the board")
+        style_text(more, "muted", 11, 700)
+        lay.addWidget(more)
+    lay.addStretch()
+    return frame
+
+
+def capital_panel(capital, accent, user_team_name="",
+                  title="Your pick capital"):
+    """Pick-capital timeline: years x rounds chip grid.
+
+    capital: {year: [(round, original_team), ...]}. Own picks are a
+    solid chip in your accent (no repeated 'your own' text); acquired
+    picks carry the original club's abbr/accent."""
+    from native_ui.team_colors import abbr, colors
+    from .base import pill_label
+    frame, lay = _spice_panel(title, accent)
+    years = sorted(capital or {})
+    total = sum(len(v) for v in (capital or {}).values())
+    if not total:
+        return _spice_empty(lay, "No picks on file.")
+    firsts = sum(1 for v in capital.values()
+                 for rnd, _o in v if int(rnd or 0) == 1)
+    # Timeline grid: years down the side, rounds across the top --
+    # a missing round / doubled round reads at a glance, which a
+    # wrapped chip list hid. Own = your accent + abbr; acquired =
+    # original club colour + abbr; empty slot = faint dot.
+    max_round = max([7] + [int(rnd or 0) for v in capital.values()
+                           for rnd, _o in v])
+    own_abbr = abbr(user_team_name) if user_team_name else "OWN"
+    head_frame = QFrame()
+    head_frame.setStyleSheet(
+        f"background:{TOKENS['surface_alt']}; border-radius:5px;"
+        f" border-bottom:2px solid {accent};")
+    head = QHBoxLayout(head_frame)
+    head.setContentsMargins(2, 2, 2, 2); head.setSpacing(3)
+    corner = QLabel("YEAR")
+    style_text(corner, "muted", 10, 800); corner.setFixedWidth(46)
+    head.addWidget(corner)
+    for rnd in range(1, max_round + 1):
+        hl = QLabel(f"R{rnd}")
+        style_text(hl, "gold" if rnd == 1 else "muted", 11, 800)
+        hl.setAlignment(Qt.AlignCenter)
+        head.addWidget(hl, 1)
+    lay.addWidget(head_frame)
+    for yi, year in enumerate(years[:6]):
+        by_round = {}
+        for rnd, orig in sorted(capital[year]):
+            by_round.setdefault(int(rnd or 0), []).append(str(orig or ""))
+        row_frame = QFrame()
+        row_frame.setStyleSheet(
+            "background:%s; border-radius:5px;" % (
+                TOKENS["surface"] if yi % 2 else "transparent"))
+        row = QHBoxLayout(row_frame)
+        row.setContentsMargins(2, 2, 2, 2); row.setSpacing(3)
+        yl = QLabel(str(year))
+        style_text(yl, "text_strong", 14, 900); yl.setFixedWidth(46)
+        row.addWidget(yl)
+        for rnd in range(1, max_round + 1):
+            origs = by_round.get(rnd) or []
+            if not origs:
+                dot = QLabel("·")
+                style_text(dot, "faint", 14, 800)
+                dot.setAlignment(Qt.AlignCenter)
+                dot.setToolTip(f"{year} round {rnd} — no pick")
+                row.addWidget(dot, 1)
+                continue
+            acquired = [o for o in origs
+                        if o and o != user_team_name]
+            if len(origs) == 1 and acquired:
+                tc = colors(acquired[0])
+                chip = pill_label(
+                    abbr(acquired[0]), tc["primary"],
+                    tc.get("on_primary") or "#fff",
+                    f"{year} round {rnd} — originally {acquired[0]}")
+            elif not acquired:
+                chip = pill_label(
+                    own_abbr + (f"×{len(origs)}" if len(origs) > 1
+                                else ""),
+                    accent, "#ffffff",
+                    f"{year} round {rnd} — your own pick"
+                    + ("s" if len(origs) > 1 else ""))
+            else:
+                chip = pill_label(
+                    f"×{len(origs)}", accent, "#ffffff",
+                    f"{year} round {rnd}: " + ", ".join(
+                        o if o and o != user_team_name else "your own"
+                        for o in origs))
+            chip.setMaximumHeight(22)
+            chip.setMinimumWidth(0)
+            row.addWidget(chip, 1)
+        lay.addWidget(row_frame)
+    foot = QHBoxLayout()
+    foot.setSpacing(5)
+    for text in (f"{total} picks", f"{firsts} first-rounder"
+                 + ("s" if firsts != 1 else ""),
+                 f"{len(years)} draft" + ("s" if len(years) != 1
+                                          else "")):
+        chip = pill_label(text, TOKENS["surface_alt"],
+                          TOKENS["muted_blue"])
+        chip.setMaximumHeight(22)
+        foot.addWidget(chip)
+    foot.addStretch()
+    lay.addLayout(foot)
+    # Legend + picks-by-round sparkline (fills 1-draft capital).
+    legend = QHBoxLayout(); legend.setSpacing(5)
+    own_chip = pill_label(f"{own_abbr} = your own", accent, "#ffffff")
+    own_chip.setMaximumHeight(20); legend.addWidget(own_chip)
+    acq_chip = pill_label("other abbr = acquired",
+                          TOKENS["surface_alt"], TOKENS["muted_blue"])
+    acq_chip.setMaximumHeight(20); legend.addWidget(acq_chip)
+    legend.addStretch()
+    lay.addLayout(legend)
+    by_round = [(f"R{r}", sum(1 for v in capital.values()
+                              for rnd, _o in v if int(rnd or 0) == r))
+                for r in range(1, max_round + 1)]
+    sub = QLabel("PICKS BY ROUND")
+    style_text(sub, "muted", 11, 800)
+    lay.addWidget(sub)
+    lay.addWidget(_sparkline(by_round, accent))
+    lay.addStretch()
+    return frame
+
+
+_NEED_TARGETS = {"C": 4, "LW": 4, "RW": 4, "W": 8, "LD": 3, "RD": 3,
+                 "D": 6, "G": 2}
+
+
+def _need_severity(pos, count):
+    """(label, bg, fg) vs a normal NHL complement at the position."""
+    target = _NEED_TARGETS.get(pos, 4)
+    if count <= target - 2:
+        return "THIN", "#7f1d1d", "#fecaca"
+    if count == target - 1:
+        return "short", "#713f12", "#fde68a"
+    if count >= target + 2:
+        return "surplus", "#164e7e", "#bfe3ff"
+    return "set", "#14532d", "#bbf7d0"
+
+
+def needs_panel(needs_rows, holes_rows, accent, team_name="",
+                title="Needs + holes opening up", holes_n=5):
+    """Needs heatmap pills; holes as people rows.
+
+    needs_rows: [(pos, count)] (context _position_rows); positions
+    missing entirely surface as 0/THIN instead of vanishing.
+    holes_rows: [(player, badge)] expiring deals (_contract_rows)."""
+    from .base import pill_label, pos_pill
+    frame, lay = _spice_panel(title, accent)
+    counts = {}
+    for left, right in needs_rows or []:
+        if isinstance(left, str) and left.upper() in _NEED_TARGETS:
+            try:
+                counts[left.upper()] = int(right)
+            except (TypeError, ValueError):
+                pass
+    if counts:
+        if "LD" in counts or "RD" in counts:
+            order = ("C", "LW", "RW", "LD", "RD", "G")
+        elif "D" in counts:
+            order = ("C", "LW", "RW", "D", "G")
+        else:
+            order = tuple(p for p in ("C", "LW", "RW", "W", "D", "G")
+                          if p in counts)
+        # Heatmap pills: one tile per position, heat = deficit vs a
+        # normal complement (red thin -> amber short -> green set ->
+        # blue surplus), worst first so the draft target reads first.
+        from PySide6.QtWidgets import QGridLayout
+        ranked = sorted(order, key=lambda p: (
+            counts.get(p, 0) - _NEED_TARGETS[p], order.index(p)))
+        grid = QGridLayout(); grid.setSpacing(4)
+        for i, pos in enumerate(ranked):
+            count = counts.get(pos, 0)
+            label, bg, fg = _need_severity(pos, count)
+            tile = QFrame()
+            tile.setObjectName("need-heat")
+            tile.setStyleSheet(
+                f"QFrame#need-heat {{ background:{bg};"
+                " border-radius:7px; }")
+            tile.setToolTip(
+                f"{pos}: {count} on the NHL roster, "
+                f"target {_NEED_TARGETS[pos]} — {label}")
+            tl = QVBoxLayout(tile)
+            tl.setContentsMargins(6, 4, 6, 4); tl.setSpacing(1)
+            top = QHBoxLayout(); top.setSpacing(4)
+            pp = pos_pill(pos); pp.setMaximumHeight(20)
+            top.addWidget(pp); top.addStretch()
+            big = QLabel(f"{count}/{_NEED_TARGETS[pos]}")
+            big.setStyleSheet(
+                f"color:{fg}; font-size:15px; font-weight:900;")
+            top.addWidget(big)
+            tl.addLayout(top)
+            sev = QLabel(label.upper())
+            sev.setStyleSheet(
+                f"color:{fg}; font-size:10px; font-weight:800;"
+                " letter-spacing:1px;")
+            tl.addWidget(sev)
+            grid.addWidget(tile, i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        lay.addLayout(grid)
+    else:
+        for left, right in (needs_rows or [])[:4]:
+            lab = QLabel(f"{left}  {right}".strip())
+            style_text(lab, "muted", 12)
+            lay.addWidget(lab)
+    holes = list(holes_rows or [])
+    if holes:
+        sub = QLabel("HOLES OPENING UP — EXPIRING DEALS")
+        style_text(sub, "muted", 11, 800)
+        lay.addWidget(sub)
+    for hi, (left, right) in enumerate(holes[:holes_n]):
+        if hasattr(left, "full_name"):
+            badge = str(right or "")
+            bg, fg = (("#7f1d1d", "#fecaca") if "expiring" in badge
+                      else ("#713f12", "#fde68a"))
+            chip = pill_label(badge, bg, fg, "Contract running out")
+            chip.setMaximumHeight(22)
+            lay.addWidget(_light_person_row(
+                "", getattr(left, "full_name", "?"),
+                getattr(left, "id", ""), _prospect_pos(left),
+                f"Age {left.age}" if getattr(left, "age", None)
+                else "", [chip], accent=accent,
+                zebra=bool(hi % 2)))
+        else:
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            chip = pill_label("OK", "#14532d", "#bbf7d0")
+            chip.setMaximumHeight(22)
+            row.addWidget(chip)
+            lab = QLabel(f"{left} — {right}".strip(" —"))
+            style_text(lab, "text_soft", 12, 600)
+            lab.setWordWrap(True)
+            row.addWidget(lab, 1)
+            lay.addLayout(row)
+    lay.addStretch()
+    return frame
+
+
+def _sparkline(values, colour, height=26):
+    """Mini column sparkline: [(label, value)] -> bars + labels."""
+    peak = max(1, max(v for _l, v in values)) if values else 1
+    wrap = QWidget()
+    lay = QHBoxLayout(wrap)
+    lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(3)
+    lay.setAlignment(Qt.AlignBottom)
+    for label, value in values:
+        col = QVBoxLayout(); col.setSpacing(1)
+        col.setAlignment(Qt.AlignBottom)
+        bar = QFrame()
+        bar.setFixedHeight(max(3, int(height * value / peak)))
+        bar.setMinimumWidth(14)
+        from PySide6.QtWidgets import QSizePolicy as _SP
+        bar.setSizePolicy(_SP.Expanding, _SP.Fixed)
+        bar.setStyleSheet(f"background:{colour}; border-radius:2px;")
+        bar.setToolTip(f"{label}: {value}")
+        col.addWidget(bar)
+        lab = QLabel(str(label))
+        style_text(lab, "muted", 9, 700)
+        lab.setAlignment(Qt.AlignCenter)
+        col.addWidget(lab)
+        lay.addLayout(col, 1)
+    return wrap
+
+
+def age_panel(age_rows, cls, accent,
+              title="Age curve + class snapshot"):
+    """Age bands as coloured bars + class pos/age pills."""
+    from collections import Counter
+    from .base import pill_label, pos_pill
+    frame, lay = _spice_panel(title, accent)
+    band_colours = {"U23": "#22c55e", "23-27 prime": "#3b82f6",  # prime != danger-red accent
+                    "28-32": "#e8b34b", "33+": "#ef4444"}
+    bands = [(str(l), r) for l, r in (age_rows or [])
+             if str(l) in band_colours]
+    avg = next((str(r) for l, r in (age_rows or [])
+                if "Average" in str(l)), "")
+    if bands:
+        peak = max(1, max(int(v or 0) for _k, v in bands))
+        for label, value in bands:
+            count = int(value or 0)
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            ll = QLabel(label)
+            style_text(ll, "text_soft", 12, 700)
+            ll.setFixedWidth(82)
+            row.addWidget(ll)
+            track = QFrame()
+            track.setFixedHeight(12)
+            track.setStyleSheet(
+                f"background:{TOKENS['surface_alt']};"
+                " border-radius:6px;")
+            fill = QFrame(track)
+            fill.setFixedHeight(12)
+            fill.setStyleSheet(
+                f"background:{band_colours[label]};"
+                " border-radius:6px;")
+            th = QHBoxLayout(track)
+            th.setContentsMargins(0, 0, 0, 0)
+            th.setSpacing(0)
+            th.addWidget(fill, max(1, int(count / peak * 100)))
+            th.addStretch(max(1, 100 - int(count / peak * 100)))
+            row.addWidget(track, 1)
+            chip = pill_label(str(count), TOKENS["surface_alt"],
+                              TOKENS["text_strong"])
+            chip.setMaximumHeight(22)
+            row.addWidget(chip)
+            lay.addLayout(row)
+        if avg:
+            chip = pill_label(f"Roster avg age {avg}",
+                              TOKENS["surface_alt"],
+                              TOKENS["muted_blue"])
+            chip.setMaximumHeight(22)
+            row = QHBoxLayout()
+            row.addWidget(chip)
+            row.addStretch()
+            lay.addLayout(row)
+    else:
+        for left, right in (age_rows or [])[:4]:
+            lab = QLabel(f"{left}  {right}".strip())
+            style_text(lab, "muted", 12)
+            lay.addWidget(lab)
+    if cls:
+        sub = QLabel("CLASS SNAPSHOT")
+        style_text(sub, "muted", 11, 800)
+        lay.addWidget(sub)
+        prow = QHBoxLayout()
+        prow.setSpacing(4)
+        for pos, n in Counter(c.get("position") or "?"
+                               for c in cls).most_common():
+            pp = pos_pill(pos)
+            pp.setText(f"{pos} {n}")
+            pp.setMaximumHeight(22)
+            prow.addWidget(pp)
+        prow.addStretch()
+        lay.addLayout(prow)
+        arow = QHBoxLayout()
+        arow.setSpacing(4)
+        for age, n in sorted(Counter(
+                c.get("age") for c in cls if c.get("age")).items()):
+            chip = pill_label(f"Age {age}: {n}",
+                              TOKENS["surface_alt"],
+                              TOKENS["muted_blue"])
+            chip.setMaximumHeight(22)
+            arow.addWidget(chip)
+        arow.addStretch()
+        lay.addLayout(arow)
+        ages = sorted(Counter(
+            c.get("age") for c in cls if c.get("age")).items())
+        if len(ages) > 1:
+            sub = QLabel("CLASS AGE SPARKLINE")
+            style_text(sub, "muted", 11, 800)
+            lay.addWidget(sub)
+            lay.addWidget(_sparkline(
+                [(str(a), n) for a, n in ages], accent))
+    lay.addStretch()
+    return frame
+
+
 def _session(game):
     league = _league(game)
     return safe_call(lambda: getattr(league, "entry_draft_session", None), context="draft/get_entry_draft_session")
@@ -227,6 +860,10 @@ def get_draft_state(game):
             "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), context="draft/get_age"),
             "overall": _player_ovr(p, team),
             "ovr_text": _ovr_text(p, team),
+            # POT band (scout belief) -- haul/board people-rows were
+            # falling back to a POT bar equal to OVR without it.
+            "potential": _perceived_grade(p, team),
+            "pot_text": _pot_text(p, team),
             **_identity(p, game),
         }
 
@@ -1326,11 +1963,21 @@ def projected_depth(game):
              if team else [])):
         rows = []
         for pl in sorted(players, key=lambda x: -_player_ovr(x, team)):
+            # Full identity (was name/pos/age/exact belief centre
+            # only): real id for the face, fog-safe OVR text (own
+            # players exact via ovr_estimate), POT band, archetype/
+            # contract chips, club for the accent stripe.
             rows.append({
+                "id": str(getattr(pl, "id", "") or ""),
                 "name": getattr(pl, "full_name", "?"),
                 "position": _prospect_pos(pl),
                 "age": int(getattr(pl, "age", 0) or 0),
-                "overall": _player_ovr(pl, team)})
+                "overall": _player_ovr(pl, team),
+                "ovr_text": _ovr_text(pl, team),
+                "potential": _perceived_grade(pl, team),
+                "pot_text": _pot_text(pl, team),
+                "team": getattr(team, "team_name", "") if team else "",
+                **_identity(pl, game)})
         groups[label] = rows
     return {"team": getattr(team, "team_name", "?") if team else "?",
             "groups": groups,
@@ -2352,7 +2999,6 @@ class DraftScreen(BaseScreen):
         return make_panel(title, rows, accent)
 
     def _preseason_widget(self, kind="board"):
-        from collections import Counter
         from PySide6.QtWidgets import QGridLayout
         from .base import (context_panels, make_panel, soul_hero,
                            team_accent, top_player_rows)
@@ -2400,45 +3046,29 @@ class DraftScreen(BaseScreen):
         ], accent))
         grid = QGridLayout()
         grid.setSpacing(8)
-        class_rows = [
-            (f"#{i} {c['name']} ({c['position']})",
-             f"{c.get('ovr_text') or c['overall']} · POT {c.get('pot_text') or c.get('potential') or '—'}")
-            for i, c in enumerate(cls[:12], 1)] or [
-            ("No draft class generated yet", "scout the league meanwhile")]
-        cap_rows = []
-        for year in sorted(capital):
-            for rnd, orig in capital[year][:7]:
-                cap_rows.append((f"{year} · Round {rnd}",
-                                 orig if orig and orig != getattr(
-                                     _user_team(self.game), "team_name", "")
-                                 else "your own"))
-        cap_rows = cap_rows[:12] or [("No picks on file", "")]
         ctx = context_panels(self.game, context="draft")
-        pos_counts = Counter(c["position"] for c in cls)
-        snap_rows = [(f"{pos} in class", str(n))
-                     for pos, n in pos_counts.most_common()] or [
-            ("Class not generated", "")]
-        snap_rows += [("Ages", ", ".join(
-            f"{a}: {n}" for a, n in sorted(
-                Counter(c["age"] for c in cls).items())) or "—")]
         needs = list(ctx[0][1]) if len(ctx) > 0 else []
         holes = list(ctx[2][1]) if len(ctx) > 2 else []
         age = list(ctx[1][1]) if len(ctx) > 1 else []
+        team_name = getattr(_user_team(self.game), "team_name", "")
+        # Spice sweep: ranked cards + POT heat bars, pick timeline,
+        # needs heatmap, age bars -- not tiny text tuples.
         panels = [
-            ("Top of the class (scout belief)", class_rows),
-            ("Your pick capital",
-             cap_rows + [("Total picks", str(n_picks))]),
-            ("Needs + holes opening up", (needs + holes)[:12]),
-            ("Age curve + class snapshot", (age + snap_rows)[:12]),
-            ("Young core already here", top_player_rows(self.game, 12)),
-            ("Pipeline already here",
-             top_player_rows(self.game, 12, pool="prospects")),
+            class_panel(cls, accent),
+            capital_panel(capital, accent, team_name),
+            needs_panel(needs, holes, accent, team_name),
+            age_panel(age, cls, accent),
+            self._dense_panel("Young core already here",
+                              top_player_rows(self.game, 7), accent),
+            self._dense_panel(
+                "Pipeline already here",
+                top_player_rows(self.game, 7, pool="prospects"),
+                accent),
         ]
         if kind in ("trades", "mypicks"):
             panels[0], panels[1] = panels[1], panels[0]
-        for i, (ptitle, rows) in enumerate(panels):
-            grid.addWidget(self._dense_panel(ptitle, rows, accent),
-                           i // 3, i % 3)
+        for i, panel in enumerate(panels):
+            grid.addWidget(panel, i // 3, i % 3)
         for c in range(3):
             grid.setColumnStretch(c, 1)
         grid.setRowStretch(0, 1)
@@ -2460,7 +3090,16 @@ class DraftScreen(BaseScreen):
 
     def _fill_preseason(self, layout, kind):
         layout.setAlignment(Qt.Alignment())
-        layout.addWidget(self._preseason_widget(kind), 1)
+        inner = layout.parentWidget()
+        if inner is not None:
+            inner.setMinimumHeight(0)
+        wrap = self._preseason_widget(kind)
+        layout.addWidget(wrap, 1)
+        # Scroll tab squashed cards/tiles into the viewport: the
+        # resizable scroll widget ignores the content sizeHint, so
+        # pin the content height and let the tab scroll instead.
+        if inner is not None:
+            inner.setMinimumHeight(wrap.sizeHint().height())
 
     def _refresh_board(self, state):
         from .fantasy_draft import _ElideLabel
@@ -2816,39 +3455,88 @@ class DraftScreen(BaseScreen):
 
     def _reload_projected(self):
         inner = self._tab_inner(self._projected_tab)
+        inner.setMinimumHeight(0)
         layout = inner.layout()
         self._clear_layout(layout)
         layout.setAlignment(Qt.AlignTop)
         d = projected_depth(self.game)
-        head = QLabel(
-            f"{d['team']} projected depth — roster, farm, prospects"
-            + (f" · picks left: "
-               f"{', '.join('#%d' % x for x in d['user_picks_left'][:8])}"
-               if d["user_picks_left"] else ""))
-        style_text(head, None, 14, "bold")
-        head.setWordWrap(True)
-        layout.addWidget(head)
+        from .base import pill_label, pos_pill, team_accent
+        from native_ui.team_colors import abbr, colors
+        accent = team_accent(self.game)
+        tc = colors(d["team"]) if d["team"] not in ("", "?") else {}
+        # Identity band (was one thin text line): club disc/stripe,
+        # group counts and picks-left as chips.
+        band = QFrame(); band.setObjectName("panel")
+        band.setStyleSheet(
+            f"QFrame#panel {{ border-left:5px solid {accent}; }}")
+        bl = QVBoxLayout(band)
+        bl.setContentsMargins(12, 8, 12, 8); bl.setSpacing(5)
+        top = QHBoxLayout(); top.setSpacing(8)
+        disc = _initials_disc(d["team"], accent, text=abbr(d["team"]))
+        top.addWidget(disc)
+        head = QLabel(f"{d['team']} — projected depth")
+        style_text(head, "text_strong", 18, 900)
+        top.addWidget(head)
+        sub = QLabel("roster · farm · prospects · this draft's haul")
+        style_text(sub, "muted", 12, 600)
+        top.addWidget(sub); top.addStretch()
+        bl.addLayout(top)
+        chips = QHBoxLayout(); chips.setSpacing(5)
+        for label, rows in d["groups"].items():
+            chip = pill_label(f"{label} {len(rows)}",
+                              TOKENS["surface_alt"],
+                              TOKENS["muted_blue"])
+            chip.setMaximumHeight(22); chips.addWidget(chip)
+        if d["haul"]:
+            chip = pill_label(f"Drafted {len(d['haul'])}",
+                              "#713f12", "#fde68a")
+            chip.setMaximumHeight(22); chips.addWidget(chip)
+        for pk in d["user_picks_left"][:8]:
+            chip = pill_label(f"Pick #{pk} left", accent, "#ffffff")
+            chip.setMaximumHeight(22); chips.addWidget(chip)
+        chips.addStretch()
+        bl.addLayout(chips)
+        layout.addWidget(band)
         if d["haul"]:
             title = QLabel("DRAFTED THIS YEAR")
             style_text(title, "muted", 12, "bold"); layout.addWidget(title)
             for h in d["haul"]:
-                from .base import draft_people_row, pill_label
-                frame = draft_people_row(h)
+                from .base import draft_people_row
+                frame = draft_people_row(h, team_name=d["team"])
                 frame.layout().insertWidget(
                     0, pill_label(f"#{h['overall_pick']}",
                                   "#713f12", "#fde68a"))
                 layout.addWidget(frame)
         for label, rows in d["groups"].items():
-            title = QLabel(f"{label.upper()} ({len(rows)})")
-            style_text(title, "muted", 12, "bold")
-            layout.addWidget(title)
+            # Group header: accent rule + count + pos-count pills.
+            grow = QHBoxLayout(); grow.setSpacing(6)
+            bar = QFrame(); bar.setFixedWidth(4)
+            bar.setStyleSheet(
+                f"background:{accent}; border-radius:2px;")
+            grow.addWidget(bar)
+            title = QLabel(label.upper())
+            style_text(title, "text_strong", 13, 900)
+            grow.addWidget(title)
+            cnt = pill_label(str(len(rows)), TOKENS["surface_alt"],
+                             TOKENS["muted_blue"])
+            cnt.setMaximumHeight(20); grow.addWidget(cnt)
+            for pos in ("C", "LW", "RW", "LD", "RD", "G"):
+                n = sum(1 for r in rows if r["position"] == pos)
+                if n:
+                    pp = pos_pill(pos); pp.setText(f"{pos} {n}")
+                    pp.setMaximumHeight(20); grow.addWidget(pp)
+            grow.addStretch()
+            layout.addLayout(grow)
+            if not rows:
+                empty = QLabel("Nobody here yet.")
+                style_text(empty, "muted", 12)
+                layout.addWidget(empty)
             for pos in ("C", "LW", "RW", "LD", "RD", "G"):
                 at = [r for r in rows if r["position"] == pos]
-                if not at:
-                    continue
                 from .base import draft_people_row
                 for r in at[:8]:
-                    layout.addWidget(draft_people_row(r))
+                    layout.addWidget(
+                        draft_people_row(r, team_name=d["team"]))
         # Needs read under the depth chart (was a bottom void).
         recs = assistant_recommendations(self.game, 3)
         if recs:
@@ -2861,6 +3549,8 @@ class DraftScreen(BaseScreen):
                         self._queue_act("add", pid))]))
                 why = QLabel(p["why"]); why.setWordWrap(True)
                 style_text(why, "muted", 12); layout.addWidget(why)
+        # Same scroll-squash fix as preseason: pin content height.
+        inner.setMinimumHeight(inner.sizeHint().height())
 
     # -- My Picks tab ----------------------------------------------------
     def _refresh_mypicks(self, state):
@@ -3010,6 +3700,17 @@ class DraftScreen(BaseScreen):
             layout.addWidget(note)
         tree = QTreeWidget()
         tree.setHeaderLabels(["Team", "Grade", "Score"])
+        # Zebra + coloured header (header pins: tree scrolls inside).
+        tree.setAlternatingRowColors(True)
+        from .base import team_accent as _ta
+        tree.setStyleSheet(
+            f"QTreeWidget {{ background:{TOKENS['panel']};"
+            f" alternate-background-color:{TOKENS['surface']}; }}"
+            "QHeaderView::section {"
+            f" background:{TOKENS['surface_alt']};"
+            f" color:{TOKENS['text_strong']}; font-weight:800;"
+            f" border:none; border-bottom:3px solid {_ta(self.game)};"
+            " padding:5px 6px; }")
         tree.setColumnWidth(0, 260)
         for i, g in enumerate(rows):
             top = QTreeWidgetItem(

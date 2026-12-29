@@ -902,6 +902,7 @@ class HubPage(QWidget):
         panels.setColumnStretch(2, 13)
         panels.setColumnStretch(3, 10)
         self._outer.addLayout(panels)
+        self._decorate_panel_heads()
 
         self._outer.addStretch()
 
@@ -1196,12 +1197,13 @@ class HubPage(QWidget):
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
             head.mousePressEvent = left_click(
                 lambda s=click_screen: self._main.show_screen(s))
+        head.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         lay.addWidget(head)
         body_wrap = QWidget()
         body = QVBoxLayout(body_wrap)
-        body.setContentsMargins(10, 4, 10, 4)
-        body.setSpacing(3)
-        lay.addWidget(body_wrap)
+        body.setContentsMargins(10, 3, 10, 3)
+        body.setSpacing(2)
+        lay.addWidget(body_wrap, 1)
         panel._body = body
         panel._head = head
         panel.setMinimumWidth(0)
@@ -1847,6 +1849,13 @@ class HubPage(QWidget):
                                self.panel_mile, self.panel_iconic,
                                self.panel_inbox):
                     for _lab in _panel.findChildren(QLabel):
+                        # Discs/chips keep their fixed geometry --
+                        # zeroing their minimum squeezed initials
+                        # discs into vertical ovals at 1600px.
+                        if _lab.objectName() in ("hub-disc",
+                                                 "hub-chip"):
+                            _lab.setWordWrap(False)
+                            continue
                         # Standings cells must NOT wrap (Atlantic
                         # rows doubled in height, 8th was cut).
                         if _lab.objectName() == "hub-stand-cell":
@@ -2889,6 +2898,8 @@ class HubPage(QWidget):
         self._fill_prospects(team)
         self._fill_history(team)
         self._fill_inbox_recent(team)
+        self._decorate_panel_heads(primary)
+
     def _fill_next_panel(self, g, team_name, today=None):
         panel = self.panel_next
         self._clear_panel(panel)
@@ -2904,22 +2915,31 @@ class HubPage(QWidget):
         panel._body.addWidget(date_l)
 
         def _team_col(abbr, name):
-            # Compact, shrinkable columns: 26px abbr + wrapping full
-            # name overflowed the narrow first panel column and the
-            # matchup was cut at the panel edge.
+            # Compact, shrinkable columns: club disc + abbr over the
+            # wrapping full name, club-colour rule underneath.  No
+            # portrait -- discs only in hub mini panels.
+            _cc = self._hub_colours(name)
             col = QVBoxLayout()
-            col.setSpacing(1)
+            col.setSpacing(2)
+            _top = QHBoxLayout()
+            _top.setSpacing(6)
+            _top.addWidget(self._hub_team_disc(name, size=30))
             a = QLabel(abbr)
             a.setMinimumWidth(0)
             a.setMinimumHeight(27)
-            style_text(a, "text_strong", 22, 800, extra="background: transparent;")
+            style_text(a, "text_strong", 22, 800,
+                       extra="background: transparent;"
+                             "border-bottom: 3px solid %s;"
+                             % (_cc.get("primary")
+                                or TOKENS["accent"]))
+            _top.addWidget(a, 1)
+            col.addLayout(_top)
             n = QLabel(name)
             n.setMinimumWidth(0)
             n.setMinimumHeight(15)
             n.setToolTip(name)
             style_text(n, "muted", 11, None, extra="background: transparent;")
             n.setWordWrap(True)
-            col.addWidget(a)
             col.addWidget(n)
             return col
 
@@ -3017,44 +3037,50 @@ class HubPage(QWidget):
             chips.setContentsMargins(0, 2, 0, 0)
             for i, r in enumerate(div_rows[:8]):
                 tn = r["name"] or "?"
+                _cc = self._hub_colours(tn)
+                me = (tn == team_name)
                 lab = QLabel(_team_abbr(tn))
                 lab.setObjectName("hub-stand-cell")
                 lab.setWordWrap(False)
                 lab.setAlignment(Qt.AlignCenter)
-                lab.setToolTip(tn)
-                me = (tn == team_name)
+                lab.setToolTip(tn + (" (your club)" if me else ""))
+                # Every club chip wears its own colours; yours gets
+                # the star + heavier border.
                 lab.setStyleSheet(
                     "font-size: 12px; font-weight: %d; color: %s;"
-                    " background: %s; border: 1px solid %s;"
+                    " background: %s; border: %dpx solid %s;"
                     " border-radius: 4px; padding: 3px 0;"
-                    % (800 if me else 600,
-                       TOKENS["text_strong"] if me else TOKENS["text"],
-                       wash if me else "transparent",
-                       primary if me else "rgba(255,255,255,0.10)"))
+                    % (800 if me else 700,
+                       TOKENS["text_strong"],
+                       _cc.get("wash") or "transparent",
+                       2 if me else 1,
+                       _cc.get("primary")
+                       or "rgba(255,255,255,0.10)"))
                 chips.addWidget(lab, i // 4, i % 4)
             for _j in range(4):
                 chips.setColumnStretch(_j, 1)
             panel._body.addLayout(chips)
             return
-        panel.setMinimumHeight(182)
+        panel.setMinimumHeight(196)
         self._compact_panel(panel, False)
         grid = QGridLayout()
-        grid.setHorizontalSpacing(7)
+        grid.setHorizontalSpacing(6)
         grid.setVerticalSpacing(1)
         grid.setContentsMargins(0, 0, 0, 0)
-        # Abbreviation-only team column (full name in tooltip): the
-        # "BOS  Boston Bruins" cell wrapped to two lines at hub
-        # widths, inflating every row and cutting the 8th Atlantic
-        # row off the panel bottom.  GP added with the freed width.
-        headers = ["#", "TEAM", "GP", "W", "L", "OTL", "PTS"]
+        # Team disc + abbr (full name in tooltip): the "BOS Boston
+        # Bruins" cell wrapped to two lines at hub widths.  Zebra
+        # rows, PTS heat (alpha by points vs division leader),
+        # streak chip, gold rule under 3rd (division top-3 line).
+        headers = ["#", "TEAM", "GP", "W", "L", "OTL", "PTS", "STRK"]
         for j, h in enumerate(headers):
             l = QLabel(h)
             l.setObjectName("hub-stand-cell")
             l.setWordWrap(False)
             l.setMinimumHeight(15)
-            style_text(l, "faint", 11, None, extra="letter-spacing: 1px; background: transparent;")
+            style_text(l, "faint", 11, 800, extra="letter-spacing: 1px; background: transparent;")
             l.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
             grid.addWidget(l, 0, j)
+        _max_pts = max((r["pts"] for r in div_rows[:8]), default=0) or 1
         for i, r in enumerate(div_rows[:8]):
             w = r["w"]
             lv = r["l"]
@@ -3063,9 +3089,35 @@ class HubPage(QWidget):
             tn = r["name"] or "?"
             abbr = _team_abbr(tn)
             me = (tn == team_name)
+            _zebra = "#131d33" if i % 2 else "transparent"
+            _row_bg = wash if me else _zebra
+            _rule = ("border-bottom: 1px solid rgba(232,179,75,0.55);"
+                     if i == 2 else "")
             vals = [str(i + 1), abbr, str(w + lv + o),
                     str(w), str(lv), str(o), str(pts)]
             for j, v in enumerate(vals):
+                if j == 1:
+                    cell = QWidget()
+                    cell.setMinimumHeight(19)
+                    cell.setToolTip(tn + (" (your club)" if me else ""))
+                    cell.setStyleSheet(
+                        "background:%s;%s" % (_row_bg, _rule))
+                    _cl = QHBoxLayout(cell)
+                    _cl.setContentsMargins(2, 0, 2, 0)
+                    _cl.setSpacing(5)
+                    _cl.addWidget(self._hub_team_disc(tn, size=18))
+                    lab = QLabel(v)
+                    lab.setObjectName("hub-stand-cell")
+                    lab.setWordWrap(False)
+                    lab.setMinimumWidth(0)
+                    lab.setStyleSheet(
+                        "font-size:12px;font-weight:800;color:%s;"
+                        "background:transparent;"
+                        % (TOKENS["text_strong"] if me
+                           else TOKENS["text"]))
+                    _cl.addWidget(lab, 1)
+                    grid.addWidget(cell, i + 1, j)
+                    continue
                 lab = QLabel(v)
                 lab.setObjectName("hub-stand-cell")
                 lab.setWordWrap(False)
@@ -3073,23 +3125,52 @@ class HubPage(QWidget):
                 # Minimum row height: without it the panels grid
                 # squeezed 9 rows into the neighbouring panels'
                 # height and rows overlapped (screenshot).
-                lab.setMinimumHeight(15)
-                if j == 1:
-                    lab.setToolTip(tn)
-                st = f"font-size: 12px; color: {TOKENS["text"]}; padding: 1px 4px;" \
-                     " background: transparent;"
-                if me:
-                    st = f"font-size: 12px; color: {TOKENS["text_strong"]}; padding: 1px 4px;" \
-                         " background: %s; font-weight: 700;" % (
-                             wash if j == 1 else "transparent")
-                if j in (1, 6):
+                lab.setMinimumHeight(19)
+                _bg = _row_bg
+                _fg = (TOKENS["text_strong"] if me
+                       else TOKENS["text"])
+                if j == 6:
+                    # PTS heat: hotter green nearer the leader.
+                    _bg = "rgba(34,197,94,%.2f)" % (
+                        0.08 + 0.30 * (pts / _max_pts))
+                    _fg = TOKENS["text_strong"]
+                    lab.setToolTip(
+                        "%d points (%d behind the division leader)"
+                        % (pts, _max_pts - pts) if pts < _max_pts
+                        else "%d points -- division leader" % pts)
+                if j == 0 and i == 0:
+                    _fg = TOKENS["gold"]
+                st = ("font-size: 12px; color: %s; padding: 1px 4px;"
+                      " background: %s; %s" % (_fg, _bg, _rule))
+                if me or j in (1, 6):
                     st += " font-weight: 800;"
                 lab.setStyleSheet(st)
-                lab.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
+                lab.setAlignment(Qt.AlignRight)
                 grid.addWidget(lab, i + 1, j)
-        for _j in range(7):
-            grid.setColumnStretch(_j, 1)
-        for _j, _w in enumerate((16, 44, 30, 22, 22, 34, 36)):
+            _streak = str(r.get("streak") or "").strip().upper()
+            if _streak and _streak != "-":
+                _sbg, _sfg = (
+                    ("#14532d", "#bbf7d0")
+                    if _streak.startswith("W")
+                    else ("#713f12", "#fde68a")
+                    if _streak.startswith("OTL")
+                    else ("#7f1d1d", "#fecaca"))
+                _chip = self._hub_chip(_streak, _sbg, _sfg,
+                                       "%s streak: %s" % (tn, _streak))
+                _chip.setMinimumHeight(17)
+                grid.addWidget(_chip, i + 1, 7)
+            else:
+                lab = QLabel("\u2014")
+                lab.setMinimumHeight(19)
+                lab.setAlignment(Qt.AlignRight)
+                lab.setStyleSheet(
+                    "font-size:12px;color:%s;background:%s;%s"
+                    "padding:1px 4px;"
+                    % (TOKENS["faint"], _row_bg, _rule))
+                grid.addWidget(lab, i + 1, 7)
+        for _j, _st in enumerate((0, 3, 1, 1, 1, 1, 2, 2)):
+            grid.setColumnStretch(_j, _st)
+        for _j, _w in enumerate((16, 62, 30, 22, 22, 34, 38, 46)):
             grid.setColumnMinimumWidth(_j, _w)
         panel._body.addLayout(grid)
 
@@ -3199,38 +3280,55 @@ class HubPage(QWidget):
                 if _mode == "last_season" and _rows:
                     panel._head.setText("TEAM LEADERS · LAST SEASON")
                     self._compact_panel(panel, True)
-                    note = QLabel("Last season's leaders — this "
-                                  "season's board opens after game one.")
+                    note = QLabel("Last season's leaders.")
                     style_text(note, "faint", 11, None,
                                extra="background: transparent;")
                     note.setWordWrap(True)
                     panel._body.addWidget(note)
-                    for r in _rows:
-                        panel._body.addLayout(self._hub_row(
-                            "%s  %s" % (r["name"], r["pos"]),
-                            "%s · %s GP" % (r["detail"], r["gp"])))
+                    for _i, r in enumerate(_rows):
+                        _p = r.get("player")
+                        if _p is not None:
+                            frame, row, tc = self._hub_player_frame(
+                                _p, team, zebra=bool(_i % 2),
+                                sub="Last season · %s GP" % r["gp"])
+                            row.addWidget(self._hub_chip(
+                                r["detail"],
+                                tc.get("primary") or TOKENS["accent"],
+                                tc.get("on_primary") or "#ffffff",
+                                "Last season: %s in %s GP"
+                                % (r["detail"], r["gp"])))
+                            panel._body.addWidget(frame)
+                        else:
+                            panel._body.addLayout(self._hub_row(
+                                "%s  %s" % (r["name"], r["pos"]),
+                                "%s · %s GP" % (r["detail"], r["gp"])))
                     return
                 panel._head.setText("ONES TO WATCH")
                 self._compact_panel(panel, True)
-                note = QLabel("Best F, D and G plus a breakout "
-                              "watch — leaders board opens after "
-                              "game one.")
-                style_text(note, "faint", 11, None,
-                           extra="background: transparent;")
-                note.setWordWrap(True)
-                panel._body.addWidget(note)
                 everyone = list(getattr(team, "roster", None) or [])
-                for p in self._ones_to_watch(everyone, _ovr):
+                try:
+                    from native_ui.screens.base import (
+                        ovr_pill as _ovr_pill,
+                        tier_label as _tier_label)
+                except Exception:
+                    _ovr_pill = lambda _o: ("#263449", "#c7d0e0")
+                    _tier_label = lambda _o: ""
+                for _i, p in enumerate(
+                        self._ones_to_watch(everyone, _ovr)):
                     age = getattr(p, "age", None)
-                    panel._body.addLayout(self._hub_row(
-                        "%s  %s" % (
-                            getattr(p, "full_name", "?") or "?",
-                            _pos(p)),
-                        "%d OVR%s%s" % (
-                            _ovr(p),
-                            " · age %s" % age if age else "",
-                            " · breakout"
-                            if age and age <= 24 else "")))
+                    frame, row, _tc = self._hub_player_frame(
+                        p, team, zebra=bool(_i % 2),
+                        sub=("Age %s" % age if age else ""))
+                    if age and age <= 24:
+                        row.addWidget(self._hub_chip(
+                            "BREAKOUT", "#713f12", "#fde68a",
+                            "Age %s -- breakout watch" % age))
+                    _o = _ovr(p)
+                    _bg, _fg = _ovr_pill(_o)
+                    row.addWidget(self._hub_chip(
+                        "%d %s" % (_o, _tier_label(_o)), _bg, _fg,
+                        "Overall / tier (your own player -- exact)"))
+                    panel._body.addWidget(frame)
                 return
             panel._head.setText("TEAM LEADERS")
             self._compact_panel(panel, False)
@@ -3243,7 +3341,11 @@ class HubPage(QWidget):
                 col = QVBoxLayout()
                 col.setSpacing(2)
                 t = QLabel(title)
-                style_text(t, "muted", 11, None, extra="letter-spacing: 1px; background: transparent;")
+                _tc = self._hub_colours(team)
+                style_text(t, "muted", 11, 800,
+                           extra="letter-spacing: 1px; background: transparent;"
+                                 "border-bottom: 2px solid %s; padding-bottom: 2px;"
+                                 % (_tc.get("primary") or TOKENS["accent"]))
                 col.addWidget(t)
                 top3 = sorted(roster, key=keyfn, reverse=True)[:3]
                 for i, p in enumerate(top3):
@@ -3256,21 +3358,29 @@ class HubPage(QWidget):
                     except Exception:
                         pos = ""
                     val = keyfn(p)
-                    row = QHBoxLayout()
-                    row.setSpacing(6)
-                    rk = QLabel(str(i + 1))
-                    style_text(rk, "faint", 11, None, extra="background: transparent;")
-                    nm = QLabel(name)
-                    style_text(nm, "text", 12.5, None, extra="background: transparent;")
-                    em = QLabel(pos)
-                    style_text(em, "faint", 11, None, extra="background: transparent;")
-                    vl = QLabel(str(val))
-                    style_text(vl, "text_strong", 15, 800, extra="background: transparent;")
-                    row.addWidget(rk)
-                    row.addWidget(nm, 1)
-                    row.addWidget(em)
-                    row.addWidget(vl)
-                    col.addLayout(row)
+                    # Mini people-row at column width: face, medal
+                    # rank disc, name/pos block, value chip.  The
+                    # leader's chip wears the club colour.
+                    frame, row = self._hub_frame(
+                        _tc.get("primary") if i == 0 else TOKENS["border_strong"],
+                        min_h=34)
+                    row.setSpacing(5)
+                    row.addWidget(self._hub_initials_disc(p, _tc, size=22))
+                    row.addLayout(self._hub_name_block(
+                        name, "#%d \u00b7 %s" % (i + 1, pos),
+                        name_limit=14, sub_limit=10), 1)
+                    if i == 0:
+                        row.addWidget(self._hub_chip(
+                            str(val),
+                            _tc.get("primary") or TOKENS["accent"],
+                            _tc.get("on_primary") or "#ffffff",
+                            "%s: %s" % (title.title(), val)))
+                    else:
+                        vl = QLabel(str(val))
+                        style_text(vl, "text_strong", 14, 800,
+                                   extra="background: transparent;")
+                        row.addWidget(vl)
+                    col.addWidget(frame)
                 cols.addLayout(col, 1)
             panel._body.addLayout(cols)
         except Exception as e:
@@ -3283,9 +3393,22 @@ class HubPage(QWidget):
             gm = gm or getattr(self._main, "game", None)
             recent = self._team_recent_results(gm, team, 82)
             if recent:
-                streak_l = QLabel("STREAK   " + self._streak_str(recent))
-                style_text(streak_l, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
-                panel._body.addWidget(streak_l)
+                _streak = self._streak_str(recent)
+                _srow = QHBoxLayout()
+                _srow.setSpacing(6)
+                streak_l = QLabel("STREAK")
+                style_text(streak_l, "muted", 11, 800,
+                           extra="letter-spacing: 2px; background: transparent;")
+                _srow.addWidget(streak_l)
+                _sbg, _sfg = (
+                    ("#14532d", "#bbf7d0") if _streak.startswith("W")
+                    else ("#713f12", "#fde68a")
+                    if _streak.startswith("OTL")
+                    else ("#7f1d1d", "#fecaca"))
+                _srow.addWidget(self._hub_chip(_streak, _sbg, _sfg,
+                                               "Current streak"))
+                _srow.addStretch(1)
+                panel._body.addLayout(_srow)
             if not recent:
                 # Pre-season: form does not exist yet -- show the
                 # opening stretch (first fixtures) compactly instead
@@ -3314,7 +3437,7 @@ class HubPage(QWidget):
                         opp = away if home == team_name else home
                         fixtures.append((gd, ds,
                                          "vs" if home == team_name
-                                         else "at", _team_abbr(opp),
+                                         else "at", opp,
                                          self._entry_is_preseason(
                                              g, gd)))
                     except Exception:
@@ -3337,31 +3460,91 @@ class HubPage(QWidget):
                                extra="background: transparent;")
                     camp.setWordWrap(True)
                     panel._body.addWidget(camp)
-                for _gd, ds, where, opp, is_pre in fixtures[:5]:
-                    panel._body.addLayout(self._hub_row(
-                        ds, "%s %s%s" % (
-                            where, opp,
-                            " \u00b7 PRE" if is_pre else "")))
+                # Fixtures as a timeline: date chip on the rail,
+                # opponent disc + name, HOME/AWAY + PRE chips.
+                for _i, (_gd, ds, where, opp, is_pre) in enumerate(
+                        fixtures[:4]):
+                    _oc = self._hub_colours(opp)
+                    frame, row = self._hub_frame(
+                        _oc.get("primary"), min_h=30,
+                        zebra=bool(_i % 2))
+                    row.addWidget(self._hub_chip(
+                        ds or "TBD", TOKENS["surface"],
+                        TOKENS["text_soft"],
+                        "Fixture date"))
+                    row.addWidget(self._hub_team_disc(opp))
+                    row.addLayout(self._hub_name_block(
+                        "%s %s" % (where, _team_abbr(opp)), opp,
+                        name_limit=16, sub_limit=26), 1)
+                    row.addWidget(self._hub_chip(
+                        "HOME" if where == "vs" else "AWAY",
+                        _oc.get("wash") or TOKENS["surface"],
+                        TOKENS["text_soft"],
+                        "Home game" if where == "vs" else "Away game"))
+                    if is_pre:
+                        row.addWidget(self._hub_chip(
+                            "PRE", "#713f12", "#fde68a",
+                            "Preseason -- result does not count"))
+                    panel._body.addWidget(frame)
                 return
             panel._head.setText("RECENT FORM")
             self._compact_panel(panel, False)
+            # Form dots (oldest -> newest) + points-pace sparkline:
+            # cumulative standings points over the same last 10
+            # (W=2, OTL=1), so the shape is the real points haul.
+            last10 = recent[-10:]
             row = QHBoxLayout()
-            row.setSpacing(6)
-            for r in recent[-10:]:
+            row.setSpacing(5)
+            _pts = []
+            _run = 0
+            for r in last10:
                 s = str(r).upper()
                 if s.startswith("W"):
-                    res, bg = "W", TOKENS["good"]
+                    res, bg, gained = "W", TOKENS["good"], 2
                 elif s.startswith("L"):
-                    res, bg = "L", TOKENS["danger"]
+                    res, bg, gained = "L", TOKENS["danger"], 0
                 else:
-                    res, bg = "OTL", TOKENS["warn2"]
+                    res, bg, gained = "OTL", TOKENS["warn2"], 1
+                _run += gained
+                _pts.append(_run)
                 cell = QLabel(res)
                 cell.setAlignment(Qt.AlignCenter)
+                cell.setMinimumHeight(24)
+                cell.setMaximumHeight(26)
+                cell.setMinimumWidth(0)
+                cell.setToolTip("%s (+%d pt%s)"
+                                % (res, gained,
+                                   "s" if gained != 1 else ""))
                 cell.setStyleSheet(
-                    f"font-size: 13px; font-weight: 800; color: {TOKENS["text_strong"]};"
-                    " background: %s; border-radius: 3px; padding: 6px 4px;" % bg)
+                    f"font-size: 11px; font-weight: 800; color: {TOKENS["text_strong"]};"
+                    " background: %s; border-radius: 12px; padding: 4px 2px;" % bg)
                 row.addWidget(cell, 1)
             panel._body.addLayout(row)
+            if len(_pts) >= 2:
+                _blocks = "\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588"
+                _top = max(_pts) or 1
+                _spark = "".join(
+                    _blocks[min(7, int(round(
+                        (p / _top) * 7)))] for p in _pts)
+                _srow = QHBoxLayout()
+                _srow.setSpacing(6)
+                _sl = QLabel("PTS PACE \u00b7 LAST %d" % len(_pts))
+                style_text(_sl, "muted", 10, 800,
+                           extra="letter-spacing: 1px; background: transparent;")
+                _srow.addWidget(_sl)
+                _sv = QLabel(_spark)
+                _sv.setToolTip(
+                    "Cumulative points over the last %d games: %s"
+                    % (len(_pts), " \u2192 ".join(str(p) for p in _pts)))
+                style_text(_sv, TOKENS["accent_light"], 15, 800,
+                           extra="background: transparent; letter-spacing: 2px;")
+                _srow.addWidget(_sv)
+                _srow.addWidget(self._hub_chip(
+                    "%d PTS" % _run, TOKENS["surface"],
+                    TOKENS["text_soft"],
+                    "Points from the last %d games" % len(_pts)))
+                _srow.addStretch(1)
+                panel._body.addLayout(_srow)
         except Exception as e:
             print("[hub] form failed: %s" % e)
 
@@ -3386,6 +3569,337 @@ class HubPage(QWidget):
         row.addWidget(nm, 1)
         row.addWidget(vl)
         return row
+
+    # ---- hub mini people-rows (light roster-soul, not roster rows) --
+    # Caleb: hub panels were plain text, but portraits are NOT for
+    # mini panels -- initials disc / team accent / chips / bars here;
+    # portraits stay on hero/main lists/card grids.  (base.avatar_icon
+    # and base.team_icon both render portrait faces, so the hub draws
+    # its own initials/abbr discs instead of reusing those two.)
+    # ~34px rows, one sub-line: people, not eight roster tables.
+    # Every helper is fail-soft to initials/slate, never a dead panel.
+    @staticmethod
+    def _hub_elide(text, limit):
+        text = str(text or "")
+        if len(text) <= limit:
+            return text
+        return text[:max(1, limit - 1)].rstrip() + "\u2026"
+
+    @staticmethod
+    def _hub_colours(team_or_name):
+        name = (team_or_name if isinstance(team_or_name, str)
+                else getattr(team_or_name, "team_name", "") or "")
+        if name:
+            try:
+                from native_ui.team_colors import colors
+                return colors(name)
+            except Exception:
+                _log.debug("suppressed in _hub_colours", exc_info=True)
+        return {"primary": TOKENS["accent"], "on_primary": "#ffffff",
+                "wash": "rgba(59,130,246,0.16)", "abbr": ""}
+
+    def _hub_frame(self, accent=None, min_h=30, zebra=False):
+        frame = QFrame()
+        frame.setObjectName("hub-people-row")
+        frame.setMinimumHeight(min_h)
+        frame.setMinimumWidth(0)
+        # Zebra: alternate row wash so dense panels scan as rows,
+        # not one slab (Caleb: all table types, hub edition).
+        frame.setStyleSheet(
+            "QFrame#hub-people-row{background:%s;border:1px solid %s;"
+            "border-left:3px solid %s;border-radius:6px;}"
+            % ("#131d33" if zebra else TOKENS["panel_alt"],
+               TOKENS["border"], accent or TOKENS["accent"]))
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(6, 3, 6, 3)
+        row.setSpacing(7)
+        return frame, row
+
+    def _hub_card(self, accent=None, zebra=False, min_h=76):
+        """Card-grid cell (top prospects): same accent/zebra language
+        as the mini rows, vertical layout, initials disc not portrait."""
+        frame = QFrame()
+        frame.setObjectName("hub-people-row")
+        frame.setMinimumHeight(min_h)
+        frame.setMinimumWidth(0)
+        frame.setStyleSheet(
+            "QFrame#hub-people-row{background:%s;border:1px solid %s;"
+            "border-left:3px solid %s;border-radius:6px;}"
+            % ("#131d33" if zebra else TOKENS["panel_alt"],
+               TOKENS["border"], accent or TOKENS["accent"]))
+        box = QVBoxLayout(frame)
+        box.setContentsMargins(8, 5, 8, 5)
+        box.setSpacing(3)
+        return frame, box
+
+    def _hub_return_timeline(self, games, colour):
+        """Injury return timeline: remaining-games track on a
+        0-40 game axis with 10-game ticks.  Only the remaining
+        counter is known, so the fill is 'still to miss', the flag
+        is the return end -- no invented start date/total length."""
+        box = QVBoxLayout()
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(1)
+        box.addWidget(self._hub_mini_bar(
+            "OUT", min(games, 40) / 40.0, "%dg" % games,
+            colour=colour,
+            tip="%d game%s remaining injured (axis: 0-40 games)"
+                % (games, "s" if games != 1 else ""),
+            bar_w=50, val_w=30))
+        ticks = QHBoxLayout()
+        ticks.setContentsMargins(31, 0, 34, 0)
+        ticks.setSpacing(0)
+        for t in ("0", "10", "20", "30", "40"):
+            lab = QLabel(t)
+            style_text(lab, "faint", 8, None,
+                       extra="background: transparent;")
+            lab.setAlignment(Qt.AlignCenter)
+            ticks.addWidget(lab, 1)
+        box.addLayout(ticks)
+        return box
+
+    def _hub_disc(self, text, tc=None, size=26, tip=""):
+        """Initials/abbr disc in club colour -- deliberately no
+        portrait (Caleb: portraits only on hero/main lists/cards)."""
+        tc = tc or {}
+        lab = QLabel(str(text or "?"))
+        lab.setObjectName("hub-disc")
+        lab.setFixedSize(size, size)
+        lab.setAlignment(Qt.AlignCenter)
+        if tip:
+            lab.setToolTip(tip)
+        lab.setStyleSheet(
+            "background:%s;color:%s;font-size:%dpx;font-weight:800;"
+            "border-radius:%dpx;"
+            % (tc.get("primary") or TOKENS["surface"],
+               tc.get("on_primary") or "#ffffff",
+               max(8, int(size * 0.38)), size // 2))
+        return lab
+
+    def _hub_initials_disc(self, player, tc=None, size=24):
+        name = str(getattr(player, "full_name", "?") or "?")
+        try:
+            from native_ui.screens.base import initials
+            text = initials(name)
+        except Exception:
+            parts = [w for w in name.split() if w]
+            text = ((parts[0][0] + (parts[-1][0]
+                     if len(parts) > 1 else "")).upper()
+                    if parts else "?")
+        return self._hub_disc(text, tc, size=size, tip=name)
+
+    def _hub_team_disc(self, team_name, size=24):
+        # Own disc, not base.team_icon: that routes through
+        # avatar_icon and would paint a portrait face for a club.
+        return self._hub_disc(
+            _team_abbr(team_name), self._hub_colours(team_name),
+            size=size, tip=str(team_name or ""))
+
+    def _hub_chip(self, text, bg, fg, tip=""):
+        try:
+            from native_ui.screens.base import pill_label
+            chip = pill_label(text, bg, fg, tip)
+        except Exception:
+            chip = QLabel(str(text))
+            chip.setAlignment(Qt.AlignCenter)
+            chip.setStyleSheet(
+                "background:%s;color:%s;font-size:11px;font-weight:800;"
+                "border-radius:8px;padding:2px 7px;" % (bg, fg))
+            if tip:
+                chip.setToolTip(tip)
+        chip.setObjectName("hub-chip")
+        chip.setMaximumHeight(22)
+        chip.setMinimumWidth(0)
+        return chip
+
+    def _hub_pos_chip(self, player_or_pos):
+        try:
+            from native_ui.screens.base import pos_pill
+            chip = pos_pill(player_or_pos)
+        except Exception:
+            chip = self._hub_chip(str(player_or_pos or "?"),
+                                  "#263449", "#c7d0e0")
+        chip.setObjectName("hub-chip")
+        chip.setMaximumHeight(22)
+        chip.setMinimumWidth(0)
+        return chip
+
+    def _hub_name_block(self, name, sub="", name_limit=24,
+                        sub_limit=36, bold=True):
+        box = QVBoxLayout()
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        nm = QLabel(self._hub_elide(name, name_limit))
+        nm.setMinimumWidth(0)
+        # Wrap on: an unwrapped label's minimumSizeHint is its full
+        # text width, which forced the prospect card grid (and so
+        # the whole hub) wider than a 1600px viewport.
+        nm.setWordWrap(True)
+        nm.setToolTip(str(name or ""))
+        style_text(nm, "text_strong" if bold else "text", 12.5,
+                   700 if bold else 600,
+                   extra="background: transparent;")
+        box.addWidget(nm)
+        if sub:
+            sb = QLabel(self._hub_elide(sub, sub_limit))
+            sb.setMinimumWidth(0)
+            sb.setWordWrap(True)
+            sb.setToolTip(str(sub))
+            style_text(sb, "muted", 11, None,
+                       extra="background: transparent;")
+            box.addWidget(sb)
+        return box
+
+    @staticmethod
+    def _hub_tier_colour(value):
+        # Bright bar hues matching base._tier_bar's tier ladder.
+        try:
+            v = float(value or 0)
+        except (TypeError, ValueError):
+            v = 0
+        if v >= 90:
+            return "#e8b34b"
+        if v >= 85:
+            return "#22c55e"
+        if v >= 80:
+            return "#06b6d4"
+        if v >= 75:
+            return "#3b82f6"
+        if v >= 70:
+            return "#8b5cf6"
+        return "#64748b"
+
+    def _hub_mini_bar(self, label, fraction, text, colour=None,
+                      tip="", bar_w=46, val_w=40):
+        """Label + slim bar + value.  fraction is 0..1 of the scale
+        the caller names in tip (never an invented denominator)."""
+        from PySide6.QtWidgets import QProgressBar
+        wrap = QWidget()
+        wrap.setMinimumWidth(0)
+        if tip:
+            wrap.setToolTip(tip)
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        lab = QLabel(str(label))
+        style_text(lab, "muted", 10, 800,
+                   extra="background: transparent;")
+        lab.setFixedWidth(27)
+        lay.addWidget(lab)
+        colour = colour or TOKENS["accent"]
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setValue(max(0, min(100, int(round(
+            float(fraction or 0) * 100)))))
+        bar.setTextVisible(False)
+        bar.setFixedSize(bar_w, 8)
+        bar.setStyleSheet(
+            "QProgressBar{background:%s;border:none;border-radius:4px;}"
+            "QProgressBar::chunk{background:%s;border-radius:4px;}"
+            % (TOKENS["surface"], colour))
+        lay.addWidget(bar)
+        val = QLabel(str(text))
+        style_text(val, colour, 11, 800,
+                   extra="background: transparent;")
+        val.setMinimumWidth(val_w)
+        lay.addWidget(val)
+        return wrap
+
+    def _hub_player_frame(self, player, team, sub="", accent=None,
+                          min_h=30, show_pos=True, name_limit=24,
+                          sub_limit=36, zebra=False):
+        """(frame, row, team_colours): initials disc + pos pill + name/sub,
+        caller appends the right-hand chips/bars then addWidget."""
+        tc = self._hub_colours(team)
+        frame, row = self._hub_frame(
+            accent or tc.get("primary"), min_h=min_h, zebra=zebra)
+        row.addWidget(self._hub_initials_disc(player, tc))
+        if show_pos:
+            row.addWidget(self._hub_pos_chip(player))
+        row.addLayout(self._hub_name_block(
+            getattr(player, "full_name", "?") or "?", sub,
+            name_limit=name_limit, sub_limit=sub_limit), 1)
+        return frame, row, tc
+
+    _MORALE_CHIP = {
+        "Superb": ("#14532d", "#bbf7d0"), "Good": ("#166534", "#dcfce7"),
+        "Okay": ("#263449", "#c7d0e0"), "Poor": ("#713f12", "#fde68a"),
+        "Abysmal": ("#7f1d1d", "#fecaca"),
+    }
+
+    def _hub_morale_block(self, avg, bands):
+        """Morale as band chips (counts), word-first: the exact
+        average lives in the tooltip -- at career start it is a
+        seeded constant, not a measured difference (fog_display)."""
+        box = QVBoxLayout()
+        box.setContentsMargins(0, 2, 0, 0)
+        box.setSpacing(3)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        lab = QLabel("MORALE")
+        style_text(lab, "muted", 11, 800,
+                   extra="letter-spacing: 1px; background: transparent;")
+        top.addWidget(lab)
+        word = self._morale_label(avg)
+        bg, fg = self._MORALE_CHIP.get(word, ("#263449", "#c7d0e0"))
+        top.addWidget(self._hub_chip(
+            word, bg, fg,
+            "Roster morale average %.0f" % avg))
+        concerns = bands.get("Poor", 0) + bands.get("Abysmal", 0)
+        if concerns:
+            top.addWidget(self._hub_chip(
+                "%d concern%s" % (concerns, "s" if concerns != 1 else ""),
+                "#7f1d1d", "#fecaca",
+                "Players at Poor/Abysmal morale"))
+        top.addStretch(1)
+        box.addLayout(top)
+        chips = QGridLayout()
+        chips.setHorizontalSpacing(5)
+        chips.setVerticalSpacing(3)
+        chips.setContentsMargins(0, 0, 0, 0)
+        shown = [(b, bands[b]) for b in
+                 ("Superb", "Good", "Okay", "Poor", "Abysmal")
+                 if bands.get(b)]
+        for i, (band, count) in enumerate(shown):
+            bg, fg = self._MORALE_CHIP[band]
+            chips.addWidget(self._hub_chip(
+                "%s %d" % (band, count), bg, fg,
+                "%d player%s at %s morale"
+                % (count, "s" if count != 1 else "", band)),
+                i // 3, i % 3)
+        for _j in range(3):
+            chips.setColumnStretch(_j, 1)
+        box.addLayout(chips)
+        return box
+
+    _PANEL_ICONS = {
+        "next": "\u25c9", "stand": "\u25a6", "lead": "\u2605",
+        "form": "\u2197", "inj": "\u271a", "prosp": "\u25b2",
+        "mile": "\u25c6", "inbox": "\u2709",
+    }
+
+    def _decorate_panel_heads(self, primary=None):
+        """Panel headers: icon + team-colour rule on every hub panel
+        (idempotent -- fills reset head text each refresh, so this
+        runs after them and strips its own icon before re-adding)."""
+        primary = primary or TOKENS["accent"]
+        icons = set(self._PANEL_ICONS.values())
+        for key, _label, attr in self._PANEL_DEFS:
+            panel = getattr(self, attr, None)
+            head = getattr(panel, "_head", None) if panel else None
+            if head is None:
+                continue
+            text = head.text() or _label.upper()
+            if len(text) > 2 and text[0] in icons and text[1] == " ":
+                text = text[2:]
+            head.setText("%s %s" % (self._PANEL_ICONS.get(key, "\u25c6"),
+                                    text))
+            head.setStyleSheet(
+                "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
+                " color: %s; background: %s; padding: 5px 12px;"
+                " border-bottom: 2px solid %s;"
+                " text-decoration: underline;"
+                % (TOKENS["text_strong"], TOKENS["panel"], primary))
 
     def _fill_availability(self, team):
         """INJURIES & MORALE in one panel (same destination).
@@ -3420,13 +3934,9 @@ class HubPage(QWidget):
                                    or getattr(inj, "injury_type", "")
                                    or "").strip()
                     tag = ir if ir in ("IR", "LTIR") else "INJ"
-                    bits = [b for b in (desc if desc.lower()
-                                        not in ("", "none") else "",
-                                        tag) if b]
-                    if games > 0:
-                        bits.append("%d game%s out" % (
-                            games, "s" if games != 1 else ""))
-                    injured.append((name, " \u00b7 ".join(bits)))
+                    if desc.lower() in ("", "none"):
+                        desc = ""
+                    injured.append((p, name, desc, tag, games))
                 except Exception:
                     continue
             roster = getattr(team, "roster", None) or []
@@ -3439,18 +3949,51 @@ class HubPage(QWidget):
                 bands[b] = bands.get(b, 0) + 1
             concerns = bands.get("Poor", 0) + bands.get("Abysmal", 0)
             if not injured and not concerns:
-                self._compact_panel(panel, True, max_h=96)
-                panel._body.addWidget(self._hub_empty_label(
-                    "\u2713 Full roster available \u2014 no injuries."))
+                self._compact_panel(panel, True, max_h=150)
+                _hrow = QHBoxLayout()
+                _hrow.setSpacing(6)
+                _hrow.addWidget(self._hub_chip(
+                    "\u2713 HEALTHY", "#14532d", "#bbf7d0",
+                    "No injuries on the roster"))
+                _hl = QLabel("Full roster available \u00b7 no concerns")
+                style_text(_hl, "muted", 12, None,
+                           extra="background: transparent;")
+                _hrow.addWidget(_hl)
+                _hrow.addStretch(1)
+                panel._body.addLayout(_hrow)
                 if avg is not None:
-                    panel._body.addLayout(self._hub_row(
-                        "Morale", "%.0f \u00b7 %s \u00b7 no concerns"
-                        % (avg, self._morale_label(avg))))
+                    panel._body.addLayout(
+                        self._hub_morale_block(avg, bands))
                 return
             self._compact_panel(panel, False)
             if injured:
-                for name, desc in injured[:4]:
-                    panel._body.addLayout(self._hub_row(name, desc))
+                # Longest absence first: severity pill colour follows
+                # the worse of IR status / games remaining, and the
+                # OUT bar is games remaining on a 40-game scale
+                # (capped, named in the tooltip -- not a return date).
+                injured.sort(key=lambda t: (
+                    {"LTIR": 2, "IR": 1}.get(t[3], 0), t[4]),
+                    reverse=True)
+                for _i, (p, name, desc, tag, games) in enumerate(
+                        injured[:4]):
+                    if tag == "LTIR" or games >= 30:
+                        _bg, _fg, _sev = "#7f1d1d", "#fecaca", TOKENS["danger"]
+                    elif tag == "IR" or games >= 10:
+                        _bg, _fg, _sev = "#9a3412", "#fed7aa", TOKENS["warn2"]
+                    else:
+                        _bg, _fg, _sev = "#713f12", "#fde68a", TOKENS["warn"]
+                    frame, row, _tc = self._hub_player_frame(
+                        p, team, sub=desc or "Injured", accent=_sev,
+                        zebra=bool(_i % 2))
+                    if games > 0:
+                        row.addLayout(self._hub_return_timeline(
+                            games, _sev))
+                    row.addWidget(self._hub_chip(
+                        tag, _bg, _fg,
+                        {"LTIR": "Long-term injured reserve",
+                         "IR": "Injured reserve"}.get(
+                             tag, "Injured -- not on IR")))
+                    panel._body.addWidget(frame)
                 if len(injured) > 4:
                     panel._body.addWidget(self._hub_empty_label(
                         "+%d more injured" % (len(injured) - 4)))
@@ -3458,14 +4001,8 @@ class HubPage(QWidget):
                 panel._body.addWidget(self._hub_empty_label(
                     "\u2713 No injuries \u2014 full roster available."))
             if avg is not None:
-                panel._body.addLayout(self._hub_row(
-                    "Morale avg", "%.1f \u00b7 %s"
-                    % (avg, self._morale_label(avg))))
-                for b in ("Superb", "Good", "Okay", "Poor",
-                          "Abysmal"):
-                    if bands.get(b):
-                        panel._body.addLayout(self._hub_row(
-                            b, "%d players" % bands[b]))
+                panel._body.addLayout(
+                    self._hub_morale_block(avg, bands))
         except Exception as e:
             print("[hub] availability panel failed: %s" % e)
 
@@ -3524,8 +4061,10 @@ class HubPage(QWidget):
         panel = self.panel_prosp
         self._clear_panel(panel)
         try:
+            _ahl = list(getattr(team, "ahl_roster", None) or [])
+            _ahl_ids = {id(x) for x in _ahl}
             pool = (list(getattr(team, "prospects", None) or [])
-                    + list(getattr(team, "ahl_roster", None) or []))
+                    + _ahl)
             # Audit2 #6: ladder omitted D+ (ranked as C+).  One
             # ladder, from grade_ladder; unknown ranks below F.
             from grade_ladder import grade_rank as _grade_rank
@@ -3551,29 +4090,76 @@ class HubPage(QWidget):
                 from attribute_composites import talent_tier_for_player as _ttfp
             except Exception:
                 _ttfp = None
-            for _, _, p in scored:
-                name = getattr(p, "full_name", "?") or "?"
-                # primary_position is the PlayerPosition enum: raw
-                # str() leaks "PlayerPosition.GOALIE" (hub cycle 1).
-                # Same clean-abbr helper the leaders panel uses.
-                try:
-                    from native_ui.utils import _clean_position
-                    pos = _clean_position(
-                        getattr(p, "primary_position", ""))
-                except Exception:
-                    pos = "?"
+            # Card grid (not a table): 3 cards over 2, second row
+            # stretched to fill -- initials disc, pos/age chips,
+            # OVR + scout POT-band bars.  POT is base.pot_text's
+            # fog-safe band (never the sealed ceiling); OVR is exact
+            # because these are our own prospects/AHL players.
+            try:
+                from native_ui.screens.base import pot_text as _pot_text
+            except Exception:
+                _pot_text = None
+            _tc = self._hub_colours(team)
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(6)
+            grid.setVerticalSpacing(6)
+            grid.setContentsMargins(0, 0, 0, 0)
+            for i, (_rank, ovr, p) in enumerate(scored):
                 age = getattr(p, "age", 0) or 0
-                pot = getattr(p, "potential_grade", "?") or "?"
-                left = "%s  %s \u00b7 %s" % (name, pos, age)
-                right = pot
+                level = "AHL" if id(p) in _ahl_ids else "Prospect"
+                tier = ""
                 if _ttfp:
                     try:
-                        tier = _ttfp(p)
-                        if tier:
-                            right = "%s \u00b7 %s" % (pot, tier)
+                        tier = str(_ttfp(p) or "")
                     except Exception:
-                        _log.debug("suppressed in _fill_prospects", exc_info=True)
-                panel._body.addLayout(self._hub_row(left, right))
+                        _log.debug("suppressed in _fill_prospects",
+                                   exc_info=True)
+                sub = " \u00b7 ".join(
+                    x for x in ("Age %s" % age if age else "", level,
+                                tier) if x)
+                card, box = self._hub_card(
+                    _tc.get("primary"), zebra=bool(i % 2))
+                top = QHBoxLayout()
+                top.setSpacing(6)
+                top.addWidget(self._hub_initials_disc(p, _tc, size=26))
+                top.addLayout(self._hub_name_block(
+                    getattr(p, "full_name", "?") or "?", sub,
+                    name_limit=17, sub_limit=22), 1)
+                top.addWidget(self._hub_pos_chip(p))
+                box.addLayout(top)
+                box.addWidget(self._hub_mini_bar(
+                    "OVR", max(0.0, (ovr - 40) / 60.0),
+                    "%d" % int(round(ovr)),
+                    colour=self._hub_tier_colour(ovr),
+                    tip="Overall %d (your own player -- exact; "
+                        "bar scaled 40-100)" % int(round(ovr)),
+                    bar_w=40, val_w=30))
+                _pot_label = str(
+                    getattr(p, "potential_grade", "?") or "?")
+                _pot_val = ovr
+                _pot_tip = "Potential grade %s" % _pot_label
+                if _pot_text is not None:
+                    try:
+                        _txt, _lean, _tip = _pot_text(p, team=team)
+                        if _txt:
+                            _pot_label, _pot_val, _pot_tip = (
+                                _txt, float(_lean), _tip)
+                    except Exception:
+                        _log.debug("suppressed in _fill_prospects pot",
+                                   exc_info=True)
+                box.addWidget(self._hub_mini_bar(
+                    "POT", max(0.0, (_pot_val - 40) / 60.0),
+                    _pot_label,
+                    colour=self._hub_tier_colour(_pot_val),
+                    tip=_pot_tip + " (bar scaled 40-100)",
+                    bar_w=40, val_w=56))
+                if len(scored) == 5 and i >= 3:
+                    grid.addWidget(card, 1, (i - 3) * 3, 1, 3)
+                else:
+                    grid.addWidget(card, i // 3, (i % 3) * 2, 1, 2)
+            for _j in range(6):
+                grid.setColumnStretch(_j, 1)
+            panel._body.addLayout(grid)
         except Exception as e:
             print("[hub] prospects panel failed: %s" % e)
 
@@ -3600,15 +4186,17 @@ class HubPage(QWidget):
                            + int(stats.get("assists", 0) or 0))
                     for m in (25, 50, 75, 100):
                         if pts < m <= pts + 8:
-                            hits.append((m - pts, name,
+                            hits.append((m - pts, p, name,
                                          "%d PTS from %d"
-                                         % (m - pts, m)))
+                                         % (m - pts, m),
+                                         "PTS", pts, m))
                     cg = int(getattr(p, "career_games", 0) or 0)
                     for m in (500, 1000, 1500):
                         if cg < m <= cg + 10:
-                            hits.append((m - cg, name,
+                            hits.append((m - cg, p, name,
                                          "%d GP from %d career"
-                                         % (m - cg, m)))
+                                         % (m - cg, m),
+                                         "GP", cg, m))
                 except Exception:
                     continue
             hits.sort(key=lambda h: h[0])
@@ -3622,18 +4210,44 @@ class HubPage(QWidget):
                 return
             panel._hub_auto_hidden = False
             self._compact_panel(panel, False)
-            for _, name, text in hits[:3]:
-                panel._body.addLayout(
-                    self._hub_row(name, "\u25c6 " + text))
-            for e in entries[:3]:
-                star = "\u2b50 " if e.get("starred") else ""
-                head = star + str(e.get("headline",
-                                        "Unforgettable night") or "")
+            _tc = self._hub_colours(team)
+            for _i, (_d, p, name, text, unit, have, goal) in enumerate(
+                    hits[:3]):
+                frame, row, _c = self._hub_player_frame(
+                    p, team, sub="\u25c6 " + text,
+                    accent=TOKENS["gold"], zebra=bool(_i % 2))
+                row.addWidget(self._hub_mini_bar(
+                    unit, have / float(goal) if goal else 0,
+                    "%d/%d" % (have, goal), colour=TOKENS["gold"],
+                    tip="%s: %d of %d -- %s"
+                        % (name, have, goal, text),
+                    bar_w=44, val_w=52))
+                panel._body.addWidget(frame)
+            for _i, e in enumerate(entries[:3]):
+                starred = bool(e.get("starred"))
+                head = str(e.get("headline",
+                                 "Unforgettable night") or "")
                 sub = str(e.get("date", "") or "")
                 if e.get("score"):
                     sub = (sub + " \u00b7 "
                            + str(e["score"])).strip(" \u00b7")
-                panel._body.addLayout(self._hub_row(head, sub))
+                frame, row = self._hub_frame(
+                    TOKENS["gold"] if starred
+                    else _tc.get("primary"),
+                    min_h=30, zebra=bool(_i % 2))
+                row.addWidget(self._hub_disc(
+                    "\u2605" if starred else "\u25c6",
+                    {"primary": TOKENS["gold"] if starred
+                     else _tc.get("primary"),
+                     "on_primary": "#1a1205" if starred else "#ffffff"},
+                    tip="Starred iconic game" if starred
+                        else "Iconic game"))
+                row.addLayout(self._hub_name_block(
+                    head, sub, name_limit=34, sub_limit=34), 1)
+                row.addWidget(self._hub_chip(
+                    "ICONIC", "#713f12", "#fde68a",
+                    "Iconic game -- League History"))
+                panel._body.addWidget(frame)
             more = max(0, len(hits) - 3) + max(0, len(entries) - 3)
             if more:
                 panel._body.addWidget(self._hub_empty_label(
@@ -3651,11 +4265,22 @@ class HubPage(QWidget):
             # mailbox with 2 blockers is not "quiet".
             ext = self._external_blockers_memo(
                 getattr(self._main, "game", None))
-            for b in ext[:3]:
-                panel._body.addLayout(self._hub_row(
-                    "\u26d4 " + str(b.get("title")
-                                   or "Needs attention").strip(),
-                    "BLOCKER", left_bold=True))
+            for _i, b in enumerate(ext[:3]):
+                frame, row = self._hub_frame(
+                    TOKENS["danger"], min_h=30, zebra=bool(_i % 2))
+                row.addWidget(self._hub_disc(
+                    "\u26d4", {"primary": "#7f1d1d",
+                                "on_primary": "#fecaca"},
+                    tip="Blocker -- stops Continue"))
+                row.addLayout(self._hub_name_block(
+                    str(b.get("title")
+                        or "Needs attention").strip(),
+                    "Stops Continue", name_limit=36,
+                    sub_limit=36), 1)
+                row.addWidget(self._hub_chip(
+                    "BLOCKER", "#7f1d1d", "#fecaca",
+                    "Clear this to Continue"))
+                panel._body.addWidget(frame)
             if not msgs:
                 if not ext:
                     panel._body.addWidget(self._hub_empty_label(
@@ -3665,7 +4290,7 @@ class HubPage(QWidget):
             # field is is_read (msg.read defaulted True -> never bold,
             # panel unread always 0).
             unread = sum(1 for m in msgs if not _msg_is_read(m))
-            for m in msgs[:5]:
+            for _i, m in enumerate(msgs[:5]):
                 try:
                     subject = getattr(m, "subject", "") or ""
                     sender = getattr(m, "sender", "") or ""
@@ -3673,7 +4298,6 @@ class HubPage(QWidget):
                     if isinstance(m, dict):
                         subject = m.get("subject", "")
                         sender = m.get("sender", "")
-                    prefix = ""
                     # Messages may be dicts or objects; check both.
                     requires_response = (
                         m.get("requires_response", False) if isinstance(m, dict)
@@ -3683,18 +4307,46 @@ class HubPage(QWidget):
                         m.get("is_urgent", False) if isinstance(m, dict)
                         else getattr(m, "is_urgent", False)
                     )
-                    if requires_response:
-                        prefix += "\u25cf "
+                    # Severity chips replace the old \u25cf/\u25d0 glyph
+                    # prefixes: urgent > reply > unread > read.
                     if is_urgent:
-                        prefix += "\u25d0 "
-                    left = prefix + subject
-                    row = self._hub_row(left, sender, left_bold=not is_read)
-                    panel._body.addLayout(row)
+                        _sev, _chip = TOKENS["danger"], (
+                            "URGENT", "#7f1d1d", "#fecaca")
+                    elif requires_response:
+                        _sev, _chip = TOKENS["warn2"], (
+                            "REPLY", "#713f12", "#fde68a")
+                    elif not is_read:
+                        _sev, _chip = TOKENS["accent"], (
+                            "NEW", "#164e7e", "#bfe3ff")
+                    else:
+                        _sev, _chip = TOKENS["border_strong"], None
+                    frame, row = self._hub_frame(
+                        _sev, min_h=30, zebra=bool(_i % 2))
+                    row.addWidget(self._hub_disc(
+                        "\u2709" if not is_read else "\u2713",
+                        {"primary": _sev, "on_primary": "#ffffff"},
+                        tip="Unread" if not is_read else "Read"))
+                    row.addLayout(self._hub_name_block(
+                        subject or "(no subject)", sender,
+                        name_limit=38, sub_limit=38,
+                        bold=not is_read), 1)
+                    if _chip:
+                        row.addWidget(self._hub_chip(
+                            _chip[0], _chip[1], _chip[2],
+                            {"URGENT": "Urgent message",
+                             "REPLY": "Needs your reply",
+                             "NEW": "Unread"}[_chip[0]]))
+                    panel._body.addWidget(frame)
                 except Exception:
                     continue
             if unread:
-                panel._body.addWidget(
-                    self._hub_empty_label("%d unread" % unread))
+                _urow = QHBoxLayout()
+                _urow.setSpacing(6)
+                _urow.addWidget(self._hub_chip(
+                    "%d UNREAD" % unread, "#164e7e", "#bfe3ff",
+                    "Unread messages in the inbox"))
+                _urow.addStretch(1)
+                panel._body.addLayout(_urow)
         except Exception as e:
             print("[hub] inbox-recent panel failed: %s" % e)
 

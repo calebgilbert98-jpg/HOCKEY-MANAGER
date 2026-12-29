@@ -200,15 +200,33 @@ class DraftRecapScreen(BaseScreen):
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectRows)
         table.verticalHeader().setVisible(False)
+        # Zebra rows + coloured sticky header: cap the height and
+        # scroll rows internally so the header stays pinned (was
+        # full-height, header scrolled away with the page).
         table.setAlternatingRowColors(True)
-        from .base import fill_people_table
+        from .base import fill_people_table, team_accent
+        accent = team_accent(self.game)
+        table.setStyleSheet(
+            f"QTableWidget {{ background:{TOKENS['panel']};"
+            f" alternate-background-color:{TOKENS['surface']};"
+            f" gridline-color:{TOKENS['border']}; }}"
+            "QHeaderView::section {"
+            f" background:{TOKENS['surface_alt']};"
+            f" color:{TOKENS['text_strong']}; font-weight:800;"
+            f" border:none; border-bottom:3px solid {accent};"
+            " padding:5px 6px; }")
         fill_people_table(table, rows)
         table.horizontalHeader().setSectionResizeMode(
             2, QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(
             7, QHeaderView.Stretch)
-        table.setMinimumHeight(34 + 30 * max(1, len(rows)))
-        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.horizontalHeader().setFixedHeight(32)
+        visible = min(max(1, len(rows)), 10)
+        table.setMinimumHeight(34 + 30 * visible)
+        table.setMaximumHeight(34 + 30 * visible)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        table.setVerticalScrollMode(
+            QAbstractItemView.ScrollPerPixel)
         return table
 
     def _user_team_name(self):
@@ -229,15 +247,38 @@ class DraftRecapScreen(BaseScreen):
         from .base import make_panel
         return make_panel(title, rows, accent)
 
+    def _what_panel(self, what_rows, accent):
+        """Zebra chip rows (was plain tiny text tuples)."""
+        from .base import pill_label
+        from .draft import _spice_panel
+        frame, lay = _spice_panel("What the recap will show", accent)
+        for i, (left, right) in enumerate(what_rows):
+            row_w = QWidget()
+            row_w.setStyleSheet(
+                "background:%s; border-radius:5px;" % (
+                    TOKENS["surface"] if i % 2 else "transparent"))
+            row = QHBoxLayout(row_w)
+            row.setContentsMargins(6, 3, 6, 3); row.setSpacing(6)
+            lab = QLabel(str(left))
+            style_text(lab, "text_soft", 12, 700)
+            row.addWidget(lab, 1)
+            chip = pill_label(str(right), TOKENS["surface_alt"],
+                              TOKENS["muted_blue"])
+            chip.setMaximumHeight(20)
+            row.addWidget(chip)
+            lay.addWidget(row_w)
+        lay.addStretch()
+        return frame
+
     def _render_empty(self):
         """Honest preseason state: no recap exists yet, so show the
         next draft's board/capital/needs and what the recap will
         contain -- filling the screen instead of a note over a void."""
-        from collections import Counter
         from PySide6.QtWidgets import QGridLayout
         from .base import (clear_layout as _cl, context_panels, soul_hero,
                            team_accent, top_player_rows)
-        from .draft import available_prospects
+        from .draft import (available_prospects,
+                            capital_panel, class_panel, needs_panel)
         _cl(self._empty_panels_lay)
         accent = team_accent(self.game)
         cls = available_prospects(self.game)
@@ -247,8 +288,10 @@ class DraftRecapScreen(BaseScreen):
         try:
             for year, picks in dict(
                     getattr(team, "draft_picks", None) or {}).items():
-                rows = sorted(int(getattr(pk, "round", 0) or 0)
-                              for pk in list(picks or []))
+                rows = sorted(
+                    (int(getattr(pk, "round", 0) or 0),
+                     str(getattr(pk, "original_team", "") or ""))
+                    for pk in list(picks or []))
                 if rows:
                     capital[str(year)] = rows
         except Exception:
@@ -263,15 +306,6 @@ class DraftRecapScreen(BaseScreen):
              ("Next class", f"{len(cls)} prospects" if cls else "—"),
              ("Your picks", str(n_picks)),
              ("Top of class", cls[0]["name"] if cls else "—")], accent))
-        class_rows = [
-            (f"#{i} {c['name']} ({c['position']})",
-             f"{c.get('ovr_text') or c['overall']} · POT "
-             f"{c.get('pot_text') or c.get('potential') or '—'}")
-            for i, c in enumerate(cls[:12], 1)] or [
-            ("No draft class generated yet", "")]
-        cap_rows = [(f"{y} · Round {r}", "your own")
-                    for y in sorted(capital) for r in capital[y][:7]][:11]
-        cap_rows.append(("Total picks", str(n_picks)))
         ctx = context_panels(self.game, context="draft")
         what_rows = [
             ("Top 10 picks", "quick glance"),
@@ -287,21 +321,28 @@ class DraftRecapScreen(BaseScreen):
             ("Every entry draft", "kept by year"),
             ("Selector above", "switch drafts"),
         ]
+        team_name = getattr(team, "team_name", "") if team else ""
+        # Spice sweep (shared with war room): ranked cards + POT heat
+        # bars, pick timeline, needs heatmap. No age panel here --
+        # "What the recap will show" keeps its slot.
         panels = [
-            ("Top of the incoming class", class_rows),
-            ("Your pick capital", cap_rows or [("No picks on file", "")]),
-            ("What the recap will show", what_rows),
-            ("Needs + holes opening up",
-             (list(ctx[0][1]) + list(ctx[2][1]))[:12] if len(ctx) > 2
-             else []),
-            ("Core the picks join", top_player_rows(self.game, 12)),
-            ("Pipeline already here",
-             top_player_rows(self.game, 12, pool="prospects")),
+            class_panel(cls, accent,
+                        title="Top of the incoming class", n=5),
+            capital_panel(capital, accent, team_name),
+            self._what_panel(what_rows, accent),
+            needs_panel(list(ctx[0][1]) if ctx else [],
+                        list(ctx[2][1]) if len(ctx) > 2 else [],
+                        accent, team_name, holes_n=3),
+            self._dense_panel("Core the picks join",
+                              top_player_rows(self.game, 6), accent),
+            self._dense_panel(
+                "Pipeline already here",
+                top_player_rows(self.game, 6, pool="prospects"),
+                accent),
         ]
         grid = QGridLayout(); grid.setSpacing(8)
-        for i, (t, rows) in enumerate(panels):
-            grid.addWidget(self._dense_panel(t, rows, accent),
-                           i // 3, i % 3)
+        for i, panel in enumerate(panels):
+            grid.addWidget(panel, i // 3, i % 3)
         for c in range(3):
             grid.setColumnStretch(c, 1)
         grid.setRowStretch(0, 1); grid.setRowStretch(1, 1)

@@ -18,8 +18,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
-                   soul_hero, team_accent, user_team, _ovr)
+from .base import (BaseScreen, clear_layout, people_panel, player_pos,
+                   soul_hero, team_accent, tier_label, user_team, _ovr)
+from .spice import heatmap_panel, spice_bar_panel, tier_colour
 from ..widgets.player_table import PlayerTable
 
 from native_ui.safe import safe_call
@@ -281,29 +282,37 @@ class ShortlistScreen(BaseScreen):
                     "On your board", tracked[:8], accent,
                     team_colours=colours, team=team,
                     on_click=self._open), 2)
+                _prio_kind = {1: "bad", 2: "warn", 3: "info"}
                 prio_rows = [
-                    (PRIORITIES[k].replace(" Priority", ""),
-                     sum(1 for e in entries
-                         if getattr(e, "priority", 3) == k),
-                     max(1, len(entries)),
-                     str(sum(1 for e in entries
-                             if getattr(e, "priority", 3) == k)))
+                    {"label": PRIORITIES[k].replace(" Priority", ""),
+                     "value": sum(1 for e in entries
+                                  if getattr(e, "priority", 3) == k),
+                     "max": max(1, len(entries)),
+                     "right": str(sum(1 for e in entries
+                                      if getattr(e, "priority", 3) == k)),
+                     "pill": PRIORITIES[k].split()[0].upper(),
+                     "pill_kind": _prio_kind[k]}
                     for k in (1, 2, 3)]
+                _cat_kind = ["bad", "warn", "violet", "info", "good",
+                             "gold", "neutral"]
                 cat_rows = [
-                    (c, sum(1 for e in entries
-                            if getattr(e, "category", "") == c),
-                     max(1, len(entries)),
-                     str(sum(1 for e in entries
-                             if getattr(e, "category", "") == c)))
+                    {"label": c,
+                     "value": sum(1 for e in entries
+                                  if getattr(e, "category", "") == c),
+                     "max": max(1, len(entries)),
+                     "right": str(sum(1 for e in entries
+                                      if getattr(e, "category", "") == c)),
+                     "pill_kind": _cat_kind[CATEGORIES.index(c)
+                                            % len(_cat_kind)]}
                     for c in CATEGORIES
                     if any(getattr(e, "category", "") == c
                            for e in entries)]
                 side = QWidget(); sl = QVBoxLayout(side)
                 sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(8)
-                sl.addWidget(bar_panel("By priority", prio_rows, accent))
+                sl.addWidget(spice_bar_panel("By priority", prio_rows, accent))
                 if cat_rows:
-                    sl.addWidget(bar_panel("By category", cat_rows,
-                                           accent))
+                    sl.addWidget(spice_bar_panel("By category", cat_rows,
+                                                 accent))
                 row.addWidget(side, 1)
             else:
                 league = self._league()
@@ -329,11 +338,21 @@ class ShortlistScreen(BaseScreen):
                     empty="No roster loaded."), 1)
             self._suggest_lay.addLayout(row, 1)
             if not tracked and prospects:
-                self._suggest_lay.addWidget(bar_panel(
+                self._suggest_lay.addWidget(heatmap_panel(
                     "Draft prospects to watch (OVR)",
-                    [(f"{getattr(p, 'full_name', '?')} · "
-                      f"Age {getattr(p, 'age', '?')}", _ovr(p), 100,
-                      str(_ovr(p))) for p in prospects[:6]], accent))
+                    [{"label": getattr(p, "full_name", "?"),
+                      "sub": f"Age {getattr(p, 'age', '?')}",
+                      "player": p, "pos": player_pos(p),
+                      "value": _ovr(p), "max": 100,
+                      "right": str(_ovr(p)),
+                      "colour": tier_colour(_ovr(p)),
+                      "pill": tier_label(_ovr(p)).upper(),
+                      "pill_kind": ("gold" if _ovr(p) >= 85 else
+                                    "good" if _ovr(p) >= 75 else
+                                    "info" if _ovr(p) >= 65
+                                    else "neutral")}
+                     for p in prospects[:6]], accent,
+                    team_name=getattr(team, "team_name", "") or ""))
             self._suggest_host.show()
         except Exception as e:
             print(f"[shortlist] suggestions failed: {e}")

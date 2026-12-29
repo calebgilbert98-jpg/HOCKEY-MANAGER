@@ -24,7 +24,10 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, cross_link_row
+from .base import (BaseScreen, clear_layout, cross_link_row, pos_pill,
+                   team_accent, user_team)
+from .spice import (heatmap_panel, initials_disc, severity_pill,
+                    sparkline_panel, tier_colour)
 from ..widgets.attribute_bar import AttributeBar
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -78,6 +81,11 @@ class DevelopmentScreen(BaseScreen):
         self._summary.setObjectName("tile")
         style_text(self._summary, "text_soft", 13, 600)
         self._content.addWidget(self._summary)
+        self._pipeline_host = QWidget()
+        self._pipeline_lay = QHBoxLayout(self._pipeline_host)
+        self._pipeline_lay.setContentsMargins(0, 0, 0, 0)
+        self._pipeline_lay.setSpacing(8)
+        self._content.addWidget(self._pipeline_host)
         cols = QHBoxLayout()
         cols.setSpacing(12)
         self._col_left = QVBoxLayout()
@@ -1550,18 +1558,21 @@ class DevelopmentScreen(BaseScreen):
             pid = id(p)
             squad = "AHL" if pid in ahl_ids else "NHL"
             row = QHBoxLayout()
-            badge = QLabel(f"{squad}")
-            style_text(badge, "accent_light", 10, 700, extra=f"background-color: {TOKENS['selection']}; border-radius: 4px; padding: 3px 8px;")
+            row.setSpacing(6)
+            _team = user_team(self.game)
+            row.addWidget(initials_disc(
+                getattr(p, "full_name", "?"),
+                getattr(_team, "team_name", "") or "", 26))
+            row.addWidget(pos_pill(self._pos_str(p)))
+            row.addWidget(severity_pill(
+                squad, "info" if squad == "NHL" else "violet"))
             nm = QLabel(f"{getattr(p, 'full_name', '?')} "
-                        f"({self._pos_str(p)}) · Age {getattr(p, 'age', '?')} "
+                        f"· Age {getattr(p, 'age', '?')} "
                         f"· OVR {self._ovr(p)}")
-            style_text(nm, "text", 13)
-            prog = QLabel("IN PROGRAM" if str(
-                getattr(p, "id", None)) in in_program else "")
-            style_text(prog, "good", 11, 700)
-            row.addWidget(badge)
+            style_text(nm, "text", 13, 700)
             row.addWidget(nm, 1)
-            row.addWidget(prog)
+            if str(getattr(p, "id", None)) in in_program:
+                row.addWidget(severity_pill("IN PROGRAM", "good"))
             w = QWidget()
             w.setLayout(row)
             self._prospects_list.addWidget(w)
@@ -1587,6 +1598,26 @@ class DevelopmentScreen(BaseScreen):
             self._authority_list.addWidget(
                 self._dim("No developing players. Why: nobody is under their potential ceiling with points to spend. Next step: young players under their ceiling appear here as the season budget opens.", 13))
             return
+        try:
+            _rows = []
+            for p in players[:8]:
+                _s = _da.ledger_summary(p)
+                _rows.append({
+                    "label": getattr(p, "full_name", "?"), "player": p,
+                    "sub": f"Age {getattr(p, 'age', '?')}",
+                    "value": max(0.0, _s["pos"]), "max": _s["budget"] or 1,
+                    "right": f"+{_s['pos']:.1f} / {_s['budget']:.0f} budget",
+                    "colour": tier_colour(_s["overall"]),
+                    "pill": f"{_s['overall']:.0f} OVR",
+                    "pill_kind": "gold" if _s["overall"] >= 85 else
+                    "good" if _s["overall"] >= 75 else "info"})
+            _team = user_team(self.game)
+            self._authority_list.addWidget(heatmap_panel(
+                "Season budget spent (development points)", _rows,
+                team_accent(self.game),
+                team_name=getattr(_team, "team_name", "") or ""))
+        except Exception:
+            pass
         for p in players[:14]:
             s = _da.ledger_summary(p)
             src = " · ".join(
@@ -1657,5 +1688,57 @@ class DevelopmentScreen(BaseScreen):
                 f"potential ceiling — spend them where the ceiling "
                 f"is highest.")
             self._status.setText("")
+            self._refresh_pipeline()
         except Exception as e:
             self._status.setText(f"Could not load development data: {e}")
+
+    def _refresh_pipeline(self):
+        """Age-band pipeline timeline (real roster ages) + form
+        sparkline for the best young player with real game grades."""
+        try:
+            clear_layout(self._pipeline_lay)
+            team = user_team(self.game)
+            tname = getattr(team, "team_name", "") or ""
+            bands = [("18–20", 18, 20, "violet", "PROSPECTS"),
+                     ("21–23", 21, 23, "info", "BREAKING IN"),
+                     ("24–27", 24, 27, "good", "PRIME"),
+                     ("28+", 28, 99, "warn", "VETERANS")]
+            players = [p for p, _sq in self._all_players]
+            counts = []
+            for label, lo, hi, kind, word in bands:
+                grp = [p for p in players
+                       if lo <= int(getattr(p, "age", 99) or 99) <= hi]
+                avg = (sum(self._ovr(p) for p in grp
+                           if isinstance(self._ovr(p), int))
+                       / len(grp)) if grp else 0
+                counts.append((label, len(grp), avg, kind, word))
+            _max_n = max((n for _l, n, _a, _k, _w in counts),
+                         default=1) or 1
+            self._pipeline_lay.addWidget(heatmap_panel(
+                "Pipeline timeline — age bands",
+                [{"label": f"Age {label}", "value": n, "max": _max_n,
+                  "right": f"{n} players · {avg:.0f} avg OVR",
+                  "pill": word, "pill_kind": kind}
+                 for label, n, avg, kind, word in counts],
+                team_accent(self.game), team_name=tname), 1)
+            young = sorted(
+                (p for p in players
+                 if int(getattr(p, "age", 99) or 99) <= 23),
+                key=lambda p: -(self._ovr(p)
+                                if isinstance(self._ovr(p), int) else 0))
+            for p in young:
+                grades = [float(g) for g in
+                          (getattr(p, "recent_game_grades", None) or [])
+                          if isinstance(g, (int, float))]
+                if len(grades) >= 2:
+                    spark = sparkline_panel(
+                        f"Form — {getattr(p, 'full_name', '?')} "
+                        "(game grades)", grades[-10:],
+                        fmt=lambda v: f"{v:.0f}",
+                        accent=team_accent(self.game), team_name=tname,
+                        note="Real recent game grades, oldest → latest.")
+                    if spark is not None:
+                        self._pipeline_lay.addWidget(spark, 1)
+                    break
+        except Exception as e:
+            print(f"[development] pipeline failed: {e}")

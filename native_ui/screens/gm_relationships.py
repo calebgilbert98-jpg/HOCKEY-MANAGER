@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, team_accent
+from .spice import (apply_table_spice, identity_header, kpi_card_grid,
+                    spice_bar_panel)
 from native_ui.theme import TOKENS, style_text
 
 try:
@@ -106,7 +108,7 @@ class GmRelationshipsScreen(BaseScreen):
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         for col, width in ((2, 70), (3, 75), (4, 85), (5, 65), (6, 65)):
             self._table.setColumnWidth(col, width)
-        self._table.setAlternatingRowColors(True)
+        apply_table_spice(self._table)
         self._table.itemSelectionChanged.connect(self._on_row_selected)
         splitter.addWidget(self._table)
 
@@ -122,7 +124,11 @@ class GmRelationshipsScreen(BaseScreen):
         self._detail_body.setWordWrap(True)
         self._detail_body.setAlignment(Qt.AlignTop)
         style_text(self._detail_body, None, 12)
-        detail_layout.addWidget(self._detail_body, 1)
+        detail_layout.addWidget(self._detail_body)
+        self._detail_host = QWidget()
+        self._detail_lay = QVBoxLayout(self._detail_host)
+        self._detail_lay.setContentsMargins(0, 0, 0, 0)
+        detail_layout.addWidget(self._detail_host, 1)
         splitter.addWidget(self._detail)
         splitter.setSizes([700, 300])
 
@@ -244,14 +250,22 @@ class GmRelationshipsScreen(BaseScreen):
             heat_color = (TOKENS["danger"] if r["heat"] >= 60
                           else TOKENS["good"] if r["heat"] <= 20
                           else None)
+            _team_item = QTableWidgetItem(r["team"])
+            try:
+                from .spice import team_disc_icon as _team_icon
+                _ic = _team_icon(r["team"], 24)
+                if _ic is not None:
+                    _team_item.setIcon(_ic)
+            except Exception:
+                pass
             items = [
-                QTableWidgetItem(r["team"]),
+                _team_item,
                 QTableWidgetItem(r["gm"]),
                 _NumericItem(str(r["stature"]), r["stature"]),
                 _NumericItem(f"{r['respect']:+d}", r["respect"]),
                 QTableWidgetItem(r["tier"].capitalize()),
                 _NumericItem(str(r["heat"]), r["heat"]),
-                QTableWidgetItem(r["arrow"]),
+                QTableWidgetItem(f"{r['arrow']} {r['trend']}"),
             ]
             # Row identity rides on the item: headers are sortable, so
             # currentRow() no longer indexes self._rows after a sort
@@ -305,3 +319,34 @@ class GmRelationshipsScreen(BaseScreen):
         ]
         self._detail_body.setText("\n".join(lines))
         style_text(self._detail_body, "text_soft", 12)
+        try:
+            clear_layout(self._detail_lay)
+            accent = team_accent(self.game)
+            self._detail_lay.addWidget(identity_header(
+                r["gm"], r["team"], team_name=r["team"], accent=accent,
+                person=True,
+                chips=[(tier.upper(),
+                        "good" if tier in ("warm", "cordial") else
+                        "warn" if tier == "wary" else "bad"),
+                       (f"{r['trend'].upper()} {r['arrow']}", "info")]))
+            self._detail_lay.addWidget(spice_bar_panel(
+                "Relationship", [
+                    {"label": "Respect", "value": r["respect"] + 100,
+                     "max": 200, "right": f"{r['respect']:+d}",
+                     "pill": tier.upper(),
+                     "pill_kind": ("good" if r["respect"] >= 50 else
+                                   "bad" if r["respect"] <= -25
+                                   else "warn")},
+                    {"label": "Heat", "value": r["heat"], "max": 100,
+                     "right": str(r["heat"]),
+                     "pill": ("HOT" if r["heat"] >= 60 else
+                              "CALM" if r["heat"] <= 20 else "WARM"),
+                     "pill_kind": ("bad" if r["heat"] >= 60 else
+                                   "good" if r["heat"] <= 20
+                                   else "warn")},
+                    {"label": "Stature", "value": r["stature"],
+                     "max": 100, "right": str(r["stature"]),
+                     "pill_kind": "gold"}],
+                accent, team_name=r["team"]))
+        except Exception:
+            pass

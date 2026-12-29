@@ -29,7 +29,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, team_accent
+from .spice import (apply_table_spice, gauge_colour, heatmap_panel,
+                    kpi_card_grid, sparkline_panel, style_gauge)
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -329,6 +331,7 @@ def _make_table(columns, rows, stretch_last=True):
     tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
     tbl.setSelectionBehavior(QTableWidget.SelectRows)
     tbl.setEditTriggers(QTableWidget.NoEditTriggers)
+    apply_table_spice(tbl)
     return tbl
 
 
@@ -390,8 +393,8 @@ class FinancesScreen(BaseScreen):
         self._budget_box = QGroupBox("Board Budget")
         self._budget_l = QVBoxLayout(self._budget_box)
         mid.addWidget(self._budget_box, 1)
-        self._breakdown_box.setMaximumHeight(190)
-        self._budget_box.setMaximumHeight(190)
+        self._breakdown_box.setMaximumHeight(252)
+        self._budget_box.setMaximumHeight(252)
         self._layout.addLayout(mid)
 
         # tabs
@@ -455,6 +458,10 @@ class FinancesScreen(BaseScreen):
         self._proj_note = QLabel("")
         style_text(self._proj_note, "faint", 11)
         l.addWidget(self._proj_note)
+        self._proj_spark_host = QWidget()
+        self._proj_spark_lay = QVBoxLayout(self._proj_spark_host)
+        self._proj_spark_lay.setContentsMargins(0, 0, 0, 0)
+        l.addWidget(self._proj_spark_host)
         self._proj_table = _make_table(
             ["Player", "Pos", "Age", "Status", "Current", "Est. Ask"], [])
         l.addWidget(self._proj_table, 1)
@@ -646,6 +653,15 @@ class FinancesScreen(BaseScreen):
             "tight": "TIGHT AGAINST THE CAP", "comfortable": "COMFORTABLE",
         }.get(status, status.upper())
         self._status_lbl.setText(status_txt)
+        style_text(self._status_lbl,
+                   {"over": "danger", "under_floor": "danger",
+                    "tight": "warn2", "summer": "warn2",
+                    "comfortable": "good"}.get(status, "text_strong"),
+                   15, 900)
+        style_text(self._hero_vals["space"],
+                   "danger" if space < 0 else "good", 20, 900)
+        style_gauge(self._gauge, gauge_colour(
+            total / cap if cap else 0))
         self._hero_vals["payroll"].setText(_fmt_money(total))
         self._hero_vals["space"].setText(_fmt_money(space))
         self._hero_vals["cap"].setText(_fmt_money(cap))
@@ -665,8 +681,15 @@ class FinancesScreen(BaseScreen):
             ("Total cap charge", bd.get("total")),
             ("Cap space", bd.get("space")),
         ]
-        self._breakdown_l.addWidget(_kv_rows(
-            [(k, _fmt_money(v)) for k, v in rows]))
+        _kinds = ["info", "warn", "bad", "violet", "bad", "gold", "good"]
+        self._breakdown_l.addWidget(heatmap_panel(
+            "Cap charge by line",
+            [{"label": k, "value": max(0, int(v or 0)), "max": cap,
+              "right": _fmt_money(v), "pill_kind": _kinds[i],
+              "pill": (f"{int(v or 0) / cap:.0%}" if cap else "")}
+             for i, (k, v) in enumerate(rows)],
+            team_accent(self.game),
+            team_name=getattr(team, "team_name", "") or ""))
         if bd.get("retention_slots"):
             rs = QLabel(f"Retention slots: {bd.get('retention_slots')}")
             style_text(rs, "faint", 11)
@@ -681,13 +704,15 @@ class FinancesScreen(BaseScreen):
                               context="finances/get_committed_cash")
         remaining = budget - committed
         left = QLabel(_fmt_money(remaining))
-        style_text(left, None, 20, 700)
+        style_text(left, "danger" if remaining < 0 else "good", 20, 900)
         self._budget_l.addWidget(QLabel("Board Room (player cash)"))
         self._budget_l.addWidget(left)
         gauge = QProgressBar()
         gauge.setRange(0, 100)
         gauge.setValue(
             min(100, int(100 * committed / budget)) if budget else 0)
+        style_gauge(gauge, gauge_colour(
+            committed / budget if budget else 0))
         self._budget_l.addWidget(gauge)
         meta = QLabel(
             f"Committed {_fmt_money(committed)} · Board budget "
@@ -769,6 +794,26 @@ class FinancesScreen(BaseScreen):
                  _fmt_money(e["salary"]), _fmt_money(e["estimated_ask"])]
                 for e in expiring]
         self._set_table(self._proj_table, rows)
+        # Sparkline: committed payroll by season from real contract
+        # years-left (not a forecast invention).
+        try:
+            clear_layout(self._proj_spark_lay)
+            series, labels = [], []
+            for ahead in range(6):
+                series.append(sum(
+                    _contract_salary(p) for p in roster
+                    if _contract_years_left(p) > ahead))
+                labels.append(str(season + ahead))
+            spark = sparkline_panel(
+                "Committed payroll by season (signed contracts)",
+                series, labels=labels, fmt=_fmt_money,
+                accent=team_accent(self.game),
+                team_name=getattr(team, "team_name", "") or "",
+                note="Falls as deals expire; extensions not included.")
+            if spark is not None:
+                self._proj_spark_lay.addWidget(spark)
+        except Exception:
+            pass
 
     def _load_contracts(self):
         team = self._team
@@ -839,20 +884,35 @@ class FinancesScreen(BaseScreen):
                                 or 104_000_000), 104_000_000, context="finances/get_salary_cap")
         floor = safe_call(lambda: int(getattr(team, "salary_floor", 78_000_000)
                                   or 78_000_000), 78_000_000, context="finances/get_salary_floor")
-        self._cap_pos_l.addWidget(_kv_rows([
-            ("Salary cap", _fmt_money(cap)),
-            ("Cap floor", _fmt_money(floor)),
-            ("Payroll", _fmt_money(payroll)),
-            ("Cap space", _fmt_money(cap - payroll)),
-        ]))
-        hdr = QLabel("Spending by position group")
-        style_text(hdr, None, None, 700, extra="margin-top: 8px;")
-        self._cap_pos_l.addWidget(hdr)
-        self._cap_pos_l.addWidget(_kv_rows([
-            (f"{k} ({d['count']})",
-             f"{_fmt_money(d['total'])}  ·  avg {_fmt_money(d['avg'])}")
-            for k, d in posd.items()
-        ]))
+        self._cap_pos_l.addWidget(kpi_card_grid([
+            ("Salary cap", _fmt_money(cap), "league ceiling", "info"),
+            ("Cap floor", _fmt_money(floor), "minimum spend",
+             "bad" if payroll < floor else "neutral"),
+            ("Payroll", _fmt_money(payroll),
+             f"{payroll / cap:.0%} of cap" if cap else "",
+             "warn" if cap and payroll / cap > 0.88 else "good"),
+            ("Cap space", _fmt_money(cap - payroll), "room to add",
+             "bad" if cap - payroll < 0 else "good"),
+        ], accent=team_accent(self.game), columns=4))
+        _pos_kind = {"Forwards": "info", "Defense": "warn", "Defence": "warn",
+                     "Goalies": "violet", "F": "info", "D": "warn",
+                     "G": "violet"}
+        self._cap_pos_l.addWidget(heatmap_panel(
+            "Spending by position group",
+            [{"label": k, "sub": f"{d['count']} players",
+              "pos": {"Forwards": "C", "Defense": "D", "Defence": "D",
+                      "Goalies": "G"}.get(k, k if len(k) == 1 else ""),
+              "value": d["total"],
+              "max": max((x["total"] for x in posd.values()),
+                         default=1) or 1,
+              "right": f"{_fmt_money(d['total'])} · avg "
+                       f"{_fmt_money(d['avg'])}",
+              "pill": (f"{d['total'] / payroll:.0%} of payroll"
+                       if payroll else ""),
+              "pill_kind": _pos_kind.get(k, "neutral")}
+             for k, d in posd.items()],
+            team_accent(self.game),
+            team_name=getattr(team, "team_name", "") or ""))
         ahl = safe_call(lambda: list(getattr(team, "ahl_roster", None) or []),
                     [], context="finances/load_ahl_roster") or []
         ahl_payroll = sum(_contract_salary(p) for p in ahl)

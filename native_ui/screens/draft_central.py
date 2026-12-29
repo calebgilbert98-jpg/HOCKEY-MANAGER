@@ -412,11 +412,11 @@ class DraftCentralScreen(BaseScreen):
         return make_panel(title, rows, accent)
 
     def _render_preview(self):
-        from collections import Counter
         from PySide6.QtWidgets import QGridLayout
         from .base import (clear_layout, context_panels, soul_hero,
                            team_accent, top_player_rows)
-        from .draft import available_prospects
+        from .draft import (age_panel, available_prospects,
+                            capital_panel, class_panel, needs_panel)
         clear_layout(self._preview_lay)
         accent = team_accent(self.game)
         cls = available_prospects(self.game)
@@ -426,8 +426,10 @@ class DraftCentralScreen(BaseScreen):
         try:
             for year, picks in dict(
                     getattr(team, "draft_picks", None) or {}).items():
-                rows = sorted(int(getattr(pk, "round", 0) or 0)
-                              for pk in list(picks or []))
+                rows = sorted(
+                    (int(getattr(pk, "round", 0) or 0),
+                     str(getattr(pk, "original_team", "") or ""))
+                    for pk in list(picks or []))
                 if rows:
                     capital[str(year)] = rows
         except Exception:
@@ -441,37 +443,30 @@ class DraftCentralScreen(BaseScreen):
              ("Your picks", str(n_picks)),
              ("Top of class", cls[0]["name"] if cls else "—"),
              ("Draft day", "June 23–25")], accent))
-        class_rows = [
-            (f"#{i} {c['name']} ({c['position']})",
-             f"{c.get('ovr_text') or c['overall']} · POT "
-             f"{c.get('pot_text') or c.get('potential') or '—'}")
-            for i, c in enumerate(cls[:12], 1)] or [
-            ("No draft class generated yet", "")]
-        cap_rows = [(f"{y} · Round {r}", "your own")
-                    for y in sorted(capital) for r in capital[y][:7]][:11]
-        cap_rows.append(("Total picks", str(n_picks)))
         ctx = context_panels(self.game, context="draft_central")
         mgr = context_panels(self.game, context="manager")
-        pos_counts = Counter(c["position"] for c in cls)
-        snap = [(f"{pos} in class", str(n))
-                for pos, n in pos_counts.most_common()]
+        team_name = getattr(team, "team_name", "") if team else ""
+        # Spice sweep (shared with war room): ranked cards + POT heat
+        # bars, pick timeline, needs heatmap, age bars.
         panels = [
-            ("Top of the class (scout belief)", class_rows),
-            ("Your pick capital", cap_rows or [("No picks on file", "")]),
-            ("Needs + holes opening up",
-             (list(ctx[0][1]) + list(ctx[1][1]))[:12] if len(ctx) > 1
-             else []),
-            ("Age curve + class snapshot",
-             ((list(ctx[2][1]) if len(ctx) > 2 else []) + snap)[:12]),
-            ("Young core to build around", top_player_rows(self.game, 12)),
-            ("Watch list + rivals",
-             ((list(mgr[0][1]) if mgr else []) +
-              (list(mgr[1][1]) if len(mgr) > 1 else []))[:12]),
+            class_panel(cls, accent, n=5),
+            capital_panel(capital, accent, team_name),
+            needs_panel(list(ctx[0][1]) if ctx else [],
+                        list(ctx[1][1]) if len(ctx) > 1 else [],
+                        accent, team_name, holes_n=3),
+            age_panel(list(ctx[2][1]) if len(ctx) > 2 else [],
+                      cls, accent),
+            self._dense_panel("Young core to build around",
+                              top_player_rows(self.game, 6), accent),
+            self._dense_panel(
+                "Watch list + rivals",
+                ((list(mgr[0][1]) if mgr else []) +
+                 (list(mgr[1][1]) if len(mgr) > 1 else []))[:6],
+                accent),
         ]
         grid = QGridLayout(); grid.setSpacing(8)
-        for i, (t, rows) in enumerate(panels):
-            grid.addWidget(self._dense_panel(t, rows, accent),
-                           i // 3, i % 3)
+        for i, panel in enumerate(panels):
+            grid.addWidget(panel, i // 3, i % 3)
         for c in range(3):
             grid.setColumnStretch(c, 1)
         grid.setRowStretch(0, 1); grid.setRowStretch(1, 1)

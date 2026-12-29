@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 
 from native_ui.safe import safe_call
-from native_ui.theme import style_text
+from native_ui.theme import TOKENS, style_text
+from .spice import apply_table_spice, sparkline_panel
 
 
 def _money(v):
@@ -43,6 +44,7 @@ def _table(columns, rows, height=None):
     tbl.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
     tbl.setSelectionBehavior(QTableWidget.SelectRows)
     tbl.setEditTriggers(QTableWidget.NoEditTriggers)
+    apply_table_spice(tbl)
     tbl.verticalHeader().setVisible(False)
     tbl.verticalHeader().setDefaultSectionSize(30)
     if height:
@@ -162,6 +164,10 @@ class ClubFinancesTab(QWidget):
 
         hist_box = QGroupBox("Season History")
         hl = QVBoxLayout(hist_box)
+        self._hist_spark_host = QWidget()
+        self._hist_spark_lay = QVBoxLayout(self._hist_spark_host)
+        self._hist_spark_lay.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(self._hist_spark_host)
         self._hist_table = _table(
             ["Season", "Revenue", "Expenses", "Profit", "Avg Att"], [],
             height=22 * 6 + 6)
@@ -211,6 +217,13 @@ class ClubFinancesTab(QWidget):
         fill = (s["avg_attendance"] / capacity) if capacity else 0.0
 
         t = self._tiles
+        for _key, _val in (("cash", s["cash"]), ("profit", s["profit"]),
+                           ("room", room or 0)):
+            style_text(t[_key][0],
+                       "danger" if _val < 0 else "good", 18, 900)
+        style_text(t["attendance"][0],
+                   "good" if fill >= 0.9 else "warn2" if fill >= 0.7
+                   else "danger", 18, 900)
         t["cash"][0].setText(_money(s["cash"]))
         t["cash"][1].setText("overdrawn -- interest + board pressure"
                              if s["cash"] < 0 else "owner cash on hand")
@@ -341,6 +354,19 @@ class ClubFinancesTab(QWidget):
 
         # History
         hist = list(fin.get("history") or [])[-5:]
+        try:
+            from .base import clear_layout as _clear_lay
+            _clear_lay(self._hist_spark_lay)
+            _spark = sparkline_panel(
+                "Profit by season (recorded history)",
+                [h.get("profit") or 0 for h in hist],
+                labels=[str(h.get("season", "")) for h in hist],
+                fmt=_money,
+                team_name=getattr(team, "team_name", "") or "")
+            if _spark is not None:
+                self._hist_spark_lay.addWidget(_spark)
+        except Exception:
+            pass
         _set_rows(self._hist_table, [
             [h.get("season"), _money(h.get("revenue_total")),
              _money(h.get("expenses_total")), _money(h.get("profit")),
@@ -359,6 +385,32 @@ class ClubFinancesTab(QWidget):
                 _money(r["sponsorship_annual"])])
         self._league_table.setSortingEnabled(False)
         _set_rows(self._league_table, rows)
+        try:
+            from .spice import team_disc_icon as _team_icon
+            from PySide6.QtGui import QColor as _QColor
+            _mine = getattr(team, "team_name", "")
+            for _r, _row in enumerate(rows):
+                _item = self._league_table.item(_r, 0)
+                if _item is not None:
+                    _ic = _team_icon(_row[0], 24)
+                    if _ic is not None:
+                        _item.setIcon(_ic)
+                    if _row[0] == _mine:
+                        from PySide6.QtGui import QBrush as _QB
+                        for _c in range(self._league_table.columnCount()):
+                            _ci = self._league_table.item(_r, _c)
+                            if _ci is not None:
+                                _ci.setBackground(_QB(_QColor(
+                                    TOKENS["selection"])))
+                for _c in (5, 6, 8):  # Profit / Cash / Board Room
+                    _ci = self._league_table.item(_r, _c)
+                    if _ci is not None:
+                        _ci.setForeground(_QColor(
+                            TOKENS["danger"]
+                            if str(_row[_c]).startswith("-")
+                            else TOKENS["good_light"]))
+        except Exception:
+            pass
         self._league_table.setSortingEnabled(True)
 
     def _preview(self):

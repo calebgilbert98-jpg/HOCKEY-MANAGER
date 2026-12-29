@@ -35,6 +35,7 @@ from .base import (BaseScreen, clear_layout, SortItem, dispose_widget,
                    decorate_player_row, pos_abbr, pot_text, form_text,
                    morale_text)
 from native_ui.theme import TOKENS, style_text
+from .spice import heatmap_panel, sparkline_panel
 from native_ui.safe import safe_call
 from ..widgets.player_table import PlayerTable
 from .contract_negotiation import offer_outcome_text
@@ -1961,6 +1962,11 @@ class ContractsScreen(BaseScreen):
         self._cap_line = QLabel("")
         self._cap_line.setWordWrap(True)
         self._layout.addWidget(self._cap_line)
+        self._expiry_host = QWidget()
+        self._expiry_lay = QHBoxLayout(self._expiry_host)
+        self._expiry_lay.setContentsMargins(0, 0, 0, 0)
+        self._expiry_lay.setSpacing(8)
+        self._layout.addWidget(self._expiry_host)
 
         self._tabs = QTabWidget()
         self._table_all = ContractsTable()
@@ -2058,6 +2064,47 @@ class ContractsScreen(BaseScreen):
             f"sorted by cap hit.{extra_txt}")
         self._tabs.setTabText(0, f"All Contracts ({len(rows)})")
         self._tabs.setTabText(1, f"Expiring ({len(expiring)})")
+        # Expiry timeline: real years-remaining buckets + committed
+        # sparkline (signed money still on the books each season).
+        try:
+            clear_layout(self._expiry_lay)
+            from .base import team_accent as _ta
+            _season = int(safe_call(
+                lambda: getattr(getattr(self.game, "league", None),
+                                "season_year", 2026), 2026,
+                context="contracts/expiry") or 2026)
+            _buckets = {}
+            for r in rows:
+                _y = max(1, int(r["years_remaining"] or 1))
+                _b = _buckets.setdefault(_y, [0, 0])
+                _b[0] += 1
+                _b[1] += int(r["cap_hit"] or 0)
+            _max_money = max((v[1] for v in _buckets.values()),
+                             default=1) or 1
+            _tname = getattr(team, "team_name", "") or ""
+            self._expiry_lay.addWidget(heatmap_panel(
+                "Expiry timeline — money coming off the books",
+                [{"label": f"{_season + y}", "sub": f"{n} deal(s)",
+                  "value": money, "max": _max_money,
+                  "right": _fmt_money(money),
+                  "pill": ("EXPIRING" if y <= 1 else
+                           "NEXT SUMMER" if y == 2 else "LOCKED IN"),
+                  "pill_kind": ("bad" if y <= 1 else
+                                "warn" if y == 2 else "good")}
+                 for y, (n, money) in sorted(_buckets.items())],
+                _ta(self.game), team_name=_tname), 1)
+            _series = [sum(int(r["cap_hit"] or 0) for r in rows
+                           if int(r["years_remaining"] or 0) > ahead)
+                       for ahead in range(6)]
+            _spark = sparkline_panel(
+                "Committed by season", _series,
+                labels=[str(_season + a) for a in range(6)],
+                fmt=_fmt_money, accent=_ta(self.game), team_name=_tname,
+                note="Signed contracts only; extensions excluded.")
+            if _spark is not None:
+                self._expiry_lay.addWidget(_spark, 1)
+        except Exception as e:
+            print(f"[contracts] expiry timeline failed: {e}")
 
     # -- dialogs --------------------------------------------------------
 

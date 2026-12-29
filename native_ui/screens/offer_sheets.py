@@ -23,7 +23,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout, team_accent
+from .spice import (identity_header, severity_pill, spice_empty,
+                    timeline_panel)
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 
@@ -432,6 +434,10 @@ class OfferSheetsScreen(BaseScreen):
         self._status_lbl = QLabel("")
         self._status_lbl.setWordWrap(True)
         self._layout.addWidget(self._status_lbl)
+        self._timeline_host = QWidget()
+        self._timeline_lay = QVBoxLayout(self._timeline_host)
+        self._timeline_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._timeline_host)
 
         splitter = QSplitter(Qt.Horizontal)
         self._layout.addWidget(splitter, 1)
@@ -457,6 +463,10 @@ class OfferSheetsScreen(BaseScreen):
 
         detail_group = QGroupBox("Target")
         dg = QVBoxLayout(detail_group)
+        self._detail_host = QWidget()
+        self._detail_lay = QVBoxLayout(self._detail_host)
+        self._detail_lay.setContentsMargins(0, 0, 0, 0)
+        dg.addWidget(self._detail_host)
         self._detail_lbl = QLabel("Select a player on the left.")
         self._detail_lbl.setWordWrap(True)
         dg.addWidget(self._detail_lbl)
@@ -504,6 +514,11 @@ class OfferSheetsScreen(BaseScreen):
 
         checks_group = QGroupBox("Eligibility checks")
         chg = QVBoxLayout(checks_group)
+        self._checks_host = QWidget()
+        self._checks_lay = QVBoxLayout(self._checks_host)
+        self._checks_lay.setContentsMargins(0, 0, 0, 0)
+        self._checks_lay.setSpacing(4)
+        chg.addWidget(self._checks_host)
         self._checks_lbl = QLabel("")
         self._checks_lbl.setWordWrap(True)
         chg.addWidget(self._checks_lbl)
@@ -549,6 +564,84 @@ class OfferSheetsScreen(BaseScreen):
         if not enabled and getattr(self, "_present_btn", None) is not None:
             self._present_btn.setEnabled(False)
 
+    def _refresh_timeline(self, n_targets, win_ok, win_msg, space):
+        """Window timeline from the real game date (Jul 1 - Dec 1)."""
+        try:
+            user = _user_team(self.game)
+            tname = safe_call(lambda: getattr(user, "team_name", ""),
+                              "", context="offer_sheets/timeline")
+            d = safe_call(lambda: getattr(
+                _resolve_gm(self.game), "current_date", None),
+                context="offer_sheets/timeline") or safe_call(
+                lambda: getattr(self.game, "current_date", None),
+                context="offer_sheets/timeline")
+            today_frac = today_label = None
+            if d is not None and hasattr(d, "timetuple"):
+                today_frac = (d.timetuple().tm_yday - 1) / 365.0
+                today_label = f"Today {d:%b %d}"
+            n_roster = safe_call(
+                lambda: len(list(getattr(user, "roster", None) or [])),
+                0, context="offer_sheets/timeline")
+            clear_layout(self._timeline_lay)
+            self._timeline_lay.addWidget(timeline_panel(
+                "Offer-sheet window", "Jul 1 — window opens",
+                "Dec 1 — window closes", 181 / 365.0, 334 / 365.0,
+                today_frac=today_frac, today_label=today_label,
+                open_now=win_ok, accent=team_accent(self.game),
+                team_name=tname or "",
+                chips=[("WINDOW OPEN" if win_ok else
+                        f"WINDOW CLOSED — {win_msg or 'outside window'}",
+                        "good" if win_ok else "bad"),
+                       (f"{n_targets} unsigned RFA"
+                        f"{'s' if n_targets != 1 else ''}",
+                        "gold" if n_targets else "neutral"),
+                       (f"Cap space {_fmt_money(space)}",
+                        "good" if space > 0 else "bad"),
+                       (f"Roster {n_roster}/23",
+                        "warn" if n_roster >= 23 else "info")]))
+        except Exception as e:
+            print(f"[offer_sheets] timeline failed: {e}")
+
+    def _refresh_detail_card(self):
+        """Identity header for the selected target (hero: portrait),
+        or an honest empty-state panel filling the void."""
+        try:
+            clear_layout(self._detail_lay)
+            accent = team_accent(self.game)
+            if self._selected is None:
+                user = _user_team(self.game)
+                self._detail_lay.addWidget(spice_empty(
+                    "No target selected",
+                    "Pick an unsigned RFA on the left to price a sheet. "
+                    "His club can match and keep him, or take the "
+                    "compensation picks — terms stay disabled until "
+                    "a target is chosen.",
+                    accent,
+                    team_name=safe_call(
+                        lambda: getattr(user, "team_name", ""), "",
+                        context="offer_sheets/detail_card") or "",
+                    chips=[("JUL 1 – DEC 1 WINDOW", "info"),
+                           ("OWN PICKS ONLY", "warn")]))
+                return
+            player, team, market = self._selected
+            tname = safe_call(lambda: getattr(team, "team_name", "?"),
+                              "?", context="offer_sheets/detail_card")
+            ovr = _player_ovr(player)
+            self._detail_lay.addWidget(identity_header(
+                _player_name(player),
+                f"Rights held by {tname} · engine market read "
+                f"{_fmt_money(market)}/yr",
+                team_name=tname, accent=accent, portrait_player=player,
+                chips=[(_pos_str(player), "info"),
+                       (f"AGE {safe_call(lambda: int(getattr(player, 'age', 0) or 0), 0, context='offer_sheets/detail_card')}",
+                        "neutral"),
+                       (_tier_label(ovr).upper(),
+                        "gold" if ovr >= 85 else "good" if ovr >= 75
+                        else "info"),
+                       (f"EST {_fmt_money(market)}/YR", "warn")]))
+        except Exception as e:
+            print(f"[offer_sheets] detail card failed: {e}")
+
     def _refresh_guide(self, n_targets, win_ok, win_msg, space):
         user = _user_team(self.game)
         lines = [
@@ -578,6 +671,8 @@ class OfferSheetsScreen(BaseScreen):
         if picks:
             lines.append(picks)
         self._guide_lbl.setText("\n".join(lines))
+        self._refresh_timeline(n_targets, win_ok, win_msg, space)
+        self._refresh_detail_card()
 
     # -- data ----------------------------------------------------------
 
@@ -646,9 +741,11 @@ class OfferSheetsScreen(BaseScreen):
         if row < 0 or row >= len(getattr(self, "_items", [])):
             self._selected = None
             self._set_terms_enabled(False)
+            self._refresh_detail_card()
             return
         self._selected = self._items[row]
         self._set_terms_enabled(True)
+        self._refresh_detail_card()
         player, team, market = self._selected
         self._result_lbl.setText("")
         tname = safe_call(lambda: getattr(team, "team_name", "?"), "?", context='offer_sheets/_on_select')
@@ -701,6 +798,18 @@ class OfferSheetsScreen(BaseScreen):
         checks = [f"{'✅' if c['ok'] else '❌'} {c['text']}"
                   for c in pv.get("checks") or []]
         self._checks_lbl.setText("\n".join(checks))
+        try:
+            clear_layout(self._checks_lay)
+            for c in pv.get("checks") or []:
+                row = QHBoxLayout(); row.setSpacing(6)
+                row.addWidget(severity_pill(
+                    "PASS" if c["ok"] else "BLOCKED",
+                    "good" if c["ok"] else "bad"))
+                lab = QLabel(c["text"]); lab.setWordWrap(True)
+                row.addWidget(lab, 1)
+                self._checks_lay.addLayout(row)
+        except Exception:
+            pass
         interest = pv.get("interest") or ""
         self._interest_lbl.setText(f"📣 {interest}" if interest else "")
         self._present_btn.setEnabled(bool(pv.get("valid")))

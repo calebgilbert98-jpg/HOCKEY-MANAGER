@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
-                   people_panel, bar_panel, make_panel, team_accent)
+                   people_panel, make_panel, team_accent)
+from .spice import frac_colour, heatmap_panel
 from native_ui.theme import style_text
 
 # Training camp window (training_camp.py CAMP_START=(9,12), runs Sep 12-30).
@@ -363,15 +364,27 @@ class CampScreen(BaseScreen):
             [("In camp", pic["pool_size"]), ("NHL spots", ROSTER_LIMIT),
              ("Locks", locks), ("On the bubble", bubble),
              ("Roster now", f"{roster_size}/{ROSTER_LIMIT}")], accent))
-        lay.addWidget(bar_panel(
-            "Locks vs bubble",
-            [(GROUP_LABELS[g], len(pic["groups"][g]["locks"]),
-              pic["groups"][g]["spots"],
-              f"{len(pic['groups'][g]['locks'])} locks · "
-              f"{len(pic['groups'][g]['bubble'])} bubble · "
-              f"{pic['groups'][g]['spots'] - len(pic['groups'][g]['locks'])} "
-              f"of {pic['groups'][g]['spots']} spots open")
-             for g in ("F", "D", "G")], accent))
+        def _camp_row(g):
+            d = pic["groups"][g]
+            open_spots = d["spots"] - len(d["locks"])
+            return {"label": GROUP_LABELS[g],
+                    "pos": g if g in ("G", "D") else "C",
+                    "value": len(d["locks"]), "max": d["spots"],
+                    "colour": frac_colour(
+                        len(d["locks"]) / d["spots"] if d["spots"] else 0),
+                    "right": f"{len(d['locks'])} locks · "
+                             f"{len(d['bubble'])} bubble · "
+                             f"{open_spots} of {d['spots']} spots open",
+                    "pill": ("SETTLED" if open_spots <= 0 else
+                             "WIDE OPEN" if open_spots >= 3 else
+                             "FIGHT ON"),
+                    "pill_kind": ("info" if open_spots <= 0 else
+                                  "bad" if open_spots >= 3 else "warn")}
+        lay.addWidget(heatmap_panel(
+            "Locks vs bubble", [_camp_row(g) for g in ("F", "D", "G")],
+            accent, team_name=tname,
+            note="Filled cells = spots already locked on paper; "
+                 "the bubble below fights for the rest."))
 
         # Single column: people-rows (face/#/pos/archetype/form/
         # morale/health/badge) overflow a half-width panel and
@@ -409,6 +422,14 @@ class CampScreen(BaseScreen):
         lay.addWidget(make_panel(
             "Dates & next steps",
             [(line, "") for line in self._next_steps_lines()], accent))
+        # Scroll host squeezed every panel into the viewport instead
+        # of scrolling (film: overlapping people-rows). Size the
+        # board to its content so the QScrollArea actually scrolls.
+        _people_rows = sum(
+            len(pic["groups"][g]["bubble"]) + len(pic["groups"][g]["locks"])
+            for g in ("F", "D")) + len(pic["goalies"]) \
+            + len(pic["prospects"])
+        host.setMinimumHeight(430 + _people_rows * 48)
         return host
 
     def _next_steps_lines(self):
