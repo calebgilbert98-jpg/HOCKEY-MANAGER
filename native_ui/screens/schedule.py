@@ -292,7 +292,10 @@ def _load_games(game):
                 "status": "Final" if played else ("Today" if is_today else "Scheduled"),
                 "overtime": ot,
                 "shootout": so,
-                "preseason": bool(entry.get("preseason", False)),
+                # _entry_preseason, not raw get: September dict entries
+                # without the stamp are still exhibitions (the raw
+                # read labelled them regular-season games).
+                "preseason": _entry_preseason(entry, key),
                 "is_user": my_name in (home, away),
                 "is_today": is_today,
                 "is_past": is_past,

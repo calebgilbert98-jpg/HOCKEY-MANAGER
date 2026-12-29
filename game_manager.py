@@ -5962,7 +5962,8 @@ NHL League Office""",
         if not extension:
             try:
                 from salary_cap_system import signing_fits as _fits
-                _ok, _why = _fits(self.user_team, person, salary, years)
+                _ok, _why = _fits(self.user_team, person, salary, years,
+                                  current_date=getattr(self, 'current_date', None))
                 if not _ok:
                     return False
             except Exception:
@@ -7854,7 +7855,7 @@ NHL League Office""",
                 return None
             try:
                 from salary_cap_system import cap_breakdown, compliance_charge
-                bd = cap_breakdown(team)
+                bd = cap_breakdown(team, current_date=getattr(self, 'current_date', None))
             except Exception:
                 return None
             # R1 (roster limits): the league exception -- emergency fill-ins are
@@ -7868,6 +7869,23 @@ NHL League Office""",
                 _filler_charge = 0
             if not bd["over_cap"]:
                 return None
+            # Summer rule: Jul 1-Sep 30 the applicable ceiling is
+            # cap+10% (signing_fits/AI/UI agree); over the hard cap but
+            # under the summer ceiling is legal until Oct 1.
+            if not bd.get("over_applicable_ceiling", True):
+                return None
+            # Host ruling: an unexpired exempt_until ruling for this
+            # club stands the gate down (host_rulings.py) -- the host
+            # decided, the gate obeys; no ruling, no exemption.
+            try:
+                import host_rulings as _hr
+                if _hr.ruling_active(
+                        getattr(self, 'league', None),
+                        getattr(team, 'team_name', ''), 'cap',
+                        getattr(self, 'current_date', None)):
+                    return None
+            except Exception:
+                pass
             try:
                 # Pending wire resolves it -- not a hard block. The filler
                 # charge is excluded first (the league exception: emergency
@@ -7881,7 +7899,8 @@ NHL League Office""",
                 except Exception:
                     pass
                 if (int(compliance_charge(team)) - _filler_charge
-                        <= int(bd["cap"]) + _ltir_relief):
+                        <= int(bd.get("summer_ceiling", bd["cap"]))
+                        + _ltir_relief):
                     return None
             except Exception:
                 pass
@@ -10735,6 +10754,9 @@ NHL League Office""",
                 winner, loser, scores, went_to_ot, full_sim = \
                     self._sim_game_guaranteed(home_team, away_team, game,
                                                game_date, is_preseason)
+                _went_so = bool(full_sim is not None and (
+                    getattr(full_sim, 'went_to_shootout', False)
+                    or getattr(full_sim, '_so_winner', None)))
 
                 # Post-game processing is best-effort too: even if it fails,
                 # the result is still recorded below -- the game is never
@@ -10805,10 +10827,10 @@ NHL League Office""",
                 # presentation/processing above failed.
                 batch_results.append((game_date, home_team, away_team, winner,
                                       loser, scores, went_to_ot, full_sim,
-                                      is_preseason))
+                                      is_preseason, _went_so))
 
             # Store minimal game results for performance
-            for game_date, home_team, away_team, winner, loser, scores, went_to_ot, full_sim, is_preseason in batch_results:
+            for game_date, home_team, away_team, winner, loser, scores, went_to_ot, full_sim, is_preseason, went_so in batch_results:
                 home_score, away_score = scores
                 # Club finances (Item 4): AI clubs earn their gate too.
                 try:
@@ -10839,7 +10861,8 @@ NHL League Office""",
                         _sim_cls = type(full_sim).__name__ if full_sim is not None else ""
                         _nres = self._narrative_postgame(
                             full_sim, home_team, away_team, scores,
-                            went_ot=bool(went_to_ot), shootout=False,
+                            went_ot=bool(went_to_ot),
+                            shootout=bool(went_so),
                             roll_incidents=_sim_cls != "GameSim",
                             deliver_headlines=bool(user_team) and
                             user_team in (home_team, away_team),
@@ -10891,7 +10914,10 @@ NHL League Office""",
                     'player_ratings': {},  # No player ratings
                     'event_log': [],  # No event log
                     'overtime': went_to_ot,  # Track OT for OTL points
-                    'shootout': bool(locals().get('_went_so', False)),
+                    # Per-game SO flag carried in batch_results: the old
+                    # reading the loop local read the LAST first-loop
+                    # game's flag for every recorded result.
+                    'shootout': bool(went_so),
                     'preseason': bool(is_preseason),
                     # Lightweight per-game team_stats (PP/PK/saves):
                     # stashed by _lightweight_team_stats, previously
@@ -11499,6 +11525,36 @@ NHL League Office""",
         except Exception:
             pass
         self.game_results.append(game_result)
+        # Stamp the schedule entry itself (played/score/OT/SO/preseason):
+        # entries were never stamped, so once game_results trimmed (or
+        # after a save/MP sync dropped scores) played exhibitions and
+        # regular games reopened as unplayed on the Schedule screen.
+        try:
+            _rk = self._result_date_key(game_result.get("date"))
+            _hn = getattr(game_result.get("home_team"), "team_name", None)
+            _an = getattr(game_result.get("away_team"), "team_name", None)
+            _sched = getattr(getattr(self, "league", None),
+                             "schedule", None) or []
+            for _e in _sched:
+                if not isinstance(_e, dict) or _e.get("played"):
+                    continue
+                if self._result_date_key(_e.get("date")) != _rk:
+                    continue
+                if (getattr(_e.get("home_team"), "team_name", None) == _hn
+                        and getattr(_e.get("away_team"),
+                                    "team_name", None) == _an):
+                    _e["played"] = True
+                    _e["home_score"] = int(
+                        game_result.get("home_score", 0) or 0)
+                    _e["away_score"] = int(
+                        game_result.get("away_score", 0) or 0)
+                    _e["overtime"] = bool(game_result.get("overtime"))
+                    _e["shootout"] = bool(game_result.get("shootout"))
+                    if game_result.get("preseason"):
+                        _e["preseason"] = True
+                    break
+        except Exception:
+            pass
         # League-memory recording (lane4): every recorded game (user
         # + batch) feeds blowout memory, and a win by a club holding
         # an active revenge flag vs the loser settles that flag --
@@ -13577,6 +13633,11 @@ NHL League Office""",
         manager, so a single assignment suffices.
         """
         self.current_date = d
+        try:
+            if getattr(self, "league", None) is not None:
+                self.league.current_date = d
+        except Exception:
+            pass
 
     def update_inbox_notification(self):
         """Update the inbox button notification (UI shim: routes via _ui_notify)."""

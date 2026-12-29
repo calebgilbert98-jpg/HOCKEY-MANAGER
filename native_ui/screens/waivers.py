@@ -168,10 +168,12 @@ def _eligible(game):
             injured = bool(safe_call(
                 lambda: getattr(p, "is_injured", False), False,
                 context="waivers/get_injured"))
-            # NMC/NTC/M-NTC all block waiver placement (and exempt
-            # assignment) here; injured players cannot be waived.
-            if kind in ("NMC", "NTC", "M-NTC"):
-                reason = (f"{kind} — clause blocks waiver "
+            # Real NHL: only an NMC blocks waiver placement/assignment;
+            # an NTC/M-NTC blocks trades, not the wire (AI + MP host
+            # already enforced NMC-only; this UI/backend blocked all
+            # three). Injured players cannot be waived.
+            if kind == "NMC":
+                reason = ("NMC — clause blocks waiver "
                           "placement/assignment")
             elif injured:
                 reason = "Injured — cannot be placed on waivers"
@@ -181,7 +183,7 @@ def _eligible(game):
                 "player": p,
                 "clause": kind,
                 "nmc_block": (kind == "NMC"),
-                "clause_block": kind in ("NMC", "NTC", "M-NTC"),
+                "clause_block": kind == "NMC",
                 "injured": injured,
                 "block_reason": reason,
                 "waiver_exempt": bool(exempt) if exempt is not None else False,
@@ -349,8 +351,8 @@ def _place_on_waivers(game, player):
     try:
         import trade_engine as _te
         kind, _detail = _te.clause_of(player)
-        if kind in ("NMC", "NTC", "M-NTC"):
-            return False, (f"{_player_name(player)} has a {kind} "
+        if kind == "NMC":  # NTC/M-NTC do not block the wire (real NHL)
+            return False, (f"{_player_name(player)} has an NMC "
                            "clause — waiver placement blocked.")
     except Exception:
         pass
@@ -381,8 +383,8 @@ def _demote_exempt(game, player):
     try:
         import trade_engine as _te
         kind, _detail = _te.clause_of(player)
-        if kind in ("NMC", "NTC", "M-NTC"):
-            return False, (f"{_player_name(player)} has a {kind} "
+        if kind == "NMC":  # NTC/M-NTC do not block assignment
+            return False, (f"{_player_name(player)} has an NMC "
                            "clause — assignment blocked.")
     except Exception:
         pass

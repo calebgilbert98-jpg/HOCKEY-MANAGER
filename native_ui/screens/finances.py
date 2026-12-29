@@ -187,12 +187,12 @@ def _player_cap_hit(p):
     return safe_call(lambda: int(getattr(p, "salary", 0) or 0), 0, context="finances/get_salary")
 
 
-def _cap_breakdown(team):
+def _cap_breakdown(team, current_date=None):
     """Cap breakdown dict. Real salary_cap_system.cap_breakdown first,
     sum-of-salaries fallback (same chain as the web endpoint)."""
     try:
         from salary_cap_system import cap_breakdown as _cb
-        bd = safe_call(lambda: _cb(team), context="finances/get_cb_team")
+        bd = safe_call(lambda: _cb(team, current_date=current_date), context="finances/get_cb_team")
     except Exception:
         bd = None
     cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
@@ -220,6 +220,11 @@ def _cap_status(bd):
     total = safe_call(lambda: int(bd.get("total", 0) or 0), 0, context="finances/get_total")
     space = safe_call(lambda: int(bd.get("space", 0) or 0), 0, context="finances/get_space")
     cap = safe_call(lambda: int(bd.get("cap", 1) or 1), 1, context="finances/get_cap")
+    # Summer window: over the hard cap but under cap+10% is legal
+    # until Oct 1 -- status must agree with the gate/signing/AI.
+    if bd.get("summer_window") and not bd.get(
+            "over_applicable_ceiling", True):
+        return "summer"
     if safe_call(lambda: bool(bd.get("over_cap", space < 0)), space < 0, context="finances/get_over_cap"):
         return "over"
     if safe_call(lambda: bool(bd.get("under_floor", False)), False, context="finances/get_under_floor"):
@@ -631,7 +636,7 @@ class FinancesScreen(BaseScreen):
 
     def _load_hero(self):
         team = self._team
-        bd = _cap_breakdown(team)
+        bd = _cap_breakdown(team, safe_call(lambda: getattr(_resolve_gm(self.game), 'current_date', None), context='finances/date'))
         total = safe_call(lambda: int(bd.get("total", 0) or 0), 0, context="finances/get_total")
         space = safe_call(lambda: int(bd.get("space", 0) or 0), 0, context="finances/get_space")
         cap = safe_call(lambda: int(bd.get("cap", 104_000_000) or 104_000_000),
@@ -641,7 +646,7 @@ class FinancesScreen(BaseScreen):
         dead = safe_call(lambda: int(bd.get("dead_cap", 0) or 0), 0, context="finances/get_dead_cap")
         status = _cap_status(bd)
         status_txt = {
-            "over": "OVER THE CAP", "under_floor": "UNDER THE CAP FLOOR",
+            "over": "OVER THE CAP", "summer": "SUMMER OVERAGE (LEGAL TO OCT 1)", "under_floor": "UNDER THE CAP FLOOR",
             "tight": "TIGHT AGAINST THE CAP", "comfortable": "COMFORTABLE",
         }.get(status, status.upper())
         self._status_lbl.setText(status_txt)

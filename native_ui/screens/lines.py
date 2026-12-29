@@ -954,6 +954,23 @@ class LineEditorTab(QWidget):
         head_lay.addWidget(self._header_title)
         self._header_team = QLabel("")
         head_lay.addWidget(self._header_team)
+        # Coach-upgrade threshold, surfaced: the scrub that re-dresses
+        # a clear scratch (93 OVR goalie behind an 82 starter) only
+        # fires at this OVR gap, and never on GM-held lines.
+        try:
+            from roster_limits import COACH_UPGRADE_OVR_GAP as _gap
+        except Exception:
+            _gap = 2
+        self._coach_upgrade_lbl = QLabel(
+            f"Coach upgrade: scratch draws in at +{_gap} OVR")
+        self._coach_upgrade_lbl.setToolTip(
+            "Coach-held lines only (GM lines are law): a healthy "
+            f"scratch -- goalie or skater -- replaces the worst "
+            f"dressed player in his group when he out-rates him by "
+            f"at least {_gap} OVR. The better dressed goalie is G1 "
+            f"at the same +{_gap} gap.")
+        style_text(self._coach_upgrade_lbl, "muted2", 11)
+        head_lay.addWidget(self._coach_upgrade_lbl)
         head_lay.addStretch()
         self._legend_lbls = []
         for sem, text in (("good", "✓ Natural"), ("warn", "! Playable"),

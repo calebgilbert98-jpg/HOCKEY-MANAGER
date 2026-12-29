@@ -345,7 +345,7 @@ class AITeamManager:
         room on the same gate-charge basis. Roster-salary arithmetic
         overshot by the full buried+dead stack ($10-26M by 2033)."""
         from salary_cap_system import cap_headroom, gate_charge
-        room = int(cap_headroom(team))
+        room = int(cap_headroom(team, getattr(self, '_current_date', None)))
         if strategy is not None:
             room = min(room, self._budget_limit_live(team, strategy)
                        - int(gate_charge(team)))
@@ -468,6 +468,7 @@ class AITeamManager:
         -$11.3M), rosters 19-31 -- weekly decisions alone never bound
         either. Never raises; returns {team_name: actions}."""
         out = {}
+        self._current_date = current_date
         try:
             import roster_limits as _rl
             from salary_cap_system import cap_breakdown
@@ -478,6 +479,21 @@ class AITeamManager:
                 if is_human_managed(team):
                     continue
                 actions = []
+                # Host ruling exemption: a human ruled this club may
+                # sit over (host_rulings.py); AI compliance must not
+                # silently undo the ruling. Require_fix/no ruling =
+                # normal compliance.
+                try:
+                    import host_rulings as _hr_ai
+                    _lg_ai = getattr(self, "_league_ref", None)
+                    if (_hr_ai.ruling_active(_lg_ai, team.team_name,
+                                             "roster", current_date)
+                            and _hr_ai.ruling_active(
+                                _lg_ai, team.team_name, "cap",
+                                current_date)):
+                        continue
+                except Exception:
+                    pass
                 # 23-man / dressable minimum / fillers.
                 try:
                     done = _rl.ai_roster_compliance(
@@ -573,7 +589,7 @@ class AITeamManager:
                         except Exception:
                             return 0
                     for _guard in range(60):
-                        over = _gc(team) - _ec(team)
+                        over = _gc(team) - _ec(team, current_date)
                         if over <= 0:
                             return
                         # 1. Dress-safe demotions, worst-first among
@@ -858,6 +874,7 @@ class AITeamManager:
                                current_date: date) -> List[AIDecision]:
         """Process daily AI management decisions for all teams"""
         decisions = []
+        self._current_date = current_date
         
         # Only make decisions every few days
         if self.last_decision_date is not None and \

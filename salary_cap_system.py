@@ -1745,12 +1745,40 @@ def gate_charge(team) -> int:
         return int(compliance_charge(team) or 0)
 
 
-def effective_ceiling(team) -> int:
-    """Cap + LTIR relief pool: the ceiling gate_charge must fit under."""
+#: Real NHL summer rule: from July 1 through training camp a club may
+#: exceed the cap by 10%; it must be compliant by opening night. The
+#: window here is Jul 1-Sep 30 (preseason/camp); Oct 1 the hard ceiling
+#: binds. Previously no path implemented it: signings/AI/UI all used
+#: the hard ceiling year-round, so summer deals the real league allows
+#: were refused everywhere.
+SUMMER_OVERAGE_FRAC = 0.10
+
+
+def is_summer_cap_window(current_date) -> bool:
+    """True Jul 1-Sep 30 (the 10% summer overage window)."""
+    try:
+        return int(getattr(current_date, "month", 0)) in (7, 8, 9)
+    except Exception:
+        return False
+
+
+def summer_ceiling(team, current_date=None) -> int:
+    """Applicable base ceiling before LTIR: cap+10% in the summer
+    window, else the hard cap. Cap-disabled sentinel gets no overage."""
     try:
         cap = int(getattr(team, "salary_cap", DEFAULT_CAP) or DEFAULT_CAP)
     except Exception:
         cap = DEFAULT_CAP
+    if cap > MAX_CAP or not is_summer_cap_window(current_date):
+        return cap
+    return int(round(cap * (1.0 + SUMMER_OVERAGE_FRAC)))
+
+
+def effective_ceiling(team, current_date=None) -> int:
+    """Applicable ceiling + LTIR relief pool: the ceiling gate_charge
+    must fit under. current_date=None keeps the hard ceiling (callers
+    with no date in scope); pass the game date for the summer rule."""
+    cap = summer_ceiling(team, current_date)
     try:
         import ir_system as _irs
         return cap + int(_irs.ltir_relief(team) or 0)
@@ -1758,17 +1786,18 @@ def effective_ceiling(team) -> int:
         return cap
 
 
-def cap_headroom(team) -> int:
+def cap_headroom(team, current_date=None) -> int:
     """Dollars a club can still add at the day gate (negative = over).
 
     THE affordability number for AI signings, recalls, claims and
     trade bids: effective_ceiling - gate_charge, i.e. buried one-way
     money, buyout/retained dead cap and signing bonuses are already
     spent. Roster-payroll arithmetic is not a substitute."""
-    return effective_ceiling(team) - gate_charge(team)
+    return effective_ceiling(team, current_date) - gate_charge(team)
 
 
-def signing_fits(team, player, aav, years, season_year=None):
+def signing_fits(team, player, aav, years, season_year=None,
+                 current_date=None):
     """Shared roster/cap guard for every signing path (offer sheet,
     UFA, RFA re-sign, human finalize). Returns (ok, reason).
 
@@ -1809,7 +1838,7 @@ def signing_fits(team, player, aav, years, season_year=None):
     else:
         delta = aav
     try:
-        if delta > cap_headroom(team):
+        if delta > cap_headroom(team, current_date):
             return False, "over_cap"
     except Exception:
         pass
@@ -2003,7 +2032,7 @@ def waiver_shed_charge(team) -> int:
     return 0
 
 
-def cap_breakdown(team, season_year=None) -> Dict:
+def cap_breakdown(team, season_year=None, current_date=None) -> Dict:
     """Full component breakdown for cap UI screens."""
     roster = roster_cap_charge(team)
     # Buried one-way money in the minors, shown separately for transparency
@@ -2042,6 +2071,13 @@ def cap_breakdown(team, season_year=None) -> Dict:
         "total": total,
         "space": cap - total,
         "over_cap": (cap - total) < 0,
+        # Summer rule (Jul 1-Sep 30): applicable ceiling is cap+10%;
+        # UI/gates read these so they agree with signing_fits/AI.
+        "summer_window": is_summer_cap_window(current_date),
+        "summer_ceiling": summer_ceiling(team, current_date),
+        "summer_space": summer_ceiling(team, current_date) - total,
+        "over_applicable_ceiling":
+            (summer_ceiling(team, current_date) - total) < 0,
         # D46: salary-floor keys. under_floor mirrors over_cap so the
         # day-advance floor gate reads one dict.
         "floor": salary_floor_for_cap(cap),

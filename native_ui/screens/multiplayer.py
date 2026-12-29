@@ -258,6 +258,33 @@ class MultiplayerScreen(BaseScreen):
         ready_layout.addWidget(self._ready_status, 1)
         self._ready_box.setVisible(False)
         llay.addWidget(self._ready_box)
+        # Host tools: league-wide roster/cap compliance surfaced for
+        # a host ruling (host_rulings.py). Nothing auto-fixes and
+        # nothing is exempt until the host rules here.
+        self._rulings_box = QGroupBox(
+            "Host Tools — Roster/Cap Compliance Rulings")
+        rul_lay = QVBoxLayout(self._rulings_box)
+        self._rulings_list = QListWidget()
+        self._rulings_list.setMinimumHeight(72)
+        rul_lay.addWidget(self._rulings_list)
+        rul_btns = QHBoxLayout()
+        for label, decision in (("Exempt 14 days", "exempt_until"),
+                                ("Require fix", "require_fix"),
+                                ("Clear ruling", "clear")):
+            b = QPushButton(label)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(
+                lambda _=False, d=decision: self._on_ruling(d))
+            rul_btns.addWidget(b)
+        rul_lay.addLayout(rul_btns)
+        self._rulings_note = QLabel(
+            "Violations are shown, never auto-fixed. Exempt stands "
+            "the gate/AI compliance down until the date; Require fix "
+            "flags it with no exemption.")
+        self._rulings_note.setWordWrap(True)
+        style_text(self._rulings_note, TOKENS['muted2'], 11)
+        rul_lay.addWidget(self._rulings_note)
+        llay.addWidget(self._rulings_box)
         self._start_btn = QPushButton("Start Game")
         self._start_btn.setObjectName("primary-btn")
         self._start_btn.setCursor(Qt.PointingHandCursor)
@@ -1031,8 +1058,77 @@ class MultiplayerScreen(BaseScreen):
         self._disconnect_btn.setVisible(True)
         self._log_msg("Promoted to host")
 
+    # -- host rulings ------------------------------------------------
+    def _rulings_context(self):
+        game = self._game()
+        gm = getattr(game, "game_manager", None) or game
+        league = getattr(gm, "league", None) or getattr(
+            game, "league", None)
+        today = getattr(gm, "current_date", None) or getattr(
+            game, "current_date", None)
+        return league, today
+
+    def _render_rulings(self):
+        if not hasattr(self, "_rulings_list"):
+            return
+        league, today = self._rulings_context()
+        self._rulings_list.clear()
+        self._ruling_rows = []
+        if league is None:
+            self._rulings_list.addItem("No league loaded.")
+            return
+        try:
+            import host_rulings as _hr
+            rows = _hr.audit_league_compliance(league, today)
+        except Exception as e:
+            self._rulings_list.addItem(f"Compliance audit failed: {e}")
+            return
+        self._ruling_rows = rows
+        if not rows:
+            self._rulings_list.addItem(
+                "All clubs compliant (23-man + applicable cap ceiling).")
+            return
+        for r in rows:
+            ruling = r.get("ruling")
+            tag = (f" [EXEMPT until {ruling.get('until')}]"
+                   if ruling else " [no ruling]")
+            item = QListWidgetItem(
+                f"{r['team']} — {r['detail']}{tag}")
+            item.setData(Qt.UserRole, (r["team"], r["kind"]))
+            self._rulings_list.addItem(item)
+
+    def _on_ruling(self, decision):
+        item = self._rulings_list.currentItem()
+        if item is None or not item.data(Qt.UserRole):
+            self._log_msg("Select a compliance violation first.")
+            return
+        team_name, kind = item.data(Qt.UserRole)
+        league, today = self._rulings_context()
+        if league is None:
+            return
+        until = None
+        if decision == "exempt_until" and today is not None:
+            from datetime import timedelta
+            until = today + timedelta(days=14)
+        try:
+            import host_rulings as _hr
+            row = _hr.record_ruling(
+                league, team_name, kind, decision, until=until,
+                by="host", current_date=today)
+        except Exception as e:
+            self._log_msg(f"Ruling failed: {e}")
+            return
+        self._log_msg(
+            f"Host ruling: {team_name} {kind} -> {decision}"
+            + (f" until {row['until']}" if row.get("until") else ""))
+        self._render_rulings()
+
     def refresh(self):
         self._poll()
+        try:
+            self._render_rulings()
+        except Exception:
+            pass
         try:
             self._render_lobby_preview()
             self._render_rail()

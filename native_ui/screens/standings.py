@@ -560,6 +560,9 @@ class StandingsScreen(BaseScreen):
         ctl.addStretch()
         layout.addLayout(ctl)
 
+        self._pre_note = QLabel("")
+        self._pre_note.setWordWrap(True)
+        layout.addWidget(self._pre_note)
         self._overview_table = self._make_table([])
         self._overview_table.cellClicked.connect(
             lambda r, c: c == 1 and self._on_table_team_click(
@@ -613,6 +616,17 @@ class StandingsScreen(BaseScreen):
             cutoff = max(1, playoff_total
                          // max(1, len(_conferences(all_rows))))
 
+        # Preseason truth: exhibitions never book standings, so an
+        # all-zero table in September is correct -- say so instead of
+        # presenting an alphabetical table as a race.
+        try:
+            self._pre_note.setText(
+                "Preseason — exhibitions don't count in the standings; "
+                "every club starts 0-0-0 on opening night."
+                if all_rows and all(r["gp"] == 0 for r in all_rows)
+                else "")
+        except Exception:
+            pass
         headers = ["#", "Team", "GP", "W", "L", "OTL"]
         if self.advanced:
             headers += ["RW", "ROW", "GF", "GA", "DIFF", "PT%", "DIV",

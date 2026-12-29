@@ -31,6 +31,11 @@ import random
 
 # --- Limits -----------------------------------------------------------------
 ACTIVE_ROSTER_MAX = 23          # NHL 23-man active roster
+#: Coach-upgrade threshold: a healthy scratch (goalie or skater) draws
+#: back in over the worst dressed player in his group only when he
+#: out-rates him by at least this many OVR. Surfaced on the Lines
+#: screen so the rule is visible, not a hidden scrub behaviour.
+COACH_UPGRADE_OVR_GAP = 2
 SPC_LIMIT = 50                # NHL 50 standard player contracts
 DRESSED_SKATERS_MIN = 18      # NHL dressed lineup: 18 skaters...
 DRESSED_GOALIES_MIN = 2       # ...and 2 goalies
@@ -466,6 +471,18 @@ def roster_limit_blockers(app):
             return blockers
         n = active_roster_count(team)
         if n > ACTIVE_ROSTER_MAX:
+            # Host ruling exemption (host_rulings.py): stands down
+            # only on an explicit unexpired host decision.
+            try:
+                import host_rulings as _hr_rl
+                if _hr_rl.ruling_active(
+                        getattr(app, "league", None),
+                        getattr(team, "team_name", ""), "roster",
+                        _current_date(app)):
+                    n = ACTIVE_ROSTER_MAX
+            except Exception:
+                pass
+        if n > ACTIVE_ROSTER_MAX:
             # Eastside-style quick fixes: IR-eligible injured players can
             # be stashed in one click; the rest need manual demotion.
             _ir_cands = ir_quick_fix_candidates(team)
@@ -895,7 +912,7 @@ def _player_nhl_salary(p) -> int:
             return 0
 
 
-def _cap_headroom(team):
+def _cap_headroom(team, current_date=None):
     """Dollars of cap room at the day gate, or None when the cap
     infrastructure can't answer (callers then allow the move -- the
     day-gate cap check is the backstop). Honors LTIR relief."""
@@ -907,10 +924,16 @@ def _cap_headroom(team):
         current -= emergency_filler_charge(team)
         cap = 0
         try:
-            import ir_system as _irs
-            cap = int(_irs.effective_cap_ceiling(team) or 0)
+            from salary_cap_system import effective_ceiling as _eff
+            cap = int(_eff(team, current_date) or 0)
         except Exception:
             pass
+        if cap <= 0:
+            try:
+                import ir_system as _irs
+                cap = int(_irs.effective_cap_ceiling(team) or 0)
+            except Exception:
+                pass
         if cap <= 0:
             try:
                 from salary_cap_system import cap_breakdown
@@ -2167,7 +2190,7 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                     break
                 _gcand = max(_gscratch, key=_overall)
                 _gworst = min(_gdressed, key=_overall)
-                if _overall(_gcand) < _overall(_gworst) + 2:
+                if _overall(_gcand) < _overall(_gworst) + COACH_UPGRADE_OVR_GAP:
                     break
                 goalies[goalies.index(_gworst)] = _gcand
                 seen.discard(id(_gworst))
@@ -2178,7 +2201,7 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
             # slot (Edmonton: healthy 67 G1, injured 81 G2).
             if len(_gdressed) == 2 and _lineup_available(_gdressed[1]) \
                     and _overall(_gdressed[1]) \
-                    >= _overall(_gdressed[0]) + 2:
+                    >= _overall(_gdressed[0]) + COACH_UPGRADE_OVR_GAP:
                 goalies = [_gdressed[1], _gdressed[0]]
                 fixed += 1
             lineup["Goalies"] = goalies
@@ -2202,7 +2225,7 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                                 worst is None
                                 or _overall(p) < worst[0]):
                             worst = (_overall(p), row, j, p)
-                if worst is None or _overall(cand) < worst[0] + 2:
+                if worst is None or _overall(cand) < worst[0] + COACH_UPGRADE_OVR_GAP:
                     break
                 seen.discard(id(worst[3]))
                 worst[1][worst[2]] = cand

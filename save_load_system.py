@@ -1619,6 +1619,11 @@ class GameSaveManager:
             'season_year': league.season_year,
             'teams': [],  # teams is a list, not dict
             'standings': _copy.deepcopy(getattr(league, 'standings', {}) or {}),
+            # Host rulings (host_rulings.py): plain dicts; missing key
+            # = old save -> no rulings, violations surface fresh.
+            'host_rulings': [dict(r) for r in
+                             (getattr(league, 'host_rulings', None)
+                              or []) if isinstance(r, dict)],
             'schedule_generated': getattr(league, 'schedule_generated', False),
             # BUG-001 fix (2026-10-03): season_games_count must survive
             # save/load, or _check_season_complete falls back to 82 and the
@@ -2450,6 +2455,14 @@ class GameSaveManager:
                         # schedules forget which games were already played
                         # (46 played playoff games lost it in sweep Run 11).
                         'played': bool(game.get('played')) if isinstance(game, dict) else False,
+                        # Score/OT/SO/watched stamps: dropping them
+                        # reopened played games (preseason included)
+                        # as unplayed after reload / MP STATE_SYNC.
+                        'home_score': game.get('home_score') if isinstance(game, dict) else None,
+                        'away_score': game.get('away_score') if isinstance(game, dict) else None,
+                        'overtime': bool(game.get('overtime')) if isinstance(game, dict) else False,
+                        'shootout': bool(game.get('shootout')) if isinstance(game, dict) else False,
+                        'watched': bool(game.get('watched')) if isinstance(game, dict) else False,
                     })
                 except (AttributeError, TypeError, IndexError) as e:
                     # Log skipped games instead of silently dropping them;
@@ -3568,6 +3581,9 @@ class GameSaveManager:
             except Exception:
                 pass
             league.standings = _copy.deepcopy(league_data.get('standings', {}) or {})
+            league.host_rulings = [dict(r) for r in
+                                   (league_data.get('host_rulings', None)
+                                    or []) if isinstance(r, dict)]
             league.schedule_generated = league_data.get('schedule_generated', False)
             # BUG-001 fix (2026-10-03): restore season_games_count; old saves
             # without it fall back to 82 (their original season length).
@@ -4854,6 +4870,13 @@ class GameSaveManager:
                         # schedule must remember which games were played.
                         if game_data.get('played'):
                             _restored['played'] = True
+                        if game_data.get('home_score') is not None:
+                            _restored['home_score'] = game_data['home_score']
+                            _restored['away_score'] = game_data.get('away_score')
+                            _restored['overtime'] = bool(game_data.get('overtime'))
+                            _restored['shootout'] = bool(game_data.get('shootout'))
+                        if game_data.get('watched'):
+                            _restored['watched'] = True
                         # BUG-002 fix (2026-10-03): playoff stamps round-trip.
                         if game_data.get('playoff'):
                             _restored['playoff'] = True

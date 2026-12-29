@@ -420,6 +420,13 @@ def sync_player_stat_mirrors(player) -> None:
         player.plus_minus = int(getattr(st, "plus_minus", 0) or 0)
         player.penalty_minutes = int(
             getattr(st, "penalties_in_minutes", 0) or 0)
+        # Skater flat mirrors: roster/lines/FA/profile screens read
+        # player.games_played/goals/assists/points/shots, which no
+        # engine wrote (stats.* only) -- permanent 0 all season.
+        for _f in ("games_played", "goals", "assists", "shots"):
+            setattr(player, _f, int(getattr(st, _f, 0) or 0))
+        player.points = int(getattr(st, "goals", 0) or 0) + int(
+            getattr(st, "assists", 0) or 0)
         # Goalie flat mirrors: free-agent/profile screens read
         # player.goals_against_avg / wins / save_percentage, which
         # engines never wrote (stats.* only) -- permanent 0.00 GAA.
