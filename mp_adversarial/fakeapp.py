@@ -1,8 +1,14 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
-"""Handler-layer fixtures: bind the real HockeyManagerGUI._mp_* host
-handlers to a synthetic league. Lets chaos tests fire every routed action
-with hostile params and verify the handlers reject cleanly, never crash,
+"""Handler-layer fixtures: bind the real GameManager._mp_* host
+handlers (game_manager_mp.MultiplayerMixin since Item 10) to a
+synthetic league. Lets chaos tests fire every routed action with
+hostile params and verify the handlers reject cleanly, never crash,
 and never mutate the wrong team's state.
+
+Item 10 (2026-12-29): previously bound the legacy Tk
+HockeyManagerGUI handlers from main.py -- i.e. the chaos suite was
+testing dead code while the shipped native handlers went untested.
+main.py is quarantined in archive/legacy_tk_2026-12-29/.
 """
 import os
 import random
@@ -11,10 +17,10 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import main as main_mod
 from game_classes import Contract, Player, PlayerPosition, Team
+from game_manager import GameManager
 
-GUI = main_mod.HockeyManagerGUI
+GUI = GameManager  # live handler host (was legacy HockeyManagerGUI)
 
 # Methods the _mp_* handlers need, bound from the real GUI class.
 HANDLER_METHODS = [
@@ -94,13 +100,30 @@ class ChaosApp:
         self._mp_pending_offers = {}
         self._mp_draft_clock = None
         self.mp_host = None  # set by tests that need broadcast paths
-        for meth in HANDLER_METHODS:
+        # Bind every live MP handler, not just the curated list: the
+        # GameManager dispatch table references handlers (e.g.
+        # _mp_set_season_goal) the legacy GUI list never named.
+        for meth in sorted(set(HANDLER_METHODS) | {
+                m for m in dir(GUI)
+                if m.startswith(("_mp_", "_apply_"))} | {
+                # Live handlers call non-MP GameManager helpers
+                # (e.g. _fa_asking_price); bind any the fixture lacks.
+                m for m in dir(GUI)
+                if not hasattr(type(self), m)}):
             fn = getattr(GUI, meth, None)
-            if fn is not None:
-                setattr(self, meth, fn.__get__(self))
+            if callable(fn):
+                import inspect as _ins
+                raw = _ins.getattr_static(GUI, meth, None)
+                if isinstance(raw, (staticmethod, classmethod)):
+                    setattr(self, meth, fn)
+                else:
+                    setattr(self, meth, fn.__get__(self))
 
     # -- dependencies the handlers call --------------------------------
+    @property
     def free_agents(self):
+        # GameManager.free_agents is a property (canonical pool list);
+        # the legacy GUI exposed a method. Live handlers iterate it.
         return self.free_agent_pool
 
     def add_news(self, msg):

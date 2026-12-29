@@ -138,6 +138,37 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
                     league.retired_players.append(snap)
                     if player in team.roster: team.roster.remove(player)
                     retired.append(snap)
+                    # Item 9: veterans retire INTO the staff market
+                    # (bounded per year; earned eligibility inside).
+                    try:
+                        import staff_market as _sm_vet
+                        _converted = int(getattr(
+                            league, "_veteran_staff_year_count", 0) or 0)
+                        if getattr(league, "_veteran_staff_year", None) \
+                                != year:
+                            league._veteran_staff_year = year
+                            _converted = 0
+                        if _converted < _sm_vet.MAX_VETERAN_CONVERSIONS_PER_YEAR:
+                            try:
+                                player.last_team_name = team_name
+                            except Exception:
+                                pass
+                            _new_staff = _sm_vet.veteran_to_staff(
+                                player, league)
+                            if _new_staff is not None:
+                                league._veteran_staff_year_count = \
+                                    _converted + 1
+                                _box = getattr(
+                                    league, "staff_market_news", None)
+                                if not isinstance(_box, list):
+                                    _box = []
+                                    league.staff_market_news = _box
+                                _box.append(
+                                    f"{snap['name']} hangs them up and "
+                                    f"joins the coaching market as a "
+                                    f"{_new_staff.role.value}.")
+                    except Exception:
+                        pass
             except Exception:
                 continue
     return retired

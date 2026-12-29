@@ -1800,6 +1800,16 @@ class Player:
                 pass
 
         potential_cap = self._potential_cap()
+        # Item 9 single development authority: settle the in-season
+        # texture ledger (monthly/pipeline/star/practice/...) against
+        # this yearly roll so the season is never paid twice. Normal
+        # texture (<= EXPECTED_TEXTURE pts) is free -- the curve was
+        # tuned alongside it; excess comes out of the points below.
+        try:
+            import development_authority as _da_eos
+            _settle = _da_eos.eos_settlement(self)
+        except Exception:
+            _settle = {"pos_offset": 0.0, "neg_offset": 0.0}
         dev = self._grade_development()
 
         # Development arc: the player's individual trajectory variance, wired
@@ -1927,6 +1937,8 @@ class Player:
             # Stochastic rounding: sub-point expected gains happen with
             # matching probability instead of a guaranteed +1 attribute.
             attr_points = int(gain / per_point + random.random())
+            attr_points = max(0, attr_points
+                              - int(round(_settle["pos_offset"])))
             for _ in range(attr_points):
                 self._change_random_attribute(1)
         elif self.age >= 30 + peak_shift + goalie_shift:
@@ -1948,7 +1960,9 @@ class Player:
                 _loss *= 0.7
             _loss *= max(0.2, min(2.0, random.gauss(1.0, 0.4)))
             _per = 0.9 / max(1, len(self._ovr_attributes()))
-            for _ in range(int(_loss / _per + random.random())):
+            _decline_pts = max(0, int(_loss / _per + random.random())
+                               - int(round(_settle["neg_offset"])))
+            for _ in range(_decline_pts):
                 self._change_random_attribute(-1)
 
         # Signature composite guarantee (Muck 2026-10-02): elite (A-/A) and
@@ -2426,8 +2440,14 @@ def team_can_afford_staff(team, salary: int) -> bool:
     """True if the club can take on this annual salary within its budget."""
     try:
         budget = int(getattr(team, "staff_budget", _STAFF_BUDGET_MID) or 0)
-        payroll = sum(int(getattr(s, "salary", 0) or 0)
-                      for s in (getattr(team, "staff", None) or []))
+        # Item 9 budget bind: severance dead money counts (staff_payroll
+        # is the one payroll definition; the old sum ignored it, so a
+        # club could hire through its firing costs).
+        try:
+            payroll = int(team.staff_payroll())
+        except Exception:
+            payroll = sum(int(getattr(s, "salary", 0) or 0)
+                          for s in (getattr(team, "staff", None) or []))
         return payroll + int(salary or 0) <= budget
     except Exception:
         return True
@@ -2691,6 +2711,11 @@ def ai_renew_staff_decision(staff, team) -> bool:
     ``team`` is reserved for future club-situation factors."""
     try:
         rep = int(getattr(staff, "career_reputation", 0) or 0)
+        if rep <= 0:
+            # Item 9: generated staff may never have had career
+            # reputation seeded -- fall back to market reputation
+            # instead of walking every expiring staffer.
+            rep = int(getattr(staff, "reputation", 0) or 0)
     except (TypeError, ValueError):
         rep = 0
     try:
@@ -2890,7 +2915,15 @@ def tick_staff_contracts(league) -> list:
                     # Renewal offer first: hold employed, decide via inbox.
                     _stash_renewal_offer(league, team, s)
                     continue
-                if ai_renew_staff_decision(s, team):
+                # Item 9 budget bind: over-budget AI clubs let deals
+                # walk to the market instead of re-signing through it.
+                _over_budget = False
+                try:
+                    _over_budget = int(team.staff_payroll()) > int(
+                        getattr(team, "staff_budget", 0) or 0)
+                except Exception:
+                    pass
+                if ai_renew_staff_decision(s, team) and not _over_budget:
                     _fresh = 3 if role_v == "Head Coach" else 2
                     s.contract_years = _fresh
                     news.append(f"{tname} re-signed {nm} ({role_v}) "
@@ -5417,7 +5450,10 @@ class League:
     # 2026-27 CBA 84-game matrix (28+24+32) and 4-game preseason cap.
     # v5: JSON instead of pickle -- a planted cache file must never be
     # code execution. Old .pkl.gz caches are ignored by name+version.
-    SCHEDULE_CACHE_VERSION = 5
+    # v6: daily pacing floor scales with league size (universe packs:
+    # small slates no longer end at Christmas).
+    # v7: fractional rest-day pacing for sub-1-game/day slates.
+    SCHEDULE_CACHE_VERSION = 7
     SCHEDULE_CACHE_DIR = _os.path.join("saves", "schedule_cache")
 
     def _schedule_cache_path(self, season_year, seed):
@@ -6020,9 +6056,21 @@ class League:
         total_season_days = (season_end - season_start).days
         
         # Season pacing - reduce daily games to spread over full calendar
-        # Real NHL averages 6.9 games/day over 191 days
-        target_daily_games = max(4, min(max_games_per_day, int(len(all_matchups) / total_season_days * 1.2)))  # Slight buffer
-        
+        # Real NHL averages 6.9 games/day over 191 days. The daily floor
+        # scales with league size: a flat floor of 4 packed a 12-club
+        # universe-pack slate (264 games) into Oct-Dec, ending the
+        # season at Christmas. 24+ clubs keep the exact old pacing.
+        pace_floor = 4 if len(nhl_teams) >= 24 else max(
+            1, round(len(nhl_teams) / 6))
+        target_daily_games = max(pace_floor, min(max_games_per_day, int(len(all_matchups) / total_season_days * 1.2)))  # Slight buffer
+        # Sub-one-game-per-day slates (tiny universe packs) also need
+        # rest days between game days, or even a 1/day limit finishes
+        # a 60-game slate by December. Fractional accumulator: play
+        # only when a whole game-day has accrued. Rate >= 1 (every
+        # real-size league) never skips.
+        pace_rate = len(all_matchups) / max(1, total_season_days)
+        pace_acc = 1.0
+
         while current_date <= season_end and remaining_matchups:
             days_into_season += 1
             season_progress = days_into_season / total_season_days if total_season_days > 0 else 0
@@ -6059,7 +6107,15 @@ class League:
             if should_skip_date:
                 current_date += timedelta(days=1)
                 continue
-            
+
+            # Fractional pacing for tiny slates (see pace_rate above).
+            if pace_rate < 1.0 and season_progress < 0.85:
+                pace_acc += pace_rate * 1.08
+                if pace_acc < 1.0:
+                    current_date += timedelta(days=1)
+                    continue
+                pace_acc -= 1.0
+
             # Dynamically adjust daily games based on season progress to spread games
             season_progress = days_into_season / total_season_days if total_season_days > 0 else 0
             
@@ -6068,7 +6124,7 @@ class League:
             needed_daily = len(remaining_matchups) / remaining_days if remaining_days > 0 else target_daily_games
             
             if season_progress < 0.4:  # Early season - conservative scheduling
-                daily_limit = max(4, target_daily_games - 1)
+                daily_limit = max(pace_floor, target_daily_games - 1)
             elif season_progress < 0.7:  # Mid season - normal pace  
                 daily_limit = target_daily_games
             elif season_progress < 0.85:  # Late season - gradual increase
@@ -8569,6 +8625,25 @@ class League:
                              or []) + [str(_m) for _m in _cn])
             except Exception:
                 pass
+            # Item 9 staff market: AI clubs fill vacant chairs from the
+            # unified market and the poaching pass runs (it previously
+            # had no caller), then candidate generation restocks the
+            # pool. All hires budget-bound inside staff_market.
+            try:
+                import staff_market as _sm_eos
+                from datetime import date as _date_eos
+                _july = _date_eos(int(getattr(self, "season_year", 2026)
+                                      or 2026) + 1, 7, 1)
+                _mn = _sm_eos.ai_staff_market_pass(
+                    self, user_team=getattr(self, "user_team", None),
+                    current_date=_july)
+                _sm_eos.replenish_pool(self)
+                if _mn:
+                    self.staff_contract_news = (
+                        list(getattr(self, "staff_contract_news", None)
+                             or []) + [str(_m) for _m in _mn])
+            except Exception:
+                pass
             for _s in _retirees:
                 try:
                     for _t in self.teams:
@@ -8714,6 +8789,15 @@ class League:
             for team in self.teams:
                 team.salary_cap = new_cap
                 team._cap_season_year = int(self.season_year)
+        except Exception:
+            pass
+
+        # Club finances rollover (Item 4): archive each club's P&L,
+        # renew sponsorship/media, board sets fresh budgets from the
+        # new cap/market forecast, AI re-prices. Guarded.
+        try:
+            import club_finances as _cf_roll
+            _cf_roll.rollover_league(self, int(self.season_year))
         except Exception:
             pass
 
@@ -9085,6 +9169,15 @@ class League:
                 _rivs = getattr(self, "rivalries", None)
                 if isinstance(_rivs, list):
                     _opt(_rivs, player, from_team=None, to_team=team_obj)
+            except Exception:
+                pass
+            # Decision journal: ELC signing (homegrown milestone).
+            try:
+                import decision_journal as _dj
+                _dj.record_signing(
+                    self, team_obj, player, salary, int(years),
+                    season=int(season_year or 0),
+                    source='game_classes.finalize_elc_signing')
             except Exception:
                 pass
             return True

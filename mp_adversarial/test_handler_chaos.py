@@ -8,7 +8,11 @@ Run: python3 -m mp_adversarial.test_handler_chaos   (from repo root)
 """
 import copy
 import os
+import random
 import sys
+
+# Live handlers roll agent-acceptance RNG; seed for determinism.
+random.seed(int(os.environ.get('CHAOS_SEED', '4')))
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -47,8 +51,13 @@ ok, detail = apply(app, "sign_free_agent",
                     "salary": 2_000_000, "years": 2}, A)
 ACTION_COUNT["n"] += 1
 check("sign_free_agent applies", ok, detail)
-check("signed player on A's roster",
-      any(str(getattr(p, "id", "")) == fa0_id for p in team_a.roster), detail)
+# Live GameManager semantics (Item 10 rebind): a qualifying MP offer
+# is a bid with a consideration period, never an instant signing --
+# the player stays in the pool until he decides.
+check("offer filed, player not instantly signed",
+      fa0 in app.free_agent_pool
+      and not any(str(getattr(p, "id", "")) == fa0_id
+                  for p in team_a.roster), detail)
 check("B untouched by A's signing",
       other_team_untouched(app) == b_before)
 
