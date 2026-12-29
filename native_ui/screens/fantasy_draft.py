@@ -335,8 +335,11 @@ def _complete_draft(game, mgr):
         pass
     try:
         mgr.normalize_post_draft_rosters()
-    except Exception:
-        pass
+        mgr.enforce_salary_floor()
+    except Exception as e:
+        # Never silent: a swallowed failure here left every club
+        # floor-blocked on day 1 with no clue why.
+        print(f"[fantasy] post-draft normalize/floor failed: {e!r}")
     # Backstop: no club skates with letters after the draft.
     try:
         for t in (getattr(league, "teams", None) or []):
@@ -725,7 +728,10 @@ class FantasyDraftScreen(BaseScreen):
         for pos, label in _POS_PILLS:
             btn = QPushButton(label)
             btn.setCheckable(True)
-            btn.setProperty("pos", pos)
+            # NOT "pos": QWidget.pos is a built-in Qt property;
+            # property("pos") returns a QPoint, which filtered
+            # out every player ("No players match" on a full pool).
+            btn.setProperty("pos_filter", pos)
             btn.clicked.connect(self._on_filter_changed)
             self._pos_group.addButton(btn)
             flt.addWidget(btn)
@@ -797,7 +803,7 @@ class FantasyDraftScreen(BaseScreen):
 
     def _current_pos_filter(self):
         btn = self._pos_group.checkedButton()
-        return btn.property("pos") if btn is not None else ""
+        return btn.property("pos_filter") if btn is not None else ""
 
     def _on_filter_changed(self, *_args):
         st = self._state

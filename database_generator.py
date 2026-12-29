@@ -1056,11 +1056,16 @@ class DatabaseGenerator:
         Contracts come from the same 2026-market gates as everywhere
         else; the loop self-corrects when the dice come in hot or cold.
         Returns None if no target could be computed (caller falls back
-        to the classic path), or when the game starts with a fantasy
-        draft (even playing field -- the draft pool stays unshaped).
+        to the classic path).
+
+        Fantasy-draft starts use this too: skipping it left the draft
+        pool on classic-path contracts (~$30M/team payrolls vs a $78M
+        floor -- every club day-1 floor-blocked after the draft).
+        Cap-shaped pool = real salary scale to redistribute; the
+        even playing field comes from the snake order, not from
+        unshaped contracts. Dead-cap seeding is still skipped for
+        fantasy starts in game_manager.
         """
-        if getattr(self, "fantasy_draft_mode", False):
-            return None
         try:
             import real_cap_data as _rcd
             from salary_cap_system import DEFAULT_CAP as _CAP

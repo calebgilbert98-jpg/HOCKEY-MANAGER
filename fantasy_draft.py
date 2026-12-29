@@ -118,6 +118,15 @@ class FantasyDraftManager:
         # pending callback a no-op.
         self._auto_draft_gen = 0
         self._auto_draft_after_id = None
+        # Perf root fix (Chris live: draft "not working at all"):
+        # scoring rescanned every pick for every candidate on every
+        # AI pick -- O(pool x picks) per pick, ~1280 picks, UI frozen
+        # for minutes on Sim Rest / Advance. Incremental drafted-id
+        # set + overall cache; per-pick team context built once in
+        # make_ai_pick. Synthetic verification only ran ~30 picks to
+        # the user turn with cheap fake players, so it never showed.
+        self._drafted_ids = set()
+        self._ovr_cache = {}
         
         self.setup_draft_order()
         self.setup_draft_picks()
@@ -183,12 +192,31 @@ class FantasyDraftManager:
             
         debug_print(f"DEBUG: Generated unique draft strategies for {len(self.team_strategies)} teams")
                 
+    def _overall(self, player) -> float:
+        if not hasattr(self, "_ovr_cache"):
+            self._ovr_cache = {}
+        pid = getattr(player, "id", None)
+        if pid is not None and pid in self._ovr_cache:
+            return self._ovr_cache[pid]
+        try:
+            ovr = float(player.overall_rating())
+        except Exception:
+            ovr = 50.0
+        if pid is not None:
+            self._ovr_cache[pid] = ovr
+        return ovr
+
     def get_available_players(self) -> List[Player]:
         """Get all players not yet drafted"""
-        drafted_player_ids = {pick.player.id for pick in self.draft_picks if pick.player}
-        available_players = [p for p in self.all_players if p.id not in drafted_player_ids]
-        debug_print(f"DEBUG: get_available_players() - Total players: {len(self.all_players)}, Drafted IDs: {len(drafted_player_ids)}, Available: {len(available_players)}")
-        return available_players
+        # Resync once if picks were committed outside make_pick
+        # (loaded session / headless paths).
+        if not hasattr(self, "_drafted_ids"):
+            self._drafted_ids = set()
+        if len(self._drafted_ids) < self.current_pick:
+            self._drafted_ids = {pick.player.id for pick in self.draft_picks
+                                 if pick.player}
+        return [p for p in self.all_players
+                if p.id not in self._drafted_ids]
         
     def get_current_pick(self) -> Optional[DraftPick]:
         """Get the current draft pick"""
@@ -234,6 +262,9 @@ class FantasyDraftManager:
                     except Exception:
                         pass
                     self.current_pick += 1
+                    if not hasattr(self, "_drafted_ids"):
+                        self._drafted_ids = set()
+                    self._drafted_ids.add(actual_player.id)
                     debug_print(f"DEBUG: Successfully drafted {actual_player.full_name} for {current_pick.team.team_name}")
                     return True
                 else:
@@ -261,7 +292,8 @@ class FantasyDraftManager:
                 total += float(getattr(contract, 'salary', 0) or 0)
         return total
 
-    def _cap_pressure_factor(self, team: Team, player: Player) -> float:
+    def _cap_pressure_factor(self, team: Team, player: Player,
+                             ctx=None) -> float:
         """Soft cap-awareness for AI drafting.
 
         Projects the club's final payroll as committed salary + this
@@ -279,8 +311,12 @@ class FantasyDraftManager:
         if salary <= 0:
             return 1.0
         cap = float(getattr(team, 'salary_cap', 0) or 104_000_000)
-        committed = self._committed_cap(team)
-        picks_made = len(self._team_drafted_players(team))
+        if ctx is not None:
+            committed = ctx["committed"]
+            picks_made = ctx["picks_made"]
+        else:
+            committed = self._committed_cap(team)
+            picks_made = len(self._team_drafted_players(team))
         slots_left = max(0, self._CAP_CORE_SIZE - picks_made - 1)
         projected = committed + salary + self._DEPTH_FILL_RATE * slots_left
         if projected <= cap:
@@ -322,19 +358,19 @@ class FantasyDraftManager:
                 
         return needs
     
-    def calculate_player_draft_value(self, player: Player, team: Team, round_num: int) -> float:
+    def calculate_player_draft_value(self, player: Player, team: Team, round_num: int, ctx=None) -> float:
         """Calculate a player's value for a specific team at a specific point"""
         strategy = self.team_strategies.get(team.team_name)
         if not strategy:
-            return player.overall_rating()  # Fallback
-            
-        base_value = player.overall_rating()
+            return self._overall(player)  # Fallback
+
+        base_value = self._overall(player)
         
         # Age factor (-15 to +15 points)
         age_factor = self.calculate_age_value(player.age, strategy.youth_preference)
         
-        # Position need factor (0.5x to 2.0x multiplier)  
-        needs = self.analyze_team_needs(team)
+        # Position need factor (0.5x to 2.0x multiplier)
+        needs = ctx["needs"] if ctx is not None else self.analyze_team_needs(team)
         pos = player.primary_position.value
         need_multiplier = 1.0 + (needs.get(pos, 0.0) * strategy.needs_vs_bpa * 0.5)
         
@@ -348,19 +384,21 @@ class FantasyDraftManager:
             
         # Contract value factor - strategic element: value per dollar,
         # term flexibility, clause restrictions
-        contract_factor = self.calculate_contract_value(player, round_num)
+        contract_factor = self.calculate_contract_value(
+            player, round_num, ovr=base_value)
 
         # Cap-pressure factor: as the club's projected payroll approaches
         # the cap, expensive players are softly discounted so the AI
         # builds a balanced, affordable roster (never a hard block).
-        cap_factor = self._cap_pressure_factor(team, player)
+        cap_factor = self._cap_pressure_factor(team, player, ctx=ctx)
 
         # Combine all factors
         final_value = (base_value + age_factor) * need_multiplier * pos_weight * risk_factor * contract_factor * cap_factor
         
         return final_value
         
-    def calculate_contract_value(self, player: Player, round_num: int) -> float:
+    def calculate_contract_value(self, player: Player, round_num: int,
+                                 ovr=None) -> float:
         """Calculate contract value factor for strategic drafting"""
         if not hasattr(player, 'contract') or not player.contract:
             return 1.0  # Neutral if no contract info
@@ -370,7 +408,7 @@ class FantasyDraftManager:
         years = getattr(contract, 'years_remaining', 1)
         
         # Value per dollar calculation
-        overall = player.overall_rating()
+        overall = ovr if ovr is not None else self._overall(player)
         
         # Expected value per million dollars
         if salary > 0:
@@ -432,41 +470,213 @@ class FantasyDraftManager:
             penalty = (age - 29) * (youth_preference + 0.5) * 3
             return -penalty
     
+    # -- NHL14 fantasy-draft tool logic (~/workspace/fantasy-draft-server
+    # lib/cpu.js), adapted to Puck data. Caleb: logic should be
+    # basically identical to that tool. Mapping: snake order (already),
+    # market value = ovr + projected-peak blend + ceiling + youth -
+    # decline - goalie discount; need = quota-pace deficit; cap =
+    # surplus vs expected salary for value + affordability reserve;
+    # endgame quotas hard; weighted-random among top 5 within 3 pts;
+    # single-pass top-5 (tool measured 0.4s/1408 picks).
+    _REALISATION = {18: 0.75, 19: 0.72, 20: 0.68, 21: 0.64, 22: 0.60,
+                    23: 0.55, 24: 0.48, 25: 0.40, 26: 0.32, 27: 0.24,
+                    28: 0.17, 29: 0.11, 30: 0.07}
+    _GRADE_CAP = {"A+": 97, "A": 94, "A-": 92, "B+": 90, "B": 88,
+                  "B-": 86, "C+": 84, "C": 82, "C-": 80, "D+": 78,
+                  "D": 76, "D-": 74, "F": 70}
+
+    def _potential_proxy(self, player, ovr):
+        band = getattr(player, "potential_band", None)
+        if isinstance(band, dict) and band.get("mu"):
+            return float(band["mu"])
+        grade = str(getattr(player, "potential_grade", "") or "").upper()
+        if grade in self._GRADE_CAP:
+            return float(self._GRADE_CAP[grade])
+        pot = getattr(player, "potential", None)
+        return float(pot) if pot else ovr
+
+    @staticmethod
+    def _pos_group(player):
+        try:
+            nm = player.primary_position.name
+        except Exception:
+            return "F"
+        if nm == "GOALIE":
+            return "G"
+        if nm in ("LEFT_DEFENSE", "RIGHT_DEFENSE", "DEFENSE"):
+            return "D"
+        return "F"
+
+    @staticmethod
+    def _aav(player):
+        c = getattr(player, "contract", None)
+        if c is None:
+            return 0.0
+        hit = float(getattr(c, "salary", 0) or 0)
+        hit += float(getattr(c, "signing_bonus", 0) or 0)
+        hit -= float(getattr(player, "retained_amount", 0) or 0)
+        return max(0.0, hit)
+
+    def _quotas(self):
+        # Tool quotas scaled to Puck's 40-round org draft
+        # (tool 44 -> 26F/14D/4G; 30 -> 18F/9D/3G).
+        target = self.config.rounds
+        g = 2 if target <= 24 else 3 if target <= 36 else 4
+        d = round(4 + (14 - 4) * max(0, target - 15) / 29) if target > 15 else 4
+        return {"F": target - d - g, "D": d, "G": g}
+
     def make_ai_pick(self, team: Team) -> Optional[Player]:
-        """Make an intelligent AI draft pick for a team"""
-        available_players = self.get_available_players()
-        if not available_players:
-            return None
-            
+        """AI pick, NHL14-tool logic (see above). Single pass, top 5."""
+        available = self.get_available_players()
         current_pick = self.get_current_pick()
-        if not current_pick:
+        if not available or not current_pick:
             return None
-            
-        # Score all available players for this team
-        player_scores = {}
-        for player in available_players:
-            score = self.calculate_player_draft_value(
-                player, team, current_pick.round_num
-            )
-            player_scores[player] = score
-            
-        # Sort by score and add some randomness for realism
-        sorted_players = sorted(player_scores.items(), key=lambda x: x[1], reverse=True)
-        
-        # Select from top candidates with weighted randomness
-        num_candidates = min(8, len(sorted_players))  # Consider top 8 players
-        candidates = [player for player, score in sorted_players[:num_candidates]]
-        
-        # Weight selection towards higher-rated players but allow surprises
-        weights = [3.0, 2.5, 2.0, 1.5, 1.2, 1.0, 0.8, 0.6][:len(candidates)]
-        
-        selected_player = random.choices(candidates, weights=weights, k=1)[0]
-        
-        debug_print(f"DEBUG: {team.team_name} selects {selected_player.full_name} "
-              f"(OVR {selected_player.overall_rating()}, {selected_player.primary_position.value}) "
-              f"- Score: {player_scores[selected_player]:.1f}")
-              
-        return selected_player
+        target = self.config.rounds
+        team_picks = self._team_drafted_players(team)
+        picks_made = len(team_picks)
+        progress = picks_made / max(1, target)
+        quotas = self._quotas()
+        counts = {"F": 0, "D": 0, "G": 0}
+        for p in team_picks:
+            counts[self._pos_group(p)] += 1
+        committed = sum(self._aav(p) for p in team_picks)
+        cap = float(getattr(team, "salary_cap", 0) or 104_000_000)
+        cap_on = getattr(self.config, "salary_cap_enabled", True)
+        # Floor projection: top-23-by-ovr AAV + $3M per unfilled core
+        # slot (headless floor-guard basis, now in the shared path so
+        # native/headless/sim-rest all behave the same).
+        try:
+            from salary_cap_system import SALARY_CAP_FLOOR as _floor
+        except Exception:
+            _floor = 78_000_000
+        ranked = sorted(team_picks, key=self._overall, reverse=True)[:23]
+        floor_proj = (sum(self._aav(p) for p in ranked)
+                      + 1_500_000 * max(0, 23 - len(ranked)))
+        below_floor = cap_on and floor_proj < _floor + 1_000_000
+        # Endgame quotas: remaining picks <= total deficit -> deficit
+        # groups only (tool hard rule 2).
+        remaining = target - picks_made
+        deficits = {g: max(0, quotas[g] - counts[g]) for g in quotas}
+        endgame = remaining <= sum(deficits.values())
+        strategy = self.team_strategies.get(team.team_name)
+        youth_w = strategy.youth_preference if strategy else 0.5
+
+        from draft_engine import market_value, quota_need
+        def score(player):
+            ovr = self._overall(player)
+            age = int(getattr(player, "age", 27) or 27)
+            pot = self._potential_proxy(player, ovr)
+            grp = self._pos_group(player)
+            market = market_value(ovr, pot, age, grp, youth_w=youth_w)
+            need = quota_need(counts, quotas, picks_made, target, grp)
+            # Cap surplus vs expected salary for this market value.
+            sal_m = self._aav(player) / 1e6
+            cap_term = 0.0
+            if cap_on:
+                expected_m = max(0.775, (market - 68) * 0.55)
+                surplus_m = expected_m - sal_m
+                cap_term = max(-3.0, min(2.0,
+                                   surplus_m * (0.08 + 0.10 * progress)))
+                # Affordability reserve: $0.775M per remaining core
+                # slot must stay available (tool anti-blowout rule).
+                core_left = max(0, 23 - picks_made - 1)
+                if committed + sal_m * 1e6 > cap - 775_000 * core_left:
+                    cap_term -= 14.0
+                # Floor pressure: below projected floor, expensive
+                # core players are worth more, not less (the old
+                # value-hunting factor collapsed payrolls to ~$30M
+                # vs a $78M floor -- day-1 perma-blocker).
+                if below_floor and picks_made < 23:
+                    urgency = 0.45 if picks_made < 12 else 0.85
+                    cap_term += min(10.0, sal_m * urgency)
+            return market + need + cap_term
+
+        pool = available
+        if endgame:
+            forced = [p for p in pool if deficits[self._pos_group(p)] > 0]
+            if forced:
+                pool = forced
+        from draft_engine import weighted_top_choice
+        selected = weighted_top_choice(
+            ((score(p), p) for p in pool), progress=progress)
+        if selected is None:
+            return None
+        debug_print(f"DEBUG: {team.team_name} selects {selected.full_name}")
+        return selected
+
+
+    def enforce_salary_floor(self, floor=None, cap=None):
+        """Post-draft floor guarantee, shared native/headless.
+
+        Normalize keeps best-23 by ovr, shedding expensive vets, so
+        even a cap-shaped pool lands ~$70M vs the $78M floor and
+        every club is day-1 blocked. Swap highest-AAV org players
+        in for lowest-AAV roster players (same F/D/G group first,
+        never below 2 goalies, never over cap) until the floor
+        clears. Returns teams still below floor."""
+        if not getattr(self.config, "salary_cap_enabled", True):
+            return 0
+        if floor is None:
+            try:
+                from salary_cap_system import SALARY_CAP_FLOOR as floor
+            except Exception:
+                floor = 78_000_000
+        cap = cap or 104_000_000
+        below = 0
+        for team in self.teams:
+            roster = getattr(team, "roster", None) or []
+            org = []
+            for attr in ("ahl_roster", "prospects"):
+                lst = getattr(team, attr, None)
+                if isinstance(lst, list):
+                    org.extend((attr, p) for p in lst)
+            # Undrafted pool: expensive vets the AI passed on are
+            # free agents a real GM signs to clear the floor.
+            try:
+                org.extend((None, p)
+                           for p in self.get_available_players())
+            except Exception:
+                pass
+            def hit():
+                return sum(self._aav(p) for p in roster)
+            guard = 0
+            while hit() < floor and org and guard < 23:
+                guard += 1
+                org.sort(key=lambda ap: self._aav(ap[1]), reverse=True)
+                swapped = False
+                for attr, cand in list(org):
+                    if hit() - 775_000 + self._aav(cand) > cap:
+                        continue
+                    grp = self._pos_group(cand)
+                    outs = [p for p in roster
+                            if self._pos_group(p) == grp
+                            and self._aav(p) < self._aav(cand)]
+                    if not outs and grp != "G":
+                        outs = [p for p in roster
+                                if self._pos_group(p) != "G"
+                                and self._aav(p) < self._aav(cand)]
+                    if not outs:
+                        continue
+                    out = min(outs, key=self._aav)
+                    roster.remove(out)
+                    roster.append(cand)
+                    cand.team_name = team.team_name
+                    if attr is None:
+                        # Signed FA: no other club can sign him too.
+                        self._drafted_ids.add(cand.id)
+                    dest = attr or "ahl_roster"
+                    if attr is not None:
+                        getattr(team, attr).remove(cand)
+                    getattr(team, dest).append(out)
+                    org.remove((attr, cand))
+                    org.append((dest, out))
+                    swapped = True
+                    break
+                if not swapped:
+                    break
+            if hit() < floor:
+                below += 1
+        return below
 
     # Real NHL roster limit.
     NHL_ROSTER_MAX = 23
@@ -723,7 +933,16 @@ class FantasyDraftManager:
                     for p in (getattr(t, attr, None) or []):
                         try:
                             con = getattr(p, "contract", None)
-                            if con is not None and getattr(con, "cap_hit", 0):
+                            # Generated contracts carry salary/bonus
+                            # with cap_hit unset (0): checking cap_hit
+                            # alone overwrote EVERY drafted deal with
+                            # a cheap ovr-band contract, collapsing
+                            # pool payroll $3.67B -> $2.91B and
+                            # floor-blocking every club.
+                            if con is not None and (
+                                    getattr(con, "cap_hit", 0)
+                                    or getattr(con, "salary", 0)
+                                    or getattr(con, "signing_bonus", 0)):
                                 continue
                             try: o = p.overall_rating()
                             except: o = 70.0

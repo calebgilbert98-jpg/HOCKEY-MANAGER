@@ -1017,6 +1017,7 @@ class GameManager:
         # best 23 on the NHL roster, leftovers to AHL / prospects.
         try:
             mgr.normalize_post_draft_rosters()
+            mgr.enforce_salary_floor()
         except Exception as e:
             print(f"Roster normalization unavailable (non-fatal): {e}")
 

@@ -389,6 +389,7 @@ class SetupScreen(BaseScreen):
         self._tabs.addTab(self._tab_load, "Load Game")
         self._tabs.addTab(self._tab_mp, "Multiplayer")
         self._layout.addWidget(self._tabs, 1)
+        self._init_option_state()
 
         # Bottom action bar (always visible, like the HTML .setup-actions)
         bar = QHBoxLayout()
@@ -1950,6 +1951,54 @@ class SetupScreen(BaseScreen):
             self._progress.setGeometry(self.rect())
         except Exception:
             pass
+
+    # -- option state persistence -------------------------------------------
+    # Chris playtest: fantasy-draft checkbox unchecked itself on tab
+    # switch. The widget was the only holder of the choice, so any
+    # rebuild/recreate/refresh path that reset it lost the pick.
+    # Persist option checkboxes in a dict on the main window (survives
+    # tab switches, refresh, and SetupScreen recreation), sync on
+    # every toggle (presets/quick-start setChecked included), and
+    # re-apply on tab change.
+    _OPTION_ATTRS = ("_opt_fog", "_opt_fantasy", "_opt_cap", "_opt_inj",
+                     "_opt_morale", "_opt_no_pen", "_opt_composite")
+
+    def _option_state(self):
+        mw = self.main_window
+        state = getattr(mw, "_setup_option_state", None)
+        if state is None:
+            state = {}
+            try:
+                mw._setup_option_state = state
+            except Exception:
+                state = getattr(self, "_local_option_state", None)
+                if state is None:
+                    state = self._local_option_state = {}
+        return state
+
+    def _init_option_state(self):
+        state = self._option_state()
+        for attr in self._OPTION_ATTRS:
+            cb = getattr(self, attr, None)
+            if cb is None:
+                continue
+            if attr in state:
+                cb.setChecked(bool(state[attr]))
+            else:
+                state[attr] = cb.isChecked()
+            cb.toggled.connect(
+                lambda checked, a=attr: self._option_state().__setitem__(
+                    a, bool(checked)))
+        self._tabs.currentChanged.connect(
+            lambda _i: self._apply_option_state())
+
+    def _apply_option_state(self):
+        state = self._option_state()
+        for attr in self._OPTION_ATTRS:
+            cb = getattr(self, attr, None)
+            if cb is not None and attr in state:
+                if cb.isChecked() != bool(state[attr]):
+                    cb.setChecked(bool(state[attr]))
 
     # -- refresh -----------------------------------------------------------
     def refresh(self):

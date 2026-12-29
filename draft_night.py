@@ -485,8 +485,14 @@ def ai_select_prospect(team, available, team_board, needs, round_num,
         except Exception:
             base *= random.uniform(0.94, 1.06)
         scored.append((base, p))
-    scored.sort(key=lambda s: s[0], reverse=True)
-    selected = scored[0][1]
+    # Shared draft engine selection (NHL14 tool logic, Python port):
+    # weighted-random among top 5 within ~3% of best, same core the
+    # fantasy draft uses. Board/needs/scout scoring above unchanged.
+    from draft_engine import weighted_top_choice
+    _best = max(s for s, _p in scored)
+    selected = weighted_top_choice(
+        scored, progress=min(1.0, round_num / 7.0), rng=rng,
+        within=max(1.0, abs(_best) * 0.03)) or scored[0][1]
     # Reach / steal detection for the ticker
     try:
         idx = available.index(selected)
