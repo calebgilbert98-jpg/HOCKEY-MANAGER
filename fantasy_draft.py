@@ -832,6 +832,11 @@ class FantasyDraftManager:
         Previously every 40+ pick landed on the NHL roster, producing
         40-man rosters league-wide after a 40-round draft.
         """
+        for _attr in ("roster", "ahl_roster", "prospects"):
+            _lst = getattr(team, _attr, None)
+            if isinstance(_lst, list) and player in _lst:
+                return {"roster": "roster", "ahl_roster": "ahl",
+                        "prospects": "prospects"}[_attr]
         try:
             r = player.overall_rating()
         except Exception:
@@ -1190,6 +1195,8 @@ class FantasyDraftManager:
             'pool': pool,
             'drafted': drafted,
             'user_queue': list(getattr(self, 'user_queue', []) or []),
+            'pick_owners': [str(getattr(getattr(pk,'team',None),'team_name','') or '')
+                            for pk in (self.draft_picks or [])],
             'room_live_rounds': int(getattr(self, 'room_live_rounds', 23) or 23),
             'room_timer_seconds': int(getattr(self, 'room_timer_seconds', 0) or 0),
             'gm_difficulty': str(getattr(self, 'gm_difficulty', 'Normal') or 'Normal'),
@@ -1346,6 +1353,11 @@ class FantasyDraftManager:
                     round_num=round_num, pick_num=pick_in_round,
                     overall_pick=overall, team=team))
                 overall += 1
+        # Traded future-pick ownership (old journals: serpentine default)
+        _owners = state.get('pick_owners') or []
+        for _i, _pk in enumerate(mgr.draft_picks):
+            if _i < len(_owners) and _owners[_i] in teams_by_name:
+                _pk.team = teams_by_name[_owners[_i]]
         by_overall = {p['overall']: p for p in (state.get('picks') or [])
                       if isinstance(p, dict)}
         drafted_ids = set()
@@ -1380,6 +1392,12 @@ class FantasyDraftManager:
             mgr.current_pick = 0
         mgr.current_pick = max(0, min(mgr.current_pick,
                                       len(mgr.draft_picks)))
+        # Never trust a journal pointer past a hole: current is the
+        # first empty slot (undo/corrupt saves can't skip picks).
+        _first_empty = next((i for i, pk in enumerate(mgr.draft_picks)
+                             if pk.player is None), len(mgr.draft_picks))
+        mgr.current_pick = _first_empty
+        mgr._drafted_ids = set(drafted_ids); mgr._ovr_cache = {}
         return mgr
 
 

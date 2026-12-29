@@ -203,6 +203,7 @@ def _get_manager(game, create=False):
 def _collect_players(nhl_teams, gm):
     """Every NHL/AHL/prospect player becomes draftable."""
     all_players = []
+    _seen_ids = set()
     for team in nhl_teams or []:
         team_players = []
         for attr in ("roster", "ahl_roster", "prospects"):
@@ -213,6 +214,10 @@ def _collect_players(nhl_teams, gm):
         for player in team_players:
             try:
                 if hasattr(player, "full_name"):
+                    _pid = getattr(player, "id", id(player))
+                    if _pid in _seen_ids:
+                        continue
+                    _seen_ids.add(_pid)
                     player.former_team = getattr(team, "team_name", "")
                     all_players.append(player)
             except Exception:
@@ -552,6 +557,13 @@ def set_room_setting(game, key, value):
     return ""
 
 
+def set_projected_team(game, team_name):
+    mgr, _ = _get_manager(game, create=False)
+    if mgr is not None:
+        mgr.proj_team_name = str(team_name or "")
+    return ""
+
+
 def queue_action(game, action, player_id):
     mgr, _ = _get_manager(game, create=False)
     if mgr is None:
@@ -569,6 +581,9 @@ def auto_pick_user(game):
     mgr, _ = _get_manager(game, create=False)
     if mgr is None:
         return "No active draft."
+    cur = mgr.get_current_pick()
+    if cur is None or not _same_team(cur.team, getattr(mgr, "user_team", None)):
+        return "Not your pick."
     queued = mgr.queue_players()
     if queued:
         return make_fantasy_pick(game, str(getattr(queued[0], "id", "")))
@@ -610,15 +625,17 @@ def trade_pick_swap(game, target_overall):
     mgr, _ = _get_manager(game, create=False)
     if mgr is None: return "No active draft."
     picks = mgr.draft_picks or []
-    mine = next((pk for pk in picks[mgr.current_pick:]
+    # Never trade the pick on the clock: swapping it stalls the AI
+    # chain (no run triggered) and steals the turn mid-decision.
+    mine = next((pk for pk in picks[mgr.current_pick + 1:]
                  if _same_team(pk.team, mgr.user_team) and not pk.player), None)
-    target = next((pk for pk in picks[mgr.current_pick:]
+    target = next((pk for pk in picks[mgr.current_pick + 1:]
                    if pk.overall_pick == int(target_overall) and not pk.player
                    and not _same_team(pk.team, mgr.user_team)), None)
     if mine is None or target is None: return "Pick not available to trade."
     val = lambda o: 1000.0 / (o ** 0.7)
-    # AI gives up target, receives mine; accepts if not losing >15%
-    if val(mine.overall_pick) < 0.85 * val(target.overall_pick):
+    # AI accepts only near-even value (3%): 15% allowed repeated climb arbitrage
+    if val(mine.overall_pick) < 0.97 * val(target.overall_pick):
         return f"{target.team.team_name} rejects: pick value too far apart."
     mine.team, target.team = target.team, mine.team
     return ""
@@ -786,14 +803,19 @@ def get_fantasy_status(game):
                         "lines":{k:[_pd(pl) if pl else None for pl in v] for k,v in pr["lines"].items()},
                         "extras":[_pd(pl) for pl in pr["extras"]],
                         "roster":[_pd(pl) for pl in pr["roster"]]}
-            status["rosters"]=[_proj(t) for t in (getattr(mgr,"teams",[]) or [])]
+            _teams=list(getattr(mgr,"teams",[]) or [])
+            status["roster_teams"]=[getattr(t,"team_name","?") for t in _teams]
+            _sel=getattr(mgr,"proj_team_name",None) or uname
+            _sel_team=next((t for t in _teams if getattr(t,"team_name","")==_sel), user_team)
+            status["projected"]=_proj(_sel_team) if _sel_team else {}
+            status["rosters"]=[status["projected"]] if status["projected"] else []
             status["needs"] = {"counts": counts, "quotas": mgr._quotas(),
                                "committed": int(sum(mgr._aav(pl) for pl in mine_pl)),
                                "cap": int(getattr(user_team, "salary_cap", 0) or 104_000_000)}
         except Exception:
             status["queue"] = []; status["settings"] = draft_settings(game)
             status["assistant"] = []
-            status["board"] = []; status["needs"] = {}; status["rosters"] = []
+            status["board"] = []; status["needs"] = {}; status["rosters"] = []; status["projected"] = {}; status["roster_teams"] = []
         return status
     except Exception:
         return {"active": False, "pending": False}
@@ -861,21 +883,21 @@ class FantasyDraftScreen(BaseScreen):
         self._controls_wrap = QWidget()
         cl = QHBoxLayout(self._controls_wrap)
         cl.setContentsMargins(0, 0, 0, 0)
-        self._btn_advance = QPushButton("Advance to My Pick")
+        self._btn_advance = QPushButton("Advance")
         self._btn_advance.clicked.connect(
             lambda: self._on_advance(False))
         cl.addWidget(self._btn_advance)
-        self._btn_sim_rest = QPushButton("Sim Rest of Draft")
+        self._btn_sim_rest = QPushButton("Sim Rest")
         self._btn_sim_rest.clicked.connect(
             lambda: self._on_advance(True))
         cl.addWidget(self._btn_sim_rest)
-        self._btn_auto = QPushButton("Auto-pick (Queue / Assistant)")
+        self._btn_auto = QPushButton("Auto-pick")
         self._btn_auto.clicked.connect(self._on_auto)
         cl.addWidget(self._btn_auto)
-        self._btn_undo = QPushButton("Undo My Last Pick")
+        self._btn_undo = QPushButton("Undo Pick")
         self._btn_undo.clicked.connect(self._on_undo)
         cl.addWidget(self._btn_undo)
-        self._btn_leave = QPushButton("Leave Draft")
+        self._btn_leave = QPushButton("Leave")
         self._btn_leave.setToolTip(
             "Draft stays saved; return any time from Transactions")
         self._btn_leave.clicked.connect(lambda: self._navigate("hub"))
@@ -968,7 +990,7 @@ class FantasyDraftScreen(BaseScreen):
         proj_tab=QWidget(); pl_lay=QVBoxLayout(proj_tab)
         pl_lay.setContentsMargins(4,4,4,4)
         self._proj_team=QComboBox()
-        self._proj_team.currentIndexChanged.connect(lambda *_: self._render_projected(self._state or {}))
+        self._proj_team.currentIndexChanged.connect(lambda *_: (set_projected_team(self.game, self._proj_team.currentText()), self.refresh()))
         pl_lay.addWidget(self._proj_team)
         self._proj_scroll=QScrollArea(); self._proj_scroll.setWidgetResizable(True)
         self._proj_inner=QWidget(); self._proj_list=QVBoxLayout(self._proj_inner)
@@ -1310,9 +1332,8 @@ class FantasyDraftScreen(BaseScreen):
 
     def _render_projected(self, st):
         if not hasattr(self,"_proj_list"): return
-        rosters=st.get("rosters") or []
-        # populate selector once / preserve choice
-        names=[r.get("team") for r in rosters]
+        rosters=[st.get("projected")] if st.get("projected") else []
+        names=st.get("roster_teams") or [r.get("team") for r in rosters]
         if [self._proj_team.itemText(i) for i in range(self._proj_team.count())]!=names:
             cur=self._proj_team.currentText()
             self._proj_team.blockSignals(True); self._proj_team.clear()
@@ -1326,7 +1347,7 @@ class FantasyDraftScreen(BaseScreen):
         self._clear(self._proj_list)
         if not rosters:
             self._proj_list.addWidget(self._empty_note("No drafted players yet.")); return
-        r=next((x for x in rosters if x.get("team")==self._proj_team.currentText()), rosters[0])
+        r=rosters[0]
         def fmt(pl):
             return "—" if not pl else f"{pl.get('name')} ({pl.get('position')} {int(pl.get('overall') or 0)})"
         c=r.get("counts") or {}; q=r.get("quotas") or {}

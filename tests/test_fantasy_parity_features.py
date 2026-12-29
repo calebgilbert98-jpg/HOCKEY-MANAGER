@@ -44,6 +44,13 @@ def test_queue_assistant_board():
     pr=mgr.projected_lines(mgr.draft_picks[0].team)
     assert pr["picks"]==1 and pr["roster"]
     assert set(pr["lines"])>={"F1","F4","D1","D3","G","PP1","PP2","PK1","PK2"}
+    # adversarial: traded future ownership rides journal; assign dedupes
+    mgr.draft_picks[-1].team=teams[1]
+    st2=mgr.to_state_dict(lambda p: {"id":p.id})
+    assert st2["pick_owners"][-1]==teams[1].team_name
+    pl=mgr.get_available_players()[0]
+    mgr.assign_drafted_player(teams[0],pl); mgr.assign_drafted_player(teams[0],pl)
+    assert sum(pl in (getattr(teams[0],a,[]) or []) for a in ("roster","ahl_roster","prospects"))==1
     print("parity queue/assistant PASS", [r[1].full_name for r in recs])
 
 if __name__=="__main__":
