@@ -339,14 +339,29 @@ class SpatialHockeySim:
         for side, team in (("home", self.home_team), ("away", self.away_team)):
             roster = self._roster(team)
             lineup = getattr(team, "lineup", None) or {}
+            def eligible(p):
+                # Dress guard (watched-injuries lane): same eligibility
+                # bulk/quick apply -- injured, IR/LTIR, suspended and
+                # season-ineligible players cannot dress watched.
+                return (not getattr(p, "is_injured", False)
+                        and not (getattr(p, "suspension_games_remaining", 0)
+                                 or 0)
+                        and not getattr(p, "season_ineligible", False)
+                        and str(getattr(p, "ir_status", "None") or "None")
+                        not in ("IR", "LTIR"))
             def slot(key):
                 p = lineup.get(key) if isinstance(lineup, dict) else None
-                return p if p is not None and hasattr(p, "id") or isinstance(p, dict) else None
-            fwds = sorted([p for p in roster if _pos(p) in ("LW","C","RW","F")],
+                if p is None or not eligible(p):
+                    return None
+                return p if hasattr(p, "id") or isinstance(p, dict) else None
+            fwds = sorted([p for p in roster if eligible(p)
+                           and _pos(p) in ("LW","C","RW","F")],
                           key=lambda p: -_attr(p,"overall","rating"))
-            defs = sorted([p for p in roster if _pos(p) in ("LD","RD","D")],
+            defs = sorted([p for p in roster if eligible(p)
+                           and _pos(p) in ("LD","RD","D")],
                           key=lambda p: -_attr(p,"overall","rating"))
-            gls = sorted([p for p in roster if _pos(p) == "G"],
+            gls = sorted([p for p in roster if eligible(p)
+                          and _pos(p) == "G"],
                          key=lambda p: -_attr(p,"overall","rating"))
             used = set()
             def pick(p, pool):
@@ -2998,6 +3013,51 @@ class SpatialHockeySim:
                 "spread_x_ft": self._spread_x/n,
                 "spread_y_ft": self._spread_y/n}
 
+    def _roll_watched_injuries(self):
+        """Watched-game injuries via the ONE shared injury decision.
+
+        Spatial has no hit-injury conversion path, so like the quick
+        engines the general roll carries the full grounded load
+        (injury_data.QUICK_ENGINE_GENERAL_RATE = 0.31/team-game, the
+        bulk rate). Victim is drawn from dressed players only;
+        apply_injury writes the same flags/history/long-term ledger
+        bulk writes -- no parallel system. Idempotent; exhibitions
+        (record_stats=False) never sideline anyone.
+        """
+        if getattr(self, "_injuries_rolled", False):
+            return []
+        self._injuries_rolled = True
+        if not self.record_stats:
+            return []
+        import types as _types
+        import injury_data as _inj
+        out = []
+        for side, team in (("home", self.home_team),
+                           ("away", self.away_team)):
+            dressed, seen = [], set()
+            for a in self.agents:
+                if a.side == side and id(a.player) not in seen:
+                    seen.add(id(a.player)); dressed.append(a.player)
+            if not dressed:
+                continue
+            shim = _types.SimpleNamespace(roster=dressed)
+            victim, spec = _inj.roll_general_injury(
+                shim, base_prob=_inj.QUICK_ENGINE_GENERAL_RATE)
+            if victim is None or spec is None:
+                continue
+            games = _inj.apply_injury(victim, spec, team=team)
+            entry = {"player": victim, "event": "Injury",
+                     "details": f"{spec.get('type')} ({games} games)"}
+            self.notable_events.append(entry)
+            self.game_log.append(
+                f"INJURY: {_name(victim)} ({spec.get('type', 'injury')}, "
+                f"~{games} games)")
+            self._emit("injury", player=victim,
+                       team=self._team_name(side),
+                       injury_type=spec.get("type", "injury"),
+                       games=games)
+            out.append(entry)
+        return out
     def run_game(self, max_t=None):
         if max_t is None:
             max_t = 20000.0 if self.is_playoff else 4300.0
@@ -3008,7 +3068,13 @@ class SpatialHockeySim:
                 self.done = True
         if self.home_score == self.away_score and not self.is_playoff:
             self._shootout()
+        # Only a completed game injures anyone: a max_t-truncated
+        # probe game (period 3, clock left) must not sideline players.
+        _completed = (self.period >= 4
+                      or (self.period == 3 and self.clock <= 0))
         self.done = True
+        if _completed:
+            self._roll_watched_injuries()
         if _contract is not None:
             _contract.sync_canonical_stats(self, "spatial")
         return self.result()
@@ -3070,6 +3136,7 @@ class SpatialHockeySim:
             _time.sleep(0.01)
         if self.home_score == self.away_score and not self.is_playoff:
             self._shootout()
+        self._roll_watched_injuries()
         if _contract is not None:
             _contract.sync_canonical_stats(self, "spatial")
         if self.record_stats: self._flush_season_stats()
