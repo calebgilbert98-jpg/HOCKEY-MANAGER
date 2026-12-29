@@ -3010,7 +3010,32 @@ NHL League Office""",
             if _terms and (_terms.get("frozen")
                            or _terms.get("approval_required")):
                 _mult = float(_terms.get("spending_multiplier", 1.0))
-                _exempt = salary <= min_salary
+                # Floor compliance overrides the board: the floor is a
+                # hard league rule and the day can't advance under it,
+                # so a frozen board approving only league-minimum
+                # fillers deadlocked a club short by more than its open
+                # roster spots could fill at the minimum (Chris
+                # playtest) -- it could neither sign to the floor nor
+                # play games to win the board back. A signing that
+                # closes the shortfall (one minimum of overshoot for
+                # the roster spot it takes) is league-mandated, not
+                # discretionary spending; anything beyond that still
+                # needs the board. Extensions don't count: a pending
+                # extension doesn't raise this season's payroll.
+                _floor_short = 0
+                if not extension:
+                    try:
+                        from salary_cap_system import cap_breakdown as _cbd
+                        _bd = _cbd(_team)
+                        if _bd.get("under_floor"):
+                            _floor_short = max(
+                                0, int(_bd.get("floor", 0))
+                                - int(_bd.get("total", 0)))
+                    except Exception:
+                        _floor_short = 0
+                _floor_max = _floor_short + min_salary
+                _exempt = salary <= min_salary or (
+                    _floor_short > 0 and salary <= _floor_max)
                 if extension and not _exempt:
                     try:
                         from salary_cap_system import player_aav as _paav_b
@@ -3019,15 +3044,22 @@ NHL League Office""",
                         _exempt = False
                 if not _exempt:
                     _conf = getattr(_board, "confidence", 0)
+                    _floor_hint = (
+                        f" The club is ${_floor_short:,} under the "
+                        f"salary floor, so a signing up to "
+                        f"${_floor_max:,} AAV is approved for floor "
+                        "compliance." if _floor_short > 0 else "")
                     if _terms.get("frozen"):
                         return False, (
                             "The board has frozen spending (confidence "
                             f"{_conf:.0f}/100): no new contract above "
                             f"the ${min_salary:,} league minimum will "
-                            "be approved. Win back the board first.")
+                            "be approved. Win back the board first."
+                            + _floor_hint)
                     if _mult < 1.0:
                         _approved = max(int(_ceiling * _mult),
-                                        _charge + min_salary)
+                                        _charge + min_salary,
+                                        _charge + _floor_max)
                         if _charge + salary > _approved:
                             return False, (
                                 "The board has cut the approved budget "
@@ -3035,14 +3067,15 @@ NHL League Office""",
                                 f"{_conf:.0f}/100): this deal takes the "
                                 f"club to ${_charge + salary:,}, over "
                                 f"the ${_approved:,} board-approved "
-                                "ceiling.")
+                                "ceiling." + _floor_hint)
                     elif salary > 0.15 * _live_cap:
                         return False, (
                             "Board approval required (confidence "
                             f"{_conf:.0f}/100) and refused for a "
                             f"marquee ${salary:,} AAV -- over 15% of "
                             "the cap. A smaller deal, or a stronger "
-                            "board position, gets approved.")
+                            "board position, gets approved."
+                            + _floor_hint)
 
         # Draft lock: a draft-eligible player can't be signed as a free
         # agent -- that would sidestep the draft. Extensions (already under
