@@ -3016,6 +3016,12 @@ class GameSim:
                 player.stats.saves += stats.get('saves', 0)
                 player.stats.shots_against += stats.get('shots_against', 0)
                 player.stats.goals_against += stats.get('goals_against', 0)
+                _toi = float(stats.get('time_on_ice', 0) or 0)
+                player.stats.minutes_played = float(
+                    getattr(player.stats, 'minutes_played', 0.0) or 0.0) \
+                    + (_toi / 60.0 if _toi > 0 else
+                       (65.0 if getattr(self, 'went_to_overtime', False)
+                        else 60.0))
                 # Recalculate SV% now that saves/shots_against changed
                 player.stats._update_goalie_stats()
             except Exception:
@@ -3042,11 +3048,17 @@ class GameSim:
                             (not is_home and self.away_score > self.home_score)
                 goalie_lost = (is_home and self.home_score < self.away_score) or \
                              (not is_home and self.away_score < self.home_score)
-                if goalie_won:
-                    player.stats.wins += 1
-                elif goalie_lost:
-                    player.stats.losses += 1
-                player.stats._update_goalie_stats()
+                if goalie_won or goalie_lost:
+                    from game_classes import (
+                        record_goalie_decision as _rgd_gs,
+                        sync_player_stat_mirrors as _sync_gs2)
+                    _rgd_gs(player.stats, goalie_won,
+                            went_ot=bool(getattr(
+                                self, 'went_to_overtime', False)),
+                            is_playoff=bool(getattr(
+                                self, 'is_playoff', False)))
+                    player.stats._update_goalie_stats()
+                    _sync_gs2(player)
             except Exception:
                 pass
         

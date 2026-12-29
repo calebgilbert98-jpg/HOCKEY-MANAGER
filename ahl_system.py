@@ -124,6 +124,7 @@ def _goalie_game(player, ledger):
     saves = min(shots_against, int(round(shots_against * svp)))
     goals_against = shots_against - saves
     ledger.games_played += 1
+    ledger.minutes_played = float(getattr(ledger,'minutes_played',0.0) or 0.0) + 60.0
     ledger.shots_against += shots_against
     ledger.saves += saves
     ledger.goals_against += goals_against

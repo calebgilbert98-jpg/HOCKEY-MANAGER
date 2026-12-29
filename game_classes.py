@@ -325,7 +325,9 @@ class PlayerStats:
     games_played: int = 0
     shots_against: int = 0  # For goalies: total shots faced
     wins: int = 0  # Goalie wins
-    losses: int = 0  # Goalie losses (incl. OTL?)
+    losses: int = 0  # Goalie regulation losses (OTL separate, NHL record)
+    ot_losses: int = 0  # Goalie overtime/shootout losses
+    minutes_played: float = 0.0  # Goalie minutes (GAA denominator)
     goals_against: int = 0  # Goalie goals against
     shutouts: int = 0  # Goalie shutouts
     save_percentage: float = 0.0  # 0-1 decimal
@@ -359,15 +361,49 @@ class PlayerStats:
     def penalty_minutes(self, value) -> None:
         self.penalties_in_minutes = int(value or 0)
 
+    @property
+    def goals_against_average(self) -> float:
+        # Alias: profile screens read this spelling; it was never a
+        # field, so GAA showed 0.00 there forever.
+        return float(getattr(self, "goals_against_avg", 0.0) or 0.0)
+
+    @property
+    def otl(self) -> int:
+        return int(getattr(self, "ot_losses", 0) or 0)
+
     def _update_goalie_stats(self):
-        """Update calculated goalie statistics (SV% as 0-1 decimal, GAA)."""
+        """Update calculated goalie statistics (SV% as 0-1 decimal, GAA).
+
+        GAA = GA*60/minutes when minutes are tracked (all generators
+        now write them); legacy sheets without minutes fall back to
+        GA per decision, decisions including OTL.
+        """
         if self.shots_against > 0:
             self.save_percentage = self.saves / self.shots_against
         else:
             self.save_percentage = 0.0
+        mins = float(getattr(self, "minutes_played", 0.0) or 0.0)
+        if mins > 0:
+            self.goals_against_avg = self.goals_against * 60.0 / mins
+        else:
+            games = max(self.wins + self.losses
+                        + int(getattr(self, "ot_losses", 0) or 0), 1)
+            self.goals_against_avg = self.goals_against / games
 
-        games = max(self.wins + self.losses, 1)
-        self.goals_against_avg = self.goals_against / games
+
+def record_goalie_decision(stats, won, went_ot=False, is_playoff=False):
+    """Book one goalie decision NHL-style: W, regulation L, or OTL
+    (OT/shootout loss, regular season only). Returns 'W'/'L'/'OTL'.
+    Every generator routes through here so W+L+OTL sums to decisions
+    on all paths (OTL was previously folded into losses/dropped)."""
+    if won:
+        stats.wins = int(getattr(stats, "wins", 0) or 0) + 1
+        return "W"
+    if went_ot and not is_playoff:
+        stats.ot_losses = int(getattr(stats, "ot_losses", 0) or 0) + 1
+        return "OTL"
+    stats.losses = int(getattr(stats, "losses", 0) or 0) + 1
+    return "L"
 
 
 def sync_player_stat_mirrors(player) -> None:
@@ -384,6 +420,18 @@ def sync_player_stat_mirrors(player) -> None:
         player.plus_minus = int(getattr(st, "plus_minus", 0) or 0)
         player.penalty_minutes = int(
             getattr(st, "penalties_in_minutes", 0) or 0)
+        # Goalie flat mirrors: free-agent/profile screens read
+        # player.goals_against_avg / wins / save_percentage, which
+        # engines never wrote (stats.* only) -- permanent 0.00 GAA.
+        for _f in ("wins", "losses", "ot_losses", "shutouts", "saves",
+                   "goals_against", "shots_against"):
+            setattr(player, _f, int(getattr(st, _f, 0) or 0))
+        player.minutes_played = float(
+            getattr(st, "minutes_played", 0.0) or 0.0)
+        player.save_percentage = float(
+            getattr(st, "save_percentage", 0.0) or 0.0)
+        player.goals_against_avg = float(
+            getattr(st, "goals_against_avg", 0.0) or 0.0)
     except Exception:
         pass
 
@@ -1027,6 +1075,8 @@ class Player:
     # Goalie specific season stats
     wins: int = 0
     losses: int = 0
+    ot_losses: int = 0
+    minutes_played: float = 0.0
     save_percentage: float = 0.000
     goals_against_avg: float = 0.00
     shutouts: int = 0
@@ -1045,6 +1095,8 @@ class Player:
     # Goalie career stats
     career_wins: int = 0
     career_losses: int = 0
+    career_ot_losses: int = 0
+    career_minutes_played: float = 0.0
     career_shutouts: int = 0
     career_saves: int = 0
     career_goals_against: int = 0
@@ -2173,8 +2225,13 @@ class Player:
         else:
             self.save_percentage = 0.0
             
-        games = max(self.wins + self.losses, 1)
-        self.goals_against_avg = self.goals_against / games
+        mins = float(getattr(self, "minutes_played", 0.0) or 0.0)
+        if mins > 0:
+            self.goals_against_avg = self.goals_against * 60.0 / mins
+        else:
+            games = max(self.wins + self.losses
+                        + int(getattr(self, "ot_losses", 0) or 0), 1)
+            self.goals_against_avg = self.goals_against / games
     
     def reset_season_stats(self):
         """Reset season statistics for a new season"""
@@ -2199,6 +2256,8 @@ class Player:
         self.shots = 0
         self.wins = 0
         self.losses = 0
+        self.ot_losses = 0
+        self.minutes_played = 0.0
         self.shutouts = 0
         self.saves = 0
         self.goals_against = 0

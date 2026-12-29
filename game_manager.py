@@ -9700,7 +9700,7 @@ NHL League Office""",
         self._apply_stats_from_events(
             notable_events, home_team, away_team, sim_engine,
             stats_from_events, game_stats, winner, home_score,
-            away_score, preseason)
+            away_score, preseason, went_ot=bool(went_to_ot))
 
         # Strip the internal _def_roll bookkeeping (used above to sync
         # season totals with the per-game box score) before storing.
@@ -10053,7 +10053,8 @@ NHL League Office""",
 
     def _apply_stats_from_events(self, notable_events, home_team, away_team,
                                    sim_engine, stats_from_events, game_stats,
-                                   winner, home_score, away_score, preseason):
+                                   winner, home_score, away_score, preseason,
+                                   went_ot=False):
         """Apply event-derived player stats (R21 split).
 
         Pure move of the two `if stats_from_events:` blocks out of
@@ -10068,9 +10069,30 @@ NHL League Office""",
 
             # Identify starting goalies for save tracking
             def get_starting_goalie(team):
+                # Actual starter: lineup G1 when eligible, else best
+                # eligible goalie. Roster order credited injured
+                # starters and never let a returning #1 reclaim.
+                def _elig(p):
+                    return (not getattr(p, 'is_injured', False)
+                            and not (getattr(p, 'suspension_games_remaining', 0) or 0)
+                            and str(getattr(p, 'ir_status', 'None') or 'None')
+                            not in ('IR', 'LTIR'))
                 goalies = [p for p in team.roster
-                          if getattr(p, 'primary_position', None) and p.primary_position.name == "GOALIE"]
-                return goalies[0] if goalies else None
+                           if getattr(p, 'primary_position', None)
+                           and p.primary_position.name == "GOALIE"
+                           and _elig(p)]
+                if not goalies:
+                    return None
+                _g1 = (getattr(team, 'lineup', None) or {}).get('G1') \
+                    if isinstance(getattr(team, 'lineup', None), dict) else None
+                if _g1 is not None and _g1 in goalies:
+                    # Healthy clear #1 reclaims from a stand-in G1.
+                    _best = max(goalies, key=lambda p: p.overall_rating())
+                    if _best is not _g1 and _best.overall_rating() \
+                            >= _g1.overall_rating() + 3:
+                        return _best
+                    return _g1
+                return max(goalies, key=lambda p: p.overall_rating())
 
             home_goalie = get_starting_goalie(home_team)
             away_goalie = get_starting_goalie(away_team)
@@ -10191,10 +10213,12 @@ NHL League Office""",
                     _g = get_starting_goalie(_team)
                     if _g is None:
                         continue
-                    if _won:
-                        _g.stats.wins += 1
-                    else:
-                        _g.stats.losses += 1
+                    from game_classes import (
+                        record_goalie_decision as _rgd_ev)
+                    _rgd_ev(_g.stats, _won, went_ot=bool(went_ot))
+                    _g.stats.minutes_played = float(
+                        getattr(_g.stats, 'minutes_played', 0.0) or 0.0) \
+                        + (65.0 if went_ot else 60.0)
                     if _opp_score == 0:
                         _g.stats.shutouts += 1
             # Defensive record: the per-game roll already happened once in
@@ -10268,6 +10292,16 @@ NHL League Office""",
                         continue
                     _opp.stats.saves += 1
                     _opp.stats.shots_against += 1
+            except Exception:
+                pass
+            # Recompute GAA/SV% + flat mirrors (events path wrote raw
+            # saves/GA only; derived stats stayed 0.00).
+            try:
+                from game_classes import sync_player_stat_mirrors as _sync_ev
+                for _g in (home_goalie, away_goalie):
+                    if _g is not None:
+                        _g.stats._update_goalie_stats()
+                        _sync_ev(_g)
             except Exception:
                 pass
 
@@ -18806,14 +18840,20 @@ NHL League Office""",
             _pp[team.team_name]['shots_against'] = shots_against
             starting_goalie.stats.goals_against += opp_goals
             starting_goalie.stats.games_played += 1
-            # Note: wins/losses/shutouts tracked elsewhere or via add_game_stats if available
-            if hasattr(starting_goalie.stats, 'wins'):
-                if won:
-                    starting_goalie.stats.wins += 1
-                else:
-                    starting_goalie.stats.losses += 1
-                if shutout:
-                    starting_goalie.stats.shutouts += 1
+            # Minutes + NHL decision (OTL separate) + recompute:
+            # bulk never called _update_goalie_stats, so GAA/SV%
+            # stayed 0.00 on every bulk-simmed goalie.
+            starting_goalie.stats.minutes_played = float(
+                getattr(starting_goalie.stats, 'minutes_played', 0.0)
+                or 0.0) + (65.0 if ot_winner_name else 60.0)
+            from game_classes import (record_goalie_decision as _rgd_lw,
+                                      sync_player_stat_mirrors as _sync_lw)
+            _rgd_lw(starting_goalie.stats, won,
+                    went_ot=bool(ot_winner_name))
+            if shutout:
+                starting_goalie.stats.shutouts += 1
+            starting_goalie.stats._update_goalie_stats()
+            _sync_lw(starting_goalie)
             
             self._check_player_records(starting_goalie)
             

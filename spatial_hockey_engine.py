@@ -384,6 +384,14 @@ class SpatialHockeySim:
                     if p is not None: unit.append(self._mk(p, side, role, ln))
                 self.units[side][f"D{ln}"] = unit
             g = pick(slot("G1"), gls)
+            # Healthy clear #1 reclaims the net from a stand-in who
+            # held G1 during his injury (close tandems keep the
+            # user's slot). Without this the returning starter
+            # never started again watched.
+            if g is not None and gls and gls[0] is not g and \
+                    _attr(gls[0], "overall", "rating") >= \
+                    _attr(g, "overall", "rating") + 3:
+                used.discard(id(g)); used.add(id(gls[0])); g = gls[0]
             self.goalies[side] = self._mk(g, side, "G", 1) if g is not None else None
             # Dressed backup: a real agent with a canonical stat line
             # (bulk dresses 40, spatial dressed 38 -- lane A), off ice
@@ -3216,10 +3224,18 @@ class SpatialHockeySim:
                         else self.home_score
                     my_goals = self.home_score if a.side == "home" \
                         else self.away_score
+                    st.minutes_played = float(
+                        getattr(st, "minutes_played", 0.0) or 0.0) \
+                        + float(getattr(a, "toi", 0.0) or 0.0) / 60.0
                     if a.pid in dressed and \
                             decision_pid.get(a.side) == a.pid:
-                        if my_goals > opp_goals: st.wins += 1
-                        else: st.losses += 1
+                        from game_classes import (
+                            record_goalie_decision as _rgd_sp)
+                        _rgd_sp(st, my_goals > opp_goals,
+                                went_ot=(self.period > 3
+                                         or self._so_winner is not None),
+                                is_playoff=bool(getattr(
+                                    self, "is_playoff", False)))
                     # Individual shutout only for a complete game:
                     # a combined shutout credits neither goalie.
                     if a.pid in dressed and opp_goals == 0 \
@@ -3231,6 +3247,12 @@ class SpatialHockeySim:
                         st.shutouts += 1
                     if hasattr(st, "_update_goalie_stats"):
                         st._update_goalie_stats()
+                    try:
+                        from game_classes import (
+                            sync_player_stat_mirrors as _sync_sp)
+                        _sync_sp(a.player)
+                    except Exception:
+                        pass
                 else:
                     st.goals += gs["goals"]; st.assists += gs["assists"]
                     st.shots += gs["shots_on_goal"]
