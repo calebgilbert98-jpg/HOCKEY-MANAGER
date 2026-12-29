@@ -165,9 +165,9 @@ def test_auto_advance_hidden_and_disabled_with_blockers():
     assert len(blockers) == 2
     assert not hub.auto_btn.isEnabled()
     assert hub.auto_btn.isHidden()
-    assert "Clear the blocker above" in hub.auto_note.text()
+    assert "Auto-advance unavailable" in hub.auto_note.text()
     hub._fill_ticker(game, game)  # must not erase the explanation
-    assert "Clear the blocker above" in hub.auto_note.text()
+    assert "Auto-advance unavailable" in hub.auto_note.text()
     # Clears -> button returns.
     game.get_continue_state = lambda: ("Next Day", [])
     hub._refresh_hero_state(game)
