@@ -452,14 +452,22 @@ class StaffDetailScreen(BaseScreen):
             lay.addWidget(edit_btn)
             if not data:
                 lay.addWidget(QLabel("No attribute data."))
-            for group in data:
+            # Dense 3-column grid: all attribute groups on one
+            # screen, no full-width bars (Chris 2026-12-28).
+            grid = QGridLayout()
+            grid.setSpacing(10)
+            for gi, group in enumerate(data):
                 card, cl = self._card()
                 h = QLabel(group["label"])
                 style_text(h, "text_strong", 14, 800)
                 cl.addWidget(h)
                 for it in group["items"]:
                     cl.addWidget(AttributeBar(it["name"], it["value"], compact=True))
-                lay.addWidget(card)
+                cl.addStretch()
+                grid.addWidget(card, gi // 3, gi % 3)
+            for c in range(3):
+                grid.setColumnStretch(c, 1)
+            lay.addLayout(grid)
         elif key == "standing":
             card, cl = self._card()
             colors = {"ok": TOKENS["good"], "warn": TOKENS["danger_light"], "info": TOKENS["muted2"]}
