@@ -2508,7 +2508,10 @@ class DraftScreen(BaseScreen):
 
     def _on_av_q(self, text):
         self._avail_q = text
-        self._reload_available()
+        if not hasattr(self, "_av_q_timer"):
+            self._av_q_timer = QTimer(self); self._av_q_timer.setSingleShot(True)
+            self._av_q_timer.timeout.connect(self._reload_available)
+        self._av_q_timer.start(200)  # debounce: was 620ms/keystroke
 
     def _clear_av_filters(self):
         self._avail_pos = "All"; self._avail_q = ""
@@ -2527,6 +2530,7 @@ class DraftScreen(BaseScreen):
         self._reload_available()
 
     def _reload_available(self):
+        _sb=self._avail_list.verticalScrollBar(); _pos=_sb.value()
         _all = self._cached_available()
         def _data(name):
             _c = getattr(self, name, None)
@@ -2570,6 +2574,7 @@ class DraftScreen(BaseScreen):
             self._avail_list.setItemWidget(item, row)
             self._avail_rows.append(row)
             item.setData(Qt.UserRole, p)
+        QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
     def _on_avail_clicked(self, item):
         p = item.data(Qt.UserRole)

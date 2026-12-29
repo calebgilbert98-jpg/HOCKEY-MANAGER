@@ -2208,12 +2208,9 @@ class FantasyDraftScreen(BaseScreen):
             self._assistant_list.addWidget(self._empty_note("No recommendations."))
             return
         for i, p in enumerate(recs, 1):
-            self._assistant_list.addWidget(self._player_row(
-                f"{i}. {p.get('name')}",
-                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'} · "
-                f"{p.get('archetype') or '—'} · {p.get('contract_short') or ''} · {p.get('why')}",
-                p.get("overall"), _fmt_salary(p.get("salary")),
-                pid=p.get("id"), can_pick=mine, queue_btn=True))
+            d=dict(p); d["name"]=f"{i}. {p.get('name')}"
+            if p.get("why"): d["archetype"]=f"{p.get('archetype') or ''} · {p['why']}".strip(" ·")
+            self._assistant_list.addWidget(self._people_row(d, mine, queue_btn=True))
 
     def _render_queue(self, st, mine):
         self._clear(self._queue_list)
@@ -2223,12 +2220,8 @@ class FantasyDraftScreen(BaseScreen):
                 "Queue empty — add players from Available. Auto-pick takes your top queued player."))
             return
         for i, p in enumerate(q, 1):
-            frame = self._player_row(
-                f"{i}. {p.get('name')}",
-                f"{p.get('position')} · Age {p.get('age')} · POT {p.get('potential_grade') or '—'} · "
-                f"{p.get('archetype') or '—'} · {p.get('contract') or _fmt_salary(p.get('salary'))}",
-                p.get("overall"), p.get("contract_short") or _fmt_salary(p.get("salary")),
-                pid=p.get("id"), can_pick=mine)
+            d=dict(p); d["name"]=f"{i}. {p.get('name')}"
+            frame = self._people_row(d, mine)
             # append queue controls into row layout
             lay = frame.layout()
             for label, act in (("↑", "up"), ("↓", "down"), ("Remove", "remove")):
@@ -2407,10 +2400,13 @@ class FantasyDraftScreen(BaseScreen):
         else:
             self._compare_ids.append(pid)
         self.refresh()
-        if len(self._compare_ids) >= 2:
-            for i in range(self._tabs.count()):
-                if self._tabs.tabText(i) == "Compare":
-                    self._tabs.setCurrentIndex(i); break
+        # No auto-jump (fought 3-player staging): count badge only,
+        # user opens Compare when ready (free-agents pattern).
+        for i in range(self._tabs.count()):
+            if self._tabs.tabText(i).startswith("Compare"):
+                n=len(self._compare_ids)
+                self._tabs.setTabText(i, f"Compare ({n})" if n else "Compare")
+                break
 
     def _compare_header(self, c, mine):
         col = _tc.colors(c["former_team"] or c["name"])
