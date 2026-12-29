@@ -195,6 +195,13 @@ def _player_ovr(p, team=None):
         return 70
 
 
+def _fa_identity(p):
+    try:
+        from .fantasy_draft import identity_info
+        return identity_info(p)
+    except Exception:
+        return {}
+
 def _fa_row(game, p, _ctx=None):
     """One free agent's row data (ask computed once). Never raises."""
     ask = _fa_ask(game, p, _ctx)
@@ -208,6 +215,9 @@ def _fa_row(game, p, _ctx=None):
         "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="free_agents/fa_row_age"),
         "overall": _player_ovr(p, _user_team(game)),
         "ask": ask,
+        "potential_grade": str(getattr(p, "potential_grade", "") or ""),
+        "contract_short": f"Asking {_fmt_money(ask)}/yr",
+        **_fa_identity(p),
     }
 
 
@@ -1659,29 +1669,17 @@ class FreeAgentsScreen(BaseScreen):
         self._render_players()
 
     def _player_card(self, r):
-        card = QWidget()
-        card.setObjectName("tile")
-        row = QHBoxLayout(card)
-        row.setSpacing(10)
-        row.addWidget(self._ovr_badge(r["overall"]))
-        info = QVBoxLayout()
-        info.setSpacing(2)
-        name = QLabel(f"{r['name']}  [{r['fa_type']}]")
-        style_text(name, None, 14, 700)
-        name.setToolTip("Click for player profile")
-        name.setCursor(Qt.PointingHandCursor)
-        from .base import left_click
+        """People-row (Caleb lifeless-text fix): portrait, accent,
+        archetype/personality chips, OVR/POT bars, asking pill."""
+        from .base import draft_people_row
         _pl = r.get("player")
-        if _pl is not None:
-            name.mousePressEvent = left_click(
-                lambda pl=_pl: self.main_window.show_player(pl)
-                if self.main_window else None)
-        info.addWidget(name)
-        sub = QLabel(f"{r['position']} · Age {r['age']} · Asking "
-                     f"{_fmt_money(r['ask'])}/yr")
-        style_text(sub, "muted2", 12)
-        info.addWidget(sub)
-        row.addLayout(info, 1)
+        d = dict(r)
+        d["position"] = r.get("pos_short") or r.get("position")
+        d["archetype"] = r.get("archetype") or r.get("fa_type")
+        card = draft_people_row(
+            d, on_name=(lambda pl=_pl: self.main_window.show_player(pl)
+                        if self.main_window and pl is not None else None))
+        row = card.layout()
         offer = QPushButton("Offer")
         offer.setObjectName("primary-btn")
         offer.clicked.connect(lambda _c, pid=r["id"]: self.open_offer(pid))
