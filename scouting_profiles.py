@@ -461,7 +461,7 @@ def fogged_value(player, key: str, scouted: bool, team=None) -> float:
     """
     val = attribute_value(player, key)
     if FOG_OF_WAR_OVERRIDE is False or is_own_player(player, team):
-        return val
+        return min(97.0, val)
     jpa, sid = team_scout(team)
     viewings = _report_viewings(player, team)
     if scouted and team is None:
@@ -470,7 +470,7 @@ def fogged_value(player, key: str, scouted: bool, team=None) -> float:
     pid = getattr(player, "id", "") or getattr(player, "full_name", "")
     bias = _bias_gauss(sid) * bias_sd * 0.7
     z = _attr_gauss(sid, pid, key)
-    return max(1.0, min(100.0, val + bias + z * sigma * 1.7))
+    return max(1.0, min(97.0, val + bias + z * sigma * 1.7))
 
 
 def is_scouted(player, user_team) -> bool:

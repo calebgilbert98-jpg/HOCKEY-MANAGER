@@ -126,14 +126,16 @@ def apply_star_monthly_nudge(player: Any,
                 cur = int(getattr(player, attr, 50) or 50)
             except Exception:
                 cur = 50
-            new = max(1, min(100, cur + STAR_DEV_YOUNG_BUMP))
-            bump = new - cur
+            # Item 9: through the development authority -- ceiling +
+            # texture budget (was uncapped +3/month stacking on EOS).
+            try:
+                import development_authority as _da
+                bump = _da.grant(player, attr, STAR_DEV_YOUNG_BUMP,
+                                 "star")
+            except Exception:
+                bump = 0
             if bump:
-                try:
-                    setattr(player, attr, new)
-                    changes[attr] = changes.get(attr, 0) + bump
-                except Exception:
-                    pass
+                changes[attr] = changes.get(attr, 0) + bump
     elif age >= STAR_DEV_VETERAN_MIN_AGE:
         # Peak/plateau: the veteran machinery moves attributes downward this
         # month; starring veterans resist it. Each negative change is
@@ -149,13 +151,13 @@ def apply_star_monthly_nudge(player: Any,
                 cur = int(getattr(player, attr, 50) or 50)
             except Exception:
                 cur = 50
-            new = max(1, min(100, cur + int(round(restore))))
-            gained = new - cur
+            try:
+                import development_authority as _da
+                gained = _da.grant(player, attr, int(round(restore)),
+                                   "star")
+            except Exception:
+                gained = 0
             if gained:
-                try:
-                    setattr(player, attr, new)
-                    changes[attr] = changes.get(attr, 0) + gained
-                except Exception:
-                    pass
+                changes[attr] = changes.get(attr, 0) + gained
     # Prime-age players (25-31): no star development effect by design.
     return changes

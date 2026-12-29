@@ -6956,6 +6956,17 @@ class GameSim:
             if scored:
                 _gk = f'grade_{_g.lower()}_goals'
                 _st[_gk] = _st.get(_gk, 0) + 1
+            # Team grade mix (Item 6): team_stats keys existed but
+            # were never booked -- post-game shot quality read 0-0.
+            for _team in (getattr(self, "home_team", None),
+                          getattr(self, "away_team", None)):
+                if _team is not None and shooter in (
+                        getattr(_team, "roster", None) or []):
+                    _ts = self.team_stats[_team.team_name]
+                    _ts[_sk] = _ts.get(_sk, 0) + 1
+                    if scored:
+                        _ts[_gk] = _ts.get(_gk, 0) + 1
+                    break
         except Exception:
             pass
 
@@ -9627,6 +9638,11 @@ class GameSim:
                        shot_type=shot_type.value if shot_type is not None and hasattr(shot_type, "value") else None,
                        location=location.value if location is not None and hasattr(location, "value") else None,
                        empty_net=empty_net,
+                       strength=("en" if empty_net else
+                                 "pp" if self._is_team_on_power_play(
+                                     scoring_team) else
+                                 "sh" if self._is_team_on_penalty_kill(
+                                     scoring_team) else "ev"),
                        home_score=self.home_score,
                        away_score=self.away_score)
         # Broadcast milestone moments: hat-trick watch on #2, hats on #3.
@@ -11456,16 +11472,15 @@ class GameSim:
     def _emit_pbp(self, event_type, **payload):
         """Emit a play-by-play event to registered listeners.
 
-        Commentary micro-events (commentary_micro_events): pass/shot/
-        save/goal/block/miss events are classified into subtypes with
-        commentary + a visualizer hint and recorded in the micro-event
-        ledger even when nobody is listening, so headless sims still
-        accumulate the stats.  Classification is hash-deterministic and
-        never touches the sim RNG.
+        Event-grain commentary (commentary_micro_events, Item 8):
+        every non-skate event is classified by the category table
+        (category/priority/delay/subtype) with an original line and
+        recorded in the commentary ledger even when nobody is
+        listening, so headless sims still accumulate counts and
+        priority highlights for reports.  Classification is
+        hash-deterministic and never touches the sim RNG.
         """
-        _micro = event_type in ("pass", "shot", "save", "goal",
-                                "blocked_shot", "missed_shot")
-        if not self.pbp_listeners and not _micro:
+        if event_type == "skate" and not self.pbp_listeners:
             return
         try:
             clock = max(0, self.clock)
@@ -11482,11 +11497,13 @@ class GameSim:
             "away_score": getattr(self, "away_score", 0),
         }
         ev.update(payload)
-        if _micro:
+        if event_type != "skate":
             try:
                 import commentary_micro_events as _cme
                 ev.setdefault("home_team",
                               getattr(self.home_team, "team_name", None))
+                ev.setdefault("away_team",
+                              getattr(self.away_team, "team_name", None))
                 _cme.enrich_event(ev)
                 _led = getattr(self, "micro_event_ledger", None)
                 if _led is None:

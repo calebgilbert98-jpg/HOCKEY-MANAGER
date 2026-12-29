@@ -612,6 +612,14 @@ def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
         except Exception:
             return
         try:
+            import decision_journal as _dj
+            _dj.record_signing(
+                league, team, player, aav, years,
+                date=str(getattr(app, "current_date", "") or ""),
+                source='ufa_consideration._sign_ai_winner')
+        except Exception:
+            pass
+        try:
             from reputation_system import on_player_transfer as _opt
             rivs = getattr(league, "rivalries", None)
             if isinstance(rivs, list):

@@ -1,0 +1,11 @@
+{
+  "format": "puck-dynasty-universe-pack",
+  "format_version": 1,
+  "id": "northern-lights-league",
+  "name": "Northern Lights League",
+  "league_name": "Northern Lights League",
+  "author": "Puck Dynasty",
+  "fictional": true,
+  "description": "A clean-room fictional universe: invented clubs, invented players, invented history.",
+  "version": "1.0.0"
+}

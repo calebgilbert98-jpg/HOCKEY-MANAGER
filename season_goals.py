@@ -259,12 +259,13 @@ def evaluate_season_goals(players, season_year=None) -> List[dict]:
             gains = {}
             for attr in reward_attrs[:2]:
                 try:
-                    cur = getattr(p, attr, 50) or 50
-                    new = min(100, cur + 4)
-                    setattr(p, attr, new)
-                    # Report what actually landed -- at the 100 cap
-                    # the gain can be less than 4 (or zero).
-                    gains[attr] = new - cur
+                    # Item 9: authority gate -- the +4 reward obeys the
+                    # potential ceiling + texture budget like every
+                    # other in-season writer (was uncapped).
+                    import development_authority as _da
+                    applied = _da.grant(p, attr, 4, "season_goal")
+                    if applied:
+                        gains[attr] = applied
                 except Exception:
                     pass
             try:

@@ -1,0 +1,115 @@
+# Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
+"""Item 10 delete-debt guards (2026-12-29).
+
+Native Qt is the sole UI. These guards keep the debt deleted:
+1. Legacy Tk cluster stays quarantined in archive/legacy_tk_2026-12-29/
+   (not back in the repo root, not in the native closure).
+2. GameManager's multiplayer handlers live in game_manager_mp
+   (MultiplayerMixin) and GameManager still exposes all of them.
+3. No silent except-pass in the extracted module; no duplicate
+   module-level function definitions in game_manager.py.
+4. _mp_is_goalie is a working staticmethod (the port had lost the
+   decorator; every MP set_lines/set_captaincy raised TypeError).
+5. game_manager.py size ratchet: extraction must not creep back.
+
+Run: python -m pytest tests/test_item10_delete_debt.py
+"""
+import ast
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+QUARANTINED = [
+    "main", "windows", "GAME_VIEWER", "settings_window",
+    "staff_management_window", "trade_deadline_center",
+    "ui_components", "analytics_hub", "new_game_setup",
+    "checkpoint_manager", "player_agency", "development_uncertainty",
+]
+ARCHIVE = os.path.join(ROOT, "archive", "legacy_tk_2026-12-29")
+
+
+def _except_pass_count(path):
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    return sum(
+        1 for n in ast.walk(tree)
+        if isinstance(n, ast.ExceptHandler)
+        and len(n.body) == 1 and isinstance(n.body[0], ast.Pass))
+
+
+class TestQuarantine(unittest.TestCase):
+    def test_legacy_tk_not_in_root(self):
+        for mod in QUARANTINED:
+            self.assertFalse(
+                os.path.exists(os.path.join(ROOT, mod + ".py")),
+                f"{mod}.py back in repo root; native is sole UI")
+            self.assertTrue(
+                os.path.exists(os.path.join(ARCHIVE, mod + ".py")),
+                f"{mod}.py missing from quarantine archive")
+
+    def test_no_native_imports_quarantined(self):
+        banned = set(QUARANTINED)
+        for dirpath, _dirs, files in os.walk(os.path.join(ROOT, "native_ui")):
+            for f in files:
+                if not f.endswith(".py"):
+                    continue
+                tree = ast.parse(open(os.path.join(dirpath, f),
+                                      encoding="utf-8").read())
+                for n in ast.walk(tree):
+                    names = []
+                    if isinstance(n, ast.Import):
+                        names = [a.name.split(".")[0] for a in n.names]
+                    elif isinstance(n, ast.ImportFrom) and n.module:
+                        names = [n.module.split(".")[0]]
+                    hit = banned & set(names)
+                    self.assertEqual(
+                        hit, set(),
+                        f"{f} imports quarantined {sorted(hit)}")
+
+
+class TestGameManagerSplit(unittest.TestCase):
+    def test_mp_handlers_on_game_manager(self):
+        from game_manager import GameManager
+        from game_manager_mp import MultiplayerMixin
+        self.assertTrue(issubclass(GameManager, MultiplayerMixin))
+        mp = [m for m in dir(GameManager) if m.startswith("_mp_")]
+        # 92 extracted + _mp_is_claimed ported from legacy GUI.
+        self.assertGreaterEqual(len(mp), 93)
+
+    def test_mp_is_goalie_static(self):
+        from game_manager import GameManager
+        from types import SimpleNamespace
+        gm = GameManager.__new__(GameManager)
+        goalie = SimpleNamespace(primary_position="G")
+        skater = SimpleNamespace(primary_position="C")
+        self.assertTrue(gm._mp_is_goalie(goalie))
+        self.assertFalse(gm._mp_is_goalie(skater))
+        self.assertTrue(gm._mp_is_claimed(
+            SimpleNamespace(is_user_team=False)) in (True, False))
+
+    def test_no_except_pass_in_extracted_module(self):
+        self.assertEqual(
+            _except_pass_count(os.path.join(ROOT, "game_manager_mp.py")), 0)
+
+    def test_no_duplicate_module_functions(self):
+        tree = ast.parse(open(os.path.join(ROOT, "game_manager.py"),
+                              encoding="utf-8").read())
+        names = [n.name for n in tree.body
+                 if isinstance(n, ast.FunctionDef)]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        self.assertEqual(dupes, [], f"duplicate defs: {dupes}")
+
+    def test_game_manager_size_ratchet(self):
+        with open(os.path.join(ROOT, "game_manager.py"),
+                  encoding="utf-8") as fh:
+            lines = sum(1 for _ in fh)
+        # Was 21,398 before Item 10 extract; ratchet at 18,500.
+        self.assertLessEqual(lines, 18_500,
+                             f"game_manager.py crept back to {lines} lines")
+
+
+if __name__ == "__main__":
+    unittest.main()

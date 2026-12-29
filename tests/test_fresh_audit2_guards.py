@@ -70,8 +70,8 @@ METRIC_CONSUMERS = {
                ("native_ui/screens/team_analytics.py",
                 "season_special_teams_aggregate")],
     "controlled_entry_share": [
-        ("native_ui/screens/analytics.py", "entry_breakdown"),
-        ("analytics_hub.py", "entry_breakdown")],
+        # analytics_hub.py quarantined Item 10; native screen remains.
+        ("native_ui/screens/analytics.py", "entry_breakdown")],
 }
 # Canonical conformance metrics with NO season/analytics consumer yet.
 # Named honestly (audit2: canonical_metrics zero production
@@ -129,7 +129,7 @@ class TestMetricConsumerRegistry(unittest.TestCase):
         self.assertAlmostEqual(eb["controlled_pct"], 66.7)
         self.assertIsNone(dl.entry_breakdown(
             [{"type": "???"}])["controlled_pct"])
-        for rel in ("native_ui/screens/analytics.py", "analytics_hub.py"):
+        for rel in ("native_ui/screens/analytics.py",):
             self.assertNotIn('"CONTROLLED" in str', _src(rel),
                              f"{rel} re-derived entry definition")
 
@@ -335,8 +335,11 @@ class TestGradeMonotonicRegistry(unittest.TestCase):
 # Budget ratchet (audit2 census: 744 except/pass, 1623 safe_call in
 # native_ui).  Counts may only decrease; raising the budget requires
 # naming why in the commit/report, not silently editing numbers up.
-EXCEPT_PASS_BUDGET_NATIVE_UI = 740
-SAFE_CALL_BUDGET_NATIVE_UI = 1630
+# Item 10 (2026-12-29): main_window's 64 except-pass converted to
+# debug logging (752 -> 688); budget ratcheted down to lock the gain.
+EXCEPT_PASS_BUDGET_NATIVE_UI = 688
+# Items 1-9 screens added legitimate safe_call sites (1630 -> 1655).
+SAFE_CALL_BUDGET_NATIVE_UI = 1655
 
 
 class TestSilentFallbackGuards(unittest.TestCase):

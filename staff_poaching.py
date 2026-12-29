@@ -124,10 +124,11 @@ def _accepts(s, lane, poacher_rep: int) -> bool:
         return False
 
 
-def offseason_staff_poach(league, user_team=None) -> list:
+def offseason_staff_poach(league, user_team=None, rng=None) -> list:
     """Run one bounded offseason poach pass. Returns news lines for the
     inbox; never raises."""
     news = []
+    _rng = rng or random
     try:
         from game_classes import StaffRole
     except Exception:
@@ -136,7 +137,7 @@ def offseason_staff_poach(league, user_team=None) -> list:
         teams = [t for t in (getattr(league, "teams", None) or [])
                  if t is not None and t is not user_team
                  and not getattr(t, "is_user_controlled", False)]
-        random.shuffle(teams)
+        _rng.shuffle(teams)
         moves = 0
         approached = set()
         for poacher in teams:
@@ -152,18 +153,26 @@ def offseason_staff_poach(league, user_team=None) -> list:
                       if t is not None and t is not poacher
                       and t is not user_team
                       and not getattr(t, "is_user_controlled", False)]
-            random.shuffle(rivals)
+            _rng.shuffle(rivals)
             done = False
             for rival in rivals:
                 if done:
                     break
                 staff = list(getattr(rival, "staff", None) or [])
-                random.shuffle(staff)
+                _rng.shuffle(staff)
                 for s in staff:
                     if id(s) in approached:
                         continue
                     lane = _candidate_lane(s, vacancy)
                     if lane is None:
+                        continue
+                    # Lateral poach only into a vacant chair -- no
+                    # stockpiling a second head scout/goalie coach
+                    # while the victim's chair sits empty.
+                    if lane == "lateral" and any(
+                            _role_value(x) == _role_value(s)
+                            for x in (getattr(poacher, "staff", None)
+                                      or [])):
                         continue
                     approached.add(id(s))
                     try:
@@ -174,6 +183,28 @@ def offseason_staff_poach(league, user_team=None) -> list:
                     if not _accepts(s, lane, poacher_rep):
                         done = True
                         break
+                    # Item 9 budget bind: price the move BEFORE it
+                    # happens; a club that cannot afford the raise
+                    # within its staff budget (incl. severance) does
+                    # not poach.
+                    _new_salary = int(getattr(s, "salary", 0) or 0)
+                    _new_years = 3
+                    try:
+                        from people_systems import staff_market_profile
+                        _prof = staff_market_profile(
+                            s, team=poacher, base_ask=_new_salary)
+                        _new_salary = int(_prof.get("adjusted_ask")
+                                          or _new_salary)
+                        _new_years = int(_prof["recommended_term"])
+                    except Exception:
+                        _new_salary = _new_salary * 6 // 5
+                    try:
+                        import staff_market as _sm
+                        if not _sm.can_afford(poacher, _new_salary):
+                            done = True
+                            break
+                    except Exception:
+                        pass
                     # Move the staffer.
                     try:
                         rival.staff.remove(s)
@@ -187,26 +218,13 @@ def offseason_staff_poach(league, user_team=None) -> list:
                     except Exception:
                         pass
                     try:
-                        # Market-priced move: travelling reputation +
-                        # fit for the poacher's roster set term/money,
-                        # and his portfolio is stamped before he leaves.
-                        from people_systems import (
-                            staff_market_profile, stamp_staff_departure)
+                        from people_systems import stamp_staff_departure
                         stamp_staff_departure(s, rival, reason="poached")
-                        _profile = staff_market_profile(
-                            s, team=poacher,
-                            base_ask=int(getattr(s, "salary", 0) or 0))
-                        s.contract_years = int(
-                            _profile["recommended_term"])
-                        s.salary = int(_profile.get("adjusted_ask")
-                                       or getattr(s, "salary", 0) or 0)
                     except Exception:
-                        try:
-                            s.contract_years = random.randint(2, 4)
-                            s.salary = int(
-                                getattr(s, "salary", 0) or 0) * 6 // 5
-                        except Exception:
-                            pass
+                        pass
+                    s.contract_years = _new_years
+                    s.salary = _new_salary
+                    s.years_with_team = 0
                     try:
                         poacher.staff.append(s)
                     except Exception:

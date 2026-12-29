@@ -4297,6 +4297,16 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
         _post_trade_ai_recall(user_team, partner_team, league)
     except Exception:
         pass
+    # Decision journal: every completed deal (user + AI) with
+    # decision-day snapshots, so it can be audited years later.
+    # Blocked deals returned above and are never journaled.
+    try:
+        import decision_journal as _dj
+        _dj.record_trade(league, user_team, partner_team, user_assets,
+                         partner_assets, date_str=date_str,
+                         summary=summary, retention=retention)
+    except Exception:
+        pass
     return CompletedTrade(date_str, user_team.team_name, partner_team.team_name,
                           a_labels, b_labels, summary)
 

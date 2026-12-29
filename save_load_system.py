@@ -19,6 +19,19 @@ from dataclasses import asdict
 
 logger = logging.getLogger(__name__)
 
+
+def _plain_copy(obj):
+    """Deep copy of plain save data (dict/list/scalars); {} for
+    anything else. Used for club_finances so a save snapshot never
+    aliases live ledger dicts."""
+    if isinstance(obj, dict):
+        return {k: _plain_copy(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_plain_copy(v) for v in obj]
+    if obj is None or type(obj) in (str, int, float, bool):
+        return obj
+    return {}
+
 # Tk/CTk are ONLY for the legacy SaveLoadView at the bottom of this
 # module. The save/load core (GameSaveManager, used by the native Qt
 # app and headless tools) must import and work when tkinter /
@@ -1502,6 +1515,16 @@ class GameSaveManager:
         except Exception:
             pass
 
+    def _serialize_decision_journal(self, league):
+        try:
+            import decision_journal as _dj
+            _dj.drain_pending(league)
+        except Exception:
+            pass
+        return _copy.deepcopy(
+            [e for e in (getattr(league, 'decision_journal', None) or [])
+             if isinstance(e, dict)])
+
     def _serialize_league(self, strip_mp_tokens: bool = False) -> Dict[str, Any]:
         """Serialize league data including all teams and players"""
         if not hasattr(self.game_manager, 'league') or not self.game_manager.league:
@@ -1616,6 +1639,15 @@ class GameSaveManager:
                 str(k): [dict(r) for r in (v or [])]
                 for k, v in (getattr(league, 'draft_history', None)
                              or {}).items()},
+            # Decision journal (trades/draft/signings/coach requests
+            # with decision-day snapshots). Drain team-pending first
+            # so league-less funnels survive the save. Plain dicts;
+            # missing key = old save -> empty (backfilled on view).
+            'decision_journal': self._serialize_decision_journal(league),
+            # Universe-pack provenance (Item 3): manifest/rules/era/
+            # records plain dicts. Missing key = not a pack league.
+            'universe_pack': _copy.deepcopy(
+                getattr(league, 'universe_pack', None)),
             # Prospect awards news + prospect-class year stamp (his draft
             # wave). Missing keys = old save -> graceful defaults.
             'prospect_awards_news': list(getattr(league, 'prospect_awards_news', []) or []),
@@ -1735,6 +1767,32 @@ class GameSaveManager:
                 # Annual staff payroll budget (league-wide rule, market-tiered).
                 # Absent in old saves -> tier default by club name.
                 'staff_budget': int(getattr(team, 'staff_budget', 0) or 0),
+                # Club finances (Item 4): the whole money state --
+                # market/arena/pricing/cash/sponsorship/ledger/board/
+                # history -- is one plain dict. Also player_budget,
+                # bonus_spent, board_confidence and fan_sentiment,
+                # which were never serialized (every load reset the
+                # owner budget, board standing and fan mood).
+                # Missing keys = old save -> backfilled on load.
+                'club_finances': _plain_copy(
+                    getattr(team, 'club_finances', None)),
+                # Scout synthesis (Item 5): filed opinions, frozen
+                # snapshots, reliability records -- one plain dict.
+                # Missing = old save -> backfills from reports.
+                'scout_synthesis': _plain_copy(
+                    getattr(team, 'scout_synthesis', None)),
+                'player_budget': int(getattr(team, 'player_budget', 0) or 0),
+                'bonus_spent': int(getattr(team, 'bonus_spent', 0) or 0),
+                'board_confidence': float(
+                    getattr(team, 'board_confidence', 70.0) or 70.0),
+                'fan_sentiment': float(
+                    getattr(team, 'fan_sentiment', 60.0) or 60.0),
+                'fan_sentiment_date': getattr(
+                    team, 'fan_sentiment_date', None),
+                'fan_sentiment_trail': [dict(e) for e in
+                                        (getattr(team, 'fan_sentiment_trail',
+                                                 None) or [])
+                                        if isinstance(e, dict)][-12:],
                 'stats': self._serialize_team_stats(getattr(team, 'stats', None)),
                 'salary_cap_info': getattr(team, 'salary_cap_info', {}),
                 'draft_picks': getattr(team, 'draft_picks', {}),
@@ -3600,6 +3658,21 @@ class GameSaveManager:
                     for k, v in _dh.items()}
             except Exception:
                 league.draft_history = {}
+            try:
+                import copy as _copy_dj
+                league.decision_journal = [
+                    _copy_dj.deepcopy(e) for e in
+                    (league_data.get('decision_journal', None) or [])
+                    if isinstance(e, dict)]
+            except Exception:
+                league.decision_journal = []
+            try:
+                _up = league_data.get('universe_pack', None)
+                league.universe_pack = (
+                    _copy_dj.deepcopy(_up) if isinstance(_up, dict)
+                    else None)
+            except Exception:
+                league.universe_pack = None
             # Prospect awards news + prospect-class year stamp (his draft
             # wave). Old saves lack the keys -> empty news, None year (his
             # draft flow regenerates the class when the stamp mismatches).
@@ -4151,6 +4224,37 @@ class GameSaveManager:
             except Exception:
                 team.scout_shortlist = []
             team.board_expectation = team_data.get('board_expectation')
+            # Club finances + owner/board/fan state (Item 4). Old
+            # saves lack the keys: finances backfill lazily via
+            # ensure_finances (which also sets board budgets), the
+            # rest keep dataclass defaults.
+            _cf_saved = team_data.get('club_finances', None)
+            if isinstance(_cf_saved, dict) and _cf_saved:
+                team.club_finances = _plain_copy(_cf_saved)
+            _ss_saved = team_data.get('scout_synthesis', None)
+            if isinstance(_ss_saved, dict) and _ss_saved:
+                team.scout_synthesis = _plain_copy(_ss_saved)
+            _pb = int(team_data.get('player_budget', 0) or 0)
+            if _pb:
+                team.player_budget = _pb
+            team.bonus_spent = int(team_data.get('bonus_spent', 0) or 0)
+            if team_data.get('board_confidence') is not None:
+                try:
+                    team.board_confidence = float(
+                        team_data.get('board_confidence'))
+                except Exception:
+                    pass
+            if team_data.get('fan_sentiment') is not None:
+                try:
+                    team.fan_sentiment = float(
+                        team_data.get('fan_sentiment'))
+                except Exception:
+                    pass
+            team.fan_sentiment_date = team_data.get('fan_sentiment_date')
+            team.fan_sentiment_trail = [
+                dict(e) for e in
+                (team_data.get('fan_sentiment_trail', None) or [])
+                if isinstance(e, dict)]
             # Pre-season coach expectations meeting. Absent in old saves ->
             # no mandate, nothing pending.
             try:

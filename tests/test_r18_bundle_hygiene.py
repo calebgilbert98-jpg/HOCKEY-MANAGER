@@ -394,8 +394,14 @@ def test_buyout_schedule_matches_reference_implementation():
 
 def test_windows_buyout_schedule_delegates_to_buyout_math():
     """The legacy windows.buyout_schedule path must resolve to the same
-    implementation the bundle ships (criterion 4: identical source/bundle)."""
+    implementation the bundle ships (criterion 4: identical source/bundle).
+    windows.py was quarantined to archive/legacy_tk_2026-12-29/ in
+    Item 10; load it from there (its sibling imports resolve via the
+    archive dir on sys.path)."""
     import buyout_math
+    _archive = os.path.join(REPO_ROOT, "archive", "legacy_tk_2026-12-29")
+    if _archive not in sys.path:
+        sys.path.insert(0, _archive)
     import windows
     assert windows._buyout_schedule_impl is buyout_math.buyout_schedule
     p = _Player(30, 6_000_000, 3)

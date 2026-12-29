@@ -167,9 +167,20 @@ def apply_renewal_decision(league, staff_id, years):
         role_v = getattr(getattr(staff, "role", None), "value", "staffer")
         tname = getattr(team, "team_name", "?") or "?"
         if years in RENEWAL_YEAR_OPTIONS:
-            staff.contract_years = int(years)
-            return True, [f"You re-signed {nm} ({role_v}) to a "
-                          f"{int(years)}-year deal."]
+            # Item 9 budget bind: a club already over its staff budget
+            # cannot re-sign -- the staffer walks to the market.
+            try:
+                import staff_market as _sm_rn
+                if _sm_rn.payroll(team) > _sm_rn.budget(team):
+                    years = None
+                else:
+                    staff.contract_years = int(years)
+                    return True, [f"You re-signed {nm} ({role_v}) to a "
+                                  f"{int(years)}-year deal."]
+            except Exception:
+                staff.contract_years = int(years)
+                return True, [f"You re-signed {nm} ({role_v}) to a "
+                              f"{int(years)}-year deal."]
         pool = getattr(league, "free_agent_staff", None)
         if pool is None:
             pool = []

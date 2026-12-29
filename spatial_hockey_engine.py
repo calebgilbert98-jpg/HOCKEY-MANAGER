@@ -264,6 +264,10 @@ class SpatialHockeySim:
         self.period = 1; self.clock = 1200.0; self._period_length = 1200
         self.t = 0.0; self.done = False
         self.game_log = []; self.notable_events = []; self.event_log = []
+        # Item 8: commentary ledger (categories/priorities/highlights)
+        # fed by _emit; lazy-created there so construction order and
+        # packaging fallbacks cannot break the sim.
+        self.micro_event_ledger = None
         self.game_stats = {}; self.stats = {self.home_name: {}, self.away_name: {}}
         self.team_stats = {n: {"shots":0,"goals":0,"hits":0,"faceoff_wins":0,
             "faceoff_losses":0,"penalty_minutes":0,"power_play_goals":0,
@@ -284,6 +288,10 @@ class SpatialHockeySim:
         self.poss_time = {"home":0.0,"away":0.0}
         self.forced_turnovers = {"home":0,"away":0}
         self.xg_for = {"home":0.0,"away":0.0}
+        # Item 6 tactical report: per-side shot-grade mix (xG bands)
+        # and line-pair matchup attribution, home perspective.
+        self._shot_grades = {k:{"a":0,"b":0,"c":0} for k in ("home","away")}
+        self._matchup_chances = {}
         self.shot_kinds = {"rush":0,"rebound":0,"one_timer":0,"point":0}
         self._cluster_sum = 0.0; self._cluster9_sum = 0.0
         self._cluster_n = 0; self._nn_sum = 0.0; self._tm_nn_sum = 0.0
@@ -573,7 +581,27 @@ class SpatialHockeySim:
               "t":(self.period-1)*1200+max(0.0,self._period_length-self.clock),
               "home_score":self.home_score,"away_score":self.away_score,
               "spatial":True}
-        ev.update(kw); self.event_log.append(ev)
+        ev.update(kw)
+        if etype != "skate":
+            # Item 8 event-grain commentary: table-driven category /
+            # priority / delay + original line on every event, and
+            # the ledger aggregates counts + priority highlights for
+            # reports.  Hash-deterministic, no RNG: outcomes and the
+            # event stream order are untouched.
+            ev.setdefault("home_team", self.home_name)
+            ev.setdefault("away_team", self.away_name)
+            ev.setdefault("attack_dir_home", self._dir("home"))
+            try:
+                import commentary_micro_events as _cme_sp
+                _cme_sp.enrich_event(ev)
+                _led = getattr(self, "micro_event_ledger", None)
+                if _led is None:
+                    _led = _cme_sp.MicroEventLedger()
+                    self.micro_event_ledger = _led
+                _led.record(ev)
+            except Exception:
+                pass
+        self.event_log.append(ev)
         for cb in list(self.pbp_listeners):
             try: cb(dict(ev))
             except Exception: pass
@@ -1157,7 +1185,7 @@ class SpatialHockeySim:
         self._settled_until[side] = self.t + 75.0
         self._emit("timeout", team=self._team_name(side))
         return True
-    def pull_goalie(self, side, pull=True):
+    def pull_goalie(self, side, pull=True, cause=None):
         self.coach[side]["goalie_pull"] = pull
         g = self.goalies[side]
         if g: g.on_ice = not pull
@@ -1177,7 +1205,7 @@ class SpatialHockeySim:
         # Canonical name goalie_back (engine_contract); the old
         # goalie_returned was unknown to the visualizer/bulk.
         self._emit("goalie_pulled" if pull else "goalie_back",
-                   team=self._team_name(side))
+                   team=self._team_name(side), cause=cause)
 
     def swap_goalie(self, side):
         """Relief appearance: dressed backup takes the net, starter's
@@ -1661,7 +1689,12 @@ class SpatialHockeySim:
                            "lateral": abs(recv.y - c.y),
                            "from_u": self._dir(c.side) * c.x}
         self._emit("pass", player=c.player, passer=c.player,
-                   receiver=recv.player, team=self._team_name(c.side))
+                   receiver=recv.player, team=self._team_name(c.side),
+                   attacking_team=self._team_name(c.side),
+                   passer_pos=(round(c.x+100.0, 1), round(c.y+42.5, 1)),
+                   receiver_pos=(round(recv.x+100.0, 1),
+                                 round(recv.y+42.5, 1)),
+                   completed=None)
         return self._start_flight(recv, "pass", speed=_pf_speed,
                                   target=lead, origin_side=c.side)
 
@@ -1693,6 +1726,10 @@ class SpatialHockeySim:
         self._emit("shot", player=c.player, shooter=c.player,
                    attacking_team=self._team_name(c.side),
                    team=self._team_name(c.side),
+                   shot_type=("one_timer" if ctx["one_timer"] else
+                              "rebound" if ctx["rebound"] else
+                              "rush" if ctx["rush"] else
+                              "point" if ctx["point"] else None),
                    x=c.x+100.0, y=c.y+42.5)
         err = (100-_attr(c.player,"shooting","shot_accuracy","overall"))*0.030
         sd = 1.95 + err + (0.70 if ctx["point"] else 0.0) \
@@ -1816,6 +1853,8 @@ class SpatialHockeySim:
                     pressure_ft, goalie, pp, deflected=True)
         elif not on_net and screen >= 3 and self.rng_streams['shooting'].random() < 0.30:
             on_net = True  # deflection through traffic
+        _grade = "a" if xg >= 0.14 else "b" if xg >= 0.07 else "c"
+        self._shot_grades[side][_grade] += 1
         if not on_net:
             # Wide of the net is toward the glass/netting; a miss
             # just past the post stays in play off the boards.
@@ -1832,21 +1871,47 @@ class SpatialHockeySim:
             self.game_stats[shooter.pid]["missed_shots"] += 1
             self._emit("missed_shot", player=shooter.player, shooter=shooter.player,
                        attacking_team=self._team_name(side),
-                       team=self._team_name(side))
+                       team=self._team_name(side),
+                       shooter_pos=(round(shooter.x+100.0, 1),
+                                    round(shooter.y+42.5, 1)),
+                       quality=round(xg, 3),
+                       shot_type=("one_timer" if ctx.get("one_timer") else
+                                  "rebound" if ctx.get("rebound") else
+                                  "rush" if ctx.get("rush") else
+                                  "point" if ctx.get("point") else None))
             self.puck_mode = "loose"; self._flight = None; return
         self.xg_for[side] += xg
+        if _grade in ("a", "b"):
+            try:
+                _hf = int(self._cur["home"]["F"]); _af = int(self._cur["away"]["F"])
+                _row = self._matchup_chances.setdefault(
+                    (_hf, _af), {"hd":0,"hd_a":0,"md":0,"md_a":0,"gf":0,"ga":0})
+                _col = "hd" if _grade == "a" else "md"
+                _row[_col if side == "home" else _col + "_a"] += 1
+            except Exception:
+                pass
         self.shots[side] += 1; self.game_stats[shooter.pid]["shots_on_goal"] += 1
         self.team_stats[self._team_name(side)]["shots"] += 1
         if goalie and goalie.on_ice:
             self.game_stats[goalie.pid]["shots_against"] += 1
         if self.rng_streams['shooting'].random() < xg:
-            self._goal(shooter, goalie)
+            self._goal(shooter, goalie, ctx=ctx, quality=xg)
         else:
             if goalie and goalie.on_ice:
                 self.saves[opp] += 1; self.game_stats[goalie.pid]["saves"] += 1
             self._emit("save", player=shooter.player,
+                       shooter=shooter.player,
                        goalie=goalie.player if goalie else None,
-                       team=self._team_name(opp))
+                       attacking_team=self._team_name(side),
+                       defending_team=self._team_name(opp),
+                       team=self._team_name(opp),
+                       shooter_pos=(round(shooter.x+100.0, 1),
+                                    round(shooter.y+42.5, 1)),
+                       quality=round(xg, 3),
+                       shot_type=("one_timer" if ctx.get("one_timer") else
+                                  "rebound" if ctx.get("rebound") else
+                                  "rush" if ctx.get("rush") else
+                                  "point" if ctx.get("point") else None))
             self._last_save_t = self.t; self._last_save_side = opp
             if self.rng_streams['shooting'].random() < \
                     self._freeze_probability(goalie, xg):
@@ -1873,7 +1938,7 @@ class SpatialHockeySim:
                 # teammate gain (primary + secondary, NHL scoring).
                 # The old chain=[shooter] erased the secondary.
 
-    def _goal(self, shooter, goalie):
+    def _goal(self, shooter, goalie, ctx=None, quality=None):
         side = shooter.side
         if side == "home": self.home_score += 1
         else: self.away_score += 1
@@ -1915,6 +1980,13 @@ class SpatialHockeySim:
             gs["shorthanded_goals"] += 1
         if goalie is not None and not goalie.on_ice:
             gs["empty_net_goals"] += 1
+        try:
+            _hf = int(self._cur["home"]["F"]); _af = int(self._cur["away"]["F"])
+            _row = self._matchup_chances.setdefault(
+                (_hf, _af), {"hd":0,"hd_a":0,"md":0,"md_a":0,"gf":0,"ga":0})
+            _row["gf" if side == "home" else "ga"] += 1
+        except Exception:
+            pass
         self._goal_seq.append((side, shooter.pid))
         self._goal_goalies.append(tuple(
             self.goalies[s].pid if self.goalies.get(s) else None
@@ -1941,9 +2013,21 @@ class SpatialHockeySim:
             "period":self.period,"team":tn,
             "details":f"{_name(shooter.player)} goal"})
         self.game_log.append(f"P{self.period} {_name(shooter.player)} scores ({tn})")
+        _ctx_g = ctx or {}
         self._emit("goal", player=shooter.player, scorer=shooter.player,
                    shooter=shooter.player, scoring_team=tn, team=tn,
                    empty_net=bool(goalie is not None and not goalie.on_ice),
+                   strength=("en" if goalie is not None
+                             and not goalie.on_ice else
+                             "pp" if pen_against else
+                             "sh" if shorthanded else "ev"),
+                   shot_type=("one_timer" if _ctx_g.get("one_timer") else
+                              "rebound" if _ctx_g.get("rebound") else
+                              "rush" if _ctx_g.get("rush") else
+                              "point" if _ctx_g.get("point") else None),
+                   quality=(round(quality, 3)
+                            if quality is not None else None),
+                   x=shooter.x+100.0, y=shooter.y+42.5,
                    assists=[a.player for a in assists])
         # Tied it with the goalie pulled: restore.
         if self.home_score == self.away_score and self.coach[side]["goalie_pull"]:
@@ -2156,7 +2240,7 @@ class SpatialHockeySim:
             other = "away" if side == "home" else "home"
             self._delayed_extra = not self.coach[other]["goalie_pull"]
             if self._delayed_extra:
-                self.pull_goalie(other, True)
+                self.pull_goalie(other, True, cause="delayed_penalty")
             self._emit("delayed_penalty", player=culprit.player,
                        team=self._team_name(side), infraction=infraction)
             return
@@ -2330,8 +2414,10 @@ class SpatialHockeySim:
                         self._emit("hit", player=near.player, victim=c.player,
                                    hitting_player=near.player,
                                    target_player=c.player,
+                                   result="turnover_caused",
                                    team=self._team_name(near.side))
                     self._emit("turnover", player=near.player,
+                               cause="forced",
                                team=self._team_name(near.side))
                     # Ledger: carrier touched last.  (Crediting the
                     # poke itself as a deflection touch was measured
@@ -2479,6 +2565,7 @@ class SpatialHockeySim:
                                 self.game_stats[self._last_touch.pid][
                                     "giveaways"] += 1
                             self._emit("turnover", player=o.player,
+                                       cause="interception",
                                        team=self._team_name(o.side))
                             return self._gain(o, kind="interception")
                 if int(getattr(self, "PASSFLIGHT_V3", 0) or 0) >= 1 \
@@ -2515,6 +2602,10 @@ class SpatialHockeySim:
                         self.game_stats[o.pid]["blocked_shots_by"] += 1
                         self._emit("blocked_shot", player=shooter.player,
                                    shooter=shooter.player, blocker=o.player,
+                                   attacking_team=self._team_name(shooter.side),
+                                   defending_team=self._team_name(o.side),
+                                   shooter_pos=(round(shooter.x+100.0, 1),
+                                                round(shooter.y+42.5, 1)),
                                    team=self._team_name(shooter.side))
                         # Block deflection over the glass: wall-side
                         # blocks deflect out far more than middle ones.
@@ -2690,7 +2781,14 @@ class SpatialHockeySim:
                 if kind == "dump": self.dump_entries[side] += 1
                 else: self.controlled_entries[side] += 1
                 self._entry_t[side] = self.t
-                self._emit("zone_entry", team=self._team_name(side), kind=kind)
+                _entry_p = (self.carrier.player
+                            if self.carrier is not None
+                            and self.carrier.side == side else
+                            self._last_touch.player
+                            if self._last_touch is not None
+                            and self._last_touch.side == side else None)
+                self._emit("zone_entry", team=self._team_name(side),
+                           kind=kind, player=_entry_p)
 
     def _whistle_offside(self, side):
         self.stoppages["offside"] += 1
@@ -3055,6 +3153,8 @@ class SpatialHockeySim:
                     goals[side] += 1
                     self.game_stats[shooter.pid]["shootout_goals"] += 1
                 self._emit("shootout_attempt", player=shooter.player,
+                           shooter=shooter.player,
+                           goalie=goalie.player if goalie else None,
                            team=self._team_name(side), scored=scored,
                            round=rnd)
                 # Early clinch in the first three rounds.
