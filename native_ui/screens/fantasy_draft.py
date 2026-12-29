@@ -960,6 +960,7 @@ class FantasyDraftScreen(BaseScreen):
         style_text(self._dim_lbl, "muted", 13)
         self._dim_lbl.setWordWrap(True)
         sl.addWidget(self._dim_lbl)
+        self._status_wrap.setMaximumHeight(150)
         self._layout.addWidget(self._status_wrap)
 
         # Begin button (only when pending).
@@ -981,6 +982,7 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_begin.setObjectName("primary-btn")
         self._btn_begin.clicked.connect(self._on_begin)
         bl.addWidget(self._btn_begin, 0, Qt.AlignLeft)
+        self._begin_wrap.setMaximumHeight(220)
         self._layout.addWidget(self._begin_wrap)
 
         # Advance / sim / leave controls (active draft only).
@@ -1149,6 +1151,7 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_roster.clicked.connect(lambda: self._navigate("roster"))
         self._btn_roster.setVisible(False)
         self._layout.addWidget(self._btn_roster)
+        self._layout.addStretch()  # pending screen: content top, not stretched
 
         # Poll every 2s while the draft is active and it is NOT the
         # user's pick (AI picks stream in live); stops on the user's turn.
