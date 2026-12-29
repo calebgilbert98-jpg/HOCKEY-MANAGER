@@ -1687,8 +1687,10 @@ class FantasyDraftScreen(BaseScreen):
                     from PySide6.QtGui import QColor as _QC
                     item.setForeground(_QC("#34d399"))
                 table.setItem(r, col, item)
-        table.resizeColumnsToContents()
-        table.horizontalHeader().setStretchLastSection(True)
+        table.setColumnWidth(0, 190)
+        for _c in range(1, len(cards) + 1):
+            table.setColumnWidth(_c, 300)
+        table.horizontalHeader().setStretchLastSection(False)
         table.setMinimumHeight(420)
         self._compare_list.addWidget(table)
         note = QLabel("Green = best in row. Attributes are scout belief; "
