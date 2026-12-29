@@ -316,6 +316,13 @@ class TopBar(QWidget):
         for n, btn in self._nav_buttons.items():
             btn.setChecked(n == name)
 
+    def set_main_menu_mode(self, on_main_menu):
+        """Main menu only: SAVE/GAME duplicate the menu's own
+        Load/Settings/Multiplayer buttons, so hide them there and
+        restore them on every other screen (career or not)."""
+        for btn in (self.save_btn, self.game_btn):
+            btn.setVisible(not on_main_menu)
+
     def refresh_gating(self, has_career):
         """Pre-career: section/inbox buttons grey out with the reason,
         matching the menu bar (beta11 lane F: topbar LEAGUE opened an
@@ -579,10 +586,10 @@ class HubPage(QWidget):
         tile_grid.setSpacing(8)
         self._nav_tiles = {}
         primary = [
-            ("roster", "ROSTER", "\U0001f465", "roster"),
-            ("inbox", "INBOX", "\U0001f4e5", "inbox"),
-            ("schedule", "SCHEDULE", "\U0001f4c5", "schedule"),
-            ("stats", "TEAM STATS", "\U0001f4ca", "stats"),
+            ("roster", "ROSTER", "\u25a4", "roster"),
+            ("inbox", "INBOX", "\u25a3", "inbox"),
+            ("schedule", "SCHEDULE", "\u25f7", "schedule"),
+            ("stats", "TEAM STATS", "\u25a5", "stats"),
         ]
         for i, (key, label, icon, screen) in enumerate(primary):
             tile = self._make_nav_tile(label, icon, screen, big=True)
@@ -607,12 +614,12 @@ class HubPage(QWidget):
         more_grid = QGridLayout()
         more_grid.setSpacing(8)
         secondary = [
-            ("lines", "LINES", "\U0001f4cb", "Line combinations", "lines"),
+            ("lines", "LINES", "\u2630", "Line combinations", "lines"),
             ("trades", "TRADES", "\u21c4", "Trade center", "trades"),
-            ("scouting", "SCOUTING", "\U0001f50d", "Assignments", "scouting"),
-            ("staff", "STAFF", "\U0001f454", "Coaches & management", "staff"),
-            ("tactics", "TACTICS", "\U0001f3af", "Systems & practice", "tactics"),
-            ("standings", "STANDINGS", "\U0001f3c6", "League table", "standings"),
+            ("scouting", "SCOUTING", "\u2316", "Assignments", "scouting"),
+            ("staff", "STAFF", "\u2691", "Coaches & management", "staff"),
+            ("tactics", "TACTICS", "\u25ce", "Systems & practice", "tactics"),
+            ("standings", "STANDINGS", "\u25b2", "League table", "standings"),
         ]
         for i, (key, label, icon, sub, screen) in enumerate(secondary):
             tile = self._make_nav_tile(label, icon, screen, big=False,
@@ -621,11 +628,11 @@ class HubPage(QWidget):
             self._nav_tiles[key] = tile
         # ---- secondary tiles row 2: mainline feature ports ----
         secondary2 = [
-            ("practice", "PRACTICE", "\U0001f3d2", "Drills & coach runs", "practice_center"),
-            ("goals", "SEASON GOALS", "\U0001f3af", "Player targets", "season_goals"),
+            ("practice", "PRACTICE", "\u2b22", "Drills & coach runs", "practice_center"),
+            ("goals", "SEASON GOALS", "\u25c9", "Player targets", "season_goals"),
             ("offseason", "OFFSEASON", "\u2600", "Summer programs", "offseason_programs"),
-            ("jerseys", "JERSEYS", "\U0001f455", "Jersey numbers", "jersey_numbers"),
-            ("gmrels", "GM RELATIONS", "\U0001f91d", "GM relationships", "gm_relationships"),
+            ("jerseys", "JERSEYS", "#", "Jersey numbers", "jersey_numbers"),
+            ("gmrels", "GM RELATIONS", "\u25d0", "GM relationships", "gm_relationships"),
             ("gmopts", "GM OPTIONS", "\u2699", "Front-office tools", "gm_options"),
         ]
         for i, (key, label, icon, sub, screen) in enumerate(secondary2):
@@ -670,9 +677,9 @@ class HubPage(QWidget):
         self.panel_stand = self._make_panel("DIVISION", click_screen="standings")
         panels.addWidget(self.panel_stand, 0, 1)
         self.panel_lead = self._make_panel("TEAM LEADERS", click_screen="stats")
-        panels.addWidget(self.panel_lead, 0, 2)
+        panels.addWidget(self.panel_lead, 0, 2, Qt.AlignTop)
         self.panel_form = self._make_panel("RECENT FORM", click_screen="schedule")
-        panels.addWidget(self.panel_form, 0, 3)
+        panels.addWidget(self.panel_form, 0, 3, Qt.AlignTop)
         # Batch D: the 7 HTML panels the native hub was missing
         self.panel_sched = self._make_panel("SCHEDULE", click_screen="schedule")
         panels.addWidget(self.panel_sched, 1, 0)
@@ -890,10 +897,18 @@ class HubPage(QWidget):
         lay.setSpacing(2)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
+        # Geometric text mark in a framed chip (was emoji: rendered
+        # inconsistently / toy-like next to the broadcast theme).
         ic = QLabel(icon)
+        ic.setAlignment(Qt.AlignCenter)
+        _isz = 36 if big else 30
+        ic.setFixedSize(_isz, _isz)
         ic.setStyleSheet(
-            f"font-size: %dpx; color: {TOKENS["accent"]}; background: transparent; border: none;"
-            % (24 if big else 20))
+            f"font-size: %dpx; font-weight: 800; color: {TOKENS['accent_light']};"
+            f" background: {TOKENS['surface']};"
+            f" border: 1px solid {TOKENS['border_strong']};"
+            " border-radius: 7px;"
+            % (19 if big else 16))
         top.addWidget(ic)
         top.addStretch()
         badge_holder = QVBoxLayout()
@@ -1566,9 +1581,9 @@ class HubPage(QWidget):
             if date:
                 try:
                     self.date_pill.setText(
-                        "\U0001f4c5 " + date.strftime("%B %d, %Y"))
+                        "\u25f7 " + date.strftime("%B %d, %Y"))
                 except Exception:
-                    self.date_pill.setText("\U0001f4c5 " + datestr)
+                    self.date_pill.setText("\u25f7 " + datestr)
         except Exception:
             pass
 
@@ -1576,9 +1591,9 @@ class HubPage(QWidget):
             recent = self._team_recent_results(gm, team, 82)
             if recent:
                 self.streak_pill.setText(
-                    "\U0001f525 " + self._streak_str(recent))
+                    "\u25b2 " + self._streak_str(recent))
             else:
-                self.streak_pill.setText("\U0001f525 \u2014")
+                self.streak_pill.setText("\u25b2 \u2014")
         except Exception:
             pass
         return wins, losses, otl
@@ -1834,8 +1849,8 @@ class HubPage(QWidget):
         division = getattr(team, "division", "") or ""
         # ---- panels ----
         self._fill_standings(div_rows, team_name, division, primary, wash)
-        self._fill_leaders(team)
-        self._fill_form(team, gm)
+        self._fill_leaders(team, gm)
+        self._fill_form(team, gm, team_name)
         # Batch D: the 7 HTML panels the native hub was missing
         self._fill_sched_panel(game, gm, team, team_name)
         self._fill_injuries(team)
@@ -1945,23 +1960,49 @@ class HubPage(QWidget):
                 grid.addWidget(lab, i + 1, j)
         panel._body.addLayout(grid)
 
-    def _fill_leaders(self, team):
+    def _compact_panel(self, panel, compact):
+        """Pre-season dead panels shrink to content (top-aligned in
+        their grid cell) instead of stretching into tall empty boxes
+        beside the 8-row division panel."""
+        panel.setMaximumHeight(190 if compact else 16777215)
+        panel.setSizePolicy(QSizePolicy.Expanding,
+                            QSizePolicy.Maximum if compact
+                            else QSizePolicy.Preferred)
+
+    def _fill_leaders(self, team, gm=None):
         panel = self.panel_lead
         self._clear_panel(panel)
         try:
             roster = [p for p in (getattr(team, "roster", None) or [])
                       if not getattr(p, "is_goalie", False)]
             if not roster:
+                panel._head.setText("TEAM LEADERS")
+                self._compact_panel(panel, True)
                 panel._body.addWidget(self._hub_empty_label(
                     "No skaters rostered — call players up from "
                     "the AHL (Club > AHL Affiliate)."))
                 return
             if max((self._pstat(p, "goals") + self._pstat(p, "assists")
                     for p in roster), default=0) == 0:
-                panel._body.addWidget(self._hub_empty_label(
-                    "No points yet — leaders appear after your "
-                    "first game. Continue to play it."))
+                # Pre-season: no points exist yet, so show who the
+                # leaders are expected to be (top-rated skaters)
+                # instead of a dead "no points yet" box.
+                from native_ui.screens.base import _ovr
+                panel._head.setText("ONES TO WATCH")
+                self._compact_panel(panel, True)
+                note = QLabel("Top-rated skaters — leaders board "
+                              "opens after game one.")
+                style_text(note, "faint", 11, None,
+                           extra="background: transparent;")
+                note.setWordWrap(True)
+                panel._body.addWidget(note)
+                for p in sorted(roster, key=_ovr, reverse=True)[:4]:
+                    panel._body.addLayout(self._hub_row(
+                        getattr(p, "full_name", "?") or "?",
+                        "%d OVR" % _ovr(p)))
                 return
+            panel._head.setText("TEAM LEADERS")
+            self._compact_panel(panel, False)
             cols = QHBoxLayout()
             cols.setSpacing(10)
             for title, keyfn in [
@@ -2004,7 +2045,7 @@ class HubPage(QWidget):
         except Exception as e:
             print("[hub] leaders failed: %s" % e)
 
-    def _fill_form(self, team, gm=None):
+    def _fill_form(self, team, gm=None, team_name=""):
         panel = self.panel_form
         self._clear_panel(panel)
         try:
@@ -2017,10 +2058,47 @@ class HubPage(QWidget):
             style_text(streak_l, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
             panel._body.addWidget(streak_l)
             if not recent:
-                e = QLabel("No games yet — Continue to play your first.")
-                style_text(e, "faint", 12, None, extra="padding: 6px 0; background: transparent;")
-                panel._body.addWidget(e)
+                # Pre-season: form does not exist yet -- show the
+                # opening stretch (first fixtures) compactly instead
+                # of a dead "no games yet" box.
+                panel._head.setText("OPENING STRETCH")
+                self._compact_panel(panel, True)
+                team_name = team_name or getattr(
+                    team, "team_name", "") or ""
+                league = (getattr(gm, "league", None)
+                          or getattr(getattr(self._main, "game", None),
+                                     "league", None))
+                fixtures = []
+                for g in (getattr(league, "schedule", None) or []):
+                    try:
+                        if not self._sched_is_game(g):
+                            continue
+                        home, away = self._sched_teams(g)
+                        if team_name not in (home, away):
+                            continue
+                        if self._sched_played(g, gm=gm):
+                            continue
+                        gd = self._sched_date(g)
+                        ds = (gd.strftime("%a %b %d")
+                              if hasattr(gd, "strftime")
+                              else str(gd or ""))
+                        opp = away if home == team_name else home
+                        fixtures.append((gd, ds,
+                                         "vs" if home == team_name
+                                         else "at", _team_abbr(opp)))
+                    except Exception:
+                        continue
+                fixtures.sort(key=lambda r: (r[0] is None, r[0]))
+                if not fixtures:
+                    panel._body.addWidget(self._hub_empty_label(
+                        "No games yet — Continue to play your first."))
+                    return
+                for _gd, ds, where, opp in fixtures[:4]:
+                    panel._body.addLayout(
+                        self._hub_row(ds, "%s %s" % (where, opp)))
                 return
+            panel._head.setText("RECENT FORM")
+            self._compact_panel(panel, False)
             row = QHBoxLayout()
             row.setSpacing(6)
             for r in recent[-10:]:
@@ -2314,7 +2392,7 @@ class HubPage(QWidget):
                 panel._body.addWidget(self._hub_empty_label("No milestones near — check back after a few games."))
                 return
             for _, name, text in hits[:6]:
-                panel._body.addLayout(self._hub_row(name, "\U0001f3c6 " + text))
+                panel._body.addLayout(self._hub_row(name, "\u25c6 " + text))
         except Exception as e:
             print("[hub] milestones panel failed: %s" % e)
 
@@ -2375,9 +2453,9 @@ class HubPage(QWidget):
                         else getattr(m, "is_urgent", False)
                     )
                     if requires_response:
-                        prefix += "\U0001f534 "
+                        prefix += "\u25cf "
                     if is_urgent:
-                        prefix += "\U0001f7e1 "
+                        prefix += "\u25d0 "
                     left = prefix + subject
                     row = self._hub_row(left, sender, left_bold=not is_read)
                     panel._body.addLayout(row)
@@ -3034,6 +3112,7 @@ class MainWindow(QMainWindow):
         try:
             if hasattr(self, "topbar"):
                 self.topbar.set_active(self._section_for_screen(name))
+                self.topbar.set_main_menu_mode(name == "main_menu")
         except Exception:
             pass
         # Beta9 perf: _navigating suppresses BaseScreen.showEvent's
@@ -3094,6 +3173,8 @@ class MainWindow(QMainWindow):
                         try:
                             self.topbar.set_active(
                                 self._section_for_screen(cur))
+                            self.topbar.set_main_menu_mode(
+                                cur == "main_menu")
                         except Exception:
                             pass
 

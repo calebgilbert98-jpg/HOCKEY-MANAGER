@@ -32,8 +32,8 @@ Game methods used (all real, same as the web bridge called):
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-    QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
-    QWidget,
+    QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
+    QVBoxLayout, QWidget,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -901,12 +901,18 @@ def player_card_data(game, player_id):
         if rows:
             groups.append((gname, rows))
     st = getattr(pl, "stats", None)
+    stats_label = "This season"
+    if not (getattr(st, "games_played", 0) or 0):
+        prior = getattr(pl, "prior_season_stats", None)
+        if prior is not None and (getattr(prior, "games_played", 0) or 0):
+            st = prior
+            stats_label = "Last season"
     def _s(attr, default=0):
         return getattr(st, attr, default) if st is not None else default
     if goalie:
         stats = [("GP", _s("games_played")), ("W", _s("wins")),
                  ("SV%", f"{float(_s('save_percentage', 0) or 0):.3f}"),
-                 ("GAA", f"{float(_s('goals_against_average', 0) or 0):.2f}")]
+                 ("GAA", f"{float(_s('goals_against_avg', 0) or 0):.2f}")]
     else:
         g, a = int(_s("goals") or 0), int(_s("assists") or 0)
         stats = [("GP", _s("games_played")), ("G", g), ("A", a),
@@ -922,10 +928,69 @@ def player_card_data(game, player_id):
         "height": getattr(pl, "height", "") or "",
         "weight": getattr(pl, "weight", "") or "",
         "shoots": getattr(pl, "shoots", "") or getattr(pl, "handedness", "") or "",
-        "stats": stats, "groups": groups,
+        "stats": stats, "stats_label": stats_label, "groups": groups,
         "attrs": {label: v for _g, rows in groups for label, v in rows},
     }
 
+
+
+def _compact_btn(b):
+    b.setStyleSheet("QPushButton{padding:2px 9px;font-size:11.5px;}")
+    return b
+
+
+class _VsBar(QWidget):
+    """Diverging compare bar: left player grows left from the centre
+    labels, right player grows right. Winner = full team colour +
+    green value; loser dimmed. Scale 30-100 so real gaps read."""
+
+    def __init__(self, value, side, winner, color):
+        super().__init__()
+        self._v = value; self._side = side
+        self._winner = winner; self._color = color
+        self.setFixedHeight(11)
+        self.setMinimumWidth(150)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def paintEvent(self, _e):
+        from PySide6.QtGui import QColor, QFont, QPainter
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = self.width(), self.height()
+        num_w = 34
+        track_w = max(20, w - num_w - 6)
+        frac = 0.0 if self._v is None else max(
+            0.04, min(1.0, (float(self._v) - 30) / 70.0))
+        fill_w = track_w * frac
+        y, th = (h - 7) / 2, 7
+        # track anchored at the centre-label edge
+        tx = num_w + 6 if self._side == "l" else 0
+        # left: track spans [num_w+6, w], fill hugs right (centre) edge
+        # right: track spans [0, track_w], fill hugs left (centre) edge
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(30, 42, 68, 160))
+        p.drawRoundedRect(tx, y, track_w, th, 4, 4)
+        col = QColor("#34d399") if self._winner else QColor(self._color)
+        if not self._winner:
+            col.setAlpha(110)
+        p.setBrush(col)
+        fx = (w - fill_w) if self._side == "l" else 0
+        p.drawRoundedRect(fx, y, fill_w, th, 4, 4)
+        if self._winner:  # bright cap at centre edge
+            p.setBrush(QColor("#34d399"))
+            cx = (w - 3) if self._side == "l" else 0
+            p.drawRoundedRect(cx, y - 1.5, 3, th + 3, 1.5, 1.5)
+        f = QFont(); f.setPixelSize(12)
+        f.setBold(bool(self._winner))
+        p.setFont(f)
+        p.setPen(QColor("#34d399" if self._winner else "#8b95ab"))
+        txt = "—" if self._v is None else str(int(self._v))
+        if self._side == "l":
+            p.drawText(0, 0, num_w, h, Qt.AlignRight | Qt.AlignVCenter, txt)
+        else:
+            p.drawText(w - num_w, 0, num_w, h,
+                       Qt.AlignLeft | Qt.AlignVCenter, txt)
+        p.end()
 
 
 class FantasyDraftScreen(BaseScreen):
@@ -937,30 +1002,26 @@ class FantasyDraftScreen(BaseScreen):
     # build
     # ------------------------------------------------------------------
     def _build_body(self):
-        sub = QLabel("League Event · snake-style redistribution")
-        style_text(sub, "muted", 13)
-        self._layout.addWidget(sub)
-
-        # Status block (draft clock + turn state).
+        # Status block (draft clock + turn state), compact 3 lines.
         self._status_wrap = QFrame()
         self._status_wrap.setObjectName("tile")
         sl = QVBoxLayout(self._status_wrap)
-        sl.setSpacing(2)
+        sl.setContentsMargins(10, 5, 10, 5); sl.setSpacing(0)
+        top_row = QHBoxLayout(); top_row.setSpacing(12)
+        self._kicker_lbl = QLabel("")
+        style_text(self._kicker_lbl, "muted", 11, "bold", extra="letter-spacing: 2px;")
+        top_row.addWidget(self._kicker_lbl)
         self._count_lbl = QLabel("")
         style_text(self._count_lbl, "muted", 12)
-        sl.addWidget(self._count_lbl)
-        self._kicker_lbl = QLabel("")
-        style_text(self._kicker_lbl, "muted", 11, None, extra="letter-spacing: 2px;")
-        sl.addWidget(self._kicker_lbl)
+        top_row.addWidget(self._count_lbl); top_row.addStretch()
+        sl.addLayout(top_row)
         self._big_lbl = QLabel("")
-        style_text(self._big_lbl, None, 18, "bold")
-        self._big_lbl.setWordWrap(True)
+        style_text(self._big_lbl, None, 17, "bold")
         sl.addWidget(self._big_lbl)
         self._dim_lbl = QLabel("")
-        style_text(self._dim_lbl, "muted", 13)
-        self._dim_lbl.setWordWrap(True)
+        style_text(self._dim_lbl, "muted", 12)
         sl.addWidget(self._dim_lbl)
-        self._status_wrap.setMaximumHeight(150)
+        self._status_wrap.setMaximumHeight(82)
         self._layout.addWidget(self._status_wrap)
 
         # Begin button (only when pending).
@@ -988,7 +1049,7 @@ class FantasyDraftScreen(BaseScreen):
         # Advance / sim / leave controls (active draft only).
         self._controls_wrap = QWidget()
         cl = QHBoxLayout(self._controls_wrap)
-        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(5)
         self._btn_step = QPushButton("Next Pick ▸")
         self._btn_step.setToolTip("Advance one AI pick and watch it land on the board")
         self._btn_step.clicked.connect(lambda: self._on_advance(step=True))
@@ -1037,7 +1098,7 @@ class FantasyDraftScreen(BaseScreen):
         # Draft board is PRIMARY (like the NHL fantasy draft app):
         # prominent round grid above the working tabs, always visible.
         self._board_wrap = QFrame(); self._board_wrap.setObjectName("tile")
-        bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(8,6,8,8); bl2.setSpacing(6)
+        bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(8,4,8,6); bl2.setSpacing(4)
         bh = QHBoxLayout()
         bt = QLabel("DRAFT BOARD"); style_text(bt, None, 14, "bold")
         bh.addWidget(bt)
@@ -1045,22 +1106,22 @@ class FantasyDraftScreen(BaseScreen):
         bh.addWidget(self._board_round_lbl); bh.addStretch()
         self._btn_round_prev = QPushButton("◂ Round")
         self._btn_round_prev.clicked.connect(lambda: self._board_page(-1))
-        bh.addWidget(self._btn_round_prev)
+        bh.addWidget(_compact_btn(self._btn_round_prev))
         self._board_round_combo = QComboBox()
         self._board_round_combo.currentIndexChanged.connect(self._board_combo_changed)
         bh.addWidget(self._board_round_combo)
         self._btn_round_next = QPushButton("Round ▸")
         self._btn_round_next.clicked.connect(lambda: self._board_page(1))
-        bh.addWidget(self._btn_round_next)
+        bh.addWidget(_compact_btn(self._btn_round_next))
         self._board_follow = QCheckBox("Follow live round")
         self._board_follow.setChecked(True)
         self._board_follow.toggled.connect(lambda *_: self.refresh())
         bh.addWidget(self._board_follow)
         bl2.addLayout(bh)
-        self._board_scroll = QScrollArea(); self._board_scroll.setWidgetResizable(True)
+        self._board_scroll = QScrollArea(); self._board_scroll.setWidgetResizable(True); self._board_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self._board_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff); self._board_scroll.setFrameShape(QFrame.NoFrame)
         self._board_inner = QWidget()
         self._board_grid = QGridLayout(self._board_inner)
-        self._board_grid.setSpacing(6); self._board_grid.setAlignment(Qt.AlignTop)
+        self._board_grid.setSpacing(4); self._board_grid.setAlignment(Qt.AlignTop)
         self._board_scroll.setWidget(self._board_inner)
         bl2.addWidget(self._board_scroll, 1)
         self._board_sig = None; self._board_round = 1
@@ -1069,14 +1130,16 @@ class FantasyDraftScreen(BaseScreen):
         self._tabs = QTabWidget()
         self._split.addWidget(self._tabs)
         self._split.setStretchFactor(0, 0); self._split.setStretchFactor(1, 1)
-        self._board_wrap.setMaximumHeight(440)
+        self._board_wrap.setFixedHeight(228)  # all 4 rows of the round, no scroll
+        self._split.setSizes([228, 640])
+        self._tabs.setStyleSheet("QTabBar::tab{padding:4px 11px;}")
         self._split.setVisible(False)
         self._layout.addWidget(self._split, 1)
 
         # -- Available tab: search + position pills + board.
         avail_tab = QWidget()
         al = QVBoxLayout(avail_tab)
-        al.setContentsMargins(4, 4, 4, 4)
+        al.setContentsMargins(3, 3, 3, 3); al.setSpacing(4)
         flt = QHBoxLayout()
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search players…")
@@ -1093,7 +1156,7 @@ class FantasyDraftScreen(BaseScreen):
             btn.setProperty("pos_filter", pos)
             btn.clicked.connect(self._on_filter_changed)
             self._pos_group.addButton(btn)
-            flt.addWidget(btn)
+            flt.addWidget(_compact_btn(btn))
         self._pos_group.buttons()[0].setChecked(True)
         self._sort = QComboBox()
         self._sort.addItems(["Sort: Overall", "Sort: Potential", "Sort: Age (young)", "Sort: Salary (low)", "Sort: Value"])
@@ -1105,9 +1168,10 @@ class FantasyDraftScreen(BaseScreen):
         self._max_sal.currentIndexChanged.connect(self._on_filter_changed); flt.addWidget(self._max_sal)
         al.addLayout(flt)
         self._avail_scroll = QScrollArea()
-        self._avail_scroll.setWidgetResizable(True)
+        self._avail_scroll.setWidgetResizable(True); self._avail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._avail_inner = QWidget()
         self._avail_list = QVBoxLayout(self._avail_inner)
+        self._avail_list.setContentsMargins(2,2,2,2); self._avail_list.setSpacing(3)
         self._avail_list.setAlignment(Qt.AlignTop)
         self._avail_scroll.setWidget(self._avail_inner)
         al.addWidget(self._avail_scroll, 1)
@@ -1134,8 +1198,9 @@ class FantasyDraftScreen(BaseScreen):
         self._proj_team=QComboBox()
         self._proj_team.currentIndexChanged.connect(lambda *_: (set_projected_team(self.game, self._proj_team.currentText()), self.refresh()))
         pl_lay.addWidget(self._proj_team)
-        self._proj_scroll=QScrollArea(); self._proj_scroll.setWidgetResizable(True)
+        self._proj_scroll=QScrollArea(); self._proj_scroll.setWidgetResizable(True); self._proj_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._proj_inner=QWidget(); self._proj_list=QVBoxLayout(self._proj_inner)
+        self._proj_list.setContentsMargins(2,2,2,2); self._proj_list.setSpacing(4)
         self._proj_list.setAlignment(Qt.AlignTop)
         self._proj_scroll.setWidget(self._proj_inner)
         pl_lay.addWidget(self._proj_scroll,1)
@@ -1168,13 +1233,15 @@ class FantasyDraftScreen(BaseScreen):
     def _make_list_tab(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
         lst = QVBoxLayout(inner)
+        lst.setContentsMargins(2, 2, 2, 2); lst.setSpacing(3)
         lst.setAlignment(Qt.AlignTop)
         scroll.setWidget(inner)
         wrap = QWidget()
         wl = QVBoxLayout(wrap)
-        wl.setContentsMargins(4, 4, 4, 4)
+        wl.setContentsMargins(3, 3, 3, 3)
         wl.addWidget(scroll)
         return wrap, lst
 
@@ -1324,12 +1391,14 @@ class FantasyDraftScreen(BaseScreen):
     # -- tab renderers ---------------------------------------------------
     def _player_row(self, name, sub, ovr, extra=None, pid=None,
                     can_pick=False, queue_btn=False):
+        """Dense single-line row: name + muted sub inline, OVR, salary,
+        compact Card/Compare/Queue/Draft. Sub clips before name does."""
         frame = QFrame()
         frame.setObjectName("tile")
+        frame.setFixedHeight(32)
         h = QHBoxLayout(frame)
-        h.setContentsMargins(10, 4, 10, 4)
-        h.setSpacing(10)
-        main = QVBoxLayout()
+        h.setContentsMargins(9, 2, 6, 2)
+        h.setSpacing(8)
         if pid is not None:
             nm = QPushButton(str(name))
             nm.setFlat(True)
@@ -1341,43 +1410,48 @@ class FantasyDraftScreen(BaseScreen):
                              "QPushButton:hover{text-decoration:underline;}")
             nm.clicked.connect(lambda _=False, _pid=pid: self._open_card(_pid))
         else:
-            nm = QLabel(name)
+            nm = QLabel(str(name))
             style_text(nm, None, 13, "bold")
-            nm.setWordWrap(True)
-        main.addWidget(nm)
+        nm.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        h.addWidget(nm)
         if sub:
-            sb = QLabel(sub)
-            style_text(sb, "muted", 11)
-            sb.setWordWrap(True)
-            main.addWidget(sb)
-        h.addLayout(main, 1)
+            sb = QLabel(str(sub))
+            style_text(sb, "muted", 11.5)
+            sb.setToolTip(str(sub))
+            sb.setMinimumWidth(0)
+            sb.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            h.addWidget(sb, 1)
+        else:
+            h.addStretch(1)
         if ovr not in (None, ""):
             ov = QLabel(f"{ovr} OVR")
             ov.setAlignment(Qt.AlignCenter)
             style_text(ov, None, 13, "bold")
             h.addWidget(ov)
         if extra:
-            ex = QLabel(extra)
-            style_text(ex, "muted", 13)
+            ex = QLabel(str(extra))
+            style_text(ex, "muted", 12)
+            ex.setMinimumWidth(74); ex.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(ex)
         if pid is not None:
-            cb = QPushButton("Card")
+            cb = _compact_btn(QPushButton("Card"))
             cb.setToolTip("Player card: stats + attributes")
             cb.clicked.connect(lambda _=False, _pid=pid: self._open_card(_pid))
             h.addWidget(cb)
             in_cmp = str(pid) in getattr(self, "_compare_ids", [])
-            cmp_b = QPushButton("✓ Compare" if in_cmp else "Compare")
+            cmp_b = _compact_btn(QPushButton("✓ Compare" if in_cmp else "Compare"))
             cmp_b.setCheckable(True); cmp_b.setChecked(in_cmp)
             cmp_b.setToolTip("Add to Compare tab (2-3 players)")
             cmp_b.clicked.connect(lambda _=False, _pid=pid: self._toggle_compare(_pid))
             h.addWidget(cmp_b)
         if queue_btn and pid is not None:
-            qb = QPushButton("Queue")
+            qb = _compact_btn(QPushButton("Queue"))
             qb.clicked.connect(lambda _=False, _pid=pid: self._on_queue("add", _pid))
             h.addWidget(qb)
         if can_pick and pid is not None:
-            btn = QPushButton("Draft")
+            btn = _compact_btn(QPushButton("Draft"))
             btn.setObjectName("primary-btn")
+            btn.setStyleSheet("QPushButton{padding:2px 12px;font-size:12px;}")
             btn.clicked.connect(lambda _=False, _pid=pid:
                                 self._on_draft(_pid))
             h.addWidget(btn)
@@ -1455,7 +1529,7 @@ class FantasyDraftScreen(BaseScreen):
                 f"#{u.get('overall')} R{u.get('round')} — {u.get('team')}"
                 + (" (you)" if u.get("is_user") else ""), "", "")
             if not u.get("is_user"):
-                b = QPushButton("Trade my next pick for this")
+                b = _compact_btn(QPushButton("Trade my next pick for this"))
                 b.clicked.connect(lambda _=False, o=u.get("overall"): self._on_trade(o))
                 frame.layout().addWidget(b)
             self._order_list.addWidget(frame)
@@ -1500,7 +1574,7 @@ class FantasyDraftScreen(BaseScreen):
             # append queue controls into row layout
             lay = frame.layout()
             for label, act in (("↑", "up"), ("↓", "down"), ("Remove", "remove")):
-                b = QPushButton(label)
+                b = _compact_btn(QPushButton(label))
                 b.clicked.connect(lambda _=False, a=act, pid=p.get("id"): self._on_queue(a, pid))
                 lay.addWidget(b)
             self._queue_list.addWidget(frame)
@@ -1559,27 +1633,38 @@ class FantasyDraftScreen(BaseScreen):
                 f"QFrame{{border:{'2px' if c['is_current'] else '1px'} solid {border};"
                 f"border-left:4px solid {col['primary']};border-radius:8px;background:{bg};}}"
                 "QLabel{border:none;background:transparent;}")
-            v = QVBoxLayout(card); v.setContentsMargins(7,5,7,5); v.setSpacing(1)
+            v = QVBoxLayout(card); v.setContentsMargins(7,3,7,3); v.setSpacing(0)
+            _nick = {"Toronto Maple Leafs": "Maple Leafs", "Detroit Red Wings": "Red Wings",
+                     "Columbus Blue Jackets": "Blue Jackets",
+                     "Vegas Golden Knights": "Golden Knights",
+                     "Utah Hockey Club": "Hockey Club"}.get(
+                         c["team"], c["team"].split()[-1] if c["team"] else "")
             top = QLabel(f"#{c['overall']}  "
                          f"<span style='background:{col['primary']};color:{col['on_primary']};"
-                         f"font-weight:800;'>&nbsp;{col['abbr']}&nbsp;</span> {c['team']}"
+                         f"font-weight:800;'>&nbsp;{col['abbr']}&nbsp;</span> {_nick}"
                          + ("  (you)" if c["is_user"] else ""))
-            top.setTextFormat(Qt.RichText); style_text(top, "muted", 11)
-            top.setWordWrap(False); v.addWidget(top)
+            top.setTextFormat(Qt.RichText); style_text(top, "muted", 10.5)
+            top.setWordWrap(False); top.setMinimumWidth(0)
+            top.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            v.addWidget(top)
             if c["player"]:
-                nm = QLabel(c["player"]); style_text(nm, None, 13, "bold")
-                nm.setWordWrap(True); v.addWidget(nm)
-                meta = QLabel(f"{c['position']} · {c['ovr']} OVR")
-                style_text(meta, "muted", 11); v.addWidget(meta)
+                nm = QLabel(f"<b>{c['player']}</b> "
+                            f"<span style='color:#8b95ab;'>{c['position']} {c['ovr']}</span>")
+                nm.setTextFormat(Qt.RichText); style_text(nm, None, 12.5)
             elif c["is_current"]:
-                nm = QLabel("ON THE CLOCK"); style_text(nm, None, 13, "bold")
-                v.addWidget(nm)
-                meta = QLabel("selecting…" if not c["is_user"] else "your pick")
-                style_text(meta, "muted", 11); v.addWidget(meta)
+                nm = QLabel("<b>ON THE CLOCK</b>"
+                            + (" <span style='color:#34d399;'>★ you</span>" if c["is_user"] else ""))
+                nm.setTextFormat(Qt.RichText); style_text(nm, None, 12.5)
             else:
-                nm = QLabel("—"); style_text(nm, "muted", 13); v.addWidget(nm)
-                meta = QLabel("upcoming"); style_text(meta, "muted", 11); v.addWidget(meta)
-            card.setMinimumHeight(64)
+                nm = QLabel("<span style='color:#55617a;'>— upcoming</span>")
+                nm.setTextFormat(Qt.RichText); style_text(nm, "muted", 12)
+            nm.setWordWrap(False); nm.setMinimumWidth(0)
+            nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            nm.setToolTip(f"#{c['overall']} {c['team']}"
+                          + (f" — {c['player']} ({c['position']} {c['ovr']} OVR)"
+                             if c["player"] else ""))
+            v.addWidget(nm)
+            card.setFixedHeight(40)
             self._board_grid.addWidget(card, i // 8, i % 8)
         for col_i in range(8):
             self._board_grid.setColumnStretch(col_i, 1)
@@ -1603,26 +1688,56 @@ class FantasyDraftScreen(BaseScreen):
             self._proj_list.addWidget(self._empty_note("No drafted players yet.")); return
         r=rosters[0]
         def fmt(pl):
+            return "—" if not pl else f"{pl.get('name')} <span style='color:#8b95ab;'>({pl.get('position')} {int(pl.get('overall') or 0)})</span>"
+        def plain(pl):
             return "—" if not pl else f"{pl.get('name')} ({pl.get('position')} {int(pl.get('overall') or 0)})"
         c=r.get("counts") or {}; q=r.get("quotas") or {}
-        self._proj_list.addWidget(self._player_row(
+        head = self._player_row(
             f"{r.get('team')} — {r.get('picks')} picks",
             f"F {c.get('F',0)}/{q.get('F','?')} · D {c.get('D',0)}/{q.get('D','?')} · G {c.get('G',0)}/{q.get('G','?')} · "
             f"committed {_fmt_salary(r.get('committed'))} / cap {_fmt_salary(r.get('cap'))} "
             f"(space {_fmt_salary((r.get('cap') or 0)-(r.get('committed') or 0))}) · "
-            f"floor payroll {_fmt_salary(r.get('floor_payroll'))} / {_fmt_salary(r.get('floor'))}", None))
-        for key in ("F1","F2","F3","F4","D1","D2","D3","G","PP1","PP2","PK1","PK2"):
-            pls=(r.get("lines") or {}).get(key) or []
-            self._proj_list.addWidget(self._player_row(
-                key, "  ·  ".join(fmt(pl) for pl in pls), None))
-        extras=r.get("extras") or []
-        self._proj_list.addWidget(self._player_row(
-            f"Extras / depth ({len(extras)})",
-            ", ".join(fmt(pl) for pl in extras) or "—", None))
-        roster=r.get("roster") or []
-        self._proj_list.addWidget(self._player_row(
-            f"Drafted roster ({len(roster)})",
-            ", ".join(fmt(pl) for pl in roster) or "—", None))
+            f"floor payroll {_fmt_salary(r.get('floor_payroll'))} / {_fmt_salary(r.get('floor'))}", None)
+        self._proj_list.addWidget(head)
+        lines = r.get("lines") or {}
+        def cell(key):
+            pls = lines.get(key) or []
+            fr = QFrame(); fr.setObjectName("tile")
+            h = QHBoxLayout(fr); h.setContentsMargins(8,3,8,3); h.setSpacing(8)
+            tag = QLabel(key); style_text(tag, None, 12, "bold")
+            tag.setFixedWidth(34); tag.setAlignment(Qt.AlignCenter)
+            tag.setStyleSheet("background:#1e2c47;border-radius:4px;padding:2px 0;")
+            h.addWidget(tag)
+            body = QLabel("  ·  ".join(fmt(pl) for pl in pls) or "—")
+            body.setTextFormat(Qt.RichText); style_text(body, None, 12)
+            body.setWordWrap(True)
+            body.setToolTip(" · ".join(plain(pl) for pl in pls))
+            h.addWidget(body, 1)
+            return fr
+        # 2-col grid: F lines | D pairs + G, then PP | PK — all of
+        # F/D/G/PP/PK on screen without scrolling at 1280+.
+        grid_w = QWidget(); grid = QGridLayout(grid_w)
+        grid.setContentsMargins(0,0,0,0); grid.setSpacing(4)
+        for row, key in enumerate(("F1","F2","F3","F4")):
+            grid.addWidget(cell(key), row, 0)
+        for row, key in enumerate(("D1","D2","D3","G")):
+            grid.addWidget(cell(key), row, 1)
+        for row, keys in enumerate((("PP1","PK1"), ("PP2","PK2")), start=4):
+            for col_i, key in enumerate(keys):
+                grid.addWidget(cell(key), row, col_i)
+        grid.setColumnStretch(0, 3); grid.setColumnStretch(1, 2)
+        self._proj_list.addWidget(grid_w)
+        for label, pls in ((f"Extras / depth ({len(r.get('extras') or [])})", r.get("extras") or []),
+                           (f"Drafted roster ({len(r.get('roster') or [])})", r.get("roster") or [])):
+            fr = QFrame(); fr.setObjectName("tile")
+            h = QHBoxLayout(fr); h.setContentsMargins(8,3,8,3); h.setSpacing(8)
+            tag = QLabel(label); style_text(tag, None, 12, "bold")
+            h.addWidget(tag)
+            body = QLabel(", ".join(fmt(pl) for pl in pls) or "—")
+            body.setTextFormat(Qt.RichText); style_text(body, None, 12)
+            body.setWordWrap(True)
+            h.addWidget(body, 1)
+            self._proj_list.addWidget(fr)
 
     def _toggle_compare(self, pid):
         pid = str(pid)
@@ -1638,6 +1753,55 @@ class FantasyDraftScreen(BaseScreen):
             for i in range(self._tabs.count()):
                 if self._tabs.tabText(i) == "Compare":
                     self._tabs.setCurrentIndex(i); break
+
+    def _compare_header(self, c, mine):
+        col = _tc.colors(c["former_team"] or c["name"])
+        fr = QFrame()
+        fr.setStyleSheet(
+            f"QFrame{{border:1px solid {col['primary']};border-top:4px solid {col['primary']};"
+            f"border-radius:10px;background:qlineargradient(x1:0,y1:0,x2:0,y2:1,"
+            f"stop:0 {col['soft']},stop:1 #111827);}}"
+            "QLabel{border:none;background:transparent;}")
+        v = QVBoxLayout(fr); v.setContentsMargins(12, 6, 10, 7); v.setSpacing(2)
+        top = QHBoxLayout(); top.setSpacing(5)
+        chip = QLabel(f"<span style='background:{col['primary']};color:{col['on_primary']};"
+                      f"font-weight:800;'>&nbsp;{col['abbr']}&nbsp;</span> "
+                      f"{c['former_team'] or '—'} · <b>{c['position']}</b>")
+        chip.setTextFormat(Qt.RichText); style_text(chip, "muted", 11.5)
+        chip.setMinimumWidth(0)
+        chip.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        top.addWidget(chip, 1)
+        db = _compact_btn(QPushButton("Draft")); db.setObjectName("primary-btn")
+        db.setStyleSheet("QPushButton{padding:2px 12px;font-size:12px;}")
+        db.setEnabled(bool(mine))
+        db.setToolTip("Draft this player" if mine else "Not your pick")
+        db.clicked.connect(lambda _=False, _id=c["id"]: self._on_draft(_id))
+        top.addWidget(db)
+        qb = _compact_btn(QPushButton("Queue"))
+        qb.clicked.connect(lambda _=False, _id=c["id"]: self._on_queue("add", _id))
+        top.addWidget(qb)
+        cb = _compact_btn(QPushButton("Card"))
+        cb.clicked.connect(lambda _=False, _id=c["id"]: self._open_card(_id))
+        top.addWidget(cb)
+        xb = _compact_btn(QPushButton("✕"))
+        xb.setToolTip("Remove from compare")
+        xb.clicked.connect(lambda _=False, _id=c["id"]: self._toggle_compare(_id))
+        top.addWidget(xb); v.addLayout(top)
+        row2 = QHBoxLayout(); row2.setSpacing(14)
+        nm = QLabel(c["name"]); style_text(nm, None, 19, "bold")
+        nm.setWordWrap(False); nm.setMinimumWidth(0)
+        nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        row2.addWidget(nm, 1)
+        for val, lab in ((str(c["overall"]), "OVR"), (str(c["potential_grade"]), "POT"),
+                         (_fmt_salary(c["salary"]), "SALARY"), (str(c["age"]), "AGE")):
+            box = QVBoxLayout(); box.setSpacing(0)
+            vv = QLabel(val); style_text(vv, None, 16 if lab == "OVR" else 13.5, "bold")
+            vv.setAlignment(Qt.AlignCenter)
+            ll = QLabel(lab); style_text(ll, "muted", 9, "bold")
+            ll.setAlignment(Qt.AlignCenter)
+            box.addWidget(vv); box.addWidget(ll); row2.addLayout(box)
+        v.addLayout(row2)
+        return fr
 
     def _render_compare(self, st):
         if not hasattr(self, "_compare_list"):
@@ -1659,44 +1823,165 @@ class FantasyDraftScreen(BaseScreen):
         if len(cards) < 2:
             self._compare_list.addWidget(self._empty_note("Players no longer available."))
             return
-        rows = [("Position", lambda c: c["position"]),
-                ("Age", lambda c: c["age"]),
-                ("Overall", lambda c: c["overall"]),
-                ("Potential", lambda c: c["potential_grade"]),
-                ("Salary", lambda c: _fmt_salary(c["salary"])),
-                ("Former team", lambda c: c["former_team"] or "—")]
-        rows += [(k, lambda c, k=k: dict(c["stats"]).get(k, "—"))
-                 for k, _v in cards[0]["stats"]]
-        attr_labels = []
+        mine = bool((st.get("current") or {}).get("is_user_pick"))
+        two = len(cards) == 2
+        colors = [_tc.colors(c["former_team"] or c["name"])["primary"] for c in cards]
+        if two and colors[0] == colors[1]:
+            colors = ["#38bdf8", "#f472b6"]
+
+        # -- header cards + VS
+        head_w = QWidget(); head = QHBoxLayout(head_w)
+        head.setContentsMargins(0, 0, 0, 0); head.setSpacing(8)
+        for i, c in enumerate(cards):
+            if i:
+                vs = QLabel("VS"); style_text(vs, "muted", 15, "bold")
+                vs.setAlignment(Qt.AlignCenter); head.addWidget(vs)
+            head.addWidget(self._compare_header(c, mine), 1)
+        self._compare_list.addWidget(head_w)
+
+        # -- verdict: attribute wins + fit/value traits
+        labels = []
         for c in cards:
             for k in c["attrs"]:
-                if k not in attr_labels:
-                    attr_labels.append(k)
-        rows += [(k, lambda c, k=k: c["attrs"].get(k, "—")) for k in attr_labels]
-        table = QTableWidget(len(rows), len(cards) + 1)
-        table.setHorizontalHeaderLabels([""] + [c["name"] for c in cards])
-        table.verticalHeader().setVisible(False)
-        for r, (label, fn) in enumerate(rows):
-            table.setItem(r, 0, QTableWidgetItem(str(label)))
-            vals = [fn(c) for c in cards]
+                if k not in labels:
+                    labels.append(k)
+        wins = [0] * len(cards)
+        for k in labels:
+            vals = [c["attrs"].get(k) for c in cards]
             nums = [v for v in vals if isinstance(v, (int, float))]
-            best = max(nums) if nums and label not in ("Age", "Salary") else None
-            for col, v in enumerate(vals, 1):
-                item = QTableWidgetItem(str(v))
-                if best is not None and v == best:
-                    from PySide6.QtGui import QColor as _QC
-                    item.setForeground(_QC("#34d399"))
-                table.setItem(r, col, item)
-        table.setColumnWidth(0, 190)
-        for _c in range(1, len(cards) + 1):
-            table.setColumnWidth(_c, 300)
-        table.horizontalHeader().setStretchLastSection(False)
-        table.setMinimumHeight(420)
+            if nums and len(set(nums)) > 1:
+                best = max(nums)
+                for i, v in enumerate(vals):
+                    if v == best:
+                        wins[i] += 1
+        grade_rank = {"A+":13,"A":12,"A-":11,"B+":10,"B":9,"B-":8,"C+":7,
+                      "C":6,"C-":5,"D+":4,"D":3,"D-":2,"F":1}
+        traits = [[] for _ in cards]
+        def _award(key, label, reverse=False):
+            vals = [key(c) for c in cards]
+            best = min(vals) if reverse else max(vals)
+            if len(set(vals)) > 1:
+                for i, v in enumerate(vals):
+                    if v == best:
+                        traits[i].append(label)
+        _award(lambda c: c["overall"], "better now")
+        _award(lambda c: grade_rank.get(c["potential_grade"], 0), "higher ceiling")
+        _award(lambda c: c["age"], "younger", reverse=True)
+        _award(lambda c: c["salary"], "cheaper", reverse=True)
+        _award(lambda c: c["overall"] / max(0.775, c["salary"] / 1e6), "best value")
+        top_w = max(wins)
+        leaders = [cards[i]["name"] for i, w in enumerate(wins) if w == top_w]
+        if len(leaders) == 1:
+            verdict = f"{leaders[0]} takes {top_w} of {len(labels)} attributes"
+        else:
+            verdict = f"Dead even on attributes ({'–'.join(str(w) for w in wins)})"
+        trait_txt = "   ·   ".join(
+            f"{cards[i]['name'].split()[-1]}: {', '.join(t)}"
+            for i, t in enumerate(traits) if t)
+        vfr = QFrame(); vfr.setObjectName("tile")
+        vl = QHBoxLayout(vfr); vl.setContentsMargins(12, 5, 12, 5); vl.setSpacing(10)
+        v1 = QLabel(f"⚖  {verdict}"); style_text(v1, None, 14, "bold")
+        vl.addWidget(v1)
+        if trait_txt:
+            v2 = QLabel(trait_txt); style_text(v2, "muted", 12)
+            v2.setMinimumWidth(0)
+            v2.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            vl.addWidget(v2, 1)
+        self._compare_list.addWidget(vfr)
+
+        # -- season-stat tiles, winner green
+        tiles_w = QWidget(); tiles = QHBoxLayout(tiles_w)
+        tiles.setContentsMargins(0, 0, 0, 0); tiles.setSpacing(4)
+        for key, _v in cards[0]["stats"]:
+            vals = [dict(c["stats"]).get(key, "—") for c in cards]
+            nums = []
+            for v in vals:
+                try:
+                    nums.append(float(str(v).replace("%", "")))
+                except Exception:
+                    nums.append(None)
+            real = [n for n in nums if n is not None]
+            best = (min(real) if key == "GAA" else max(real)) if real else None
+            tile = QFrame(); tile.setObjectName("tile")
+            tl = QHBoxLayout(tile); tl.setContentsMargins(6, 4, 6, 4); tl.setSpacing(8)
+            kl = QLabel(key); style_text(kl, "muted", 10.5, "bold")
+            tl.addWidget(kl)
+            row = QHBoxLayout(); row.setSpacing(6)
+            for i, v in enumerate(vals):
+                if i:
+                    dash = QLabel("—"); style_text(dash, "muted", 12)
+                    row.addWidget(dash)
+                lab = QLabel(str(v))
+                won = best is not None and nums[i] == best and len(set(real)) > 1
+                style_text(lab, "#34d399" if won else None, 14, "bold" if won else None)
+                row.addWidget(lab)
+            tl.addLayout(row); tl.addStretch()
+            tiles.addWidget(tile, 1)
+        if any(str(v) not in ("0", "0.000", "0.00", "—")
+               for c in cards for _k, v in c["stats"]):
+            self._compare_list.addWidget(tiles_w)
+
+        # -- diverging attribute bars (centre labels for 2 players)
+        groups = [(g, [k for k, _ in rows]) for g, rows in cards[0]["groups"]]
+        grouped = {k for _g, ks in groups for k in ks}
+        extra = [k for k in labels if k not in grouped]
+        if extra:
+            groups.append(("Other", extra))
+        n_rows = sum(1 + len(ks) for _g, ks in groups)
+        table = QTableWidget(n_rows, 3 if two else len(cards) + 1)
+        table.setHorizontalHeaderLabels(
+            [cards[0]["name"], "", cards[1]["name"]] if two
+            else [""] + [c["name"] for c in cards])
+        table.horizontalHeader().setVisible(False)
+        table.verticalHeader().setVisible(False)
+        table.setShowGrid(False)
+        table.setSelectionMode(QTableWidget.NoSelection)
+        table.setFocusPolicy(Qt.NoFocus)
+        table.setEditTriggers(QTableWidget.NoEditTriggers)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.setStyleSheet("QTableWidget{background:transparent;border:none;}"
+                            "QTableWidget::item{border:none;padding:0;}")
+        from PySide6.QtGui import QColor as _QC, QFont as _QF
+        from PySide6.QtWidgets import QHeaderView as _QHV
+        hdr = table.horizontalHeader()
+        if two:
+            hdr.setSectionResizeMode(0, _QHV.Stretch)
+            hdr.setSectionResizeMode(1, _QHV.Fixed); table.setColumnWidth(1, 158)
+            hdr.setSectionResizeMode(2, _QHV.Stretch)
+        else:
+            hdr.setSectionResizeMode(0, _QHV.Fixed); table.setColumnWidth(0, 158)
+            for i in range(1, len(cards) + 1):
+                hdr.setSectionResizeMode(i, _QHV.Stretch)
+        r = 0
+        for gname, ks in groups:
+            table.setRowHeight(r, 11)
+            gi = QTableWidgetItem(gname.upper())
+            gi.setForeground(_QC("#8b95ab"))
+            gf = _QF(); gf.setPixelSize(11); gf.setBold(True); gi.setFont(gf)
+            gi.setTextAlignment(Qt.AlignCenter if two else Qt.AlignLeft | Qt.AlignVCenter)
+            table.setItem(r, 1 if two else 0, gi)
+            r += 1
+            for k in ks:
+                table.setRowHeight(r, 11)
+                vals = [c["attrs"].get(k) for c in cards]
+                nums = [v for v in vals if isinstance(v, (int, float))]
+                best = max(nums) if nums and len(set(nums)) > 1 else None
+                li = QTableWidgetItem(str(k))
+                li.setForeground(_QC("#c7d2e8"))
+                lf = _QF(); lf.setPixelSize(11); lf.setBold(True); li.setFont(lf)
+                li.setTextAlignment(Qt.AlignCenter if two
+                                    else Qt.AlignLeft | Qt.AlignVCenter)
+                table.setItem(r, 1 if two else 0, li)
+                for i, v in enumerate(vals):
+                    side = "l" if (two and i == 0) else "r"
+                    bar = _VsBar(v, side, best is not None and v == best, colors[i])
+                    table.setCellWidget(r, (0 if i == 0 else 2) if two else i + 1, bar)
+                r += 1
+        table.setFixedHeight(sum(table.rowHeight(i) for i in range(n_rows)) + 4)
         self._compare_list.addWidget(table)
-        note = QLabel("Green = best in row. Attributes are scout belief; "
-                      "potential is grade only.")
-        style_text(note, "muted", 12)
-        self._compare_list.addWidget(note)
+        table.setToolTip("Green bar wins the attribute. Scout belief; "
+                         "potential is grade only.")
 
     def _open_card(self, pid):
         card = player_card_data(self.game, pid)
@@ -1705,25 +1990,26 @@ class FantasyDraftScreen(BaseScreen):
             return
         dlg = QDialog(self)
         dlg.setWindowTitle(f"{card['name']} — player card")
-        dlg.resize(860, 620)
         lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(14, 10, 14, 10); lay.setSpacing(5)
         head = QLabel(f"{card['name']}  ·  {card['position']}  ·  "
                       f"{card['overall']} OVR  ·  POT {card['potential_grade']}")
-        style_text(head, None, 20, "bold"); lay.addWidget(head)
+        style_text(head, None, 19, "bold"); lay.addWidget(head)
         sub = QLabel(f"Age {card['age']} · {_fmt_salary(card['salary'])} · "
                      f"formerly {card['former_team'] or '—'}"
                      + (f" · {card['height']} / {card['weight']}" if card['height'] else "")
                      + (f" · shoots {card['shoots']}" if card['shoots'] else ""))
         style_text(sub, "muted", 13); lay.addWidget(sub)
-        stats = QLabel("   ".join(f"{k} {v}" for k, v in card["stats"]))
+        stats = QLabel(card.get("stats_label", "Last season") + ":   "
+                       + "   ".join(f"{k} {v}" for k, v in card["stats"]))
         style_text(stats, None, 15, "bold"); lay.addWidget(stats)
-        cols = QHBoxLayout()
+        cols = QHBoxLayout(); cols.setSpacing(18)
         try:
             from native_ui.widgets.attribute_bar import AttributeBar
         except Exception:
             AttributeBar = None
         for gname, rows in card["groups"]:
-            col = QVBoxLayout()
+            col = QVBoxLayout(); col.setSpacing(3)
             gl = QLabel(gname.upper()); style_text(gl, "muted", 12, "bold")
             col.addWidget(gl)
             for label, val in rows:
@@ -1731,13 +2017,12 @@ class FantasyDraftScreen(BaseScreen):
                     col.addWidget(AttributeBar(label, val, compact=True))
                 else:
                     col.addWidget(QLabel(f"{label}: {val}"))
-            col.addStretch()
             cols.addLayout(col, 1)
-        lay.addLayout(cols, 1)
+        lay.addLayout(cols)
         note = QLabel("Attributes shown as your scouts believe them; "
                       "potential is grade only.")
         style_text(note, "muted", 12); lay.addWidget(note)
-        btns = QHBoxLayout()
+        btns = QHBoxLayout(); btns.addStretch()
         qb = QPushButton("Queue")
         qb.clicked.connect(lambda: (self._on_queue("add", card["id"]), dlg.accept()))
         btns.addWidget(qb)
@@ -1748,6 +2033,7 @@ class FantasyDraftScreen(BaseScreen):
         close.clicked.connect(dlg.accept); btns.addWidget(close)
         lay.addLayout(btns)
         self._card_dialog = dlg
+        dlg.adjustSize()  # sized to content: no half-empty bottom
         dlg.show()  # non-modal: draft room stays visible behind card
 
     def _on_queue(self, action, pid):

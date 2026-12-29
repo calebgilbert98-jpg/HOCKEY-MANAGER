@@ -543,6 +543,31 @@ class FantasyDraftManager:
         hit -= float(getattr(player, "retained_amount", 0) or 0)
         return max(0.0, hit)
 
+    @staticmethod
+    def _expected_aav_m(market, age=27, sal_m=None):
+        """Expected AAV ($M) for a market value -- ONE curve shared
+        by AI picks and Assistant GM (Lane C 2026-12-29).
+
+        Replaces (market-68)*0.55, which priced an 89 at $11.6M and
+        called a $1M ELC star '$10.6M under market' (footage), so
+        the Assistant chased cheap contracts over talent. Anchors
+        match generation money (89 ~$8-9M expected, stars higher,
+        depth near league minimum). An ELC-age player on ELC money
+        is EXPECTED to be cheap -- expected = his actual AAV, no
+        surplus mirage (the extension bill is a future problem,
+        already priced via age/potential in market value)."""
+        if sal_m is not None and age <= 24 and sal_m <= 1.15:
+            return float(sal_m)
+        pts = [(64, 0.85), (68, 1.1), (70, 1.5), (72, 2.1),
+               (75, 3.2), (78, 4.6), (80, 5.6), (83, 7.2),
+               (85, 7.8), (88, 9.0), (90, 10.8), (93, 13.8),
+               (96, 16.5), (99, 18.5)]
+        m = max(pts[0][0], min(pts[-1][0], float(market)))
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            if x0 <= m <= x1:
+                return y0 + (y1 - y0) * (m - x0) / (x1 - x0)
+        return pts[-1][1]
+
     def _quotas(self):
         # Tool quotas scaled to Puck's 40-round org draft
         # (tool 44 -> 26F/14D/4G; 30 -> 18F/9D/3G).
@@ -599,9 +624,11 @@ class FantasyDraftManager:
             sal_m = self._aav(player) / 1e6
             cap_term = 0.0
             if cap_on:
-                expected_m = max(0.775, (market - 68) * 0.55)
+                expected_m = self._expected_aav_m(market, age, sal_m)
                 surplus_m = expected_m - sal_m
-                cap_term = max(-3.0, min(2.0,
+                # Bounded both ways: a bargain is worth ~1-1.5 market
+                # points, never enough to draft cheap over good.
+                cap_term = max(-2.5, min(1.5,
                                    surplus_m * (0.08 + 0.10 * progress)))
                 # Affordability reserve: $0.775M per remaining core
                 # slot must stay available (tool anti-blowout rule).
@@ -735,12 +762,15 @@ class FantasyDraftManager:
             market = market_value(ovr, pot, age, grp, youth_w=youth)
             need = quota_need(counts, quotas, made, target, grp)
             sal_m = self._aav(pl)/1e6
-            expected = max(0.775, (market-68)*0.55)
-            cap_term = max(-3.0, min(2.0, (expected-sal_m)*0.13))
+            expected = self._expected_aav_m(market, age, sal_m)
+            cap_term = max(-2.5, min(1.2, (expected-sal_m)*0.13))
             why = []
             if need > 0.5: why.append(f"fills {grp} need ({counts[grp]}/{quotas[grp]})")
             if pot - ovr >= 6: why.append(f"upside to ~{int(pot)}")
-            if expected - sal_m > 1: why.append(f"${expected-sal_m:.1f}M under market")
+            if age <= 24 and sal_m <= 1.15 and ovr >= 80:
+                why.append(f"star on ELC money (${sal_m:.1f}M)")
+            elif expected - sal_m > 1.5:
+                why.append(f"${expected-sal_m:.1f}M under market")
             if age <= 23: why.append(f"age {age}, prime ahead")
             if not why: why.append(f"market value {market:.0f} at {grp}")
             out.append((market+need+cap_term, pl, "; ".join(why[:2])))

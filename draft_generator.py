@@ -1127,7 +1127,8 @@ def create_prospect(age: int = 18,
         potential_factor = DEVELOPMENT_PROFILES[potential]["ceiling_modifier"]
         adjusted_value = int(value * potential_factor)
         # Ensure it stays within valid bounds
-        adjusted_value = max(GameBalance.MIN_ATTRIBUTE, min(GameBalance.MAX_ATTRIBUTE, adjusted_value))
+        from player_generator import compress_attribute as _comp
+        adjusted_value = _comp(adjusted_value)
         # Set the attribute
         setattr(player, attr, adjusted_value)
 

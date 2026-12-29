@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QComboBox, QTabWidget, QListWidget, QListWidgetItem, QMessageBox,
     QCheckBox, QScrollArea, QFileDialog, QGridLayout,
     QGroupBox, QApplication, QProgressBar, QFrame, QButtonGroup,
+    QSizePolicy,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -614,6 +615,7 @@ class SetupScreen(BaseScreen):
         outer.setSpacing(18)
         lay = QVBoxLayout()
         lay.setSpacing(8)
+        lay.setContentsMargins(0, 0, 10, 0)  # clear of its scrollbar
 
         head = QLabel("New Career")
         style_text(head, "text_strong", 20, 800)
@@ -627,6 +629,9 @@ class SetupScreen(BaseScreen):
         box = QVBoxLayout()
         box.addWidget(self._field_label("League"))
         self._league_picker = QComboBox()
+        self._league_picker.setMinimumWidth(0)
+        self._league_picker.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._league_picker.addItems(["NHL", "AHL"])
         self._league_picker.currentIndexChanged.connect(self._on_league_changed)
         box.addWidget(self._league_picker)
@@ -716,7 +721,7 @@ class SetupScreen(BaseScreen):
             lay.addWidget(_note)
 
         lay.addWidget(self._section_label("Options"))
-        self._opt_fog = QCheckBox("Fog of war \u2014 ratings of players you haven't scouted are estimates (scout to sharpen them)")
+        self._opt_fog = QCheckBox("Fog of war \u2014 unscouted ratings are estimates\n(scout to sharpen them)")
         self._opt_fog.setChecked(True)
         self._opt_fantasy = QCheckBox("Fantasy draft \u2014 redistribute all players at startup")
         self._opt_cap = QCheckBox("Salary cap \u2014 realistic cap management ($104M)")
@@ -736,6 +741,10 @@ class SetupScreen(BaseScreen):
         self._gm_difficulty.setCurrentIndex(1)
         for cb in (self._opt_fog, self._opt_fantasy, self._opt_cap,
                    self._opt_inj, self._opt_morale):
+            cb.setMinimumWidth(0)
+            cb.setSizePolicy(QSizePolicy.Ignored,
+                             QSizePolicy.Preferred)
+            cb.setToolTip(cb.text())
             style_text(cb, "accent_pale", 14)
             cb.setMinimumHeight(36)  # big hit target (footage review)
             cb.setStyleSheet("QCheckBox::indicator{width:22px;height:22px;}")
@@ -750,7 +759,15 @@ class SetupScreen(BaseScreen):
         self._playoff_pills.set_selected(["divisional"])
         lay.addWidget(self._playoff_pills)
         lay.addStretch(1)
-        outer.addLayout(lay, 5)
+        # Left options scroll on their own; the team grid (right)
+        # stays pinned and fully visible. Was: one scroll for the
+        # whole tab, so scrolling the options dragged the grid off
+        # the top (clipped) and left the right side an empty void.
+        left_host = QWidget()
+        left_host.setLayout(lay)
+        left_scroll = self._scroll_wrap(left_host)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        outer.addWidget(left_scroll, 5)
 
         # ---- right column: team grid + identity preview ----
         right = QVBoxLayout()
@@ -766,11 +783,17 @@ class SetupScreen(BaseScreen):
         self._team_grid = QGridLayout(self._team_grid_host)
         self._team_grid.setSpacing(6)
         self._team_grid.setContentsMargins(0, 0, 0, 0)
-        right.addWidget(self._team_grid_host)
-        right.addStretch(1)
-        outer.addLayout(right, 6)
+        # Grid fills the column height (buttons stretch, see
+        # _rebuild_team_grid); its own scroll only kicks in on
+        # short windows where 11 rows cannot fit.
+        grid_scroll = self._scroll_wrap(self._team_grid_host)
+        grid_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        right.addWidget(grid_scroll, 1)
+        right_host = QWidget()
+        right_host.setLayout(right)
+        outer.addWidget(right_host, 6)
         self._team_buttons = {}
-        return self._scroll_wrap(page)
+        return page
 
     def _on_team_combo_changed(self, *args):
         name = self._team_combo.currentData()
@@ -822,10 +845,13 @@ class SetupScreen(BaseScreen):
             btn = QPushButton(f"{c['abbr']}  {name}")
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
-            btn.setFixedHeight(32)
+            btn.setMinimumHeight(28)
             btn.setMinimumWidth(0)
             from PySide6.QtWidgets import QSizePolicy as _QSP
-            btn.setSizePolicy(_QSP.Ignored, _QSP.Fixed)
+            # Expanding vertically: 11 rows fill the pinned right
+            # column at any window height instead of stopping
+            # short and leaving dead space under the grid.
+            btn.setSizePolicy(_QSP.Ignored, _QSP.Expanding)
             btn.setToolTip(name)
             btn.setStyleSheet(
                 f"QPushButton {{ background: {TOKENS['panel_alt']};"
@@ -844,6 +870,8 @@ class SetupScreen(BaseScreen):
             self._team_buttons[name] = btn
         for col in range(cols):
             self._team_grid.setColumnStretch(col, 1)
+        for row in range((len(names) + cols - 1) // cols):
+            self._team_grid.setRowStretch(row, 1)
         cur = self._team_combo.currentData()
         if cur in self._team_buttons:
             self._team_buttons[cur].setChecked(True)
@@ -884,6 +912,9 @@ class SetupScreen(BaseScreen):
             lbl.setMinimumWidth(60)
             row.addWidget(lbl)
             combo = QComboBox()
+            combo.setMinimumWidth(0)
+            combo.setSizePolicy(QSizePolicy.Ignored,
+                                QSizePolicy.Preferred)
             for val, lab in _SIM_DETAILS:
                 combo.addItem(lab, val)
             dflt = _SIM_DEFAULTS.get(lg, "quick")

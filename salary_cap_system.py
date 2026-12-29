@@ -663,6 +663,17 @@ def _performance_adj(player) -> float:
         # .stats is the secondary store (advanced_metrics mirror).
         gp = max(int(getattr(player, "games_played", 0) or 0),
                  int(getattr(st, "games_played", 0) or 0))
+        if gp < 10:
+            # Day-one / early-season: last season's public line is
+            # what the market actually prices (Lane C 2026-12-29 --
+            # generated pool now seeds prior_season_stats). Without
+            # this, generation pricing had NO performance signal and
+            # star salaries were pure belief-shrinkage noise.
+            _prior = getattr(player, "prior_season_stats", None)
+            if _prior is not None and int(
+                    getattr(_prior, "games_played", 0) or 0) >= 10:
+                st = _prior
+                gp = int(_prior.games_played)
         if pos.startswith("G"):
             if gp < 10:
                 return 0.0
@@ -673,7 +684,7 @@ def _performance_adj(player) -> float:
                       if sa > 0 else 0.0)
             if sv <= 0:
                 return 0.0
-            adj = (sv - 0.905) * 120.0
+            adj = (sv - 0.905) * 150.0
             return max(-MARKET_PERF_MAX, min(
                 MARKET_PERF_MAX, adj * gp / (gp + 20.0)))
         if gp < 10:
@@ -682,9 +693,9 @@ def _performance_adj(player) -> float:
                   int(getattr(st, "points", 0) or 0))
         ppg = float(pts) / gp
         if pos in ("D", "LD", "RD"):
-            adj = (ppg - 0.32) * 5.0
+            adj = (ppg - 0.32) * 7.0
         else:
-            adj = (ppg - 0.55) * 4.0
+            adj = (ppg - 0.55) * 5.5
         return max(-MARKET_PERF_MAX, min(
             MARKET_PERF_MAX, adj * gp / (gp + 25.0)))
     except Exception:
@@ -797,7 +808,7 @@ def salary_prior_weight(player, perceiver_team=None) -> float:
 # the ask curve, not perceived pricing itself, compresses the top.
 # Probe: qa_promptpack_laneC/probe_secondpass.py (both census seeds).
 # ---------------------------------------------------------------------------
-GEN_PRICING_EXPAND = 1.10
+GEN_PRICING_EXPAND = 1.0  # was 1.10; Lane C 2026-12-29: expansion dealt pricing-95+ to true-83s ($20M depth) now that prior-season production feeds pricing
 GEN_PAYROLL_TARGET_SCALE = 0.96
 
 
@@ -970,24 +981,73 @@ def _reprice_roster(team) -> None:
     except Exception:
         floor_sal = 850_000
     ceil_sal = int(DEFAULT_CAP * 0.20)
+    # Per-player ceiling by PRICING band (Lane C 2026-12-29): the
+    # old uniform 20%-of-cap ceiling let payroll-target rescaling
+    # stamp $20.8M on perceived-75 depth (footage-adjacent tail:
+    # 75-79 OVR max $20.4M) while true stars sat at $4.9M. A
+    # player's scaled deal now stays inside what his perceived
+    # band could plausibly sign; residual redistributes to players
+    # still under their band ceiling.
+    def _band_ceil(pricing):
+        if pricing >= 97:
+            return ceil_sal
+        if pricing >= 93:
+            return 18_500_000
+        if pricing >= 90:
+            return 15_000_000
+        if pricing >= 87:
+            return 13_500_000
+        if pricing >= 85:
+            return 11_500_000
+        if pricing >= 82:
+            return 9_500_000
+        if pricing >= 80:
+            return 8_000_000
+        if pricing >= 77:
+            return 6_500_000
+        if pricing >= 74:
+            return 5_250_000
+        return 4_000_000
+    ceilings = [_band_ceil(float(t[0])) for _p, t in non]
     scaled = [float(t[1]) for _p, t in non]
-    for _ in range(3):
+    for _ in range(6):
         cur = sum(scaled)
         if cur <= 0:
             break
         f = non_target / cur
-        scaled = [max(floor_sal, min(ceil_sal, v * f)) for v in scaled]
-    rounded = [max(floor_sal, min(ceil_sal,
-                   int(round(v / 25_000.0) * 25_000))) for v in scaled]
+        if abs(f - 1.0) < 0.001:
+            break
+        scaled = [max(floor_sal, min(c, v * f))
+                  for v, c in zip(scaled, ceilings)]
+    rounded = [max(floor_sal, min(c,
+                   int(round(v / 25_000.0) * 25_000)))
+               for v, c in zip(scaled, ceilings)]
     residual = non_target - sum(rounded)
     for i in sorted(range(len(rounded)), key=lambda i: -rounded[i]):
         if not residual:
             break
-        room = (ceil_sal - rounded[i]) if residual > 0 else (
+        room = (ceilings[i] - rounded[i]) if residual > 0 else (
             rounded[i] - floor_sal)
         step = max(-room, min(room, residual))
         rounded[i] += step
         residual -= step
+    # Payroll-target preservation is the invariant; band ceilings
+    # are shape. If the target is unreachable inside the bands,
+    # relax graduated (+25%, +60%, then CBA max for synthetic
+    # clubs), largest deals first -- a real club should land in
+    # the first relaxation, not stamp a $20.8M depth deal.
+    for _mult in (1.25, 1.6, None):
+        if residual <= 0:
+            break
+        for i in sorted(range(len(rounded)), key=lambda i: -rounded[i]):
+            if not residual:
+                break
+            _cap = ceil_sal if _mult is None else min(
+                ceil_sal, int(ceilings[i] * _mult))
+            step = min(_cap - rounded[i], residual)
+            if step > 0:
+                rounded[i] += step
+                residual -= step
     for (p, t), sal in zip(non, rounded):
         _assign_gen_contract(p, t, sal, with_clause=True)
 

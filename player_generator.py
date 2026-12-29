@@ -65,7 +65,7 @@ ABOVE_MARKET_BUMP = (1.05, 1.12)
 # Superstars get a wider war range: the record deals (Makar $20.4M,
 # Celebrini $18.8M, Carlsson $18M, Kaprizov $17M) all came from bidding
 # wars pushing 10-25% past the top of the gate.
-ABOVE_MARKET_BUMP_STAR = (1.08, 1.28)
+ABOVE_MARKET_BUMP_STAR = (1.05, 1.18)
 # Just under the CBA max (20% of the $104M cap = $20.8M).
 ABOVE_MARKET_CEILING = 20500000
 
@@ -148,6 +148,20 @@ def aged_years_remaining(term: int, age: int, salary: int = 0, rng=None) -> int:
         range(_max_e + 1),
         weights=[1.0 / (1.0 + 0.35 * e) for e in range(_max_e + 1)])[0]
     return term - elapsed
+
+
+def compress_attribute(value) -> int:
+    """Soft-cap a generated attribute (Lane C 2026-12-29 footage fix).
+
+    Uniform rolls to 100 dealt multiple 100s / a dozen 95+ attrs to one
+    89-OVR player. Above 90 each extra point costs ~2.2 raw points and
+    97 is the generation hard cap: 95+ is a genuine signature trait,
+    98-100 essentially never happens at generation (development can
+    still grow a player there over a career)."""
+    v = float(value)
+    if v > 90:
+        v = 90 + (v - 90) * 0.45
+    return max(1, min(97, int(round(v))))
 
 
 class PlayerGenerator:
@@ -237,18 +251,40 @@ class PlayerGenerator:
                 'puck_handling', 'glove_hand', 'stick_side', 'breakaway_skill'
             ])
         
-        # Generate attributes with some variation (wider for 100-scale spread)
+        # Gaussian around the tier centre (sd ~5), not uniform to the
+        # ceiling: uniform dealt 95-100s to ordinary starters.
+        _mu = (base_min + base_max) / 2.0
+        _is_d = position in (PlayerPosition.DEFENSE,
+                             PlayerPosition.LEFT_DEFENSE,
+                             PlayerPosition.RIGHT_DEFENSE)
         for attr in core_attributes:
-            # Add some randomness to the range
-            variation = random.randint(-6, 8)
-            attr_min = max(GameBalance.MIN_ATTRIBUTE, base_min + variation)
-            attr_max = min(GameBalance.MAX_ATTRIBUTE, base_max + variation)
-            
-            if attr_min >= attr_max:
-                attr_max = attr_min + 1
-            
-            attributes[attr] = random.randint(attr_min, attr_max)
-        
+            mu = _mu
+            if attr in ('faceoffs', 'faceoff_wins'):
+                mu = _mu if position == PlayerPosition.CENTER else _mu - 20
+            elif position == PlayerPosition.GOALIE and attr in (
+                    'shooting', 'checking', 'shooting_accuracy',
+                    'shooting_power', 'wristshot', 'slapshot', 'one_timer',
+                    'backhand', 'deflections', 'screen_shots'):
+                mu = _mu - 28
+            elif _is_d and attr in ('deking', 'one_timer', 'backhand',
+                                    'screen_shots', 'deflections'):
+                mu = _mu - 8
+            elif not _is_d and position != PlayerPosition.GOALIE and attr in (
+                    'shot_blocking', 'bodycheck', 'pokecheck'):
+                mu = _mu - 6
+            attributes[attr] = compress_attribute(random.gauss(mu, 5.0))
+        # Off-position attribute families never inherit constructor
+        # 50-90 defaults: skaters can't tend goal, goalies can't snipe.
+        if position == PlayerPosition.GOALIE:
+            for attr in ('faceoffs', 'faceoff_wins'):
+                attributes[attr] = compress_attribute(random.gauss(38, 6))
+        else:
+            for attr in ('goaltending', 'reflexes', 'rebound_control',
+                         'glove_hand', 'stick_side', 'breakaway_skill'):
+                attributes[attr] = compress_attribute(random.gauss(34, 6))
+            if position != PlayerPosition.CENTER:
+                for attr in ('faceoffs', 'faceoff_wins'):
+                    attributes[attr] = min(attributes.get(attr, 60), 80)
         return attributes
     
     def apply_archetype_modifiers(self, player: Player, archetype_name: str, archetype_data: Dict) -> None:
@@ -265,8 +301,7 @@ class PlayerGenerator:
                 bonus = int(random.gauss(bonus_mid, 1.5))
                 bonus = max(0, min(8, bonus))
                 current_value = getattr(player, attr)
-                new_value = max(GameBalance.MIN_ATTRIBUTE,
-                              min(GameBalance.MAX_ATTRIBUTE, current_value + bonus))
+                new_value = compress_attribute(current_value + bonus)
                 setattr(player, attr, new_value)
         
         # Apply tendencies
@@ -292,7 +327,7 @@ class PlayerGenerator:
             for attr in key_attrs:
                 if hasattr(player, attr):
                     current_value = getattr(player, attr)
-                    new_value = min(GameBalance.MAX_ATTRIBUTE, current_value + boost_amount)
+                    new_value = compress_attribute(current_value + boost_amount)
                     setattr(player, attr, new_value)
     
     def determine_contract_info(self, player: Player, skill_tier: str,
@@ -404,19 +439,36 @@ class PlayerGenerator:
         # Calculate salary based on overall rating. Star tiers normalize
         # within their own overall band so franchise players spread across
         # the gate instead of all pinning at the max.
-        if contract_type == "SUPERSTAR":
-            salary_factor = (overall - 89) / 6
-        elif contract_type == "PREMIUM":
-            salary_factor = (overall - 84) / 6
+        if contract_type in ("SUPERSTAR", "PREMIUM") or (
+                contract_type == "STANDARD" and overall >= 80):
+            # One continuous star curve (Lane C 2026-12-29): the old
+            # gates jumped $6.5M (84.9 STANDARD max) -> $9.75M (85
+            # PREMIUM) -> $14.8M (90 SUPERSTAR), so perceived noise
+            # near a gate swung AAV by millions. Anchors keep the
+            # established money (87 ~$9M, 92 ~$14M, 99 ~$19M) with
+            # no cliff; category still sets term/clauses.
+            _pts = [(80, 5.2), (82, 5.9), (84, 6.6), (85, 7.6),
+                    (87, 9.9), (89, 11.4),
+                    (90, 12.6), (92, 15.2), (95, 17.8), (99, 19.5)]
+            _o = max(_pts[0][0], min(_pts[-1][0], overall))
+            base_salary = _pts[-1][1] * 1_000_000
+            for (_x0, _y0), (_x1, _y1) in zip(_pts, _pts[1:]):
+                if _x0 <= _o <= _x1:
+                    base_salary = (_y0 + (_y1 - _y0) * (_o - _x0)
+                                   / (_x1 - _x0)) * 1_000_000
+                    break
         else:
             salary_factor = (overall - 57) / 28  # Normalize to 0-1 range
-        salary_factor = max(0, min(1, salary_factor))
+            salary_factor = max(0, min(1, salary_factor))
+            salary_range = contract_info["max"] - contract_info["min"]
+            base_salary = contract_info["min"] + (salary_range * salary_factor)
 
-        salary_range = contract_info["max"] - contract_info["min"]
-        base_salary = contract_info["min"] + (salary_range * salary_factor)
-
-        # Add some randomness
-        variation = _rng.uniform(0.85, 1.15)
+        # Add some randomness (tighter for star curve so the
+        # established money floors hold: 87 >= $9M, 92 >= $14M)
+        variation = (_rng.uniform(0.93, 1.10)
+                     if contract_type in ("PREMIUM", "SUPERSTAR")
+                     or (contract_type == "STANDARD" and overall >= 80)
+                     else _rng.uniform(0.85, 1.15))
         final_salary = int(base_salary * variation)
 
         # Above-market inflation: bidding wars push a share of star deals
@@ -428,8 +480,16 @@ class PlayerGenerator:
             final_salary = int(final_salary * bump)
 
         # Ensure within bounds
-        ceiling = ABOVE_MARKET_CEILING if contract_type in ("PREMIUM", "SUPERSTAR") else contract_info["max"]
-        final_salary = max(contract_info["min"], min(ceiling, final_salary))
+        ceiling = (ABOVE_MARKET_CEILING
+                   if contract_type in ("PREMIUM", "SUPERSTAR")
+                   or (contract_type == "STANDARD" and overall >= 80)
+                   else contract_info["max"])
+        # Star floor is the smooth curve, not the old gate minimum
+        # (PREMIUM min $9M / SUPERSTAR min $14M re-created the cliff
+        # the curve removed: 84.9 -> $6.5M, 85 -> $9M).
+        _floor = 6_000_000 if contract_type in ("PREMIUM", "SUPERSTAR") \
+            else contract_info["min"]
+        final_salary = max(_floor, min(ceiling, final_salary))
 
         # Round to nearest 25k
         final_salary = round(final_salary / 25000) * 25000
@@ -735,7 +795,7 @@ class PlayerGenerator:
                     if _lowest is None:
                         break
                     try:
-                        setattr(player, _lowest, min(99, int(getattr(player, _lowest, 50)) + 4))
+                        setattr(player, _lowest, min(96, int(getattr(player, _lowest, 50)) + 4))
                     except Exception:
                         break
         except Exception:
@@ -849,7 +909,7 @@ class PlayerGenerator:
                         break
                     try:
                         setattr(player, _lowest,
-                                min(99, int(getattr(player, _lowest, 50)) + 4))
+                                min(96, int(getattr(player, _lowest, 50)) + 4))
                     except Exception:
                         break
         except Exception:

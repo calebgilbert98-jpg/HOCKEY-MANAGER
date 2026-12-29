@@ -338,7 +338,7 @@ def composite_bump_attrs(key) -> list:
 
 def bump_composite_to_floor(player, key, floor, max_iter=25, step=4) -> bool:
     """Raise player's composite rating to `floor` by bumping its weakest
-    member attributes (+step each, capped at 99).
+    member attributes (+step each, capped at 96).
 
     Never touches composite formulas (protected levers) -- only attribute
     inputs. Never raises; returns True if the floor was reached.
@@ -366,7 +366,7 @@ def bump_composite_to_floor(player, key, floor, max_iter=25, step=4) -> bool:
                 return False
             try:
                 setattr(player, lowest,
-                        min(99, int(getattr(player, lowest, 50)) + step))
+                        min(96, int(getattr(player, lowest, 50)) + step))
             except Exception:
                 return False
         try:

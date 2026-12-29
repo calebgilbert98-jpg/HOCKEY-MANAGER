@@ -576,6 +576,133 @@ _R3_QUALITY_ATTRS_FLAVOR = [
 ]
 
 
+
+def _interp_pts(pts, x):
+    if x <= pts[0][0]:
+        return pts[0][1]
+    for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+        if x <= x1:
+            return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
+    return pts[-1][1]
+
+
+def seed_prior_season_stats(player, team_name="", season=2025):
+    """Seed last season's NHL line for a generated player.
+
+    Lane C 2026-12-29 (footage: draft card GP/G/A/PTS all zero).
+    Stored where history/profile/almanac already read it --
+    ``season_history`` stint (game_classes _STINT_STAT_MAP keys) --
+    plus ``prior_season_stats`` (PlayerStats) for card/compare
+    fallbacks. Current-season ``player.stats`` stays zero: seeding
+    it would pollute leaders/awards/GP ledger all season.
+    Production scales with overall/age/position (D score less,
+    goalies get GP/W/SV%/GAA inputs), seeded per player id so
+    re-generation of the same player is stable. Idempotent: a
+    player who already has history is left alone. Teenagers get
+    no NHL line (a zero card for an 18yo prospect is correct).
+    Returns True if a line was seeded."""
+    try:
+        if getattr(player, "season_history", None):
+            return False
+        age = int(getattr(player, "age", 0) or 0)
+        if age <= 19:
+            return False
+        ovr = float(player.overall_rating())
+        pos = getattr(getattr(player, "primary_position", None),
+                      "value", "")
+        rng = random.Random(
+            f"prior-season|{getattr(player, 'id', '')}|{age}")
+        # Games: role by overall, partial seasons for the young/old.
+        if pos == "G":
+            gp_mu = _interp_pts([(62, 10), (70, 24), (75, 36),
+                                 (80, 50), (85, 58), (90, 63)], ovr)
+        else:
+            gp_mu = _interp_pts([(62, 18), (68, 38), (72, 55),
+                                 (76, 68), (80, 76), (85, 80)], ovr)
+        if age <= 21:
+            gp_mu *= 0.45 + 0.25 * (age - 19)   # 20yo .45, 21yo .70
+            if ovr < 72:
+                gp_mu *= 0.5
+        elif age >= 34:
+            gp_mu *= max(0.55, 1.0 - 0.06 * (age - 33))
+        gp = int(round(max(0, min(68 if pos == "G" else 82, rng.gauss(gp_mu, 6)))))
+        if gp < 3:
+            return False
+        from game_classes import PlayerStats, _team_abbr_safe
+        st = PlayerStats()
+        st.games_played = gp
+        if pos == "G":
+            sv_pct = min(0.935, max(0.875, _interp_pts(
+                [(68, 0.888), (75, 0.898), (80, 0.905),
+                 (85, 0.912), (90, 0.920)], ovr)
+                + rng.gauss(0, 0.004)))
+            sa = int(round(gp * rng.uniform(27, 33)))
+            ga = int(round(sa * (1.0 - sv_pct)))
+            sv = max(0, sa - ga)
+            win_rate = min(0.62, max(0.25, 0.30 + (sv_pct - 0.888) * 9
+                                     + rng.gauss(0, 0.05)))
+            wins = int(round(gp * win_rate))
+            otl = int(round((gp - wins) * rng.uniform(0.12, 0.25)))
+            st.wins, st.ot_losses = wins, otl
+            st.losses = max(0, gp - wins - otl)
+            st.shots_against, st.saves, st.goals_against = sa, sv, ga
+            st.shutouts = int(round(gp * max(
+                0.0, (sv_pct - 0.895) * 3.2) * rng.uniform(0.4, 1.4)))
+            st.minutes_played = round(gp * rng.uniform(57, 60), 1)
+            st.save_percentage = round(sv / sa, 3) if sa else 0.0
+            st.goals_against_avg = round(
+                ga * 60.0 / st.minutes_played, 2) if st.minutes_played else 0.0
+        else:
+            is_d = pos in ("LD", "RD", "D")
+            ppg = _interp_pts(
+                [(62, 0.08), (68, 0.16), (72, 0.24), (76, 0.36),
+                 (80, 0.50), (85, 0.70), (90, 0.88)] if is_d else
+                [(62, 0.12), (68, 0.24), (72, 0.36), (76, 0.52),
+                 (80, 0.72), (85, 0.98), (88, 1.14), (90, 1.28),
+                 (94, 1.48)], ovr)
+            pts = int(round(gp * ppg * rng.uniform(0.82, 1.18)))
+            g_share = rng.uniform(0.20, 0.32) if is_d else rng.uniform(0.36, 0.48)
+            st.goals = int(round(pts * g_share))
+            st.assists = max(0, pts - st.goals)
+            st.shots = int(round(st.goals * rng.uniform(6.5, 10.5)
+                                 + gp * rng.uniform(0.4, 1.2)))
+            st.penalties_in_minutes = int(round(
+                gp * rng.uniform(0.15, 0.55 if is_d else 0.4)))
+            st.plus_minus = int(round(rng.gauss(
+                (ovr - 74) * 0.9, 9)))
+        player.prior_season_stats = st
+        player.season_history = [{
+            "season": int(season),
+            "team": _team_abbr_safe(team_name or
+                                    getattr(player, "team_name", "")),
+            "gp": st.games_played, "g": st.goals, "a": st.assists,
+            "pim": st.penalties_in_minutes, "shots": st.shots,
+            "w": st.wins, "l": st.losses, "sv": st.saves,
+            "sa": st.shots_against, "ga": st.goals_against,
+            "so": st.shutouts, "prior_seeded": True,
+        }]
+        # Career counters include at least the seeded season.
+        try:
+            player.nhl_games_played = max(
+                int(getattr(player, "nhl_games_played", 0) or 0), gp)
+            player.career_goals = max(
+                int(getattr(player, "career_goals", 0) or 0), st.goals)
+            player.career_assists = max(
+                int(getattr(player, "career_assists", 0) or 0), st.assists)
+            player.career_points = max(
+                int(getattr(player, "career_points", 0) or 0),
+                st.goals + st.assists)
+            player.career_wins = max(
+                int(getattr(player, "career_wins", 0) or 0), st.wins)
+            player.career_shutouts = max(
+                int(getattr(player, "career_shutouts", 0) or 0),
+                st.shutouts)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
 class DatabaseGenerator:
     """Enhanced database generator with multiple realism levels"""
     
@@ -825,6 +952,23 @@ class DatabaseGenerator:
             if getattr(self, '_headless_sim', False):
                 raise
 
+        # Prior-season production (Lane C 2026-12-29): seed last
+        # season's line for the whole generated pool AFTER rarity
+        # normalization (final overalls) and BEFORE perceived pricing,
+        # so public production legitimately informs day-one salary
+        # via salary_cap_system._performance_adj's prior fallback.
+        try:
+            for _t in main_league.teams:
+                if getattr(_t, "league_name", "") != "National Hockey League":
+                    continue
+                for _b in ("roster", "ahl_roster", "prospects"):
+                    for _p in (getattr(_t, _b, None) or []):
+                        seed_prior_season_stats(_p, _t.team_name)
+            for _p in (getattr(main_league, "free_agents", None) or []):
+                seed_prior_season_stats(_p, "Free Agent")
+        except Exception as _e_prior:
+            debug_print(f"prior-season seeding FAILED: {_e_prior}")
+
         # Fog integrity (prompt-pack lane C second pass): price every
         # day-one contract from perceived/public inputs only, after
         # assembly/rarity so talent quotas are untouched. Roster
@@ -882,7 +1026,9 @@ class DatabaseGenerator:
             _v = _num(_attr)
             if _v is None:
                 continue
-            setattr(player, _attr, max(1, min(100, int(_v * _scale))))
+            # Generation hard cap 96 (Lane C): scaling a player up to
+            # a target must not re-deal the multiple-100s card.
+            setattr(player, _attr, max(1, min(96, int(_v * _scale))))
         # Verify and nudge: truncation can strand the overall a point
         # short (Copilot R3 review). Bounded; a player already at all-100
         # is at overall 100 >= target by construction.
@@ -891,7 +1037,7 @@ class DatabaseGenerator:
                 break
             for _attr in _attrs:
                 _v = _num(_attr)
-                if _v is None or _v >= 100:
+                if _v is None or _v >= 96:
                     continue
                 setattr(player, _attr, int(_v) + 1)
     
@@ -2398,9 +2544,21 @@ class DatabaseGenerator:
             current_factor = _AGE_FACTOR[age]
 
         def _roll(lo: int, hi: int) -> int:
-            if lo > hi:
-                lo, hi = hi, lo
-            return max(1, min(100, int(random.randint(lo, hi) * current_factor)))
+            # Lane C 2026-12-29: gaussian centred on the range (sd
+            # ~5) + soft cap, replacing uniform(lo,hi). Uniform to a
+            # quality-scaled ceiling of 100 dealt an 89-OVR LW
+            # Passing/Strength/Teamwork 100 + Faceoffs 99 (footage):
+            # ~42 attrs each with a fat uniform tail. Same centre,
+            # so OVR distribution holds; 95+ becomes a signature
+            # trait, 97 the generation hard cap.
+            from player_generator import compress_attribute as _comp
+            mu = (lo + hi) / 2.0
+            # Offset soft-cap drag at elite centres so max-quality
+            # rolls still reach 90+ overall (R3 dial acceptance);
+            # negligible below mu 88 (ordinary starters/stars).
+            _sd = 5.0 - min(1.8, max(0.0, mu - 88.0) * 0.35)
+            mu += max(0.0, mu - 88.0) * 0.40
+            return _comp(random.gauss(mu, _sd) * current_factor)
 
         is_goalie = player.primary_position == PlayerPosition.GOALIE
         _group = "goalie" if is_goalie else "skater"
@@ -2413,7 +2571,32 @@ class DatabaseGenerator:
                 _seen.add(_a)
                 quality_attrs.append(_a)
 
+        _pos = player.primary_position
+        _is_d = _pos in (PlayerPosition.DEFENSE,
+                         PlayerPosition.LEFT_DEFENSE,
+                         PlayerPosition.RIGHT_DEFENSE)
         for attr in quality_attrs:
+            if attr in ('faceoffs', 'faceoff_wins') and not is_goalie:
+                # Faceoffs are a centre skill: wings take the odd
+                # draw, defencemen essentially never (footage: LW 99).
+                _mu = (base_min + base_max) / 2.0
+                if _pos == PlayerPosition.CENTER:
+                    setattr(player, attr, _roll(base_min, base_max))
+                elif _is_d:
+                    setattr(player, attr, min(70, _roll(
+                        int(_mu - 34), int(_mu - 18))))
+                else:
+                    setattr(player, attr, min(80, _roll(
+                        int(_mu - 28), int(_mu - 12))))
+                continue
+            if _is_d and attr in ('deking', 'one_timer', 'backhand',
+                                  'screen_shots'):
+                setattr(player, attr, _roll(base_min - 12, base_max - 12))
+                continue
+            if (not _is_d and not is_goalie and attr in
+                    ('shot_blocking', 'bodycheck', 'pokecheck')):
+                setattr(player, attr, _roll(base_min - 9, base_max - 9))
+                continue
             if is_goalie and attr in _R3_QUALITY_ATTRS["goalie"]:
                 # Goalies roll crease attributes higher (their overall
                 # weights sum to 1.0, skaters' to 1.10-1.20). Boost
@@ -2424,6 +2607,25 @@ class DatabaseGenerator:
             else:
                 lo, hi = base_min, base_max
             setattr(player, attr, _roll(lo, hi))
+
+        # Off-position families: constructor defaults (50-90 uniform)
+        # used to leave skaters with 70-median goaltending and goalies
+        # with 67-median shooting / 72-median faceoffs.
+        from player_generator import compress_attribute as _comp2
+        if is_goalie:
+            for _a in ('shooting', 'shooting_accuracy', 'shooting_power',
+                       'wristshot', 'slapshot', 'one_timer', 'backhand',
+                       'checking', 'bodycheck', 'deking', 'faceoffs',
+                       'faceoff_wins', 'deflections', 'screen_shots',
+                       'offensive_awareness'):
+                setattr(player, _a, _comp2(random.gauss(36, 6)))
+            for _a in ('skating', 'agility', 'balance', 'stamina',
+                       'anticipation', 'vision'):
+                setattr(player, _a, _roll(base_min - 6, base_max - 6))
+        else:
+            for _a in ('goaltending', 'reflexes', 'rebound_control',
+                       'glove_hand', 'stick_side', 'breakaway_skill'):
+                setattr(player, _a, _comp2(random.gauss(34, 6)))
 
         # injury_proneness: lower is better (1-100 scale) -- not quality-scaled.
         player.injury_proneness = random.randint(5, 50)
@@ -2451,10 +2653,9 @@ class DatabaseGenerator:
                 _def_range = (max(1, base_min - 12), max(1, base_max - 4))
             _off, _dfn = mesh_system.roll_positioning_split(
                 _off_range[0], _off_range[1], _def_range[0], _def_range[1])
-            player.offensive_positioning = max(
-                1, min(100, int(_off * current_factor)))
-            player.defensive_positioning = max(
-                1, min(100, int(_dfn * current_factor)))
+            from player_generator import compress_attribute as _comp3
+            player.offensive_positioning = _comp3(_off * current_factor)
+            player.defensive_positioning = _comp3(_dfn * current_factor)
         
         # Set potential grade
         if age < 23:
