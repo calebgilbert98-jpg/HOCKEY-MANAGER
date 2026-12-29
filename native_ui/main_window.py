@@ -39,7 +39,8 @@ _TEAM_ABBR = {
     "Minnesota Wild": "MIN", "Montreal Canadiens": "MTL",
     "Montréal Canadiens": "MTL", "Nashville Predators": "NSH",
     "New Jersey Devils": "NJD", "New York Islanders": "NYI",
-    "New York Rangers": "NYR", "Ottawa Senators": "OTT",
+    "NY Islanders": "NYI", "New York Rangers": "NYR",
+    "NY Rangers": "NYR", "Ottawa Senators": "OTT",
     "Philadelphia Flyers": "PHI", "Pittsburgh Penguins": "PIT",
     "San Jose Sharks": "SJS", "Seattle Kraken": "SEA",
     "St. Louis Blues": "STL", "Tampa Bay Lightning": "TBL",
@@ -54,7 +55,14 @@ def _team_abbr(team_name):
     """Canonical NHL 3-letter abbreviation (Team objects don't carry one)."""
     if not team_name:
         return "???"
-    return _TEAM_ABBR.get(team_name, team_name[:3].upper())
+    hit = _TEAM_ABBR.get(str(team_name).strip())
+    if hit:
+        return hit
+    try:  # alias-aware table; [:3] made both NY clubs read "NY"
+        from native_ui.team_colors import abbr as _abbr
+        return _abbr(team_name)
+    except Exception:
+        return str(team_name)[:3].upper()
 
 
 def _inbox_messages(game, gm, team=None):
@@ -82,8 +90,21 @@ def _msg_is_read(m):
 
 
 def _inbox_unread_count(game, gm, team=None):
-    return sum(1 for m in _inbox_messages(game, gm, team)
-               if not _msg_is_read(m))
+    """Unread as the inbox screen counts it: deduped, archived out.
+
+    Raw count included duplicate copies + archived mail, so the hub
+    INBOX badge disagreed with the inbox's own unread pill."""
+    msgs = [m for m in _inbox_messages(game, gm, team)
+            if not (m.get("is_archived") if isinstance(m, dict)
+                    else getattr(m, "is_archived", False))]
+    try:
+        import workflow_inbox as _wi
+        today = getattr(gm, "current_date", None) or \
+            getattr(game, "current_date", None)
+        msgs = [m for m, _n in _wi.dedupe_messages(msgs, today)]
+    except Exception:
+        pass
+    return sum(1 for m in msgs if not _msg_is_read(m))
 
 
 def _external_blockers(game):
@@ -675,6 +696,11 @@ class HubPage(QWidget):
         self.hero_next.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.hero_next.setMinimumWidth(0)
         hero_top.addWidget(self.hero_next, 1)
+        # Child labels ate the hero click (only bare frame area
+        # continued); make every hero label click-transparent.
+        for _lab in (self.ready_pill, hero_title, self.hero_arrow,
+                     self.hero_next):
+            _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         hero_l.addLayout(hero_top)
         # auto-advance row
         hero_foot = QHBoxLayout()
@@ -701,6 +727,8 @@ class HubPage(QWidget):
         hero_foot.addWidget(self.auto_btn)
         # auto-advance status note (mirrors web th-auto-note)
         self.auto_note = QLabel("")
+        self.auto_note.setAttribute(
+            Qt.WA_TransparentForMouseEvents, True)
         self.auto_note.setObjectName("hub-auto-note")
         hero_foot.addWidget(self.auto_note)
         hero_foot.addStretch()
@@ -1086,14 +1114,14 @@ class HubPage(QWidget):
         top.setSpacing(8)
         ic = QLabel(icon)
         ic.setAlignment(Qt.AlignCenter)
-        _isz = 30 if big else 24
+        _isz = 34 if big else 28
         ic.setFixedSize(_isz, _isz)
         ic.setStyleSheet(
             f"font-size: %dpx; color: {TOKENS['accent_light']};"
             f" background: {TOKENS['surface']};"
             f" border: 1px solid {TOKENS['border_strong']};"
             " border-radius: 7px;"
-            % (19 if big else 16))
+            % (17 if big else 14))
         top.addWidget(ic)
         lb = QLabel(label)
         lb.setStyleSheet(
@@ -1112,6 +1140,9 @@ class HubPage(QWidget):
         sb.setWordWrap(True)
         lay.addWidget(sb)
         frame._sub = sb
+        # Tile labels/icon ate tile clicks; frame owns the click.
+        for _lab in (ic, lb, sb):
+            _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         frame.setStyleSheet(
             f"#hub-nav-tile {{ background: {TOKENS["panel"]};"
             " border: 1px solid rgba(255,255,255,0.09);"
@@ -1613,13 +1644,11 @@ class HubPage(QWidget):
         Prefers team.recent_results; derives from gm.game_results when the
         attribute was never populated (root cause of the empty STREAK tile).
         """
-        recent = getattr(team, "recent_results", None) or []
-        if recent:
-            return [str(r) for r in recent[-n:]]
+        # game_results is the truth: team.recent_results mixes
+        # preseason + last season (never cleared, capped 30), so the
+        # hub streak disagreed with the standings/form record.
         tname = getattr(team, "team_name", "") or ""
-        if not tname:
-            return []
-        results = getattr(gm, "game_results", None) or []
+        results = getattr(gm, "game_results", None) or [] if tname else []
         regular, preseason = [], []
         for r in results:
             if not isinstance(r, dict):
@@ -1639,18 +1668,27 @@ class HubPage(QWidget):
         # Preseason results must not pad a regular-season streak/last-10
         # (lane D save: 4 preseason + 8 regular); in preseason itself
         # they are the only form there is.
-        return (regular or preseason)[-n:]
+        derived = (regular or preseason)[-n:]
+        if derived:
+            return derived
+        recent = getattr(team, "recent_results", None) or []
+        return [str(r) for r in recent[-n:]]
 
     @staticmethod
     def _streak_str(recent):
-        """'W8'/'L3' from oldest-first W/L/OTL; OTL counts as a loss.
+        """'W8'/'L3'/'OTL2' from oldest-first W/L/OTL (OTL its own
+        streak, matching the form cells -- was folded into L).
         The pill/form header used to show only the last result ("W")."""
         if not recent:
             return "—"
-        last = "W" if str(recent[-1]).upper().startswith("W") else "L"
+        def _cat(r):
+            u = str(r).upper()
+            return "W" if u.startswith("W") else \
+                "OTL" if u.startswith("O") else "L"
+        last = _cat(recent[-1])
         n = 0
         for r in reversed(recent):
-            if ("W" if str(r).upper().startswith("W") else "L") == last:
+            if _cat(r) == last:
                 n += 1
             else:
                 break
@@ -1839,6 +1877,12 @@ class HubPage(QWidget):
             self._hub_painted = True
         except Exception as e:
             print("[hub] refresh failed: %s" % e)
+            try:  # a half-painted hub must not keep promising Ready
+                self.ready_pill.setText(
+                    "\u25cf Status unknown \u2014 tap Continue")
+                self.hero_title.setText("CONTINUE \u2014 CHECK NEEDED")
+            except Exception:
+                pass
         finally:
             self._refresh_memo = None
             self._refreshing = False
@@ -1855,7 +1899,20 @@ class HubPage(QWidget):
         cards with their actions."""
         blockers = self._continue_blockers_memo(game)
         if blockers is None:
-            return []
+            # Check failed: never leave a stale "Ready to play".
+            self._blocker_count = 1
+            try:
+                self.ready_pill.setText(
+                    "\u25cf Status check failed \u2014 tap Continue")
+                self.hero_title.setText("CONTINUE \u2014 CHECK NEEDED")
+                self.auto_btn.setEnabled(False)
+                self.auto_btn.hide()
+                self.auto_note.setText(
+                    "Auto-advance unavailable \u2014 status unknown")
+            except Exception:
+                _log.debug("suppressed hero fail-closed", exc_info=True)
+            return [{"id": "status_check_failed",
+                     "title": "Status check failed", "detail": ""}]
         self._blocker_count = len(blockers)
         try:
             if blockers:
@@ -3220,19 +3277,33 @@ class HubPage(QWidget):
             injured = []
             for p in (getattr(team, "roster", None) or []):
                 try:
-                    inj = getattr(p, "injury", None)
                     name = getattr(p, "full_name", "?") or "?"
-                    if inj:
-                        desc = (getattr(inj, "description", None)
-                                or getattr(inj, "injury_type",
-                                           "Injured"))
-                        games = getattr(
-                            inj, "games_remaining",
-                            getattr(inj, "days_remaining", "?"))
-                        injured.append(
-                            (name, "%s \u00b7 %s out" % (desc, games)))
-                    elif getattr(p, "is_injured", False):
-                        injured.append((name, "Injured \u00b7 ? out"))
+                    ir = str(getattr(p, "ir_status", "None")
+                             or "None")
+                    if not (getattr(p, "is_injured", False)
+                            or getattr(p, "injury", None)
+                            or ir in ("IR", "LTIR")):
+                        continue
+                    # Real counter is games_remaining_injured; the
+                    # old injury-object fields don't exist ("? out"),
+                    # and IR/LTIR-only players were invisible.
+                    games = int(getattr(
+                        p, "games_remaining_injured", 0) or 0)
+                    desc = str(getattr(p, "injury_type", "")
+                               or "").strip()
+                    if desc.lower() in ("", "none"):
+                        inj = getattr(p, "injury", None)
+                        desc = str(getattr(inj, "description", "")
+                                   or getattr(inj, "injury_type", "")
+                                   or "").strip()
+                    tag = ir if ir in ("IR", "LTIR") else "INJ"
+                    bits = [b for b in (desc if desc.lower()
+                                        not in ("", "none") else "",
+                                        tag) if b]
+                    if games > 0:
+                        bits.append("%d game%s out" % (
+                            games, "s" if games != 1 else ""))
+                    injured.append((name, " \u00b7 ".join(bits)))
                 except Exception:
                     continue
             roster = getattr(team, "roster", None) or []
@@ -3509,14 +3580,30 @@ class HubPage(QWidget):
         try:
             news = getattr(game, "news_log", None) or getattr(gm, "news_log", None) or []
             seq = news if isinstance(news, list) else []
-            for n in seq[-30:]:
+            today = getattr(game, "current_date", None) or \
+                getattr(gm, "current_date", None)
+            for n in seq[-60:]:
+                # Stale wire: November headlines still scrolling in
+                # December. Dated items older than 21 days (or from
+                # the future) drop; undated legacy items keep only
+                # if nothing dated survives (handled by fallback).
+                nd = n.get("date") if isinstance(n, dict) else \
+                    getattr(n, "date", None)
+                if today is not None and nd is not None:
+                    try:
+                        age = (today - nd).days
+                    except Exception:
+                        age = None
+                    if age is not None and not (0 <= age <= 21):
+                        continue
                 if isinstance(n, dict):
                     txt = n.get("story") or n.get("headline") or ""
                 else:
                     txt = getattr(n, "headline", None) or getattr(n, "story", None) or str(n)
                 txt = str(txt).strip()
-                if txt and len(txt) > 8:
+                if txt and len(txt) > 8 and txt not in items:
                     items.append(txt)
+            items = items[-15:]
         except Exception:
             _log.debug("suppressed in _fill_ticker", exc_info=True)
         if not items:
@@ -3557,7 +3644,13 @@ class HubPage(QWidget):
             items = ["Welcome to Puck Dynasty"]
         self._ticker_items = items
         self._ticker_pos = 0
-        self.ticker.setText(("   \u2022   ".join(items)).upper()[:400])
+        _wire = ""
+        for _it in items:  # whole items only, no mid-word cut
+            _cand = (_wire + "   \u2022   " + _it) if _wire else _it
+            if len(_cand) > 400:
+                break
+            _wire = _cand
+        self.ticker.setText((_wire or items[0][:400]).upper())
 
         # hide loading indicator; refresh auto-advance status note
         try:

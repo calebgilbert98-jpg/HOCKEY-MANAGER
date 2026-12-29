@@ -433,15 +433,10 @@ class SpatialHockeySim:
                     p = pick(slot(key), [q for q in defs if _pos(q)==role] or defs)
                     if p is not None: unit.append(self._mk(p, side, role, ln))
                 self.units[side][f"D{ln}"] = unit
+            # G1 is the starter, full stop. The old +3 OVR override
+            # silently started a different goalie than the Lines /
+            # pregame G1 the user set (starter mismatch lie).
             g = pick(slot("G1"), gls)
-            # Healthy clear #1 reclaims the net from a stand-in who
-            # held G1 during his injury (close tandems keep the
-            # user's slot). Without this the returning starter
-            # never started again watched.
-            if g is not None and gls and gls[0] is not g and \
-                    _attr(gls[0], "overall", "rating") >= \
-                    _attr(g, "overall", "rating") + 3:
-                used.discard(id(g)); used.add(id(gls[0])); g = gls[0]
             self.goalies[side] = self._mk(g, side, "G", 1) if g is not None else None
             # Dressed backup: a real agent with a canonical stat line
             # (bulk dresses 40, spatial dressed 38 -- lane A), off ice

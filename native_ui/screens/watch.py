@@ -641,6 +641,36 @@ def _ensure_live_sim(game):
             _watch["error"] = "No upcoming games on the schedule."
             return None
         gm = _resolve_gm(game)
+        # Watch must not bypass Continue: an illegal cap/roster (or
+        # any blocker) stops the watched game exactly as it stops
+        # the day, and a future fixture cannot be played early --
+        # _next_game happily returned next week's game and the
+        # result landed before its date.
+        try:
+            _label, _blockers = game.get_continue_state()
+        except Exception as e:
+            _watch["error"] = ("Could not verify Continue blockers "
+                               f"({e}) \u2014 clear them on the hub first.")
+            return None
+        if _blockers:
+            _first = str((_blockers[0] or {}).get("title")
+                         or "action needed")
+            _watch["error"] = (
+                f"Can't watch yet \u2014 {len(_blockers)} Continue "
+                f"blocker(s) first: {_first}. Clear them on the hub.")
+            return None
+        _today = _date_key(safe_call(
+            lambda: getattr(gm, "current_date", None),
+            context="watch/gate:date") or safe_call(
+            lambda: getattr(game, "current_date", None),
+            context="watch/gate:game_date"))
+        _gdate = _date_key(entry.get("date"))
+        if _today is not None and _gdate is not None and _gdate != _today:
+            _watch["error"] = (
+                f"That game is on {_gdate.isoformat()}, today is "
+                f"{_today.isoformat()} \u2014 Continue to its game "
+                "day, then Watch.")
+            return None
         home = _team_obj(entry.get("home_team"), gm)
         away = _team_obj(entry.get("away_team"), gm)
         if home is None or away is None:
@@ -1641,8 +1671,8 @@ class WatchScreen(BaseScreen):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _=False, n=ln: self._coach_line(n))
             coach.addWidget(b); self._coach_btns.append(b)
-        for label, fn in (("Forecheck+", lambda: self._coach_forecheck(1.35)),
-                          ("Forecheck-", lambda: self._coach_forecheck(0.7)),
+        for label, fn in (("Forecheck+", lambda: self._coach_forecheck(0.15)),
+                          ("Forecheck-", lambda: self._coach_forecheck(-0.15)),
                           ("Timeout", self._coach_timeout),
                           ("Pull Goalie", self._coach_pull)):
             b = QPushButton(label); b.setCursor(Qt.PointingHandCursor)
@@ -1650,6 +1680,7 @@ class WatchScreen(BaseScreen):
             coach.addWidget(b); self._coach_btns.append(b)
         for b in self._coach_btns:
             b.setStyleSheet("QPushButton { padding: 3px 7px; font-size: 12px; }")
+            b.setEnabled(False)  # live only once watching
         coach.addStretch(1)
         self._layout.addLayout(coach)
 
@@ -1870,6 +1901,7 @@ class WatchScreen(BaseScreen):
             self._momentum_panel.hide()
             self._tension_panel.hide()
             self._btn_start.setEnabled(False)
+            self._set_coach_enabled(True)
             self._btn_pause.setEnabled(True)
             self._btn_simend.setEnabled(True)
             self._btn_pause.setText("⏸ Pause")
@@ -1945,30 +1977,76 @@ class WatchScreen(BaseScreen):
     def _coach_sim(self):
         with _watch_lock:
             return _watch.get("sim")
+    def _coach_ready(self):
+        """Live sim only: buttons used to act on a stale/finished
+        sim (or none) and report success anyway."""
+        sim = self._coach_sim()
+        if sim is None or not self._watching or self._finished \
+                or getattr(sim, "done", False):
+            self._status.setText(
+                "Coach controls are live once the game is running.")
+            return None
+        return sim
+
+    def _set_coach_enabled(self, on):
+        for b in getattr(self, "_coach_btns", []):
+            b.setEnabled(bool(on))
+
     def _coach_line(self, n):
-        sim = self._coach_sim()
-        if sim is not None and hasattr(sim, "set_line"):
-            side = self._coach_side()
-            sim.coach[side]["line"] = n
-            sim.set_line(side, f_line=n)
-            self._status.setText(f"Line {n} over the boards")
-    def _coach_forecheck(self, v):
-        sim = self._coach_sim()
-        if sim is not None and hasattr(sim, "set_forecheck"):
-            sim.set_forecheck(self._coach_side(), v)
-            self._status.setText("Forecheck adjusted")
+        sim = self._coach_ready()
+        if sim is None or not hasattr(sim, "set_line"):
+            return
+        # set_line returns False on a no-change (icing) stoppage;
+        # the old code pre-set coach["line"] and claimed success.
+        ok = sim.set_line(self._coach_side(), f_line=n)
+        self._status.setText(
+            f"Line {n} over the boards" if ok else
+            "No line change allowed \u2014 icing stoppage.")
+        if ok:
+            self._refresh_matchup_panels(live=True)
+
+    def _coach_forecheck(self, delta):
+        sim = self._coach_ready()
+        if sim is None or not hasattr(sim, "set_forecheck"):
+            return
+        side = self._coach_side()
+        # Relative: +/- used to set absolute 1.35/0.70, so a second
+        # press changed nothing while claiming an adjustment.
+        cur = float(sim.coach[side].get("forecheck", 1.0))
+        sim.set_forecheck(side, cur + delta)
+        new = float(sim.coach[side]["forecheck"])
+        self._status.setText(
+            "Forecheck %.2f%s" % (new, " (max)" if new >= 1.6 else
+                                   " (min)" if new <= 0.5 else ""))
+
     def _coach_timeout(self):
-        sim = self._coach_sim()
-        if sim is not None and hasattr(sim, "call_timeout"):
-            ok = sim.call_timeout(self._coach_side())
-            self._status.setText("Timeout called" if ok else "Timeout already used")
+        sim = self._coach_ready()
+        if sim is None or not hasattr(sim, "call_timeout"):
+            return
+        side = self._coach_side()
+        if not sim.coach[side].get("timeout", True):
+            self._status.setText("Timeout already used")
+            return
+        ok = sim.call_timeout(side)
+        self._status.setText(
+            "Timeout called" if ok else
+            "No timeout allowed \u2014 icing stoppage.")
+
     def _coach_pull(self):
-        sim = self._coach_sim()
-        if sim is not None and hasattr(sim, "pull_goalie"):
-            side = self._coach_side()
-            cur = sim.coach[side]["goalie_pull"]
-            sim.pull_goalie(side, not cur)
-            self._status.setText("Goalie pulled" if not cur else "Goalie back in")
+        sim = self._coach_ready()
+        if sim is None or not hasattr(sim, "pull_goalie"):
+            return
+        side = self._coach_side()
+        cur = sim.coach[side]["goalie_pull"]
+        sim.pull_goalie(side, not cur)
+        self._status.setText(
+            "Goalie pulled \u2014 extra attacker on" if not cur
+            else "Goalie back in")
+        for b in getattr(self, "_coach_btns", []):
+            if b.text() in ("Pull Goalie", "Goalie Back In"):
+                b.setText("Goalie Back In" if not cur
+                          else "Pull Goalie")
+        self._refresh_matchup_panels(live=True)
     def _sync_pace(self):
         with _watch_lock:
             _watch["pace_pause"] = bool(self._paused)
@@ -2596,6 +2674,8 @@ class WatchScreen(BaseScreen):
         self._btn_simend.setEnabled(False)
         self._btn_simend.setText("⏩ Fast-forwarding…")
         self._status.setText("Fast-forwarding to the final whistle…")
+        self._set_coach_enabled(False)
+        self._sync_pace()  # don't wait for the next render tick
         if not self._pump_timer.isActive():
             self._pump_timer.start()
 
@@ -2861,6 +2941,7 @@ class WatchScreen(BaseScreen):
         self._finished = True
         self._paused = False
         self._btn_pause.setEnabled(False)
+        self._set_coach_enabled(False)
         self._btn_start.setEnabled(True)
         self._btn_simend.setEnabled(False)
         with _watch_lock:
@@ -2942,46 +3023,61 @@ class WatchScreen(BaseScreen):
         return frame
 
     def _lineup_rows(self, team):
-        """Top unit by OVR grouped F/D/G (real lineup dict if set)."""
+        """Pregame unit = the unit the sim will actually dress.
+
+        Was top-by-OVR: showed two RDs as the "top pair", listed
+        injured players, and named a goalie who wasn't the G1
+        starter. Now mirrors spatial engine selection: lineup
+        slots (LW1/C1/RW1, D1/D2, G1) when eligible, else the
+        best healthy player at that role."""
         from .base import _ovr, _pos
+        from .lineup_source import normalize_lineup, dress_eligible
         roster = list(getattr(team, "roster", []) or []) if team else []
-        # Beta9 perf: side panels refresh ~1Hz live; lineup HTML only
-        # changes with roster/record (OVR moves on day advance, which
-        # moves the record/date inputs below via wins/losses/date).
-        cache = getattr(self, "_lineup_cache", None)
-        if cache is None:
-            cache = self._lineup_cache = {}
-        gm = _resolve_gm(self.game)
-        key = (id(team), hash(tuple(getattr(p, "id", None) for p in roster)),
-               getattr(team, "wins", 0), getattr(team, "losses", 0),
-               str(getattr(gm, "current_date", "")))
-        if key in cache:
-            return cache[key]
         if not roster:
             return "No roster loaded."
-        def grp(p):
-            pos = _pos(p).upper()
-            return "G" if pos in ("G", "GOALIE") else \
-                "D" if pos in ("LD", "RD", "D", "DEFENSE", "DEFENCE") else "F"
+        slots = normalize_lineup(getattr(team, "lineup", None) or {})
+
+        def eligible(p):
+            return p is not None and dress_eligible(p) and not (
+                getattr(p, "suspension_games_remaining", 0) or 0) \
+                and not getattr(p, "season_ineligible", False)
+
+        def pool(roles):
+            return sorted((p for p in roster
+                           if eligible(p) and _pos(p).upper() in roles),
+                          key=_ovr, reverse=True)
+
+        used = set()
+
+        def pick(slot, roles):
+            p = slots.get(slot)
+            if eligible(p) and id(p) not in used:
+                used.add(id(p))
+                return p
+            for c in pool(roles):
+                if id(c) not in used:
+                    used.add(id(c))
+                    return c
+            return None
+
+        units = [
+            ("LINE 1", [pick("LW1", ("LW", "F")), pick("C1", ("C", "F")),
+                        pick("RW1", ("RW", "F"))]),
+            ("PAIR 1", [pick("D1", ("LD", "D")), pick("D2", ("RD", "D"))]),
+            ("STARTING GOALIE", [pick("G1", ("G", "GOALIE"))]),
+        ]
         lines = []
-        # Lane I: top unit only -- was a 17-name roster wall.
-        for label, g, n in (("TOP FORWARDS", "F", 3), ("TOP PAIR", "D", 2),
-                            ("GOALIE", "G", 1)):
-            pool = sorted((p for p in roster if grp(p) == g),
-                          key=_ovr, reverse=True)[:n]
-            if not pool:
+        for label, players in units:
+            players = [p for p in players if p is not None]
+            if not players:
                 continue
             lines.append(f"<b style='color:{TOKENS["muted2"]}'>{label}</b>")
-            for p in pool:
+            for p in players:
                 lines.append(
                     f"{getattr(p, 'full_name', '?')} "
                     f"<span style='color:{TOKENS["muted2"]}'>{_pos(p)}</span> "
                     f"<b style='color:{TOKENS["text_strong"]}'>{_ovr(p)}</b>")
-        html = "<br>".join(lines)
-        if len(cache) > 8:
-            cache.clear()
-        cache[key] = html
-        return html
+        return "<br>".join(lines) or "No eligible lineup."
 
     def _on_ice_rows(self, side):
         """Live on-ice unit HTML for side 0=home/1=away, or None.
@@ -3236,6 +3332,11 @@ class WatchScreen(BaseScreen):
                     if members != self._snap_members:
                         self._snap_members = members
                         self._render_skate(snap)  # membership/styles
+                        # On-ice list lagged the tokens by up to 1s
+                        # (panel throttle); a change of personnel
+                        # refreshes it now.
+                        self._last_panel_refresh = time.time()
+                        self._refresh_matchup_panels(live=True)
                     for pid, xy in snap["positions"].items():
                         item = self._dots.get(str(pid))
                         if item is not None:

@@ -1520,8 +1520,9 @@ class SetupScreen(BaseScreen):
     def _resolve_row_path(self, sm, s):
         """Try every reference shape the row carries, in order."""
         from .save import _resolve_save_id
-        for ref in (s.get("filepath", ""), s.get("id", ""),
-                    s.get("filename", "")):
+        # No bare-filename fallback: a missing filepath must fail
+        # loudly, not load a same-named save from another folder.
+        for ref in (s.get("filepath", ""), s.get("id", "")):
             if ref:
                 path = _resolve_save_id(sm, ref)
                 if path and os.path.exists(path):

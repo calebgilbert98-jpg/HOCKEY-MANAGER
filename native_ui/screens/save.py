@@ -106,7 +106,11 @@ def _resolve_save_id(sm, save_id):
         if len(parts) > 1 and parts[0] == os.path.basename(base):
             candidates.append(os.path.join(base, *parts[1:]))
         candidates.append(os.path.join(os.getcwd(), raw))
-        candidates.append(os.path.join(base, os.path.basename(raw)))
+        # Basename fallback ONLY for a bare filename: with a
+        # directory in the reference, falling back to a same-named
+        # file elsewhere loaded the WRONG save silently.
+        if "/" not in raw.replace("\\", "/"):
+            candidates.append(os.path.join(base, os.path.basename(raw)))
     for cand0 in candidates:
         cand = os.path.realpath(cand0)
         if cand == base or not cand.startswith(base + os.sep):
@@ -149,7 +153,11 @@ def discover_saves(sm):
         else:
             rows.append(row)
     if fallback:
-        newest = fallback[0]  # get_save_files is newest-first
+        # Don't trust scan order: newest by mtime wins.
+        def _mtime(r):
+            m = r.get("modified")
+            return m.timestamp() if hasattr(m, "timestamp") else 0
+        newest = max(fallback, key=_mtime)
         newest["label"] = "Continue snapshot (auto, before last sim)"
         rows.append(newest)
     # Lane B: Team/Game date must be real, not the stat-only scan's
@@ -173,7 +181,9 @@ def discover_saves(sm):
             row["game_date"] = meta["game_date"]
         if meta.get("description") and not row.get("description"):
             row["description"] = meta["description"]
-    rows.sort(key=lambda r: str(r.get("modified") or ""), reverse=True)
+    rows.sort(key=lambda r: (r["modified"].timestamp()
+                             if hasattr(r.get("modified"), "timestamp")
+                             else 0), reverse=True)
     return rows, base, ""
 
 
@@ -294,6 +304,9 @@ class SaveScreen(BaseScreen):
         _hdr.setSectionResizeMode(QHeaderView.ResizeToContents)
         _hdr.setSectionResizeMode(0, QHeaderView.Stretch)
         self._table.verticalHeader().setVisible(False)
+        # Action buttons/badge were clipped by the default row
+        # height; give cell widgets room.
+        self._table.verticalHeader().setDefaultSectionSize(40)
         # double-click a row = immediate load, no confirm
         self._table.cellDoubleClicked.connect(self._on_row_double_clicked)
         ll.addWidget(self._table)
@@ -593,6 +606,7 @@ class SaveScreen(BaseScreen):
                 ("Delete", lambda r=row: self.do_delete(r))):
             b = QPushButton(label)
             b.setCursor(Qt.PointingHandCursor)
+            b.setMinimumHeight(30)
             if label == "Delete":
                 style_text(b, "danger_light")
             b.clicked.connect(handler)
