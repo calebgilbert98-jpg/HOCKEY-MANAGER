@@ -261,11 +261,8 @@ def auto_run_practice(team, app=None):
             return float(default)
 
     def _is_goalie(p):
-        try:
-            pos = str(getattr(p, 'primary_position', '')).lower()
-            return 'goalie' in pos or 'goaltender' in pos
-        except Exception:
-            return False
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(p)
 
     def _is_center(p):
         try:
@@ -641,11 +638,8 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
             _recall_cands = None
 
         def _is_goalie_pos(p):
-            try:
-                _pos = getattr(p, 'primary_position', None)
-                return str(getattr(_pos, 'value', _pos)) == "G"
-            except Exception:
-                return False
+            from position_utils import is_goalie as _shared_is_goalie
+            return _shared_is_goalie(p)
 
         def _recall_net_add(q):
             """Cap dollars a recall ADDS: NHL hit minus the minor-league

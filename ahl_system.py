@@ -90,11 +90,8 @@ def _overall(player):
 
 
 def _is_goalie(player):
-    try:
-        return player.primary_position.value == "G"
-    except Exception:
-        return str(getattr(player, "primary_position", "")).upper().endswith(
-            "GOALIE")
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _skater_game(player, ledger):

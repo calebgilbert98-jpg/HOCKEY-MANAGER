@@ -46,8 +46,8 @@ def _team_name(t: Any) -> str:
 
 
 def _is_goalie(p: Any) -> bool:
-    pos = getattr(getattr(p, "primary_position", None), "value", "") or ""
-    return "G" in str(pos).upper()
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _is_dman(p: Any) -> bool:

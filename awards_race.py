@@ -147,8 +147,8 @@ def _pos_value(p) -> str:
 
 
 def _is_goalie(p) -> bool:
-    pos = _pos_value(p)
-    return pos in ("G", "GOALIE", "GOALTENDER") or getattr(p, "is_goalie", False)
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p) or bool(getattr(p, "is_goalie", False))
 
 
 def _is_defenseman(p) -> bool:

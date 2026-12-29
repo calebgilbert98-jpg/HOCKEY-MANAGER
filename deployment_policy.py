@@ -167,11 +167,8 @@ def _attr100(player: Any, name: str, default: int = 50) -> float:
 
 
 def _is_goalie(player: Any) -> bool:
-    try:
-        pos = getattr(player, "primary_position", None)
-        return getattr(pos, "name", "") == "GOALIE"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _is_defenseman(player: Any) -> bool:

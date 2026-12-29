@@ -1481,21 +1481,38 @@ class DatabaseGenerator:
         # buried one-way money in the minors.
         try:
             from salary_cap_system import roster_cap_charge as _rcc
+            from salary_cap_system import dead_cap_charge as _dead_charge
         except Exception:
             _rcc = None
+            _dead_charge = None
         for team in nhl_teams:
-            key = _rcd._team_key(team)
-            dead = _rcd.total_dead_cap(key)
-            cap_target = _CAP - 500_000  # max allowed total charge
+            # TRUE dead charge on the club (seeded/in-game), not the
+            # real-life table: fantasy / no-penalty starts have no
+            # seeded dead, and camp can add in-game dead. The table
+            # both phantom-scaled clean starts and missed real dead.
+            dead = (int(_dead_charge(team) or 0) if _dead_charge
+                    else _rcd.total_dead_cap(_rcd._team_key(team)))
+            cap = int(getattr(team, "salary_cap", _CAP) or _CAP)
+            cap_target = cap - 500_000  # max allowed total charge
             roster = list(getattr(team, "roster", None) or [])
-            for _ in range(10):
+            # Scale buried one-way AHL money too: roster-only scaling
+            # could not reach the target when burial/IR charges held
+            # a 21-man roster $125K over the cap.
+            _scalable = roster + [
+                p for p in (getattr(team, "ahl_roster", None) or [])
+                if getattr(p, "contract", None) is not None
+                and not getattr(p.contract, "two_way", False)
+                and _sal(p) > 775_000]
+            for _ in range(20):
                 pay = ((_rcc(team) if _rcc else _payroll(team)) + dead)
                 if pay <= cap_target or cap_target <= 0:
                     break
                 scale = (cap_target - dead) / max(1, pay - dead)
-                for p in roster:
+                if scale >= 1.0:
+                    break
+                for p in _scalable:
                     c = getattr(p, "contract", None)
-                    if c is not None:
+                    if c is not None and c.salary > 775_000:
                         c.salary = max(775_000,
                                        int(c.salary * scale // 25000 * 25000))
             # Floor backstop (beta11 lane C): ELC/veteran bargain
@@ -1524,9 +1541,22 @@ class DatabaseGenerator:
                 if not _liftable or _base <= 0:
                     break
                 scale = 1.0 + (_short / _base)
+                try:
+                    from salary_cap_system import (
+                        generation_band_ceiling as _band,
+                        generation_pricing_overall as _pricing)
+                except Exception:
+                    _band = _pricing = None
                 for p in _liftable:
                     c = p.contract
-                    c.salary = min(20_500_000,
+                    # Never lift a deal past its perceived band
+                    # (+25%): the $20.5M flat ceiling minted star
+                    # money for depth on floor clubs.
+                    ceil = 20_500_000
+                    if _band is not None and _pricing is not None:
+                        ceil = min(ceil, int(_band(_pricing(p)) * 1.25))
+                    ceil = max(ceil, c.salary)
+                    c.salary = min(ceil,
                                    int(c.salary * scale // 25000 * 25000))
 
     def _link_family_members(self, league):

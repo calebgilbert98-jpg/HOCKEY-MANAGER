@@ -67,7 +67,8 @@ def _ovr(p):
 
 
 def _is_goalie(p):
-    return _pos(p) in ("G", "Goalie", "GOALIE")
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def cumulative(player) -> Dict[str, int]:

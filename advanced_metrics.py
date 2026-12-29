@@ -121,9 +121,8 @@ def estimate_toi(player: Any) -> float:
 
 
 def _is_goalie(player: Any) -> bool:
-    pos = getattr(player, "primary_position", None)
-    name = getattr(pos, "name", str(pos or "")).upper()
-    return "GOAL" in name
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 # ---------------------------------------------------------------------------

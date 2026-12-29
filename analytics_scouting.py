@@ -47,9 +47,8 @@ def _pts(p) -> int:
 
 
 def _is_goalie(p) -> bool:
-    pos = getattr(p, "primary_position", None)
-    name = getattr(pos, "name", str(pos or "")).upper()
-    return "GOAL" in name
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _team_pct(team) -> float:

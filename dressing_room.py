@@ -1058,12 +1058,8 @@ def _diverse_egg_name(member_ids) -> str:
 
 
 def _is_goalie(p: Any) -> bool:
-    try:
-        pos = getattr(p, "primary_position", None)
-        v = getattr(pos, "value", pos)
-        return str(v or "").upper() == "G"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _group_name(members: List[Any], idx: int) -> tuple:

@@ -60,6 +60,11 @@ class DraftConfiguration:
     serpentine: bool = True
     protected_players: int = 0  # Number of players each team can protect
     salary_cap_enabled: bool = True
+    # Pool top-up (Chris/Caleb confirmed design): a pool smaller
+    # than rounds x teams is topped up with generated depth fillers
+    # so the draft always runs its full rounds, instead of the
+    # shortened draft. Fillers are labelled generated_filler.
+    top_up_pool: bool = True
     # NOTE: no trading in fantasy drafts, by design. (A stale
     # trade_deadline_round field was removed 2026-09-28: it was never read
     # anywhere and wrongly implied pick trading existed.)
@@ -93,9 +98,29 @@ class FantasyDraftManager:
     _CAP_CORE_SIZE = 23
     _DEPTH_FILL_RATE = 1_500_000
 
+    @staticmethod
+    def _dedupe_players(players):
+        """First occurrence per player id. Duplicate pool entries
+        (same player on roster + AHL list, headless collection does
+        not dedupe) are one draftable player: get_available_players
+        filters by id, so counting them twice inflates the pool,
+        the available count, and the slot cap."""
+        seen, out = set(), []
+        for p in players or []:
+            pid = getattr(p, "id", None)
+            try:
+                key = pid if pid is not None else id(p)
+                if key in seen:
+                    continue
+                seen.add(key)
+            except Exception:
+                pass
+            out.append(p)
+        return out
+
     def __init__(self, teams: List[Team], all_players: List[Player], config: Optional[DraftConfiguration] = None):
         self.teams = teams
-        self.all_players = all_players
+        self.all_players = self._dedupe_players(all_players)
         self.config = config or DraftConfiguration()
         self.draft_order = []
         self.draft_picks = []
@@ -127,6 +152,14 @@ class FantasyDraftManager:
         # the user turn with cheap fake players, so it never showed.
         self._drafted_ids = set()
         self._ovr_cache = {}
+        # Pool-exhaustion guard: rounds x teams can exceed the pool
+        # (32 x 40 = 1,280 slots vs a smaller collected pool). Slots
+        # are capped at the unique pool size in setup_draft_picks;
+        # planned_picks/pool_shortfall keep the shortfall visible
+        # instead of stranding the draft on a pick nobody can fill.
+        self.planned_picks = 0
+        self.pool_shortfall = 0
+        self.pool_topup = 0
         self.user_queue = []  # NHL14 tool pick queue/watchlist (ids)
         # Draft-room controls (not startup settings): sensible defaults.
         self.room_live_rounds = 23
@@ -136,6 +169,7 @@ class FantasyDraftManager:
         self.gm_difficulty = "Normal"
         
         self.setup_draft_order()
+        self._top_up_pool()
         self.setup_draft_picks()
         self.setup_team_strategies()
         
@@ -148,19 +182,128 @@ class FantasyDraftManager:
         
         debug_print(f"DEBUG: Draft order established with {len(self.draft_order)} teams")
         
+    def _unique_pool_size(self, players=None) -> int:
+        """Distinct draftable players (duplicate pool entries with the
+        same id are one player -- get_available_players filters by id,
+        so duplicates can never fill two slots)."""
+        seen = set()
+        for p in (self.all_players if players is None else players) or []:
+            pid = getattr(p, "id", None)
+            try:
+                seen.add(pid if pid is not None else id(p))
+            except Exception:
+                seen.add(id(p))
+        return len(seen)
+
+    def _top_up_pool(self):
+        """Generate labelled depth fillers when the pool is short.
+
+        Confirmed design over the shortened draft: full rounds
+        always. Fillers come from the canonical PlayerGenerator at
+        depth tiers (AHL prospect/veteran, junior elite) so they sit
+        at the bottom of the pool, never displacing real players
+        from the early rounds. Positions fill quota deficits first
+        (quota F/D/G per club) so every club can dress
+        a full org. Honest labelling: generated_filler flag +
+        former_team, pool_topup count on the manager/journal, and
+        audit_fantasy_draft surfaces it. Generation failure falls
+        back to the shortened-draft guard, never a dead-end."""
+        self.pool_topup = 0
+        if not getattr(self.config, "top_up_pool", True):
+            return
+        planned = int(self.config.rounds or 0) * len(self.teams)
+        short = planned - self._unique_pool_size()
+        if short <= 0 or planned <= 0:
+            return
+        try:
+            from player_generator import PlayerGenerator
+            gen = PlayerGenerator()
+            # Avoid name collisions with the real pool.
+            for p in self.all_players:
+                name = getattr(p, "full_name", None)
+                if name:
+                    gen.generated_names.add(str(name))
+            quotas = self._quotas()
+            need = {g: quotas[g] * len(self.teams) for g in quotas}
+            have = {"F": 0, "D": 0, "G": 0}
+            for p in self.all_players:
+                have[self._pos_group(p)] += 1
+            deficits = {g: max(0, need[g] - have[g]) for g in need}
+            groups = []
+            for g in ("G", "D", "F"):
+                groups.extend([g] * min(deficits[g], short - len(groups)))
+            cycle = (["F"] * quotas["F"] + ["D"] * quotas["D"]
+                     + ["G"] * quotas["G"])
+            i = 0
+            while len(groups) < short:
+                groups.append(cycle[i % len(cycle)]); i += 1
+            pos_cycle = {
+                "F": [PlayerPosition.CENTER, PlayerPosition.LEFT_WING,
+                      PlayerPosition.RIGHT_WING],
+                "D": [PlayerPosition.LEFT_DEFENSE,
+                      PlayerPosition.RIGHT_DEFENSE],
+                "G": [PlayerPosition.GOALIE],
+            }
+            pos_i = {"F": 0, "D": 0, "G": 0}
+            tiers = (["AHL_PROSPECT"] * 5 + ["AHL_VETERAN"] * 3
+                     + ["JUNIOR_ELITE"] * 2)
+            ages = (["YOUNG"] * 4 + ["PRIME"] * 4 + ["VETERAN"] * 2)
+            existing_ids = {getattr(p, "id", None)
+                            for p in self.all_players}
+            fillers = []
+            for n, group in enumerate(groups):
+                pos = pos_cycle[group][pos_i[group] % len(pos_cycle[group])]
+                pos_i[group] += 1
+                player = gen.create_player(
+                    skill_tier=tiers[n % len(tiers)],
+                    age_category=ages[n % len(ages)],
+                    position=pos, team_name="Available")
+                while getattr(player, "id", None) in existing_ids:
+                    player.id = f"filler-{player.id}-{n}"
+                existing_ids.add(player.id)
+                player.generated_filler = True
+                player.former_team = "Generated (pool top-up)"
+                fillers.append(player)
+            self.all_players.extend(fillers)
+            self.pool_topup = len(fillers)
+            debug_print(
+                f"DEBUG: Fantasy pool top-up: generated "
+                f"{self.pool_topup} filler(s) for {planned} picks")
+        except Exception as e:
+            debug_print(f"DEBUG: Fantasy pool top-up failed: {e}")
+            self.pool_topup = 0
+
     def setup_draft_picks(self):
-        """Create all draft picks in serpentine order"""
+        """Create all draft picks in serpentine order.
+
+        Slots are capped at the unique pool size: creating
+        rounds x teams slots against a smaller pool guaranteed a
+        silent dead-end once the pool emptied (make_ai_pick -> None,
+        every advance loop broke and reported success, the draft
+        never completed and pending never cleared). A short pool
+        now means a shorter draft -- planned_picks/pool_shortfall
+        record by how much, and audit_fantasy_draft surfaces it.
+        The final round may be partial (snake order decides who
+        gets the last picks, exactly as exhaustion would have)."""
         self.draft_picks = []
         overall_pick = 1
-        
+        planned = int(self.config.rounds or 0) * len(self.draft_order)
+        limit = min(planned, self._unique_pool_size())
+        self.planned_picks = planned
+        self.pool_shortfall = planned - limit
+
         for round_num in range(1, self.config.rounds + 1):
+            if len(self.draft_picks) >= limit:
+                break
             # Serpentine: odd rounds go forward, even rounds go backward
             if self.config.serpentine and round_num % 2 == 0:
                 team_order = list(reversed(self.draft_order))
             else:
                 team_order = self.draft_order
-                
+
             for pick_in_round, team in enumerate(team_order, 1):
+                if len(self.draft_picks) >= limit:
+                    break
                 pick = DraftPick(
                     round_num=round_num,
                     pick_num=pick_in_round,
@@ -169,8 +312,13 @@ class FantasyDraftManager:
                 )
                 self.draft_picks.append(pick)
                 overall_pick += 1
-                
+
         debug_print(f"DEBUG: Created {len(self.draft_picks)} total picks ({self.config.rounds} rounds)")
+        if self.pool_shortfall:
+            debug_print(
+                f"DEBUG: Fantasy pool shortfall: {self._unique_pool_size()} "
+                f"unique players for {planned} planned picks -- draft "
+                f"shortened by {self.pool_shortfall} pick(s)")
     
     def setup_team_strategies(self):
         """AI draft behaviour from EXISTING in-game GM personality
@@ -244,9 +392,21 @@ class FantasyDraftManager:
         return [p for p in self.all_players
                 if p.id not in self._drafted_ids]
         
+    def pool_exhausted(self) -> bool:
+        """True when nobody is left to draft. Distinct from a normal
+        finish with leftovers: the pool ran dry, so any slots still
+        open can never be filled."""
+        try:
+            return not self.get_available_players()
+        except Exception:
+            return False
+
     def get_current_pick(self) -> Optional[DraftPick]:
-        """Get the current draft pick"""
-        if self.current_pick < len(self.draft_picks):
+        """Get the current draft pick (None once the draft is over,
+        including pool-exhaustion finishes with slots unfilled --
+        no club is on the clock for a pick nobody can make)."""
+        if self.current_pick < len(self.draft_picks) \
+                and not self.pool_exhausted():
             return self.draft_picks[self.current_pick]
         return None
         
@@ -301,8 +461,19 @@ class FantasyDraftManager:
         return False
         
     def is_draft_complete(self) -> bool:
-        """Check if draft is complete"""
-        return self.current_pick >= len(self.draft_picks)
+        """Check if draft is complete.
+
+        Complete when every slot is filled OR the pool is exhausted.
+        The exhaustion arm covers pools that shrink after slot
+        creation (duplicate-id collapse, players removed externally,
+        a restored journal whose pool came back empty): without it
+        every caller loop broke on make_ai_pick -> None, reported
+        success, and left the draft pending forever with 0 players
+        available. Terminate-on-exhaustion mirrors the entry draft
+        (windows.py auto_pick: pool exhausted -> end_draft)."""
+        if self.current_pick >= len(self.draft_picks):
+            return True
+        return self.pool_exhausted()
     
     def _team_drafted_players(self, team: Team):
         """Players this team has already drafted (in pick order)."""
@@ -1227,6 +1398,9 @@ class FantasyDraftManager:
             'user_queue': list(getattr(self, 'user_queue', []) or []),
             'pick_owners': [str(getattr(getattr(pk,'team',None),'team_name','') or '')
                             for pk in (self.draft_picks or [])],
+            'planned_picks': int(getattr(self, 'planned_picks', 0) or 0),
+            'pool_shortfall': int(getattr(self, 'pool_shortfall', 0) or 0),
+            'pool_topup': int(getattr(self, 'pool_topup', 0) or 0),
             'room_live_rounds': int(getattr(self, 'room_live_rounds', 23) or 23),
             'room_timer_seconds': int(getattr(self, 'room_timer_seconds', 0) or 0),
             'gm_difficulty': str(getattr(self, 'gm_difficulty', 'Normal') or 'Normal'),
@@ -1413,9 +1587,10 @@ class FantasyDraftManager:
                 drafted_ids.add(getattr(player, 'id', pid))
             except Exception:
                 pass
-        mgr.all_players = list(pool) + [drafted_by_id[pid]
-                                        for pid in drafted_ids
-                                        if pid in drafted_by_id]
+        mgr.all_players = cls._dedupe_players(
+            list(pool) + [drafted_by_id[pid]
+                          for pid in drafted_ids
+                          if pid in drafted_by_id])
         try:
             mgr.current_pick = int(state.get('current_pick', 0) or 0)
         except Exception:
@@ -1428,6 +1603,31 @@ class FantasyDraftManager:
                              if pk.player is None), len(mgr.draft_picks))
         mgr.current_pick = _first_empty
         mgr._drafted_ids = set(drafted_ids); mgr._ovr_cache = {}
+        # Pool-exhaustion cap, same rule as setup_draft_picks: slots
+        # beyond committed picks + unique available players can
+        # never be filled. This also rescues pre-fix journals saved
+        # in the dead-end state (full slot list, empty pool): they
+        # restore truncated and read complete instead of stranding
+        # the draft pending forever. Committed slots are never cut.
+        _planned = int(config.rounds or 0) * len(order_teams)
+        _committed = sum(1 for pk in mgr.draft_picks if pk.player)
+        _last_committed = max(
+            (i for i, pk in enumerate(mgr.draft_picks) if pk.player),
+            default=-1)
+        _available_ids = set()
+        for _p in pool:
+            _pid = getattr(_p, 'id', None)
+            if _pid is not None and _pid not in drafted_ids:
+                _available_ids.add(_pid)
+        _limit = min(_planned,
+                     max(_committed + len(_available_ids),
+                         _last_committed + 1))
+        mgr.pool_topup = int(state.get('pool_topup', 0) or 0)
+        mgr.planned_picks = _planned
+        mgr.pool_shortfall = _planned - _limit
+        if _limit < len(mgr.draft_picks):
+            del mgr.draft_picks[_limit:]
+        mgr.current_pick = min(mgr.current_pick, len(mgr.draft_picks))
         return mgr
 
 
@@ -1559,6 +1759,36 @@ def audit_fantasy_draft(manager, league) -> list:
                 if key in locations:
                     issues.append("pool player on a roster: "
                                   f"{', '.join(locations[key])}")
+        except Exception:
+            pass
+        # Pool shortfall/exhaustion is not an orphan, but it must
+        # never be silent: the completion inbox prints audit issues,
+        # so a shortened draft says so instead of claiming every
+        # planned pick was filled.
+        try:
+            _planned = int(getattr(manager, 'planned_picks', 0) or 0)
+            _made = sum(1 for pk in (getattr(manager, 'draft_picks', None)
+                                     or []) if getattr(pk, 'player', None))
+            if _planned and _made < _planned \
+                    and manager.pool_exhausted():
+                issues.append(
+                    f"fantasy draft pool exhausted: {_made} of "
+                    f"{_planned} planned picks filled, "
+                    f"{_planned - _made} pick(s) forfeited -- the "
+                    f"player pool was smaller than the draft")
+            elif int(getattr(manager, 'pool_topup', 0) or 0):
+                issues.append(
+                    f"fantasy draft pool topped up: "
+                    f"{int(manager.pool_topup)} generated filler "
+                    f"player(s) added so the draft could run its "
+                    f"full {_planned} picks")
+            elif int(getattr(manager, 'pool_shortfall', 0) or 0):
+                issues.append(
+                    f"fantasy draft pool shortfall: pool is "
+                    f"{int(manager.pool_shortfall)} player(s) short of "
+                    f"the {_planned} planned picks -- draft shortened "
+                    f"to {len(getattr(manager, 'draft_picks', None) or [])} "
+                    f"picks")
         except Exception:
             pass
     except Exception as e:

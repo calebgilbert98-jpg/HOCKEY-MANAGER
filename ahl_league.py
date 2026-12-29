@@ -952,8 +952,8 @@ def _value(p):
 
 
 def _is_goalie(p):
-    pos = getattr(getattr(p, "primary_position", None), "value", None)
-    return str(pos or getattr(p, "position", "") or "") == "G"
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _expired(p):
