@@ -111,6 +111,25 @@ _GOALIE_COMPOSITES = [
     ("puck_retrieval", "Puck Retrieval"), ("discipline", "Discipline"),
 ]
 
+
+def composites_visible(game):
+    """New-save 'Composite ratings' toggle (Chris queue: composites
+    showing while OFF -- setup stored show_composite_ratings but no
+    native consumer read it). Visibility only; sim always uses them.
+    Default True for old saves / no setting (legacy parity)."""
+    try:
+        for obj in (game, getattr(game, "game_manager", None)):
+            if obj is None:
+                continue
+            ss = getattr(obj, "startup_settings", None)
+            if isinstance(ss, dict) and "show_composite_ratings" in ss:
+                return bool(ss["show_composite_ratings"])
+            if hasattr(obj, "show_composite_ratings"):
+                return bool(obj.show_composite_ratings)
+    except Exception:
+        pass
+    return True
+
 # Audit2 #8: shown attributes absent from the generator quality-
 # scaling lists (database_generator._R3_QUALITY_ATTRS + flavour) are
 # constructor dice (50-90 regardless of quality).  Scaling them is a
@@ -312,6 +331,13 @@ class PlayerProfileScreen(BaseScreen):
         hl.addWidget(self._home_btn, 0, Qt.AlignTop)
         self._layout.addWidget(header)
 
+        # Action row: the card itself had NO actions (only a jersey
+        # pill) -- every move required leaving to find a right-click
+        # menu elsewhere. Same routes as the context menu.
+        self._actions_row = QHBoxLayout()
+        self._actions_row.setSpacing(6)
+        self._layout.addLayout(self._actions_row)
+
         # tabs
         self._tab_defs = ["overview", "health", "analytics", "personality",
                           "scout", "dynamics", "history"]
@@ -408,6 +434,8 @@ class PlayerProfileScreen(BaseScreen):
         self._dirty_tabs = set(self._tab_defs)
         self._empty_data = None
         if p is None:
+            if hasattr(self, "_actions_row"):
+                clear_layout(self._actions_row)
             self._name.setText("No player selected")
             self._set_portrait_fallback("?")
         else:
@@ -758,6 +786,38 @@ class PlayerProfileScreen(BaseScreen):
             rights_bits.append(r)
         self._rights_strip.setText("   \u2022   ".join(rights_bits))
         self._fill_hero_tiles(p)
+        self._fill_actions(p, team)
+
+    def _fill_actions(self, p, team):
+        clear_layout(self._actions_row)
+        mw = self.main_window
+        own = team is not None and team is self._user_team()
+        from native_ui.widgets.context_menu import EntityContextMenu as ECM
+        actions = [
+            ("Compare", lambda: ECM._open_compare(mw, p)),
+            ("Propose Trade",
+             lambda: ECM._open_trade_proposal(mw, player=p)),
+            ("Add to Shortlist", lambda: ECM._add_to_shortlist(mw, p)),
+            ("Scout Player", lambda: ECM._scout_player(mw, p)),
+            ("Physio Report", lambda: ECM._physio_report(mw, p)),
+        ]
+        if own:
+            actions += [
+                ("Sign Extension", lambda: ECM._open_contracts(mw, p)),
+                ("Add to Trade Block",
+                 lambda: ECM._add_trade_block(mw, self.game, p)),
+                ("Edit Lines", lambda: mw.show_screen("lines")),
+            ]
+        else:
+            actions.append(
+                ("Contract", lambda: ECM._open_contracts(mw, p)))
+        for label, fn in actions:
+            btn = QPushButton(label)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumHeight(32)
+            btn.clicked.connect(lambda _c=False, f=fn: f())
+            self._actions_row.addWidget(btn)
+        self._actions_row.addStretch()
 
     def _hero_tile(self, value, label, color):
         tile = QFrame()
@@ -979,6 +1039,7 @@ class PlayerProfileScreen(BaseScreen):
         # The old scalar shift of true composites preserved exact true
         # gaps. No scout/failure -> no bars (fail closed, never truth).
         _ut = self._user_team()
+        _show_comp = composites_visible(self.game)
         _belief_delta = 0.0
         try:
             from scouting_profiles import belief_confidence as _bconf
@@ -987,7 +1048,8 @@ class PlayerProfileScreen(BaseScreen):
             _belief_delta = 1.0
         try:
             import scout_perception as _spc
-            comp = _spc.perceived_composites_for_team(p, _ut)
+            comp = (_spc.perceived_composites_for_team(p, _ut)
+                    if _show_comp else {})
             labels = _GOALIE_COMPOSITES if goalie else _SKATER_COMPOSITES
             bars = []
             for key, label in labels:
@@ -1078,8 +1140,8 @@ class PlayerProfileScreen(BaseScreen):
         if _all_vals:
             ranked = sorted(_all_vals, key=lambda kv: kv[1],
                             reverse=True)
-            top = "   ".join(f"{n} {v}" for n, v in ranked[:4])
-            bot = "   ".join(f"{n} {v}" for n, v in ranked[-4:][::-1])
+            top = "   ".join(f"{n} {v}" for n, v in ranked[:5])
+            bot = "   ".join(f"{n} {v}" for n, v in ranked[-5:][::-1])
             tile = QFrame()
             tile.setObjectName("tile")
             tv = QHBoxLayout(tile)
@@ -1923,39 +1985,43 @@ class PlayerProfileScreen(BaseScreen):
                 pv.addWidget(self._note(notes))
         self._finish_panel(pv, "A report is one scout's filed opinion — "
                                "the synthesis board weighs them all.")
-        # Belief composites panel (always available, fog-safe)
-        comp_panel, cv = self._panel(
-            "Perceived Composites",
-            "How your club sees him — belief, not sealed truth."
-            if not own else "Your own player: exact composites.")
-        bars = []
-        try:
-            import scout_perception as _spc
-            comp = _spc.perceived_composites_for_team(
-                p, self._user_team()) or {}
-            labels = (_GOALIE_COMPOSITES if _is_goalie(p)
-                      else _SKATER_COMPOSITES)
-            for key, label in labels:
-                if key in comp:
-                    bars.append((label, _to100(comp[key])))
-        except Exception:
+        # Belief composites panel (fog-safe; hidden when the
+        # composite-ratings toggle is OFF, same as Overview)
+        if composites_visible(self.game):
+            comp_panel, cv = self._panel(
+                "Perceived Composites",
+                "How your club sees him — belief, not sealed truth."
+                if not own else "Your own player: exact composites.")
             bars = []
-        if bars:
-            for label, val in bars:
-                cv.addWidget(AttributeBar(label, val, card=True))
-            ranked = sorted(bars, key=lambda kv: kv[1], reverse=True)
-            self._kv_rows(cv, [
-                ("Best tool", f"{ranked[0][0]} {ranked[0][1]}"),
-                ("Weakest tool", f"{ranked[-1][0]} {ranked[-1][1]}")])
+            try:
+                import scout_perception as _spc
+                comp = _spc.perceived_composites_for_team(
+                    p, self._user_team()) or {}
+                labels = (_GOALIE_COMPOSITES if _is_goalie(p)
+                          else _SKATER_COMPOSITES)
+                for key, label in labels:
+                    if key in comp:
+                        bars.append((label, _to100(comp[key])))
+            except Exception:
+                bars = []
+            if bars:
+                for label, val in bars:
+                    cv.addWidget(AttributeBar(label, val, card=True))
+                ranked = sorted(bars, key=lambda kv: kv[1], reverse=True)
+                self._kv_rows(cv, [
+                    ("Best tool", f"{ranked[0][0]} {ranked[0][1]}"),
+                    ("Weakest tool", f"{ranked[-1][0]} {ranked[-1][1]}")])
+            else:
+                self._empty_state(
+                    cv, "No composite belief could be formed — your "
+                        "department has nothing on him.",
+                    "file a viewing from Scouting; composites appear "
+                    "with the first report.")
+            self._finish_panel(cv, "Bar scale 40–100, same as the Overview "
+                                   "card, so shapes compare at a glance.")
+            self._cols(lay, [(read, 1), (rep, 1), (comp_panel, 1)])
         else:
-            self._empty_state(
-                cv, "No composite belief could be formed — your "
-                    "department has nothing on him.",
-                "file a viewing from Scouting; composites appear "
-                "with the first report.")
-        self._finish_panel(cv, "Bar scale 40–100, same as the Overview "
-                               "card, so shapes compare at a glance.")
-        self._cols(lay, [(read, 1), (rep, 1), (comp_panel, 1)])
+            self._cols(lay, [(read, 1), (rep, 1)])
         self._read_strip(
             lay, "Scout read",
             (f"Readiness {score:.0f} against a {base:.0f} base. "

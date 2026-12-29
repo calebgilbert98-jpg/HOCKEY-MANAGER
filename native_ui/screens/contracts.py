@@ -269,55 +269,45 @@ def _extension_window(game, p):
         return True, ""
 
 
-def _extension_estimate(p, live_cap, team=None):
-    """AAV the player would likely accept, replicating the game's own
-    market-value curve (ContractExtensionsView.calculate_market_value):
-    cap-relative base (ovr x $100k), age / position / potential
-    modifiers, performance bonus. The desktop flow accepts 90-120% of
-    the player's value (person.negotiate_contract); return the band too.
-    Never raises."""
-    try:
-        from salary_cap_system import DEFAULT_CAP
-    except Exception:
-        DEFAULT_CAP = 104_000_000
-    ovr = float(_player_ovr(p, team))
-    age = safe_call(lambda: int(getattr(p, "age", 27) or 27), 27, context="contracts/_extension_estimate")
-    base = ovr * 100_000 * (live_cap / DEFAULT_CAP)
-    age_mod = 1.2 if 23 <= age <= 29 else (
-        max(0.5, 1.0 - ((age - 30) * 0.05)) if age >= 30 else 1.0)
+def _extension_estimate(p, live_cap, team=None, years=1):
+    """Agent ask + acceptance floor for an extension, mirroring the
+    engine that decides it (Player.negotiate_contract): shared
+    salary_cap_system.base_ask_dollars curve priced off the user
+    club's belief OVR, accepted at >= 90% of ask x term multiplier
+    (+2%/extra yr age<=27, +1% at 28-29, flat 30+), no upper bound.
+    Chris queue: the old estimate replicated the retired ovr x $100k
+    value curve (+age/pos/potential/perf stacking), quoting e.g.
+    ~$13.7M / "accepts $12.4-16.5M" for an 80-OVR centre whose real
+    floor is ~$7.2M -- priming massive overpays. live_cap kept for
+    call-site compat; negotiate_contract does not cap-scale the ask,
+    so neither does this estimate (one truth). Never raises."""
+    ovr = int(_player_ovr(p, team))
+    age = safe_call(lambda: int(getattr(p, "age", 27) or 27), 27,
+                    context="contracts/_extension_estimate")
     pos = getattr(p, "primary_position", "")
-    pos_name = getattr(pos, "value", str(pos))
-    pos_mod = 1.15 if pos_name == "C" else (
-        1.1 if pos_name in ("LD", "RD") else 1.0)
-    pot_mod = 1.0
-    if age <= 25:
-        # Fresh-audit lane B: bare-letter map gave every +/- grade the
-        # 1.0 default (A+ priced like D).  Interpolate all twelve
-        # rungs from the bare anchors via grade_ladder.
-        _grade = _perceived_grade(p, team)
-        try:
-            from grade_ladder import grade_value as _gv
-            pot_mod = _gv(_grade,
-                          {"A": 1.5, "B": 1.3, "C": 1.1, "D": 1.0,
-                           "F": 0.9}, 1.0)
-        except Exception:
-            # No bare-letter fallback table (audit2 #6): neutral.
-            pot_mod = 1.0
-    perf = 0
+    pos_name = str(getattr(pos, "value", pos) or "")
+    on_elc = bool(safe_call(
+        lambda: getattr(getattr(p, "contract", None),
+                        "entry_level", False), False,
+        context="contracts/_extension_estimate"))
     try:
-        perf = int(p.stats.goals) * 50_000 + int(p.stats.assists) * 30_000
+        from salary_cap_system import base_ask_dollars
+        ask = int(base_ask_dollars(ovr, age, on_elc, pos_name))
     except Exception:
-        pass
-    estimate = max(750_000, int(base * age_mod * pos_mod * pot_mod) + perf)
-    # Accept band off the belief-priced estimate, not a stored
-    # truth-derived player.value.
-    value = float(estimate)
+        ask = max(750_000, ovr * 100_000)
+    try:
+        yrs = max(1, int(years or 1))
+    except (TypeError, ValueError):
+        yrs = 1
+    term_mult = 1.0
+    if yrs > 1 and age <= 29:
+        term_mult = 1.0 + (0.02 if age <= 27 else 0.01) * (yrs - 1)
     return {
-        "aav_estimate": estimate,
-        "accept_low": int(value * 0.9),
-        "accept_high": int(value * 1.2),
+        "aav_estimate": ask,
+        "accept_low": int(ask * 0.9 * term_mult),
+        "accept_high": None,  # no upper bound: overpays sign
+        "term_mult": term_mult,
     }
-
 
 def _offer_extras(payload):
     """Parse optional clause + signing-bonus fields from an offer
@@ -601,7 +591,8 @@ def _find_neg_person(game, pid, kind):
     try:
         if kind == "extend":
             team = _user_team(game)
-            pool = list(getattr(team, "roster", None) or [])
+            pool = (list(getattr(team, "roster", None) or [])
+                    + list(getattr(team, "ahl_roster", None) or []))
         else:
             league = _user_league(game)
             pool = list(getattr(league, "free_agents", None) or [])
@@ -697,7 +688,8 @@ def _neg_kind_for(game, pid):
         pass
     try:
         team = _user_team(game)
-        roster = list(getattr(team, "roster", None) or [])
+        roster = (list(getattr(team, "roster", None) or [])
+                  + list(getattr(team, "ahl_roster", None) or []))
         for p in roster:
             if _pid(p) == str(pid):
                 return "extend"
@@ -1186,7 +1178,8 @@ class ExtensionDialog(QDialog):
         years_min, years_max = _term_bounds()
         min_sal, max_sal = _salary_bounds(game)
         cur = _contract_row(p, _user_team(game))
-        est = _extension_estimate(p, _live_cap(game), _user_team(game))
+        est = _extension_estimate(p, _live_cap(game), _user_team(game),
+                                  years=self._years_slider.value())
         if not self._primed:
             self._primed = True
             sug = min(years_max, 5)
@@ -1196,6 +1189,11 @@ class ExtensionDialog(QDialog):
             step = max(100_000, round(span / 50_000) * 50_000)
             self._aav_spin.setSingleStep(step / 1_000_000)
             self._aav_spin.setValue(est["aav_estimate"] / 1_000_000)
+            # Priming moved the term (4 -> suggested): re-price the
+            # floor at the term actually shown, not the pre-prime one.
+            est = _extension_estimate(
+                p, _live_cap(game), _user_team(game),
+                years=self._years_slider.value())
         t = self._terms()
         years = min(max(t["years"], years_min), years_max)
         aav = t["aav"]
@@ -1209,8 +1207,10 @@ class ExtensionDialog(QDialog):
             f"the player.")
         self._ask_lbl.setText(
             f"Current: {_fmt_money(cur['cap_hit'])}/yr × "
-            f"{cur['years_remaining']} left · Likely accepts "
-            f"{_fmt_money(est['accept_low'])}–{_fmt_money(est['accept_high'])}/yr")
+            f"{cur['years_remaining']} left · Agent ask "
+            f"~{_fmt_money(est['aav_estimate'])}/yr · likely accepts "
+            f"≥{_fmt_money(est['accept_low'])}/yr at this term "
+            f"(trade protection counts toward the offer)")
         cap = _cap_state(game, offer_salary=aav, extension=True,
                          current_hit=cur["salary"])
         fits = cap["fits"]
@@ -1994,19 +1994,28 @@ class ContractsScreen(BaseScreen):
         if p is None:
             modal.warning(self, "Contracts", "Player not found.")
             return
+        # Queue first, then open now if visible. Right-click extend
+        # race: navigation refresh() already ran before set_player,
+        # and isVisible() can still be False mid-nav -- pending alone
+        # then waited for a refresh that never came (dialog lost).
+        self._pending = (p, elc)
         if self.isVisible():
-            self._open_extension(p, elc=elc)
+            self._open_pending()
         else:
-            self._pending = (p, elc)
+            QTimer.singleShot(0, self._open_pending)
 
     # -- data -----------------------------------------------------------
 
+    def _open_pending(self):
+        pending = getattr(self, "_pending", None)
+        if pending is not None:
+            self._pending = None
+            player, elc = pending
+            self._open_extension(player, elc=elc)
+
     def refresh(self):
         self._load()
-        if self._pending is not None:
-            player, elc = self._pending
-            self._pending = None
-            self._open_extension(player, elc=elc)
+        self._open_pending()
 
     def _load(self):
         team = _user_team(self.game)

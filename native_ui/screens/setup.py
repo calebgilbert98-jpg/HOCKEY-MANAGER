@@ -1314,6 +1314,11 @@ class SetupScreen(BaseScreen):
             _b.toggled.connect(
                 lambda checked, v=_v: checked and self._apply_preset(v))
         lay.addWidget(self._preset_pills)
+        # Presets/modes overwrote options with no way back.
+        _reset_btn = QPushButton("Reset options to defaults")
+        _reset_btn.setCursor(Qt.PointingHandCursor)
+        _reset_btn.clicked.connect(self._reset_options)
+        lay.addWidget(_reset_btn, 0, Qt.AlignLeft)
 
         lay.addWidget(self._section_label("AI difficulty"))
         row = QHBoxLayout()
@@ -1342,6 +1347,23 @@ class SetupScreen(BaseScreen):
 
         lay.addStretch(1)
         return self._scroll_wrap(page)
+
+    def _reset_options(self):
+        """Undo preset/mode changes: shipped defaults, no preset."""
+        for b in self._preset_pills._buttons.values():
+            b.blockSignals(True); b.setChecked(False); b.blockSignals(False)
+        self._opt_fog.setChecked(True)
+        self._opt_fantasy.setChecked(False)
+        self._opt_cap.setChecked(True)
+        self._opt_inj.setChecked(True)
+        self._opt_morale.setChecked(True)
+        self._opt_no_pen.setChecked(False)
+        self._opt_composite.setChecked(False)
+        self._opt_trade_diff.setCurrentText("Realistic")
+        self._gm_difficulty.setCurrentIndex(1)
+        self._diff_pills.set_selected(["Amateur"])
+        self._db_pills.set_selected(["default"])
+        self._playoff_pills.set_selected(["divisional"])
 
     def _apply_preset(self, name):
         """Apply an advanced preset bundle (HTML preset-pills parity)."""

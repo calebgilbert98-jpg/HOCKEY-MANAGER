@@ -1633,8 +1633,11 @@ class RosterScreen(BaseScreen):
                        lambda: self._open_profile(player))
         menu.addAction("Add to Trade Block",
                        lambda: self._add_trade_block(player))
-        menu.addAction("Contract Extension",
-                       lambda: self._open_contracts(player))
+        # Unsigned prospect: ELC is the only route -- "Contract
+        # Extension" opened a dialog that could never submit.
+        if getattr(player, "contract", None) is not None:
+            menu.addAction("Contract Extension",
+                           lambda: self._open_contracts(player))
         # IR place/activate -- mirrors EntityContextMenu.player_menu.
         try:
             import ir_system as _irs

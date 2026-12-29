@@ -509,6 +509,10 @@ class SeasonFlowScreen(BaseScreen):
         btn_row.addStretch()
         btn_row.addWidget(self._settings_btn)
         ctrl_layout.addLayout(btn_row)
+        self._auto_status_lbl = QLabel("")
+        self._auto_status_lbl.setWordWrap(True)
+        style_text(self._auto_status_lbl, "muted", 12)
+        ctrl_layout.addWidget(self._auto_status_lbl)
         self._layout.addWidget(ctrl_box)
 
         # ---- quick actions ----
@@ -594,6 +598,16 @@ class SeasonFlowScreen(BaseScreen):
             self._start_btn.setToolTip(
                 "A simulation is already running" if busy else
                 "Start automated day advance")
+            lbl = getattr(self, "_auto_status_lbl", None)
+            if lbl is not None:
+                if self._running:
+                    lbl.setText("Auto-advancing — press ESC or Stop to "
+                                "cancel. Stops on blockers, game days "
+                                "and new important email.")
+                elif getattr(self, "_auto_stop_reason", ""):
+                    lbl.setText("Stopped: " + self._auto_stop_reason)
+                else:
+                    lbl.setText("")
             self._mode_combo.setEnabled(not busy)
             self._settings_btn.setEnabled(not busy)
             for btn in getattr(self, "_quick_btns", []):
@@ -650,6 +664,26 @@ class SeasonFlowScreen(BaseScreen):
     def _start_automation(self):
         if self._running or not self._automation:
             return
+        # MANUAL mode can never advance: starting used to sit
+        # "running" forever with nothing happening (stuck). Refuse
+        # with the reason instead of a silent dead loop.
+        try:
+            mode = self._automation.settings.mode
+            if AutoAdvanceMode is not None and mode == AutoAdvanceMode.MANUAL:
+                self._auto_stop_reason = (
+                    "Pick an auto-advance mode first — Manual never "
+                    "advances on its own.")
+                self.refresh()
+                return
+        except Exception:
+            pass
+        self._auto_stop_reason = ""
+        # Snapshot important mail: only NEW important email stops us.
+        try:
+            from automated_season_flow import important_inbox_ids
+            self._auto_seen_mail = important_inbox_ids(self.game)
+        except Exception:
+            self._auto_seen_mail = set()
         self._running = True
         try:
             self._automation.automation_active = True
@@ -658,7 +692,9 @@ class SeasonFlowScreen(BaseScreen):
         self._timer.start(self._tick_delay_ms())
         self.refresh()
 
-    def _stop_automation(self):
+    def _stop_automation(self, reason=""):
+        if reason:
+            self._auto_stop_reason = reason
         self._running = False
         self._timer.stop()
         try:
@@ -755,6 +791,13 @@ class SeasonFlowScreen(BaseScreen):
         try:
             if not safe_call(auto.should_auto_advance, False,
                              context="season_flow:auto:should_advance"):
+                # Paused condition reached (user game day / critical
+                # milestone / mode target). Staying "running" here
+                # read as stuck and later resumed unexpectedly after
+                # a manual Continue. Stop cleanly with the reason.
+                self._stop_automation(
+                    "reached a pause point (your game day, a critical "
+                    "milestone, or the mode's target).")
                 return
             # Native improvement: never sim past blockers the user must
             # resolve -- stop and surface them instead.
@@ -762,7 +805,7 @@ class SeasonFlowScreen(BaseScreen):
                 lambda: self.game.get_continue_state(), (None, []),
                 context="season_flow:auto:continue_state")
             if blockers:
-                self._stop_automation()
+                self._stop_automation("a decision needs you (blocker).")
                 try:
                     self.main_window.show_blockers(blockers)
                 except Exception as e:
@@ -906,6 +949,24 @@ class SeasonFlowScreen(BaseScreen):
             self._hide_auto_overlay()
             self.refresh()
             return
+        # New important email stops auto-advance (legacy parity):
+        # simming past a trade offer / injury decision buried it.
+        try:
+            from automated_season_flow import new_important_emails
+            fresh = new_important_emails(
+                self.game, getattr(self, "_auto_seen_mail", set()))
+        except Exception:
+            fresh = []
+        if fresh:
+            self._stop_automation(
+                "important email: " + fresh[0])
+            try:
+                hub = getattr(self.main_window, "hub", None)
+                if hub is not None and hasattr(hub, "refresh"):
+                    hub.refresh(self.game)
+            except Exception:
+                pass
+            return
         safe_call(self._automation.update_season_phase,
                   context="season_flow:auto:update_phase")
         self._check_milestone_triggers()
@@ -935,6 +996,8 @@ class SeasonFlowScreen(BaseScreen):
         try:
             parent = self.main_window if self.main_window is not None else self
             self._auto_overlay = DaySimLoadingOverlay(parent)
+            self._auto_overlay.on_stop = (
+                lambda: self._stop_automation("cancelled from overlay."))
             self._auto_overlay.set_auto_mode(True)
             self._update_auto_overlay()
         except Exception as e:

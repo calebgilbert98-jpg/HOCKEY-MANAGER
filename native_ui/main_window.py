@@ -4702,6 +4702,7 @@ class MainWindow(QMainWindow):
                 left = self._auto_chain_left = 14
             if left <= 0 or self._user_game_today():
                 self._auto_chain_left = 14
+                self._auto_chain_active = False
                 return
             _label, blockers = self.game.get_continue_state()
             if blockers:
@@ -4709,6 +4710,7 @@ class MainWindow(QMainWindow):
                 self.show_blockers(blockers)
                 return
             self._auto_chain_left = left - 1
+            self._auto_chain_active = True
             QTimer.singleShot(50, self.on_continue)
         except Exception as e:
             print(f"[native] auto-continue failed: {e}")
@@ -5751,6 +5753,27 @@ class MainWindow(QMainWindow):
     def _shortcut_escape(self):
         if self._modal_dialog_open():
             return  # dialog handles Esc itself (top card only)
+        # Esc cancels auto-advance FIRST (the overlay promises
+        # "press ESC to stop" -- it used to navigate back instead,
+        # leaving automation running behind you).
+        try:
+            sf = getattr(self, "_screens", {}).get("season_flow")
+            inner = sf.widget() if sf is not None and hasattr(
+                sf, "widget") else None
+            if inner is not None and getattr(inner, "_running", False):
+                inner._stop_automation("cancelled with ESC.")
+                return
+        except Exception:
+            _log.debug("suppressed in _shortcut_escape auto", exc_info=True)
+        if getattr(self, "_auto_chain_active", False):
+            self._auto_chain_active = False
+            self._auto_chain_left = 0
+            try:
+                self.statusBar().showMessage(
+                    "Auto-continue cancelled.", 4000)
+            except Exception:
+                pass
+            return
         if not self.go_back():  # history root: HOME, never empty hub
             self.go_home()
 

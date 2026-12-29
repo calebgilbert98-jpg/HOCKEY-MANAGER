@@ -389,7 +389,7 @@ class DaySimLoadingOverlay(QWidget):
 
     _W = 300
     _H = 108
-    _H_AUTO = 134  # with the auto-advance hint label
+    _H_AUTO = 168  # hint label + Stop button
     _MARGIN = 24   # px from the parent's bottom-right corner
 
     def __init__(self, parent=None):
@@ -397,6 +397,8 @@ class DaySimLoadingOverlay(QWidget):
         self._status_lbl = None
         self._bar = None
         self._hint_lbl = None
+        self._stop_btn = None
+        self.on_stop = None  # callable: cancel auto-advance
         self._auto_mode = False
         try:
             self._build(parent)
@@ -472,14 +474,31 @@ class DaySimLoadingOverlay(QWidget):
                 self._hint_lbl.setAlignment(Qt.AlignCenter)
                 style_text(self._hint_lbl, "muted", 11, None, extra="border: none;")
                 self.layout().addWidget(self._hint_lbl)
+                # Clickable cancel too: ESC alone is undiscoverable
+                # when focus sits in a field/dialog.
+                self._stop_btn = QPushButton("\u23f9 Stop auto-advance")
+                self._stop_btn.setCursor(Qt.PointingHandCursor)
+                self._stop_btn.clicked.connect(self._fire_stop)
+                self.layout().addWidget(self._stop_btn)
                 self.setFixedSize(self._W, self._H_AUTO)
             elif not on and self._hint_lbl is not None:
                 self.layout().removeWidget(self._hint_lbl)
                 self._hint_lbl.deleteLater()
                 self._hint_lbl = None
+                if self._stop_btn is not None:
+                    self.layout().removeWidget(self._stop_btn)
+                    self._stop_btn.deleteLater()
+                    self._stop_btn = None
                 self.setFixedSize(self._W, self._H)
             from PySide6.QtWidgets import QApplication
             QApplication.processEvents()
+        except Exception:
+            pass
+
+    def _fire_stop(self):
+        try:
+            if callable(self.on_stop):
+                self.on_stop()
         except Exception:
             pass
 

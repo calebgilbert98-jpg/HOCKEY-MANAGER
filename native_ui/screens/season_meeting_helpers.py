@@ -346,6 +346,9 @@ def _personality_chips(coach):
     c = _control(coach)
     chips.append(("Style", "Authoritarian" if c >= 75 else
                   "Collaborative" if c <= 40 else "Balanced"))
+    chips.append(("Tendency", {"attack": "Attack-first",
+                               "defense": "Defence-first"}.get(
+                                   _coach_style(coach), "Balanced")))
     y = _youngsters(coach)
     chips.append(("Youth", "Trusts kids" if y >= 70 else
                   "Veterans-first" if y <= 35 else "Measured"))

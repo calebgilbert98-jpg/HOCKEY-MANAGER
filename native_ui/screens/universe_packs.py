@@ -45,6 +45,7 @@ class UniversePackWizard(QWidget):
         self.pack = None
         self.validation = None
         self.gate = None
+        self._history = []  # (pack, source) for Undo
         self._build()
 
     # -- layout ---------------------------------------------------------
@@ -82,6 +83,15 @@ class UniversePackWizard(QWidget):
         self._gm_edit.setPlaceholderText("General Manager")
         self._gm_edit.setMaximumWidth(200)
         bar.addWidget(self._gm_edit)
+        self._undo_btn = QPushButton("Undo")
+        self._undo_btn.setToolTip("Back to the previous pack")
+        self._undo_btn.clicked.connect(self._undo)
+        bar.addWidget(self._undo_btn)
+        self._reset_btn = QPushButton("Reset")
+        self._reset_btn.setToolTip(
+            "Clear the loaded pack and restore default settings")
+        self._reset_btn.clicked.connect(self._reset)
+        bar.addWidget(self._reset_btn)
         self._export_btn = QPushButton("Export pack…")
         self._export_btn.setCursor(Qt.PointingHandCursor)
         self._export_btn.clicked.connect(self._export)
@@ -196,7 +206,14 @@ class UniversePackWizard(QWidget):
         return frame
 
     # -- state ------------------------------------------------------------
-    def _set_pack(self, pack, source):
+    def _set_pack(self, pack, source, _record=True):
+        # Generating/importing used to silently destroy the loaded
+        # pack (and its passed gate) with no way back.
+        if _record and self.pack is not None and pack is not self.pack:
+            self._history.append((self.pack, getattr(
+                self, "_pack_source", "Previous pack")))
+            del self._history[:-10]
+        self._pack_source = source
         self.pack = pack
         self.gate = None
         self.validation = up.validate_pack(pack)
@@ -258,6 +275,9 @@ class UniversePackWizard(QWidget):
         has_pack = self.pack is not None
         valid = bool(self.validation and self.validation["ok"])
         gated = bool(self.gate and self.gate["ok"])
+        if hasattr(self, "_undo_btn"):
+            self._undo_btn.setEnabled(bool(self._history))
+            self._reset_btn.setEnabled(has_pack or bool(self._history))
         self._export_btn.setEnabled(has_pack and valid)
         self._gate_btn.setEnabled(has_pack and valid)
         self._start_btn.setEnabled(gated and bool(
@@ -268,6 +288,36 @@ class UniversePackWizard(QWidget):
             f"{mark(valid)} 2 Validate    "
             f"{mark(gated)} 3 Test-sim gate    "
             f"{mark(gated)} 4 Pick your club & start")
+
+    def _undo(self):
+        if not self._history:
+            return
+        pack, source = self._history.pop()
+        self._set_pack(pack, source + " (restored via Undo)",
+                       _record=False)
+        self._refresh_state()
+
+    def _reset(self):
+        self.pack = None
+        self.validation = None
+        self.gate = None
+        self._history = []
+        self._pack_source = ""
+        self._summary.setText(
+            "No pack loaded yet. Generate one, load the sample, or "
+            "import a file.")
+        self._team_list.clear()
+        self._team_combo.clear()
+        self._report.clear()
+        # Form back to shipped defaults.
+        self._name_edit.clear()
+        self._teams_spin.setValue(12)
+        self._games_spin.setValue(44)
+        self._cap_spin.setValue(60)
+        self._year_spin.setValue(2031)
+        self._seed_spin.setValue(7)
+        self._gm_edit.clear()
+        self._refresh_state()
 
     def _team_clicked(self, item):
         name = item.data(Qt.UserRole)

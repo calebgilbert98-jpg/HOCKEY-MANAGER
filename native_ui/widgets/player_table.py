@@ -89,7 +89,11 @@ class PlayerTable(QTableWidget):
             try:
                 team = getattr(
                     self._main_window.game, "user_team", None)
-                if team and player in (getattr(team, "roster", None) or []):
+                # Own AHL players too: roster-only hid Sign
+                # Extension (and IR/waivers) for the whole affiliate.
+                if team and player in (
+                        list(getattr(team, "roster", None) or [])
+                        + list(getattr(team, "ahl_roster", None) or [])):
                     is_user = True
             except Exception:
                 pass

@@ -73,6 +73,14 @@ class SeasonMeetingScreen(BaseScreen):
         style_text(sub, "muted", 13)
         sub.setWordWrap(True)
         self._layout.addWidget(sub)
+        # Coach ambition / style / tendency / youth / mood chips
+        # (Tk header parity; _personality_chips had no native
+        # consumer, so the meeting hid who you were negotiating with).
+        self._chips_lbl = QLabel("")
+        self._chips_lbl.setWordWrap(True)
+        style_text(self._chips_lbl, "accent_light", 12, 700)
+        self._layout.addWidget(self._chips_lbl)
+        self._render_chips()
 
         # Lane E density: club context for the decisions ahead
         # (snapshot / top players / division), real data via base.
@@ -144,6 +152,7 @@ class SeasonMeetingScreen(BaseScreen):
             return
 
         self._board_exp = safe_call(lambda: _board_expectation(self._gm()), context="season_meeting/_init_meeting")
+        self._render_chips()
 
         # Coach assessment
         if "coach_assessment" not in self.draft:
@@ -171,6 +180,18 @@ class SeasonMeetingScreen(BaseScreen):
             self._persist()
 
         self._render_all()
+
+    def _render_chips(self):
+        lbl = getattr(self, "_chips_lbl", None)
+        if lbl is None:
+            return
+        try:
+            chips = importlib.import_module(
+                "native_ui.screens.season_meeting_helpers"
+            )._personality_chips(self.coach) if self.coach else []
+        except Exception:
+            chips = []
+        lbl.setText("   ·   ".join(f"{k}: {v}" for k, v in chips))
 
     def _show_degraded(self, msg):
         if self._prompt_label:
@@ -604,17 +625,27 @@ class SeasonMeetingScreen(BaseScreen):
             except ImportError:
                 pass
 
+        if not ok:
+            # Never mark done on a failed seal: the pending blocker
+            # is still armed and the GM must be able to retry.
+            self._set_prompt(
+                "Sealing failed -- the meeting is still open. "
+                "Try sealing again.")
+            return
         self.draft = {"stage": "done",
                       "log": self.draft.get("log", []),
                       "choices": {}, "notes": []}
-        self._log("sys", "Agreement sealed." if ok
-                  else "Agreement recorded (finalize reported a problem).")
+        self.draft["log"].append(
+            {"speaker": "sys", "text": "Agreement sealed.",
+             "trust": None})
         try:
             if hasattr(self.team, "season_meeting_draft"):
                 delattr(self.team, "season_meeting_draft")
         except Exception:
             pass
-        self._persist()
+        # Do NOT _persist() the done draft: it survived in the save
+        # and refresh() reloaded stage=done forever, so next
+        # season's re-armed meeting could never be held in the UI.
         self._render_all()
 
     def refresh(self):
@@ -623,6 +654,24 @@ class SeasonMeetingScreen(BaseScreen):
         try:
             self.team = self._user_team()
             self._load_draft()
+            # Re-arm: a pending meeting with a stale/done draft (new
+            # season, new coach) starts fresh instead of showing the
+            # old sealed agreement while advance stays blocked.
+            try:
+                from coach_season_meeting import is_meeting_pending
+                pending = bool(is_meeting_pending(self.team))
+            except Exception:
+                pending = False
+            if pending and (self.draft.get("stage") == "done"
+                            or not self.draft.get("opened")):
+                self.draft = {}
+                self._persist()
+                self._init_meeting()
+                return
+            if self.coach is None:
+                self._init_meeting()
+                return
+            self._render_chips()
             self._render_all()
         except Exception:
             pass

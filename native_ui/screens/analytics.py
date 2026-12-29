@@ -660,7 +660,15 @@ class AnalyticsScreen(BaseScreen):
         return name.lower().replace(" & ", "_").replace(" ", "_")
 
     def _team(self):
-        return safe_call(lambda: self.game.user_team, context="analytics/resolve_team")
+        # Inner GM wins, wrapper mirror second (same resolution as
+        # MainWindow._user_team): reading the wrapper alone showed
+        # the PREVIOUS club's analytics after a load/new career.
+        gm = safe_call(lambda: getattr(self.game, "game_manager", None),
+                       context="analytics/resolve_gm") or self.game
+        return (safe_call(lambda: gm.user_team,
+                          context="analytics/resolve_team")
+                or safe_call(lambda: self.game.user_team,
+                             context="analytics/resolve_team2"))
 
     def _games(self):
         team = self._team()
@@ -977,10 +985,14 @@ class AnalyticsScreen(BaseScreen):
         # Assist pairs (line-combination effectiveness)
         name_lookup = {}
         if team is not None:
-            for t in safe_call(lambda: self.game.league.teams, [], context="analytics/assist_pairs_teams") or []:
+            _gm = getattr(self.game, "game_manager", None) or self.game
+            for t in safe_call(lambda: _gm.league.teams, [], context="analytics/assist_pairs_teams") or []:
                 for p in safe_call(lambda: t.roster, [], context="analytics/assist_pairs_roster") or []:
-                    pid = safe_call(lambda: p.player_id, context="analytics/assist_pairs_player_id")
-                    pname = safe_call(lambda: p.name, context="analytics/assist_pairs_player_name")
+                    # Real attrs are id/full_name; player_id/name do
+                    # not exist, so the lookup was always empty and
+                    # assist pairs rendered raw ids.
+                    pid = safe_call(lambda: getattr(p, "id", None) or getattr(p, "player_id", None), context="analytics/assist_pairs_player_id")
+                    pname = safe_call(lambda: getattr(p, "full_name", None) or getattr(p, "name", None), context="analytics/assist_pairs_player_name")
                     if pid and pname:
                         name_lookup[str(pid)] = pname
         pairs = _assist_pair_rows(self._games(), name_lookup)

@@ -1382,7 +1382,7 @@ class ScoutingScreen(BaseScreen):
 
         self._db_age = QComboBox()
         self._db_age.addItems(
-            ["Any age", "U18", "18-22", "23-29", "30+"])
+            ["Any age", "U18", "U23", "18-22", "23-29", "30+"])
         self._db_age.currentIndexChanged.connect(self._on_db_filter)
         filter_row.addWidget(self._db_age)
 
@@ -1742,7 +1742,8 @@ class ScoutingScreen(BaseScreen):
 
     # Combo-index -> (lo, hi) bands; unknown index = no band applied.
     # Matches web UI: U18, 18-22, 23-29, 30+.
-    _DB_AGE_BANDS = {1: (0, 17), 2: (18, 22), 3: (23, 29), 4: (30, 200)}
+    # U23 = under 23 (age <= 22), matching roster/base bands.
+    _DB_AGE_BANDS = {1: (0, 17), 2: (0, 22), 3: (18, 22), 4: (23, 29), 5: (30, 200)}
     # Matches web UI: 90+, 85+, 80+, 70+ (cumulative thresholds).
     _DB_OVR_BANDS = {1: (90, 100), 2: (85, 100), 3: (80, 100), 4: (70, 100)}
 

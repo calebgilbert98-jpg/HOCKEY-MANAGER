@@ -614,12 +614,14 @@ class CompareScreen(BaseScreen):
         contract = [
             {"key": "CAPHIT", "label": "Cap Hit",
              "display": _fmt_money(sal) if sal else "--",
-             "numval": sal, "higher_better": False, "bar": False},
+             # No contract is missing data, not a $0 bargain win.
+             "numval": sal if sal else None,
+             "higher_better": False, "bar": False},
             {"key": "TERM", "label": "Term Remaining",
              "display": (f"{yrs} yr{'s' if yrs != 1 else ''}"
                          if yrs is not None else "--"),
-             "numval": yrs if yrs is not None else -1,
-             "higher_better": False, "bar": False},
+             "numval": yrs if yrs is not None else None,
+             "higher_better": True, "bar": False},
         ]
 
         # attribute groups
@@ -883,10 +885,17 @@ class CompareScreen(BaseScreen):
     def _update_verdict(self, datas, rows):
         wins = [0] * len(datas)
         gaps = []
+        # Verdict counts performance only: age/height/weight/contract
+        # rows used to pad the win total (younger + cheaper + shorter
+        # term "won" three rows before a puck dropped).
+        _skip = {"Age", "Height", "Weight", "Shoots", "Drafted",
+                 "Cap Hit", "Term Remaining"}
         for row in rows:
             if row[0] != "row":
                 continue
             _tag, label, cells = row
+            if label in _skip:
+                continue
             vals = [(i, c["numval"]) for i, c in enumerate(cells)
                     if isinstance(c.get("numval"), (int, float))]
             if len(vals) < 2:

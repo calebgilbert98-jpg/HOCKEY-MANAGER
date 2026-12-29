@@ -1275,9 +1275,15 @@ class FantasyDraftManager:
                 c.years = _rand.randint(1, 5); c.years_remaining = c.years
                 return c
             for t in (self.teams or []):
-                if getattr(t, "league_name", "") != "National Hockey League":
+                # League-name variants ("NHL") are real in some
+                # saves/builds -- the pool collector falls back for
+                # them, so contracts must too, or nobody gets paid.
+                if getattr(t, "league_name", "") not in (
+                        "National Hockey League", "NHL", ""):
                     continue
-                for attr in ("roster", "ahl_roster"):
+                # Prospects too: a drafted prospect with no contract
+                # broke signing/rights logic post-draft.
+                for attr in ("roster", "ahl_roster", "prospects"):
                     for p in (getattr(t, attr, None) or []):
                         try:
                             con = getattr(p, "contract", None)

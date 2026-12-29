@@ -194,6 +194,55 @@ class DayAdvanceController:
             self._cancel_requested = False
 
 
+def _inbox_messages(game):
+    """User-club inbox messages, wrapper/GM agnostic. Never raises."""
+    try:
+        gm = getattr(game, "game_manager", None) or game
+        team = getattr(gm, "user_team", None) or getattr(
+            game, "user_team", None)
+        inbox = getattr(team, "inbox", None)
+        return list(getattr(inbox, "messages", None) or [])
+    except Exception:
+        return []
+
+
+def _is_important_email(m):
+    """Mail auto-advance must stop for: flagged important/urgent,
+    needs a response, or high priority. Archived mail never stops."""
+    try:
+        if getattr(m, "is_archived", False) or getattr(m, "archived", False):
+            return False
+        if (getattr(m, "is_important", False)
+                or getattr(m, "is_urgent", False)
+                or getattr(m, "requires_response", False)):
+            return True
+        return int(getattr(m, "priority", 1) or 1) >= 3
+    except Exception:
+        return False
+
+
+def important_inbox_ids(game):
+    """Ids of currently-important mail (snapshot at automation start,
+    so pre-existing mail does not stop a fresh run instantly)."""
+    out = set()
+    for m in _inbox_messages(game):
+        if _is_important_email(m):
+            out.add(getattr(m, "id", None) or id(m))
+    return out
+
+
+def new_important_emails(game, seen_ids):
+    """Important mail that arrived since ``seen_ids`` was snapshotted.
+    Returns subject strings (for the stop reason)."""
+    seen = seen_ids or set()
+    out = []
+    for m in _inbox_messages(game):
+        mid = getattr(m, "id", None) or id(m)
+        if mid not in seen and _is_important_email(m):
+            out.append(str(getattr(m, "subject", "") or "Important email"))
+    return out
+
+
 class AutomatedSeasonFlow:
     """Manages automated season progression and milestone detection"""
     

@@ -1765,7 +1765,8 @@ class IncomingCallDialog(QDialog):
 # screen
 # ---------------------------------------------------------------------------
 
-_PACE_SECS = {"1x": 8, "4x": 2}
+# Chris: AI picks land every 5 seconds at normal pace.
+_PACE_SECS = {"1x": 5, "4x": 1}
 
 _BUZZ_KINDS = {
     "headline": "Headline",
@@ -1803,8 +1804,8 @@ class DraftScreen(BaseScreen):
         self._pace_group.setExclusive(True)
         self._pace_btns = {}
         for i, (mode, label) in enumerate(
-                (("off", "\u23f8 Manual"), ("1x", "1\u00d7"),
-                 ("4x", "4\u00d7"), ("sim", "\u25b6\u25b6 My pick"))):
+                (("off", "\u23f8 Manual"), ("1x", "\u25b6 5s/pick"),
+                 ("4x", "\u25b6\u25b6 Fast"), ("sim", "\u25b6\u25b6 My pick"))):
             b = QPushButton(label)
             b.setCheckable(True)
             b.setProperty("pace", mode)
@@ -1889,6 +1890,12 @@ class DraftScreen(BaseScreen):
             b.clicked.connect(lambda _=False, p=pos: self._on_av_pos(p))
             self._pos_group.addButton(b, i)
             filt.addWidget(b)
+        self._av_sort = QComboBox()
+        self._av_sort.addItems(["Sort: Ranking", "Sort: OVR",
+                                "Sort: Potential", "Sort: Age (young)"])
+        self._av_sort.currentIndexChanged.connect(
+            lambda *_: self._reload_available())
+        filt.addWidget(self._av_sort)
         inner.layout().addLayout(filt)
 
         acts = QHBoxLayout()
@@ -2218,7 +2225,10 @@ class DraftScreen(BaseScreen):
             style_text(num, None, None, "bold")
             row.addWidget(num)
             owner = QLabel(b.get("owner", "")
-                           + (" \u2b50" if b.get("is_user_pick") else ""))
+                           + (" \u2b50" if b.get("is_user_pick") else "")
+                           + ("  \u23f1 ON THE CLOCK"
+                              if b.get("is_current") and not b.get("made")
+                              else ""))
             owner.setMinimumWidth(120)
             owner.setMaximumWidth(280)
             owner.setWordWrap(False)
@@ -2233,7 +2243,9 @@ class DraftScreen(BaseScreen):
                             f"{' · OVR ' + str(pr['overall']) if pr.get('overall') else ''}"
                             f"</span>")
             else:
-                pl = QLabel("<i>To be selected...</i>")
+                pl = QLabel("<i>On the clock\u2026</i>"
+                            if b.get("is_current")
+                            else "<i>To be selected...</i>")
                 style_text(pl, "muted")
             row.addWidget(pl, 1)
             wrap = QWidget()
@@ -2256,6 +2268,18 @@ class DraftScreen(BaseScreen):
     def _reload_available(self):
         self._avail = filter_prospects(available_prospects(self.game),
                                        self._avail_pos, self._avail_q)
+        mode = (self._av_sort.currentIndex()
+                if hasattr(self, "_av_sort") else 0)
+        if mode == 1:
+            self._avail.sort(key=lambda d: -(d.get("overall") or 0))
+        elif mode == 2:
+            _g = {"A+": 12, "A": 11, "A-": 10, "B+": 9, "B": 8,
+                  "B-": 7, "C+": 6, "C": 5, "C-": 4, "D+": 3,
+                  "D": 2, "D-": 1}
+            self._avail.sort(
+                key=lambda d: -_g.get(str(d.get("potential") or ""), 0))
+        elif mode == 3:
+            self._avail.sort(key=lambda d: d.get("age") or 99)
         self._selected = None
         self._btn_draft.setEnabled(False)
         self._btn_short.setEnabled(False)
@@ -2573,6 +2597,15 @@ class DraftScreen(BaseScreen):
             b.setChecked(m == "off")
 
     def _pace_tick(self):
+        # Never pace-sim the user's own pick: starting pace while on
+        # the clock (or arriving there) used to auto-draft for him.
+        state = get_draft_state(self.game)
+        cur = next((b for b in state.get("board", [])
+                    if b.get("is_current")), None)
+        if not state.get("active") or (
+                cur and cur.get("is_user_pick") and not cur.get("made")):
+            self.set_pace("off")
+            return
         self._pace_left -= 1
         if self._pace_left <= 0:
             self._pace_left = _PACE_SECS.get(self._pace, 8)
