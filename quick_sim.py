@@ -496,6 +496,7 @@ def resolve_game_lineup(team, context=None):
             lineup, _ = _lcha2(team, lineup)
         except Exception:
             pass
+        lineup = _apply_coach_role_requests(team, lineup)
         return apply_play_hurt_management(team, lineup, context)
     # Defensive: fill missing keys with best_lines
     keys = ['Forwards', 'Defense', 'Goalies']
@@ -524,8 +525,30 @@ def resolve_game_lineup(team, context=None):
             lineup, _ = _lcha(team, lineup)
         except Exception:
             pass
+        lineup = _apply_coach_role_requests(team, lineup)
     # D24 (Wave A): nobody is forced back gassed at full condition.
     return apply_play_hurt_management(team, lineup, context)
+
+
+def _apply_coach_role_requests(team, lineup):
+    """GM->coach role requests (coach_role_requests): AI GMs ask on a
+    slow cadence, accepted requests reshape the coach's lineup.
+    Coach paths only -- GM-held pen never reaches here."""
+    try:
+        from coach_role_requests import (ai_gm_role_requests,
+                                         apply_role_requests)
+        if not getattr(team, "is_user_team", False):
+            coach = None
+            for stf in getattr(team, "staff", []) or []:
+                if "Head Coach" in str(getattr(
+                        getattr(stf, "role", None), "value", "")):
+                    coach = stf
+                    break
+            ai_gm_role_requests(team, coach)
+        lineup = apply_role_requests(team, lineup)
+        return flatten_lineup(lineup)
+    except Exception:
+        return lineup
 
 
 # ---------------------------------------------------------------------------

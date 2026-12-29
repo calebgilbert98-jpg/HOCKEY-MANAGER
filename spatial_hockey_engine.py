@@ -339,6 +339,48 @@ class SpatialHockeySim:
         for side, team in (("home", self.home_team), ("away", self.away_team)):
             roster = self._roster(team)
             lineup = getattr(team, "lineup", None) or {}
+            # GM->coach role requests: watched dress honors accepted
+            # requests the same way bulk resolve_game_lineup does.
+            # Work on a copy so the stored lineup is not rewritten
+            # by a watched game. PP/PK requests map to the ES line
+            # the player lands on (spatial ST uses whole lines).
+            self._role_st_line = getattr(self, "_role_st_line", {})
+            try:
+                from coach_role_requests import (active_requests,
+                                                 apply_role_requests)
+                if active_requests(team) and isinstance(lineup, dict) \
+                        and getattr(team, "line_control", "coach") != "gm":
+                    import copy as _copy
+                    nested = _copy.copy(lineup)
+                    if not nested.get("Forwards"):
+                        nested["Forwards"] = [
+                            [lineup.get(f"F{ln}_{r}")
+                             for r in ("LW", "C", "RW")]
+                            for ln in range(1, 5)]
+                    if not nested.get("Defense"):
+                        nested["Defense"] = [
+                            [lineup.get(f"D{ln}_L"), lineup.get(f"D{ln}_R")]
+                            for ln in range(1, 4)]
+                    nested = apply_role_requests(team, nested)
+                    for ln, line in enumerate(
+                            nested.get("Forwards") or [], 1):
+                        for r, p in zip(("LW", "C", "RW"), line or []):
+                            if p is not None:
+                                nested[f"F{ln}_{r}"] = p
+                    for ln, pair in enumerate(
+                            nested.get("Defense") or [], 1):
+                        for k, p in zip(("L", "R"), pair or []):
+                            if p is not None:
+                                nested[f"D{ln}_{k}"] = p
+                    # Scratch: clear any flat slot still holding him.
+                    for p in active_requests(team):
+                        if p.coach_role_request.get("role") == "scratch":
+                            for k in list(nested.keys()):
+                                if nested.get(k) is p and "_" in k:
+                                    del nested[k]
+                    lineup = nested
+            except Exception:
+                pass
             def eligible(p):
                 # Dress guard (watched-injuries lane): same eligibility
                 # bulk/quick apply -- injured, IR/LTIR, suspended and
@@ -2225,7 +2267,23 @@ class SpatialHockeySim:
     def _special_units(self, pk_side, pp_side):
         """PP1 personnel for the power play, best defensive unit to kill."""
         if not self.coach[pp_side]["line"]:
-            self._cur[pp_side] = {"F": 1, "D": 1}
+            # Accepted PP1 role request: his ES line is the PP line.
+            pp_line = 1
+            try:
+                for ln in range(1, 5):
+                    if any(isinstance(getattr(a.player,
+                                              "coach_role_request", None),
+                                      dict)
+                           and a.player.coach_role_request.get("role")
+                           == "pp1"
+                           and a.player.coach_role_request.get("status")
+                           == "accepted"
+                           for a in self.units[pp_side][f"F{ln}"]):
+                        pp_line = ln
+                        break
+            except Exception:
+                pass
+            self._cur[pp_side] = {"F": pp_line, "D": 1}
             self._change(pp_side, "F"); self._change(pp_side, "D")
         def def_score(unit):
             return sum(_attr(a.player, "defense", "overall") for a in unit)

@@ -235,6 +235,44 @@ class AdviseCoachDialog(QDialog):
             style_text(f_lbl, "muted", 12)
             layout.addWidget(f_lbl)
 
+        # GM -> coach specific role request (top-six, PP1, PK, ...)
+        role_box = QGroupBox("Request a role — top-six, PP time, PK, scratch")
+        role_layout = QHBoxLayout(role_box)
+        self._role_pick = QComboBox()
+        self._role_pick.setMinimumWidth(170)
+        for p in self._roster:
+            pid = safe_call(lambda: str(getattr(p, "id", "")), "")
+            name = safe_call(lambda: getattr(p, "full_name", "?"), "?")
+            self._role_pick.addItem(name, pid)
+        role_layout.addWidget(self._role_pick)
+        self._role_type = QComboBox()
+        try:
+            from coach_role_requests import ROLES as _ROLES
+            for _k, _v in _ROLES.items():
+                self._role_type.addItem(_v, _k)
+        except Exception:
+            pass
+        role_layout.addWidget(self._role_type)
+        role_req = QPushButton("Ask Coach")
+        role_req.clicked.connect(self._send_role_request)
+        role_layout.addWidget(role_req)
+        role_clear = QPushButton("Clear")
+        role_clear.clicked.connect(self._clear_role_request)
+        role_layout.addWidget(role_clear)
+        role_layout.addStretch()
+        layout.addWidget(role_box)
+        active = []
+        for p in self._roster:
+            req = getattr(p, "coach_role_request", None)
+            if isinstance(req, dict) and req.get("status") == "accepted":
+                active.append(f"{getattr(p, 'full_name', '?')}: "
+                              f"{req.get('role')}")
+        if active:
+            a_lbl = QLabel("Accepted role requests: " + "; ".join(active))
+            a_lbl.setWordWrap(True)
+            style_text(a_lbl, "muted", 12)
+            layout.addWidget(a_lbl)
+
         self._result = QLabel("")
         self._result.setWordWrap(True)
         style_text(self._result, None, 13)
@@ -246,6 +284,44 @@ class AdviseCoachDialog(QDialog):
         close_btn.clicked.connect(self.accept)
         close_row.addWidget(close_btn)
         layout.addLayout(close_row)
+
+    def _role_target(self):
+        pid = self._role_pick.currentData()
+        for p in self._roster:
+            if str(getattr(p, "id", "")) == str(pid):
+                return p
+        return None
+
+    def _send_role_request(self):
+        target = self._role_target()
+        if target is None or self._coach is None:
+            self._result.setText("No player or no head coach.")
+            return
+        try:
+            from coach_role_requests import request_role
+            out = request_role(self._coach, self._team, target,
+                               self._role_type.currentData())
+        except Exception as e:
+            self._result.setText(f"Request lost in the noise: {e}")
+            return
+        listened = bool(out.get("listened"))
+        prob = out.get("probability")
+        ptxt = f" (p={round(prob * 100)}%)" if prob is not None else ""
+        word = "AGREED" if listened else "REFUSED"
+        color = TOKENS["good"] if listened else TOKENS["danger"]
+        self._result.setText(
+            f"<b style='color:{color}'>{word}{ptxt}</b>: {out.get('text', '')}")
+        parent_screen = self.parent()
+        if hasattr(parent_screen, "refresh"):
+            QTimer.singleShot(800, parent_screen.refresh)
+
+    def _clear_role_request(self):
+        target = self._role_target()
+        if target is None:
+            return
+        from coach_role_requests import clear_role_request
+        out = clear_role_request(target)
+        self._result.setText(out.get("text", ""))
 
     def _mp_send(self, action, params):
         """Route to the MP host when this machine is a client; True = routed.
