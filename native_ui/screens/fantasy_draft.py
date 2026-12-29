@@ -148,6 +148,7 @@ def _get_manager(game, create=False):
         mgr = None
     if mgr is not None and _fd.fantasy_session_valid(mgr, league):
         try:
+            mgr.gm_difficulty = str((getattr(gm, "startup_settings", None) or {}).get("gm_difficulty", getattr(mgr, "gm_difficulty", "Normal")) or "Normal")
             mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
         except Exception:
             pass
@@ -187,6 +188,7 @@ def _get_manager(game, create=False):
                       "found. No draft was started -- your rosters are "
                       "untouched.")
     mgr = _fd.FantasyDraftManager(nhl_teams, all_players)
+    mgr.gm_difficulty = str((getattr(gm, "startup_settings", None) or {}).get("gm_difficulty", "Normal") or "Normal")
     try:
         mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
     except Exception:
@@ -523,12 +525,31 @@ def make_fantasy_pick(game, player_id):
 
 
 
-def draft_settings(game):
+def draft_settings(game, mgr=None):
+    """Draft-room settings (timer/live rounds) live on the manager,
+    NOT game startup. Assistant GM etc. are always-on necessities.
+    Only GM difficulty comes from startup."""
+    if mgr is None:
+        mgr, _ = _get_manager(game, create=False)
     gm = _resolve_gm(game)
     st = getattr(gm, "startup_settings", None) or {}
-    return {"live_rounds": int(st.get("fantasy_live_rounds", 40) or 40),
-            "timer_seconds": int(st.get("fantasy_timer_seconds", 0) or 0),
-            "assistant": bool(st.get("fantasy_assistant", True))}
+    return {"live_rounds": int(getattr(mgr, "room_live_rounds", 23) or 23),
+            "timer_seconds": int(getattr(mgr, "room_timer_seconds", 0) or 0),
+            "assistant": True,
+            "gm_difficulty": str(st.get("gm_difficulty", getattr(mgr, "gm_difficulty", "Normal")) or "Normal")}
+
+
+def set_room_setting(game, key, value):
+    mgr, err = _get_manager(game, create=False)
+    if mgr is None:
+        return err or "no live draft session"
+    if key == "live_rounds":
+        mgr.room_live_rounds = int(value)
+    elif key == "timer_seconds":
+        mgr.room_timer_seconds = int(value)
+    else:
+        return "unknown draft-room setting"
+    return ""
 
 
 def queue_action(game, action, player_id):
@@ -735,7 +756,7 @@ def get_fantasy_status(game):
             status["settings"] = draft_settings(game)
             status["assistant"] = [
                 {**_pd(pl), "score": round(float(sc), 1), "why": why}
-                for sc, pl, why in mgr.assistant_recommendations(user_team, 5)] if (user_team and draft_settings(game)["assistant"]) else []
+                for sc, pl, why in mgr.assistant_recommendations(user_team, 5)] if (user_team and True) else []
             picks_all = getattr(mgr, "draft_picks", None) or []
             status["upcoming"] = [{
                 "overall": int(getattr(pk, "overall_pick", 0) or 0),
@@ -756,13 +777,23 @@ def get_fantasy_status(game):
             counts = {"F": 0, "D": 0, "G": 0}
             for pl in mine_pl:
                 counts[mgr._pos_group(pl)] += 1
+            def _proj(team):
+                pr=mgr.projected_lines(team)
+                return {"team":pr["team"],"counts":pr["counts"],"quotas":pr["quotas"],
+                        "committed":int(pr["committed"]),"cap":int(pr["cap"]),
+                        "floor_payroll":int(pr["floor_payroll"]),"floor":pr["floor"],
+                        "picks":pr["picks"],
+                        "lines":{k:[_pd(pl) if pl else None for pl in v] for k,v in pr["lines"].items()},
+                        "extras":[_pd(pl) for pl in pr["extras"]],
+                        "roster":[_pd(pl) for pl in pr["roster"]]}
+            status["rosters"]=[_proj(t) for t in (getattr(mgr,"teams",[]) or [])]
             status["needs"] = {"counts": counts, "quotas": mgr._quotas(),
                                "committed": int(sum(mgr._aav(pl) for pl in mine_pl)),
                                "cap": int(getattr(user_team, "salary_cap", 0) or 104_000_000)}
         except Exception:
             status["queue"] = []; status["settings"] = draft_settings(game)
             status["assistant"] = []
-            status["board"] = []; status["needs"] = {}
+            status["board"] = []; status["needs"] = {}; status["rosters"] = []
         return status
     except Exception:
         return {"active": False, "pending": False}
@@ -849,6 +880,24 @@ class FantasyDraftScreen(BaseScreen):
             "Draft stays saved; return any time from Transactions")
         self._btn_leave.clicked.connect(lambda: self._navigate("hub"))
         cl.addWidget(self._btn_leave)
+        self._room_live = QComboBox()
+        for label, val in (("Live: 15 rounds", 15), ("Live: 23 rounds", 23),
+                           ("Live: all 40", 40)):
+            self._room_live.addItem(label, val)
+        self._room_live.setCurrentIndex(1)
+        self._room_live.currentIndexChanged.connect(
+            lambda *_: set_room_setting(self.game, "live_rounds",
+                                        self._room_live.currentData()))
+        cl.addWidget(self._room_live)
+        self._room_timer = QComboBox()
+        for label, val in (("Timer: off", 0), ("Timer: 30s", 30),
+                           ("Timer: 60s", 60), ("Timer: 120s", 120)):
+            self._room_timer.addItem(label, val)
+        self._room_timer.currentIndexChanged.connect(
+            lambda *_: (set_room_setting(self.game, "timer_seconds",
+                                         self._room_timer.currentData()),
+                        setattr(self, "_timer_left", None), self.refresh()))
+        cl.addWidget(self._room_timer)
         cl.addStretch()
         self._controls_wrap.setVisible(False)
         self._layout.addWidget(self._controls_wrap)
@@ -915,6 +964,18 @@ class FantasyDraftScreen(BaseScreen):
         # -- Order tab.
         self._order_inner, self._order_list = self._make_list_tab()
         self._tabs.addTab(self._order_inner, "Draft Order")
+        # -- Projected Lines / drafted rosters (live, every pick).
+        proj_tab=QWidget(); pl_lay=QVBoxLayout(proj_tab)
+        pl_lay.setContentsMargins(4,4,4,4)
+        self._proj_team=QComboBox()
+        self._proj_team.currentIndexChanged.connect(lambda *_: self._render_projected(self._state or {}))
+        pl_lay.addWidget(self._proj_team)
+        self._proj_scroll=QScrollArea(); self._proj_scroll.setWidgetResizable(True)
+        self._proj_inner=QWidget(); self._proj_list=QVBoxLayout(self._proj_inner)
+        self._proj_list.setAlignment(Qt.AlignTop)
+        self._proj_scroll.setWidget(self._proj_inner)
+        pl_lay.addWidget(self._proj_scroll,1)
+        self._tabs.addTab(proj_tab, "Projected Lines")
 
         # Complete-state action.
         self._btn_roster = QPushButton("Review your roster →")
@@ -990,6 +1051,13 @@ class FantasyDraftScreen(BaseScreen):
         self._controls_wrap.setVisible(bool(
             st.get("active") and st.get("started")
             and not st.get("complete")))
+        _set = st.get("settings") or {}
+        for combo, val in ((getattr(self, "_room_live", None), _set.get("live_rounds", 23)),
+                           (getattr(self, "_room_timer", None), _set.get("timer_seconds", 0))):
+            if combo is not None:
+                idx = combo.findData(val)
+                if idx >= 0 and idx != combo.currentIndex():
+                    combo.blockSignals(True); combo.setCurrentIndex(idx); combo.blockSignals(False)
 
         if not st.get("active"):
             self._begin_wrap.setVisible(bool(st.get("pending")))
@@ -1069,6 +1137,7 @@ class FantasyDraftScreen(BaseScreen):
             self._pick_timer.stop()
         self._render_queue(st, mine)
         self._render_board(st)
+        self._render_projected(st)
 
         # While the AI chain runs (not your pick), keep polling until
         # it's your turn again or the draft completes.
@@ -1238,6 +1307,47 @@ class FantasyDraftScreen(BaseScreen):
             self._board_list.addWidget(self._player_row(
                 f"#{p.get('overall')} R{p.get('round')} — {p.get('player')}",
                 str(p.get("team") or ""), p.get("ovr")))
+
+    def _render_projected(self, st):
+        if not hasattr(self,"_proj_list"): return
+        rosters=st.get("rosters") or []
+        # populate selector once / preserve choice
+        names=[r.get("team") for r in rosters]
+        if [self._proj_team.itemText(i) for i in range(self._proj_team.count())]!=names:
+            cur=self._proj_team.currentText()
+            self._proj_team.blockSignals(True); self._proj_team.clear()
+            self._proj_team.addItems(names)
+            # default user team first render
+            uname=st.get("user_team") or ""
+            idx=names.index(cur) if cur in names else (names.index(uname) if uname in names else 0)
+            # status rosters order = mgr.teams; user marked via my picks team unknown,
+            # keep first unless previous choice exists
+            self._proj_team.setCurrentIndex(idx); self._proj_team.blockSignals(False)
+        self._clear(self._proj_list)
+        if not rosters:
+            self._proj_list.addWidget(self._empty_note("No drafted players yet.")); return
+        r=next((x for x in rosters if x.get("team")==self._proj_team.currentText()), rosters[0])
+        def fmt(pl):
+            return "—" if not pl else f"{pl.get('name')} ({pl.get('position')} {int(pl.get('overall') or 0)})"
+        c=r.get("counts") or {}; q=r.get("quotas") or {}
+        self._proj_list.addWidget(self._player_row(
+            f"{r.get('team')} — {r.get('picks')} picks",
+            f"F {c.get('F',0)}/{q.get('F','?')} · D {c.get('D',0)}/{q.get('D','?')} · G {c.get('G',0)}/{q.get('G','?')} · "
+            f"committed {_fmt_salary(r.get('committed'))} / cap {_fmt_salary(r.get('cap'))} "
+            f"(space {_fmt_salary((r.get('cap') or 0)-(r.get('committed') or 0))}) · "
+            f"floor payroll {_fmt_salary(r.get('floor_payroll'))} / {_fmt_salary(r.get('floor'))}", None))
+        for key in ("F1","F2","F3","F4","D1","D2","D3","G","PP1","PP2","PK1","PK2"):
+            pls=(r.get("lines") or {}).get(key) or []
+            self._proj_list.addWidget(self._player_row(
+                key, "  ·  ".join(fmt(pl) for pl in pls), None))
+        extras=r.get("extras") or []
+        self._proj_list.addWidget(self._player_row(
+            f"Extras / depth ({len(extras)})",
+            ", ".join(fmt(pl) for pl in extras) or "—", None))
+        roster=r.get("roster") or []
+        self._proj_list.addWidget(self._player_row(
+            f"Drafted roster ({len(roster)})",
+            ", ".join(fmt(pl) for pl in roster) or "—", None))
 
     def _on_queue(self, action, pid):
         err = queue_action(self.game, action, pid)

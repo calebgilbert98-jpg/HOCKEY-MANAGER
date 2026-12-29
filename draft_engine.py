@@ -63,7 +63,7 @@ def quota_need(counts, quotas, picks_made, target, group):
 
 
 def weighted_top_choice(scored, progress=0.0, rng=None, top_n=5,
-                        within=3.0):
+                        within=3.0, temp_scale=1.0):
     """Weighted-random among top ``top_n`` within ``within`` points
     of best (tool: exp((score-best)/T), T grows with progress).
     ``scored``: iterable of (score, player). Returns player or None."""
@@ -74,7 +74,7 @@ def weighted_top_choice(scored, progress=0.0, rng=None, top_n=5,
         return None
     best = top[0][0]
     cands = [(s, p) for s, _i, p in top if s >= best - within]
-    temp = 0.85 + 0.75 * progress
+    temp = (0.85 + 0.75 * progress) * max(0.05, float(temp_scale))
     weights = [math.exp((s - best) / temp) for s, _p in cands]
     choose = (rng or random).choices
     return choose([p for _s, p in cands], weights=weights, k=1)[0]

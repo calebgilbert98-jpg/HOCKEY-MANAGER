@@ -716,27 +716,20 @@ class SetupScreen(BaseScreen):
         self._opt_inj.setChecked(True)
         self._opt_morale = QCheckBox("Morale system \u2014 morale and team chemistry effects")
         self._opt_morale.setChecked(True)
-        # Fantasy draft features determined at startup (Caleb).
-        self._fantasy_live = QComboBox()
-        for label, val in (("Fantasy: 15 live rounds, then auto-draft rest", 15),
-                           ("Fantasy: 23 live rounds, then auto-draft rest", 23),
-                           ("Fantasy: all 40 rounds live", 40)):
-            self._fantasy_live.addItem(label, val)
-        self._fantasy_timer = QComboBox()
-        for label, val in (("Pick timer: off", 0), ("Pick timer: 30s (queue auto-pick)", 30),
-                           ("Pick timer: 60s (queue auto-pick)", 60),
-                           ("Pick timer: 120s (queue auto-pick)", 120)):
-            self._fantasy_timer.addItem(label, val)
-        self._opt_assistant = QCheckBox("Assistant GM recommendations in fantasy draft")
-        self._opt_assistant.setChecked(True)
+        # Caleb: only GM difficulty is a startup choice. Draft-room
+        # necessities (queue, Assistant GM, board, filters, undo,
+        # auto-pick, pick trades) are always on; timer/live rounds
+        # are draft-room controls, not startup settings.
+        self._gm_difficulty = QComboBox()
+        for label in ("GM difficulty: Easy", "GM difficulty: Normal",
+                      "GM difficulty: Hard", "GM difficulty: Elite"):
+            self._gm_difficulty.addItem(label, label.rsplit(" ", 1)[-1])
+        self._gm_difficulty.setCurrentIndex(1)
         for cb in (self._opt_fog, self._opt_fantasy, self._opt_cap,
                    self._opt_inj, self._opt_morale):
             style_text(cb, "accent_pale", 13)
             lay.addWidget(cb)
-        lay.addWidget(self._fantasy_live)
-        lay.addWidget(self._fantasy_timer)
-        style_text(self._opt_assistant, "accent_pale", 13)
-        lay.addWidget(self._opt_assistant)
+        lay.addWidget(self._gm_difficulty)
 
         lay.addWidget(self._section_label("Playoff format"))
         self._playoff_pills = PillGroup([
@@ -1645,9 +1638,7 @@ class SetupScreen(BaseScreen):
             "sim_detail": sim_detail,
             "fog_of_war": self._opt_fog.isChecked(),
             "fantasy_draft": self._opt_fantasy.isChecked(),
-            "fantasy_live_rounds": self._fantasy_live.currentData(),
-            "fantasy_timer_seconds": self._fantasy_timer.currentData(),
-            "fantasy_assistant": self._opt_assistant.isChecked(),
+            "gm_difficulty": self._gm_difficulty.currentData(),
             "salary_cap": self._opt_cap.isChecked(),
             "injuries": self._opt_inj.isChecked(),
             "morale_system": self._opt_morale.isChecked(),
@@ -1677,9 +1668,7 @@ class SetupScreen(BaseScreen):
         settings = {
             "database_size": db_size,
             "fantasy_draft": bool(cfg["fantasy_draft"]),
-            "fantasy_live_rounds": int(cfg.get("fantasy_live_rounds", 40) or 40),
-            "fantasy_timer_seconds": int(cfg.get("fantasy_timer_seconds", 0) or 0),
-            "fantasy_assistant": bool(cfg.get("fantasy_assistant", True)),
+            "gm_difficulty": str(cfg.get("gm_difficulty", "Normal") or "Normal"),
             "user_team": cfg["team"],
             "user_league": cfg["user_league"],
             "gm_name": cfg["gm_name"],

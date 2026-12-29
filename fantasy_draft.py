@@ -128,6 +128,12 @@ class FantasyDraftManager:
         self._drafted_ids = set()
         self._ovr_cache = {}
         self.user_queue = []  # NHL14 tool pick queue/watchlist (ids)
+        # Draft-room controls (not startup settings): sensible defaults.
+        self.room_live_rounds = 23
+        self.room_timer_seconds = 0
+        # Startup GM difficulty scales AI competence/temperature only;
+        # personalities still come from existing in-game GM traits.
+        self.gm_difficulty = "Normal"
         
         self.setup_draft_order()
         self.setup_draft_picks()
@@ -617,14 +623,68 @@ class FantasyDraftManager:
             if forced:
                 pool = forced
         from draft_engine import weighted_top_choice
+        _temp = {"Easy": 1.8, "Normal": 1.0, "Hard": 0.55,
+                 "Elite": 0.30}.get(str(getattr(self, "gm_difficulty", "Normal")), 1.0)
         selected = weighted_top_choice(
-            ((score(p), p) for p in pool), progress=progress * (0.5 + (strategy.risk_tolerance if strategy else 0.5)))
+            ((score(p), p) for p in pool), progress=progress * (0.5 + (strategy.risk_tolerance if strategy else 0.5)),
+            temp_scale=_temp)
         if selected is None:
             return None
         debug_print(f"DEBUG: {team.team_name} selects {selected.full_name}")
         return selected
 
 
+
+    def projected_lines(self, team):
+        """Live projected lines/roster from drafted players so far.
+        Recomputed from picks every call, so it updates every pick.
+        F1-4 (LW-C-RW), D1-3 (LD-RD), G1-2, extras, PP/PK units."""
+        drafted = self._team_drafted_players(team)
+        def pos(pl):
+            try: return pl.primary_position.name
+            except Exception: return ""
+        def slot(pool, names):
+            # best remaining at preferred position, else best remaining
+            for nm in names:
+                cand=[pl for pl in pool if pos(pl)==nm]
+                if cand:
+                    best=max(cand,key=self._overall); pool.remove(best); return best
+            if pool:
+                best=max(pool,key=self._overall); pool.remove(best); return best
+            return None
+        fw=sorted([pl for pl in drafted if self._pos_group(pl)=="F"],key=self._overall,reverse=True)
+        df=sorted([pl for pl in drafted if self._pos_group(pl)=="D"],key=self._overall,reverse=True)
+        gk=sorted([pl for pl in drafted if self._pos_group(pl)=="G"],key=self._overall,reverse=True)
+        fpool, dpool = list(fw), list(df)
+        lines={}
+        for i in range(1,5):
+            lines[f"F{i}"]=[slot(fpool,["LEFT_WING","CENTER","RIGHT_WING"]),
+                            slot(fpool,["CENTER","LEFT_WING","RIGHT_WING"]),
+                            slot(fpool,["RIGHT_WING","CENTER","LEFT_WING"])]
+        for i in range(1,4):
+            lines[f"D{i}"]=[slot(dpool,["LEFT_DEFENSE","RIGHT_DEFENSE"]),
+                            slot(dpool,["RIGHT_DEFENSE","LEFT_DEFENSE"])]
+        lines["G"]=[gk[0] if gk else None, gk[1] if len(gk)>1 else None]
+        # PP: top 4F+1D / next 3F+2D by overall; PK top defensive-ish
+        # proxy = overall among F/D not already double-counted heavily.
+        pp_f, pp_d = list(fw), list(df)
+        def take(pool,n):
+            out=pool[:n]; del pool[:n]; return out
+        lines["PP1"]=take(pp_f,4)+take(pp_d,1)
+        lines["PP2"]=take(pp_f,3)+take(pp_d,2)
+        pk_f, pk_d = list(fw), list(df)
+        lines["PK1"]=take(pk_f,2)+take(pk_d,2)
+        lines["PK2"]=take(pk_f,2)+take(pk_d,2)
+        extras=fpool+dpool+gk[2:]
+        committed=sum(self._aav(pl) for pl in drafted)
+        top23=sorted(drafted,key=self._overall,reverse=True)[:23]
+        counts={g:sum(1 for pl in drafted if self._pos_group(pl)==g) for g in "FDG"}
+        return {"team":team.team_name,"lines":lines,"extras":extras,
+                "roster":drafted,"counts":counts,"quotas":self._quotas(),
+                "committed":committed,
+                "cap":float(getattr(team,"salary_cap",0) or 104_000_000),
+                "floor_payroll":sum(self._aav(pl) for pl in top23),
+                "floor":78_000_000,"picks":len(drafted)}
 
     # -- NHL14 tool parity: queue/watchlist + Assistant GM ----------
     def queue_add(self, player_id):
@@ -1130,6 +1190,9 @@ class FantasyDraftManager:
             'pool': pool,
             'drafted': drafted,
             'user_queue': list(getattr(self, 'user_queue', []) or []),
+            'room_live_rounds': int(getattr(self, 'room_live_rounds', 23) or 23),
+            'room_timer_seconds': int(getattr(self, 'room_timer_seconds', 0) or 0),
+            'gm_difficulty': str(getattr(self, 'gm_difficulty', 'Normal') or 'Normal'),
         }
 
     @classmethod
@@ -1248,6 +1311,9 @@ class FantasyDraftManager:
         mgr._auto_draft_after_id = None
         mgr.user_team = None
         mgr.user_queue = list(state.get('user_queue') or [])
+        mgr.room_live_rounds = int(state.get('room_live_rounds', 23) or 23)
+        mgr.room_timer_seconds = int(state.get('room_timer_seconds', 0) or 0)
+        mgr.gm_difficulty = str(state.get('gm_difficulty', 'Normal') or 'Normal')
         # Strategies: plain numbers back into TeamDraftStrategy.
         for name, s in ((state.get('strategies') or {}).items()):
             try:

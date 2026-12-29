@@ -29,6 +29,21 @@ def test_queue_assistant_board():
     # journal round-trip queue
     st=mgr.to_state_dict(lambda p: {"id":p.id})
     assert st["user_queue"]==mgr.user_queue
+    # Caleb correction: timer/live rounds are draft-room defaults,
+    # not startup; only GM difficulty is startup.
+    assert mgr.room_live_rounds==23 and mgr.room_timer_seconds==0
+    assert st["room_live_rounds"]==23 and st["gm_difficulty"]=="Normal"
+    from draft_engine import weighted_top_choice
+    import random
+    scored=[(90,"best"),(89,"close")]
+    elite=[weighted_top_choice(scored,rng=random.Random(i),temp_scale=0.30) for i in range(50)]
+    easy=[weighted_top_choice(scored,rng=random.Random(i),temp_scale=1.8) for i in range(50)]
+    assert elite.count("best")>easy.count("best")
+    # projected lines update live every pick
+    mgr.make_pick(mgr.get_available_players()[0])
+    pr=mgr.projected_lines(mgr.draft_picks[0].team)
+    assert pr["picks"]==1 and pr["roster"]
+    assert set(pr["lines"])>={"F1","F4","D1","D3","G","PP1","PP2","PK1","PK2"}
     print("parity queue/assistant PASS", [r[1].full_name for r in recs])
 
 if __name__=="__main__":
