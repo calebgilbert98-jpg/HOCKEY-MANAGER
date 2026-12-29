@@ -291,6 +291,7 @@ class TacticsScreen(BaseScreen):
         self._tabs = QTabWidget()
         self._tab_widgets = {}
         for key, label in (("systems", "Systems"), ("identity", "Identity"),
+                           ("why", "Post-Game Why"),
                            ("analyst", "Analyst"), ("coach", "Coach"),
                            ("practice", "Practice")):
             scroll = QScrollArea()
@@ -307,8 +308,8 @@ class TacticsScreen(BaseScreen):
         # click re-ran it. Now refresh marks tabs dirty + builds the
         # visible one; switching builds that tab fresh from current
         # state (staged/applied changes included, as before).
-        self._tab_keys = ["systems", "identity", "analyst", "coach",
-                          "practice"]
+        self._tab_keys = ["systems", "identity", "why", "analyst",
+                          "coach", "practice"]
         self._dirty_tabs = set(self._tab_keys)
         self._tabs.currentChanged.connect(self._on_tab_changed)
         self._layout.addWidget(self._tabs, 1)
@@ -325,6 +326,7 @@ class TacticsScreen(BaseScreen):
         builders = {
             "systems": self._rebuild_systems_tab,
             "identity": self._rebuild_identity_tab,
+            "why": self._rebuild_why_tab,
             "analyst": self._rebuild_analyst_tab,
             "coach": self._rebuild_coach_tab,
             "practice": self._rebuild_practice_tab,
@@ -338,6 +340,13 @@ class TacticsScreen(BaseScreen):
         if key == "systems":
             lay.addStretch(1)
         self._dirty_tabs.discard(key)
+
+    def _rebuild_why_tab(self, lay):
+        from native_ui.screens.tactical_report_tab import TacticalReportTab
+        tab = TacticalReportTab(self.game, self.main_window)
+        self._why_tab = tab
+        lay.addWidget(tab, 1)
+        tab.refresh()
 
     def refresh(self):
         team = self._resolve_team()

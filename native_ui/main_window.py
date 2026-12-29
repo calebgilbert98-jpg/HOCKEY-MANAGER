@@ -4,6 +4,7 @@ Steam-style native application shell. Hosts the hub dashboard and all
 game screens as Qt widgets. No browser, no HTTP -- direct Python calls
 into the game logic.
 """
+import logging
 import sys
 import os
 import re
@@ -20,6 +21,8 @@ from PySide6.QtGui import QAction, QFont, QShortcut, QKeySequence
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
 from native_ui.dialogs import modal as _modal
 from native_ui.screens.base import clear_layout, left_click
+
+_log = logging.getLogger(__name__)
 
 
 # Canonical NHL abbreviations (Team objects don't carry an `abbreviation`
@@ -235,7 +238,7 @@ class TopBar(QWidget):
             from native_ui.degraded import install_degraded_handler
             install_degraded_handler()
         except Exception:
-            pass
+            _log.debug("suppressed in __init__", exc_info=True)
         self._degraded_timer = QTimer(self)
         self._degraded_timer.timeout.connect(self.refresh_degraded)
         self._degraded_timer.start(2000)
@@ -371,7 +374,7 @@ class TopBar(QWidget):
                     self.inbox_btn, self.save_btn]:
                 btn.setStyleSheet(pad)
         except Exception:
-            pass
+            _log.debug("suppressed in resizeEvent", exc_info=True)
         super().resizeEvent(event)
 
 
@@ -413,7 +416,7 @@ class HubPage(QWidget):
             if tc and self._hex_rgb(getattr(tc, 'primary', '')):
                 primary = tc.primary
         except Exception:
-            pass
+            _log.debug("suppressed in _team_colors", exc_info=True)
         deep = self._mix_hex(primary, TOKENS["black"], 0.45)
         soft = self._mix_hex(primary, TOKENS["panel"], 0.55)
         wash = self._rgba(primary, 0.10)
@@ -993,14 +996,14 @@ class HubPage(QWidget):
             if not self._ticker_timer.isActive():
                 self._ticker_timer.start(120)
         except Exception:
-            pass
+            _log.debug("suppressed in showEvent", exc_info=True)
 
     def hideEvent(self, event):
         super().hideEvent(event)
         try:
             self._ticker_timer.stop()
         except Exception:
-            pass
+            _log.debug("suppressed in hideEvent", exc_info=True)
 
     def _clear_panel(self, panel):
         clear_layout(panel._body)
@@ -1026,7 +1029,7 @@ class HubPage(QWidget):
         try:
             self.auto_note.setText(self._automation_state_text())
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_auto_note", exc_info=True)
 
     def _on_auto_advance(self):
         game = getattr(self._main, "game", None)
@@ -1054,7 +1057,7 @@ class HubPage(QWidget):
         try:
             QApplication.instance().quit()
         except Exception:
-            pass
+            _log.debug("suppressed in _on_hub_exit", exc_info=True)
 
     def _scroll_ticker(self):
         if not self._ticker_items:
@@ -1158,7 +1161,7 @@ class HubPage(QWidget):
                 except Exception:
                     continue
         except Exception:
-            pass
+            _log.debug("suppressed in _match_result", exc_info=True)
         return None
 
     def _sched_played(self, g, game=None, gm=None):
@@ -1325,7 +1328,7 @@ class HubPage(QWidget):
             try:
                 self._loading.hide()
             except Exception:
-                pass
+                _log.debug("suppressed in refresh", exc_info=True)
 
     def _refresh_hero_state(self, game):
         """Hero must not promise 'Ready to play' when Continue will
@@ -1349,7 +1352,7 @@ class HubPage(QWidget):
                 self.ready_pill.setText("\u25cf Ready to play")
                 self.hero_title.setText("CONTINUE SEASON")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_hero_state", exc_info=True)
         return blockers or []
 
     def _tile_click(self, screen):
@@ -1363,7 +1366,7 @@ class HubPage(QWidget):
                 "Start or load a career first — pick your club here.",
                 5000)
         except Exception:
-            pass
+            _log.debug("suppressed in _tile_click", exc_info=True)
         self._main.show_screen("setup")
 
     def _set_career_sections_visible(self, visible):
@@ -1395,7 +1398,7 @@ class HubPage(QWidget):
         try:
             self._loading.hide()
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_precareer", exc_info=True)
         self.eyebrow.setText("FRANCHISE")
         self.team_label.setText("PUCK DYNASTY")
         self.record_label.setText("—")
@@ -1453,10 +1456,16 @@ class HubPage(QWidget):
             self.first_tasks.hide()
             return
         if blockers:
+            # Rows can exceed blockers (e.g. the set-your-lines task);
+            # the header must account for every bullet below it
+            # (Item 10 footage: "2 blockers" over 3 bullets).
+            extra = max(0, len(rows) - len(blockers))
             self.first_tasks_head.setText(
                 "\u26a0 ACTION NEEDED \u2014 %d blocker%s before "
-                "Continue can advance" % (
-                    len(blockers), "s" if len(blockers) != 1 else ""))
+                "Continue can advance%s" % (
+                    len(blockers), "s" if len(blockers) != 1 else "",
+                    f" \u00b7 {extra} more task"
+                    f"{'s' if extra != 1 else ''} below" if extra else ""))
         else:
             self.first_tasks_head.setText(
                 "FIRST TASKS \u2014 START HERE" if gp == 0
@@ -1503,7 +1512,7 @@ class HubPage(QWidget):
             self._loading.raise_()
             QApplication.processEvents()
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_show_loading", exc_info=True)
 
     def _refresh_standings_rows(self, game, team):
         """Canonical (div_rows, my_row) for the hub from the engine's
@@ -1585,7 +1594,7 @@ class HubPage(QWidget):
                 except Exception:
                     self.date_pill.setText("\u25f7 " + datestr)
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_header", exc_info=True)
 
         try:
             recent = self._team_recent_results(gm, team, 82)
@@ -1595,7 +1604,7 @@ class HubPage(QWidget):
             else:
                 self.streak_pill.setText("\u25b2 \u2014")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_header", exc_info=True)
         return wins, losses, otl
 
     def _refresh_strip_record_points(self, team, team_name, wins, losses,
@@ -1629,7 +1638,7 @@ class HubPage(QWidget):
             else:
                 self._strip["points"]._sub.setText(division or "")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_strip_record_points", exc_info=True)
 
     def _refresh_strip_offense_defense(self, game, gm, team, wins, losses, otl):
         """Strip cells: goals for/against per game + league ranks."""
@@ -1657,7 +1666,7 @@ class HubPage(QWidget):
                     _teams = [t for t in _teams if _is_nhl_team(
                         t, getattr(t, "team_name", "") or "")]
                 except Exception:
-                    pass
+                    _log.debug("suppressed in _refresh_strip_offense_defense", exc_info=True)
 
                 def _rank_suffix(n):
                     if 10 <= n % 100 <= 20:
@@ -1698,7 +1707,7 @@ class HubPage(QWidget):
                 self._strip["gf"]._sub.setText("Offense")
                 self._strip["ga"]._sub.setText("Defense")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_strip_offense_defense", exc_info=True)
 
     def _refresh_strip_special_teams(self, gm, team, gp=None):
         """Strip cells: PP/PK percentages, last-10 streak, cap space."""
@@ -1719,7 +1728,7 @@ class HubPage(QWidget):
             self._strip["pk"]._sub.setText(
                 "Kill rate" if gp != 0 else "No games yet")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
         try:
             recent = self._team_recent_results(gm, team, 10)
@@ -1734,7 +1743,7 @@ class HubPage(QWidget):
                 self._strip["streak"]._val.setText("\u2014")
             self._strip["streak"]._sub.setText("Last 10")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
         try:
             from salary_cap_system import cap_breakdown
@@ -1743,7 +1752,7 @@ class HubPage(QWidget):
             self._strip["cap"]._val.setText("$%.2fM" % (space / 1e6))
             self._strip["cap"]._sub.setText("Salary cap")
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
     def _refresh_next_game(self, game, gm, team_name):
         """Hero 'next game' line and the next-game side panel."""
@@ -1783,7 +1792,7 @@ class HubPage(QWidget):
                 else:
                     next_txt = "Next: %s at %s" % (team_name, home)
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_next_game", exc_info=True)
         self.hero_next.setText(next_txt)
         if next_game is not None:
             self._fill_next_panel(next_game, team_name)
@@ -1794,17 +1803,36 @@ class HubPage(QWidget):
                 "advance toward opening night."))
 
     def _refresh_inbox_badge(self, game, gm):
-        """Unread-count badge on the inbox tile."""
-        # ---- inbox badge ----
+        """Inbox tile badge: blockers shout, unread whispers (Item 7).
+
+        A due decision that stops Continue shows as '⛔ N'; otherwise
+        the badge is the plain unread count. FYI volume never looks
+        like a blocker."""
         try:
             unread = _inbox_unread_count(game, gm)
-            if unread > 0:
+            blockers = 0
+            try:
+                import workflow_inbox as _wi
+                today = getattr(gm, "current_date", None) or \
+                    getattr(game, "current_date", None)
+                blockers = _wi.tier_counts(
+                    _inbox_messages(game, gm), today)["blocker"]
+            except Exception:
+                blockers = 0
+            if blockers > 0:
+                self.inbox_badge.setText(f"\u26d4 {blockers}")
+                self.inbox_badge.setToolTip(
+                    f"{blockers} inbox decision(s) due — Continue is "
+                    f"stopped until decided ({unread} unread total)")
+                self.inbox_badge.show()
+            elif unread > 0:
                 self.inbox_badge.setText(str(unread))
+                self.inbox_badge.setToolTip(f"{unread} unread (no blockers)")
                 self.inbox_badge.show()
             else:
                 self.inbox_badge.hide()
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_inbox_badge", exc_info=True)
 
     def _refresh_tile_subs(self, game, gm, team):
         """Live info under primary tile labels (density pass)."""
@@ -1822,25 +1850,38 @@ class HubPage(QWidget):
                 self._nav_tiles["roster"]._sub.setText(
                     "%d players \u00b7 %s cap space" % (len(roster), cap_txt))
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
         try:
             unread = _inbox_unread_count(game, gm, team)
-            self._nav_tiles["inbox"]._sub.setText(
-                "%d unread" % unread if unread else "All caught up")
+            _sub = "%d unread" % unread if unread else "All caught up"
+            try:
+                import workflow_inbox as _wi
+                _tc = _wi.tier_counts(
+                    _inbox_messages(game, gm, team),
+                    getattr(gm, "current_date", None))
+                if _tc["blocker"]:
+                    _sub = (f"\u26d4 {_tc['blocker']} due — stops "
+                            f"Continue · {unread} unread")
+                elif _tc["decision"]:
+                    _sub = (f"{_tc['decision']} decision(s) pending · "
+                            f"{unread} unread")
+            except Exception:
+                _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
+            self._nav_tiles["inbox"]._sub.setText(_sub)
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
         try:
             self._nav_tiles["schedule"]._sub.setText(
                 self.hero_next.text().replace("Next: ", "Next \u00b7 ", 1))
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
         try:
             gf = getattr(team, "goals_for", 0) or 0
             ga = getattr(team, "goals_against", 0) or 0
             self._nav_tiles["stats"]._sub.setText(
                 "%d GF \u00b7 %d GA" % (gf, ga))
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
 
     def _refresh_hub_panels(self, game, gm, team, team_name, div_rows,
                             primary, wash):
@@ -2303,7 +2344,7 @@ class HubPage(QWidget):
             from career import morale_label as _ml
             return _ml(int(m))
         except Exception:
-            pass
+            _log.debug("suppressed in _morale_label", exc_info=True)
         m = int(m)
         if m >= 85:
             return "Superb"
@@ -2356,7 +2397,7 @@ class HubPage(QWidget):
                         if tier:
                             right = "%s \u00b7 %s" % (pot, tier)
                     except Exception:
-                        pass
+                        _log.debug("suppressed in _fill_prospects", exc_info=True)
                 panel._body.addLayout(self._hub_row(left, right))
         except Exception as e:
             print("[hub] prospects panel failed: %s" % e)
@@ -2481,7 +2522,7 @@ class HubPage(QWidget):
                 if txt and len(txt) > 8:
                     items.append(txt)
         except Exception:
-            pass
+            _log.debug("suppressed in _fill_ticker", exc_info=True)
         if not items:
             try:
                 league = getattr(game, "league", None) or getattr(gm, "league", None)
@@ -2515,7 +2556,7 @@ class HubPage(QWidget):
                     aws = 0 if aws is None else aws
                     items.append("FINAL: %s %s - %s %s" % (away, aws, home, hs))
             except Exception:
-                pass
+                _log.debug("suppressed in _fill_ticker", exc_info=True)
         if not items:
             items = ["Welcome to Puck Dynasty"]
         self._ticker_items = items
@@ -2526,7 +2567,7 @@ class HubPage(QWidget):
         try:
             self._loading.hide()
         except Exception:
-            pass
+            _log.debug("suppressed in _fill_ticker", exc_info=True)
         self._refresh_auto_note()
 
     def resizeEvent(self, event):
@@ -2534,7 +2575,7 @@ class HubPage(QWidget):
             if self._loading.isVisible():
                 self._loading.resize(self.size())
         except Exception:
-            pass
+            _log.debug("suppressed in resizeEvent", exc_info=True)
         super().resizeEvent(event)
 
 
@@ -2721,7 +2762,7 @@ class MainWindow(QMainWindow):
                 if geo is not None:
                     self.restoreGeometry(geo)
         except Exception:
-            pass
+            _log.debug("suppressed in __init__", exc_info=True)
         # Cold-open state (beta11 lane F): without this the hub showed
         # its build-time defaults -- "CONTINUE SEASON / Ready to play /
         # 0-0-0" with every tile and Auto-advance live -- until run()
@@ -2731,7 +2772,7 @@ class MainWindow(QMainWindow):
             self._refresh_menu_gating()
             self.hub.refresh(self.game)
         except Exception:
-            pass
+            _log.debug("suppressed in __init__", exc_info=True)
 
     def closeEvent(self, event):
         try:
@@ -2741,7 +2782,7 @@ class MainWindow(QMainWindow):
                 QSettings("PuckDynasty", "PuckDynasty").setValue(
                     "main_window_geometry", self.saveGeometry())
         except Exception:
-            pass
+            _log.debug("suppressed in closeEvent", exc_info=True)
         # Lane J persist: closing the window used to lose a career
         # that was never explicitly saved ("No saves found" next
         # launch). Write/refresh the Continue save on close.
@@ -2787,6 +2828,7 @@ class MainWindow(QMainWindow):
         from native_ui.screens.contract_negotiation import ContractNegotiationScreen
         from native_ui.screens.contracts import ContractsScreen
         from native_ui.screens.deadline import DeadlineScreen
+        from native_ui.screens.decision_journal import DecisionJournalScreen
         from native_ui.screens.development import DevelopmentScreen
         from native_ui.screens.draft import DraftScreen
         from native_ui.screens.draft_central import DraftCentralScreen
@@ -2876,6 +2918,7 @@ class MainWindow(QMainWindow):
                 "jersey_numbers": ("native_ui.screens.jersey_numbers", "JerseyNumbersScreen"),
                 "gm_options": ("native_ui.screens.gm_options", "GMOptionsScreen"),
                 "gm_relationships": ("native_ui.screens.gm_relationships", "GmRelationshipsScreen"),
+                "decision_journal": ("native_ui.screens.decision_journal", "DecisionJournalScreen"),
             }
         def _transactions_screens():
             """Transactions screen name -> class map."""
@@ -2974,7 +3017,7 @@ class MainWindow(QMainWindow):
                 try:
                     fn()
                 except Exception:
-                    pass
+                    _log.debug("suppressed in _post_refresh", exc_info=True)
 
     # --- Navigation ---
     # Centralized section<->screen mapping. show_section() maps section
@@ -3009,7 +3052,7 @@ class MainWindow(QMainWindow):
         "staff": "FRONT OFFICE", "staff_detail": "FRONT OFFICE",
         "contracts": "FRONT OFFICE", "contract_negotiation": "FRONT OFFICE",
         "scouting": "FRONT OFFICE", "shortlist": "FRONT OFFICE",
-        "recall_picker": "FRONT OFFICE",
+        "recall_picker": "FRONT OFFICE", "decision_journal": "FRONT OFFICE",
         "standings": "LEAGUE", "stats": "LEAGUE", "schedule": "LEAGUE",
         "playoffs": "LEAGUE", "calendar": "LEAGUE", "history": "LEAGUE",
         "records": "LEAGUE", "season_summary": "LEAGUE",
@@ -3078,7 +3121,7 @@ class MainWindow(QMainWindow):
                     "Start or load a career first — pick your club "
                     "in the Setup Wizard.", 5000)
             except Exception:
-                pass
+                _log.debug("suppressed in show_screen", exc_info=True)
             if name != "setup":
                 self.show_screen("setup")
             return
@@ -3091,7 +3134,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(
                     f"Screen '{name}' is not available in this build.", 5000)
             except Exception:
-                pass
+                _log.debug("suppressed in show_screen", exc_info=True)
             return
         if not getattr(self, "_nav_suppress", False):
             hist = getattr(self, "_nav_history", None)
@@ -3114,7 +3157,7 @@ class MainWindow(QMainWindow):
                 self.topbar.set_active(self._section_for_screen(name))
                 self.topbar.set_main_menu_mode(name == "main_menu")
         except Exception:
-            pass
+            _log.debug("suppressed in show_screen", exc_info=True)
         # Beta9 perf: _navigating suppresses BaseScreen.showEvent's
         # fit/name subtree walks; they run once after refresh below.
         # _defer_refresh_for (set by show_player/open_team/trade)
@@ -3159,7 +3202,7 @@ class MainWindow(QMainWindow):
                         self.statusBar().showMessage(
                             f"Screen '{name}' failed to load.", 5000)
                     except Exception:
-                        pass
+                        _log.debug("suppressed in show_screen", exc_info=True)
                     # Roll back: history/topbar must keep describing the
                     # screen actually on display.
                     if not getattr(self, "_nav_suppress", False):
@@ -3176,7 +3219,7 @@ class MainWindow(QMainWindow):
                             self.topbar.set_main_menu_mode(
                                 cur == "main_menu")
                         except Exception:
-                            pass
+                            _log.debug("suppressed in show_screen", exc_info=True)
 
         finally:
             self._navigating = False
@@ -3244,7 +3287,7 @@ class MainWindow(QMainWindow):
             if nf is not None:
                 nf.invalidate()
         except Exception:
-            pass
+            _log.debug("suppressed in invalidate_name_index", exc_info=True)
 
     # -- Lane C back/forward -------------------------------------------
     def _sync_nav_buttons(self):
@@ -3253,7 +3296,7 @@ class MainWindow(QMainWindow):
             self.topbar.fwd_btn.setEnabled(
                 self._nav_pos < len(self._nav_history) - 1)
         except Exception:
-            pass
+            _log.debug("suppressed in _sync_nav_buttons", exc_info=True)
 
     def _restore_nav(self, entry):
         name, context = entry
@@ -3312,7 +3355,7 @@ class MainWindow(QMainWindow):
             if event.button() == Qt.ForwardButton:
                 self.go_forward(); return
         except Exception:
-            pass
+            _log.debug("suppressed in mousePressEvent", exc_info=True)
         super().mousePressEvent(event)
 
     def _wrap_topbar(self):
@@ -3483,11 +3526,11 @@ class MainWindow(QMainWindow):
                             self._refresh_after_continue(
                                 show_daily=False)
                         except Exception:
-                            pass
+                            _log.debug("suppressed in _poll_continue_abandon", exc_info=True)
                         return
                     QTimer.singleShot(100, _poll_continue_abandon)
                 except Exception:
-                    pass
+                    _log.debug("suppressed in _poll_continue_abandon", exc_info=True)
             QTimer.singleShot(100, _poll_continue_abandon)
         except Exception as e:
             print(f"[native] continue failed: {e}")
@@ -3609,7 +3652,7 @@ class MainWindow(QMainWindow):
                     and QThread.currentThread() != ui_thread):
                 return self._ui_notify_from_worker(kind, *args, **kwargs)
         except Exception:
-            pass  # Fall through to direct dispatch on any threading issue
+            _log.debug("suppressed in _ui_notify", exc_info=True)
         return self._ui_notify_on_ui_thread(kind, *args, **kwargs)
 
     def _ui_notify_from_worker(self, kind, *args, **kwargs):
@@ -3747,7 +3790,7 @@ class MainWindow(QMainWindow):
             try:
                 self._refresh_inbox_ui()
             except Exception:
-                pass
+                _log.debug("suppressed in _notify_contract_result", exc_info=True)
             if notify == "quiet":
                 return
             if notify == "inbox":
@@ -3768,7 +3811,7 @@ class MainWindow(QMainWindow):
             if hasattr(self, "hub") and self.hub:
                 self.hub.refresh(self.game)
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_inbox_ui", exc_info=True)
         try:
             scroll = self._screens.get("inbox")
             inner = scroll.widget() if scroll and hasattr(scroll, "widget") \
@@ -3776,7 +3819,7 @@ class MainWindow(QMainWindow):
             if inner is not None and hasattr(inner, "refresh"):
                 inner.refresh()
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_inbox_ui", exc_info=True)
 
     # -- day advancement --
     def _notify_blockers(self, blockers):
@@ -3813,7 +3856,7 @@ class MainWindow(QMainWindow):
                                "always_show_daily_results", True):
                 return
         except Exception:
-            pass
+            _log.debug("suppressed in _show_daily_results", exc_info=True)
         try:
             from .dialogs.daily_results import DailyResultsDialog
             dlg = DailyResultsDialog(self.game, self)
@@ -3832,7 +3875,7 @@ class MainWindow(QMainWindow):
             if status:
                 print(f"[native] continue: {status}")
         except Exception:
-            pass
+            _log.debug("suppressed in _notify_continue_feedback", exc_info=True)
 
     # -- navigation --
     def _notify_open_screen(self, *args, **kwargs):
@@ -3871,7 +3914,7 @@ class MainWindow(QMainWindow):
             if "Scout" in name and hasattr(inner, "refresh"):
                 inner.refresh()
         except Exception:
-            pass
+            _log.debug("suppressed in _notify_scouting_reports_updated", exc_info=True)
 
     # -- synchronous dialogs --
     def _notify_ask_game_mode(self, home_team=None, away_team=None):
@@ -4023,6 +4066,7 @@ class MainWindow(QMainWindow):
         "season_meeting": "season_meeting",
         "roster_limit_23": "roster",
         "dress_minimum": "recall_picker",
+        "inbox": "inbox",  # Item 7 due inbox decisions
     }
 
     @staticmethod
@@ -4119,9 +4163,21 @@ class MainWindow(QMainWindow):
                 if native_target:
                     btn = QPushButton(action_label)
                     btn.setObjectName("primary-btn")
-                    btn.clicked.connect(
-                        lambda _=False, n=native_target: (
-                            dlg.accept(), self.show_screen(n)))
+                    _mid = b.get("message_id")
+                    def _go(_=False, n=native_target, mid=_mid):
+                        dlg.accept()
+                        self.show_screen(n)
+                        if n == "inbox" and mid:
+                            # Land on the exact due decision, not the
+                            # top of the inbox (Item 7).
+                            scroll = self._screens.get("inbox")
+                            inner = scroll.widget() if scroll is not None \
+                                and hasattr(scroll, "widget") else None
+                            opener = getattr(inner, "open_message_by_id",
+                                             None)
+                            if callable(opener):
+                                opener(mid)
+                    btn.clicked.connect(_go)
                     cl.addWidget(btn)
                 else:
                     # Unknown action_id: LOUD, never a dead button.
@@ -4131,7 +4187,7 @@ class MainWindow(QMainWindow):
                           f"action_id {action_id!r} -- no button "
                           f"rendered")
             except Exception:
-                pass
+                _log.debug("suppressed in _blocker_render_primary_action", exc_info=True)
         elif not b.get("action") and (
                 str(b.get("id", "")).startswith("compliance_check_failed")
                 or b.get("id") == "season_integrity"):
@@ -4188,7 +4244,7 @@ class MainWindow(QMainWindow):
                                 self._blocker_fire_action(cb)))
                     cl.addWidget(btn)
                 except Exception:
-                    pass
+                    _log.debug("suppressed in _blocker_render_primary_action", exc_info=True)
 
     def _blocker_render_secondary_action(self, b, cl, dlg):
         """Secondary-action button (e.g. the IR quick-fix on the
@@ -4206,7 +4262,7 @@ class MainWindow(QMainWindow):
                         dlg.accept(), self._blocker_fire_action(cb)))
                 cl.addWidget(sec_btn)
             except Exception:
-                pass
+                _log.debug("suppressed in _blocker_render_secondary_action", exc_info=True)
 
     def _blocker_render_auto_action(self, b, cl, dlg):
         """Auto-action button (e.g. Auto-pick Captains, Auto-shed
@@ -4236,7 +4292,7 @@ class MainWindow(QMainWindow):
                         dlg.accept(), self._blocker_fire_action(cb)))
                 cl.addWidget(auto_btn)
             except Exception:
-                pass
+                _log.debug("suppressed in _blocker_render_auto_action", exc_info=True)
 
     def _blocker_maybe_open_recall_picker(self):
         """Offer the AHL recall picker when the club can't dress 18+2."""
@@ -4329,7 +4385,7 @@ class MainWindow(QMainWindow):
         try:
             self.topbar.refresh_gating(has_career)
         except Exception:
-            pass
+            _log.debug("suppressed in _refresh_menu_gating", exc_info=True)
         # Beta14 lane D: Season Wrapped only at end of season
         # (Caleb). Disabled preseason/in-season until a season has
         # completed + archived; past seasons then replay any time.
@@ -4372,7 +4428,7 @@ class MainWindow(QMainWindow):
         try:
             self.menuBar().hide()
         except Exception:
-            pass
+            _log.debug("suppressed in _setup_menu_nav", exc_info=True)
         self._menu_actions = []
         self._nav_menus = {}
         # Menu styling comes from the theme QMenu rules (beta14
@@ -4422,6 +4478,8 @@ class MainWindow(QMainWindow):
            lambda _c=False: self.show_screen("contract_negotiation"))
         mi(office, "Recall Picker",
            lambda _c=False: self.show_screen("recall_picker"))
+        mi(office, "Decision Journal",
+           lambda _c=False: self.show_screen("decision_journal"))
 
         league = _menu_for("LEAGUE")
         mi(league, "Standings", lambda _c=False: self.show_screen("standings"))
@@ -4575,7 +4633,7 @@ class MainWindow(QMainWindow):
                 w.click()
                 return
         except Exception:
-            pass
+            _log.debug("suppressed in _shortcut_continue", exc_info=True)
         self.on_continue()
 
     def _shortcut_save(self):
@@ -4626,7 +4684,7 @@ def _nav_error(msg):
             import datetime
             f.write(f"{datetime.datetime.now().isoformat()} {msg}\n")
     except Exception:
-        pass
+        _log.debug("suppressed in _nav_error", exc_info=True)
     print(msg)
 
 
@@ -4662,7 +4720,7 @@ def run(game=None, app=None, splash=None):
             splash.close()
             splash.deleteLater()
         except Exception:
-            pass
+            _log.debug("suppressed in run", exc_info=True)
     # Show setup wizard if no game OR game has no career started yet
     # (fresh GameManager from launcher has user_team=None -- V-A1 fix)
     if game is None or getattr(game, "user_team", None) is None:

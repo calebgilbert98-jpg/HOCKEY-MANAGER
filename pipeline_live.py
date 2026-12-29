@@ -1105,7 +1105,14 @@ def _weekly_development(rng, player, st, state, report):
             continue
         if current < ceiling and current < 100 \
                 and rng.random() < p_bump:
-            setattr(player, attr, min(current + 1, ceiling, 100))
+            # Item 9: authority gate (shared texture budget with the
+            # monthly engine -- prospects were drawing both).
+            try:
+                import development_authority as _da
+                if not _da.grant(player, attr, 1, "pipeline"):
+                    continue
+            except Exception:
+                setattr(player, attr, min(current + 1, ceiling, 100))
             st["dev_bumps"] = int(st.get("dev_bumps", 0)) + 1
             state["metrics"]["dev_bumps"] = \
                 int(state["metrics"].get("dev_bumps", 0)) + 1

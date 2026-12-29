@@ -1360,6 +1360,17 @@ class PlayoffBracket:
         except Exception:
             pass
 
+        # Club finances (Item 4): playoff gates are the richest nights
+        # of the year -- book them (idempotent per date/matchup).
+        try:
+            import club_finances as _cf_po
+            _cf_po.record_home_gate(
+                _home_team, _away_team,
+                getattr(getattr(self, "app", None), "current_date", None),
+                playoff=True)
+        except Exception:
+            pass
+
         # Recovery/suspension tick for the two teams that just played
         # (see tick_recovery_for_game: bracket-control and scheduled
         # paths both land here exactly once per game).

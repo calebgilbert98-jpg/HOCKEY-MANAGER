@@ -35,9 +35,10 @@ from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QListWidget, QListWidgetItem, QSplitter, QScrollArea, QFrame,
-    QGroupBox, QTextEdit, QStackedWidget, QMessageBox, QSizePolicy,
+    QGroupBox, QTextEdit, QTextBrowser, QStackedWidget, QMessageBox,
+    QSizePolicy, QComboBox, QMenu, QInputDialog,
 )
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtGui import QKeySequence, QShortcut
 
 from .base import BaseScreen, clear_layout
@@ -148,6 +149,8 @@ def _today_iso(game):
 # ---------------------------------------------------------------------------
 
 _INBOX_FILTERS = [
+    ("Workflow", "workflow"), ("⛔ Blockers", "blocker"),
+    ("Decisions", "decision"), ("FYI", "fyi"),
     ("All", "all"), ("Unread", "unread"), ("Urgent", "urgent"),
     ("Saved", "saved"), ("Story", "story"),
     ("Trade", "Trade"), ("Scouting", "Scouting"),
@@ -157,9 +160,15 @@ _INBOX_FILTERS = [
 
 
 def _filter_counts(game):
-    """Live pill counts (desktop _FILTERS parity)."""
+    """Live pill counts, deduped (one decision = one count)."""
     counts = {}
-    for m in _all_messages(game):
+    _msgs = _all_messages(game)
+    try:
+        import workflow_inbox as _wi
+        _msgs = [m for m, _n in _wi.dedupe_messages(_msgs, _today(game))]
+    except Exception:
+        pass
+    for m in _msgs:
         try:
             cat = str(getattr(m, "category", "General") or "General")
             counts[cat] = counts.get(cat, 0) + 1
@@ -171,14 +180,26 @@ def _filter_counts(game):
                 counts["saved"] = counts.get("saved", 0) + 1
         except Exception:
             continue
-    counts["all"] = len(_all_messages(game))
+    counts["all"] = len(_msgs)
+    try:
+        import workflow_inbox as _wi
+        tc = _wi.tier_counts(_all_messages(game), _today(game))
+        counts["workflow"] = counts["all"]
+        counts["blocker"] = tc["blocker"]
+        counts["decision"] = tc["blocker"] + tc["decision"]
+        counts["fyi"] = tc["fyi"]
+    except Exception:
+        pass
     return counts
 
 
-def _matches_filter(m, fkey):
+def _matches_filter(m, fkey, today=None):
     try:
-        if fkey == "all":
+        if fkey in ("workflow", "all"):
             return True
+        if fkey in ("blocker", "decision", "fyi"):
+            import workflow_inbox as _wi
+            return _wi.matches_view_filter(m, fkey, today)
         if fkey == "unread":
             return not bool(getattr(m, "is_read", True))
         if fkey == "urgent":
@@ -202,14 +223,18 @@ def _matches_search(m, q):
     return q in hay
 
 
-def _indicator(m):
-    """red = action needed, gold = urgent/important, blue = unread."""
+def _indicator(m, today=None):
+    """red = blocker, gold = decision/urgent, blue = unread.
+
+    Tier-driven (Item 7): generic requires_response FYI mail no longer
+    paints red -- red means Continue is actually stopped."""
     try:
-        if bool(safe_call(lambda: m.is_overdue(), False,
-                           context="inbox/indicator_overdue")):
+        import workflow_inbox as _wi
+        tier, _dl, _days = _wi.classify(m, today)
+        if tier == _wi.TIER_BLOCKER:
             return "red"
-        if bool(getattr(m, "requires_response", False)):
-            return "red"
+        if tier == _wi.TIER_DECISION:
+            return "gold"
         prio = safe_call(lambda: int(getattr(m, "priority", 1) or 1), 1,
                          context="inbox/indicator_priority")
         if bool(getattr(m, "is_urgent", False)) or prio >= 4:
@@ -226,18 +251,20 @@ def _indicator(m):
 _IND_COLORS = {"red": TOKENS["danger"], "gold": TOKENS["warn2"], "blue": TOKENS["accent"]}
 
 
-def _date_label(m):
+def _date_label(m, today=None):
+    sent = getattr(m, "game_date_sent", None) or getattr(m, "date_sent", None)
+    if today is not None and sent is not None:
+        try:
+            age = (today - sent).days
+            if age <= 0:
+                return "Today"
+            if age == 1:
+                return "Yesterday"
+            return sent.strftime("%m/%d")
+        except Exception:
+            pass
     try:
-        age = int(safe_call(lambda: m.get_age_days(), 0,
-                            context="inbox/date_label_age") or 0)
-    except Exception:
-        age = 0
-    if age <= 0:
-        return "Today"
-    if age == 1:
-        return "Yesterday"
-    try:
-        return m.date_sent.strftime("%m/%d")
+        return sent.strftime("%m/%d")
     except Exception:
         return ""
 
@@ -434,7 +461,32 @@ class InboxScreen(BaseScreen):
     title = "Inbox"
 
     def __init__(self, game, main_window, parent=None):
-        self._filter = "all"
+        self._filter = "workflow"
+        self._columns = None
+        self._saved_views = []
+        self._view_name = "Workflow (due first)"
+        self._name_index = None
+        try:
+            import workflow_inbox as _wi
+            self._columns = list(_wi.DEFAULT_COLUMNS)
+            qs = QSettings("PuckDynasty", "PuckDynasty")
+            self._saved_views = _wi.views_from_json(
+                qs.value("inbox_views", "") or "")
+            saved_cols = qs.value("inbox_columns", "") or ""
+            cols = [c for c in str(saved_cols).split(",")
+                    if c in _wi.COLUMN_KEYS]
+            if cols and "subject" in cols:
+                self._columns = cols
+            last_view = str(qs.value("inbox_last_view", "") or "")
+            for v in list(_wi.BUILTIN_VIEWS) + self._saved_views:
+                if v["name"] == last_view:
+                    self._view_name = v["name"]
+                    self._filter = v["filter"]
+                    if not cols:
+                        self._columns = list(v["columns"])
+                    break
+        except Exception:
+            pass
         self._search = ""
         self._open_id = None
         self._pill_buttons = {}
@@ -454,9 +506,9 @@ class InboxScreen(BaseScreen):
         # legend (red = action needed, gold = urgent, blue = unread)
         legend = QHBoxLayout()
         legend.setSpacing(16)
-        for color, text in ((TOKENS["danger"], "Action needed"),
-                            (TOKENS["warn2"], "Urgent"),
-                            (TOKENS["accent"], "Unread")):
+        for color, text in ((TOKENS["danger"], "⛔ Blocker — stops Continue"),
+                            (TOKENS["warn2"], "⏳ Decision — deadline counting"),
+                            (TOKENS["accent"], "FYI — never stops Continue")):
             lab = QLabel(f'<span style="color:{color}">●</span> {text}')
             style_text(lab, "muted", 12)
             legend.addWidget(lab)
@@ -510,6 +562,35 @@ class InboxScreen(BaseScreen):
         undo_shortcut.activated.connect(self._on_undo_mark_all_read)
         self._layout.addLayout(toolbar)
 
+        # Item 7: saved views + custom columns (persisted in QSettings).
+        view_bar = QHBoxLayout()
+        view_bar.setSpacing(8)
+        view_lbl = QLabel("View:")
+        style_text(view_lbl, "muted", 12)
+        view_bar.addWidget(view_lbl)
+        self._view_combo = QComboBox()
+        self._view_combo.setMinimumWidth(220)
+        self._view_combo.currentIndexChanged.connect(self._on_view_picked)
+        view_bar.addWidget(self._view_combo)
+        save_view_btn = QPushButton("Save view…")
+        save_view_btn.setToolTip(
+            "Save the current filter, search and columns as a named view")
+        save_view_btn.clicked.connect(self._on_save_view)
+        view_bar.addWidget(save_view_btn)
+        self._delete_view_btn = QPushButton("Delete view")
+        self._delete_view_btn.clicked.connect(self._on_delete_view)
+        view_bar.addWidget(self._delete_view_btn)
+        cols_btn = QPushButton("Columns ▾")
+        cols_btn.setToolTip("Choose which columns each row shows")
+        cols_btn.clicked.connect(self._on_columns_menu)
+        view_bar.addWidget(cols_btn)
+        self._workflow_summary = QLabel("")
+        style_text(self._workflow_summary, "muted", 12)
+        view_bar.addWidget(self._workflow_summary)
+        view_bar.addStretch()
+        self._layout.addLayout(view_bar)
+        self._rebuild_view_combo()
+
         self._count_lbl = QLabel("")
         style_text(self._count_lbl, "muted", 12)
         self._layout.addWidget(self._count_lbl)
@@ -547,13 +628,28 @@ class InboxScreen(BaseScreen):
         layout = QVBoxLayout(host)
         layout.setSpacing(8)
 
+        self._r_deadline = QLabel("")
+        self._r_deadline.setWordWrap(True)
+        layout.addWidget(self._r_deadline)
+
         self._r_meta = QLabel("")
         self._r_meta.setWordWrap(True)
+        self._r_meta.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self._r_meta.linkActivated.connect(self._on_link_activated)
         style_text(self._r_meta, "text_soft", 13)
         layout.addWidget(self._r_meta)
 
-        self._r_body = QTextEdit()
-        self._r_body.setReadOnly(True)
+        self._r_links = QLabel("")
+        self._r_links.setWordWrap(True)
+        self._r_links.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        self._r_links.linkActivated.connect(self._on_link_activated)
+        layout.addWidget(self._r_links)
+
+        self._r_body = QTextBrowser()
+        self._r_body.setOpenExternalLinks(False)
+        self._r_body.setOpenLinks(False)
+        self._r_body.anchorClicked.connect(
+            lambda url: self._on_link_activated(url.toString()))
         self._r_body.setMinimumHeight(160)
         layout.addWidget(self._r_body)
 
@@ -596,6 +692,18 @@ class InboxScreen(BaseScreen):
             self._pill_scroll.setFixedHeight(scaled(40))
 
     def refresh(self):
+        try:
+            import workflow_inbox as _wi
+            self._name_index = _wi.build_name_index(self.game)
+            tc = _wi.tier_counts(_all_messages(self.game),
+                                 _today(self.game))
+            self._workflow_summary.setText(
+                f"⛔ {tc['blocker']} blocker(s) stop Continue · "
+                f"⏳ {tc['decision']} decision(s)"
+                f"{' (' + str(tc['due_soon']) + ' due ≤3d)' if tc['due_soon'] else ''}"
+                f" · {tc['fyi']} FYI")
+        except Exception:
+            pass
         self._rebuild_pills()
         # Keep the Undo affordance in sync: the screen instance persists
         # across navigation, so a snapshot taken earlier in the session is
@@ -631,23 +739,39 @@ class InboxScreen(BaseScreen):
             self._pill_layout.addWidget(btn)
             self._pill_buttons[key] = btn
 
-    def _visible_messages(self):
+    def _visible_pairs(self):
+        """Deduped (message, dup_count) rows, workflow-sorted."""
         q = (self._search or "").strip()
+        today = _today(self.game)
         if q:
-            return [m for m in _all_messages(self.game)
+            msgs = [m for m in _all_messages(self.game)
                     if _matches_search(m, q)]
-        return [m for m in _all_messages(self.game)
-                if _matches_filter(m, self._filter)]
+        else:
+            msgs = [m for m in _all_messages(self.game)
+                    if _matches_filter(m, self._filter, today)]
+        try:
+            import workflow_inbox as _wi
+            return _wi.sort_workflow(
+                _wi.dedupe_messages(msgs, today), today)
+        except Exception:
+            return [(m, 1) for m in msgs]
+
+    def _visible_messages(self):
+        return [m for m, _n in self._visible_pairs()]
 
     def _reload_list(self):
-        msgs = self._visible_messages()
+        pairs = self._visible_pairs()
+        msgs = [m for m, _n in pairs]
         if self._search.strip():
             self._count_lbl.setText(
                 f'{len(msgs)} result{"s" if len(msgs) != 1 else ""} '
                 f'for "{self._search.strip()}"')
         else:
+            _dups = sum(n - 1 for _m, n in pairs)
             self._count_lbl.setText(
-                f'{len(msgs)} message{"s" if len(msgs) != 1 else ""}')
+                f'{len(msgs)} message{"s" if len(msgs) != 1 else ""}'
+                + (f' ({_dups} duplicate{"s" if _dups != 1 else ""} '
+                   'collapsed)' if _dups else ''))
         # Mark-all-read disables with its reason when nothing is unread.
         try:
             _unread = sum(1 for m in _all_messages(self.game)
@@ -694,23 +818,37 @@ class InboxScreen(BaseScreen):
                               & ~Qt.ItemIsEnabled)
                 self._list.addItem(item)
             return
-        for m in msgs:
+        for m, dup_n in pairs:
             item = QListWidgetItem()
             item.setData(Qt.UserRole, _msg_id(m))
-            row = self._make_row(m)
-            item.setSizeHint(row.sizeHint())
+            row = self._make_row(m, dup_n)
+            _hint = row.sizeHint()
+            _hint.setHeight(min(_hint.height(), 118))
+            item.setSizeHint(_hint)
             self._list.addItem(item)
             self._list.setItemWidget(item, row)
 
-    def _make_row(self, m):
-        """Gmail-style row: indicator bar, sender/subject, flags, date."""
+    def _make_row(self, m, dup_n=1):
+        """Workflow row: tier chip, deadline, sender/subject, flags, date.
+
+        Which fields show is the saved custom-columns choice; subject
+        always shows. Duplicate copies collapse to a xN badge.
+        """
+        cols = self._columns or []
+        today = _today(self.game)
+        try:
+            import workflow_inbox as _wi
+            tier, _dl, _days = _wi.classify(m, today)
+            dl_label = _wi.deadline_label(m, today)
+        except Exception:
+            tier, dl_label = "fyi", ""
         row = QFrame()
         row.setFrameShape(QFrame.NoFrame)
         h = QHBoxLayout(row)
         h.setContentsMargins(4, 6, 4, 6)
         h.setSpacing(8)
 
-        ind = _indicator(m)
+        ind = _indicator(m, today)
         bar = QLabel("┃")
         style_text(bar, _IND_COLORS.get(ind, TOKENS["border"]), 18)
         h.addWidget(bar)
@@ -721,9 +859,32 @@ class InboxScreen(BaseScreen):
         subject = str(getattr(m, "subject", "") or "(no subject)")
         snip = _snippet(m)
         bold = "" if bool(getattr(m, "is_read", False)) else "font-weight: bold;"
-        s_lbl = QLabel(f'<span style="{bold}">{_esc(sender)}</span>')
-        style_text(s_lbl, None, 13)
-        text.addWidget(s_lbl)
+        head_bits = []
+        if "tier" in cols:
+            chip = {"blocker": "⛔ BLOCKER", "decision": "⏳ DECISION",
+                    "fyi": "FYI"}.get(tier, "FYI")
+            chip_color = {"blocker": TOKENS["danger"],
+                          "decision": TOKENS["warn2"]}.get(
+                              tier, TOKENS["muted2"])
+            head_bits.append(
+                f'<span style="color:{chip_color};font-weight:bold">'
+                f'{chip}</span>')
+        if "sender" in cols:
+            head_bits.append(
+                f'<span style="{bold}">{_esc(sender)}</span>')
+        if "category" in cols:
+            head_bits.append(
+                f'<span style="color:{TOKENS["muted2"]}">'
+                f'[{_esc(str(getattr(m, "category", "General") or "General"))}]</span>')
+        if dup_n > 1:
+            head_bits.append(
+                f'<span style="color:{TOKENS["warn2"]};font-weight:bold">'
+                f'×{dup_n} duplicates collapsed</span>')
+        if head_bits:
+            s_lbl = QLabel(" · ".join(head_bits))
+            s_lbl.setWordWrap(True)
+            style_text(s_lbl, None, 13)
+            text.addWidget(s_lbl)
         subj_html = f'<span style="{bold}">{_esc(subject)}</span>'
         if snip:
             subj_html += f' <span style="color:{TOKENS["muted2"]}">— {_esc(snip)}</span>'
@@ -731,49 +892,49 @@ class InboxScreen(BaseScreen):
         j_lbl.setWordWrap(True)
         style_text(j_lbl, None, 12)
         text.addWidget(j_lbl)
+        if "deadline" in cols and dl_label:
+            d_lbl2 = QLabel(_esc(dl_label))
+            style_text(d_lbl2, "danger" if tier == "blocker" else "warn2",
+                       12, "bold" if tier == "blocker" else None)
+            d_lbl2.setWordWrap(True)
+            text.addWidget(d_lbl2)
         h.addLayout(text, 1)
 
-        # flag buttons (★ save, ❗ important)
-        flags = QHBoxLayout()
-        flags.setSpacing(2)
-        saved = bool(getattr(m, "is_saved", False))
-        important = bool(getattr(m, "is_important", False))
-        star = QPushButton("★")
-        star.setFlat(True)
-        star.setToolTip("Save")
-        style_text(star, TOKENS["warn2"] if saved else TOKENS["faint"], 14)
-        mid = _msg_id(m)
-        star.clicked.connect(lambda _c, i=mid: self._toggle_flag(i, "saved"))
-        flags.addWidget(star)
-        bang = QPushButton("❗")
-        bang.setFlat(True)
-        bang.setCheckable(True)
-        bang.setChecked(important)
-        bang.setToolTip("Important" if not important else "Unmark important")
-        bang.setAccessibleName(
-            "Mark as important" if not important else "Unmark important")
-        bang.setAccessibleDescription(
-            f"Message {'is' if important else 'is not'} marked important.")
-        style_text(bang, TOKENS["danger"] if important else TOKENS["faint"], 13)
-        bang.clicked.connect(
-            lambda _c, i=mid: self._toggle_flag(i, "important"))
-        flags.addWidget(bang)
-        h.addLayout(flags)
+        if "flags" in cols:
+            flags = QHBoxLayout()
+            flags.setSpacing(2)
+            saved = bool(getattr(m, "is_saved", False))
+            important = bool(getattr(m, "is_important", False))
+            star = QPushButton("★")
+            star.setFlat(True)
+            star.setToolTip("Save")
+            style_text(star, TOKENS["warn2"] if saved else TOKENS["faint"], 14)
+            mid = _msg_id(m)
+            star.clicked.connect(lambda _c, i=mid: self._toggle_flag(i, "saved"))
+            flags.addWidget(star)
+            bang = QPushButton("❗")
+            bang.setFlat(True)
+            bang.setCheckable(True)
+            bang.setChecked(important)
+            bang.setToolTip("Important" if not important else "Unmark important")
+            bang.setAccessibleName(
+                "Mark as important" if not important else "Unmark important")
+            bang.setAccessibleDescription(
+                f"Message {'is' if important else 'is not'} marked important.")
+            style_text(bang, TOKENS["danger"] if important else TOKENS["faint"], 13)
+            bang.clicked.connect(
+                lambda _c, i=mid: self._toggle_flag(i, "important"))
+            flags.addWidget(bang)
+            h.addLayout(flags)
 
-        right = QVBoxLayout()
-        right.setSpacing(1)
-        d_lbl = QLabel(_date_label(m))
-        style_text(d_lbl, "muted2", 12)
-        d_lbl.setAlignment(Qt.AlignRight)
-        right.addWidget(d_lbl)
-        if bool(getattr(m, "requires_response", False)) or bool(
-                safe_call(lambda: m.is_overdue(), False,
-                          context="inbox/row_overdue")):
-            pill = QLabel("Action needed")
-            style_text(pill, "danger", 11, None, extra=f"border: 1px solid {TOKENS['danger']}; border-radius: 8px; padding: 1px 6px;")
-            pill.setAlignment(Qt.AlignRight)
-            right.addWidget(pill)
-        h.addLayout(right)
+        if "date" in cols:
+            right = QVBoxLayout()
+            right.setSpacing(1)
+            d_lbl = QLabel(_date_label(m, today))
+            style_text(d_lbl, "muted2", 12)
+            d_lbl.setAlignment(Qt.AlignRight)
+            right.addWidget(d_lbl)
+            h.addLayout(right)
         return row
 
     # -- toolbar handlers ----------------------------------------------
@@ -791,6 +952,162 @@ class InboxScreen(BaseScreen):
         else:
             self._pages.setCurrentIndex(0)
             self._reload_list()
+
+
+    # -- saved views / custom columns (Item 7) ---------------------------
+
+    def _all_views(self):
+        import workflow_inbox as _wi
+        return list(_wi.BUILTIN_VIEWS) + list(self._saved_views)
+
+    def _rebuild_view_combo(self):
+        combo = getattr(self, "_view_combo", None)
+        if combo is None:
+            return
+        combo.blockSignals(True)
+        combo.clear()
+        for v in self._all_views():
+            combo.addItem(("★ " if not v.get("builtin") else "") + v["name"],
+                          v["name"])
+        idx = combo.findData(self._view_name)
+        combo.setCurrentIndex(idx if idx >= 0 else 0)
+        combo.blockSignals(False)
+        self._sync_delete_view_btn()
+
+    def _sync_delete_view_btn(self):
+        btn = getattr(self, "_delete_view_btn", None)
+        if btn is None:
+            return
+        custom = any(v["name"] == self._view_name and not v.get("builtin")
+                     for v in self._all_views())
+        btn.setEnabled(custom)
+        btn.setToolTip("Delete this saved view" if custom else
+                       "Built-in views cannot be deleted — save your "
+                       "own view first")
+
+    def _persist_views(self):
+        try:
+            import workflow_inbox as _wi
+            qs = QSettings("PuckDynasty", "PuckDynasty")
+            qs.setValue("inbox_views", _wi.views_to_json(self._saved_views))
+            qs.setValue("inbox_columns", ",".join(self._columns or []))
+            qs.setValue("inbox_last_view", self._view_name)
+            qs.sync()
+        except Exception:
+            pass
+
+    def _apply_view(self, view):
+        self._view_name = view["name"]
+        self._filter = view["filter"]
+        self._search = view.get("search") or ""
+        if getattr(self, "_search_box", None) is not None:
+            self._search_box.blockSignals(True)
+            self._search_box.setText(self._search)
+            self._search_box.blockSignals(False)
+        self._columns = list(view["columns"])
+        for k, b in self._pill_buttons.items():
+            b.setChecked(k == self._filter)
+        self._persist_views()
+        self._sync_delete_view_btn()
+        if self._filter == "story":
+            self._show_story()
+        else:
+            self._pages.setCurrentIndex(0)
+            self._reload_list()
+
+    def _on_view_picked(self, _idx):
+        name = self._view_combo.currentData()
+        for v in self._all_views():
+            if v["name"] == name:
+                self._apply_view(v)
+                return
+
+    def _on_save_view(self):
+        name, ok = QInputDialog.getText(
+            self, "Save inbox view",
+            "Name for this view (filter + search + columns):")
+        if not ok or not name.strip():
+            return
+        import workflow_inbox as _wi
+        view = _wi.validate_view({
+            "name": name.strip(), "filter": self._filter,
+            "search": self._search, "columns": list(self._columns or [])})
+        if view is None:
+            return
+        if any(v["name"] == view["name"] and v.get("builtin")
+               for v in self._all_views()):
+            modal.warning(self, "Save view",
+                          "That name is a built-in view. Pick another.")
+            return
+        self._saved_views = [v for v in self._saved_views
+                             if v["name"] != view["name"]] + [view]
+        self._view_name = view["name"]
+        self._persist_views()
+        self._rebuild_view_combo()
+
+    def _on_delete_view(self):
+        self._saved_views = [v for v in self._saved_views
+                             if v["name"] != self._view_name]
+        self._view_name = "Workflow (due first)"
+        self._persist_views()
+        self._rebuild_view_combo()
+        for v in self._all_views():
+            if v["name"] == self._view_name:
+                self._apply_view(v)
+                break
+
+    def _on_columns_menu(self):
+        import workflow_inbox as _wi
+        menu = QMenu(self)
+        for key, label in _wi.COLUMNS:
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(key in (self._columns or []))
+            act.setEnabled(key != "subject")  # subject always shows
+            act.toggled.connect(
+                lambda checked, k=key: self._toggle_column(k, checked))
+        btn = self.sender()
+        if btn is not None:
+            menu.exec(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _toggle_column(self, key, checked):
+        cols = list(self._columns or [])
+        if checked and key not in cols:
+            import workflow_inbox as _wi
+            cols = [c for c in _wi.COLUMN_KEYS if c in cols or c == key]
+        elif not checked and key in cols and key != "subject":
+            cols.remove(key)
+        self._columns = cols
+        self._persist_views()
+        self._reload_list()
+
+    # -- hyperlinked names (Item 7) ---------------------------------------
+
+    def _on_link_activated(self, href):
+        href = str(href or "")
+        try:
+            if href.startswith("player:"):
+                key = href[len("player:"):]
+                index = self._name_index
+                if index is None:
+                    import workflow_inbox as _wi
+                    index = self._name_index = _wi.build_name_index(self.game)
+                player = index[0].get(key) or index[1].get(key)
+                if player is not None:
+                    self.main_window.show_player(player)
+            elif href.startswith("team:"):
+                self.main_window.open_team(href[len("team:"):])
+        except Exception:
+            pass
+
+    def open_message_by_id(self, mid):
+        """Land on one exact message (Continue blocker route)."""
+        m = _find_message(self.game, mid)
+        if m is None:
+            return False
+        self._pages.setCurrentIndex(0)
+        self._open_message(m)
+        return True
 
     def _on_search_changed(self, text):
         self._search = text
@@ -944,17 +1261,66 @@ class InboxScreen(BaseScreen):
         subject = str(getattr(m, "subject", "") or "(no subject)")
         category = str(getattr(m, "category", "General") or "General")
         try:
-            date_s = m.date_sent.strftime("%b %d, %Y")
+            _sent = getattr(m, "game_date_sent", None) or m.date_sent
+            date_s = _sent.strftime("%b %d, %Y")
         except Exception:
-            date_s = _date_label(m)
+            date_s = _date_label(m, _today(self.game))
+        # Item 7: deadline banner, hyperlinked names everywhere feasible.
+        links = []
+        try:
+            import workflow_inbox as _wi
+            tier, _dl, _days = _wi.classify(m, _today(self.game))
+            dl_label = _wi.deadline_label(m, _today(self.game))
+            if self._name_index is None:
+                self._name_index = _wi.build_name_index(self.game)
+            links = _wi.message_links(m, self._name_index)
+        except Exception:
+            tier, dl_label = "fyi", ""
+        if dl_label:
+            self._r_deadline.setText(_esc(dl_label))
+            style_text(self._r_deadline,
+                       "danger" if tier == "blocker" else "warn2",
+                       14, "bold")
+            self._r_deadline.setVisible(True)
+        else:
+            self._r_deadline.setText("FYI — this mail never stops Continue.")
+            style_text(self._r_deadline, "muted", 12)
+            self._r_deadline.setVisible(True)
+        try:
+            import workflow_inbox as _wi
+            from_html = _wi.linkify_html(sender, links)
+            subj_html = _wi.linkify_html(subject, links)
+        except Exception:
+            from_html, subj_html = _esc(sender), _esc(subject)
         self._r_meta.setText(
-            f"<b>From:</b> {_esc(sender)}<br>"
+            f"<b>From:</b> {from_html}<br>"
             f"<b>Date:</b> {_esc(date_s)}<br>"
-            f"<b>Subject:</b> {_esc(subject)}<br>"
+            f"<b>Subject:</b> {subj_html}<br>"
             f"<b>Category:</b> {_esc(category)}")
+        if links:
+            chips = []
+            for kind, label, target in links:
+                if kind == "player":
+                    pid = getattr(target, "id", None)
+                    href = f"player:{pid if pid is not None else label}"
+                else:
+                    href = f"team:{label}"
+                chips.append(
+                    f'<a href="{_esc(href)}" '
+                    f'style="color:#6db3f2;text-decoration:none;">'
+                    f'{_esc(label)}</a>')
+            self._r_links.setText("Linked: " + " · ".join(chips))
+            self._r_links.setVisible(True)
+        else:
+            self._r_links.setText("")
+            self._r_links.setVisible(False)
         content = str(getattr(m, "content", "") or "") or _snippet(m, 2000) \
             or "(no content)"
-        self._r_body.setPlainText(content)
+        try:
+            import workflow_inbox as _wi
+            self._r_body.setHtml(_wi.linkify_html(content, links))
+        except Exception:
+            self._r_body.setPlainText(content)
 
         saved = bool(getattr(m, "is_saved", False))
         important = bool(getattr(m, "is_important", False))

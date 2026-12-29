@@ -1129,12 +1129,35 @@ def _shot_detail(ev):
     return f" ({', '.join(bits)})" if bits else ""
 
 
+def _is_highlight_ev(ev):
+    """Item 8: commentary priority >= 85 presents as a highlight
+    (fast-forward + big-moment beat); unenriched streams keep the
+    legacy highlight type set."""
+    prio = ev.get("commentary_priority")
+    if isinstance(prio, (int, float)):
+        return prio >= 85
+    return str(ev.get("type", "")) in _HIGHLIGHT_TYPES
+
+
 def _event_text(ev):
     """(html, big) for one pbp event."""
     t = str(ev.get("type", ""))
     clk = _fmt_clock(ev.get("clock", 0))
     pl = _period_label(ev.get("period", 1))
     pre = f'<span style="color:{TOKENS["muted2"]}">{pl} {clk}</span> '
+    # Item 8: every enriched event carries its table-driven line;
+    # render it for all types (goal keeps siren + score suffix).
+    # Unenriched events fall through to the legacy branches below.
+    comm = ev.get("commentary")
+    if comm:
+        big = bool(ev.get("commentary_big")) or _is_highlight_ev(ev)
+        if t == "goal":
+            score = (f" <b>{ev.get('away_score', 0)}–"
+                     f"{ev.get('home_score', 0)}</b> (away–home)")
+            return pre + f"🚨 <b>{comm}</b>{score}", True
+        if big:
+            return pre + f"<b>{comm}</b>", True
+        return pre + str(comm), False
     if t == "game_start":
         return (pre + f"<b>Puck drop: {ev.get('away_team','')} at "
                 f"{ev.get('home_team','')}</b>", True)
@@ -2632,7 +2655,13 @@ class WatchScreen(BaseScreen):
                                              if poss is not None else None)
                         self._render_skate(ev)
                     continue
-                if self._fast_forward and et not in _HIGHLIGHT_TYPES \
+                # FF presents the story: priority highlights plus
+                # the legacy highlight types (penalty/hit/icing/
+                # offside sit below the 85 flush threshold but were
+                # always presented in sim-to-end).
+                if self._fast_forward and not _is_highlight_ev(ev) \
+                        and et not in _HIGHLIGHT_TYPES \
+                        and int(ev.get("commentary_priority") or 0) < 70 \
                         and et != "game_end":
                     # Sim-to-end: skip the 7k text appends, NOT the
                     # accounting.  Skipping _handle_event wholesale
@@ -2756,7 +2785,7 @@ class WatchScreen(BaseScreen):
         plain_ticker = _plain_no_clock(text)
         if plain_ticker:
             self._ticker.setText(plain_ticker)
-        if et in _HIGHLIGHT_TYPES or big:
+        if _is_highlight_ev(ev) or big:
             if et in ("hit", "goal") and self._puck_target:
                 self.fx_burst(*self._puck_target)
             # Big-moment beat: slow the presentation clock, never

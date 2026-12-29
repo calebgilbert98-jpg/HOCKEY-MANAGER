@@ -506,7 +506,9 @@ def _market_value(player, team=None) -> int:
 
 
 def _sign_player(team, player, aav: int, years: int,
-                 _binding: bool = False) -> bool:
+                 _binding: bool = False, league=None,
+                 source: str = "rfa_system._sign_player",
+                 journal: bool = True) -> bool:
     # R1 (roster limits): Dec-1 ineligible RFAs can't sign anywhere, and
     # emergency fill-ins can't take standard deals. Refuse (False), don't
     # corrupt -- fail-safe: every caller ignores the return value.
@@ -557,6 +559,15 @@ def _sign_player(team, player, aav: int, years: int,
             setattr(player, attr, False)
         except Exception:
             pass
+    # Decision journal: RFA/QO/arbitration/offer-sheet signings.
+    # league=None callers land on team pending (drained later).
+    if journal:
+        try:
+            import decision_journal as _dj
+            _dj.record_signing(league, team, player, aav, years,
+                               source=source)
+        except Exception:
+            pass
     return True
 
 
@@ -597,7 +608,7 @@ def apply_offer_sheet_matched(league, offering_team, original_team, player,
     heat (the sheet was signed -- the rivalry fallout exists either way).
     The player does not move and no picks change hands on a match.
     """
-    if not _sign_player(original_team, player, aav, years):
+    if not _sign_player(original_team, player, aav, years, league=league, source='rfa:offer_sheet_matched'):
         return {"ok": False, "reason": "cannot_fit",
                 "detail": (f"Matching ${aav:,}/yr x {years}y would breach "
                            f"the cap / contract limit.")}
@@ -928,7 +939,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
             still_unsigned.append((team, player, qo))
             continue
         aav, years = _ai_rfa_deal(player, qo, r, league=league)
-        _sign_player(team, player, min(aav, int(budget)), years)
+        _sign_player(team, player, min(aav, int(budget)), years, league=league, source='rfa:ai_rfa_signing')
 
     # --- 4. AI clubs: UFAs — re-sign the core, release the rest -------------
     # CIRCUMSTANTIAL, not automatic (Chris 2026-10-04): a UFA is re-signed
@@ -1062,7 +1073,8 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
                     pass
                 if r.random() < _accept_p:
                     _sign_player(team, player, market,
-                                 r.choice([2, 3, 4] if ovr >= 84 else [1, 2]))
+                                 r.choice([2, 3, 4] if ovr >= 84 else [1, 2]),
+                                 league=league, source='rfa:ufa_market')
                 else:
                     # Talks broke down -- player walks.
                     _move_to_free_agents(league, player)
@@ -1175,7 +1187,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
         if budget < LEAGUE_MIN_SALARY:
             continue  # still doesn't fit the plan: the holdout continues
         aav, years = _ai_rfa_deal(player, qo, r, league=league)
-        _sign_player(original_team, player, min(aav, int(budget)), years)
+        _sign_player(original_team, player, min(aav, int(budget)), years, league=league, source='rfa:ai_rfa_signing')
         summary["qualified"] += 0  # counted at qualify time
 
     # --- 6c. Cap-compliance sweep: the guarantee -------------------------
@@ -1685,7 +1697,7 @@ def execute_offer_sheet(league, offering_team, original_team, player,
         player.team_name = _team_name(offering_team)
     except Exception:
         pass
-    _sign_player(offering_team, player, aav, years)
+    _sign_player(offering_team, player, aav, years, league=league, source='rfa:offer_sheet')
     try:
         player.offer_sheet_pending = False
     except Exception:
@@ -1894,7 +1906,8 @@ def execute_offer_sheet_trade(league, offering_team, original_team, player,
         # "available" for the dress-minimum gate (an unsigned RFA's rights
         # don't count as a roster player, which would incorrectly block
         # the trade).
-        _sign_player(original_team, player, aav, years, _binding=True)
+        _sign_player(original_team, player, aav, years, _binding=True,
+                     journal=False)
         done = _te.execute_trade(offering_team, original_team, package,
                                  [player], date_str=_date_str,
                                  league=league)
@@ -1910,7 +1923,7 @@ def execute_offer_sheet_trade(league, offering_team, original_team, player,
             return None
         # He signs with the offering club at the sheet terms (this also
         # clears the offer-sheet-pending flag).
-        _sign_player(offering_team, player, aav, years)
+        _sign_player(offering_team, player, aav, years, league=league, source='rfa:offer_sheet')
         _register_market_signing(league, player, aav)
         try:
             import reputation_system as _rep
@@ -2277,7 +2290,7 @@ def resolve_arbitration(league, team, player, filed_by: str = "player",
         walked_away = True
         _move_to_free_agents(league, player)
     else:
-        _sign_player(team, player, aav, term, _binding=True)
+        _sign_player(team, player, aav, term, _binding=True, league=league, source='rfa:arbitration')
     try:
         player.arbitration_filed = False
     except Exception:
@@ -2781,7 +2794,7 @@ def _ai_backfill_roster(team, league, r, target: int = 21) -> None:
             break
         c = getattr(p, "contract", None)
         if c is None or int(getattr(c, "years_remaining", 0) or 0) <= 0:
-            _sign_player(team, p, 825_000, 2)
+            _sign_player(team, p, 825_000, 2, league=league, source='rfa:backfill')
         try:
             getattr(team, "prospects").remove(p)
         except Exception:
@@ -2821,7 +2834,7 @@ def _ai_backfill_roster(team, league, r, target: int = 21) -> None:
         if best is None:
             break
         p, ask = best
-        _sign_player(team, p, ask, 1)
+        _sign_player(team, p, ask, 1, league=league, source='rfa:backfill')
         try:
             pool.remove(p)
         except Exception:

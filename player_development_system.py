@@ -458,9 +458,14 @@ class PlayerDevelopmentEngine:
                     
                     if current_value < potential_value:
                         change = random.randint(1, 2)
-                        new_value = min(potential_value, current_value + change)
-                        setattr(player, attribute, new_value)
-                        attribute_changes[attribute] = change
+                        # Item 9: single development authority -- ceiling
+                        # + shared in-season texture budget.
+                        import development_authority as _da
+                        applied = _da.grant(player, attribute, change,
+                                            "training")
+                        if not applied:
+                            continue
+                        attribute_changes[attribute] = applied
                         
                         # Record the change
                         self.record_development_change(player, attribute, change, f"Training: {training.focus.value}")
@@ -505,10 +510,15 @@ class PlayerDevelopmentEngine:
                 change = self.calculate_attribute_development(
                     player, attribute, coach=coach, team=team, _ctx=_ctx)
                 if change != 0:
-                    current_value = getattr(player, attribute)
-                    new_value = max(1, min(100, current_value + change))
-                    setattr(player, attribute, new_value)
-                    attribute_changes[attribute] = change
+                    # Item 9: single development authority -- ceiling +
+                    # shared texture budget (monthly/pipeline/star/
+                    # practice all draw the same points).
+                    import development_authority as _da
+                    applied = _da.grant(player, attribute, change,
+                                        "monthly")
+                    if not applied:
+                        continue
+                    attribute_changes[attribute] = applied
                     
                     # Record the change
                     reason = "Natural development" if change > 0 else "Age-related decline"

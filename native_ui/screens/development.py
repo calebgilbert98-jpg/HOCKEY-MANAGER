@@ -82,6 +82,11 @@ class DevelopmentScreen(BaseScreen):
             "OFFSEASON PROGRAMS", "summer focuses")
         self._analytics_box = self._make_section(
             "DEVELOPMENT ANALYTICS", "team overview + per-player focus")
+        self._authority_box = self._make_section(
+            "DEVELOPMENT AUTHORITY",
+            "one ledger: monthly / pipeline / star / practice points "
+            "share a season budget under the potential ceiling; the "
+            "yearly curve settles against it")
         self._prospects_box = self._make_section(
             "PROSPECT WATCHLIST", "age 23 and under")
 
@@ -91,6 +96,7 @@ class DevelopmentScreen(BaseScreen):
         self._build_position_form(self._pos_box)
         self._off_list = self._list_widget(self._off_box)
         self._build_analytics_form(self._analytics_box)
+        self._authority_list = self._list_widget(self._authority_box)
         self._prospects_list = self._list_widget(self._prospects_box)
 
         self._analytics = {"overview": {}, "positions": [],
@@ -1468,10 +1474,13 @@ class DevelopmentScreen(BaseScreen):
                 recs.addWidget(rt)
                 for r in p["recommendations"]:
                     c = prio_colors.get(r["priority"], TOKENS["muted"])
-                    recs.addWidget(self._dim(
+                    _rec_lbl = self._dim(
                         f"[{r['priority']}] {r['area']}: {r['reason']}",
-                        12))
-                    recs.itemAt(recs.count() - 1).style_text(widget(), "text_soft", 12, None, extra=f"border-left: 3px solid {c}; padding-left: 6px;")
+                        12)
+                    style_text(_rec_lbl, "text_soft", 12, None,
+                               extra=f"border-left: 3px solid {c}; "
+                                     f"padding-left: 6px;")
+                    recs.addWidget(_rec_lbl)
                 rw = QWidget()
                 rw.setLayout(recs)
                 cl.addWidget(rw)
@@ -1527,6 +1536,45 @@ class DevelopmentScreen(BaseScreen):
             self._prospects_list.addWidget(w)
 
     # ------------------------------------------------------------------
+    # section: development authority ledger (Item 9)
+    # ------------------------------------------------------------------
+    def _refresh_authority(self):
+        self._clear(self._authority_list)
+        try:
+            import development_authority as _da
+        except Exception:
+            self._authority_list.addWidget(
+                self._dim("Development authority unavailable.", 13))
+            return
+        roster, ahl, prospects = self._squads()
+        players = [p for p in list(roster) + list(ahl) + list(prospects)
+                   if int(getattr(p, "age", 99) or 99) <= 27]
+        players.sort(key=lambda p: (
+            int(getattr(p, "age", 99) or 99),
+            -(self._ovr(p) if isinstance(self._ovr(p), int) else 0)))
+        if not players:
+            self._authority_list.addWidget(
+                self._dim("No developing players.", 13))
+            return
+        for p in players[:14]:
+            s = _da.ledger_summary(p)
+            src = " · ".join(
+                f"{k} {v:+.1f}" for k, v in
+                sorted(s["by_source"].items(),
+                       key=lambda kv: -abs(kv[1]))) or "no points yet"
+            hist = ""
+            if s["history"]:
+                last = s["history"][-1]
+                hist = (f" · last season +{last['pos']:.0f}/"
+                        f"-{last['neg']:.0f}")
+            self._authority_list.addWidget(self._dim(
+                f"{getattr(p, 'full_name', '?')} · Age "
+                f"{getattr(p, 'age', '?')} · OVR {s['overall']:.0f} / "
+                f"ceiling {s['ceiling']:.0f} · in-season "
+                f"+{s['pos']:.1f}/-{s['neg']:.1f} of "
+                f"{s['budget']:.0f} budget ({src}){hist}", 12))
+
+    # ------------------------------------------------------------------
     # refresh
     # ------------------------------------------------------------------
     def refresh(self):
@@ -1559,6 +1607,7 @@ class DevelopmentScreen(BaseScreen):
             self._render_pos_fam()
             self._refresh_offseason()
             self._refresh_analytics()
+            self._refresh_authority()
             self._refresh_prospects()
             self._status.setText("")
         except Exception as e:

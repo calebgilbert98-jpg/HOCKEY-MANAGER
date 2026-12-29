@@ -31,6 +31,11 @@ def _presets():
                 ("Arcade", 1.30)]
 
 
+class _NoWheelSlider(QSlider):
+    def wheelEvent(self, event):
+        event.ignore()
+
+
 class ScoringSlider(QWidget):
     rate_changed = Signal(float)
 
@@ -41,7 +46,7 @@ class ScoringSlider(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         row = QHBoxLayout()
-        self.slider = QSlider(Qt.Horizontal)
+        self.slider = _NoWheelSlider(Qt.Horizontal)
         self.slider.setRange(70, 140)
         self.slider.setSingleStep(1)
         self.slider.setPageStep(5)

@@ -299,8 +299,12 @@ class AdviseCoachDialog(QDialog):
             return
         try:
             from coach_role_requests import request_role
-            out = request_role(self._coach, self._team, target,
-                               self._role_type.currentData())
+            _gm = getattr(self._game, "game_manager", None) or self._game
+            out = request_role(
+                self._coach, self._team, target,
+                self._role_type.currentData(),
+                journal_anchor=getattr(_gm, "league", None),
+                date_str=str(getattr(_gm, "current_date", "") or ""))
         except Exception as e:
             self._result.setText(f"Request lost in the noise: {e}")
             return

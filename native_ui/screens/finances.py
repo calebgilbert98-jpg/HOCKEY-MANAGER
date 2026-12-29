@@ -43,11 +43,13 @@ def _fmt_money(v):
         v = int(v or 0)
     except Exception:
         return "--"
+    sign = "-" if v < 0 else ""
+    v = abs(v)
     if v >= 1_000_000:
-        return f"${v / 1_000_000:.2f}M"
+        return f"{sign}${v / 1_000_000:.2f}M"
     if v >= 1_000:
-        return f"${v / 1_000:.0f}K"
-    return f"${v:,}"
+        return f"{sign}${v / 1_000:.0f}K"
+    return f"{sign}${v:,}"
 
 
 def _pid(p):
@@ -376,6 +378,7 @@ class FinancesScreen(BaseScreen):
         self._gauge_lbl = QLabel("")
         style_text(self._gauge_lbl, "faint", 11)
         hl.addWidget(self._gauge_lbl)
+        hero.setMaximumHeight(150)
         self._layout.addWidget(hero)
 
         # cap breakdown + owner budget side by side
@@ -383,25 +386,35 @@ class FinancesScreen(BaseScreen):
         self._breakdown_box = QGroupBox("Cap Breakdown")
         self._breakdown_l = QVBoxLayout(self._breakdown_box)
         mid.addWidget(self._breakdown_box, 1)
-        self._budget_box = QGroupBox("Owner Budget")
+        self._budget_box = QGroupBox("Board Budget")
         self._budget_l = QVBoxLayout(self._budget_box)
         mid.addWidget(self._budget_box, 1)
+        self._breakdown_box.setMaximumHeight(190)
+        self._budget_box.setMaximumHeight(190)
         self._layout.addLayout(mid)
 
         # tabs
         self._tabs = QTabWidget()
+        self._build_club_finances_tab()
         self._build_roster_tab()
         self._build_projections_tab()
         self._build_reports_tab()
         self._build_management_tab()
         self._build_contracts_tab()
         self._build_cap_tab()
+        # Buyout calculator is its own tab (Item 4 film review: as a
+        # fixed section under the tabs it squeezed every tab --
+        # Club Finances pricing was below the fold at 1500x950).
+        self._build_buyout_section()
         self._layout.addWidget(self._tabs, 1)
 
-        # buyout calculator
-        self._build_buyout_section()
-
     # -- tabs ------------------------------------------------------------
+
+    def _build_club_finances_tab(self):
+        # Item 4: revenue engine, board budgets, pricing decisions.
+        from native_ui.screens.club_finances_tab import ClubFinancesTab
+        self._club_fin_tab = ClubFinancesTab(self.game)
+        self._tabs.addTab(self._club_fin_tab, "Club Finances")
 
     def _build_roster_tab(self):
         self._hits_table = _make_table(
@@ -584,7 +597,7 @@ class FinancesScreen(BaseScreen):
         style_text(self._buyout_active_lbl, "faint", 11)
         l.addWidget(QLabel("Active buyout cap hits:"))
         l.addWidget(self._buyout_active_lbl)
-        self._layout.addWidget(box)
+        self._tabs.addTab(box, "Buyouts")
         self._buyout_candidates = []
         self._buyout_selected = None
 
@@ -606,6 +619,8 @@ class FinancesScreen(BaseScreen):
         self._proj_year.blockSignals(False)
 
         self._load_hero()
+        safe_call(lambda: self._club_fin_tab.refresh(self._team),
+                  context="finances/club_finances_tab")
         self._load_hits()
         self._load_projections()
         self._load_report()
@@ -656,23 +671,28 @@ class FinancesScreen(BaseScreen):
             style_text(rs, "faint", 11)
             self._breakdown_l.addWidget(rs)
 
-        # owner budget
+        # board player budget (Item 4): committed organizational cash
+        # against the board envelope; room is what signings may add.
         self._clear_layout(self._budget_l)
         budget = safe_call(lambda: int(getattr(team, "player_budget", 0) or 0), 0, context="finances/get_player_budget")
         spent = safe_call(lambda: int(getattr(team, "bonus_spent", 0) or 0), 0, context="finances/get_bonus_spent")
-        remaining = safe_call(lambda: int(team.player_budget_remaining()),
-                          budget - spent, context="finances/get_player_budget_remaining")
+        committed = safe_call(lambda: int(team.organizational_cash()), 0,
+                              context="finances/get_committed_cash")
+        remaining = budget - committed
         left = QLabel(_fmt_money(remaining))
         style_text(left, None, 20, 700)
-        self._budget_l.addWidget(QLabel("Cash Remaining"))
+        self._budget_l.addWidget(QLabel("Board Room (player cash)"))
         self._budget_l.addWidget(left)
         gauge = QProgressBar()
         gauge.setRange(0, 100)
         gauge.setValue(
-            int(100 * (budget - remaining) / budget) if budget else 0)
+            min(100, int(100 * committed / budget)) if budget else 0)
         self._budget_l.addWidget(gauge)
-        meta = QLabel(f"Spent {_fmt_money(spent)} · Budget {_fmt_money(budget)}")
+        meta = QLabel(
+            f"Committed {_fmt_money(committed)} · Board budget "
+            f"{_fmt_money(budget)} · Bonuses {_fmt_money(spent)}")
         style_text(meta, "faint", 11)
+        meta.setWordWrap(True)
         self._budget_l.addWidget(meta)
 
     def _load_hits(self):

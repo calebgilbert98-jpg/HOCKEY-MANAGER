@@ -25,6 +25,13 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer
 
 from .base import BaseScreen, clear_layout
+
+
+class _NoWheelCombo(QComboBox):
+    """Scroll wheel over a combo must scroll the page, not change it."""
+    def wheelEvent(self, event):
+        event.ignore()
+
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -385,8 +392,10 @@ class SetupScreen(BaseScreen):
         self._tab_adv = self._make_advanced_tab()
         self._tab_load = self._make_load_tab()
         self._tab_mp = self._make_mp_tab()
+        self._tab_universe = self._make_universe_tab()
         self._tabs.addTab(self._tab_team, "1 · Choose Team")
         self._tabs.addTab(self._tab_gm, "2 · Create GM (optional)")
+        self._tabs.addTab(self._tab_universe, "Universe Packs")
         self._tabs.addTab(self._tab_adv, "Advanced Setup")
         self._tabs.addTab(self._tab_load, "Load Game")
         self._tabs.addTab(self._tab_mp, "Multiplayer")
@@ -415,6 +424,9 @@ class SetupScreen(BaseScreen):
         self._start_btn.clicked.connect(self._start_career)
         bar.addWidget(self._start_btn)
         self._layout.addLayout(bar)
+        # Universe tab has its own gated Start; the career bar would be
+        # a second, ungated way in. Swap hint + disable it there.
+        self._tabs.currentChanged.connect(self._on_setup_tab_changed)
 
         foot = QLabel("Puck Dynasty runs <b>fully offline</b> — "
                       "your franchise lives on this machine.")
@@ -432,6 +444,17 @@ class SetupScreen(BaseScreen):
         self._mp_pending_host = None  # {name, port} staged by Host button
         self._mp_timer = QTimer(self)
         self._mp_timer.timeout.connect(self._mp_poll)
+
+    def _on_setup_tab_changed(self, index):
+        on_universe = self._tabs.tabText(index) == "Universe Packs"
+        self._quick_btn.setEnabled(not on_universe)
+        if on_universe:
+            self._start_btn.setEnabled(False)
+            self._hint.setText(
+                "Universe Packs: validate + test-sim a fictional "
+                "league, then start from inside the tab.")
+        else:
+            self._update_start_state()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -493,7 +516,7 @@ class SetupScreen(BaseScreen):
         row = QHBoxLayout()
         box = QVBoxLayout()
         box.addWidget(self._field_label("Age"))
-        self._gm_age = QComboBox()
+        self._gm_age = _NoWheelCombo()
         for a in range(28, 66):
             self._gm_age.addItem(str(a), a)
         self._gm_age.setCurrentText("35")
@@ -501,7 +524,7 @@ class SetupScreen(BaseScreen):
         row.addLayout(box, 1)
         box = QVBoxLayout()
         box.addWidget(self._field_label("Experience"))
-        self._gm_exp = QComboBox()
+        self._gm_exp = _NoWheelCombo()
         self._gm_exp.addItems(["First-Time GM", "Assistant GM Experience",
                               "Former GM", "Veteran Executive"])
         box.addWidget(self._gm_exp)
@@ -512,14 +535,14 @@ class SetupScreen(BaseScreen):
         row = QHBoxLayout()
         box = QVBoxLayout()
         box.addWidget(self._field_label("Hockey background"))
-        self._gm_bg = QComboBox()
+        self._gm_bg = _NoWheelCombo()
         self._gm_bg.addItems(["Former Player", "Former Coach", "Former Scout",
                               "Business Executive", "Analytics Expert"])
         box.addWidget(self._gm_bg)
         row.addLayout(box, 1)
         box = QVBoxLayout()
         box.addWidget(self._field_label("Management style"))
-        self._gm_style = QComboBox()
+        self._gm_style = _NoWheelCombo()
         self._gm_style.addItems(["Players' GM", "Strict Disciplinarian",
                                 "Analytics-Focused", "Balanced", "Old-School"])
         self._gm_style.setCurrentText("Balanced")
@@ -531,7 +554,7 @@ class SetupScreen(BaseScreen):
         row = QHBoxLayout()
         box = QVBoxLayout()
         box.addWidget(self._field_label("Contract length"))
-        self._gm_contract = QComboBox()
+        self._gm_contract = _NoWheelCombo()
         self._gm_contract.addItems(["1 Year (Prove It)", "2 Years", "3 Years",
                                    "4 Years", "5 Years (Long-term)"])
         self._gm_contract.setCurrentText("2 Years")
@@ -539,7 +562,7 @@ class SetupScreen(BaseScreen):
         row.addLayout(box, 1)
         box = QVBoxLayout()
         box.addWidget(self._field_label("Initial reputation"))
-        self._gm_rep = QComboBox()
+        self._gm_rep = _NoWheelCombo()
         self._gm_rep.addItems(["Unknown", "Rising Star", "Proven Executive",
                                "Legendary"])
         box.addWidget(self._gm_rep)
@@ -628,7 +651,7 @@ class SetupScreen(BaseScreen):
         row = QHBoxLayout()
         box = QVBoxLayout()
         box.addWidget(self._field_label("League"))
-        self._league_picker = QComboBox()
+        self._league_picker = _NoWheelCombo()
         self._league_picker.setMinimumWidth(0)
         self._league_picker.setSizePolicy(
             QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -643,7 +666,7 @@ class SetupScreen(BaseScreen):
         row.addWidget(dice, 0, Qt.AlignBottom)
         lay.addLayout(row)
         # Hidden data holder (grid below is the real picker).
-        self._team_combo = QComboBox()
+        self._team_combo = _NoWheelCombo()
         self._team_combo.hide()
         self._team_combo.currentIndexChanged.connect(self._on_team_combo_changed)
         lay.addWidget(self._team_combo)
@@ -734,7 +757,7 @@ class SetupScreen(BaseScreen):
         # necessities (queue, Assistant GM, board, filters, undo,
         # auto-pick, pick trades) are always on; timer/live rounds
         # are draft-room controls, not startup settings.
-        self._gm_difficulty = QComboBox()
+        self._gm_difficulty = _NoWheelCombo()
         for label in ("GM difficulty: Easy", "GM difficulty: Normal",
                       "GM difficulty: Hard", "GM difficulty: Elite"):
             self._gm_difficulty.addItem(label, label.rsplit(" ", 1)[-1])
@@ -911,7 +934,7 @@ class SetupScreen(BaseScreen):
             style_text(lbl, "muted_blue", 13)
             lbl.setMinimumWidth(60)
             row.addWidget(lbl)
-            combo = QComboBox()
+            combo = _NoWheelCombo()
             combo.setMinimumWidth(0)
             combo.setSizePolicy(QSizePolicy.Ignored,
                                 QSizePolicy.Preferred)
@@ -998,7 +1021,7 @@ class SetupScreen(BaseScreen):
         row = QHBoxLayout()
         box = QVBoxLayout()
         box.addWidget(self._field_label("Trade difficulty"))
-        self._opt_trade_diff = QComboBox()
+        self._opt_trade_diff = _NoWheelCombo()
         self._opt_trade_diff.addItems(["Very Easy", "Easy", "Realistic",
                                       "Hard", "Nearly Impossible"])
         self._opt_trade_diff.setCurrentText("Realistic")
@@ -1665,6 +1688,56 @@ class SetupScreen(BaseScreen):
             self._mp_client = None
 
     # -- config collection (HTML collectConfig parity) ----------------------
+    # -- TAB: Universe Packs (Item 3) --------------------------------------
+    def _make_universe_tab(self):
+        from native_ui.screens.universe_packs import UniversePackWizard
+        self._universe_wizard = UniversePackWizard(self._do_pack_career)
+        return self._scroll_wrap(self._universe_wizard)
+
+    def _do_pack_career(self, pack, team_name, gm_name):
+        """Start a career in a validated, test-sim-gated universe pack."""
+        import universe_packs as _up
+        manifest = pack.get("manifest") or {}
+        try:
+            self._progress.start(title="Building your universe…")
+            self._progress.set_progress(
+                None, "Loading universe pack",
+                f"{manifest.get('name', '')} · {team_name}")
+            QApplication.processEvents()
+            _up.apply_pack_to_game(self.game, pack, team_name, gm_name,
+                                   fog_of_war=self._opt_fog.isChecked())
+            try:
+                from native_ui.screens.lines import auto_populate_team_lines
+                auto_populate_team_lines(
+                    getattr(self.game, "user_team", None))
+            except Exception as e:
+                print(f"[setup] pack auto-populate lines failed: {e}")
+            # Same lane-J persist as a normal career: save immediately
+            # so Load Game always finds it.
+            try:
+                self._progress.set_progress(
+                    None, "Saving your career",
+                    "So Load Game always finds this career")
+                sm = getattr(self.game, "save_manager", None)
+                if sm is not None and getattr(self.game, "user_team", None):
+                    _tname = self.game.user_team.team_name.replace(" ", "_")
+                    sm.save_game(f"{_tname}_career.hm")
+            except Exception as e:
+                print(f"[setup] pack initial save failed: {e}")
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            modal.warning(self, "Universe Packs",
+                          f"Failed to start career in this pack:\n{e}")
+            return
+        finally:
+            try:
+                self._progress.stop()
+            except Exception:
+                pass
+        self.main_window.refresh()
+        self.main_window.show_screen("hub")
+
     def _collect_config(self):
         leagues = self._league_pills.selected() or ["NHL"]
         sim_detail = {}

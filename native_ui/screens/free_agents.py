@@ -524,7 +524,25 @@ _STAFF_DEPTS = ("Management", "Coaching", "Development", "Scouting",
                 "Medical", "Analytics")
 
 
+def _staff_market(game):
+    """Item 9 unified staff market: pool + overseas + approachable
+    rival staff (expiring/AHL in offseason), with source + ask."""
+    try:
+        import staff_market as _sm
+        league = _user_league(game)
+        team = _user_team(game)
+        gm = _resolve_gm(game)
+        return _sm.candidates(
+            league, team,
+            current_date=getattr(gm, "current_date", None))
+    except Exception:
+        return []
+
+
 def _staff_pool(game):
+    market = _staff_market(game)
+    if market:
+        return [c["staff"] for c in market]
     league = _user_league(game)
     pool = safe_call(lambda: list(getattr(league, "free_agent_staff", None)
                               or getattr(league, "staff_free_agents", None)
@@ -534,6 +552,11 @@ def _staff_pool(game):
 
 def _staff_overall(s):
     try:
+        # Real Staff carry overall_rating; the legacy attr scan below
+        # read fields that don't exist and badged everyone 0.
+        ovr = getattr(s, "overall_rating", None)
+        if isinstance(ovr, (int, float)) and ovr > 0:
+            return int(ovr)
         ratings = []
         for attr in ("tactics", "development", "scouting", "leadership",
                      "motivation", "discipline", "man_management"):
@@ -553,6 +576,18 @@ def _staff_row(s):
     role = safe_call(lambda: str(getattr(getattr(s, "role", ""), "value",
                                      getattr(s, "role", "")) or ""), "", context="free_agents/staff_row_role")
     dept = safe_call(lambda: str(getattr(s, "department", "") or ""), "", context="free_agents/staff_row_dept")
+    if not dept:
+        dept = ("Management" if "General Manager" in role else
+                "Scouting" if "Scout" in role else
+                "Analytics" if "Analytics" in role or "Video" in role
+                or "Statistician" in role else
+                "Development" if role in ("Skills Coach", "Skating Coach",
+                                          "Conditioning Coach",
+                                          "Strength & Conditioning Coach")
+                else "Medical" if role in ("Team Doctor",
+                                           "Physiotherapist",
+                                           "Equipment Manager")
+                else "Coaching")
     return {
         "staff": s,
         "id": safe_call(lambda: str(getattr(s, "id", "")), "", context="free_agents/staff_row_id"),
@@ -565,6 +600,10 @@ def _staff_row(s):
         "experience": safe_call(lambda: int(getattr(s, "experience", 0)
                                         or getattr(s, "years_experience", 0)
                                         or 0), 0, context="free_agents/staff_row_experience"),
+        "ask": _staff_market_ask(s),
+        "reputation": safe_call(lambda: int(getattr(s, "reputation", 50) or 50), 50, context="free_agents/staff_row_rep"),
+        "ex_player": bool(getattr(s, "ex_player", False)),
+        "source_label": "",
     }
 
 
@@ -690,10 +729,11 @@ def _hire_staff(game, sid, salary, years, assignment="nhl"):
                     text=(f"{getattr(target, 'full_name', '?')} accepted: "
                           f"${salary:,}/yr x {years}y."))
             else:
+                _why = getattr(gm, "_last_staff_hire_error", "") or \
+                    "budget or pool issue"
                 result.update(
                     ok=True, accepted=False, chance=round(chance, 3),
-                    text=("The handshake fell through -- budget or pool "
-                          "issue. Try again."))
+                    text=f"The handshake fell through -- {_why}")
         else:
             result.update(
                 ok=True, accepted=False, chance=round(chance, 3),
@@ -1477,6 +1517,10 @@ class FreeAgentsScreen(BaseScreen):
         self._staff_dept.currentIndexChanged.connect(self._on_staff_filter)
         sfilter.addWidget(self._staff_dept)
         sl.addLayout(sfilter)
+        self._staff_budget_lbl = QLabel("")
+        style_text(self._staff_budget_lbl, "muted2", 12)
+        self._staff_budget_lbl.setWordWrap(True)
+        sl.addWidget(self._staff_budget_lbl)
         self._staff_scroll = QScrollArea()
         self._staff_scroll.setWidgetResizable(True)
         self._staff_body = QWidget()
@@ -1689,6 +1733,11 @@ class FreeAgentsScreen(BaseScreen):
         self._render_staff()
 
     def _render_staff(self):
+        try:
+            self._staff_budget_lbl.setText(
+                getattr(self, "_staff_budget_line", ""))
+        except Exception:
+            pass
         clear_layout(self._staff_list)
         q = self._staff_search.text().strip().lower()
         dept = self._staff_dept.currentData()
@@ -1716,7 +1765,11 @@ class FreeAgentsScreen(BaseScreen):
             style_text(name, None, 14, 700)
             info.addWidget(name)
             sub = QLabel(f"{s['role']} · {s['department']} · "
-                         f"{s['experience']} yrs exp · Age {s['age']}")
+                         f"{s['experience']} yrs exp · Age {s['age']} · "
+                         f"Rep {s.get('reputation', 50)} · "
+                         f"Ask {_fmt_money(s.get('ask', 0))}/yr"
+                         + (f" · {s['source_label']}"
+                            if s.get("source_label") else ""))
             style_text(sub, "muted2", 12)
             info.addWidget(sub)
             row.addLayout(info, 1)
@@ -1844,9 +1897,31 @@ class FreeAgentsScreen(BaseScreen):
         except Exception:
             self._fa_rows = []
         try:
-            self._staff_rows = sorted(
-                (_staff_row(s) for s in _staff_pool(self.game)),
-                key=lambda s: s["overall"], reverse=True)
+            _market = _staff_market(self.game)
+            self._staff_rows = []
+            for _c in _market:
+                _row = _staff_row(_c["staff"])
+                _row["source_label"] = (
+                    f"Ex-player · " if _c["ex_player"] else "") + (
+                    "Free agent" if _c["source"] == "pool" else
+                    "Overseas" if _c["source"] == "overseas" else
+                    f"Poachable from {_c['employer']} "
+                    f"({_c['contract_years']}y left)")
+                self._staff_rows.append(_row)
+            self._staff_rows.sort(key=lambda s: s["overall"],
+                                  reverse=True)
+            self._staff_budget_line = ""
+            try:
+                import staff_market as _sm_ui
+                _team = _user_team(self.game)
+                self._staff_budget_line = (
+                    f"Staff budget: ${_sm_ui.payroll(_team):,} payroll "
+                    f"of ${_sm_ui.budget(_team):,} "
+                    f"(${_sm_ui.budget(_team) - _sm_ui.payroll(_team):,} "
+                    f"available) · {len(self._staff_rows)} candidates "
+                    f"on the market")
+            except Exception:
+                pass
         except Exception:
             self._staff_rows = []
         try:

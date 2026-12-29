@@ -1029,6 +1029,11 @@ class ScoutingScreen(BaseScreen):
 
         # && escapes the Qt mnemonic: single & rendered "Assignments_Reports"
         self.tabs.addTab(self._build_work_tab(), "Assignments && Reports")
+        # Item 5: consensus board / disagreement / reliability.
+        from native_ui.screens.scout_synthesis_tab import ScoutSynthesisTab
+        self._synthesis_tab = ScoutSynthesisTab(
+            self.game, self.main_window)
+        self.tabs.addTab(self._synthesis_tab, "Synthesis")
         self.tabs.addTab(self._build_staff_tab(), "Scouting Staff")
         self.tabs.addTab(self._build_db_tab(), "Player Database")
 
@@ -1822,6 +1827,9 @@ class ScoutingScreen(BaseScreen):
         self._refresh_reports(team, by_id)
         self._populate_suggestions()
         self._refresh_staff_table(staff)
+        if getattr(self, "_synthesis_tab", None) is not None:
+            safe_call(lambda: self._synthesis_tab.refresh(), None,
+                      context="scouting/synthesis_refresh")
 
         # Database
         self._refresh_db_teams()

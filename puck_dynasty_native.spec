@@ -63,6 +63,25 @@ _ENGINE_ALLOWLIST = [
     "captaincy_growth",
     "category_overall",
     "clutch",
+    "club_finances",
+    "scout_synthesis",
+    "tactical_report",
+    "workflow_inbox",
+    # Item 10 (2026-12-29): closure modules Items 1-9 + earlier work
+    # added without updating this allowlist (r18 was failing); plus
+    # game_manager_mp, the Item 10 GameManager extract.
+    "bulk_event_model",
+    "coach_role_requests",
+    "decision_journal",
+    "development_authority",
+    "draft_engine",
+    "game_manager_mp",
+    "gm_difficulty",
+    "native_ui.screens.club_finances_tab",
+    "native_ui.screens.decision_journal",
+    "native_ui.screens.universe_packs",
+    "staff_market",
+    "universe_packs",
     "coach_checkins",
     "coach_meeting_window",
     "coach_practice",
@@ -211,6 +230,8 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.save",
     "native_ui.screens.schedule",
     "native_ui.screens.scouting",
+    "native_ui.screens.scout_synthesis_tab",
+    "native_ui.screens.tactical_report_tab",
     "native_ui.screens.season_flow",
     "native_ui.screens.season_goals",
     "native_ui.screens.season_meeting",
@@ -402,6 +423,11 @@ a = Analysis(
         ('SAVE_COMPATIBILITY.md', '.'),
         ('CHANGELOG.md', '.'),
         ('BETA_CHECKLIST.md', '.'),
+        # Item 3: shipped fictional universe pack + format doc.
+        ('universe_pack_samples', 'universe_pack_samples'),
+        ('UNIVERSE_PACKS.md', '.'),
+        # Item 4: club finances doc.
+        ('CLUB_FINANCES.md', '.'),
     ],
     hiddenimports=[
         'PIL', 'PIL.Image', 'PIL.ImageDraw',
@@ -432,7 +458,10 @@ a = Analysis(
     excludes=[
         'flask', 'werkzeug', 'jinja2',
         'tkinter', 'customtkinter',
-        # Quarantined from the package (fresh-audit lane D + fix2
+        # Quarantined from the package; source moved to
+        # archive/legacy_tk_2026-12-29/ in Item 10 (2026-12-29) --
+        # excludes kept so a stray import cannot re-bundle them.
+        # (fresh-audit lane D + fix2
         # lane B, 2026-12-27): legacy Tk entry + dead engines/views
         # with NO live closure importer. Source stays in tree;
         # PyInstaller must never pull them in via a stray static

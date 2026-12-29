@@ -1039,11 +1039,22 @@ class FantasyDraftScreen(BaseScreen):
         note.setWordWrap(True)
         style_text(note, "muted", 13)
         bl.addWidget(note)
+        tiles = QHBoxLayout(); tiles.setSpacing(8)
+        for title, body in (
+                ("40 ROUNDS · SNAKE", "1,280 picks. Order reverses every round, so no club keeps the top slot."),
+                ("YOUR PACE", "Next Pick watches one AI selection land. Sim to My Pick jumps to your turn. Sim Rest finishes it."),
+                ("DRAFT ROOM", "Board, Assistant GM, queue, player cards, compare and projected lines update live.")):
+            tile = QFrame(); tile.setObjectName("tile")
+            tl = QVBoxLayout(tile); tl.setContentsMargins(14, 12, 14, 12); tl.setSpacing(6)
+            th = QLabel(title); style_text(th, None, 14, "bold"); tl.addWidget(th)
+            tb = QLabel(body); tb.setWordWrap(True); style_text(tb, "muted", 12.5); tl.addWidget(tb)
+            tiles.addWidget(tile, 1)
+        bl.addLayout(tiles)
         self._btn_begin = QPushButton("Begin Draft")
         self._btn_begin.setObjectName("primary-btn")
         self._btn_begin.clicked.connect(self._on_begin)
         bl.addWidget(self._btn_begin, 0, Qt.AlignLeft)
-        self._begin_wrap.setMaximumHeight(220)
+        self._begin_wrap.setMaximumHeight(340)
         self._layout.addWidget(self._begin_wrap)
 
         # Advance / sim / leave controls (active draft only).

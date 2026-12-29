@@ -201,23 +201,66 @@ _STANDINGS_VIEWS = [
 ]
 
 
+def _division_code(division):
+    """Short DIV cell: NHL divisions keep their familiar truncation;
+    fictional divisions use word initials (North Aurora -> NA) so
+    North Aurora / North Boreal never both read NORT."""
+    if division in _NHL_DIVISIONS:
+        return division[:4].upper()
+    initials = "".join(w[0] for w in division.split() if w)
+    return (initials or division[:4]).upper()
+
+
+def _conferences(rows):
+    """Conference names present in the league, Eastern/Western first.
+    Universe-pack leagues carry their own conferences (Aurora/Boreal…)."""
+    seen = []
+    for r in rows:
+        conf = r.get("conf") or ""
+        if conf and conf not in seen:
+            seen.append(conf)
+    seen.sort(key=lambda c: (0 if c == "Eastern" else
+                             1 if c == "Western" else 2, c))
+    return seen
+
+
+def _standings_views(rows):
+    return (["League Overview"]
+            + [f"{c} Conference" for c in _conferences(rows)]
+            + ["Wild Card Race", "Division Leaders", "Playoff Picture"])
+
+
+def _playoff_total(game):
+    """Playoff field size: pack rules for universe leagues, else 16."""
+    try:
+        league = _league(game)
+        pack = getattr(league, "universe_pack", None) or {}
+        total = int((pack.get("rules") or {}).get("playoff_teams") or 16)
+        return max(2, total)
+    except Exception:
+        return 16
+
+
 def _nhl_key(r):
     """NHL tiebreak: PTS -> RW -> ROW -> W -> DIFF -> GF."""
     return (-r["pts"], -r.get("rw", 0), -r.get("row", 0), -r["w"],
             -r.get("diff", 0), -r.get("gf", 0), r["name"])
 
 
-def _standings_view_teams(rows, view):
+def _standings_view_teams(rows, view, playoff_total=16):
     by_points = sorted(rows, key=_nhl_key)
-    if view == "Eastern Conference":
-        return [r for r in by_points if r["conf"] == "Eastern"]
-    if view == "Western Conference":
-        return [r for r in by_points if r["conf"] == "Western"]
+    confs = _conferences(rows)
+    per_conf = max(1, playoff_total // max(1, len(confs)))
+    if view.endswith(" Conference"):
+        conf = view[:-len(" Conference")]
+        return [r for r in by_points if r["conf"] == conf]
     if view == "Wild Card Race":
         out = []
-        for conf in ("Eastern", "Western"):
+        for conf in confs:
             conf_teams = [r for r in by_points if r["conf"] == conf]
-            out.extend(conf_teams[3:8])  # wild-card bubble: 4th-8th
+            # Bubble below the division leaders, through the cut.
+            out.extend(conf_teams[3:per_conf] if per_conf > 3
+                       else conf_teams[per_conf:per_conf + 2])
         return out
     if view == "Division Leaders":
         seen = {}
@@ -228,9 +271,9 @@ def _standings_view_teams(rows, view):
         return [seen[d] for d in sorted(seen)]
     if view == "Playoff Picture":
         out = []
-        for conf in ("Eastern", "Western"):
+        for conf in confs:
             conf_teams = [r for r in by_points if r["conf"] == conf]
-            out.extend(conf_teams[:8])
+            out.extend(conf_teams[:per_conf])
         return out
     return by_points  # League Overview
 
@@ -523,10 +566,13 @@ class StandingsScreen(BaseScreen):
                 self._overview_table, r))  # Lane C: name column only
         layout.addWidget(self._overview_table)
 
-    def _rebuild_view_pills(self):
+    def _rebuild_view_pills(self, rows=None):
         lay = self._view_pills.layout()
         clear_layout(lay)
-        pillbox = self._pill_row(_STANDINGS_VIEWS, self.view, self._on_view)
+        views = _standings_views(rows) if rows else _STANDINGS_VIEWS
+        if self.view not in views:
+            self.view = "League Overview"
+        pillbox = self._pill_row(views, self.view, self._on_view)
         inner = pillbox.layout()
         while inner.count():
             _item = inner.takeAt(0)
@@ -549,10 +595,14 @@ class StandingsScreen(BaseScreen):
         self._render_overview()
 
     def _render_overview(self):
-        self._rebuild_view_pills()
         try:
-            rows, user_team = _rich_team_rows(self.game)
-            rows = _standings_view_teams(rows, self.view)
+            all_rows, user_team = _rich_team_rows(self.game)
+        except Exception:
+            all_rows = []
+        self._rebuild_view_pills(all_rows)
+        playoff_total = _playoff_total(self.game)
+        try:
+            rows = _standings_view_teams(all_rows, self.view, playoff_total)
             rows = _apply_standings_sort(rows, self.sort)
         except Exception:
             rows = []
@@ -560,7 +610,8 @@ class StandingsScreen(BaseScreen):
         if self.view == "Wild Card Race":
             cutoff = 2
         elif self.view == "Playoff Picture":
-            cutoff = 8
+            cutoff = max(1, playoff_total
+                         // max(1, len(_conferences(all_rows))))
 
         headers = ["#", "Team", "GP", "W", "L", "OTL"]
         if self.advanced:
@@ -589,7 +640,7 @@ class StandingsScreen(BaseScreen):
                           str(r["gf"]), str(r["ga"]),
                           ("+" if diff >= 0 else "") + str(diff),
                           f"{r['pt_pct'] * 100:.1f}",
-                          (r.get("division") or "")[:4].upper(),
+                          _division_code(r.get("division") or ""),
                           str(r.get("streak") or "—")]
             cells.append(str(r["pts"]))
             for c, val in enumerate(cells):
@@ -636,8 +687,10 @@ class StandingsScreen(BaseScreen):
 
         row2 = QHBoxLayout()
         row2.addWidget(QLabel("Teams"))
-        row2.addWidget(self._pill_row(_TA_FILTERS, self.ta_filter,
-                                      self._on_ta_filter))
+        self._ta_filter_pills = QWidget()
+        self._ta_filter_pills.setLayout(QHBoxLayout())
+        self._ta_filter_pills.layout().setContentsMargins(0, 0, 0, 0)
+        row2.addWidget(self._ta_filter_pills)
         row2.addStretch()
         layout.addLayout(row2)
 
@@ -659,22 +712,46 @@ class StandingsScreen(BaseScreen):
         self.ta_filter = v
         self._render_analytics()
 
+    def _rebuild_ta_filter_pills(self, rows):
+        filters = (["All Teams"]
+                   + [f"{c} Conference" for c in _conferences(rows)]
+                   + ["Division Rivals", "Playoff Teams"])
+        if self.ta_filter not in filters:
+            self.ta_filter = "All Teams"
+        lay = self._ta_filter_pills.layout()
+        clear_layout(lay)
+        pillbox = self._pill_row(filters, self.ta_filter,
+                                 self._on_ta_filter)
+        inner = pillbox.layout()
+        while inner.count():
+            _item = inner.takeAt(0)
+            _w = _item.widget() if _item else None
+            if _w:
+                lay.addWidget(_w)
+        pillbox.setParent(None)
+        pillbox.deleteLater()
+
     def _render_analytics(self):
         try:
             rows, avgs, user_team = _team_analytics_rows(self.game, self.ta_cat)
         except Exception:
             rows, avgs, user_team = [], {}, None
-        if self.ta_filter in ("Eastern Conference", "Western Conference"):
-            rows = [r for r in rows if r["conf"] == self.ta_filter]
+        self._rebuild_ta_filter_pills(rows)
+        if self.ta_filter.endswith(" Conference"):
+            conf = self.ta_filter[:-len(" Conference")]
+            rows = [r for r in rows if r["conf"] == conf]
         elif self.ta_filter == "Division Rivals" and user_team:
             udiv = next((r["division"] for r in rows
                          if r["name"] == user_team), "")
             rows = [r for r in rows if r["division"] == udiv]
         elif self.ta_filter == "Playoff Teams":
             keep = set()
-            for conf in ("Eastern", "Western"):
+            confs = _conferences(rows)
+            per_conf = max(1, _playoff_total(self.game)
+                           // max(1, len(confs)))
+            for conf in confs:
                 cr = sorted([r for r in rows if r["conf"] == conf],
-                            key=_nhl_key)[:8]
+                            key=_nhl_key)[:per_conf]
                 keep.update(r["name"] for r in cr)
             rows = [r for r in rows if r["name"] in keep]
 
