@@ -27,7 +27,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, cross_link_row
+from .base import (BaseScreen, clear_layout, cross_link_row, soul_hero,
+                   team_accent)
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -76,6 +77,8 @@ class GMOptionsScreen(BaseScreen):
         sub = QLabel("Executive Management Tools")
         style_text(sub, "muted", 13)
         self._layout.addWidget(sub)
+        self._brief_host = QVBoxLayout()
+        self._layout.addLayout(self._brief_host)
         self._layout.addLayout(cross_link_row(self, [
             ("Manager dashboard", "manager"),
             ("GM Relationships", "gm_relationships")]))
@@ -175,6 +178,89 @@ class GMOptionsScreen(BaseScreen):
         layout.addWidget(note)
 
         self._layout.addWidget(card)
+
+    def refresh(self):
+        """Front-office brief: the live state behind the buttons --
+        unread mail, expiring deals, letters, injuries, next game.
+        Real engine counts only; absent data reads as absent."""
+        host = getattr(self, "_brief_host", None)
+        if host is None:
+            return
+        clear_layout(host)
+        team = self._user_team()
+        if team is None:
+            host.addWidget(soul_hero(
+                "No club loaded",
+                "Start or load a career and the front-office brief "
+                "lands here.", [], team_accent(self.game)))
+            return
+        roster = list(getattr(team, "roster", None) or [])
+        w = int(getattr(team, "wins", 0) or 0)
+        l = int(getattr(team, "losses", 0) or 0)
+        otl = int(getattr(team, "ot_losses", 0) or 0)
+        msgs = list(getattr(getattr(team, "inbox", None),
+                            "messages", None) or [])
+        unread = sum(1 for m in msgs
+                     if not getattr(m, "is_read", False)
+                     and not getattr(m, "is_archived", False))
+        expiring = self._find_expiring()
+        letters = [p for p in roster
+                   if str(getattr(p, "captaincy", "") or "") in ("C", "A")]
+        hurt = [p for p in roster if getattr(p, "is_injured", False)]
+        nxt = self._next_game(team)
+        bits = []
+        if unread:
+            bits.append(f"{unread} unread in the inbox")
+        if expiring:
+            top = max(expiring, key=lambda p: float(
+                getattr(getattr(p, "contract", None), "cap_hit", 0)
+                or getattr(p, "salary", 0) or 0))
+            bits.append(f"{len(expiring)} deal(s) in their final year "
+                        "(incl. AHL/staff), "
+                        f"biggest {self._person_name(top)}")
+        bits.append("letters: " + (", ".join(
+            f"{self._person_name(p)} ({p.captaincy})" for p in letters)
+            if letters else "none named yet"))
+        if hurt:
+            bits.append("unavailable: " + ", ".join(
+                self._person_name(p) for p in hurt[:3]))
+        if nxt:
+            bits.append(f"next: {nxt}")
+        host.addWidget(soul_hero(
+            f"{getattr(team, 'team_name', 'Your club')} front office",
+            " · ".join(bits) + ".",
+            [("Record", f"{w}-{l}-{otl}"), ("Unread mail", unread),
+             ("Final-year deals", len(expiring)),
+             ("Letters named", len(letters)),
+             ("Injured", len(hurt))],
+            team_accent(self.game)))
+
+    def _next_game(self, team):
+        league = self._league()
+        name = getattr(team, "team_name", "") or ""
+        gm = getattr(self.game, "game_manager", None) or self.game
+        today = str(getattr(gm, "current_date", "") or "")[:10]
+        best = None
+        for g in getattr(league, "schedule", None) or []:
+            if not isinstance(g, dict):
+                continue
+            home = getattr(g.get("home_team"), "team_name",
+                           g.get("home_team"))
+            away = getattr(g.get("away_team"), "team_name",
+                           g.get("away_team"))
+            if name not in (home, away):
+                continue
+            if g.get("home_score") is not None:
+                continue
+            d = str(g.get("date", "") or "")[:10]
+            if today and d < today:
+                continue
+            if best is None or d < best[0]:
+                opp = away if home == name else home
+                best = (d, f"{'vs' if home == name else '@'} {opp}"
+                        + (f" on {d}" if d else "")
+                        + (" (preseason)" if g.get("preseason") else ""))
+        return best[1] if best else ""
 
     # ------------------------------------------------------------------
     # navigation

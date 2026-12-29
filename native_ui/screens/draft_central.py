@@ -79,23 +79,15 @@ class DraftCentralScreen(BaseScreen):
         self._empty.setVisible(False)
         self._empty.setMaximumHeight(64)
         self._layout.addWidget(self._empty)
-        from .base import empty_state_panels
-        self._empty_panels = empty_state_panels(
-            self.game, "Until draft day, your needs board:",
-            context="draft_central")
-        self._empty_panels.setVisible(False)
-        # Natural height, not stretched: footage panels were 60%
-        # void under four rows.
-        self._empty_panels.setMaximumHeight(340)
-        self._layout.addWidget(self._empty_panels, 0)
-        # Second honest board row so the preview fills the screen
-        # instead of one panel row over a void (footage cycle4).
-        self._empty_panels2 = empty_state_panels(
-            self.game, "The club around the pick:", context="manager")
-        self._empty_panels2.setVisible(False)
-        self._empty_panels2.setMaximumHeight(340)
-        self._layout.addWidget(self._empty_panels2, 0)
-        self._layout.addStretch(1)
+        # Preseason preview host: rebuilt on every refresh (the old
+        # panels were built once in _build_body -- before a career was
+        # loaded -- then height-capped over a stretch void).
+        self._preview_host = QWidget()
+        self._preview_lay = QVBoxLayout(self._preview_host)
+        self._preview_lay.setContentsMargins(0, 0, 0, 0)
+        self._preview_lay.setSpacing(8)
+        self._preview_host.setVisible(False)
+        self._layout.addWidget(self._preview_host, 1)
 
         # Three-column hub (Tkinter: left/center/right).
         self._cols = QSplitter(Qt.Horizontal)
@@ -384,11 +376,11 @@ class DraftCentralScreen(BaseScreen):
     # ------------------------------------------------------------------
     def refresh(self):
         active = self._draft_active()
-        self._empty.setVisible(not active)
-        if hasattr(self, "_empty_panels"):
-            self._empty_panels.setVisible(not active)
-        if hasattr(self, "_empty_panels2"):
-            self._empty_panels2.setVisible(not active)
+        self._empty.setVisible(False)  # hero carries this copy now
+        if hasattr(self, "_preview_host"):
+            self._preview_host.setVisible(not active)
+            if not active:
+                self._render_preview()
         self._cols.setVisible(active)
         self._kicker.setText("PUCK DYNASTY · EVENT DAY" if active
                              else "PUCK DYNASTY · DRAFT PREVIEW")
@@ -412,6 +404,108 @@ class DraftCentralScreen(BaseScreen):
                 "DRAFT PREVIEW — needs, holes and the class to scout "
                 "until June 23-25.")
             self._timer.stop()
+
+
+    # -- preseason preview (fills the screen, real data only) ----------
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
+            ll.setWordWrap(True); ll.setMinimumHeight(28)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right)); style_text(rl, "text_strong", 14, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _render_preview(self):
+        from collections import Counter
+        from PySide6.QtWidgets import QGridLayout
+        from .base import (clear_layout, context_panels, soul_hero,
+                           team_accent, top_player_rows)
+        from .draft import available_prospects
+        clear_layout(self._preview_lay)
+        accent = team_accent(self.game)
+        cls = available_prospects(self.game)
+        gm = getattr(self.game, "game_manager", None) or self.game
+        team = getattr(gm, "user_team", None)
+        capital = {}
+        try:
+            for year, picks in dict(
+                    getattr(team, "draft_picks", None) or {}).items():
+                rows = sorted(int(getattr(pk, "round", 0) or 0)
+                              for pk in list(picks or []))
+                if rows:
+                    capital[str(year)] = rows
+        except Exception:
+            pass
+        n_picks = sum(len(v) for v in capital.values())
+        self._preview_lay.addWidget(soul_hero(
+            "Draft preview — not draft day",
+            "The entry draft runs June 23–25. Until then: your needs "
+            "board, your pick capital, and the class to scout.",
+            [("Draft class", f"{len(cls)} prospects" if cls else "—"),
+             ("Your picks", str(n_picks)),
+             ("Top of class", cls[0]["name"] if cls else "—"),
+             ("Draft day", "June 23–25")], accent))
+        class_rows = [
+            (f"#{i} {c['name']} ({c['position']})",
+             f"{c.get('ovr_text') or c['overall']} · POT "
+             f"{c.get('pot_text') or c.get('potential') or '—'}")
+            for i, c in enumerate(cls[:12], 1)] or [
+            ("No draft class generated yet", "")]
+        cap_rows = [(f"{y} · Round {r}", "your own")
+                    for y in sorted(capital) for r in capital[y][:7]][:11]
+        cap_rows.append(("Total picks", str(n_picks)))
+        ctx = context_panels(self.game, context="draft_central")
+        mgr = context_panels(self.game, context="manager")
+        pos_counts = Counter(c["position"] for c in cls)
+        snap = [(f"{pos} in class", str(n))
+                for pos, n in pos_counts.most_common()]
+        panels = [
+            ("Top of the class (scout belief)", class_rows),
+            ("Your pick capital", cap_rows or [("No picks on file", "")]),
+            ("Needs + holes opening up",
+             (list(ctx[0][1]) + list(ctx[1][1]))[:12] if len(ctx) > 1
+             else []),
+            ("Age curve + class snapshot",
+             ((list(ctx[2][1]) if len(ctx) > 2 else []) + snap)[:12]),
+            ("Young core to build around", top_player_rows(self.game, 12)),
+            ("Watch list + rivals",
+             ((list(mgr[0][1]) if mgr else []) +
+              (list(mgr[1][1]) if len(mgr) > 1 else []))[:12]),
+        ]
+        grid = QGridLayout(); grid.setSpacing(8)
+        for i, (t, rows) in enumerate(panels):
+            grid.addWidget(self._dense_panel(t, rows, accent),
+                           i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        grid.setRowStretch(0, 1); grid.setRowStretch(1, 1)
+        self._preview_lay.addLayout(grid, 1)
+        btns = QHBoxLayout(); btns.setSpacing(8)
+        for label, target in (("War room →", "draft"),
+                              ("Scouting →", "scouting"),
+                              ("Shortlist →", "shortlist"),
+                              ("Lottery odds →", "lottery")):
+            b = QPushButton(label)
+            b.clicked.connect(
+                lambda _=False, t=target: self._navigate(t))
+            btns.addWidget(b)
+        btns.addStretch()
+        self._preview_lay.addLayout(btns)
 
     # ------------------------------------------------------------------
     # render sections

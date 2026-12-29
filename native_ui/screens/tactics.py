@@ -437,6 +437,33 @@ class TacticsScreen(BaseScreen):
         self._dirty_tabs.discard(key)
 
     def _rebuild_why_tab(self, lay):
+        team = self._team
+        gp = self._games_played(team) if team is not None else 0
+        fam_raw = safe_call(
+            lambda: float(getattr(team, "tactics_familiarity", 85)), 85,
+            context="tactics/familiarity")
+        fam, _capped = _display_familiarity(fam_raw, gp)
+        active = safe_call(lambda: _tx.matching_identity(team),
+                           context="tactics/matching_identity")
+        preset = "Custom mix"
+        try:
+            if active:
+                preset = _humanize(
+                    _tx.IDENTITY_PRESETS.get(active, {}).get(
+                        "name", active))
+        except Exception:
+            pass
+        strip = QLabel(
+            f"<b>Identity:</b> {preset} &nbsp;·&nbsp; "
+            f"<b>Familiarity:</b> {fam:.0f}/100 &nbsp;·&nbsp; "
+            f"<b>Games played:</b> {gp}"
+            + (" &nbsp;·&nbsp; Preseason: the why report needs a "
+               "played game — sim or watch one and it fills in."
+               if gp == 0 else ""))
+        style_text(strip, "text_soft", 13, 600)
+        strip.setWordWrap(True)
+        strip.setObjectName("tile")
+        lay.addWidget(strip)
         from native_ui.screens.tactical_report_tab import TacticalReportTab
         tab = TacticalReportTab(self.game, self.main_window)
         self._why_tab = tab
@@ -1001,7 +1028,12 @@ class TacticsScreen(BaseScreen):
         lay.addWidget(sub)
         active = safe_call(lambda: _tx.matching_identity(team),
                            context="tactics/matching_identity")
-        for key, p in _tx.IDENTITY_PRESETS.items():
+        # Two VBox columns, not QGridLayout: grid rows collapse
+        # inside this scroll area's SetMinimumSize layout.
+        _cols = [QVBoxLayout(), QVBoxLayout()]
+        for _col in _cols:
+            _col.setSpacing(12)
+        for _idx, (key, p) in enumerate(_tx.IDENTITY_PRESETS.items()):
             box = QGroupBox(_humanize(p.get("name", key)).replace("&", "&&"))
             bl = QVBoxLayout(box)
             head_row = QHBoxLayout()
@@ -1051,7 +1083,42 @@ class TacticsScreen(BaseScreen):
                 btn.setProperty("preset_key", key)
                 btn.clicked.connect(self._on_install_preset)
             bl.addWidget(btn)
-            lay.addWidget(box)
+            _cols[_idx % 2].addWidget(box)
+        _row = QHBoxLayout()
+        _row.setSpacing(12)
+        for _col in _cols:
+            _col.addStretch(1)
+            _row.addLayout(_col, 1)
+        lay.addLayout(_row)
+        gp = self._games_played(team)
+        fam_raw = safe_call(
+            lambda: float(getattr(team, "tactics_familiarity", 85)), 85,
+            context="tactics/familiarity")
+        fam, _capped = _display_familiarity(fam_raw, gp)
+        fit = safe_call(lambda: _tx.team_system_fit(team),
+                        context="tactics/system_fit")
+        current = "Custom mix"
+        try:
+            if active:
+                current = _humanize(_tx.IDENTITY_PRESETS.get(
+                    active, {}).get("name", active))
+        except Exception:
+            pass
+        strip = QLabel(
+            f"<b>Running now:</b> {current} &nbsp;·&nbsp; "
+            f"<b>Familiarity</b> {fam:.0f}/100"
+            + (f" &nbsp;·&nbsp; <b>Roster fit</b> {_fit_pct(fit)}%"
+               if fit is not None else "")
+            + "<br>Installing a new identity dips familiarity, then "
+              "it rebuilds as the room learns it. Mid-season, that "
+              "dip is real games played muted — install in "
+              "preseason or accept the learning curve. If the "
+              "coach owns the whiteboard, installs stage for "
+              "Suggest / Enforce / Take Over on the Coach tab.")
+        style_text(strip, "text_soft", 13)
+        strip.setWordWrap(True)
+        strip.setObjectName("tile")
+        lay.addWidget(strip)
         lay.addStretch(1)
 
     def _on_install_preset(self):
@@ -1105,6 +1172,7 @@ class TacticsScreen(BaseScreen):
         lay.addWidget(sub)
 
         cards = []
+        fit_rows = []
         skaters = self._skaters(team)
 
         # 1. Roster-fit suggestions
@@ -1123,6 +1191,12 @@ class TacticsScreen(BaseScreen):
                     except Exception:
                         fits[skey] = 1.0
                 best = max(fits, key=lambda k: fits[k])
+                fit_rows.append((
+                    CATEGORY_LABELS.get(cat, _humanize(cat)),
+                    _humanize(catalog.get(cur, {}).get("name", cur or "—")),
+                    fits.get(cur, 1.0),
+                    _humanize(catalog[best].get("name", best)),
+                    fits[best]))
                 if best != cur and fits[best] - fits.get(cur, 1.0) >= 0.04:
                     sys = catalog[best]
                     cards.append({
@@ -1247,11 +1321,57 @@ class TacticsScreen(BaseScreen):
         except Exception:
             pass
 
+        # Roster-fit board: every phase, current vs best fit --
+        # the analyst's working, not just his conclusions.
+        if fit_rows:
+            self._section("Roster Fit by Phase", lay)
+            fit_table = QTableWidget()
+            fit_table.setColumnCount(5)
+            fit_table.setHorizontalHeaderLabels(
+                ["Phase", "Running", "Fit", "Best fit for this roster",
+                 "Fit"])
+            fit_table.setRowCount(len(fit_rows))
+            fit_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            fit_table.verticalHeader().setVisible(False)
+            fit_table.verticalHeader().setDefaultSectionSize(30)
+            for i, (phase, cur_name, cur_fit, best_name, best_fit) \
+                    in enumerate(fit_rows):
+                vals = [phase, cur_name, f"{_fit_pct(cur_fit)}%",
+                        best_name, f"{_fit_pct(best_fit)}%"]
+                for j, val in enumerate(vals):
+                    item = QTableWidgetItem(str(val))
+                    if j in (2, 4):
+                        item.setTextAlignment(Qt.AlignCenter)
+                    if j == 4 and best_fit - cur_fit >= 0.04:
+                        item.setForeground(Qt.green)
+                    fit_table.setItem(i, j, item)
+            fit_table.horizontalHeader().setSectionResizeMode(
+                QHeaderView.Stretch)
+            from .base import scaled as _scaled
+            fit_table.setFixedHeight(
+                _scaled(38) + _scaled(30) * len(fit_rows))
+            lay.addWidget(fit_table)
+            note = QLabel(
+                "Fit is how this roster's skaters grade in each "
+                "system. A green best-fit means switching buys "
+                "4+ points of fit — the cards below say whether "
+                "the analyst thinks it is worth it.")
+            style_text(note, "muted", 12)
+            note.setWordWrap(True)
+            lay.addWidget(note)
         if not cards:
-            empty = QLabel("No analyst notes right now. The whiteboard looks sound.")
+            empty = QLabel(
+                "No analyst notes right now — roster fit, coach fit "
+                "and film all look sound. Next step: none needed; "
+                "notes appear when a system stops fitting the "
+                "roster or a rival starts torching you.")
             style_text(empty, "text_soft", 13)
+            empty.setWordWrap(True)
             lay.addWidget(empty)
-        for card in cards:
+        _card_cols = [QVBoxLayout(), QVBoxLayout()]
+        for _col in _card_cols:
+            _col.setSpacing(12)
+        for _ci, card in enumerate(cards):
             box = QGroupBox()
             bl = QVBoxLayout(box)
             kind_lab = QLabel(_humanize(card["kind"]).upper())
@@ -1270,7 +1390,13 @@ class TacticsScreen(BaseScreen):
                 btn.setProperty("intel_action", card["action"])
                 btn.clicked.connect(self._on_intel_action)
                 bl.addWidget(btn)
-            lay.addWidget(box)
+            _card_cols[_ci % 2].addWidget(box)
+        _crow = QHBoxLayout()
+        _crow.setSpacing(12)
+        for _col in _card_cols:
+            _col.addStretch(1)
+            _crow.addLayout(_col, 1)
+        lay.addLayout(_crow)
         lay.addStretch(1)
 
     def _on_intel_action(self):
@@ -1619,6 +1745,38 @@ class TacticsScreen(BaseScreen):
         handback_btn.clicked.connect(self._hand_back_refresh)
         save_pref_btn.clicked.connect(_save_pref)
         load_pref_btn.clicked.connect(_load_pref)
+        # Staged changes + coach context fill the tab's foot with
+        # the state the buttons above act on.
+        self._section("Staged Changes & Coach Context", lay)
+        staged = []
+        for cat, key in (self._pending or {}).items():
+            staged.append(
+                f"{CATEGORY_LABELS.get(cat, _humanize(cat))} → "
+                f"{_humanize(_tx.CATALOGS.get(cat, {}).get(key, {}).get('name', key))}")
+        for attr, val in (self._pending_legacy or {}).items():
+            staged.append(
+                f"{self._legacy_labels.get(attr, attr)} → "
+                f"{_humanize(val)}")
+        trust = safe_call(lambda: int(getattr(coach, "gm_trust", 70)),
+                          70, context="tactics/coach_trust")
+        tenure = safe_call(lambda: getattr(coach, "years_with_team", None),
+                           None, context="tactics/coach_tenure")
+        ctx = QLabel(
+            ("<b>Staged:</b> " + "; ".join(staged) +
+             ". Suggest, Enforce or Take Over to consume them."
+             if staged else
+             "<b>Staged:</b> nothing. Click systems on the Systems "
+             "tab while he owns the board and they stage here.")
+            + f"<br><b>GM trust:</b> {trust}/100"
+            + (f" &nbsp;·&nbsp; <b>Years with club:</b> {tenure}"
+               if tenure is not None else "")
+            + f" &nbsp;·&nbsp; <b>Style:</b> {style}"
+            + (f" &nbsp;·&nbsp; <b>Coach-system fit:</b> "
+               f"{_fit_pct(fit)}%" if fit is not None else ""))
+        style_text(ctx, "text_soft", 13)
+        ctx.setWordWrap(True)
+        ctx.setObjectName("tile")
+        lay.addWidget(ctx)
         lay.addStretch(1)
 
     def _warn_rs_unavailable(self, action):
@@ -1817,6 +1975,70 @@ class TacticsScreen(BaseScreen):
         style_text(self._practice_out, "text_soft", 12.5)
         self._practice_out.setWordWrap(True)
         lay.addWidget(self._practice_out)
+        # Room context the plan acts on: condition, injuries,
+        # familiarity -- real roster state, not decoration.
+        self._section("Room Context", lay)
+        team = self._team
+        roster = safe_call(lambda: list(getattr(team, "roster", [])
+                                        or []), [],
+                           context="tactics/practice_context") or []
+        conds = [float(getattr(p, "condition")) for p in roster
+                 if isinstance(getattr(p, "condition", None),
+                               (int, float))]
+        hurt = [p for p in roster
+                if safe_call(lambda p=p: bool(getattr(
+                    p, "is_injured", False)), False,
+                    context="tactics/practice_context")]
+        gp = self._games_played(team) if team is not None else 0
+        fam_raw = safe_call(
+            lambda: float(getattr(team, "tactics_familiarity", 85)), 85,
+            context="tactics/familiarity")
+        fam, _capped = _display_familiarity(fam_raw, gp)
+        tiles = QHBoxLayout()
+        tiles.setSpacing(10)
+        for value, label in (
+                (f"{sum(conds) / len(conds):.0f}" if conds else "—",
+                 "Avg condition"),
+                (str(len(hurt)), "Injured"),
+                (f"{fam:.0f}/100", "System familiarity"),
+                (_humanize(self._foci_labels.get(
+                    self._practice_focus, self._practice_focus)),
+                 "Current focus"),
+                (_humanize(self._int_labels.get(
+                    self._practice_intensity,
+                    self._practice_intensity)), "Current intensity")):
+            tile = QGroupBox()
+            tv = QVBoxLayout(tile)
+            val = QLabel(str(value))
+            style_text(val, "text_strong", 24, 800)
+            val.setAlignment(Qt.AlignCenter)
+            tv.addWidget(val)
+            lab = QLabel(label.upper())
+            style_text(lab, "muted", 10, 700)
+            lab.setAlignment(Qt.AlignCenter)
+            tv.addWidget(lab)
+            tiles.addWidget(tile, 1)
+        lay.addLayout(tiles)
+        if hurt:
+            names = ", ".join(str(safe_call(
+                lambda p=p: getattr(p, "full_name", "?"), "?",
+                context="tactics/practice_context")) for p in hurt[:6])
+            warn = QLabel(
+                f"On the shelf: {names}. Heavy intensity with a "
+                f"thin room trades tomorrow's legs for today's "
+                f"lesson — light focus protects condition.")
+            style_text(warn, "warn2", 12.5, 600)
+            warn.setWordWrap(True)
+            lay.addWidget(warn)
+        else:
+            ok = QLabel(
+                "Full room available. Intensity is a real trade: "
+                "harder weeks build the system faster and wear "
+                "condition down; the bag skate is logged every "
+                "time and trust remembers.")
+            style_text(ok, "text_soft", 12.5)
+            ok.setWordWrap(True)
+            lay.addWidget(ok)
         lay.addStretch(1)
 
     def _on_focus_pill(self):

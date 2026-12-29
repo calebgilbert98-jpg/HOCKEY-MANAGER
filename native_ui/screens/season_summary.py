@@ -43,8 +43,17 @@ def _season_over(league):
                                    or []), [],
                           context="season_summary/season_over_schedule") or []
         if sched:
-            return not any(not g.get("played", False)
-                           for g in sched if isinstance(g, dict))
+            # Scores are the truth; a "played" flag is not stamped on
+            # every schedule shape.
+            pending = [g for g in sched if isinstance(g, dict)
+                       and not g.get("preseason")
+                       and not g.get("playoff")
+                       and g.get("league", "NHL") == "NHL"
+                       and g.get("home_score") is None]
+            played = [g for g in sched if isinstance(g, dict)
+                      and g.get("home_score") is not None]
+            if played or pending:
+                return bool(played) and not pending
         bracket = safe_call(lambda: getattr(league, "playoff_bracket", None), context="season_summary/season_over_bracket")
         champ = safe_call(lambda: getattr(bracket, "stanley_cup_champion", None), context="season_summary/season_over_champion")
         return champ is not None
@@ -250,8 +259,30 @@ class SeasonSummaryScreen(BaseScreen):
         clear_layout(layout)
 
     def _empty(self, text):
-        from .base import empty_state_panels
-        return empty_state_panels(self.game, text)
+        from .base import empty_state_panels, last_season_line, user_team
+        team = user_team(self.game)
+        roster = list(getattr(team, "roster", None) or []) if team else []
+        ls_rows = []
+        for p in roster:
+            ls = last_season_line(p)
+            pos = str(getattr(getattr(p, "primary_position", None),
+                              "value", "") or "")
+            if ls and pos != "G":
+                ls_rows.append((ls["pts"], p, ls, pos))
+        ls_rows.sort(key=lambda x: -x[0])
+        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
+                 f"LS {ls['g']}G {ls['a']}A · {pts} PTS")
+                for pts, p, ls, pos in ls_rows[:6]] or \
+            [("No prior season on file", "the race starts now")]
+        trophies = [("Hart", "league MVP"), ("Art Ross", "most points"),
+                    ("Rocket Richard", "most goals"),
+                    ("Norris", "best defenceman"),
+                    ("Vezina", "best goaltender"),
+                    ("Calder", "best rookie")]
+        return empty_state_panels(
+            self.game, text,
+            panels=[("Your candidates (last season, LS)", prod),
+                    ("Trophies on the table", trophies)])
 
     # ------------------------------------------------------------------
     # summary data (loaded once per refresh)
@@ -270,47 +301,47 @@ class SeasonSummaryScreen(BaseScreen):
                 awards = {}
         players = _players(league)
         roster_map = _roster_map(league)
+
+        def _stat(p, name):
+            st = getattr(p, "stats", None)
+            v = getattr(st, name, None) if st is not None else None
+            if v is None:
+                v = getattr(p, name, 0)
+            return v or 0
+
         leaders = {}
-        for key, keyfn, fmt in (
-            ("Points",
-             lambda p: int(getattr(p, "goals", 0) or 0)
-             + int(getattr(p, "assists", 0) or 0),
-             lambda p: int(getattr(p, "goals", 0) or 0)
-             + int(getattr(p, "assists", 0) or 0)),
-            ("Goals", lambda p: int(getattr(p, "goals", 0) or 0),
-             lambda p: int(getattr(p, "goals", 0) or 0)),
-            ("Assists", lambda p: int(getattr(p, "assists", 0) or 0),
-             lambda p: int(getattr(p, "assists", 0) or 0)),
-        ):
-            try:
-                top = sorted(players, key=keyfn, reverse=True)[:5]
-                rows = []
-                for p in top:
-                    try:
-                        pid = int(getattr(p, "id", -1) or -1)
-                    except Exception:
-                        pid = -1
-                    rows.append((getattr(p, "full_name", "?"),
-                                 roster_map.get(pid, ""), str(fmt(p))))
-                leaders[key] = rows
-            except Exception:
-                continue
+        for key, stat in (("Points", None), ("Goals", "goals"),
+                          ("Assists", "assists")):
+            def val(p, stat=stat):
+                if stat:
+                    return int(_stat(p, stat))
+                return int(_stat(p, "goals")) + int(_stat(p, "assists"))
+            scored = [p for p in players if val(p) > 0]
+            top = sorted(scored, key=val, reverse=True)[:5]
+            leaders[key] = [
+                (getattr(p, "full_name", "?"),
+                 roster_map.get(int(getattr(p, "id", -1) or -1), "")
+                 if str(getattr(p, "id", "")).lstrip("-").isdigit()
+                 else "",
+                 str(val(p))) for p in top]
         try:
             goalies = [p for p in players
                        if "GOALIE" in str(getattr(
                            getattr(p, "primary_position", None),
-                           "name", "")).upper()]
+                           "name", "")).upper()
+                       and int(_stat(p, "games_played")) > 0
+                       and float(_stat(p, "save_percentage")) > 0]
             topg = sorted(goalies,
                           key=lambda p: float(
-                              getattr(p, "save_percentage", 0) or 0),
+                              _stat(p, "save_percentage")),
                           reverse=True)[:5]
             leaders["Save %"] = [
-                (getattr(p, "full_name", "?"),
-                 roster_map.get(int(getattr(p, "id", -1) or -1), ""),
-                 str(round(float(getattr(p, "save_percentage", 0) or 0), 3)))
+                (getattr(p, "full_name", "?"), "",
+                 f"{float(_stat(p, 'save_percentage')):.3f}".lstrip("0"))
                 for p in topg]
         except Exception:
             pass
+        leaders = {k: v for k, v in leaders.items() if v}
 
         team_info = None
         try:
@@ -330,24 +361,47 @@ class SeasonSummaryScreen(BaseScreen):
                 names = [k for k, _ in ordered]
                 pos = (names.index(ut.team_name) + 1
                        if ut.team_name in names else None)
+                roster = safe_call(lambda: list(ut.roster), [],
+                                   context="season_summary/roster") or []
+                skaters = [p for p in roster
+                           if "GOALIE" not in str(getattr(
+                               getattr(p, "primary_position", None),
+                               "name", "")).upper()]
                 tscorers = sorted(
-                    [p for p in (safe_call(lambda: list(ut.roster), [], context="season_summary/summary_team_roster") or [])
-                     if "GOALIE" not in str(getattr(
-                         getattr(p, "primary_position", None),
-                         "name", "")).upper()],
-                    key=lambda p: (int(getattr(p, "goals", 0) or 0)
-                                   + int(getattr(p, "assists", 0) or 0)),
-                    reverse=True)[:5]
+                    [p for p in skaters
+                     if int(_stat(p, "goals")) + int(_stat(p, "assists")) > 0],
+                    key=lambda p: int(_stat(p, "goals"))
+                    + int(_stat(p, "assists")), reverse=True)[:5]
+                scorer_rows = [
+                    (getattr(p, "full_name", "?"),
+                     f"{int(_stat(p, 'goals'))}G "
+                     f"{int(_stat(p, 'assists'))}A = "
+                     f"{int(_stat(p, 'goals')) + int(_stat(p, 'assists'))} pts")
+                    for p in tscorers]
+                scorers_label = "Top scorers"
+                if not scorer_rows:
+                    from .base import last_season_line
+                    ls_rows = []
+                    for p in skaters:
+                        ls = last_season_line(p)
+                        if ls:
+                            ls_rows.append((ls["pts"], p, ls))
+                    ls_rows.sort(key=lambda x: -x[0])
+                    scorer_rows = [
+                        (getattr(p, "full_name", "?"),
+                         f"LS {ls['g']}G {ls['a']}A = {pts_} pts")
+                        for pts_, p, ls in ls_rows[:5]]
+                    scorers_label = ("Last season's leaders (LS) — "
+                                     "no points yet this season")
                 team_info = {
                     "name": ut.team_name,
                     "record": f"{w}-{l}-{otl} ({pts} pts)",
-                    "position": pos, "of_teams": len(names),
-                    "top_scorers": [
-                        (getattr(p, "full_name", "?"),
-                         (f"{int(getattr(p, 'goals', 0) or 0)}G "
-                          f"{int(getattr(p, 'assists', 0) or 0)}A = "
-                          f"{int(getattr(p, 'goals', 0) or 0) + int(getattr(p, 'assists', 0) or 0)} pts"))
-                        for p in tscorers],
+                    # A preseason "position" off an all-zero table is
+                    # alphabetical noise, not a standing.
+                    "position": pos if (w + l + otl) else None,
+                    "of_teams": len(names),
+                    "top_scorers": scorer_rows,
+                    "scorers_label": scorers_label,
                 }
         except Exception:
             pass
@@ -460,7 +514,7 @@ class SeasonSummaryScreen(BaseScreen):
             pl = QLabel(f"League position: {t['position']} of {t['of_teams']}")
             style_text(pl, "muted", 13)
             cl.addWidget(pl)
-        sh = QLabel("Top scorers")
+        sh = QLabel(t.get("scorers_label", "Top scorers"))
         style_text(sh, None, 14, 700, extra="margin-top: 8px;")
         cl.addWidget(sh)
         for name, line in t.get("top_scorers", []):
@@ -540,6 +594,12 @@ class SeasonSummaryScreen(BaseScreen):
             self._cer_render_empty("No league data.")
             return
         self._cer_season = _season_label(league)
+        if not _season_over(league):
+            self._cer_script = []
+            self._cer_render_empty(
+                "The ceremony follows the season — no finalists are "
+                "staged before the votes exist. Your candidates:")
+            return
         self._cer_script = _ceremony_script(self.game, league) or []
         self._cer_idx = 0
         self._cer_revealed = False
@@ -712,11 +772,10 @@ class SeasonSummaryScreen(BaseScreen):
             season = d.get("season", "")
             over = d.get("season_over")
             self._subtitle.setText(
-                (f"{season} Season Complete! · "
-                 if season else "") +
-                ("Final results" if over
-                 else "Season still in progress — awards finalize at season "
-                      "end"))
+                (f"{season} · " if season else "") +
+                ("Season complete — final results" if over
+                 else "Season in progress — leaders are live, awards "
+                      "finalize at season end"))
         self._loaded.pop(name, None)
         self._loaded[name] = True
         self._load_tab(name)

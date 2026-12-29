@@ -1971,9 +1971,13 @@ class DraftScreen(BaseScreen):
 
     def _refresh_summary(self, state):
         if not state.get("active"):
-            self._summary.setText("No draft in progress. The entry draft "
-                                  "appears here once the season reaches "
-                                  "draft day.")
+            cls = available_prospects(self.game)
+            cap = self._pick_capital()
+            n = sum(len(v) for v in cap.values())
+            self._summary.setText(
+                "Preseason — no draft in progress (entry draft "
+                f"June 23–25). Class of {len(cls)} to scout · "
+                f"{n} picks in your capital.")
             return
         my = state.get("user_picks") or []
         if my:
@@ -2030,19 +2034,176 @@ class DraftScreen(BaseScreen):
     def _clear_layout(self, layout):
         clear_layout(layout)
 
+
+    # -- preseason war room (no live draft) ------------------------------
+    # Was: one note + three short panels stretched over a void. Now the
+    # honest preseason state fills the tab: hero tiles, the real class
+    # board (scout-belief ranges), your actual pick capital, needs /
+    # holes / age curve, young core and class snapshot, next steps.
+    def _pick_capital(self):
+        team = _user_team(self.game)
+        by_year = {}
+        try:
+            raw = getattr(team, "draft_picks", None) or {}
+            for year, picks in dict(raw).items():
+                rows = []
+                for pk in list(picks or []):
+                    rows.append((int(getattr(pk, "round", 0) or 0),
+                                 str(getattr(pk, "original_team", "") or "")))
+                if rows:
+                    by_year[str(year)] = sorted(rows)
+        except Exception:
+            pass
+        return by_year
+
+
+    def _dense_panel(self, title, rows, accent):
+        """Panel whose rows are tall enough to fill it (no top-cluster
+        over a void inside the card)."""
+        from PySide6.QtWidgets import QFrame
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); ll.setObjectName("panel-row")
+            style_text(ll, "text_soft", 14)
+            ll.setWordWrap(True); ll.setMinimumHeight(28)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right)); rl.setObjectName("panel-row-b")
+                style_text(rl, "text_strong", 14, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _preseason_widget(self, kind="board"):
+        from collections import Counter
+        from PySide6.QtWidgets import QGridLayout
+        from .base import (context_panels, make_panel, soul_hero,
+                           team_accent, top_player_rows)
+        accent = team_accent(self.game)
+        cls = available_prospects(self.game)
+        capital = self._pick_capital()
+        n_picks = sum(len(v) for v in capital.values())
+        next_year = sorted(capital)[0] if capital else ""
+        titles = {
+            "board": ("Draft war room — preseason",
+                      "No draft in progress. The entry draft runs "
+                      "June 23–25; until then this is your board, your "
+                      "pick capital and the class to scout."),
+            "shortlist": ("Shortlist — nobody circled yet",
+                          "Your war-room shortlist is empty (capped at 8). "
+                          "Circle names from the top of the class below, "
+                          "then add them from the Available tab."),
+            "mypicks": ("Your picks — preseason capital",
+                        "No draft in progress, so no slots are on the "
+                        "clock. This is the pick capital you carry into "
+                        "draft day."),
+            "buzz": ("Draft buzz — quiet, for now",
+                     "The rumour mill fires up once the class takes "
+                     "shape and picks start moving. The names driving "
+                     "the conversation so far:"),
+            "trades": ("Trade feed — no draft-day deals yet",
+                       "Deals made on draft day land here, newest first. "
+                       "Until then, this is the capital you could move."),
+            "grades": ("Grades — nothing to grade yet",
+                       "Grades post here once a draft finishes (or "
+                       "mid-draft as a live projection). The roster "
+                       "you are grading against:"),
+        }
+        title, sub = titles.get(kind, titles["board"])
+        wrap = QWidget()
+        lay = QVBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        top_name = cls[0]["name"] if cls else "class not generated"
+        lay.addWidget(soul_hero(title, sub, [
+            ("Draft class", f"{len(cls)} prospects" if cls else "—"),
+            ("Your picks", f"{n_picks}" + (f" · next {next_year}" if next_year else "")),
+            ("Top of class", top_name),
+            ("Draft day", "June 23–25"),
+        ], accent))
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        class_rows = [
+            (f"#{i} {c['name']} ({c['position']})",
+             f"{c.get('ovr_text') or c['overall']} · POT {c.get('pot_text') or c.get('potential') or '—'}")
+            for i, c in enumerate(cls[:12], 1)] or [
+            ("No draft class generated yet", "scout the league meanwhile")]
+        cap_rows = []
+        for year in sorted(capital):
+            for rnd, orig in capital[year][:7]:
+                cap_rows.append((f"{year} · Round {rnd}",
+                                 orig if orig and orig != getattr(
+                                     _user_team(self.game), "team_name", "")
+                                 else "your own"))
+        cap_rows = cap_rows[:12] or [("No picks on file", "")]
+        ctx = context_panels(self.game, context="draft")
+        pos_counts = Counter(c["position"] for c in cls)
+        snap_rows = [(f"{pos} in class", str(n))
+                     for pos, n in pos_counts.most_common()] or [
+            ("Class not generated", "")]
+        snap_rows += [("Ages", ", ".join(
+            f"{a}: {n}" for a, n in sorted(
+                Counter(c["age"] for c in cls).items())) or "—")]
+        needs = list(ctx[0][1]) if len(ctx) > 0 else []
+        holes = list(ctx[2][1]) if len(ctx) > 2 else []
+        age = list(ctx[1][1]) if len(ctx) > 1 else []
+        panels = [
+            ("Top of the class (scout belief)", class_rows),
+            ("Your pick capital",
+             cap_rows + [("Total picks", str(n_picks))]),
+            ("Needs + holes opening up", (needs + holes)[:12]),
+            ("Age curve + class snapshot", (age + snap_rows)[:12]),
+            ("Young core already here", top_player_rows(self.game, 12)),
+            ("Pipeline already here",
+             top_player_rows(self.game, 12, pool="prospects")),
+        ]
+        if kind in ("trades", "mypicks"):
+            panels[0], panels[1] = panels[1], panels[0]
+        for i, (ptitle, rows) in enumerate(panels):
+            grid.addWidget(self._dense_panel(ptitle, rows, accent),
+                           i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        grid.setRowStretch(0, 1)
+        grid.setRowStretch(1, 1)
+        lay.addLayout(grid, 1)
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        for label, fn in (
+                ("Scout the class →", lambda: self._navigate("scouting")),
+                ("Draft Central →", lambda: self._navigate("draft_central")),
+                ("Available prospects", lambda: self._tabs.setCurrentIndex(1)),
+                ("Trade Center →", lambda: self._navigate("trades"))):
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            btns.addWidget(b)
+        btns.addStretch()
+        lay.addLayout(btns)
+        return wrap
+
+    def _fill_preseason(self, layout, kind):
+        layout.setAlignment(Qt.Alignment())
+        layout.addWidget(self._preseason_widget(kind), 1)
+
     def _refresh_board(self, state):
         inner = self._tab_inner(self._board_tab)
         layout = inner.layout()
         self._clear_layout(layout)
-        layout.setAlignment(Qt.AlignTop)
         if not state.get("active"):
-            from .base import empty_state_panels
-            layout.addWidget(empty_state_panels(
-                self.game,
-                "No draft in progress. The entry draft appears here "
-                "once the season reaches draft day. Your club and "
-                "Your draft needs heading there:", context="draft"))
+            self._fill_preseason(layout, "board")
             return
+        layout.setAlignment(Qt.AlignTop)
         last_round = None
         for b in state.get("board", []):
             if b.get("round") != last_round:
@@ -2099,6 +2260,11 @@ class DraftScreen(BaseScreen):
         self._btn_draft.setEnabled(False)
         self._btn_short.setEnabled(False)
         self._avail_list.clear()
+        if not self._avail:
+            self._avail_list.addItem(
+                "No prospects match — the class may not be generated "
+                "yet, or the filter/search is hiding everyone. "
+                "Clear the search or pick All.")
         for p in self._avail:
             item = QListWidgetItem()
             row = ProspectRow(p, on_name=self._open_profile)
@@ -2188,9 +2354,9 @@ class DraftScreen(BaseScreen):
         style_text(note, "muted", 12)
         layout.addWidget(note)
         if not rows:
-            layout.addWidget(QLabel("Shortlist is empty. Select a "
-                                    "prospect on the Available tab and "
-                                    "hit + Shortlist."))
+            layout.removeWidget(note)
+            note.deleteLater()
+            self._fill_preseason(layout, "shortlist")
             return
         for p in rows:
             h = QHBoxLayout()
@@ -2215,7 +2381,7 @@ class DraftScreen(BaseScreen):
         self._clear_layout(layout)
         layout.setAlignment(Qt.AlignTop)
         if not state.get("active"):
-            layout.addWidget(QLabel("No draft in progress."))
+            self._fill_preseason(layout, "mypicks")
             return
         mine = [b for b in state.get("board", [])
                 if b.get("is_user_pick")]
@@ -2242,9 +2408,7 @@ class DraftScreen(BaseScreen):
         layout.setAlignment(Qt.AlignTop)
         items = buzz_items(self.game)
         if not items:
-            layout.addWidget(QLabel("No buzz yet.\nThe rumor mill fires "
-                                    "up once the draft class takes "
-                                    "shape."))
+            self._fill_preseason(layout, "buzz")
             return
         for it in items:
             box = QGroupBox()
@@ -2298,9 +2462,7 @@ class DraftScreen(BaseScreen):
         layout.setAlignment(Qt.AlignTop)
         deals = trade_feed(self.game)
         if not deals:
-            layout.addWidget(QLabel("No draft-day trades recorded yet.\n"
-                                    "Deals made on draft day land here, "
-                                    "newest first."))
+            self._fill_preseason(layout, "trades")
             return
         for d in deals:
             box = QGroupBox()
@@ -2341,9 +2503,7 @@ class DraftScreen(BaseScreen):
         data = draft_grades(self.game)
         rows = data.get("grades") or []
         if not rows:
-            layout.addWidget(QLabel("No drafts to grade yet.\nGrades post "
-                                    "here once a draft finishes -- or "
-                                    "mid-draft as a live projection."))
+            self._fill_preseason(layout, "grades")
             return
         head = QLabel(
             f"{'Live Projection' if data.get('source') == 'live' else 'Final Grades'}"

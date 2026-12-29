@@ -18,7 +18,7 @@ drafted_player_value -- nothing is re-graded here.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QTableWidget, QTableWidgetItem, QAbstractItemView, QHeaderView,
-    QFrame, QPushButton,
+    QFrame, QPushButton, QScrollArea,
 )
 from PySide6.QtCore import Qt
 
@@ -91,8 +91,11 @@ class DraftRecapScreen(BaseScreen):
         self._content_layout = QVBoxLayout(self._content)
         self._content_layout.setContentsMargins(0, 0, 0, 0)
         self._content_layout.setSpacing(14)
-        self._layout.addWidget(self._content)
-        self._layout.addStretch()
+        self._content_scroll = QScrollArea()
+        self._content_scroll.setWidgetResizable(True)
+        self._content_scroll.setFrameShape(QScrollArea.NoFrame)
+        self._content_scroll.setWidget(self._content)
+        self._layout.addWidget(self._content_scroll, 1)
 
         self._recap = None
         self._recap_key = ""
@@ -205,6 +208,8 @@ class DraftRecapScreen(BaseScreen):
             2, QHeaderView.Stretch)
         table.horizontalHeader().setSectionResizeMode(
             7, QHeaderView.Stretch)
+        table.setMinimumHeight(34 + 30 * max(1, len(rows)))
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         return table
 
     def _user_team_name(self):
@@ -220,24 +225,132 @@ class DraftRecapScreen(BaseScreen):
             getattr(gm, "user_team", None), "team_name", ""), "",
             context="draft_recap/get_user_team_name") or "")
 
+
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
+            ll.setWordWrap(True); ll.setMinimumHeight(28)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right))
+                style_text(rl, "text_strong", 14, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _render_empty(self):
+        """Honest preseason state: no recap exists yet, so show the
+        next draft's board/capital/needs and what the recap will
+        contain -- filling the screen instead of a note over a void."""
+        from collections import Counter
+        from PySide6.QtWidgets import QGridLayout
+        from .base import (clear_layout as _cl, context_panels, soul_hero,
+                           team_accent, top_player_rows)
+        from .draft import available_prospects
+        _cl(self._empty_panels_lay)
+        accent = team_accent(self.game)
+        cls = available_prospects(self.game)
+        gm = _gm(self.game)
+        team = getattr(gm, "user_team", None)
+        capital = {}
+        try:
+            for year, picks in dict(
+                    getattr(team, "draft_picks", None) or {}).items():
+                rows = sorted(int(getattr(pk, "round", 0) or 0)
+                              for pk in list(picks or []))
+                if rows:
+                    capital[str(year)] = rows
+        except Exception:
+            pass
+        n_picks = sum(len(v) for v in capital.values())
+        self._empty_panels_lay.addWidget(soul_hero(
+            "No draft recaps yet",
+            "Complete a fantasy draft or an entry draft (June 23–25) "
+            "and the full round-by-round recap lands here. Until "
+            "then, the next draft you will be graded on:",
+            [("Recaps on file", "0"),
+             ("Next class", f"{len(cls)} prospects" if cls else "—"),
+             ("Your picks", str(n_picks)),
+             ("Top of class", cls[0]["name"] if cls else "—")], accent))
+        class_rows = [
+            (f"#{i} {c['name']} ({c['position']})",
+             f"{c.get('ovr_text') or c['overall']} · POT "
+             f"{c.get('pot_text') or c.get('potential') or '—'}")
+            for i, c in enumerate(cls[:12], 1)] or [
+            ("No draft class generated yet", "")]
+        cap_rows = [(f"{y} · Round {r}", "your own")
+                    for y in sorted(capital) for r in capital[y][:7]][:11]
+        cap_rows.append(("Total picks", str(n_picks)))
+        ctx = context_panels(self.game, context="draft")
+        what_rows = [
+            ("Top 10 picks", "quick glance"),
+            ("Your picks + draft grade", "A–F"),
+            ("Best values", "steals vs slot"),
+            ("Biggest reaches", "vs slot expectation"),
+            ("Positional breakdown", "C / W / D / G"),
+            ("Full board", "round by round"),
+            ("Value", "drafted value ÷ slot value"),
+            (">1.00x", "a steal"),
+            ("<1.00x", "a reach"),
+            ("Fantasy draft", "recapped too"),
+            ("Every entry draft", "kept by year"),
+            ("Selector above", "switch drafts"),
+        ]
+        panels = [
+            ("Top of the incoming class", class_rows),
+            ("Your pick capital", cap_rows or [("No picks on file", "")]),
+            ("What the recap will show", what_rows),
+            ("Needs + holes opening up",
+             (list(ctx[0][1]) + list(ctx[2][1]))[:12] if len(ctx) > 2
+             else []),
+            ("Core the picks join", top_player_rows(self.game, 12)),
+            ("Pipeline already here",
+             top_player_rows(self.game, 12, pool="prospects")),
+        ]
+        grid = QGridLayout(); grid.setSpacing(8)
+        for i, (t, rows) in enumerate(panels):
+            grid.addWidget(self._dense_panel(t, rows, accent),
+                           i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        grid.setRowStretch(0, 1); grid.setRowStretch(1, 1)
+        self._empty_panels_lay.addLayout(grid, 1)
+        btns = QHBoxLayout(); btns.setSpacing(8)
+        for label, target in (("Draft Central →", "draft_central"),
+                              ("War room →", "draft"),
+                              ("Scouting →", "scouting"),
+                              ("Fantasy draft →", "fantasy_draft")):
+            b = QPushButton(label)
+            b.clicked.connect(
+                lambda _=False, t=target: self.navigate_to(t))
+            btns.addWidget(b)
+        btns.addStretch()
+        self._empty_panels_lay.addLayout(btns)
+
     def _render(self):
         self._clear_content()
         recap = self._recap
         if not recap or not (recap.get("picks") or []):
-            self._empty.setText(
-                "No draft recaps yet.\nComplete a fantasy draft or an entry "
-                "draft and the full round-by-round recap will appear here.")
-            self._empty.setVisible(True)
-            from .base import clear_layout as _cl, empty_state_panels
-            _cl(self._empty_panels_lay)
-            self._empty_panels_lay.addWidget(empty_state_panels(
-                self.game, "Your club heading into the next draft:"))
+            self._empty.setVisible(False)
+            self._render_empty()
             self._empty_panels_host.show()
-            self._content.setVisible(False)
+            self._content_scroll.setVisible(False)
             return
         self._empty.setVisible(False)
         self._empty_panels_host.hide()
-        self._content.setVisible(True)
+        self._content_scroll.setVisible(True)
 
         picks = recap["picks"]
         user = self._user_team_name()

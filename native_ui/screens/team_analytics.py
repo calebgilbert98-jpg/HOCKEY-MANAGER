@@ -169,6 +169,55 @@ def _skater_totals(team):
             "shots": shots, "pim": pim}
 
 
+def _ls_totals(team):
+    """Last-season totals for the current roster (own club, labelled
+    LS wherever shown) -- the honest preseason read instead of 0.00."""
+    from .base import last_season_line
+    roster = safe_call(lambda: list(team.roster), [],
+                       context="team_analytics/ls_roster") or []
+    gf = ga = gp = 0
+    by_pos, scorers, goalies = {}, [], []
+    for p in roster:
+        ls = last_season_line(p)
+        if not ls:
+            continue
+        if _is_goalie(p):
+            goalies.append((p, ls))
+            continue
+        gf += ls["g"]; gp = max(gp, ls["gp"])
+        pos = _pos_value(p)
+        by_pos[pos] = by_pos.get(pos, 0) + ls["g"]
+        scorers.append((ls["pts"], p, ls))
+    scorers.sort(key=lambda x: -x[0])
+    return {"gf": gf, "gp": gp, "by_pos": by_pos,
+            "scorers": scorers, "goalies": goalies}
+
+
+def _upcoming(game, team_name, n=5):
+    league = _league(game)
+    gm = _resolve_gm(game)
+    today = str(safe_call(lambda: gm.current_date, "",
+                          context="team_analytics/today") or "")[:10]
+    out = []
+    for g in safe_call(lambda: list(getattr(league, "schedule", None)
+                                    or []), [],
+                       context="team_analytics/schedule") or []:
+        if not isinstance(g, dict) or g.get("home_score") is not None:
+            continue
+        home = _entry_team_name(g.get("home_team"))
+        away = _entry_team_name(g.get("away_team"))
+        if team_name not in (home, away):
+            continue
+        d = str(g.get("date", "") or "")[:10]
+        if today and d and d < today:
+            continue
+        opp = away if home == team_name else home
+        out.append((d, f"{'vs' if home == team_name else '@'} {opp}"
+                    + (" (PRE)" if g.get("preseason") else "")))
+    out.sort()
+    return out[:n]
+
+
 def _entry_team_name(val):
     """Schedule entries may store a name string or a Team object."""
     if val is None:
@@ -443,23 +492,50 @@ class TeamAnalyticsScreen(BaseScreen):
         tgp = sk["tgp"]
         gf, shots, pim = sk["gf"], sk["shots"], sk["pim"]
 
-        # Offense (mainline formula)
+        played = sk["tgp_raw"] > 0
+        ls = _ls_totals(team) if not played else None
+        # Offense: no games -> honest dash + labelled last-season read,
+        # never a fabricated 0.00.
         lay = _tile(grid, "Offense", 0, 0)
-        _big(lay, f"{gf / tgp:.2f}")
-        _line(lay, "goals per game", dim=True)
-        _line(lay, f"{gf} goals in {sk['tgp_raw']} team games", dim=True)
-        if shots:
-            _line(lay, f"{shots / tgp:.1f} shots/game — "
-                       f"{gf / shots * 100:.1f}% shooting")
+        if played:
+            _big(lay, f"{gf / tgp:.2f}")
+            _line(lay, "goals per game", dim=True)
+            _line(lay, f"{gf} goals in {sk['tgp_raw']} team games",
+                  dim=True)
+            if shots:
+                _line(lay, f"{shots / tgp:.1f} shots/game — "
+                           f"{gf / shots * 100:.1f}% shooting")
+        else:
+            _big(lay, "—")
+            _line(lay, "no games yet this season", dim=True)
+            if ls and ls["gf"]:
+                _line(lay, f"LS: this roster scored {ls['gf']} goals "
+                           f"last season")
+            else:
+                _line(lay, "no last-season scoring on file", dim=True)
 
-        # Defense (mainline formula)
+        # Defense (same honesty rule)
         lay = _tile(grid, "Defense", 0, 1)
-        _big(lay, f"{gt['ga'] / tgp:.2f}")
-        _line(lay, "goals against per game", dim=True)
-        _line(lay, f"{gt['ga']} allowed in {sk['tgp_raw']} team games", dim=True)
-        if gt["sa"]:
-            _line(lay, f"{gt['sa'] / tgp:.1f} shots against/game — "
-                       f"{gt['sv'] / gt['sa'] * 100:.1f}% team save%")
+        if played:
+            _big(lay, f"{gt['ga'] / tgp:.2f}")
+            _line(lay, "goals against per game", dim=True)
+            _line(lay, f"{gt['ga']} allowed in {sk['tgp_raw']} "
+                       "team games", dim=True)
+            if gt["sa"]:
+                _line(lay, f"{gt['sa'] / tgp:.1f} shots against/game — "
+                           f"{gt['sv'] / gt['sa'] * 100:.1f}% team save%")
+        else:
+            _big(lay, "—")
+            _line(lay, "no games yet this season", dim=True)
+            if ls and ls["goalies"]:
+                for p, g_ls in ls["goalies"][:2]:
+                    sv = (f"{g_ls['sv_pct']:.3f}".lstrip("0")
+                          if g_ls.get("sv_pct") else "—")
+                    _line(lay, f"LS {safe_call(lambda: p.full_name, '?', context='team_analytics/ls_goalie')}: "
+                               f"{g_ls['w']}W · {sv} SV%")
+            else:
+                _line(lay, "no last-season goalie line on file",
+                      dim=True)
 
         # Special teams
         lay = _tile(grid, "Special Teams", 0, 2)
@@ -501,6 +577,9 @@ class TeamAnalyticsScreen(BaseScreen):
             pos = _pos_value(p)
             pos_goals[pos] = pos_goals.get(pos, 0) + \
                 safe_call(lambda: int(p.stats.goals or 0), 0, context="team_analytics/get_goals")
+        if not played and ls and ls["by_pos"]:
+            _line(lay, "last season's goals by position (LS)", dim=True)
+            pos_goals = ls["by_pos"]
         total = max(1, sum(pos_goals.values()))
         for pos in ("C", "LW", "RW", "LD", "RD"):
             gls = pos_goals.get(pos, 0)
@@ -509,8 +588,9 @@ class TeamAnalyticsScreen(BaseScreen):
 
         # Discipline (mainline formula)
         lay = _tile(grid, "Discipline", 1, 2)
-        _big(lay, f"{pim / tgp:.1f}")
-        _line(lay, "PIM per game", dim=True)
+        _big(lay, f"{pim / tgp:.1f}" if played else "—")
+        _line(lay, "PIM per game" if played
+              else "no games yet — nothing to discipline", dim=True)
         roster = safe_call(lambda: list(team.roster), [], context="team_analytics/load_roster") or []
         offenders = sorted(
             roster,
@@ -539,7 +619,15 @@ class TeamAnalyticsScreen(BaseScreen):
             fname = safe_call(lambda: p.full_name, "?", context="team_analytics/get_player_name") or "?"
             _line(lay, f"{fname}: {g}G {a}A ({pts / gp:.2f} P/GP)")
             shown += 1
-        if not shown:
+        if not shown and ls and ls["scorers"]:
+            _line(lay, "Last season's leaders on this roster (LS):",
+                  dim=True)
+            for pts, p, p_ls in ls["scorers"][:5]:
+                fname = safe_call(lambda: p.full_name, "?",
+                                  context="team_analytics/ls_scorer")
+                _line(lay, f"{fname}: {p_ls['g']}G {p_ls['a']}A "
+                           f"({pts} pts in {p_ls['gp']} GP)")
+        elif not shown:
             _line(lay, "No points recorded yet", dim=True)
 
     # -- league comparison ----------------------------------------------
@@ -583,7 +671,23 @@ class TeamAnalyticsScreen(BaseScreen):
         ]
         if not rows:
             _line(page.layout(), "No league games played yet — "
-                                 "comparison unlocks once the season starts.", dim=True)
+                                 "comparison unlocks once the season "
+                                 "starts. Your first fixtures:", dim=True)
+            for d, fx in _upcoming(game, my_name, 6):
+                _line(page.layout(), f"{d}  {fx}" if d else fx)
+            div = safe_call(lambda: team.division, "",
+                            context="team_analytics/division") or ""
+            rivals = [safe_call(lambda: t.team_name, "?",
+                                context="team_analytics/rival")
+                      for t in teams
+                      if div and (safe_call(lambda: t.division, "",
+                                            context="team_analytics/rival_div") or "") == div
+                      and safe_call(lambda: t.team_name, "",
+                                    context="team_analytics/rival_name") != my_name]
+            if rivals:
+                _line(page.layout(),
+                      f"{div} Division rivals: " + ", ".join(rivals),
+                      dim=True)
             page.layout().addStretch()
             return
 
@@ -676,7 +780,15 @@ class TeamAnalyticsScreen(BaseScreen):
         def line_card(lay, label, pls):
             g = sum(safe_call(lambda: int(p.stats.goals or 0), 0, context="team_analytics/get_goals") for p in pls)
             a = sum(safe_call(lambda: int(p.stats.assists or 0), 0, context="team_analytics/get_assists") for p in pls)
-            _big(lay, f"{g}G · {a}A · {g + a}P")
+            if g + a:
+                _big(lay, f"{g}G · {a}A · {g + a}P")
+            else:
+                from .base import last_season_line
+                ls_pts = sum((last_season_line(p) or {}).get("pts", 0)
+                             for p in pls)
+                _big(lay, f"LS {ls_pts}P" if ls_pts else "—")
+                _line(lay, "combined last-season points" if ls_pts
+                      else "no production on file yet", dim=True)
             _line(lay, label, dim=True)
             for p in pls:
                 fname = safe_call(lambda: p.full_name, "?", context="team_analytics/get_player_name") or "?"
@@ -719,7 +831,10 @@ class TeamAnalyticsScreen(BaseScreen):
 
         if not games:
             _line(page.layout(), "No games played yet this season — "
-                                 "trends appear after the first game.", dim=True)
+                                 "trends appear after the first game. "
+                                 "Coming up:", dim=True)
+            for d, fx in _upcoming(game, name, 8):
+                _line(page.layout(), f"{d}  {fx}" if d else fx)
             page.layout().addStretch()
             return
 

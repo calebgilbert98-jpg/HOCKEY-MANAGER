@@ -8,7 +8,8 @@ logic: best = green, worst = red, ties get no highlight.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
     QListWidgetItem, QTableWidget, QTableWidgetItem, QFrame, QPushButton,
-    QScrollArea, QAbstractItemView, QMessageBox,
+    QScrollArea, QAbstractItemView, QMessageBox, QHeaderView,
+    QGridLayout,
 )
 from PySide6.QtCore import Qt, QTimer
 
@@ -128,7 +129,7 @@ NEUTRAL_STYLE = "QFrame { border: 2px solid transparent; border-radius: 6px; }"
 
 def _compact_bar(value):
     """AttributeBar without the name label (labels live in column 0)."""
-    bar = AttributeBar("", value)
+    bar = AttributeBar("", value, card=True)
     lay = bar.layout()
     if lay is not None and lay.count() >= 1:
         w = lay.itemAt(0).widget()
@@ -283,6 +284,14 @@ class CompareScreen(BaseScreen):
         self._layout.addWidget(self._empty_panels, 1)
         self._render_suggestions()
 
+        # verdict strip (category wins + biggest gaps, derived live)
+        self._verdict = QLabel("")
+        self._verdict.setWordWrap(True)
+        self._verdict.setObjectName("tile")
+        style_text(self._verdict, "text_soft", 13, 600)
+        self._verdict.hide()
+        self._layout.addWidget(self._verdict)
+
         # comparison table
         self._table = QTableWidget()
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -338,12 +347,18 @@ class CompareScreen(BaseScreen):
         if not sugg:
             self._suggest_layout.addWidget(
                 QLabel("Add players above to start comparing."))
-        for label, players in sugg:
+        grid = QGridLayout()
+        grid.setSpacing(10)
+        for i, (label, players) in enumerate(sugg):
             btn = QPushButton(label)
             btn.setCursor(Qt.PointingHandCursor)
+            btn.setMinimumHeight(52)
             btn.clicked.connect(
                 lambda _c=False, ps=list(players): self.set_players(ps))
-            self._suggest_layout.addWidget(btn)
+            grid.addWidget(btn, i // 2, i % 2)
+        for c in range(2):
+            grid.setColumnStretch(c, 1)
+        self._suggest_layout.addLayout(grid)
         # Individual quick-add chips for the club's best.
         team = self._user_team()
         roster = sorted(list(getattr(team, "roster", []) or [])
@@ -352,8 +367,9 @@ class CompareScreen(BaseScreen):
             lab = QLabel("Or click a player to add them:")
             style_text(lab, "muted", 12)
             self._suggest_layout.addWidget(lab)
-            row = QHBoxLayout()
-            for p in roster[:6]:
+            row = QGridLayout()
+            row.setSpacing(8)
+            for _i, p in enumerate(roster[:12]):
                 chip = QPushButton(
                     f"{p.full_name} · {player_pos(p)} · "
                     f"{self._overall(p)} OVR")
@@ -361,8 +377,10 @@ class CompareScreen(BaseScreen):
                 chip.setCursor(Qt.PointingHandCursor)
                 chip.clicked.connect(
                     lambda _c=False, q=p: self._add_player(q))
-                row.addWidget(chip)
-            row.addStretch()
+                chip.setMinimumHeight(40)
+                row.addWidget(chip, _i // 4, _i % 4)
+            for _c in range(4):
+                row.setColumnStretch(_c, 1)
             self._suggest_layout.addLayout(row)
         # Fill the empty state with the club's own boards instead
         # of a void under the chips (footage).
@@ -370,12 +388,9 @@ class CompareScreen(BaseScreen):
             from .base import empty_state_panels
             panels = empty_state_panels(
                 self.game, "Or start from your best:", context="compare")
-            panels.setMaximumHeight(360)
-            self._suggest_layout.addWidget(panels)
+            self._suggest_layout.addWidget(panels, 1)
         except Exception:
             pass
-        self._suggest_layout.addStretch()
-
     def _add_player(self, p):
         if p in self._players or len(self._players) >= self.MAX_PLAYERS:
             return
@@ -618,19 +633,61 @@ class CompareScreen(BaseScreen):
         for gname, fields in lists:
             rows = []
             for label, field in fields:
-                val = safe_call(lambda: getattr(p, field, None), context="compare/_player_data")
-                if val is None and field in ("offensive_positioning",
-                                             "defensive_positioning"):
-                    val = safe_call(lambda: getattr(p, "positioning", None), context="compare/_player_data")
+                # Fog: scout belief for other clubs, exact for own.
+                # Raw getattr here leaked sealed attributes.
+                val = safe_call(
+                    lambda f=field: __import__(
+                        "scouting_profiles").displayed_attribute(
+                            p, f, self._user_team()),
+                    None, context="compare/_player_data")
                 if val is None:
                     continue
                 rows.append((label, int(_to100(val))))
             attr_groups.append({"name": gname, "rows": rows})
 
+        grades = [float(g) for g in (safe_call(
+            lambda: list(getattr(p, "recent_game_grades", []) or []), [],
+            context="compare/_player_data") or [])
+            if isinstance(g, (int, float))]
+        profile = [
+            {"key": "AGE", "label": "Age", "display": str(age),
+             "numval": age, "higher_better": False, "bar": False},
+            {"key": "OVR", "label": "Overall (belief)",
+             "display": str(self._overall(p)),
+             "numval": self._overall(p), "higher_better": True,
+             "bar": True},
+            {"key": "FORM", "label": "Form (last 10 grades)",
+             "display": (f"{sum(grades[-10:]) / len(grades[-10:]):.0f}"
+                         if grades else "—"),
+             "numval": (sum(grades[-10:]) / len(grades[-10:])
+                        if grades else None),
+             "higher_better": True, "bar": bool(grades)},
+            {"key": "HEIGHT", "label": "Height",
+             "display": str(safe_call(lambda: getattr(p, "height", "—"),
+                                      "—", context="compare/_player_data")),
+             "numval": None, "higher_better": True, "bar": False},
+            {"key": "WEIGHT", "label": "Weight",
+             "display": (f"{p.weight} lb" if safe_call(
+                 lambda: getattr(p, "weight", None), None,
+                 context="compare/_player_data") else "—"),
+             "numval": safe_call(lambda: getattr(p, "weight", None),
+                                 None, context="compare/_player_data"),
+             "higher_better": True, "bar": False},
+            {"key": "HAND", "label": "Shoots",
+             "display": str(safe_call(
+                 lambda: getattr(p, "handedness", "—"), "—",
+                 context="compare/_player_data")),
+             "numval": None, "higher_better": True, "bar": False},
+            {"key": "DRAFT", "label": "Drafted",
+             "display": (f"{getattr(p, 'draft_year', '')} "
+                         f"{getattr(p, 'draft_position', '')}".strip()
+                         or "—"),
+             "numval": None, "higher_better": True, "bar": False},
+        ]
         return {"obj": p, "name": str(name), "team": team_name,
                 "position": pos, "age": age, "overall": self._overall(p),
                 "is_goalie": goalie, "stats": stats, "contract": contract,
-                "attr_groups": attr_groups}
+                "profile": profile, "attr_groups": attr_groups}
 
     # ------------------------------------------------------------------
     # table
@@ -645,12 +702,14 @@ class CompareScreen(BaseScreen):
         n = len(datas)
         if n < 2:
             self._table.hide()
+            self._verdict.hide()
             self._empty.show()
             self._empty_panels.show()
             return
         self._empty.hide()
         self._empty_panels.hide()
         self._table.show()
+        self._verdict.show()
 
         # Build unified row list:
         # ("section", title) | ("row", label, [cellspec...])
@@ -665,6 +724,13 @@ class CompareScreen(BaseScreen):
                                        "higher_better": True, "bar": False})
             return cells
 
+        rows.append(("section", "Profile & Form"))
+        for key in ("AGE", "OVR", "FORM", "HEIGHT", "WEIGHT", "HAND",
+                    "DRAFT"):
+            label = next((s_["label"] for d in datas
+                          for s_ in d.get("profile", [])
+                          if s_["key"] == key), key)
+            rows.append(("row", label, _cells_for(key, "profile")))
         rows.append(("section", getattr(self, "_stats_label", "Season Stats")))
         stat_labels = {}
         for d in datas:
@@ -711,6 +777,7 @@ class CompareScreen(BaseScreen):
                                   "bar": val is not None})
                 rows.append(("row", label, cells))
 
+        self._update_verdict(datas, rows)
         t = self._table
         t.setSortingEnabled(False)
         t.clear()
@@ -720,15 +787,15 @@ class CompareScreen(BaseScreen):
         t.horizontalHeader().setStretchLastSection(False)
         t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         t.setVerticalScrollMode(t.__class__.ScrollMode.ScrollPerPixel)
-        viewport = max(560, t.viewport().width() or self.width() - 40)
-        # Player columns fill the table (footage: matchup table
-        # ended at half width, right half void -- PLAYER headers
-        # hit the name-column cap in distribute_column_widths).
-        label_w = 220
-        each = max(180, (viewport - label_w) // max(1, n))
-        widths = [label_w] + [each] * n
-        for c, w in enumerate(widths):
-            t.setColumnWidth(c, w)
+        # Player columns stretch to fill whatever width the screen
+        # actually has (the old fixed-width math ran while the
+        # table was hidden, so a 2-player compare ended at half
+        # width with a void on the right).
+        hdr = t.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.Interactive)
+        t.setColumnWidth(0, 240)
+        for c in range(1, n + 1):
+            hdr.setSectionResizeMode(c, QHeaderView.Stretch)
 
         # header row (row 0): player cards
         for c, d in enumerate(datas, start=1):
@@ -811,3 +878,39 @@ class CompareScreen(BaseScreen):
                     t.setItem(r, c, item)
                     if t.rowHeight(r) < 24:
                         t.setRowHeight(r, 24)
+
+
+    def _update_verdict(self, datas, rows):
+        wins = [0] * len(datas)
+        gaps = []
+        for row in rows:
+            if row[0] != "row":
+                continue
+            _tag, label, cells = row
+            vals = [(i, c["numval"]) for i, c in enumerate(cells)
+                    if isinstance(c.get("numval"), (int, float))]
+            if len(vals) < 2:
+                continue
+            hb = cells[0]["higher_better"]
+            best = (max if hb else min)(v for _i, v in vals)
+            worst = (min if hb else max)(v for _i, v in vals)
+            if best == worst:
+                continue
+            for i, v in vals:
+                if v == best:
+                    wins[i] += 1
+            if cells[0].get("bar"):
+                bi = next(i for i, v in vals if v == best)
+                gaps.append((abs(best - worst), label,
+                             datas[bi]["name"], best, worst))
+        gaps.sort(reverse=True)
+        parts = [f"<b>{d['name']}</b> wins {wins[i]} row(s)"
+                 for i, d in enumerate(datas)]
+        text = "VERDICT — " + " · ".join(parts) + "."
+        if gaps:
+            text += " Biggest gaps: " + "; ".join(
+                f"{label} ({name} {best:.0f} vs {worst:.0f})"
+                for _g, label, name, best, worst in gaps[:3]) + "."
+        text += (" Attributes are scout belief for other clubs, "
+                 "exact for your own.")
+        self._verdict.setText(text)

@@ -291,6 +291,23 @@ class AwardsCeremonyScreen(BaseScreen):
             self._render_empty("No league data.")
             return
         self._season = _season_label(league)
+        # No staged finalists before the season ends: an empty
+        # "finalists are…" stage is a void, and inventing finalists
+        # mid-season would be fake. Show the honest watch instead.
+        teams_gp = sum(int(getattr(t, "wins", 0) or 0)
+                       + int(getattr(t, "losses", 0) or 0)
+                       + int(getattr(t, "ot_losses", 0) or 0)
+                       for t in (getattr(league, "teams", None) or []))
+        sched = [g for g in (getattr(league, "schedule", None) or [])
+                 if isinstance(g, dict) and not g.get("preseason")
+                 and not g.get("playoff")
+                 and g.get("league", "NHL") == "NHL"]
+        season_over = bool(sched) and all(
+            g.get("home_score") is not None for g in sched)
+        if not season_over:
+            self._script = []
+            self._render_watch(teams_gp)
+            return
         # Beta9 perf: ceremony script recomputed every refresh
         # (~2s: every award race over every roster player). Cache
         # keyed on everything the races read that sim/trades change:
@@ -324,6 +341,51 @@ class AwardsCeremonyScreen(BaseScreen):
                 "No awards to present yet — the ceremony follows the season.")
             return
         self._render_step()
+
+    def _render_watch(self, teams_gp):
+        """Pre-ceremony: trophies + your LS candidates + live race
+        note. Real data, labelled, no fake finalists."""
+        self._kicker.setText(
+            f"NHL AWARDS {self._season}" if self._season
+            else "NHL AWARDS")
+        self._progress.setText(
+            "Ceremony at season's end" if teams_gp else
+            "Ceremony at season's end — no games played yet")
+        self._dots.setText("")
+        self._trophy.setText("The trophies on the table")
+        self._flavor.setText(
+            "Finalists are voted after the season. Until then, "
+            "these are your club's candidates on last season's "
+            "evidence (LS).")
+        self._clear_body()
+        from .base import empty_state_panels, last_season_line, user_team
+        team = user_team(self.game)
+        roster = list(getattr(team, "roster", None) or []) if team else []
+        ls_rows = []
+        for p in roster:
+            ls = last_season_line(p)
+            pos = str(getattr(getattr(p, "primary_position", None),
+                              "value", "") or "")
+            if ls and pos != "G":
+                ls_rows.append((ls["pts"], p, ls, pos))
+        ls_rows.sort(key=lambda x: -x[0])
+        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
+                 f"LS {ls['g']}G {ls['a']}A · {pts} PTS")
+                for pts, p, ls, pos in ls_rows[:6]] or \
+            [("No prior season on file", "candidates emerge in-season")]
+        trophies = [("Hart", "league MVP"), ("Art Ross", "most points"),
+                    ("Rocket Richard", "most goals"),
+                    ("Norris", "best defenceman"),
+                    ("Vezina", "best goaltender"),
+                    ("Calder", "best rookie"),
+                    ("Jack Adams", "coach of the year")]
+        self._body_layout.addWidget(empty_state_panels(
+            self.game, "", panels=[
+                ("Your candidates (LS)", prod),
+                ("Trophies", trophies)]))
+        self._reveal_btn.setVisible(False)
+        self._next_btn.setVisible(False)
+        self._all_btn.setVisible(False)
 
     # -- rendering ----------------------------------------------------
     def _clear_body(self):

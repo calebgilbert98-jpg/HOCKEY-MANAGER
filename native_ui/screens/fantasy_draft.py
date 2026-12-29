@@ -1227,7 +1227,14 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_roster.clicked.connect(lambda: self._navigate("roster"))
         self._btn_roster.setVisible(False)
         self._layout.addWidget(self._btn_roster)
-        self._layout.addStretch()  # pending screen: content top, not stretched
+        # Idle/pending/complete fill: rebuilt in refresh, stretches to
+        # the bottom (was a status tile over a full-screen void).
+        self._idle_host = QWidget()
+        self._idle_lay = QVBoxLayout(self._idle_host)
+        self._idle_lay.setContentsMargins(0, 0, 0, 0)
+        self._idle_lay.setSpacing(8)
+        self._idle_sig = None
+        self._layout.addWidget(self._idle_host, 1)
 
         # Poll every 2s while the draft is active and it is NOT the
         # user's pick (AI picks stream in live); stops on the user's turn.
@@ -1287,6 +1294,143 @@ class FantasyDraftScreen(BaseScreen):
         except Exception:
             pass
 
+
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
+            ll.setWordWrap(True); ll.setMinimumHeight(28)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right))
+                style_text(rl, "text_strong", 14, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _render_idle(self, st):
+        """Pending / not-pending / complete: honest state + the league
+        as it stands (core, scarcity, projected order, pool top)."""
+        from .base import (context_panels, soul_hero, team_accent,
+                           top_player_rows, league_best_rows)
+        mode = ("complete" if (st.get("completed") or st.get("complete"))
+                else "pending" if (st.get("pending") or st.get("active"))
+                else "none")
+        gm = _resolve_gm(self.game)
+        team = _user_team(self.game)
+        roster = list(getattr(team, "roster", []) or []) if team else []
+        sig = (mode, getattr(team, "team_name", ""), len(roster),
+               str(getattr(gm, "current_date", "")))
+        if sig == self._idle_sig and self._idle_lay.count():
+            self._idle_host.setVisible(True)
+            return
+        self._idle_sig = sig
+        clear_layout(self._idle_lay)
+        self._idle_host.setVisible(True)
+        self._status_wrap.setVisible(False)  # hero carries the state
+        accent = team_accent(self.game)
+        league = getattr(gm, "league", None) or getattr(
+            self.game, "league", None)
+        teams = list(getattr(league, "teams", []) or [])
+        pool_n = sum(len(getattr(t, "roster", []) or []) for t in teams)
+        if mode == "pending":
+            title = "Fantasy draft pending — your league, redistributed"
+            sub = ("Begin above when ready. Every roster empties into "
+                   "one pool and snakes back out over 40 rounds.")
+        elif mode == "complete":
+            title = "Fantasy draft complete"
+            sub = ("Rosters have been redistributed. Review your new "
+                   "club, set lines, and check the recap.")
+        else:
+            title = "No fantasy draft is pending"
+            sub = ("This career started with real rosters. A fantasy "
+                   "draft is chosen at new-game setup — it empties "
+                   "every roster into one pool and redistributes "
+                   "snake-style over 40 rounds (1,280 picks).")
+        self._idle_lay.addWidget(soul_hero(title, sub, [
+            ("Clubs", str(len(teams)) if teams else "—"),
+            ("Players in pool", str(pool_n) if pool_n else "—"),
+            ("Rounds · picks", "40 · 1,280"),
+            ("Your roster now", f"{len(roster)} players"),
+        ], accent))
+        ctx = context_panels(self.game, context="fantasy")
+        how_rows = [
+            ("Order", "snake — reverses each round"),
+            ("Pace", "pauses on every pick"),
+            ("Next Pick", "watch one AI pick land"),
+            ("Sim to My Pick", "jump to your turn"),
+            ("Sim Rest", "finish the draft"),
+            ("Queue", "line up targets"),
+            ("Assistant GM", "needs-based advice"),
+            ("Projected lines", "update every pick"),
+            ("Pick trades", "in the draft room"),
+            ("Safety checkpoint", "taken before Begin"),
+            ("Cap", "committed salary tracked live"),
+            ("Recap", "graded when done"),
+        ]
+        panels = [
+            ("Your core today", top_player_rows(self.game, 12)),
+            ("League's best (would headline the pool)",
+             league_best_rows(self.game, 12)),
+            ("How it runs", how_rows),
+            ("Positional scarcity on your roster",
+             (list(ctx[1][1]) if len(ctx) > 1 else []) + [
+                 ("Draft quotas (40 rds)", "F / D / G tracked live"),
+                 ("Snake order", "reverses every round"),
+                 ("First overall", "best player in pool"),
+                 ("Your first pick", "set by draft order"),
+                 ("Cap committed", "tracked per pick"),
+                 ("Goalies go early", "scarcest pool"),
+             ]),
+            ("Farm + pipeline that stays yours",
+             top_player_rows(self.game, 12, pool="ahl_roster")),
+            ("Next steps", [
+                ("Pending draft", "Begin above" if mode == "pending"
+                 else "none pending"),
+                ("New career", "tick Fantasy Draft at setup"),
+                ("Roster", "review your club now"),
+                ("Lines", "set combinations"),
+                ("Draft recap", "past drafts, graded"),
+                ("Entry draft", "June 23–25"),
+                ("Trade Center", "reshape without a redraft"),
+                ("Free Agents", "fill holes today"),
+                ("Scouting", "know the league's talent"),
+                ("Standings", "projected order"),
+                ("Hub", "back to the season"),
+                ("Multiplayer", "fantasy draft with friends"),
+            ]),
+        ]
+        grid = QGridLayout(); grid.setSpacing(8)
+        for i, (t, rows) in enumerate(panels):
+            grid.addWidget(self._dense_panel(t, rows, accent),
+                           i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        grid.setRowStretch(0, 1); grid.setRowStretch(1, 1)
+        self._idle_lay.addLayout(grid, 1)
+        btns = QHBoxLayout(); btns.setSpacing(8)
+        for label, target in (("Roster →", "roster"),
+                              ("Lines →", "lines"),
+                              ("Draft recap →", "draft_recap"),
+                              ("Hub →", "hub")):
+            b = QPushButton(label)
+            b.clicked.connect(
+                lambda _=False, t=target: self._navigate(t))
+            btns.addWidget(b)
+        btns.addStretch()
+        self._idle_lay.addLayout(btns)
+
     # ------------------------------------------------------------------
     # refresh / render
     # ------------------------------------------------------------------
@@ -1307,6 +1451,7 @@ class FantasyDraftScreen(BaseScreen):
                     combo.blockSignals(True); combo.setCurrentIndex(idx); combo.blockSignals(False)
 
         if not st.get("active"):
+            self._render_idle(st)
             self._begin_wrap.setVisible(bool(st.get("pending")))
             self._split.setVisible(False)
             self._count_lbl.setText("")
@@ -1329,6 +1474,7 @@ class FantasyDraftScreen(BaseScreen):
             return
 
         if not st.get("started"):
+            self._render_idle(st)
             self._begin_wrap.setVisible(True)
             self._split.setVisible(False)
             self._count_lbl.setText("")
@@ -1338,6 +1484,7 @@ class FantasyDraftScreen(BaseScreen):
             return
 
         if st.get("complete"):
+            self._render_idle(st)
             self._begin_wrap.setVisible(False)
             self._split.setVisible(False)
             self._count_lbl.setText("")
@@ -1349,6 +1496,8 @@ class FantasyDraftScreen(BaseScreen):
             return
 
         # Active draft.
+        self._status_wrap.setVisible(True)
+        self._idle_host.setVisible(False)
         self._begin_wrap.setVisible(False)
         self._split.setVisible(True)
         cur = st.get("current") or {}

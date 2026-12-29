@@ -689,10 +689,23 @@ class StatsScreen(BaseScreen):
             self._sub_pages[key] = pg
         self._leader_tabs.currentChanged.connect(self._on_leader_tab)
 
+    _LEADER_KEYS = ["scoring", "advanced", "goaltending", "breakout",
+                    "rookies", "awards", "milestones"]
+    _NHLREC_KEYS = ["season", "career", "team", "special", "chase",
+                    "achievements"]
+
     def _on_leader_tab(self, idx):
-        key = ["scoring", "advanced", "goaltending", "breakout", "rookies",
-               "awards", "milestones"][idx]
-        self.ltab = key
+        if not 0 <= idx < len(self._LEADER_KEYS):
+            return
+        self.ltab = self._LEADER_KEYS[idx]
+        # Keep the widget and the model in lockstep even when this
+        # is driven programmatically: a desynced ltab/currentIndex
+        # pair is how a tab click could land on a page that was
+        # never rendered (retained-key skip) and look dead.
+        if self._leader_tabs.currentIndex() != idx:
+            self._leader_tabs.blockSignals(True)
+            self._leader_tabs.setCurrentIndex(idx)
+            self._leader_tabs.blockSignals(False)
         self._render_nhl()
         self._dirty_tabs.discard(0)
 
@@ -732,7 +745,8 @@ class StatsScreen(BaseScreen):
         self._fp = _state_fingerprint(self.game)
         key = (self._fp, self._subkey(0))
         if self._rendered_key.get(self._page_id(0)) == key and \
-                getattr(self, "_leader_pairs", None) is not None:
+                getattr(self, "_leader_pairs", None) is not None and \
+                self._sub_pages[self.ltab].layout().count() > 0:
             return
         # One league-roster scan per render: combo + filtered pairs
         # previously each rescanned all 32 rosters. Reuse the pairs
@@ -1030,8 +1044,18 @@ class StatsScreen(BaseScreen):
             import advanced_metrics as am
         except Exception:
             am = None
+        # A leftover skater Pos filter (F/D) must not empty this
+        # tab: goaltending is goalies by definition, so the Pos
+        # pill does not apply here (Team / Min GP still do).  An
+        # empty table under a highlighted Goaltending tab read as
+        # "the tab does not switch".
+        pairs = getattr(self, "_leader_pairs", None)
+        if pairs is None:
+            pairs, _ = _leader_players(self.game)
+        pairs = _apply_leader_filters(pairs, "All", self.fmin_gp,
+                                      self.fteam)
         ranked = []
-        for p, tname in self._filtered_pairs():
+        for p, tname in pairs:
             if not _is_goalie(p):
                 continue
             gsax = 0.0
@@ -1055,6 +1079,22 @@ class StatsScreen(BaseScreen):
             if am is not None:
                 r["gsax"] = gsax
             rows.append(r)
+        # Preseason: nobody has a current-season line yet.  Show
+        # last season's qualified goalies, labelled, instead of a
+        # 50-row table of zeroes (same contract as Scoring).
+        suffix = ""
+        if rows and not any(r["gp"] > 0 for r in rows):
+            _sc, _gl, last_goalies = last_season_leaders(pairs)
+            if last_goalies:
+                rows = [dict(r, gsax=None) for r in last_goalies]
+                suffix = " — Last Season"
+        if not rows:
+            pg.layout().addWidget(self._empty(
+                "No goalies match the current filters "
+                "(Team: %s · Min GP: %s). Clear the Team filter or "
+                "lower Min GP to see goaltending leaders."
+                % (self.fteam, self.fmin_gp)))
+            return
         t = self._make_table([])
         self._fill_player_table(t, rows,
                                [("gp", "GP", lambda r: str(r["gp"])),
@@ -1062,10 +1102,13 @@ class StatsScreen(BaseScreen):
                                 ("sv_pct", "SV%",
                                  lambda r: f"{r['sv_pct']:.3f}"),
                                 ("gaa", "GAA", lambda r: f"{r['gaa']:.2f}"),
-                                ("gsax", "GSAx", lambda r: f"{r.get('gsax', 0):.1f}"),
+                                ("gsax", "GSAx",
+                                 lambda r: "—" if r.get("gsax") is None
+                                 else f"{r['gsax']:.1f}"),
                                 ("so", "SO", lambda r: str(r["so"])),
                                 ("sa", "SA", lambda r: str(r["sa"]))])
-        pg.layout().addWidget(self._card("Goaltending Leaders · Traditional + GSAx", t))
+        pg.layout().addWidget(self._card(
+            "Goaltending Leaders · Traditional + GSAx" + suffix, t))
 
     def _render_breakout(self, pg):
         try:
@@ -1708,8 +1751,13 @@ class StatsScreen(BaseScreen):
         self._nhlrec_tabs.currentChanged.connect(self._on_nhlrec_tab)
 
     def _on_nhlrec_tab(self, idx):
-        self.rtab = ["season", "career", "team", "special", "chase",
-                     "achievements"][idx]
+        if not 0 <= idx < len(self._NHLREC_KEYS):
+            return
+        self.rtab = self._NHLREC_KEYS[idx]
+        if self._nhlrec_tabs.currentIndex() != idx:
+            self._nhlrec_tabs.blockSignals(True)
+            self._nhlrec_tabs.setCurrentIndex(idx)
+            self._nhlrec_tabs.blockSignals(False)
         self._render_nhl_records()
         self._dirty_tabs.discard(3)
 
@@ -1842,7 +1890,8 @@ class StatsScreen(BaseScreen):
     def _render_nhl_records(self):
         self._fp = _state_fingerprint(self.game)
         key = (self._fp, self._subkey(3))
-        if self._rendered_key.get(self._page_id(3)) == key:
+        if self._rendered_key.get(self._page_id(3)) == key and \
+                self._nhlrec_pages[self.rtab].layout().count() > 0:
             return
         data = self._nhl_records_payload()
         pg = self._nhlrec_pages[self.rtab]
@@ -1949,8 +1998,15 @@ class StatsScreen(BaseScreen):
             label = {"season": "Season Records", "career": "Career Records",
                      "team": "Team Records",
                      "special": "Special Records"}[self.rtab]
-            pg.layout().addWidget(self._card(
-                f"{label} · {data.get('total', 0)} official records", t))
+            if rows:
+                pg.layout().addWidget(self._card(
+                    f"{label} · {data.get('total', 0)} official records", t))
+            else:
+                # An empty table under a highlighted tab reads as
+                # "not switching"; name the book and the truth.
+                pg.layout().addWidget(self._empty(
+                    f"No {label.lower()} on file yet — this book "
+                    "fills as seasons complete and records are set."))
 
         self._rendered_key[self._page_id(3)] = key
 
@@ -2076,5 +2132,18 @@ class StatsScreen(BaseScreen):
     # -- refresh -----------------------------------------------------------------
 
     def refresh(self):
+        # The visible sub-tab is the truth: re-sync the model keys
+        # from the widgets so a refresh can never render (and mark
+        # rendered) a different sub-page than the one on screen.
+        try:
+            self.ltab = self._LEADER_KEYS[
+                self._leader_tabs.currentIndex()]
+        except Exception:
+            pass
+        try:
+            self.rtab = self._NHLREC_KEYS[
+                self._nhlrec_tabs.currentIndex()]
+        except Exception:
+            pass
         self._dirty_tabs = set(range(5))
         self._render_tab(self.tabs.currentIndex())

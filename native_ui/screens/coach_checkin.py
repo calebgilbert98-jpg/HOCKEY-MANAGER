@@ -353,9 +353,28 @@ class CoachCheckinScreen(BaseScreen):
             state["pending"] = bool(m.is_checkin_pending(team))
         except Exception:
             pass
+        # Fill the room's real state either way -- the not-due screen
+        # shows coach/trust/mandate/progress, not generic filler.
+        coach = self._head_coach(team, m)
+        state["coach_name"] = _coach_name(coach)
+        state["coach_trust"] = safe_call(
+            lambda: round(float(getattr(coach, "gm_trust", 70) or 70)),
+            70, context="coach_checkin/coach_trust_idle")
+        state["game"] = safe_call(lambda: m.team_games_played(team), 0,
+                                  context="coach_checkin/games_idle")
+        mandate = safe_call(lambda: m.get_active_mandate(team), {},
+                            context="coach_checkin/mandate_idle") or {}
+        state["mandate"] = str(mandate.get("expectation", "") or "")
+        state["history"] = list(mandate.get("checkins", None) or
+                                mandate.get("history", None) or [])
         if not state["pending"]:
-            state["message"] = ("No check-in is due right now. The next one "
-                                "is armed after games ~20, ~40 and ~60.")
+            nxt = next((g for g in (20, 40, 60)
+                        if state["game"] < g), None)
+            state["message"] = (
+                "No check-in is due right now."
+                + (f" The next one arms around game {nxt} "
+                   f"({state['game']} played)." if nxt else
+                   " All three quarterly check-ins are behind you."))
             return state
         q = safe_call(lambda: m.get_pending_quarter(team), context="coach_checkin/pending_quarter")
         state["quarter"] = q
@@ -575,8 +594,28 @@ class CoachCheckinScreen(BaseScreen):
             self._splitter.hide()
             from .base import clear_layout as _cl, empty_state_panels
             _cl(self._empty_panels_lay)
+            _cl_rows = [
+                ("Head coach", s["coach_name"]),
+                ("Coach trust", f"{s['coach_trust']}/100"),
+                ("Games played", str(s["game"])),
+                ("Mandate", s["mandate"] or "not set yet"),
+                ("Check-ins done", str(len(s.get("history") or []))),
+            ]
+            _hist_rows = []
+            for h in (s.get("history") or [])[-6:]:
+                if isinstance(h, dict):
+                    _hist_rows.append((
+                        str(h.get("quarter_label") or h.get("quarter")
+                            or "Check-in"),
+                        ", ".join(str(t) for t in
+                                  (h.get("topics") or [])) or "recorded"))
+            if not _hist_rows:
+                _hist_rows = [("None yet",
+                               "first one arms around game 20")]
             self._empty_panels_lay.addWidget(empty_state_panels(
-                self.game, "While you wait — the club at a glance:"))
+                self.game, "The room as it stands:",
+                panels=[("You and the coach", _cl_rows),
+                        ("Past check-ins", _hist_rows)]))
             self._empty_panels_host.show()
             return
         self._empty.hide()

@@ -620,6 +620,53 @@ class MoraleScreen(BaseScreen):
         except Exception:
             return None, None, None
 
+    def _room_summary_text(self, team):
+        """Real room state for sparse-tab footers: chemistry, morale
+        spread, captain, coach. No invented numbers."""
+        roster = list(getattr(team, "roster", None) or [])
+        bits = []
+        if _rs is not None and roster:
+            chem = safe_call(lambda: _rs.team_chemistry(
+                roster, {"team": team}), {}, ) or {}
+            if chem.get("score") is not None:
+                bits.append(f"<b>Chemistry</b> {chem['score']:.0f}/100"
+                            f" ({chem.get('label', '')})")
+        morales = [float(getattr(p, "morale")) for p in roster
+                   if isinstance(getattr(p, "morale", None),
+                                 (int, float))]
+        if morales:
+            bits.append(f"<b>Room morale</b> avg "
+                        f"{sum(morales) / len(morales):.0f}, "
+                        f"low {min(morales):.0f}, high "
+                        f"{max(morales):.0f} across {len(morales)} "
+                        f"players")
+        caps = [str(getattr(p, "full_name", "?")) for p in roster
+                if str(getattr(p, "captaincy", "") or "") == "C"]
+        bits.append(f"<b>Captain</b> {caps[0] if caps else 'vacant — assign letters on the Captains screen'}")
+        coach = self._head_coach(team)
+        bits.append("<b>Head coach</b> " + (
+            str(safe_call(lambda: getattr(coach, "full_name", "Coach"),
+                          "Coach")) if coach is not None
+            else "none on staff — hire from Staff"))
+        hurt = [p for p in roster if safe_call(
+            lambda p=p: bool(getattr(p, "is_injured", False)), False)]
+        bits.append(f"<b>Unavailable</b> {len(hurt)} injured")
+        return "<br>".join(bits)
+
+    def _summary_panel(self, layout, title):
+        frame = QFrame()
+        frame.setObjectName("tile")
+        v = QVBoxLayout(frame)
+        head = QLabel(title)
+        head.setObjectName("section-subheader")
+        v.addWidget(head)
+        body = QLabel("")
+        body.setWordWrap(True)
+        body.setAlignment(Qt.AlignTop)
+        v.addWidget(body, 1)
+        layout.addWidget(frame, 1)
+        return body
+
     def _date_str(self):
         return safe_call(lambda: self.game.current_date.isoformat(), "")
 
@@ -1223,8 +1270,9 @@ class MoraleScreen(BaseScreen):
         arr_layout.addWidget(self._arrivals_body, 1)
         row.addWidget(arr_frame, 1)
 
-        layout.addLayout(row)
-        layout.addStretch()
+        layout.addLayout(row, 2)
+        self._cascade_summary = self._summary_panel(
+            layout, "ROOM STATE — WHAT THE LOG IS ACTING ON")
         scroll.setWidget(inner)
         return scroll
 
@@ -1232,9 +1280,16 @@ class MoraleScreen(BaseScreen):
         _gm, team, league = self._resolve()
         if team is None:
             return
+        self._cascade_summary.setText(self._room_summary_text(team))
         if _dr is None:
-            self._cascade_log.setText("No dressing-room data yet.")
-            self._arrivals_body.setText("No dressing-room data yet.")
+            self._cascade_log.setText(
+                "No dressing-room data yet. Why: no room events "
+                "have been recorded in this save. Next step: play "
+                "games and make room decisions — arrivals, talks "
+                "and press moments log here with their fallout.")
+            self._arrivals_body.setText(
+                "No arrivals to settle. New signings and call-ups "
+                "appear here with an integration score.")
             return
         try:
             dr = _dr.ensure_dressing_room_fields(team)
@@ -1246,7 +1301,10 @@ class MoraleScreen(BaseScreen):
                 "\n".join(f"• {l}" for l in reversed(log)))
         else:
             self._cascade_log.setText(
-                "Nothing has shaken the room yet this season.")
+                "Nothing has shaken the room yet this season. "
+                "Arrivals, departures, talks and press moments "
+                "land here as they happen — a quiet log is a "
+                "stable room, not missing data.")
         roster = list(getattr(team, "roster", None) or [])
         by_id = {}
         for p in roster:
@@ -1273,7 +1331,10 @@ class MoraleScreen(BaseScreen):
                 f"<b style='color:{_bar_color(a['integration'])}'>"
                 f"{a['integration']}%</b>" for a in arrivals))
         else:
-            self._arrivals_body.setText("No new faces this season.")
+            self._arrivals_body.setText(
+                "No new faces this season. Sign, trade for or "
+                "call up a player and his settling-in score "
+                "tracks here until he has a circle.")
 
     # ------------------------------------------------------------------
     # Team talk tab
@@ -1368,7 +1429,8 @@ class MoraleScreen(BaseScreen):
         deliver.setCursor(Qt.PointingHandCursor)
         deliver.clicked.connect(self._deliver_talk)
         layout.addWidget(deliver)
-        layout.addStretch()
+        self._talk_summary = self._summary_panel(
+            layout, "THE ROOM YOU ARE TALKING TO")
         scroll.setWidget(inner)
         return scroll
 
@@ -1652,7 +1714,15 @@ class MoraleScreen(BaseScreen):
 
     def _load_talk(self):
         _gm, team, league = self._resolve()
-        if team is None or _dr is None:
+        if team is None:
+            return
+        self._talk_summary.setText(
+            self._room_summary_text(team) +
+            "<br><br>Tone lands against this room, not in a "
+            "vacuum: a fragile room needs calm, a flat room "
+            "needs fire, and the same speech twice in the same "
+            "situation gets tuned out.")
+        if _dr is None:
             return
         try:
             dr = _dr.ensure_dressing_room_fields(team)
@@ -1793,8 +1863,9 @@ class MoraleScreen(BaseScreen):
         decl_layout.addStretch()
         row.addWidget(decl_frame, 1)
 
-        layout.addLayout(row)
-        layout.addStretch()
+        layout.addLayout(row, 2)
+        self._rivalry_summary = self._summary_panel(
+            layout, "HEAT CHECK — HOW RIVALRIES WORK HERE")
         scroll.setWidget(inner)
         return scroll
 
@@ -1821,9 +1892,17 @@ class MoraleScreen(BaseScreen):
                 combo.addItem(name, name)
             combo.blockSignals(False)
 
+        self._rivalry_summary.setText(
+            self._room_summary_text(team) +
+            "<br><br>Heat builds from playoff series, dirty hits, "
+            "poached players and declared beefs; declared heat "
+            "starts at 70 and never fades until you renounce it. "
+            "Hot rivalries make those games genuinely hostile — "
+            "and make your room care more about winning them.")
         if _rs is None:
             self._rivalries_body.setText(
-                "No bad blood on record. Yet.")
+                "No bad blood on record. Yet. Declare a rival on "
+                "the right, or let a playoff series do it for you.")
             return
         entries = []
         declared = []
@@ -2045,14 +2124,32 @@ class MoraleScreen(BaseScreen):
         list_layout.addStretch()
         row.addWidget(list_frame, 1)
 
-        layout.addLayout(row)
-        layout.addStretch()
+        layout.addLayout(row, 2)
+        self._coach_summary = self._summary_panel(
+            layout, "BENCH CONTEXT")
         scroll.setWidget(inner)
         return scroll
 
     def _load_coach(self):
         _gm, team, league = self._resolve()
-        if team is None or _dr is None:
+        if team is None:
+            return
+        staff = list(getattr(team, "staff", None) or [])
+        staff_lines = []
+        for member in staff[:8]:
+            staff_lines.append(
+                f"{safe_call(lambda m=member: getattr(m, 'full_name', '?'), '?')}"
+                f" — {_role_str(member) or 'staff'}")
+        self._coach_summary.setText(
+            self._room_summary_text(team)
+            + ("<br><br><b>Staff:</b> " + " · ".join(staff_lines)
+               if staff_lines else
+               "<br><br>No staff on file beyond the bench — "
+               "hire from the Staff screen.")
+            + "<br><br>Firing is two-step on purpose: the room, "
+              "the carousel and his next chair all remember how "
+              "it happened.")
+        if _dr is None:
             return
         try:
             coach = _dr._room_head_coach(team)
@@ -2144,7 +2241,11 @@ class MoraleScreen(BaseScreen):
                 card_layout.addWidget(hire)
                 self._carousel_list.addWidget(card)
         else:
-            empty = QLabel("No candidates on the carousel right now.")
+            empty = QLabel(
+                "No candidates on the carousel right now. Why: "
+                "nobody has been fired and no coordinator has "
+                "earned an interview yet. Next step: candidates "
+                "appear as coaches lose jobs around the league.")
             style_text(empty, "muted")
             self._carousel_list.addWidget(empty)
 

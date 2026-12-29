@@ -1,12 +1,12 @@
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QListWidget, QListWidgetItem, QDialog, QMessageBox, QGroupBox,
-    QComboBox, QTextEdit,
+    QComboBox, QFrame, QTextEdit,
 )
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QIntValidator
 
-from .base import BaseScreen
+from .base import BaseScreen, clear_layout
 from native_ui.theme import TOKENS, style_text
 from native_ui.dialogs import modal
 
@@ -212,6 +212,20 @@ class MultiplayerScreen(BaseScreen):
         style_text(self._status, TOKENS['muted2'], 14)
         self._status.setWordWrap(True)
         self._layout.addWidget(self._status)
+        # Lobby left, league/context rail right (was: one empty list
+        # stretched over the whole screen).
+        cols = QHBoxLayout(); cols.setSpacing(10)
+        self._layout.addLayout(cols, 1)
+        left = QWidget()
+        llay = QVBoxLayout(left)
+        llay.setContentsMargins(0, 0, 0, 0); llay.setSpacing(8)
+        cols.addWidget(left, 3)
+        self._rail_host = QWidget()
+        self._rail_lay = QVBoxLayout(self._rail_host)
+        self._rail_lay.setContentsMargins(0, 0, 0, 0)
+        self._rail_lay.setSpacing(8)
+        self._rail_host.setMinimumWidth(420)
+        cols.addWidget(self._rail_host, 2)
         lobby_box = QGroupBox("Lobby")
         lobby_layout = QVBoxLayout(lobby_box)
         self._player_list = QListWidget()
@@ -219,7 +233,7 @@ class MultiplayerScreen(BaseScreen):
             "No lobby yet — Host a game or Join one above; "
             "players who connect will appear here.")
         lobby_layout.addWidget(self._player_list)
-        self._layout.addWidget(lobby_box, 1)
+        llay.addWidget(lobby_box, 1)
         self._claim_box = QGroupBox("Claim a Team")
         claim_layout = QHBoxLayout(self._claim_box)
         self._team_combo = QComboBox()
@@ -230,7 +244,7 @@ class MultiplayerScreen(BaseScreen):
         self._claim_btn.clicked.connect(self._on_claim_team)
         claim_layout.addWidget(self._claim_btn)
         self._claim_box.setVisible(False)
-        self._layout.addWidget(self._claim_box)
+        llay.addWidget(self._claim_box)
         self._ready_box = QGroupBox("Day Advance")
         ready_layout = QHBoxLayout(self._ready_box)
         self._ready_btn = QPushButton("I'm Ready")
@@ -243,22 +257,22 @@ class MultiplayerScreen(BaseScreen):
         self._ready_status.setWordWrap(True)
         ready_layout.addWidget(self._ready_status, 1)
         self._ready_box.setVisible(False)
-        self._layout.addWidget(self._ready_box)
+        llay.addWidget(self._ready_box)
         self._start_btn = QPushButton("Start Game")
         self._start_btn.setObjectName("primary-btn")
         self._start_btn.setCursor(Qt.PointingHandCursor)
         self._start_btn.setVisible(False)
         self._start_btn.clicked.connect(self._on_start)
-        self._layout.addWidget(self._start_btn)
+        llay.addWidget(self._start_btn)
         log_box = QGroupBox("Event Log")
         log_layout = QVBoxLayout(log_box)
         self._log = QTextEdit()
         self._log.setReadOnly(True)
         self._log.setPlaceholderText(
             "Connection events will appear here once you host or join.")
-        self._log.setMaximumHeight(120)
+        self._log.setMinimumHeight(140)
         log_layout.addWidget(self._log)
-        self._layout.addWidget(log_box)
+        llay.addWidget(log_box)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
         self._timer.start(1000)
@@ -274,6 +288,137 @@ class MultiplayerScreen(BaseScreen):
         # _teardown_session.
         self._mp_notify_signal.connect(
             self._on_mp_notify_queued, Qt.QueuedConnection)
+
+
+
+    def _render_lobby_preview(self):
+        """Disconnected lobby: claimable-club preview instead of one
+        line over a void. Host/client polling overwrites this."""
+        if self._role in ("host", "client"):
+            return
+        game = self._game()
+        gm = getattr(game, "game_manager", None) or game
+        league = getattr(gm, "league", None) or getattr(
+            game, "league", None)
+        teams = list(getattr(league, "teams", []) or [])
+        team = getattr(gm, "user_team", None)
+        self._player_list.clear()
+        self._player_list.addItem(
+            "No lobby yet — Host a game or Join one above; players "
+            "who connect will appear here.")
+        if teams:
+            self._player_list.addItem(
+                f"Clubs claimable in this league ({len(teams)}):")
+            for t in teams:
+                mark = "  ◀ your club" if team is not None and t is team else ""
+                self._player_list.addItem(
+                    f"    {getattr(t, 'team_name', '?')} — "
+                    f"{getattr(t, 'division', '') or ''}{mark}")
+            self._player_list.addItem("")
+            self._player_list.addItem("How it runs:")
+            for line in ("1. Host shares the address + port "
+                         f"({DEFAULT_MP_PORT} by default).",
+                         "2. Friends Join, then everyone claims a club.",
+                         "3. Each GM toggles I'm Ready.",
+                         "4. The host starts the season.",
+                         "Days advance when every human GM is ready; "
+                         "AI runs unclaimed clubs.",
+                         "Disconnecting is safe — rejoin and your "
+                         "club is reserved for you."):
+                self._player_list.addItem(f"    {line}")
+        else:
+            self._player_list.addItem(
+                "No league loaded — start or load a career, then host.")
+
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 13)
+            ll.setWordWrap(True); ll.setMinimumHeight(26)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right))
+                style_text(rl, "text_strong", 13, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _render_rail(self):
+        if not hasattr(self, "_rail_lay"):
+            return
+        from .base import (context_panels, soul_hero, team_accent,
+                           top_player_rows)
+        clear_layout(self._rail_lay)
+        accent = team_accent(self.game)
+        game = self._game()
+        gm = getattr(game, "game_manager", None) or game
+        team = getattr(gm, "user_team", None) or getattr(
+            game, "user_team", None)
+        league = getattr(gm, "league", None) or getattr(
+            game, "league", None)
+        teams = list(getattr(league, "teams", []) or [])
+        role = self._role or "not connected"
+        self._rail_lay.addWidget(soul_hero(
+            "Multiplayer league",
+            "Host a game or join one above. Everyone claims a club, "
+            "readies up, and the host starts the season — days advance "
+            "when every human GM is ready.",
+            [("Status", role),
+             ("Clubs in league", str(len(teams)) if teams else "—"),
+             ("Your club", getattr(team, "team_name", "—") or "—"),
+             ("Default port", str(DEFAULT_MP_PORT))], accent))
+        ctx = context_panels(self.game, context="multiplayer")
+        team_rows = []
+        for t in teams[:12]:
+            mark = " ◀ you" if team is not None and t is team else ""
+            team_rows.append((
+                f"{getattr(t, 'team_name', '?')}{mark}",
+                f"{getattr(t, 'wins', 0) or 0}-"
+                f"{getattr(t, 'losses', 0) or 0}-"
+                f"{getattr(t, 'ot_losses', 0) or 0}"))
+        panels = [
+            ("How a session runs", [
+                ("1 · Host or Join", "buttons above"),
+                ("2 · Claim a team", "one club per GM"),
+                ("3 · Ready up", "I'm Ready toggle"),
+                ("4 · Host starts", "season begins"),
+                ("Day advance", "when all humans ready"),
+                ("AI clubs", "run the unclaimed teams"),
+                ("Trades", "human-to-human market"),
+                ("Fantasy draft", "optional at start"),
+                ("Disconnect", "rejoin keeps your club"),
+                ("Host migration", "session survives"),
+                ("Event log", "connection history left"),
+                ("Lobby", "connected GMs listed left"),
+            ]),
+            ("Your club entering the league",
+             top_player_rows(self.game, 12)),
+            ("Division rivals (human or AI)",
+             (list(ctx[1][1]) if len(ctx) > 1 else []) + [
+                 ("Claimed clubs", "shown in lobby"),
+                 ("Unclaimed", "AI-managed"),
+                 ("Your division",
+                  getattr(team, "division", "—") or "—"),
+                 ("Conference",
+                  getattr(team, "conference", "—") or "—"),
+             ]),
+            ("Clubs in this league", team_rows or [
+                ("No league loaded", "start / load a career first")]),
+        ]
+        for title, rows in panels:
+            self._rail_lay.addWidget(
+                self._dense_panel(title, rows[:12], accent), 1)
 
     def _is_ui_thread(self):
         """True when called on the Qt UI thread."""
@@ -888,3 +1033,8 @@ class MultiplayerScreen(BaseScreen):
 
     def refresh(self):
         self._poll()
+        try:
+            self._render_lobby_preview()
+            self._render_rail()
+        except Exception:
+            pass

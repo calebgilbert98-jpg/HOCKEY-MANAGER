@@ -1446,6 +1446,8 @@ class SeasonWrappedScreen(BaseScreen):
 
         self.canvas = _CardCanvas()
         self._layout.addWidget(self.canvas, 1)
+        self._locked_host = QVBoxLayout()
+        self._layout.addLayout(self._locked_host)
 
         self.dots_row = QHBoxLayout()
         self.dots_row.setAlignment(Qt.AlignCenter)
@@ -1520,11 +1522,77 @@ class SeasonWrappedScreen(BaseScreen):
             self._snapshot = None
             self._timer.stop()
             self.canvas.set_pixmap(None)
+            self.canvas.hide()
             self.note.setText(
                 "Season Wrapped unlocks at the end of the season. "
                 "Finish the season and your cards will be here — "
                 "past seasons replay from the Almanac.")
+            self._render_locked()
             self._sync_controls()
+
+    def _render_locked(self):
+        """Locked != void: the season so far + what the cards will
+        be built from. No preview cards, no invented numbers."""
+        from .base import (clear_layout, empty_state_panels,
+                           last_season_line, user_team)
+        clear_layout(self._locked_host)
+        team = user_team(self.game)
+        roster = list(getattr(team, "roster", None) or []) if team else []
+        w = int(getattr(team, "wins", 0) or 0)
+        l = int(getattr(team, "losses", 0) or 0)
+        otl = int(getattr(team, "ot_losses", 0) or 0)
+        gp = w + l + otl
+
+        def _pts(p):
+            st = getattr(p, "stats", None)
+            return int(getattr(st, "goals", 0) or 0) + \
+                int(getattr(st, "assists", 0) or 0)
+        scorers = sorted([p for p in roster if _pts(p) > 0],
+                         key=_pts, reverse=True)[:5]
+        if scorers:
+            story_rows = [(getattr(p, "full_name", "?"),
+                           f"{_pts(p)} pts so far") for p in scorers]
+            story_title = "Writing the story so far"
+        else:
+            ls_rows = []
+            for p in roster:
+                ls = last_season_line(p)
+                pos = str(getattr(getattr(p, "primary_position", None),
+                                  "value", "") or "")
+                if ls and pos != "G":
+                    ls_rows.append((ls["pts"], p, ls))
+            ls_rows.sort(key=lambda x: -x[0])
+            story_rows = [(getattr(p, "full_name", "?"),
+                           f"LS {ls['g']}G {ls['a']}A · {pts} PTS")
+                          for pts, p, ls in ls_rows[:8]] or \
+                [("No prior season on file", "story starts game one")]
+            story_title = "Last season's headliners (LS)"
+        letters = [p for p in roster
+                   if str(getattr(p, "captaincy", "") or "")
+                   in ("C", "A")]
+        hurt = [p for p in roster if getattr(p, "is_injured", False)]
+        club_rows = [
+            ("Club", getattr(team, "team_name", "—") or "—"),
+            ("Record", f"{w}-{l}-{otl}" if gp else "no games yet"),
+            ("Games played", str(gp)),
+            ("Points", str(2 * w + otl) if gp else "—"),
+            ("Letters", ", ".join(
+                f"{getattr(p, 'full_name', '?')} ({p.captaincy})"
+                for p in letters) or "none named yet"),
+            ("Unavailable", ", ".join(
+                getattr(p, "full_name", "?") for p in hurt[:3])
+             or "everyone healthy"),
+            ("Cards at season's end",
+             "record · top scorer · breakout · best/worst night · "
+             "trade desk"),
+            ("Unlock", "finish the season — cards build from the "
+                       "archived record, never a preview"),
+        ]
+        self._locked_host.addWidget(empty_state_panels(
+            self.game,
+            "Your Wrapped is being written by the season itself:",
+            panels=[("The season so far", club_rows),
+                    (story_title, story_rows)]))
 
     def set_year(self, year):
         """Almanac replay hook: jump to a completed season's Wrapped.
@@ -1568,6 +1636,9 @@ class SeasonWrappedScreen(BaseScreen):
             self.canvas.set_pixmap(None)
             self._sync_controls()
             return
+        self.canvas.show()
+        from .base import clear_layout as _cl
+        _cl(self._locked_host)
         self._snapshot = ensure_snapshot(self.game, year)
         self._reset_share_if_changed()
         self._index = 0

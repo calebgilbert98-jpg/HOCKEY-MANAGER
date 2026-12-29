@@ -589,7 +589,9 @@ class SettingsScreen(BaseScreen):
                                          options, hint, value))
             if tab_id == "simulation" and card is not None:
                 layout.addWidget(card)
-            layout.addStretch()
+            # Fill the rest of the tab with current-setup + context
+            # (tabs have 1-5 fields; the rest was a void).
+            layout.addWidget(self._tab_fill(tab_id, settings), 1)
         # sync watch-mode buttons without firing toggles
         for btn in (self._watch_btn, self._quick_btn):
             btn.blockSignals(True)
@@ -600,6 +602,155 @@ class SettingsScreen(BaseScreen):
         for btn in (self._watch_btn, self._quick_btn):
             btn.blockSignals(False)
         self._refresh_world_detail()
+
+
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 13)
+            ll.setWordWrap(True); ll.setMinimumHeight(42)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right))
+                style_text(rl, "text_strong", 13, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _tab_fill(self, tab_id, settings):
+        from PySide6.QtWidgets import QGridLayout
+        from .base import (club_snapshot_rows, team_accent,
+                           top_player_rows)
+        accent = team_accent(self.game)
+        gm = getattr(self.game, "game_manager", None) or self.game
+        team = getattr(gm, "user_team", None) or getattr(
+            self.game, "user_team", None)
+        league = getattr(gm, "league", None) or getattr(
+            self.game, "league", None)
+        current = []
+        for label, key, _w, _o, _h in _FIELDS.get(tab_id, []):
+            v = _field_value(tab_id, key, settings)
+            current.append((label, "On" if v is True else
+                            "Off" if v is False else str(v)))
+        current += [("Saved to", "settings.json"),
+                    ("Applies", "immediately"),
+                    ("Reset", "footer button below"),
+                    ("Game day mode", get_watch_mode()),
+                    ("Interface scale", str(_field_value(
+                        "ui_preferences", "ui_scale", settings))),
+                    ("Sound", str(_field_value(
+                        "notifications", "enable_sounds", settings))),
+                    ("Draft class quality", str(_field_value(
+                        "simulation", "draft_class_quality", settings))),
+                    ("GM can be sacked", str(_field_value(
+                        "career", "gm_can_be_sacked", settings)))]
+        if tab_id == "game_results":
+            sched = list(getattr(league, "schedule", []) or [])
+            results = list(getattr(gm, "game_results", []) or [])
+            right_title = "Your season so far"
+            right = [("Games scheduled", str(len(sched))),
+                     ("Results played", str(len(results))),
+                     ("Your club", getattr(team, "team_name", "—")),
+                     ("Record", f"{getattr(team, 'wins', 0) or 0}-"
+                      f"{getattr(team, 'losses', 0) or 0}-"
+                      f"{getattr(team, 'ot_losses', 0) or 0}"),
+                     ("Date", str(getattr(gm, "current_date", "—"))[:10]),
+                     ("Schedule screen", "My Team / League toggle"),
+                     ("News feed", "capped by setting above"),
+                     ("Box scores", "from any result"),
+                     ("Replay", "completed games"),
+                     ("Shot charts", "stored per game")]
+        elif tab_id == "ui_preferences":
+            right_title = "Preview"
+            right = [("Interface scale", str(_field_value(
+                         tab_id, "ui_scale", settings))),
+                     ("Colour vision", str(_field_value(
+                         tab_id, "colour_vision", settings))),
+                     ("Good / bad", "green / red (or Okabe-Ito)"),
+                     ("Accent", "your club colour"),
+                     ("Density", "EHM-dense tables"),
+                     ("Window positions", "remembered if on"),
+                     ("Keyboard", "Esc back · arrows step replay"),
+                     ("Tables", "click headers to sort"),
+                     ("Player names", "click for player card"),
+                     ("Right-click", "context actions")]
+        elif tab_id == "simulation":
+            detail = getattr(gm, "sim_detail", None) or {}
+            right_title = "Career simulation state"
+            right = [("Your club", getattr(team, "team_name", "—")),
+                     ("Date", str(getattr(gm, "current_date", "—"))[:10]),
+                     ("NHL detail", str(detail.get("NHL", "full"))),
+                     ("AHL detail", str(detail.get("AHL", "quick"))),
+                     ("Watch mode", get_watch_mode()),
+                     ("Draft class quality", str(_field_value(
+                         tab_id, "draft_class_quality", settings))),
+                     ("Scoring rate", str(_field_value(
+                         tab_id, "scoring_rate", settings))),
+                     ("Auto-continue", "non-game days if on"),
+                     ("Daily results", "window if on"),
+                     ("Game viewer", "visualizer if on")]
+        elif tab_id == "notifications":
+            right_title = "Sound cues in the game"
+            right = [("Goal horn", "your goals in Watch"),
+                     ("Crowd swell", "big saves"),
+                     ("Whistle", "stoppages"),
+                     ("Confirm", "draft picks / signings"),
+                     ("Cup fanfare", "championship"),
+                     ("Volume", str(_field_value(
+                         tab_id, "sound_volume", settings))),
+                     ("Enabled", str(_field_value(
+                         tab_id, "enable_sounds", settings))),
+                     ("Test", "buttons below the panels"),
+                     ("Off means", "fully silent"),
+                     ("Applies", "immediately")]
+        else:  # career
+            snap, _ = club_snapshot_rows(self.game)
+            right_title = "Your career"
+            right = (snap + top_player_rows(self.game, 4))[:10]
+        wrap = QWidget()
+        lay = QVBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(8)
+        grid = QGridLayout(); grid.setSpacing(8)
+        grid.addWidget(self._dense_panel(
+            "Current setup", current[:12], accent), 0, 0)
+        grid.addWidget(self._dense_panel(
+            right_title, right[:12], accent), 0, 1)
+        grid.setColumnStretch(0, 1); grid.setColumnStretch(1, 1)
+        lay.addLayout(grid, 1)
+        if tab_id == "notifications":
+            btns = QHBoxLayout(); btns.setSpacing(8)
+            for label, cue in (("▶ Test goal horn", "goal"),
+                               ("▶ Test confirm", "confirm"),
+                               ("▶ Test whistle", "whistle")):
+                b = QPushButton(label)
+                b.clicked.connect(
+                    lambda _=False, c=cue: self._test_sound(c))
+                btns.addWidget(b)
+            btns.addStretch()
+            lay.addLayout(btns)
+        return wrap
+
+    def _test_sound(self, cue):
+        try:
+            from native_ui.sound_hooks import play
+            ok = play(cue)
+        except Exception:
+            ok = False
+        self._save_state.setText(
+            f"Played {cue} cue ✓" if ok else
+            "Sound is off or unavailable — enable Sound effects above.")
+        self._clear_timer.start(3000)
 
     # -- world detail (lane D prompt 4) -------------------------------
     def _career_gm(self):

@@ -758,7 +758,15 @@ class NewsScreen(BaseScreen):
             "No news yet — trades, injuries, suspensions, awards and the "
             "daily beat will be reported here as the season unfolds.")
         clear_layout(self._wire_empty_lay)
-        if not self._wire_items:
+        if len(self._wire_items) <= 2:
+            # Sparse wire is still a void under the reader: fill it
+            # with the club faces + sentiment the beat will write
+            # about, labelled as such (not invented stories).
+            note = QLabel(
+                "Quiet wire so far — the faces and the mood the "
+                "beat will be writing about:")
+            style_text(note, "muted2", 12, 600)
+            self._wire_empty_lay.addWidget(note)
             row = QHBoxLayout(); row.setSpacing(8)
             row.addWidget(self._core_people(), 1)
             bars = self._sentiment_bars()
@@ -974,6 +982,30 @@ class NewsScreen(BaseScreen):
         else:
             story = ("No stories filed yet — trades, injuries and the "
                      "daily beat will land here as the season unfolds.")
+        if len(items) <= 2:
+            team = user_team(self.game)
+            league = _league(self.game)
+            name = getattr(team, "team_name", "") or ""
+            fixtures = []
+            for g in getattr(league, "schedule", None) or []:
+                if not isinstance(g, dict) \
+                        or g.get("home_score") is not None:
+                    continue
+                home = getattr(g.get("home_team"), "team_name",
+                               g.get("home_team"))
+                away = getattr(g.get("away_team"), "team_name",
+                               g.get("away_team"))
+                if name in (home, away):
+                    fixtures.append((str(g.get("date", "") or "")[:10],
+                                     home, away,
+                                     bool(g.get("preseason"))))
+            fixtures.sort()
+            if fixtures:
+                d, home, away, pre = fixtures[0]
+                opp = away if home == name else home
+                story += (f" Next up: {'vs' if home == name else '@'} "
+                          f"{opp}" + (f" on {d}" if d else "")
+                          + (" (preseason)." if pre else "."))
         avg = (sum(t["sentiment"] for t in teams) / len(teams)
                if teams else None)
         clear_layout(self._hero_lay)

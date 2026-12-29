@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from .base import BaseScreen, clear_layout
+from native_ui.theme import TOKENS, style_text
 from native_ui.safe import safe_call
 
 
@@ -118,7 +119,8 @@ class RecallPickerScreen(BaseScreen):
         self._context_host = QWidget()
         self._context_lay = QVBoxLayout(self._context_host)
         self._context_lay.setContentsMargins(0, 0, 0, 0)
-        self._layout.addWidget(self._context_host)
+        self._context_lay.setSpacing(8)
+        self._layout.addWidget(self._context_host, 1)
 
         # --- bottom bar: filler escape hatch ---
         bottom = QHBoxLayout()
@@ -153,38 +155,165 @@ class RecallPickerScreen(BaseScreen):
 
     # -- refresh -------------------------------------------------------
 
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 14)
+            ll.setWordWrap(True); ll.setMinimumHeight(28)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right))
+                style_text(rl, "text_strong", 14, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    def _render_context(self, healthy):
+        from PySide6.QtWidgets import QGridLayout
+        from .base import (club_snapshot_rows, soul_hero, team_accent,
+                           top_player_rows, user_team as _ut)
+        clear_layout(self._context_lay)
+        accent = team_accent(self.game)
+        team = _ut(self.game)
+        ahl = list(getattr(team, "ahl_roster", []) or []) if team else []
+        prosp = list(getattr(team, "prospects", []) or []) if team else []
+        roster = list(getattr(team, "roster", []) or []) if team else []
+        if healthy:
+            # Full depth board fills the screen (was: empty candidate
+            # box over three short panels at the bottom).
+            try:
+                import roster_limits as _rl
+                sk = _rl.dressable_skaters(team) if team else 0
+                go = _rl.dressable_goalies(team) if team else 0
+            except Exception:
+                sk = go = 0
+            self._context_lay.addWidget(soul_hero(
+                "Lineup healthy — depth board",
+                "The club can dress a full 18+2. No recalls needed; "
+                "this is who is next if injuries hit.",
+                [("Dressable skaters", f"{sk} / 18"),
+                 ("Dressable goalies", f"{go} / 2"),
+                 ("On the farm", f"{len(ahl)} players"),
+                 ("Prospects", f"{len(prosp)} players")], accent))
+            # Next man up per position from the farm (real best-first).
+            try:
+                import roster_limits as _rl
+                cands = _rl.recall_candidates(team, 18, 2) or []
+            except Exception:
+                cands = []
+            counts, next_rows = {}, []
+            for p in cands:
+                pos = _pos_str(p)
+                counts[pos] = counts.get(pos, 0) + 1
+                if counts[pos] > 2:
+                    continue
+                tag = pos if counts[pos] == 1 else f"2nd {pos}"
+                next_rows.append(
+                    (f"{tag}: {_player_name(p)}",
+                     str(_rl._overall(p))))
+            hurt = [(f"{_player_name(p)} ({_pos_str(p)})", "unavailable")
+                    for p in roster
+                    if getattr(p, "is_injured", False)]
+            snap, _ = club_snapshot_rows(self.game)
+            panels = [
+                ("Farm depth — first recalls",
+                 top_player_rows(self.game, 12, pool="ahl_roster")),
+                ("Prospects behind them",
+                 top_player_rows(self.game, 12, pool="prospects")),
+                ("Next man up by position",
+                 (next_rows + hurt)[:12] or [("Farm is empty", "")]),
+                ("NHL roster they would join",
+                 top_player_rows(self.game, 12)),
+                ("Club snapshot", (snap + [
+                    ("NHL roster", f"{len(roster)} players"),
+                    ("AHL roster", f"{len(ahl)} players"),
+                    ("Prospects", f"{len(prosp)} players"),
+                    ("Dressable", f"{sk} skaters · {go} goalies"),
+                    ("Recall rule", "best-first, cap-checked"),
+                    ("Emergency fillers", "last resort only"),
+                ])[:12]),
+                ("How recalls work", [
+                    ("Shortfall", "screen flags it here"),
+                    ("Candidates", "farm, best first"),
+                    ("Cap check", "per candidate row"),
+                    ("Two-way deals", "cheaper recalls"),
+                    ("One click", "Recall button per row"),
+                    ("Fillers", "league-minimum, auto-released"),
+                    ("Healthy again", "fillers released"),
+                    ("AHL page", "full farm roster"),
+                    ("Lines", "slot the recall in"),
+                    ("Waivers", "check exposure first"),
+                    ("IR", "frees a roster spot"),
+                    ("Prospects", "ELC before recall"),
+                ]),
+            ]
+            grid = QGridLayout(); grid.setSpacing(8)
+            for i, (t, rows) in enumerate(panels):
+                grid.addWidget(self._dense_panel(t, rows, accent),
+                               i // 3, i % 3)
+            for c in range(3):
+                grid.setColumnStretch(c, 1)
+            grid.setRowStretch(0, 1); grid.setRowStretch(1, 1)
+            self._context_lay.addLayout(grid, 1)
+            btns = QHBoxLayout(); btns.setSpacing(8)
+            for label, target in (("AHL roster →", "ahl"),
+                                  ("Lines →", "lines"),
+                                  ("Roster →", "roster"),
+                                  ("Hub →", "hub")):
+                b = QPushButton(label)
+                b.clicked.connect(
+                    lambda _=False, t=target: self.navigate_to(t))
+                btns.addWidget(b)
+            btns.addStretch()
+            self._context_lay.addLayout(btns)
+        else:
+            row = QHBoxLayout(); row.setSpacing(8)
+            row.addWidget(self._dense_panel(
+                "Farm depth (AHL top)",
+                top_player_rows(self.game, 6, pool="ahl_roster"),
+                accent), 1)
+            row.addWidget(self._dense_panel(
+                "Prospects",
+                top_player_rows(self.game, 6, pool="prospects"),
+                accent), 1)
+            snap, _ = club_snapshot_rows(self.game)
+            row.addWidget(self._dense_panel(
+                "Club snapshot", snap[:6], accent), 1)
+            self._context_lay.addLayout(row)
+
     def refresh(self):
         try:
-            from .base import (clear_layout as _cl, make_panel,
-                               top_player_rows, club_snapshot_rows)
-            from native_ui.team_colors import colors
-            from .base import user_team as _ut
-            _cl(self._context_lay)
-            _team = _ut(self.game)
-            _accent = colors(getattr(_team, "team_name", "")
-                             if _team else "")["primary"]
-            _row = QHBoxLayout(); _row.setSpacing(8)
-            _row.addWidget(make_panel(
-                "Farm depth (AHL top)", top_player_rows(
-                    self.game, pool="ahl_roster"), _accent), 1)
-            _row.addWidget(make_panel(
-                "Prospects", top_player_rows(
-                    self.game, pool="prospects"), _accent), 1)
-            _rows, _ = club_snapshot_rows(self.game)
-            _row.addWidget(make_panel("Club snapshot", _rows, _accent), 1)
-            self._context_lay.addLayout(_row)
-        except Exception as e:
-            print(f"[recall] context panels failed: {e}")
-        try:
             self._refresh_all()
+            healthy = getattr(self, "_healthy", True)
+            self._layout.setStretchFactor(self._cand_group,
+                                          0 if healthy else 3)
+            self._layout.setStretchFactor(self._context_host,
+                                          1 if healthy else 1)
         except Exception as e:
             self._status.setText(f"Couldn't load recall data: {e}")
+        try:
+            self._render_context(getattr(self, "_healthy", True))
+        except Exception as e:
+            print(f"[recall] context panels failed: {e}")
 
     def _refresh_all(self):
         import roster_limits as _rl
 
         team = _user_team(self.game)
         if team is None:
+            self._healthy = True
+            self._cand_group.setVisible(False)
             self._banner.setText("No active team.")
             self._clear_rows()
             self._cand_count.setText("")
@@ -195,6 +324,8 @@ class RecallPickerScreen(BaseScreen):
         sk_need, go_need = _rl.lineup_shortfall(team)
 
         if sk_need <= 0 and go_need <= 0:
+            self._healthy = True
+            self._cand_group.setVisible(False)
             self._banner.setText("LINEUP HEALTHY")
             self._sub.setText(
                 "The club can dress a full 18+2 lineup. "
@@ -206,6 +337,8 @@ class RecallPickerScreen(BaseScreen):
                 "Lineup is healthy — no emergency fillers needed")
             return
 
+        self._healthy = False
+        self._cand_group.setVisible(True)
         bits = []
         if sk_need:
             bits.append(f"{sk_need} skater{'s' if sk_need != 1 else ''}")
@@ -259,10 +392,14 @@ class RecallPickerScreen(BaseScreen):
                    + (" · OVER CAP" if not fits else ""))
             info = QLabel(f"{name}\n{sub}")
             info.setWordWrap(True)
+            info.setMinimumHeight(36)
+            style_text(info, "text_soft", 14)
             lay.addWidget(info, 1)
 
             btn = QPushButton("Recall")
             btn.setObjectName("primary-btn")
+            btn.setMinimumHeight(34)
+            btn.setMinimumWidth(110)
             btn.setEnabled(bool(fits))
             btn.clicked.connect(
                 lambda _checked=False, _p=p: self._do_recall(_p))

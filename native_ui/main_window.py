@@ -569,6 +569,15 @@ class HubPage(QWidget):
         self.setObjectName("hub-page")
         self._ticker_items = []
         self._ticker_pos = 0
+        # Refresh perf: per-refresh memo (continue blockers, tier
+        # counts, schedule parsing) + a results-join index cached
+        # across refreshes.  _hub_painted gates the full-screen
+        # loading overlay to the first career paint only.
+        self._refresh_memo = None
+        self._results_index = None
+        self._results_index_key = None
+        self._hub_painted = False
+        self._refreshing = False
 
         self._outer = QVBoxLayout(self)
         self._outer.setContentsMargins(14, 4, 14, 0)
@@ -1416,12 +1425,50 @@ class HubPage(QWidget):
             return t
         return getattr(t, "team_name", "") or ""
 
+    def _sched_memo(self, g):
+        """Per-refresh parsed schedule entry, or None outside a
+        refresh.  Next-game/form/ticker each re-parsed every
+        schedule entry (7k+ _sched_is_game calls per refresh in
+        profiling); entries cannot change mid-refresh."""
+        memo = getattr(self, "_refresh_memo", None)
+        if memo is None:
+            return None
+        cache = memo.setdefault("sched", {})
+        hit = cache.get(id(g))
+        if hit is None:
+            if isinstance(g, (tuple, list)):
+                date = g[0] if len(g) >= 1 else None
+                home = g[1] if len(g) > 1 else None
+                away = g[2] if len(g) > 2 else None
+                is_game = len(g) >= 3 and g[1] != 'NHL_EVENT'
+            else:
+                date = self._game_val(g, "date")
+                home = self._game_val(g, "home_team", "home",
+                                      default=None)
+                away = self._game_val(g, "away_team", "away",
+                                      default=None)
+                is_game = (
+                    self._game_val(g, "event_type") != 'NHL_EVENT'
+                    and not self._game_val(g, "playoff")
+                    and (self._game_val(g, "league", default="NHL")
+                         or "NHL") == "NHL")
+            hit = (date, self._team_name_of(home),
+                   self._team_name_of(away), is_game)
+            cache[id(g)] = hit
+        return hit
+
     def _sched_date(self, g):
+        hit = self._sched_memo(g)
+        if hit is not None:
+            return hit[0]
         if isinstance(g, (tuple, list)) and len(g) >= 1:
             return g[0]
         return self._game_val(g, "date")
 
     def _sched_teams(self, g):
+        hit = self._sched_memo(g)
+        if hit is not None:
+            return hit[1], hit[2]
         if isinstance(g, (tuple, list)):
             home = g[1] if len(g) > 1 else None
             away = g[2] if len(g) > 2 else None
@@ -1432,6 +1479,9 @@ class HubPage(QWidget):
 
     def _sched_is_game(self, g):
         """True if this schedule entry is a real game (not an event marker)."""
+        hit = self._sched_memo(g)
+        if hit is not None:
+            return hit[3]
         if isinstance(g, (tuple, list)):
             return len(g) >= 3 and g[1] != 'NHL_EVENT'
         if self._game_val(g, "event_type") == 'NHL_EVENT':
@@ -1450,6 +1500,31 @@ class HubPage(QWidget):
         except Exception:
             return d
 
+    def _results_index_for(self, results):
+        """(date, home, away) -> first result, cached across
+        refreshes and rebuilt when the ledger grows.  The join
+        used to linear-scan every result for every schedule entry
+        checked -- quadratic on a mature save, behind the loading
+        overlay.  First-match wins, exactly as the scan did."""
+        key = (id(results), len(results))
+        if self._results_index_key == key \
+                and self._results_index is not None:
+            return self._results_index
+        index = {}
+        for r in results:
+            try:
+                if not isinstance(r, dict):
+                    continue
+                k = (self._norm_date(r.get("date")),
+                     self._team_name_of(r.get("home_team")),
+                     self._team_name_of(r.get("away_team")))
+                index.setdefault(k, r)
+            except Exception:
+                continue
+        self._results_index = index
+        self._results_index_key = key
+        return index
+
     def _match_result(self, g, game=None, gm=None):
         """Authoritative result record for a schedule entry.
 
@@ -1464,21 +1539,9 @@ class HubPage(QWidget):
                        or getattr(gm, "game_results", None)) or []
             if not results:
                 return None
-            key = self._norm_date(self._sched_date(g))
             home, away = self._sched_teams(g)
-            for r in results:
-                try:
-                    if not isinstance(r, dict):
-                        continue
-                    if self._norm_date(r.get("date")) != key:
-                        continue
-                    if self._team_name_of(r.get("home_team")) != home:
-                        continue
-                    if self._team_name_of(r.get("away_team")) != away:
-                        continue
-                    return r
-                except Exception:
-                    continue
+            key = (self._norm_date(self._sched_date(g)), home, away)
+            return self._results_index_for(results).get(key)
         except Exception:
             _log.debug("suppressed in _match_result", exc_info=True)
         return None
@@ -1594,99 +1657,205 @@ class HubPage(QWidget):
         return "%s%d" % (last, n)
 
     # ---------- refresh ----------
+    def _continue_blockers_memo(self, game):
+        """Deduped Continue blockers, computed once per refresh.
+
+        get_continue_state() is the expensive call on a mature save
+        (cap/LTIR/floor compliance scans); one hub refresh used to
+        run it four times (hero, inbox badge, inbox tile, inbox
+        panel), each behind the frozen loading overlay.  Within a
+        refresh the state cannot change, so every consumer shares
+        one snapshot -- more consistent, not just faster."""
+        memo = self._refresh_memo
+        if memo is not None and "blockers" in memo:
+            return memo["blockers"]
+        try:
+            _label, blockers = game.get_continue_state()
+            blockers = MainWindow._dedupe_blockers(blockers)
+        except Exception:
+            # None, not []: a failed blocker check must never read
+            # as "no blockers / Ready to play" downstream.
+            blockers = None
+        if memo is not None:
+            memo["blockers"] = blockers
+        return blockers
+
+    def _external_blockers_memo(self, game):
+        memo = self._refresh_memo
+        if memo is not None and "external" in memo:
+            return memo["external"]
+        try:
+            from native_ui.screens.inbox import _is_mail_blocker
+            ext = [b for b in
+                   (self._continue_blockers_memo(game) or [])
+                   if not _is_mail_blocker(b)]
+        except Exception:
+            ext = _external_blockers(game)
+        if memo is not None:
+            memo["external"] = ext
+        return ext
+
+    def _tier_counts_memo(self, game, gm, team=None):
+        memo = self._refresh_memo
+        if memo is not None and "tier_counts" in memo:
+            return memo["tier_counts"]
+        try:
+            import workflow_inbox as _wi
+            today = getattr(gm, "current_date", None) or \
+                getattr(game, "current_date", None)
+            counts = _wi.tier_counts(
+                _inbox_messages(game, gm, team), today)
+        except Exception:
+            counts = {"blocker": 0, "decision": 0, "fyi": 0,
+                      "unread": 0, "due_soon": 0}
+        if memo is not None:
+            memo["tier_counts"] = counts
+        return counts
+
     def refresh(self, game=None):
         """Rebuild every hub widget from current game state.
 
         Orchestrator: resolves shared state once, then delegates to
         per-domain helpers (theming, header, strip cells, next game,
-        inbox badge, panels, ticker). Pure refactor -- behavior is
-        identical to the previous monolithic body.
+        inbox badge, panels, ticker).
+
+        Loading truth: the full-screen overlay shows only on the
+        first career paint, with the real stage name, yielding to
+        the event loop between stages so it paints and updates
+        instead of freezing for the whole refresh.  Repeat
+        refreshes keep the current (true) hub on screen and update
+        it in place -- no loading dwell over content that already
+        exists.  Expensive shared state (Continue blockers, inbox
+        tiers, schedule parsing) is computed once per refresh via
+        the memo, however many panels consume it.
         """
+        if getattr(self, "_refreshing", False):
+            return  # re-entrant call from a stage's processEvents
         resolved = self._refresh_resolve_game(game)
         if resolved is None:
+            self._hub_painted = False
             self._refresh_precareer()
             return
         game, gm, team = resolved
         self._has_career = True
         self._set_career_sections_visible(True)
+        first_paint = not self._hub_painted
+        self._refreshing = True
+        self._refresh_memo = {"sched": {}}
+        state = {}
         try:
-            self._refresh_show_loading()
             team_name = getattr(team, "team_name", "") or ""
-            primary, deep, soft, wash, glow = self._team_colors(team_name)
-            div_rows, my_row = self._refresh_standings_rows(game, team)
-            self._refresh_apply_theming(primary, deep, soft)
-            wins, losses, otl = self._refresh_header(
-                game, gm, team, team_name, my_row)
-            if wins + losses + otl == 0:
-                # Preseason strip: roster strength / cap / prospects
-                # instead of a row of dashes and zeroes.
-                self._refresh_strip_preseason(game, gm, team, team_name)
-            else:
-                self._refresh_strip_record_points(
-                    team, team_name, wins, losses, otl, div_rows, my_row)
-                self._refresh_strip_offense_defense(
-                    game, gm, team, wins, losses, otl)
-                self._refresh_strip_special_teams(
-                    gm, team, gp=wins + losses + otl)
-            self._refresh_next_game(game, gm, team_name)
-            self._refresh_inbox_badge(game, gm)
-            self._refresh_tile_subs(game, gm, team)
-            self._refresh_hub_panels(
-                game, gm, team, team_name, div_rows, primary, wash)
-            self._relayout_panels()
-            blockers = self._refresh_hero_state(game)
-            self._refresh_first_tasks(game, team, wins + losses + otl,
-                                      blockers)
-            self._fill_ticker(game, gm)
-            # Density/fit: panel row labels must wrap/squeeze instead
-            # of forcing the hub wider than the viewport (right-edge
-            # clipping at 1280). Longest-word minimums only.
-            for _panel in (self.panel_next, self.panel_stand,
-                           self.panel_lead, self.panel_form,
-                           self.panel_sched, self.panel_inj,
-                           self.panel_morale, self.panel_prosp,
-                           self.panel_mile, self.panel_iconic,
-                           self.panel_inbox):
-                for _lab in _panel.findChildren(QLabel):
-                    # Standings cells must NOT wrap (Atlantic rows
-                    # doubled in height and the 8th was cut).
-                    if _lab.objectName() == "hub-stand-cell":
-                        _lab.setWordWrap(False)
-                    else:
-                        _lab.setWordWrap(True)
-                    _lab.setMinimumWidth(0)
-            # Hub content is taller than minimumSizeHint reports
-            # (1123 vs 1284 measured): at that height the outer
-            # layout compresses the panels grid below its rows'
-            # minimums and Atlantic/Next Game get cut/overlapped.
-            # Claim the layout's real height so the scroll area
-            # scrolls instead of squeezing panels.
-            self._relayout_panels()
-            try:
-                self.layout().activate()
-                hint_h = self.layout().minimumSize().height()
-                if hint_h > 0:
-                    self.setMinimumHeight(hint_h)
-            except Exception:
-                _log.debug("suppressed in refresh min-height",
-                           exc_info=True)
+            state["team_name"] = team_name
+
+            def _standings():
+                primary, deep, soft, wash, glow = \
+                    self._team_colors(team_name)
+                state.update(primary=primary, wash=wash)
+                div_rows, my_row = self._refresh_standings_rows(
+                    game, team)
+                state.update(div_rows=div_rows, my_row=my_row)
+                self._refresh_apply_theming(primary, deep, soft)
+
+            def _header_strip():
+                wins, losses, otl = self._refresh_header(
+                    game, gm, team, team_name, state["my_row"])
+                state.update(wins=wins, losses=losses, otl=otl)
+                if wins + losses + otl == 0:
+                    # Preseason strip: roster strength / cap /
+                    # prospects instead of dashes and zeroes.
+                    self._refresh_strip_preseason(
+                        game, gm, team, team_name)
+                else:
+                    self._refresh_strip_record_points(
+                        team, team_name, wins, losses, otl,
+                        state["div_rows"], state["my_row"])
+                    self._refresh_strip_offense_defense(
+                        game, gm, team, wins, losses, otl)
+                    self._refresh_strip_special_teams(
+                        gm, team, gp=wins + losses + otl)
+
+            def _next_inbox_tiles():
+                self._refresh_next_game(game, gm, team_name)
+                self._refresh_inbox_badge(game, gm)
+                self._refresh_tile_subs(game, gm, team)
+
+            def _panels():
+                self._refresh_hub_panels(
+                    game, gm, team, team_name, state["div_rows"],
+                    state["primary"], state["wash"])
+                self._relayout_panels()
+
+            def _hero_tasks_ticker():
+                blockers = self._refresh_hero_state(game)
+                self._refresh_first_tasks(
+                    game, team,
+                    state["wins"] + state["losses"] + state["otl"],
+                    blockers)
+                self._fill_ticker(game, gm)
+
+            def _fit():
+                # Density/fit: panel row labels must wrap/squeeze
+                # instead of forcing the hub wider than the
+                # viewport (right-edge clipping at 1280).
+                for _panel in (self.panel_next, self.panel_stand,
+                               self.panel_lead, self.panel_form,
+                               self.panel_sched, self.panel_inj,
+                               self.panel_morale, self.panel_prosp,
+                               self.panel_mile, self.panel_iconic,
+                               self.panel_inbox):
+                    for _lab in _panel.findChildren(QLabel):
+                        # Standings cells must NOT wrap (Atlantic
+                        # rows doubled in height, 8th was cut).
+                        if _lab.objectName() == "hub-stand-cell":
+                            _lab.setWordWrap(False)
+                        else:
+                            _lab.setWordWrap(True)
+                        _lab.setMinimumWidth(0)
+                # Hub content is taller than minimumSizeHint
+                # reports: claim the layout's real height so the
+                # scroll area scrolls instead of squeezing panels.
+                self._relayout_panels()
+                try:
+                    self.layout().activate()
+                    hint_h = self.layout().minimumSize().height()
+                    if hint_h > 0:
+                        self.setMinimumHeight(hint_h)
+                except Exception:
+                    _log.debug("suppressed in refresh min-height",
+                               exc_info=True)
+
+            stages = [
+                ("standings", _standings),
+                ("club strip", _header_strip),
+                ("next game and inbox", _next_inbox_tiles),
+                ("panels", _panels),
+                ("continue state", _hero_tasks_ticker),
+                ("layout", _fit),
+            ]
+            for stage_name, stage_fn in stages:
+                if first_paint:
+                    self._refresh_show_loading(stage_name)
+                stage_fn()
+            self._hub_painted = True
         except Exception as e:
             print("[hub] refresh failed: %s" % e)
+        finally:
+            self._refresh_memo = None
+            self._refreshing = False
             try:
                 self._loading.hide()
             except Exception:
                 _log.debug("suppressed in refresh", exc_info=True)
+
 
     def _refresh_hero_state(self, game):
         """Hero must not promise 'Ready to play' when Continue will
         bounce off blockers (blind lane 2026-12-25): show the count
         and first blocker title; clicking still opens the blocker
         cards with their actions."""
-        try:
-            _label, blockers = game.get_continue_state()
-        except Exception:
+        blockers = self._continue_blockers_memo(game)
+        if blockers is None:
             return []
-        blockers = MainWindow._dedupe_blockers(blockers)
         self._blocker_count = len(blockers)
         try:
             if blockers:
@@ -1883,9 +2052,18 @@ class HubPage(QWidget):
             return None
         return game, gm, team
 
-    def _refresh_show_loading(self):
-        """Loading indicator (mirrors web "LOADING FRANCHISE\u2026" spinner)."""
+    def _refresh_show_loading(self, stage=""):
+        """First-paint loading overlay with the real stage name.
+
+        Shown only before the hub has ever painted; the event-loop
+        yield between stages lets the label actually paint/update
+        (a single processEvents at the start froze it for the
+        whole refresh).  No percentage: stages are named, never
+        quantified with a made-up fraction."""
         try:
+            self._loading.setText(
+                "\u27f3 LOADING FRANCHISE\u2026"
+                + ((" " + stage) if stage else ""))
             self._loading.resize(self.size())
             self._loading.move(0, 0)
             self._loading.show()
@@ -2377,18 +2555,10 @@ class HubPage(QWidget):
         like a blocker."""
         try:
             unread = _inbox_unread_count(game, gm)
-            blockers = 0
-            try:
-                import workflow_inbox as _wi
-                today = getattr(gm, "current_date", None) or \
-                    getattr(game, "current_date", None)
-                blockers = _wi.tier_counts(
-                    _inbox_messages(game, gm), today)["blocker"]
-            except Exception:
-                blockers = 0
+            blockers = self._tier_counts_memo(game, gm)["blocker"]
             # + non-mail blockers (captains/coach meeting): the hub
             # ACTION NEEDED card counts them, so the badge must too.
-            blockers += len(_external_blockers(game))
+            blockers += len(self._external_blockers_memo(game))
             # Plain red number (lane B): the badge itself is red,
             # so "! 2" / "INBOX (!2)" shouted twice.  Blockers
             # outrank unread; the tooltip carries the distinction.
@@ -2443,13 +2613,10 @@ class HubPage(QWidget):
             unread = _inbox_unread_count(game, gm, team)
             # Non-mail blockers first: tile must never say "All
             # caught up" over captains/coach-meeting blockers.
-            ext = _external_blockers(game)
+            ext = self._external_blockers_memo(game)
             _sub = "%d unread" % unread if unread else "All caught up"
             try:
-                import workflow_inbox as _wi
-                _tc = _wi.tier_counts(
-                    _inbox_messages(game, gm, team),
-                    getattr(gm, "current_date", None))
+                _tc = self._tier_counts_memo(game, gm, team)
                 total_blockers = _tc["blocker"] + len(ext)
                 if total_blockers:
                     names = ", ".join(
@@ -3288,7 +3455,8 @@ class HubPage(QWidget):
             msgs = list(getattr(inbox, "messages", None) or []) if inbox else []
             # Non-mail blockers pin above mail here too -- an empty
             # mailbox with 2 blockers is not "quiet".
-            ext = _external_blockers(getattr(self._main, "game", None))
+            ext = self._external_blockers_memo(
+                getattr(self._main, "game", None))
             for b in ext[:3]:
                 panel._body.addLayout(self._hub_row(
                     "\u26d4 " + str(b.get("title")

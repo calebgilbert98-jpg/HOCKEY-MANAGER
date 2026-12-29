@@ -92,8 +92,36 @@ class HistoryScreen(BaseScreen):
         return scroll, inner, layout
 
     def _empty_label(self, text):
-        from .base import empty_state_panels
-        return empty_state_panels(self.game, text, context="history")
+        from .base import (empty_state_panels, last_season_line,
+                           user_team)
+        team = user_team(self.game)
+        roster = list(getattr(team, "roster", None) or []) if team else []
+        ls_rows = []
+        for p in roster:
+            ls = last_season_line(p)
+            pos = str(getattr(getattr(p, "primary_position", None),
+                              "value", "") or "")
+            if ls and pos != "G":
+                ls_rows.append((ls["pts"], p, ls, pos))
+        ls_rows.sort(key=lambda x: -x[0])
+        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
+                 f"{ls['gp']} GP · {ls['g']}G {ls['a']}A · {pts} PTS")
+                for pts, p, ls, pos in ls_rows[:6]] or \
+            [("No prior season on file", "history starts now")]
+        div = getattr(team, "division", "") or ""
+        league = _league(self.game)
+        rivals = [getattr(t, "team_name", "?")
+                  for t in (getattr(league, "teams", None) or [])
+                  if div and getattr(t, "division", "") == div
+                  and t is not team]
+        panels = [("Last season's leaders (LS)", prod),
+                  (f"{div} Division" if div else "Division",
+                   [(r, "0-0-0" if not any(
+                       getattr(t, "wins", 0) or getattr(t, "losses", 0)
+                       for t in (getattr(league, "teams", None) or []))
+                     else "") for r in rivals[:7]]
+                   or [("No division on file", "")])]
+        return empty_state_panels(self.game, text, panels=panels)
 
     # --- champions ------------------------------------------------------
     def _make_champions_page(self):
@@ -247,6 +275,10 @@ class HistoryScreen(BaseScreen):
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         self._leaders_table.setAlternatingRowColors(True)
         self._leaders_layout = layout
+        self._leaders_note = QLabel("")
+        style_text(self._leaders_note, "muted", 13)
+        self._leaders_note.setWordWrap(True)
+        layout.addWidget(self._leaders_note)
         layout.addWidget(self._leaders_table)
         return scroll
 
@@ -262,6 +294,15 @@ class HistoryScreen(BaseScreen):
                 players, cat, limit=25) or []
         except Exception:
             leaders = []
+        # Zero-value rows are not leaders -- a fresh league's book is
+        # empty, not a wall of 0s.
+        leaders = [ld for ld in leaders
+                   if float(ld.get("value", 0) or 0) > 0]
+        self._leaders_note.setText(
+            "" if leaders else
+            "No career totals on file yet — the book opens with "
+            "the first games. Last season's leaders are on the "
+            "Champions tab panels.")
         table.setRowCount(len(leaders))
         for i, ld in enumerate(leaders, 0):
             try:
@@ -395,6 +436,36 @@ class HistoryScreen(BaseScreen):
             return
         league = _league(self.game)
         teams = safe_call(lambda: list(league.teams), [], context="history/advanced_teams") or []
+        league_gp = sum(int(getattr(t, "games_played", 0) or 0)
+                        or (int(getattr(t, "wins", 0) or 0)
+                            + int(getattr(t, "losses", 0) or 0)
+                            + int(getattr(t, "ot_losses", 0) or 0))
+                        for t in teams)
+        if not league_gp:
+            # Modeled-from-attributes numbers before a puck drops are
+            # fog leakage dressed as stats. Honest empty + glossary.
+            self._adv_table.setRowCount(0)
+            self._adv_note.setText(
+                "No games played yet — advanced metrics need real "
+                "5v5 minutes. Nothing is modeled from hidden "
+                "attributes to fill this table.")
+            self._clear_layout(self._adv_leaders_layout)
+            self._adv_leaders_layout.addWidget(self._empty_label(
+                "Advanced leaders appear once the season is under way."))
+            self._clear_layout(self._adv_gloss_layout)
+            try:
+                gloss = dict(GLOSSARY or {})
+            except Exception:
+                gloss = {}
+            for k, v in gloss.items():
+                row = QFrame(); row.setObjectName("tile")
+                rl = QVBoxLayout(row)
+                term = QLabel(str(k)); style_text(term, "gold", 13, 700)
+                defin = QLabel(str(v)); defin.setWordWrap(True)
+                style_text(defin, "muted", 13)
+                rl.addWidget(term); rl.addWidget(defin)
+                self._adv_gloss_layout.addWidget(row)
+            return
         rows = []
         for t in teams:
             try:
@@ -552,6 +623,15 @@ class HistoryScreen(BaseScreen):
             "\n".join(str(l) for l in lines) or
             "No season reviews archived for this club yet. "
             "They appear here at the end of each season.")
+        host = getattr(self, "_reviews_empty_host", None)
+        if host is None:
+            host = QVBoxLayout()
+            self._reviews_empty_host = host
+            self._reviews_page_inner.addLayout(host)
+        clear_layout(host)
+        if not lines:
+            host.addWidget(self._empty_label(
+                "While the first review is being written:"))
 
     # --- franchise records ----------------------------------------------
     def _make_records_page(self):
@@ -586,13 +666,40 @@ class HistoryScreen(BaseScreen):
                 cl = QVBoxLayout(card)
                 l = QLabel(label)
                 style_text(l, None, 14, 700)
-                n = QLabel(str(records))
-                style_text(n, "gold", 28, 700)
-                f = QLabel(f"{franchises} franchises")
-                style_text(f, "muted", 13)
                 cl.addWidget(l)
-                cl.addWidget(n)
-                cl.addWidget(f)
+                if records:
+                    shown = 0
+                    for franchise, recs in list(d.items())[:3]:
+                        if not isinstance(recs, dict):
+                            continue
+                        for cat, rec in list(recs.items())[:3]:
+                            if shown >= 6:
+                                break
+                            holder = (rec.get("holder")
+                                      or rec.get("player")
+                                      or rec.get("name") or "") \
+                                if isinstance(rec, dict) else ""
+                            val = (rec.get("value")
+                                   if isinstance(rec, dict) else rec)
+                            rl = QLabel(
+                                f"{franchise} · {cat}: "
+                                + (f"{holder} " if holder else "")
+                                + f"{val}")
+                            style_text(rl, "text_soft", 13)
+                            rl.setWordWrap(True)
+                            cl.addWidget(rl)
+                            shown += 1
+                    f = QLabel(f"{records} records · "
+                               f"{franchises} franchises")
+                    style_text(f, "muted", 13)
+                    cl.addWidget(f)
+                else:
+                    n = QLabel("—")
+                    style_text(n, "gold", 28, 700)
+                    f = QLabel("no records set yet")
+                    style_text(f, "muted", 13)
+                    cl.addWidget(n)
+                    cl.addWidget(f)
                 layout.addWidget(card)
             except Exception:
                 continue

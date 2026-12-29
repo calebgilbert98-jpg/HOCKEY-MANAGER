@@ -201,6 +201,17 @@ class DecisionJournalScreen(BaseScreen):
             tiles_host = getattr(self, f"_{key}_tiles", None)
             if tiles_host is not None:
                 clear_layout(tiles_host)
+                mine = [e for e in self._entries
+                        if user in (e.get("team"), e.get("other_team"))]
+                tiles_host.addLayout(make_tiles([
+                    ("Decisions on file", str(len(self._entries))),
+                    ("Your club", str(len(mine))),
+                    ("Trades", str(sum(1 for e in self._entries
+                                       if e.get("kind") == "trade"))),
+                    ("Draft picks", str(sum(
+                        1 for e in self._entries
+                        if e.get("kind") == "draft"))),
+                ]))
             self._show_detail(key, None)
             table.setSortingEnabled(True)
             return
@@ -293,10 +304,10 @@ class DecisionJournalScreen(BaseScreen):
         if entry is None:
             lay.addWidget(empty_state_panels(
                 self.game,
-                "No decisions on file yet.\n\nTrades, draft picks, "
+                "No decisions match yet. Trades, draft picks, "
                 "signings and coach asks are journaled as they happen "
-                "— check back after the deadline, the draft, or "
-                "July 1."))
+                "— here is what is already on your desk:",
+                panels=self._on_deck_panels()))
             return
         import decision_journal as dj
         league = _league(self.game)
@@ -397,6 +408,40 @@ class DecisionJournalScreen(BaseScreen):
             crow.addStretch()
             lay.addLayout(crow)
         lay.addStretch()
+
+    def _on_deck_panels(self):
+        """Real decisions already facing the GM (own club only --
+        fog-safe): final-year deals, vacant letters, injuries."""
+        gm = _gm(self.game)
+        team = getattr(gm, "user_team", None) or \
+            getattr(self.game, "user_team", None)
+        roster = list(getattr(team, "roster", None) or []) if team else []
+        expiring, hurt, letters = [], [], []
+        for p in roster:
+            c = getattr(p, "contract", None)
+            yrs = getattr(c, "years_remaining", None)
+            if yrs is not None and int(yrs or 0) <= 1:
+                hit = float(getattr(c, "cap_hit", 0)
+                            or getattr(c, "salary", 0) or 0)
+                expiring.append((hit, p))
+            if getattr(p, "is_injured", False):
+                hurt.append(p)
+            if str(getattr(p, "captaincy", "") or "") in ("C", "A"):
+                letters.append(p)
+        expiring.sort(key=lambda x: -x[0])
+        deal_rows = [(getattr(p, "full_name", "?"),
+                      f"${hit / 1e6:.2f}M · final year")
+                     for hit, p in expiring[:6]] or \
+            [("No final-year deals", "nothing expiring")]
+        desk = [("Captaincy", ", ".join(
+                    f"{getattr(p, 'full_name', '?')} ({p.captaincy})"
+                    for p in letters) or "no letters named yet"),
+                ("Unavailable", ", ".join(
+                    getattr(p, "full_name", "?") for p in hurt[:4])
+                 or "everyone healthy"),
+                ("Roster", f"{len(roster)} NHL players")]
+        return [("Final-year deals to decide", deal_rows),
+                ("Also on the desk", desk)]
 
     # -- homegrown --------------------------------------------------------
     def _make_homegrown_page(self):

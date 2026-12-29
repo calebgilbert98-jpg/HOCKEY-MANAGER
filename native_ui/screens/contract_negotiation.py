@@ -17,9 +17,9 @@ Game methods used (all real):
   - player.negotiate_contract(...) / agent counter logic
 """
 from PySide6.QtWidgets import (
-    QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QLabel, QMessageBox, QPushButton, QSlider, QSpinBox, QVBoxLayout,
-    QWidget,
+    QButtonGroup, QComboBox, QDoubleSpinBox, QFormLayout, QFrame,
+    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
+    QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
@@ -153,14 +153,70 @@ class ContractNegotiationScreen(BaseScreen):
         self.refresh()
 
     def _build_body(self):
-        # Player header
-        self._player_label = QLabel("No player selected")
-        style_text(self._player_label, "text_strong", 20, 800)
-        self._layout.addWidget(self._player_label)
+        # Two columns: player picker (left, always usable -- this
+        # screen used to open on "No player selected" with dead
+        # controls and no way to pick anyone) + negotiation table.
+        cols = QHBoxLayout(); cols.setSpacing(10)
+        self._layout.addLayout(cols, 1)
+        picker = QFrame(); picker.setObjectName("panel")
+        play = QVBoxLayout(picker)
+        play.setContentsMargins(12, 8, 12, 10); play.setSpacing(6)
+        ph = QLabel("PICK A PLAYER TO NEGOTIATE")
+        ph.setObjectName("panel-title"); play.addWidget(ph)
+        self._picker_search = QLineEdit()
+        self._picker_search.setPlaceholderText("Search players…")
+        self._picker_search.textChanged.connect(
+            lambda _t: self._render_picker())
+        play.addWidget(self._picker_search)
+        chips = QHBoxLayout(); chips.setSpacing(4)
+        self._picker_cat = "expiring"
+        self._picker_group = QButtonGroup(self)
+        self._picker_group.setExclusive(True)
+        for cat, label in (("expiring", "Expiring"), ("roster", "Roster"),
+                           ("prospects", "Prospects (ELC)"),
+                           ("free_agents", "Free Agents")):
+            b = QPushButton(label); b.setCheckable(True)
+            b.setChecked(cat == "expiring")
+            b.clicked.connect(
+                lambda _=False, c=cat: self._set_picker_cat(c))
+            self._picker_group.addButton(b)
+            chips.addWidget(b)
+        chips.addStretch()
+        play.addLayout(chips)
+        self._picker_count = QLabel("")
+        style_text(self._picker_count, "muted2", 12)
+        play.addWidget(self._picker_count)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        self._picker_list = QVBoxLayout(inner)
+        self._picker_list.setContentsMargins(2, 2, 2, 2)
+        self._picker_list.setSpacing(4)
+        self._picker_list.setAlignment(Qt.AlignTop)
+        scroll.setWidget(inner)
+        play.addWidget(scroll, 1)
+        picker.setMinimumWidth(430)
+        cols.addWidget(picker, 2)
 
-        self._mode_label = QLabel("")
+        right = QWidget()
+        rlay = QVBoxLayout(right)
+        rlay.setContentsMargins(0, 0, 0, 0); rlay.setSpacing(8)
+        cols.addWidget(right, 3)
+        self._rlay = rlay
+
+        # Player header
+        self._player_label = QLabel("No player selected — pick one left")
+        style_text(self._player_label, "text_strong", 20, 800)
+        rlay.addWidget(self._player_label)
+
+        self._mode_label = QLabel(
+            "Expiring deals and roster players negotiate extensions; "
+            "prospects sign entry-level deals; free agents sign new "
+            "contracts.")
+        self._mode_label.setWordWrap(True)
         style_text(self._mode_label, "muted2", 13)
-        self._layout.addWidget(self._mode_label)
+        rlay.addWidget(self._mode_label)
 
         # Agent demand display
         self._demand_box = QGroupBox("Agent's Demand")
@@ -168,7 +224,7 @@ class ContractNegotiationScreen(BaseScreen):
         self._demand_label = QLabel("—")
         style_text(self._demand_label, "warn", 16, 700)
         demand_layout.addWidget(self._demand_label)
-        self._layout.addWidget(self._demand_box)
+        rlay.addWidget(self._demand_box)
 
         # Offer form
         form_box = QGroupBox("Your Offer")
@@ -230,14 +286,18 @@ class ContractNegotiationScreen(BaseScreen):
         self._pb_spin = QDoubleSpinBox()
         _, max_pb = _engine_elc_bonus_bounds(0)
         self._pb_spin.setRange(0, max_pb / 1_000_000)
+        self._pb_spin.setSingleStep(0.1)
+        self._pb_spin.setPrefix("$")
+        self._pb_spin.setSuffix("M")
+        form.addRow("Performance bonus:", self._pb_spin)
 
-        self._layout.addWidget(form_box)
+        rlay.addWidget(form_box)
 
         # Cap fit preview
         self._preview_label = QLabel("")
         style_text(self._preview_label, "muted2", 13)
         self._preview_label.setWordWrap(True)
-        self._layout.addWidget(self._preview_label)
+        rlay.addWidget(self._preview_label)
 
         # Action buttons
         btn_row = QHBoxLayout()
@@ -259,18 +319,196 @@ class ContractNegotiationScreen(BaseScreen):
         btn_row.addWidget(walk_btn)
 
         btn_row.addStretch()
-        self._layout.addLayout(btn_row)
-        # Lane E density: idle negotiation was ~84% blank with dead
-        # controls; club/cap context panels fill and inform the offer.
+        rlay.addLayout(btn_row)
+        # Club/cap context under the offer, rebuilt on refresh.
+        self._context_host = QWidget()
+        self._context_lay = QVBoxLayout(self._context_host)
+        self._context_lay.setContentsMargins(0, 0, 0, 0)
+        rlay.addWidget(self._context_host, 1)
+        self._counter_btn.setEnabled(False)
+        self._accept_btn.setEnabled(False)
+        self._render_picker()
+        self._render_context()
+
+
+
+    def _dense_panel(self, title, rows, accent):
+        frame = QFrame(); frame.setObjectName("panel")
+        frame.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        lay = QVBoxLayout(frame)
+        lay.setContentsMargins(12, 8, 12, 10); lay.setSpacing(2)
+        head = QLabel(str(title).upper()); head.setObjectName("panel-title")
+        lay.addWidget(head)
+        for row in rows or [("—", "")]:
+            left, right = (list(row) + [""])[:2] if isinstance(
+                row, (tuple, list)) else (row, "")
+            h = QHBoxLayout(); h.setSpacing(8)
+            ll = QLabel(str(left)); style_text(ll, "text_soft", 13)
+            ll.setWordWrap(True); ll.setMinimumHeight(38)
+            h.addWidget(ll, 1)
+            if str(right) != "":
+                rl = QLabel(str(right))
+                style_text(rl, "text_strong", 13, 700)
+                rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                h.addWidget(rl)
+            lay.addLayout(h)
+        lay.addStretch()
+        return frame
+
+    # -- player picker ---------------------------------------------------
+    def _set_picker_cat(self, cat):
+        self._picker_cat = cat
+        self._render_picker()
+
+    def _picker_pool(self):
+        gm = _resolve_game(self.game)
+        team = getattr(gm, "user_team", None) or getattr(
+            self.game, "user_team", None)
+        roster = list(getattr(team, "roster", []) or []) if team else []
+        if self._picker_cat == "expiring":
+            exp = [p for p in roster
+                   if int(getattr(getattr(p, "contract", None),
+                                  "years_remaining", 99) or 99) <= 1]
+            rest = [p for p in roster if p not in exp]
+            # Expiring first, then the rest of the roster (also
+            # extensions) so the picker is a full list, not 5 rows
+            # over a void.
+            return exp + rest, True, False
+        if self._picker_cat == "roster":
+            return roster, True, False
+        if self._picker_cat == "prospects":
+            return (list(getattr(team, "prospects", []) or [])
+                    if team else []), False, True
+        fas = safe_call(lambda: list(getattr(gm, "free_agents", None)
+                                     or []), [])
+        if not fas:
+            league = getattr(gm, "league", None)
+            fas = list(getattr(league, "free_agents", []) or [])
+        return fas, False, False
+
+    @staticmethod
+    def _ovr(p):
         try:
-            from .base import empty_state_panels
-            self._layout.addWidget(empty_state_panels(
-                self.game,
-                "Pick a player from Contracts or Free Agents to "
-                "negotiate. Your club context:"))
+            v = float(p.overall_rating())
+            return int(round(v * 100)) if 0 < v <= 1.5 else int(round(v))
+        except Exception:
+            try:
+                v = float(getattr(p, "overall", 0) or 0)
+                return int(round(v * 100)) if 0 < v <= 1.5 else int(round(v))
+            except Exception:
+                return 0
+
+    def _render_picker(self):
+        if not hasattr(self, "_picker_list"):
+            return
+        from .base import clear_layout, player_pos
+        clear_layout(self._picker_list)
+        pool, is_ext, is_elc = self._picker_pool()
+        q = (self._picker_search.text() or "").strip().lower()
+        if q:
+            pool = [p for p in pool
+                    if q in str(getattr(p, "full_name", "")).lower()]
+        if self._picker_cat == "expiring" and not q:
+            exp = [p for p in pool
+                   if int(getattr(getattr(p, "contract", None),
+                                  "years_remaining", 99) or 99) <= 1]
+            rest = [p for p in pool if p not in exp]
+            pool = (sorted(exp, key=self._ovr, reverse=True)
+                    + sorted(rest, key=self._ovr, reverse=True))
+        else:
+            pool = sorted(pool, key=self._ovr, reverse=True)
+        self._picker_count.setText(
+            f"{len(pool)} player{'s' if len(pool) != 1 else ''} · "
+            + ("extension" if is_ext else
+               "entry-level" if is_elc else "new contract"))
+        if not pool:
+            lab = QLabel("Nobody here matches. Try another category "
+                         "or clear the search.")
+            lab.setWordWrap(True); style_text(lab, "muted2", 13)
+            self._picker_list.addWidget(lab)
+            return
+        for p in pool[:60]:
+            row = QFrame(); row.setObjectName("tile")
+            row.setMinimumHeight(54)
+            if self._player is p:
+                row.setStyleSheet(
+                    f"QFrame#tile {{ border-left: 4px solid "
+                    f"{TOKENS['accent']}; }}")
+            h = QHBoxLayout(row)
+            h.setContentsMargins(10, 5, 8, 5); h.setSpacing(8)
+            c = getattr(p, "contract", None)
+            yrs = int(getattr(c, "years_remaining", 0) or 0) if c else 0
+            hit = float(getattr(c, "cap_hit",
+                                getattr(c, "salary", 0)) or 0) if c else 0
+            deal = (f"${hit / 1e6:.2f}M · {yrs} yr left" if hit
+                    else "unsigned" if is_elc else "free agent")
+            info = QLabel(
+                f"<b>{getattr(p, 'full_name', '?')}</b>  "
+                f"{player_pos(p)} · age {getattr(p, 'age', '?')} · "
+                f"{self._ovr(p)} OVR<br>"
+                f"<span style='color:{TOKENS['muted2']}'>{deal}</span>")
+            info.setWordWrap(True); info.setMinimumHeight(36)
+            h.addWidget(info, 1)
+            btn = QPushButton(
+                "Negotiating" if self._player is p else "Negotiate")
+            btn.setEnabled(self._player is not p)
+            if self._player is not p:
+                btn.setObjectName("primary-btn")
+            btn.clicked.connect(
+                lambda _=False, _p=p, _e=is_ext, _l=is_elc:
+                self.set_negotiation(_p, is_extension=_e, is_elc=_l))
+            h.addWidget(btn)
+            self._picker_list.addWidget(row)
+        self._picker_list.addStretch()
+
+    def _render_context(self):
+        if not hasattr(self, "_context_lay"):
+            return
+        from .base import clear_layout, context_panels, make_panel, \
+            team_accent
+        clear_layout(self._context_lay)
+        accent = team_accent(self.game)
+        ctx = context_panels(self.game, context="journal")
+        row = QHBoxLayout(); row.setSpacing(8)
+        from .base import top_player_rows
+        extra = [top_player_rows(self.game, 7),
+                 top_player_rows(self.game, 8, pool="ahl_roster")]
+        for i, (title, rows) in enumerate(ctx):
+            merged = (list(rows) + list(extra[i]))[:12] \
+                if i < len(extra) else list(rows)
+            row.addWidget(self._dense_panel(title, merged, accent), 1)
+        gm = _resolve_game(self.game)
+        team = getattr(gm, "user_team", None)
+        cap_rows = []
+        try:
+            from salary_cap_system import cap_breakdown
+            bd = cap_breakdown(team) if team else {}
+            for k in ("cap", "charge", "space"):
+                if bd.get(k) is not None:
+                    cap_rows.append((k.title(),
+                                     f"${float(bd[k]) / 1e6:.2f}M"))
         except Exception:
             pass
-        self._layout.addStretch()
+        roster = list(getattr(team, "roster", []) or []) if team else []
+        exp = sum(1 for p in roster
+                  if int(getattr(getattr(p, "contract", None),
+                                 "years_remaining", 99) or 99) <= 1)
+        cap_rows += [("Roster", f"{len(roster)} players"),
+                     ("Expiring ≤1 yr", str(exp)),
+                     ("Prospects unsigned",
+                      str(len(getattr(team, "prospects", []) or [])))]
+        top_hits = sorted(
+            roster,
+            key=lambda p: float(getattr(
+                getattr(p, "contract", None), "cap_hit", 0) or 0),
+            reverse=True)[:6]
+        cap_rows += [(f"Top hit: {getattr(p, 'full_name', '?')}",
+                      f"${float(getattr(getattr(p, 'contract', None), 'cap_hit', 0) or 0) / 1e6:.2f}M")
+                     for p in top_hits]
+        row.addWidget(self._dense_panel(
+            "Cap picture", cap_rows[:12], accent), 1)
+        self._context_lay.addLayout(row)
 
     def _apply_engine_limits(self):
         """Re-derive every offer widget's range from the engine's contract
@@ -302,6 +540,10 @@ class ContractNegotiationScreen(BaseScreen):
             max_sb, max_pb = _engine_elc_bonus_bounds(int(aav * 1_000_000))
             self._sb_spin.setMaximum(max_sb / 1_000_000)
             self._pb_spin.setMaximum(max_pb / 1_000_000)
+        if self._player is None:
+            self._preview_label.setText(
+                "Pick a player to price an offer against the cap.")
+            return
         # Cap fit check
         try:
             from salary_cap_system import cap_breakdown
@@ -318,7 +560,8 @@ class ContractNegotiationScreen(BaseScreen):
                     f"Cap space: ${space:.2f}M. "
                     f"<span style='color:{color}'>"
                     f"{'Fits under cap' if fits else 'OVER CAP'}</span>")
-                self._counter_btn.setEnabled(fits)
+                self._counter_btn.setEnabled(
+                    bool(fits and self._player is not None))
                 return
         except Exception:
             pass
@@ -589,10 +832,25 @@ class ContractNegotiationScreen(BaseScreen):
             self.navigate_to("contracts")
 
     def refresh(self):
+        self._render_picker()
+        self._render_context()
         p = self._player
         if p is None:
-            self._player_label.setText("No player selected")
+            self._player_label.setText(
+                "No player selected — pick one left")
+            self._mode_label.setText(
+                "Expiring deals and roster players negotiate "
+                "extensions; prospects sign entry-level deals; free "
+                "agents sign new contracts.")
+            self._demand_label.setText("—")
+            self._counter_btn.setEnabled(False)
+            self._accept_btn.setEnabled(False)
+            self._set_bonus_rows_visible(False)
+            self._set_clause_row_visible(True)
+            self._update_preview()
             return
+        self._counter_btn.setEnabled(True)
+        self._accept_btn.setEnabled(True)
         name = getattr(p, "full_name", "?")
         self._player_label.setText(name)
         if self._is_elc:

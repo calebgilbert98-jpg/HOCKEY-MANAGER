@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from native_ui.safe import safe_call
 from native_ui.screens.base import SortItem
-from native_ui.theme import style_text
+from native_ui.theme import TOKENS, style_text
 
 _FILTERS = ("All board", "Split rooms", "Our leans", "Multi-voice",
             "Public only")
@@ -89,6 +89,9 @@ class ScoutSynthesisTab(QWidget):
         self._strip = QLabel("")
         self._strip.setWordWrap(True)
         layout.addWidget(self._strip)
+        self._tiles = QHBoxLayout()
+        self._tiles.setSpacing(10)
+        layout.addLayout(self._tiles)
 
         controls = QHBoxLayout()
         controls.setSpacing(6)
@@ -126,7 +129,7 @@ class ScoutSynthesisTab(QWidget):
         self._board.setSelectionBehavior(QTableWidget.SelectRows)
         self._board.setAlternatingRowColors(True)
         self._board.verticalHeader().setVisible(False)
-        self._board.verticalHeader().setDefaultSectionSize(21)
+        self._board.verticalHeader().setDefaultSectionSize(24)
         hdr = self._board.horizontalHeader()
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         hdr.setSectionResizeMode(6, QHeaderView.Stretch)
@@ -135,7 +138,11 @@ class ScoutSynthesisTab(QWidget):
             hdr.setSectionResizeMode(c, QHeaderView.Interactive)
             self._board.setColumnWidth(c, w)
         self._board.cellDoubleClicked.connect(self._open_row)
-        board_layout.addWidget(self._board)
+        board_layout.addWidget(self._board, 1)
+        self._board_foot = QLabel("")
+        self._board_foot.setWordWrap(True)
+        style_text(self._board_foot, "muted2", 11)
+        board_layout.addWidget(self._board_foot)
         cols.addWidget(board_box, 3)
 
         right = QVBoxLayout()
@@ -150,7 +157,7 @@ class ScoutSynthesisTab(QWidget):
         self._rel.setSelectionBehavior(QTableWidget.SelectRows)
         self._rel.setAlternatingRowColors(True)
         self._rel.verticalHeader().setVisible(False)
-        self._rel.verticalHeader().setDefaultSectionSize(21)
+        self._rel.verticalHeader().setDefaultSectionSize(24)
         rhdr = self._rel.horizontalHeader()
         rhdr.setSectionResizeMode(0, QHeaderView.Stretch)
         for c, w in ((1, 66), (2, 54), (3, 58), (4, 54), (5, 54),
@@ -171,6 +178,13 @@ class ScoutSynthesisTab(QWidget):
         self._splits.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         split_layout.addWidget(self._splits, 1)
         right.addWidget(split_box, 1)
+        how_box = QGroupBox("How this board works — and what's next")
+        how_layout = QVBoxLayout(how_box)
+        self._how = QLabel("")
+        self._how.setWordWrap(True)
+        self._how.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+        how_layout.addWidget(self._how, 1)
+        right.addWidget(how_box, 1)
         cols.addLayout(right, 2)
         layout.addLayout(cols, 1)
 
@@ -247,9 +261,68 @@ class ScoutSynthesisTab(QWidget):
             f"leaning up on {summary['leans_up']}, down on "
             f"{summary['leans_down']} · {summary['public_only']} "
             f"public-only (no scout has filed)")
+        self._render_tiles(summary)
         self._render_board()
         self._render_reliability(team)
         self._render_splits()
+        nxt = []
+        if summary['public_only']:
+            nxt.append(f"{summary['public_only']} player(s) are "
+                       f"public-only — no scout of yours has filed. "
+                       f"Cross-check or assign viewings before "
+                       f"trusting their public grade.")
+        if summary['splits']:
+            nxt.append(f"{summary['splits']} split room(s): your "
+                       f"scouts disagree by 2+ rungs. That "
+                       f"disagreement is information — read both "
+                       f"grades before moving the player.")
+        if not summary['multi_voice']:
+            nxt.append("Nobody has a second voice yet. Cross-check "
+                       "top reports to create multi-voice rows.")
+        if not nxt:
+            nxt.append("Board is covered: multi-voice rows exist "
+                       "and no room is split. Keep filing viewings "
+                       "as the class develops.")
+        self._how.setText(
+            "Our grade weights each scout's filed opinion by report "
+            "depth and their graded track record (right); public is "
+            "the consensus everyone sees. Lean is how far we sit "
+            "from public, in grade rungs.<br><br><b>Next:</b> "
+            + " ".join(nxt))
+
+    def _render_tiles(self, summary):
+        from PySide6.QtWidgets import QFrame
+        while self._tiles.count():
+            item = self._tiles.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        items = [
+            (summary['players'], "On board", TOKENS["text_strong"]),
+            (summary['with_opinions'], "With scout grades",
+             TOKENS["good"]),
+            (summary['multi_voice'], "Multi-voice",
+             TOKENS["accent_light"]),
+            (summary['splits'], "Split rooms", TOKENS["warn2"]),
+            (summary['public_only'], "Public only", TOKENS["danger"]),
+        ]
+        for value, label, colour in items:
+            tile = QFrame()
+            tile.setObjectName("tile")
+            tv = QVBoxLayout(tile)
+            tv.setContentsMargins(12, 6, 12, 6)
+            tv.setSpacing(0)
+            val = QLabel(str(value))
+            style_text(val, colour, 26, 800,
+                       extra="background: transparent;")
+            val.setAlignment(Qt.AlignCenter)
+            tv.addWidget(val)
+            lab = QLabel(label.upper())
+            style_text(lab, "muted", 10, 700,
+                       extra="background: transparent; "
+                             "letter-spacing: 1px;")
+            lab.setAlignment(Qt.AlignCenter)
+            tv.addWidget(lab)
+            self._tiles.addWidget(tile, 1)
 
     def _visible_rows(self):
         mode = self._filter.currentText()
@@ -269,6 +342,16 @@ class ScoutSynthesisTab(QWidget):
         # Cap the render, not the board: top 150 of the filtered view
         # (filters reach every split/lean; the full pool is ~1k).
         shown = rows[:150]
+        self._board_foot.setText(
+            f"Showing {len(shown)} of {len(rows)} in this view "
+            f"({len(self._rows)} on the full board). Double-click a "
+            f"player to open his card. Grades are filed opinions "
+            f"weighted by track record — belief, not sealed truth."
+            if rows else
+            "Nothing in this view yet. Why: no player matches this "
+            "filter — e.g. no split rooms means your scouts agree, "
+            "or nobody has a second voice. Next: cross-check top "
+            "reports, or switch the filter back to All board.")
         self._board.setRowCount(len(shown))
         for i, r in enumerate(shown):
             voices = " · ".join(
@@ -314,6 +397,19 @@ class ScoutSynthesisTab(QWidget):
     def _render_reliability(self, team):
         import scout_synthesis as ss
         rows = ss.reliability_rows(team)
+        if not rows:
+            self._rel.setRowCount(1)
+            item = SortItem(
+                "No scouts on staff yet — hire from Staff; their "
+                "graded record builds here.", None)
+            self._rel.setItem(0, 0, item)
+            self._rel.setSpan(0, 0, 1, 7)
+            self._rel_note.setText(
+                "Reliability grades filed opinions against realized "
+                "outcomes (3+ seasons and age 23+, or 26+). Until "
+                "then every scout's weight is neutral.")
+            return
+        self._rel.clearSpans()
         self._rel.setRowCount(len(rows))
         for i, r in enumerate(rows):
             cells = [
@@ -353,13 +449,36 @@ class ScoutSynthesisTab(QWidget):
     def _render_splits(self):
         splits = [r for r in self._rows if r["split"]][:8]
         if not splits:
-            multi = sum(1 for r in self._rows if r["n_opinions"] >= 2)
-            self._splits.setText(
-                "No split rooms right now"
-                + (f" across {multi} multi-voice players — the room "
-                   f"agrees." if multi else
-                   " — cross-check top reports to get second voices "
-                   "on file."))
+            multi = [r for r in self._rows if r["n_opinions"] >= 2]
+            lines = ["No split rooms right now"
+                     + (f" across {len(multi)} multi-voice players — "
+                        f"the room agrees." if multi else
+                        " — cross-check top reports to get second "
+                        "voices on file.")]
+            closest = sorted(multi, key=lambda r: -r["spread_rungs"])[:5]
+            if closest:
+                lines.append("<b>Closest disagreements:</b>")
+                for r in closest:
+                    voices = ", ".join(
+                        f"{o.get('scout_name', '?')} {o.get('grade')}"
+                        for o in r["opinions"])
+                    lines.append(
+                        f"<b>{r['player_name']}</b> — {voices} "
+                        f"(spread {r['spread_rungs']} rung(s), "
+                        f"synthesis {r['synthesis_grade']})")
+            else:
+                public = [r for r in self._rows
+                          if r["source"] == "public"][:5]
+                if public:
+                    lines.append(
+                        "<b>First cross-check targets</b> (public "
+                        "grade only, no voice of yours):")
+                    for r in public:
+                        lines.append(
+                            f"<b>{r['player_name']}</b> "
+                            f"({r['position']} {r['age']}) — public "
+                            f"{r['public_grade']} (#{r['public_rank']})")
+            self._splits.setText("<br><br>".join(lines))
             return
         lines = []
         for r in splits:

@@ -876,11 +876,51 @@ class CalendarScreen(BaseScreen):
         year, month = self._view_year, self._view_month
         self._title_lbl.setText(f"{_MONTHS[month]} {year}")
         prefix = f"{year:04d}-{month + 1:02d}-"
-        mine_this_month = sum(
-            1 for gd, gs in self._games_by_date.items()
-            if gd.startswith(prefix) for g in gs if g["mine"])
+        mine = [(gd, g) for gd, gs in sorted(
+            self._games_by_date.items())
+            if gd.startswith(prefix) for g in gs if g["mine"]]
+        mine_this_month = len(mine)
         sub = (f"{self._my_name} · " if self._my_name else "")
         sub += f"{mine_this_month} game{'s' if mine_this_month != 1 else ''} this month"
+        if mine:
+            home = sum(1 for _d, g in mine if g["is_home"])
+            sub += f" ({home} home, {mine_this_month - home} away)"
+            # back-to-backs: my game the day after another of my games
+            my_dates = {gd for gd, gs in self._games_by_date.items()
+                        for g in gs if g["mine"]}
+            b2b = 0
+            for gd, _g in mine:
+                try:
+                    prev = (date.fromisoformat(gd)
+                            - timedelta(days=1)).isoformat()
+                except Exception:
+                    continue
+                if prev in my_dates:
+                    b2b += 1
+            if b2b:
+                sub += f" · {b2b} back-to-back{'s' if b2b != 1 else ''}"
+            played = [(gd, g) for gd, g in mine if g.get("played")
+                      and g.get("home_score") is not None]
+            if played:
+                w = l = otl = 0
+                for _gd, g in played:
+                    gf = g["home_score"] if g["is_home"] \
+                        else g["away_score"]
+                    ga = g["away_score"] if g["is_home"] \
+                        else g["home_score"]
+                    if gf > ga:
+                        w += 1
+                    elif g.get("overtime") or g.get("shootout"):
+                        otl += 1
+                    else:
+                        l += 1
+                sub += f" · {w}-{l}-{otl} so far"
+            upcoming = [(gd, g) for gd, g in mine
+                        if not g.get("played") and gd >= self._today_iso]
+            if upcoming:
+                gd, g = upcoming[0]
+                sub += (f" · next {'vs' if g['is_home'] else '@'} "
+                        f"{g['opponent']} {gd[5:]}")
         self._sub_lbl.setText(sub)
 
         first = _cal.monthrange(year, month + 1)[0]  # 0 = Monday
@@ -1034,6 +1074,19 @@ class CalendarScreen(BaseScreen):
                     ob.clicked.connect(
                         lambda _c=False, t=opp: self._open_team_page(t))
                     row.addWidget(ob)
+                if g.get("played") and g.get("home_score") is not None:
+                    gf = g["home_score"] if g["is_home"] \
+                        else g["away_score"]
+                    ga = g["away_score"] if g["is_home"] \
+                        else g["home_score"]
+                    res = ("W" if gf > ga else
+                           "OTL" if (g.get("overtime")
+                                     or g.get("shootout")) else "L")
+                    score = QLabel(f"{res} {gf}–{ga}")
+                    style_text(score, TOKENS["good"] if res == "W"
+                               else TOKENS["warn2"] if res == "OTL"
+                               else TOKENS["danger"], 10, 800)
+                    row.addWidget(score)
                 row.addStretch()
                 cw = QWidget()
                 cw.setLayout(row)

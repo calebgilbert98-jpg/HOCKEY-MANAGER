@@ -453,6 +453,157 @@ class PlayerProfileScreen(BaseScreen):
             grid.addWidget(card, 0, i)
         lay.addLayout(grid)
 
+    # -- shared soul helpers for the non-overview tabs -------------------
+    # Hero tiles + tile panels that stretch to the bottom of the tab
+    # (matching the redesigned player card) instead of a column of
+    # text pinned to the top with a void underneath. Panels carry a
+    # footer note pinned to their bottom edge, so even a genuinely
+    # sparse tab reads as a designed card, not an unfinished screen.
+
+    def _is_own(self, p):
+        try:
+            from scouting_profiles import is_own_player
+            return bool(is_own_player(p, self._user_team()))
+        except Exception:
+            team = self._user_team()
+            if team is None:
+                return False
+            for attr in ("roster", "ahl_roster", "prospects"):
+                if any(q is p for q in (getattr(team, attr, None) or [])):
+                    return True
+            return False
+
+    def _panel(self, title, sub=""):
+        frame = QFrame()
+        frame.setObjectName("tile")
+        v = QVBoxLayout(frame)
+        v.setContentsMargins(16, 10, 16, 12)
+        v.setSpacing(13)
+        v.addWidget(self._section_title(title))
+        if sub:
+            note = QLabel(sub)
+            style_text(note, "muted", 12, None,
+                       extra="background: transparent;")
+            note.setWordWrap(True)
+            v.addWidget(note)
+        return frame, v
+
+    @staticmethod
+    def _finish_panel(v, footer=""):
+        v.addStretch(1)
+        if footer:
+            note = QLabel(footer)
+            style_text(note, "faint", 11, None,
+                       extra="background: transparent;")
+            note.setWordWrap(True)
+            v.addWidget(note)
+
+    def _hero_row(self, lay, items):
+        """items: [(value, label, colour)] big-number tiles, card style."""
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        for value, label, colour in items:
+            tile = QFrame()
+            tile.setObjectName("tile")
+            tv = QVBoxLayout(tile)
+            tv.setContentsMargins(14, 8, 14, 8)
+            tv.setSpacing(0)
+            val = QLabel(str(value))
+            style_text(val, colour, 30, 800,
+                       extra="background: transparent;")
+            val.setAlignment(Qt.AlignCenter)
+            tv.addWidget(val)
+            lab = QLabel(str(label).upper())
+            style_text(lab, "muted", 11, 700,
+                       extra="background: transparent; letter-spacing: 1px;")
+            lab.setAlignment(Qt.AlignCenter)
+            lab.setWordWrap(True)
+            tv.addWidget(lab)
+            row.addWidget(tile, 1)
+        lay.addLayout(row)
+
+    @staticmethod
+    def _cols(lay, panels):
+        """panels: [(frame, weight)] side by side, filling tab height."""
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for frame, weight in panels:
+            row.addWidget(frame, weight)
+        lay.addLayout(row, 1)
+
+    def _read_strip(self, lay, title, text):
+        """Full-width verdict strip pinning the tab's bottom edge."""
+        frame = QFrame()
+        frame.setObjectName("tile")
+        tv = QHBoxLayout(frame)
+        tv.setContentsMargins(16, 10, 16, 10)
+        tv.setSpacing(18)
+        head = QLabel(title.upper())
+        style_text(head, "accent_light", 13, 800,
+                   extra="background: transparent; letter-spacing: 1px;")
+        tv.addWidget(head)
+        body = QLabel(text)
+        style_text(body, "text_soft", 13, 600,
+                   extra="background: transparent;")
+        body.setWordWrap(True)
+        tv.addWidget(body, 1)
+        lay.addWidget(frame)
+
+    def _empty_state(self, v, why, next_step):
+        lab = QLabel(why)
+        style_text(lab, "text_soft", 13, None,
+                   extra="background: transparent;")
+        lab.setWordWrap(True)
+        v.addWidget(lab)
+        nxt = QLabel(f"Next step: {next_step}")
+        style_text(nxt, "accent_light", 12, 700,
+                   extra="background: transparent;")
+        nxt.setWordWrap(True)
+        v.addWidget(nxt)
+
+    def _person_row(self, p, right=""):
+        from .base import avatar_icon, pos_pill
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        face = QLabel()
+        face.setPixmap(avatar_icon(p, size=30).pixmap(30, 30))
+        row.addWidget(face)
+        try:
+            row.addWidget(pos_pill(p))
+        except Exception:
+            pass
+        name = QLabel(str(safe_call(
+            lambda: getattr(p, "full_name", "?"), "?",
+            context="player_profile/person_row")))
+        style_text(name, "text_strong", 13, 700,
+                   extra="background: transparent;")
+        row.addWidget(name, 1)
+        if right:
+            r = QLabel(str(right))
+            style_text(r, "muted", 12, 600,
+                       extra="background: transparent;")
+            r.setWordWrap(True)
+            row.addWidget(r)
+        wrap = QWidget()
+        wrap.setLayout(row)
+        return wrap
+
+    def _belief_bar(self, p, label, field):
+        """AttributeBar from scout belief (exact for own players)."""
+        val = safe_call(
+            lambda: __import__("scouting_profiles").displayed_attribute(
+                p, field, self._user_team()),
+            None, context="player_profile/belief_bar")
+        if val is None:
+            return None
+        return AttributeBar(label, _to100(val), card=True)
+
+    def _kv_rows(self, v, rows):
+        for k, val in rows:
+            if val is None or val == "":
+                continue
+            v.addWidget(self._kv(k, val))
+
     # -- header -------------------------------------------------------------------
 
     def _set_portrait_fallback(self, initials):
@@ -952,33 +1103,19 @@ class PlayerProfileScreen(BaseScreen):
     # -- health --------------------------------------------------------------------
 
     def _tab_health(self, p, team, lay):
-        lay.addWidget(self._section_title("Medical Status"))
+        own = self._is_own(p)
         try:
             import condition_ui as _cu
         except Exception:
             _cu = None
-        cond = safe_call(lambda: _cu.get_condition(p), None, context='player_profile/_tab_health') if _cu else None
-        if cond is not None:
-            lay.addWidget(self._kv(
-                "Condition",
-                f"{cond} {safe_call(lambda: _cu.condition_label(cond), '', context='player_profile/_tab_health')}"))
-        injured = bool(safe_call(lambda: getattr(p, "is_injured", False), False, context='player_profile/_tab_health'))
-        status = safe_call(lambda: _cu.injury_status(p), context='player_profile/_tab_health') if _cu else None
-        if injured and status:
-            lab = QLabel(f"\U0001F691 {status}")
-            style_text(lab, "danger", None, 700)
-            lay.addWidget(lab)
-        elif injured:
-            lab = QLabel("\U0001F691 Injured")
-            style_text(lab, "danger", None, 700)
-            lay.addWidget(lab)
-        else:
-            lab = QLabel("\u2705 Healthy")
-            style_text(lab, "good", None, 700)
-            lay.addWidget(lab)
-
-        # Durability read through scout belief for non-own players
-        # (exact injury_proneness was a sealed-attribute leak).
+        cond = safe_call(lambda: _cu.get_condition(p), None,
+                         context='player_profile/_tab_health') if _cu else None
+        energy = safe_call(lambda: float(getattr(p, "game_energy")),
+                           None, context='player_profile/_tab_health')
+        injured = bool(safe_call(lambda: getattr(p, "is_injured", False),
+                                 False, context='player_profile/_tab_health'))
+        status = safe_call(lambda: _cu.injury_status(p),
+                           context='player_profile/_tab_health') if _cu else None
         try:
             from scouting_profiles import displayed_attribute as _dattr
             prone = int(round(_dattr(p, "injury_proneness",
@@ -986,52 +1123,201 @@ class PlayerProfileScreen(BaseScreen):
         except Exception:
             prone = 50
         dur = max(0, min(100, 100 - prone))
-        dlab = "Durable" if prone <= 25 else ("Average" if prone <= 55
-                                             else "Fragile")
-        lay.addWidget(self._kv("Durability", dlab))
-        lay.addWidget(AttributeBar("Durability", dur))
-
+        dlab = ("Durable" if prone <= 25 else
+                "Average" if prone <= 55 else "Fragile")
+        missed = safe_call(lambda: int(getattr(p, "career_games_missed", 0)
+                                       or 0), 0,
+                           context='player_profile/_tab_health')
+        self._hero_row(lay, [
+            ("INJURED" if injured else "HEALTHY", "Status",
+             TOKENS["danger"] if injured else TOKENS["good"]),
+            (f"{cond:.0f}" if own and cond is not None else "—",
+             "Condition" if own else "Condition (club-internal)",
+             TOKENS["accent_light"]),
+            (f"{energy:.0f}" if own and energy is not None else "—",
+             "Game energy" if own else "Energy (club-internal)",
+             TOKENS["accent_light"]),
+            (dlab, "Durability read", TOKENS["warn2"]),
+            (str(missed), "Career games missed", TOKENS["text_strong"]),
+        ])
+        # Medical panel
+        med, mv = self._panel(
+            "Medical Status",
+            "Exact condition and energy are club-internal; other clubs "
+            "only see availability." if not own else
+            "Wear-and-tear across the schedule, plus tonight's energy.")
         if injured:
-            lay.addWidget(self._section_title("Active Injury"))
+            lab = QLabel(f"\U0001F691 {status or 'Injured'}")
+            style_text(lab, "danger", 15, 800,
+                       extra="background: transparent;")
+            mv.addWidget(lab)
             itype = str(safe_call(lambda: getattr(p, "injury_type", "Injured"),
-                              "Injured", context='player_profile/_tab_health') or "Injured").strip() or "Injured"
-            n = safe_call(lambda: int(getattr(p, "games_remaining_injured", 0)
-                                  or 0), 0, context='player_profile/_tab_health')
-            lay.addWidget(self._kv("Injury", itype))
-            lay.addWidget(self._kv("Games remaining", str(n)))
-            last_inj = safe_call(lambda: str(getattr(p, "last_injury", "") or ""),
-                             "", context='player_profile/_tab_health')
+                                  "Injured",
+                                  context='player_profile/_tab_health')
+                        or "Injured").strip() or "Injured"
+            n = safe_call(lambda: int(getattr(
+                p, "games_remaining_injured", 0) or 0), 0,
+                context='player_profile/_tab_health')
+            rows = [("Injury", itype), ("Games remaining", str(n))]
+            last_inj = safe_call(lambda: str(getattr(p, "last_injury", "")
+                                             or ""), "",
+                                 context='player_profile/_tab_health')
             if last_inj and last_inj != "None":
-                lay.addWidget(self._kv("Region", last_inj))
+                rows.append(("Region", last_inj))
+            ir = str(safe_call(lambda: getattr(p, "ir_status", "") or "",
+                               "", context='player_profile/_tab_health'))
+            if ir and ir != "None":
+                rows.append(("Reserve list", ir))
+                placed = str(safe_call(
+                    lambda: getattr(p, "ir_placed_date", "") or "", "",
+                    context='player_profile/_tab_health'))
+                if placed:
+                    rows.append(("Placed on IR", placed))
+            self._kv_rows(mv, rows)
             if "concussion" in itype.lower():
-                lab = QLabel("\u26a0 Concussion protocol")
-                style_text(lab, "warn2", None, 700)
-                lay.addWidget(lab)
-
-        lay.addWidget(self._section_title("Injury History"))
-        entries = []
-        last_inj = safe_call(lambda: str(getattr(p, "last_injury", "") or ""), "", context='player_profile/_tab_health')
-        inj_type = safe_call(lambda: str(getattr(p, "injury_type", "") or ""), "", context='player_profile/_tab_health')
+                warn = QLabel("\u26a0 Concussion protocol — no return "
+                              "until cleared, whatever the games count says.")
+                style_text(warn, "warn2", 12, 700,
+                           extra="background: transparent;")
+                warn.setWordWrap(True)
+                mv.addWidget(warn)
+        else:
+            lab = QLabel("\u2705 Healthy — available for selection")
+            style_text(lab, "good", 15, 800,
+                       extra="background: transparent;")
+            mv.addWidget(lab)
+        susp = safe_call(lambda: int(getattr(
+            p, "suspension_games_remaining", 0) or 0), 0,
+            context='player_profile/_tab_health')
+        if susp:
+            reason = str(safe_call(
+                lambda: getattr(p, "suspension_reason", "") or "", "",
+                context='player_profile/_tab_health'))
+            self._kv_rows(mv, [("Suspended",
+                                f"{susp} game(s)" +
+                                (f" — {reason}" if reason else ""))])
+        if own and cond is not None:
+            mv.addWidget(AttributeBar("Condition", int(round(cond)),
+                                      card=True))
+            if _cu is not None:
+                self._kv_rows(mv, [("Condition read",
+                                    safe_call(lambda: _cu.condition_label(
+                                        cond), "",
+                                        context='player_profile/_tab_health'))])
+        if own and energy is not None:
+            mv.addWidget(AttributeBar("Game energy", int(round(energy)),
+                                      card=True))
+        if not own:
+            self._empty_state(
+                mv, "His club's exact condition and energy numbers "
+                    "aren't scouted — you see whether he dresses, not "
+                    "how worn down he is.",
+                "watch his ice time and whether he sits back-to-backs; "
+                "that is the public tell.")
+        self._finish_panel(mv, "Condition rebuilds with rest days and "
+                               "drops with heavy minutes; energy is the "
+                               "per-game pool.")
+        # Durability panel (belief bars)
+        durp, dv = self._panel(
+            "Durability & Body",
+            "Scout belief for other clubs; exact for your own players.")
+        dv.addWidget(AttributeBar("Durability", dur, card=True))
+        for label, field in (("Stamina", "stamina"),
+                             ("Endurance", "endurance"),
+                             ("Strength", "strength"),
+                             ("Balance", "balance"),
+                             ("Agility", "agility"),
+                             ("Speed", "speed"),
+                             ("Checking", "checking")):
+            bar = self._belief_bar(p, label, field)
+            if bar is not None:
+                dv.addWidget(bar)
+        self._kv_rows(dv, [
+            ("Height", safe_call(lambda: getattr(p, "height", ""), "",
+                                 context='player_profile/_tab_health')),
+            ("Weight", (f"{p.weight} lb" if safe_call(
+                lambda: getattr(p, "weight", None), None,
+                context='player_profile/_tab_health') else "")),
+            ("Age", str(safe_call(lambda: getattr(p, "age", "?"), "?",
+                                  context='player_profile/_tab_health'))),
+        ])
+        self._finish_panel(dv, "Durability is the inverse of the scouted "
+                               "injury-proneness read — a tendency, "
+                               "not a promise.")
+        # History / availability panel
+        hist, hv = self._panel("Injury History & Availability")
+        last_inj = safe_call(lambda: str(getattr(p, "last_injury", "") or ""),
+                             "", context='player_profile/_tab_health')
+        inj_type = safe_call(lambda: str(getattr(p, "injury_type", "") or ""),
+                             "", context='player_profile/_tab_health')
         if last_inj and last_inj != "None":
             bits = inj_type if inj_type and inj_type != "None" else "Injury"
-            bits += f" ({last_inj})"
-            entries.append(bits)
-        if entries:
-            for e in entries:
-                lay.addWidget(self._kv("Last injury", e))
-        else:
-            lay.addWidget(self._note("No recorded injuries."))
-        lay.addWidget(self._kv(
-            "Career games missed",
-            str(safe_call(lambda: int(getattr(p, "career_games_missed", 0)
-                                  or 0), 0, context='player_profile/_tab_health'))))
-        lay.addWidget(self._kv(
-            "Days missed",
-            str(safe_call(lambda: int(getattr(p, "days_missed", 0) or 0), 0, context='player_profile/_tab_health'))))
-        lay.addWidget(self._kv(
-            "Career concussions",
-            str(safe_call(lambda: int(getattr(p, "career_concussions", 0)
-                                  or 0), 0, context='player_profile/_tab_health'))))
+            self._kv_rows(hv, [("Last injury", f"{bits} ({last_inj})")])
+        elif not injured:
+            self._empty_state(
+                hv, "No recorded injuries on file for this player.",
+                "nothing to manage — recheck here after any game he "
+                "leaves early.")
+        rows = [("Career games missed", str(missed)),
+                ("Days missed", str(safe_call(
+                    lambda: int(getattr(p, "days_missed", 0) or 0), 0,
+                    context='player_profile/_tab_health')))]
+        if hasattr(p, "career_concussions"):
+            rows.append(("Career concussions",
+                         str(int(getattr(p, "career_concussions", 0) or 0))))
+        st = safe_call(lambda: getattr(p, "stats", None),
+                       context='player_profile/_tab_health')
+        gp = safe_call(lambda: int(getattr(st, "games_played", 0) or 0), 0,
+                       context='player_profile/_tab_health')
+        rows.append(("Games played this season", str(gp)))
+        rows.append(("Squad status", str(safe_call(
+            lambda: getattr(p, "squad_status", "") or "", "",
+            context='player_profile/_tab_health'))))
+        self._kv_rows(hv, rows)
+        # Teammates on the shelf (public availability)
+        roster = safe_call(lambda: list(getattr(team, "roster", []) or []),
+                           [], context='player_profile/_tab_health') or []
+        hurt = [q for q in roster if q is not p and safe_call(
+            lambda q=q: bool(getattr(q, "is_injured", False)), False,
+            context='player_profile/_tab_health')]
+        if hurt:
+            hv.addWidget(self._section_title("Also on the shelf"))
+            for q in hurt[:6]:
+                n = safe_call(lambda q=q: int(getattr(
+                    q, "games_remaining_injured", 0) or 0), 0,
+                    context='player_profile/_tab_health')
+                hv.addWidget(self._person_row(
+                    q, f"{n} game(s) out" if n else "out"))
+        hist_seasons = safe_call(
+            lambda: list(getattr(p, "season_history", []) or []), [],
+            context='player_profile/_tab_health') or []
+        avail = [h for h in hist_seasons if isinstance(h, dict)
+                 and int(h.get("gp", 0) or 0) > 0]
+        if avail:
+            hv.addWidget(self._section_title("Availability by Season"))
+            for h in avail[-5:]:
+                hv.addWidget(AttributeBar(
+                    _history_season_label(h.get("season")),
+                    min(100, int(round(int(h.get("gp", 0) or 0)
+                                       / 82 * 100))), card=True))
+            hv.addWidget(self._note(
+                "Bar is share of an 82-game season dressed."))
+        self._finish_panel(hv, "Games missed is career-to-date; it is "
+                               "the honest price of his availability.")
+        self._cols(lay, [(med, 1), (durp, 1), (hist, 1)])
+        self._read_strip(
+            lay, "Medical read",
+            (f"Out now — {status or 'injured'}. Plan the lineup "
+             f"without him until the games-remaining count clears."
+             if injured else
+             "Available for selection. "
+             + (f"Condition {cond:.0f} and energy {energy:.0f} — "
+                f"watch both on back-to-backs. "
+                if own and cond is not None and energy is not None
+                else "Exact wear is club-internal. "))
+            + f"Durability read is {dlab.lower()} with {missed} "
+              f"career games missed — that history is the price "
+              f"tag on his availability.")
 
     # -- analytics -------------------------------------------------------------------
 
@@ -1175,74 +1461,166 @@ class PlayerProfileScreen(BaseScreen):
             sections = None
         if not sections:
             sections = self._basic_analytics(p, goalie)
+        st = safe_call(lambda: getattr(p, "stats", None),
+                       context='player_profile/_tab_analytics')
+        gp = safe_call(lambda: int(getattr(st, "games_played", 0) or 0), 0,
+                       context='player_profile/_tab_analytics')
+        grades = [float(g) for g in (safe_call(
+            lambda: list(getattr(p, "recent_game_grades", []) or []), [],
+            context='player_profile/_tab_analytics') or [])
+            if isinstance(g, (int, float))]
+        if goalie:
+            hero = [(str(gp), "Games", TOKENS["text_strong"]),
+                    (str(safe_call(lambda: int(getattr(st, "wins", 0) or 0),
+                                   0, context='player_profile/_tab_analytics')),
+                     "Wins", TOKENS["good"]),
+                    (f"{safe_call(lambda: float(getattr(st, 'save_percentage', 0) or 0), 0, context='player_profile/_tab_analytics'):.3f}",
+                     "Save %", TOKENS["accent_light"]),
+                    (f"{safe_call(lambda: float(getattr(st, 'goals_against_avg', getattr(st, 'goals_against_average', 0)) or 0), 0, context='player_profile/_tab_analytics'):.2f}",
+                     "GAA", TOKENS["warn2"])]
+        else:
+            g = safe_call(lambda: int(getattr(st, "goals", 0) or 0), 0,
+                          context='player_profile/_tab_analytics')
+            a = safe_call(lambda: int(getattr(st, "assists", 0) or 0), 0,
+                          context='player_profile/_tab_analytics')
+            hero = [(str(gp), "Games", TOKENS["text_strong"]),
+                    (str(g), "Goals", TOKENS["good"]),
+                    (str(a), "Assists", TOKENS["accent_light"]),
+                    (str(g + a), "Points", TOKENS["warn2"])]
+        hero.append((f"{sum(grades[-10:]) / len(grades[-10:]):.0f}"
+                     if grades else "—",
+                     "Form (last 10 grades)", TOKENS["accent_light"]))
+        self._hero_row(lay, hero)
         if lens_info:
-            lay.addWidget(self._note(lens_info))
-        # Density: sections side-by-side, 21px rows, no redundant
-        # Metric/Value header -- whole tab fits without scrolling.
-        cols = QHBoxLayout()
-        cols.setSpacing(10)
+            lay.addWidget(self._note(
+                f"Analytics lens: {lens_info}. ± is the honest "
+                f"uncertainty from your department's tier — a thin "
+                f"department sees a blurrier player."))
+        panels = []
         for title, rows in sections:
-            col = QVBoxLayout()
-            col.setSpacing(3)
-            col.addWidget(self._section_title(title))
-            table = QTableWidget()
-            table.setColumnCount(2)
-            table.setRowCount(len(rows))
-            table.verticalHeader().setVisible(False)
-            table.horizontalHeader().setVisible(False)
-            table.setEditTriggers(QTableWidget.NoEditTriggers)
-            table.horizontalHeader().setSectionResizeMode(
-                QHeaderView.Stretch)
-            table.verticalHeader().setDefaultSectionSize(22)
-            # Table font density: shared theme style.
-            for r, (k, v, _gloss_text) in enumerate(rows):
-                ki = QTableWidgetItem(str(k))
-                ki.setForeground(QColor(TOKENS["muted"]))
-                table.setItem(r, 0, ki)
-                vi = QTableWidgetItem(str(v))
-                f = QFont(); f.setBold(True); vi.setFont(f)
-                table.setItem(r, 1, vi)
-            table.setFixedHeight(22 * len(rows) + 4)
-            col.addWidget(table)
-            col.addStretch()
-            cols.addLayout(col, 1)
-        lay.addLayout(cols)
-
-        # shot tracking summary (real game tracking data)
+            frame, v = self._panel(title.replace("--", "—"))
+            for k, val, gloss in rows:
+                mrow = QHBoxLayout()
+                klab = QLabel(str(k))
+                style_text(klab, "muted", 13, None,
+                           extra="background: transparent;")
+                mrow.addWidget(klab, 1)
+                vlab = QLabel(str(val))
+                style_text(vlab, "text_strong", 16, 800,
+                           extra="background: transparent;")
+                mrow.addWidget(vlab)
+                v.addLayout(mrow)
+                if gloss:
+                    gl = QLabel(str(gloss))
+                    style_text(gl, "faint", 11, None,
+                               extra="background: transparent;")
+                    gl.setWordWrap(True)
+                    v.addWidget(gl)
+            self._finish_panel(v)
+            panels.append((frame, 1))
+        # Form & counting panel fills the last column / bottom.
+        form, fv = self._panel("Form & Season Line")
+        if grades:
+            fv.addWidget(AttributeBar(
+                "Last 5", int(round(sum(grades[-5:]) / len(grades[-5:]))),
+                card=True))
+            fv.addWidget(AttributeBar(
+                "Last 10",
+                int(round(sum(grades[-10:]) / len(grades[-10:]))),
+                card=True))
+            self._kv_rows(fv, [("Recent grades",
+                                " · ".join(f"{g:.0f}" for g in grades[-10:]))])
+        else:
+            self._empty_state(
+                fv, "No graded games yet this season — form needs "
+                    "actual shifts to grade.",
+                "check back after he dresses; grades land every game "
+                "he plays.")
+        mesh = safe_call(lambda: float(getattr(p, "mesh_form", 0) or 0), 0,
+                         context='player_profile/_tab_analytics')
+        rows = []
+        if mesh:
+            rows.append(("Heat", f"{mesh:+.2f} "
+                                 f"({'hot' if mesh > 0 else 'cold'})"))
+        streak = safe_call(lambda: int(getattr(
+            p, "current_point_streak", 0) or 0), 0,
+            context='player_profile/_tab_analytics')
+        if streak:
+            rows.append(("Point streak", f"{streak} game(s)"))
+        if not goalie:
+            rows += [
+                ("Plus/minus", f"{safe_call(lambda: int(getattr(st, 'plus_minus', 0) or 0), 0, context='player_profile/_tab_analytics'):+d}"),
+                ("Shots", str(safe_call(lambda: int(getattr(st, 'shots', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+                ("Hits", str(safe_call(lambda: int(getattr(st, 'hits', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+                ("Blocked shots", str(safe_call(lambda: int(getattr(st, 'blocked_shots', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+                ("PIM", str(safe_call(lambda: int(getattr(st, 'penalties_in_minutes', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+            ]
+            toi = str(safe_call(lambda: getattr(p, "avg_toi", "") or "", "",
+                                context='player_profile/_tab_analytics'))
+            if toi and toi != "0:00":
+                rows.append(("Avg ice time", toi))
+        else:
+            rows += [
+                ("Shutouts", str(safe_call(lambda: int(getattr(st, 'shutouts', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+                ("Shots against", str(safe_call(lambda: int(getattr(st, 'shots_against', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+                ("Saves", str(safe_call(lambda: int(getattr(st, 'saves', 0) or 0), 0, context='player_profile/_tab_analytics'))),
+            ]
+        self._kv_rows(fv, rows)
+        # Shot tracking (real tracked games only)
+        shots = []
         try:
             pid = getattr(p, "id", None)
-            pname = safe_call(lambda: getattr(p, "full_name", ""), "", context='player_profile/_tab_analytics') or ""
-            games = list(safe_call(lambda: getattr(team, "analytics_games",
-                                                None) or [], [], context='player_profile/_tab_analytics') or [])
-            shots = []
+            pname = safe_call(lambda: getattr(p, "full_name", ""), "",
+                              context='player_profile/_tab_analytics') or ""
+            games = list(safe_call(lambda: getattr(
+                team, "analytics_games", None) or [], [],
+                context='player_profile/_tab_analytics') or [])
             for rec in games:
                 if not isinstance(rec, dict):
                     continue
                 for s in (rec.get("shots") or []):
-                    if not isinstance(s, dict):
-                        continue
-                    if pid is not None and s.get("shooter_id") == pid:
-                        shots.append(s)
-                    elif pname and s.get("shooter") == pname:
+                    if isinstance(s, dict) and (
+                            (pid is not None and s.get("shooter_id") == pid)
+                            or (pname and s.get("shooter") == pname)):
                         shots.append(s)
             if shots:
-                n_goals = sum(1 for s in shots
-                              if str(s.get("outcome", "")).lower() == "goal")
+                n_goals = sum(1 for s in shots if str(
+                    s.get("outcome", "")).lower() == "goal")
                 tot_xg = sum(float(s.get("xg", 0) or 0) for s in shots)
-                lay.addWidget(self._note(
-                    f"Shot tracking (last {len(games)} tracked games): "
-                    f"{len(shots)} shots, {n_goals} goals, {tot_xg:.1f} xG."))
+                fv.addWidget(self._section_title("Shot Tracking"))
+                self._kv_rows(fv, [
+                    ("Tracked shots", f"{len(shots)} in last "
+                                      f"{len(games)} tracked games"),
+                    ("Tracked goals / xG", f"{n_goals} / {tot_xg:.1f}")])
+            else:
+                fv.addWidget(self._note(
+                    "No shot-tracking rows for him yet — tracking only "
+                    "covers watched/simmed games with shot records. "
+                    "Watch a game to start his map."))
         except Exception:
             pass
+        self._finish_panel(fv, "Form is graded performance, not rating: "
+                               "a depth player can be in great form.")
+        panels.append((form, 1))
+        self._cols(lay, panels)
+        self._read_strip(
+            lay, "Analytics read",
+            f"{gp} games this season"
+            + (f", form {sum(grades[-10:]) / len(grades[-10:]):.0f} "
+               f"over his last {len(grades[-10:])} graded games. "
+               if grades else
+               ", no graded form yet — small samples lie. ")
+            + "Modeled shares (Corsi/xG/PDO) are estimates with the "
+              "± shown; counting stats are observed. Trust the "
+              "direction, not the decimal.")
 
     # -- personality ------------------------------------------------------------------
 
     def _tab_personality(self, p, team, lay):
-        lay.addWidget(self._section_title("Personality"))
+        own = self._is_own(p)
         try:
-            import reputation_system as _rs
-            _rs.ensure_reputation_fields(p)
-            rs = _rs
+            import reputation_system as rs
+            rs.ensure_reputation_fields(p)
         except Exception:
             rs = None
         try:
@@ -1250,140 +1628,366 @@ class PlayerProfileScreen(BaseScreen):
             _pd.ensure_decision_fields(p)
         except Exception:
             pass
-        att = safe_call(lambda: rs.describe_attitude(p), None, context='player_profile/_tab_personality') if rs else None
-        ff = safe_call(lambda: rs.fan_favourite_score(p, team),
-                   {}, context='player_profile/_tab_personality') or {} if rs else {}
-        att_colors = {
-            "Volatile": TOKENS["danger"], "Fiery": TOKENS["warn2"],
-            "Emotional": TOKENS["warn2"], "Even-keeled": TOKENS["good"],
-            "Model professional": TOKENS["accent_light"],
-        }
-        if att:
-            lab = QLabel(f"Attitude: {att}")
-            style_text(lab, att_colors.get(att, TOKENS["muted"]), None, 700)
-            lay.addWidget(lab)
-        fans_tier = safe_call(lambda: ff.get("tier"), "", context='player_profile/_tab_personality')
-        if fans_tier:
-            lay.addWidget(self._kv("Fan favourite", str(fans_tier)))
-        for label, field in (("Morale", "morale"), ("Happiness", "happiness"),
-                             ("Loyalty", "loyalty")):
-            lay.addWidget(AttributeBar(
-                label, _to100(safe_call(lambda: getattr(p, field, 50), 50, context='player_profile/_tab_personality'))))
+        att = safe_call(lambda: rs.describe_attitude(p), None,
+                        context='player_profile/_tab_personality') if rs else None
+        ff = (safe_call(lambda: rs.fan_favourite_score(p, team), {},
+                        context='player_profile/_tab_personality') or {}
+              if rs else {})
         amb_labels = {"cup": "Stanley Cup", "money": "Money",
                       "ice_time": "Ice Time", "stability": "Stability",
                       "home": "Hometown"}
-        amb = amb_labels.get(
-            safe_call(lambda: getattr(p, "ambition", ""), "", context='player_profile/_tab_personality') or "", "")
-        rep = safe_call(lambda: int(getattr(p, "reputation", 0) or 0), 0, context='player_profile/_tab_personality')
-        lead = safe_call(lambda: int(getattr(p, "leadership", 0) or 0), 0, context='player_profile/_tab_personality')
-        rep_line = f"Reputation {rep}/100   \u2022   Leadership {lead}/100"
-        if amb:
-            rep_line += f"   \u2022   Ambition: {amb}"
-        lay.addWidget(self._kv("Profile", rep_line))
-        reasons = safe_call(lambda: list(ff.get("reasons", []) or []), [], context='player_profile/_tab_personality') or []
+        amb = amb_labels.get(safe_call(
+            lambda: getattr(p, "ambition", ""), "",
+            context='player_profile/_tab_personality') or "", "")
+        self._hero_row(lay, [
+            (att or "—", "Attitude", TOKENS["accent_light"]),
+            (str(ff.get("tier") or "—"), "Fan favourite",
+             TOKENS["warn2"]),
+            (amb or "—", "Ambition", TOKENS["good"]),
+            (str(safe_call(lambda: getattr(p, "squad_status", "") or "—",
+                           "—", context='player_profile/_tab_personality')),
+             "Squad status", TOKENS["text_strong"]),
+        ])
+        # State panel: exact internal state is own-club only.
+        state, sv = self._panel(
+            "State of Mind",
+            "Your room, your numbers." if own else
+            "Internal state isn't scouted — this is the public read.")
+        if own:
+            for label, field in (("Morale", "morale"),
+                                 ("Happiness", "happiness"),
+                                 ("Loyalty", "loyalty")):
+                val = safe_call(lambda f=field: getattr(p, f, None), None,
+                                context='player_profile/_tab_personality')
+                if val is not None:
+                    sv.addWidget(AttributeBar(label, _to100(val),
+                                              card=True))
+            concern = safe_call(lambda: int(getattr(
+                p, "playing_time_concern", 0) or 0), 0,
+                context='player_profile/_tab_personality')
+            rows = [("Ice-time concern", f"{concern}/100")]
+            if safe_call(lambda: bool(getattr(p, "transfer_requested",
+                                              False)), False,
+                         context='player_profile/_tab_personality'):
+                rows.append(("Transfer", "HAS ASKED OUT"))
+            promise = str(safe_call(lambda: getattr(p, "promise_made", "")
+                                    or "", "",
+                                    context='player_profile/_tab_personality'))
+            if promise:
+                rows.append(("Promise made", promise.replace("_", " ")))
+            chat = str(safe_call(lambda: getattr(p, "last_chat", "") or "",
+                                 "",
+                                 context='player_profile/_tab_personality'))
+            if chat:
+                rows.append(("Last private chat", chat))
+            self._kv_rows(sv, rows)
+        else:
+            self._empty_state(
+                sv, "Morale, happiness and loyalty live inside his "
+                    "club. Your scouts see the attitude and reputation "
+                    "on the right — not his private state.",
+                "if you acquire him, this panel fills in on day one; "
+                "until then, price the uncertainty in.")
+        self._finish_panel(sv, "Morale moves with results, role and ice "
+                               "time; loyalty is how hard he is to pry "
+                               "loose.")
+        # Character panel (belief bars)
+        char, cv = self._panel(
+            "Character",
+            "Scout belief for other clubs; exact for your own.")
+        for label, field in (("Leadership", "leadership"),
+                             ("Determination", "determination"),
+                             ("Teamwork", "teamwork"),
+                             ("Discipline", "discipline"),
+                             ("Composure", "composure"),
+                             ("Work Ethic", "work_ethic"),
+                             ("Coachability", "coachability"),
+                             ("Adaptability", "adaptability"),
+                             ("Consistency", "consistency"),
+                             ("Big Games", "important_matches"),
+                             ("Confidence", "confidence"),
+                             ("Focus", "focus")):
+            bar = self._belief_bar(p, label, field)
+            if bar is not None:
+                cv.addWidget(bar)
+        traits = [str(t).replace("_", " ").title() for t in (safe_call(
+            lambda: list(getattr(p, "traits", []) or []), [],
+            context='player_profile/_tab_personality') or [])]
+        if traits:
+            self._kv_rows(cv, [("Traits", " · ".join(traits))])
+        self._finish_panel(cv, "Character is what the room feels on a "
+                               "losing streak, not what the card says "
+                               "in October.")
+        # Public profile panel
+        pub, pv = self._panel("Public Profile")
+        if rs is not None:
+            summ = safe_call(lambda: rs.reputation_summary(p), {},
+                             context='player_profile/_tab_personality') or {}
+            self._kv_rows(pv, [
+                ("Reputation", f"{summ.get('reputation', '—')}/100 · "
+                               f"{summ.get('reputation_tier', '')}"),
+                ("Controversy", f"{summ.get('controversy', '—')}/100 · "
+                                f"{summ.get('controversy_tier', '')}"),
+                ("Media heat", f"{summ.get('media_heat', '—')}/100"),
+                ("Social group", str(summ.get("social_group", "") or "")),
+            ])
+            for _lab, _key in (("Reputation", "reputation"),
+                               ("Controversy", "controversy"),
+                               ("Media heat", "media_heat")):
+                _v = summ.get(_key)
+                if isinstance(_v, (int, float)):
+                    pv.addWidget(AttributeBar(
+                        _lab, max(0, min(100, int(round(_v)))),
+                        card=True))
+            impact = summ.get("locker_room_impact")
+            if isinstance(impact, (int, float)):
+                pv.addWidget(AttributeBar(
+                    "Room impact", max(0, min(100, int(round(
+                        50 + impact * 50)))), card=True))
+        reasons = safe_call(lambda: list(ff.get("reasons", []) or []), [],
+                            context='player_profile/_tab_personality') or []
         if reasons:
-            lay.addWidget(self._section_title("Why Fans Care"))
-            for r in reasons[:2]:
-                lay.addWidget(self._kv("\u2022", str(r)))
+            pv.addWidget(self._section_title("Why Fans Care"))
+            for r in reasons[:5]:
+                pv.addWidget(self._kv("•", str(r)))
+        else:
+            self._empty_state(
+                pv, "Fans haven't attached to him yet — no production, "
+                    "tenure or moment on file to love.",
+                "goals, a Cup run or simply staying put builds it; "
+                "this fills in as reasons land.")
+        clutch = [str(t).replace("_", " ").title() for t in (safe_call(
+            lambda: list(getattr(p, "clutch_tags", []) or []), [],
+            context='player_profile/_tab_personality') or [])]
+        if clutch:
+            self._kv_rows(pv, [("Clutch tags", " · ".join(clutch))])
+        self._finish_panel(pv, "Reputation is a ratchet: it climbs with "
+                               "winning and barely comes back down.")
+        self._cols(lay, [(state, 1), (char, 1), (pub, 1)])
+        self._read_strip(
+            lay, "Personality read",
+            f"{att or 'Attitude unread'}"
+            + (f", playing for {amb.lower()}" if amb else "")
+            + f", fans see a {str(ff.get('tier') or 'unknown').lower()}. "
+            + ("His state numbers are yours to manage — ice time, "
+               "role and honest chats move them."
+               if own else
+               "His private state stays in his room; you are "
+               "pricing the public version of him."))
 
     # -- scout -------------------------------------------------------------------------
 
     def _tab_scout(self, p, team, lay):
-        lay.addWidget(self._section_title("NHL Readiness"))
+        own = self._is_own(p)
+        # Readiness is an internal call-up tool (true-overall based):
+        # own organisation only, never a leak on other clubs' players.
+        score = base = None
+        deltas = []
+        if own:
+            try:
+                import prospect_development as pd
+                base = pd.callup_readiness(p)
+                score, deltas = pd.situational_readiness(
+                    p, self._user_team())
+            except Exception:
+                score = base = None
+        pot_text = ""
         try:
-            import prospect_development as pd
-            base = pd.callup_readiness(p)
-            score, deltas = pd.situational_readiness(p, self._user_team())
-            lay.addWidget(self._kv("Readiness",
-                                   f"{round(score, 0)}  (base {round(base, 0)})"))
-            for label, d in deltas:
-                sign = "+" if d > 0 else ""
-                lay.addWidget(self._kv(str(label), f"{sign}{round(d, 1)}"))
-        except Exception as e:
-            lay.addWidget(self._note(f"Readiness unavailable: {e}"))
-
-        lay.addWidget(self._section_title("Scout Report"))
+            from .fog_display import pot_band
+            pot_text = pot_band(p, self._user_team())[0]
+        except Exception:
+            pot_text = str(safe_call(
+                lambda: getattr(p, "potential_grade", "") or "—", "—",
+                context='player_profile/_tab_scout'))
+        scout = report = None
         try:
             import scout_perception as _sp
+            scout, report = _sp.resolve_tab_scout(self._user_team(), p)
         except Exception:
             _sp = None
+        viewings = safe_call(lambda: int(getattr(report, "viewings", 0)
+                                         or 0), 0,
+                             context='player_profile/_tab_scout') if report else 0
+        self._hero_row(lay, [
+            (f"{score:.0f}" if score is not None else "—",
+             "NHL readiness" if own else "Readiness (own club only)",
+             TOKENS["good"]),
+            (pot_text or "—", "Potential band", TOKENS["warn2"]),
+            (str(viewings), "Scout viewings", TOKENS["accent_light"]),
+            (str(safe_call(lambda: getattr(report, "accuracy", "—")
+                           if report else "—", "—",
+                           context='player_profile/_tab_scout')),
+             "Report accuracy", TOKENS["text_strong"]),
+        ])
+        # Readiness panel
+        read, rv = self._panel("NHL Readiness")
+        if own and score is not None:
+            rv.addWidget(AttributeBar("Readiness", int(round(score)),
+                                      card=True))
+            self._kv_rows(rv, [("Base talent score", f"{base:.0f}")])
+            for label, d in deltas:
+                sign = "+" if d > 0 else ""
+                self._kv_rows(rv, [(str(label), f"{sign}{d:.1f}")])
+            if not deltas:
+                rv.addWidget(self._note(
+                    "No situational adjustments right now — no injury "
+                    "hole, coach or audition effect moving the number."))
+        elif own:
+            self._empty_state(
+                rv, "Readiness couldn't be computed for this player.",
+                "check he is on your roster/AHL/prospect list, then "
+                "reopen the card.")
+        else:
+            self._empty_state(
+                rv, "Readiness is your club's internal call-up grade — "
+                    "it isn't computed on other clubs' players, and "
+                    "theirs isn't visible to you.",
+                "judge him on the belief composites and potential "
+                "band here; acquire him and readiness appears.")
+        fam = safe_call(lambda: dict(getattr(
+            p, "position_familiarity", {}) or {}), {},
+            context='player_profile/_tab_scout') or {}
+        if fam:
+            rv.addWidget(self._section_title("Position Familiarity"))
+            for pos, val in sorted(fam.items(), key=lambda kv: -kv[1]):
+                rv.addWidget(AttributeBar(str(pos), int(round(val)),
+                                          card=True))
+        prog = safe_call(lambda: getattr(p, "offseason_program", None),
+                         None, context='player_profile/_tab_scout')
+        if isinstance(prog, dict) and prog:
+            self._kv_rows(rv, [("Offseason program",
+                                f"{prog.get('focus', '')} · "
+                                f"{prog.get('intensity', '')}".strip(" ·"))])
+        goal = safe_call(lambda: getattr(p, "season_goal", None), None,
+                         context='player_profile/_tab_scout')
+        if isinstance(goal, dict) and goal:
+            self._kv_rows(rv, [("Season goal",
+                                f"{goal.get('type', '')} "
+                                f"{goal.get('target', '')}".strip())])
+        self._finish_panel(rv, "68 overall is replacement level; 88 is "
+                               "plug-and-play. Situation moves the rest.")
+        # Report panel
+        rep, pv = self._panel("Scout Report")
         if _sp is None:
-            lay.addWidget(self._note("Scouting module unavailable."))
-            return
+            self._empty_state(pv, "Scouting module unavailable.",
+                              "reopen the card; if it persists the "
+                              "save's scouting data is damaged.")
+        elif scout is None:
+            self._empty_state(
+                pv, "No scout has viewed this player yet, so there is "
+                    "no filed report — only the public belief on the "
+                    "right.",
+                "assign a scout from the Scouting screen and file "
+                "viewings; accuracy and notes land here.")
+        else:
+            try:
+                import analytics_scouting as _as
+                record = safe_call(lambda: _as.scout_record_line(scout),
+                                   "no graded calls yet",
+                                   context='player_profile/_tab_scout') \
+                    or "no graded calls yet"
+            except Exception:
+                record = "no graded calls yet"
+            self._kv_rows(pv, [
+                ("Scout", safe_call(lambda: _sp.scout_display_name(scout),
+                                    "?", context='player_profile/_tab_scout')),
+                ("Record", record),
+                ("Accuracy / viewings",
+                 f"{safe_call(lambda: getattr(report, 'accuracy', 'F'), 'F', context='player_profile/_tab_scout') if report else 'F'}"
+                 f"  •  {viewings}"),
+            ])
+            try:
+                import scouting as _sc
+                pot = safe_call(lambda: _sc.report_potential_display(
+                    report, p), "?", context='player_profile/_tab_scout')
+            except Exception:
+                pot = "?"
+            self._kv_rows(pv, [("Potential (report)", str(pot))])
+            strengths, weaknesses = safe_call(
+                lambda: _sp.perceived_strengths_weaknesses(p, scout, report),
+                ([], []), context='player_profile/_tab_scout')
+            if strengths:
+                pv.addWidget(self._section_title("Strengths"))
+                for s in strengths:
+                    pv.addWidget(self._kv("•", str(s)))
+            if weaknesses:
+                pv.addWidget(self._section_title("Weaknesses"))
+                for w in weaknesses:
+                    pv.addWidget(self._kv("•", str(w)))
+            notes = ""
+            if report and safe_call(lambda: getattr(report, "notes", ""),
+                                    "", context='player_profile/_tab_scout'):
+                notes = str(report.notes)[:600]
+            if notes:
+                pv.addWidget(self._section_title("Scout Notes"))
+                pv.addWidget(self._note(notes))
+        self._finish_panel(pv, "A report is one scout's filed opinion — "
+                               "the synthesis board weighs them all.")
+        # Belief composites panel (always available, fog-safe)
+        comp_panel, cv = self._panel(
+            "Perceived Composites",
+            "How your club sees him — belief, not sealed truth."
+            if not own else "Your own player: exact composites.")
+        bars = []
         try:
-            scout, report = _sp.resolve_tab_scout(self._user_team(), p)
-        except Exception as e:
-            lay.addWidget(self._note(f"Report unavailable: {e}"))
-            return
-        if scout is None:
-            lay.addWidget(self._note("No scout has viewed this player yet."))
-            return
-        try:
-            import analytics_scouting as _as
-            record = safe_call(lambda: _as.scout_record_line(scout),
-                           "no graded calls yet", context='player_profile/_tab_scout') or "no graded calls yet"
+            import scout_perception as _spc
+            comp = _spc.perceived_composites_for_team(
+                p, self._user_team()) or {}
+            labels = (_GOALIE_COMPOSITES if _is_goalie(p)
+                      else _SKATER_COMPOSITES)
+            for key, label in labels:
+                if key in comp:
+                    bars.append((label, _to100(comp[key])))
         except Exception:
-            record = "no graded calls yet"
-        lay.addWidget(self._kv("Scout", safe_call(lambda: _sp.scout_display_name(
-            scout), "?", context='player_profile/_tab_scout')))
-        lay.addWidget(self._kv("Record", record))
-        lay.addWidget(self._kv(
-            "Accuracy / Viewings",
-            f"{safe_call(lambda: getattr(report, 'accuracy', 'F'), 'F', context='player_profile/_tab_scout') if report else 'F'}"
-            f"  \u2022  "
-            f"{safe_call(lambda: getattr(report, 'viewings', 0), 0, context='player_profile/_tab_scout') if report else 0}"))
-        try:
-            comps = _sp.perceived_composites(p, scout, report) or {}
-            for key, val in comps.items():
-                label = safe_call(lambda: _sp.composite_label(key), key, context='player_profile/_tab_scout')
-                if isinstance(val, tuple):
-                    lay.addWidget(self._kv(label, f"{val[0]:.0f}-{val[1]:.0f}"))
-                else:
-                    lay.addWidget(self._kv(label, f"{val:.0f}"))
-        except Exception:
-            pass
-        try:
-            import scouting as _sc
-            pot = safe_call(lambda: _sc.report_potential_display(report, p), "?", context='player_profile/_tab_scout')
-        except Exception:
-            pot = "?"
-        lay.addWidget(self._kv("Potential", str(pot)))
-        strengths, weaknesses = safe_call(
-            lambda: _sp.perceived_strengths_weaknesses(p, scout, report),
-            ([], []), context='player_profile/_tab_scout')
-        if strengths:
-            lay.addWidget(self._section_title("Strengths"))
-            for s in strengths:
-                lay.addWidget(self._kv("\u2022", str(s)))
-        if weaknesses:
-            lay.addWidget(self._section_title("Weaknesses"))
-            for w in weaknesses:
-                lay.addWidget(self._kv("\u2022", str(w)))
-        notes = ""
-        if report and safe_call(lambda: getattr(report, "notes", ""), "", context='player_profile/_tab_scout'):
-            notes = str(report.notes)[:600]
-        if notes:
-            lay.addWidget(self._section_title("Scout Notes"))
-            lay.addWidget(self._note(notes))
+            bars = []
+        if bars:
+            for label, val in bars:
+                cv.addWidget(AttributeBar(label, val, card=True))
+            ranked = sorted(bars, key=lambda kv: kv[1], reverse=True)
+            self._kv_rows(cv, [
+                ("Best tool", f"{ranked[0][0]} {ranked[0][1]}"),
+                ("Weakest tool", f"{ranked[-1][0]} {ranked[-1][1]}")])
+        else:
+            self._empty_state(
+                cv, "No composite belief could be formed — your "
+                    "department has nothing on him.",
+                "file a viewing from Scouting; composites appear "
+                "with the first report.")
+        self._finish_panel(cv, "Bar scale 40–100, same as the Overview "
+                               "card, so shapes compare at a glance.")
+        self._cols(lay, [(read, 1), (rep, 1), (comp_panel, 1)])
+        self._read_strip(
+            lay, "Scout read",
+            (f"Readiness {score:.0f} against a {base:.0f} base. "
+             if score is not None and base is not None else
+             "No internal readiness grade on another club's player. ")
+            + f"Potential band {pot_text or '—'}"
+            + (f" from {viewings} viewing(s) on file."
+               if viewings else
+               " with no viewings on file — that band is public "
+               "consensus, not your staff's word. Assign a scout "
+               "before you pay for the ceiling."))
 
     # -- dynamics ------------------------------------------------------------------------
 
     def _tab_dynamics(self, p, team, lay):
-        lay.addWidget(self._section_title("Dressing Room Dynamics"))
+        own = self._is_own(p)
         try:
             import reputation_system as rs
             rs.ensure_reputation_fields(p)
         except Exception:
-            lay.addWidget(self._note("Dynamics unavailable."))
-            return
+            rs = None
         roster = safe_call(lambda: list(getattr(team, "roster", []) or []),
-                       [], context='player_profile/_tab_dynamics') or []
-        if roster:
-            tiers = safe_call(lambda: rs.team_hierarchy(roster), {}, context='player_profile/_tab_dynamics') or {}
+                           [], context='player_profile/_tab_dynamics') or []
+        tiers = {}
+        my_tier = ""
+        if rs is not None and roster:
+            tiers = safe_call(lambda: rs.team_hierarchy(roster), {},
+                              context='player_profile/_tab_dynamics') or {}
             for tname, ps in tiers.items():
                 try:
                     if p in ps:
-                        lay.addWidget(self._kv("Room tier", tname))
+                        my_tier = tname
                         break
                 except Exception:
                     continue
@@ -1396,50 +2000,196 @@ class PlayerProfileScreen(BaseScreen):
                     break
         except Exception:
             pass
-        if coach is not None:
-            resp = safe_call(lambda: rs.player_coach_response(p, coach), None, context='player_profile/_tab_dynamics')
-            fit = (resp.get("response", "Neutral") if isinstance(resp, dict)
-                   else str(resp)) if resp is not None else "Neutral"
-            lay.addWidget(self._kv("Coach fit", fit))
-        risk = safe_call(lambda: rs.trade_request_risk(p), None, context='player_profile/_tab_dynamics')
-        if risk is not None:
-            if risk >= 0.5:
-                lab = QLabel("Trade risk: HIGH")
-                style_text(lab, "danger", None, 700)
-                lay.addWidget(lab)
-            elif risk >= 0.3:
-                lab = QLabel("Trade risk: elevated")
-                style_text(lab, "warn2", None, 700)
-                lay.addWidget(lab)
-        friends = safe_call(lambda: rs.get_friends(p, roster), [], context='player_profile/_tab_dynamics') or []
+        fit = ""
+        if coach is not None and rs is not None:
+            resp = safe_call(lambda: rs.player_coach_response(p, coach),
+                             None, context='player_profile/_tab_dynamics')
+            fit = (resp.get("response", "Neutral")
+                   if isinstance(resp, dict) else str(resp)) \
+                if resp is not None else "Neutral"
+        risk = safe_call(lambda: rs.trade_request_risk(p), None,
+                         context='player_profile/_tab_dynamics') \
+            if rs is not None else None
+        chem = None
+        if rs is not None and roster:
+            chem = safe_call(lambda: rs.team_chemistry(
+                roster, {"team": team}).get("score"), None,
+                context='player_profile/_tab_dynamics')
+        self._hero_row(lay, [
+            (my_tier or "—", "Room tier", TOKENS["accent_light"]),
+            (fit or "—", "Coach fit", TOKENS["good"]),
+            ((f"{risk:.0%}" if isinstance(risk, (int, float)) else "—"),
+             "Trade-request risk",
+             TOKENS["danger"] if isinstance(risk, (int, float))
+             and risk >= 0.5 else TOKENS["warn2"]),
+            ((f"{chem:.0f}/100" if isinstance(chem, (int, float))
+              else "—"), "Team chemistry", TOKENS["text_strong"]),
+        ])
+        # Hierarchy panel (people rows)
+        hier, hv = self._panel("Dressing Room Hierarchy")
+        if not own:
+            self._empty_state(
+                hv, "Another club's room hierarchy is internal — you "
+                    "see his public reputation, not where he sits in "
+                    "their room.",
+                "his attitude and controversy on the Personality "
+                "tab are the public tell.")
+        elif tiers:
+            for tname, ps in tiers.items():
+                if not ps:
+                    continue
+                hv.addWidget(self._section_title(
+                    f"{tname} ({len(ps)})"))
+                shown = ps[:5]
+                if p in ps and p not in shown:
+                    shown = shown[:4] + [p]
+                for q in shown:
+                    hv.addWidget(self._person_row(
+                        q, "← him" if q is p else ""))
+                if len(ps) > len(shown):
+                    hv.addWidget(self._note(
+                        f"+ {len(ps) - len(shown)} more in this tier"))
+        else:
+            self._empty_state(
+                hv, "No hierarchy yet — the room hasn't sorted "
+                    "itself out.",
+                "it forms from leadership, tenure and reputation "
+                "as games are played.")
+        self._finish_panel(hv, "Tiers come from leadership, tenure and "
+                               "reputation — not age alone.")
+        # Relationships panel
+        rel, rv = self._panel("Friends & Rivals")
+        friends = safe_call(lambda: rs.get_friends(p, roster), [],
+                            context='player_profile/_tab_dynamics') \
+            if rs is not None and own else []
         if friends:
-            lay.addWidget(self._section_title("Friends"))
+            rv.addWidget(self._section_title("Friends"))
             for f in friends:
                 pl = f.get("player") if isinstance(f, dict) else None
                 if pl is not None:
-                    lay.addWidget(self._kv(
-                        "\u2022", safe_call(
-                            lambda: f"{pl.first_name} {pl.last_name}", "?", context='player_profile/_tab_dynamics')))
-        league = (safe_call(lambda: getattr(self._resolve_gm(), "league", None), context='player_profile/_tab_dynamics')
-                  or safe_call(lambda: getattr(self.game, "league", None), context='player_profile/_tab_dynamics'))
-        rivals = safe_call(lambda: rs.get_rivals(p, roster, league), [], context='player_profile/_tab_dynamics') or []
+                    rv.addWidget(self._person_row(pl))
+        league = (safe_call(lambda: getattr(self._resolve_gm(), "league",
+                                            None),
+                            context='player_profile/_tab_dynamics')
+                  or safe_call(lambda: getattr(self.game, "league", None),
+                               context='player_profile/_tab_dynamics'))
+        rivals = safe_call(lambda: rs.get_rivals(p, roster, league), [],
+                           context='player_profile/_tab_dynamics') \
+            if rs is not None else []
         if rivals:
-            lay.addWidget(self._section_title("Rivals"))
+            rv.addWidget(self._section_title("Rivals"))
             for d in rivals:
                 if isinstance(d, dict):
-                    lay.addWidget(self._kv(
-                        "\u2022",
-                        f"{d.get('name', '?')} ({d.get('origin', '?')})"))
-        bonds_src = safe_call(lambda: getattr(p, "coach_bonds", None), None, context='player_profile/_tab_dynamics')
+                    rv.addWidget(self._kv(
+                        "•", f"{d.get('name', '?')} "
+                             f"({d.get('origin', '?')})"))
+        rels = safe_call(lambda: dict(getattr(p, "relationships", {})
+                                      or {}), {},
+                         context='player_profile/_tab_dynamics') or {}
+        if own and rels and roster:
+            by_id = {str(getattr(q, "id", "")): q for q in roster}
+            named = [(by_id[str(k)], v) for k, v in rels.items()
+                     if str(k) in by_id]
+            named.sort(key=lambda kv: -abs(kv[1]))
+            if named:
+                rv.addWidget(self._section_title("Closest Bonds"))
+                for q, v in named[:6]:
+                    rv.addWidget(self._person_row(
+                        q, f"{v:+.0f}" if isinstance(v, (int, float))
+                        else str(v)))
+        if not friends and not rivals and not (own and rels):
+            self._empty_state(
+                rv, "No friends or rivals on record yet — bonds form "
+                    "from shared lines, wins and history.",
+                "keep him with the same linemates; chemistry and "
+                "bonds build from shared ice.")
+        self._finish_panel(rv, "Friends steady a room; rivals heat up "
+                               "the games that matter.")
+        # Coach & room panel
+        room, mv = self._panel("Coach & Room")
+        if coach is not None:
+            self._kv_rows(mv, [
+                ("Head coach", str(safe_call(
+                    lambda: getattr(coach, "full_name", "Coach"), "Coach",
+                    context='player_profile/_tab_dynamics'))),
+                ("Coach fit", fit or "Neutral")])
+            if rs is not None:
+                style = safe_call(lambda: rs.coach_style(coach), {},
+                                  context='player_profile/_tab_dynamics') or {}
+                if style.get("label"):
+                    self._kv_rows(mv, [("Coach style",
+                                        str(style["label"]))])
+        else:
+            self._empty_state(
+                mv, "No head coach on staff, so there is no coach "
+                    "relationship to read.",
+                "hire from the Staff screen; fit and bonds appear "
+                "here.")
+        if isinstance(risk, (int, float)):
+            mv.addWidget(AttributeBar(
+                "Trade-request risk", int(round(risk * 100)), card=True))
+            if risk >= 0.5:
+                lab = QLabel("Trade risk: HIGH — act before it goes "
+                             "public.")
+                style_text(lab, "danger", 12, 800,
+                           extra="background: transparent;")
+                lab.setWordWrap(True)
+                mv.addWidget(lab)
+            elif risk >= 0.3:
+                lab = QLabel("Trade risk: elevated — watch ice time "
+                             "and promises.")
+                style_text(lab, "warn2", 12, 800,
+                           extra="background: transparent;")
+                lab.setWordWrap(True)
+                mv.addWidget(lab)
+        bonds_src = safe_call(lambda: getattr(p, "coach_bonds", None),
+                              None, context='player_profile/_tab_dynamics')
         bonds = []
         if isinstance(bonds_src, dict):
             bonds = [str(s) for s in list(bonds_src.values())[:3]]
         elif isinstance(bonds_src, (list, tuple)):
             bonds = [str(s) for s in list(bonds_src)[:3]]
         if bonds:
-            lay.addWidget(self._section_title("Coach Bonds"))
+            mv.addWidget(self._section_title("Coach Bonds"))
             for b in bonds:
-                lay.addWidget(self._note(b))
+                mv.addWidget(self._note(b))
+        # Feed lines mentioning him (own room only)
+        if own and rs is not None:
+            feed = safe_call(lambda: rs.get_dynamics_feed(team, 30), [],
+                             context='player_profile/_tab_dynamics') or []
+            name = str(safe_call(lambda: getattr(p, "full_name", ""), "",
+                                 context='player_profile/_tab_dynamics'))
+            last = name.split()[-1] if name else ""
+            hits = []
+            for entry in feed:
+                text = (entry.get("text", "") if isinstance(entry, dict)
+                        else str(entry))
+                if last and last in text:
+                    hits.append(text)
+            if hits:
+                mv.addWidget(self._section_title("In the Room Feed"))
+                for h in hits[:5]:
+                    mv.addWidget(self._kv("•", h))
+        group = safe_call(lambda: rs.player_social_group(p), "",
+                          context='player_profile/_tab_dynamics') \
+            if rs is not None else ""
+        if group:
+            self._kv_rows(mv, [("Social group", str(group))])
+        self._finish_panel(mv, "Coach fit is personality against "
+                               "personality — the same player thrives "
+                               "for one coach and sulks for another.")
+        self._cols(lay, [(hier, 1), (rel, 1), (room, 1)])
+        self._read_strip(
+            lay, "Room read",
+            f"{my_tier or 'Tier unread'} in the room, coach fit "
+            f"{(fit or 'neutral').lower()}, trade-request risk "
+            + (f"{risk:.0%}. " if isinstance(risk, (int, float))
+               else "unread. ")
+            + ("Manage the risk with role and honesty before it "
+               "becomes a headline."
+               if isinstance(risk, (int, float)) and risk >= 0.3
+               else "Nothing here needs managing today — keep the "
+                    "bonds fed with shared ice."))
 
     # -- history --------------------------------------------------------------------------
 
@@ -1459,8 +2209,31 @@ class PlayerProfileScreen(BaseScreen):
         live = []
         if _gc is not None:
             live = [s for s in (safe_call(lambda: list(
-                _gc.current_season_splits(p)), [], context='player_profile/_tab_history') or [])
+                _gc.current_season_splits(p)), [],
+                context='player_profile/_tab_history') or [])
                 if isinstance(s, dict) and int(s.get("gp", 0) or 0) > 0]
+        all_stints = []
+        for s in seasons:
+            all_stints.extend(by_season.get(s, []))
+        tgp = sum(int(s.get("gp", 0) or 0) for s in all_stints)
+        tg = sum(int(s.get("g", 0) or 0) for s in all_stints)
+        ta = sum(int(s.get("a", 0) or 0) for s in all_stints)
+        phist = [pl for pl in (safe_call(
+            lambda: getattr(p, "playoff_history", None), [],
+            context='player_profile/_tab_history') or [])
+            if isinstance(pl, dict) and int(pl.get("gp", 0) or 0) > 0]
+        pgp = sum(int(pl.get("gp", 0) or 0) for pl in phist)
+        self._hero_row(lay, [
+            (str(tgp), "Career games (recorded seasons)",
+             TOKENS["text_strong"]),
+            ((str(tg + ta) if not goalie else
+              str(sum(int(s.get("w", 0) or 0) for s in all_stints))),
+             "Career points" if not goalie else "Career wins",
+             TOKENS["good"]),
+            (str(len(seasons)), "Seasons on record",
+             TOKENS["accent_light"]),
+            (str(pgp), "Playoff games", TOKENS["warn2"]),
+        ])
 
         def stint_line(st):
             t = st.get("team", "???")
@@ -1479,89 +2252,146 @@ class PlayerProfileScreen(BaseScreen):
         def season_tot(stints):
             if len(stints) <= 1 or goalie:
                 return None
-            tg = sum(int(s.get("g", 0) or 0) for s in stints)
-            ta = sum(int(s.get("a", 0) or 0) for s in stints)
-            tgp = sum(int(s.get("gp", 0) or 0) for s in stints)
-            return f"TOT  {tgp} GP  {tg} G  {ta} A  {tg + ta} PTS"
+            tg_ = sum(int(s.get("g", 0) or 0) for s in stints)
+            ta_ = sum(int(s.get("a", 0) or 0) for s in stints)
+            tgp_ = sum(int(s.get("gp", 0) or 0) for s in stints)
+            return f"TOT  {tgp_} GP  {tg_} G  {ta_} A  {tg_ + ta_} PTS"
 
+        # Season-by-season panel
+        seas, sv_ = self._panel("Season History")
         if seasons or live:
-            lay.addWidget(self._section_title("Season History"))
+            if live:
+                lab = QLabel("Current season")
+                style_text(lab, "accent_light", 13, 800,
+                           extra="background: transparent;")
+                sv_.addWidget(lab)
+                for st in live:
+                    sv_.addWidget(self._kv("", stint_line(st)))
+                tot = season_tot(live)
+                if tot:
+                    sv_.addWidget(self._note(tot))
             for s in seasons:
                 stints = by_season.get(s, [])
                 lab = QLabel(_history_season_label(s))
-                style_text(lab, "text_soft", None, 700, extra="margin-top: 8px;")
-                lay.addWidget(lab)
+                style_text(lab, "text_soft", 13, 800,
+                           extra="background: transparent; margin-top: 6px;")
+                sv_.addWidget(lab)
                 for st in stints:
-                    lay.addWidget(self._kv("", stint_line(st)))
+                    sv_.addWidget(self._kv("", stint_line(st)))
                 tot = season_tot(stints)
                 if tot:
-                    lay.addWidget(self._note(tot))
-            if live:
-                lab = QLabel("Current season")
-                style_text(lab, "text_soft", None, 700, extra="margin-top: 8px;")
-                lay.addWidget(lab)
-                for st in live:
-                    lay.addWidget(self._kv("", stint_line(st)))
-                tot = season_tot(live)
-                if tot:
-                    lay.addWidget(self._note(tot))
-
-        # career totals
-        all_stints = []
-        for s in seasons:
-            all_stints.extend(by_season.get(s, []))
+                    sv_.addWidget(self._note(tot))
+        else:
+            self._empty_state(
+                sv_, "No completed seasons on record — he hasn't "
+                     "finished an NHL season in this save yet.",
+                "seasons seal here at year end; the current season "
+                "appears once he dresses.")
+        farm = [f for f in (safe_call(
+            lambda: getattr(p, "farm_history", None), [],
+            context='player_profile/_tab_history') or [])
+            if isinstance(f, dict)]
+        if farm:
+            sv_.addWidget(self._section_title("Farm / Junior"))
+            for f in farm[-5:]:
+                bits = " · ".join(str(f[k]) for k in
+                                  ("season", "league", "team")
+                                  if f.get(k))
+                line = bits or "Farm season"
+                if f.get("gp"):
+                    line += f": {f['gp']} GP"
+                if f.get("g") is not None and f.get("a") is not None:
+                    line += f"  {f['g']} G  {f['a']} A"
+                sv_.addWidget(self._kv("", line))
+        self._finish_panel(sv_, "Stints split by club when he moves "
+                                "mid-season; TOT is the full year.")
+        # Career panel
+        car, cv = self._panel("Career")
         if all_stints:
-            lay.addWidget(self._section_title("Career"))
-            tgp = sum(int(s.get("gp", 0) or 0) for s in all_stints)
             if goalie:
                 tw = sum(int(s.get("w", 0) or 0) for s in all_stints)
                 tl = sum(int(s.get("l", 0) or 0) for s in all_stints)
                 tsv = sum(int(s.get("sv", 0) or 0) for s in all_stints)
                 tsa = sum(int(s.get("sa", 0) or 0) for s in all_stints)
                 tso = sum(int(s.get("so", 0) or 0) for s in all_stints)
-                lay.addWidget(self._kv(
-                    "Career",
-                    f"{tgp} GP  {tw}-{tl}  "
-                    f"{(tsv / tsa if tsa else 0.0):.3f} SV%  {tso} SO"))
+                self._kv_rows(cv, [
+                    ("Recorded career",
+                     f"{tgp} GP  {tw}-{tl}  "
+                     f"{(tsv / tsa if tsa else 0.0):.3f} SV%  {tso} SO"),
+                    ("Win rate", f"{tw / tgp:.1%}" if tgp else "—")])
             else:
-                tg = sum(int(s.get("g", 0) or 0) for s in all_stints)
-                ta = sum(int(s.get("a", 0) or 0) for s in all_stints)
                 tpim = sum(int(s.get("pim", 0) or 0) for s in all_stints)
-                lay.addWidget(self._kv(
-                    "Career",
-                    f"{tgp} GP  {tg} G  {ta} A  {tg + ta} PTS  {tpim} PIM"))
+                self._kv_rows(cv, [
+                    ("Recorded career",
+                     f"{tgp} GP  {tg} G  {ta} A  {tg + ta} PTS  {tpim} PIM"),
+                    ("Points / game",
+                     f"{(tg + ta) / tgp:.2f}" if tgp else "—"),
+                    ("Goals / game", f"{tg / tgp:.2f}" if tgp else "—")])
+            best = max(all_stints, key=lambda s: int(s.get("g", 0) or 0)
+                       + int(s.get("a", 0) or 0)) if not goalie else None
+            if best is not None:
+                self._kv_rows(cv, [("Best recorded stint",
+                                    stint_line(best))])
         else:
-            lay.addWidget(self._note("No season history recorded."))
-
-        # playoffs
-        phist = [pl for pl in (safe_call(lambda: getattr(p, "playoff_history",
-                                                    None), [], context='player_profile/_tab_history') or [])
-                 if isinstance(pl, dict) and int(pl.get("gp", 0) or 0) > 0]
-        cur = safe_call(lambda: getattr(p, "playoff_stats", None), context='player_profile/_tab_history')
-        if cur is not None and safe_call(lambda: int(
-                getattr(cur, "games_played", 0) or 0), 0, context='player_profile/_tab_history') > 0:
-            phist.append({
+            self._empty_state(
+                cv, "No career totals yet — nothing has been sealed "
+                    "into history.",
+                "totals build from completed seasons; check the "
+                "Overview for this year's line.")
+        rows = []
+        dy = safe_call(lambda: getattr(p, "draft_year", None), None,
+                       context='player_profile/_tab_history')
+        dp = str(safe_call(lambda: getattr(p, "draft_position", "") or "",
+                           "", context='player_profile/_tab_history')).strip()
+        if dy or dp:
+            rows.append(("Drafted", f"{dy or '?'} {dp}".strip()))
+        debut = str(safe_call(lambda: getattr(p, "pro_debut", "") or "",
+                              "", context='player_profile/_tab_history'))
+        if debut:
+            rows.append(("Pro debut", debut))
+        tenure = str(safe_call(lambda: getattr(p, "team_tenure", "") or "",
+                               "", context='player_profile/_tab_history'))
+        if tenure:
+            rows.append(("With this club", tenure))
+        teams_n = safe_call(lambda: int(getattr(p, "teams_count", 0) or 0),
+                            0, context='player_profile/_tab_history')
+        if teams_n:
+            rows.append(("Clubs played for", str(teams_n)))
+        hat = safe_call(lambda: int(getattr(p, "hat_tricks_career", 0)
+                                    or 0), 0,
+                        context='player_profile/_tab_history')
+        if hat:
+            rows.append(("Career hat tricks", str(hat)))
+        longest = safe_call(lambda: int(getattr(
+            p, "longest_point_streak", 0) or 0), 0,
+            context='player_profile/_tab_history')
+        if longest:
+            rows.append(("Longest point streak", f"{longest} games"))
+        self._kv_rows(cv, rows)
+        self._finish_panel(cv, "Recorded seasons only — pre-save "
+                               "career years aren't invented here.")
+        # Playoffs & moments panel
+        cur = safe_call(lambda: getattr(p, "playoff_stats", None),
+                        context='player_profile/_tab_history')
+        if cur is not None and safe_call(
+                lambda: int(getattr(cur, "games_played", 0) or 0), 0,
+                context='player_profile/_tab_history') > 0:
+            phist = phist + [{
                 "season": "Current",
-                "gp": safe_call(lambda: int(getattr(cur, "games_played", 0)
-                                        or 0), 0, context='player_profile/_tab_history'),
+                "gp": safe_call(lambda: int(getattr(cur, "games_played", 0) or 0), 0, context='player_profile/_tab_history'),
                 "g": safe_call(lambda: int(getattr(cur, "goals", 0) or 0), 0, context='player_profile/_tab_history'),
                 "a": safe_call(lambda: int(getattr(cur, "assists", 0) or 0), 0, context='player_profile/_tab_history'),
-                "pim": safe_call(lambda: int(getattr(cur, "penalties_in_minutes",
-                                                 0) or 0), 0, context='player_profile/_tab_history'),
                 "w": safe_call(lambda: int(getattr(cur, "wins", 0) or 0), 0, context='player_profile/_tab_history'),
                 "l": safe_call(lambda: int(getattr(cur, "losses", 0) or 0), 0, context='player_profile/_tab_history'),
                 "sv": safe_call(lambda: int(getattr(cur, "saves", 0) or 0), 0, context='player_profile/_tab_history'),
-                "sa": safe_call(lambda: int(getattr(cur, "shots_against", 0)
-                                        or 0), 0, context='player_profile/_tab_history'),
-                "so": safe_call(lambda: int(getattr(cur, "shutouts", 0) or 0), 0, context='player_profile/_tab_history'),
-            })
-        phist.sort(key=lambda pl: (0 if pl.get("season") == "Current" else 1,
-                                   -(pl["season"]
-                                     if isinstance(pl.get("season"), int)
-                                     else 0)))
+                "sa": safe_call(lambda: int(getattr(cur, "shots_against", 0) or 0), 0, context='player_profile/_tab_history'),
+            }]
+        play, pv = self._panel("Playoffs & Moments")
         if phist:
-            lay.addWidget(self._section_title("Playoffs"))
-            for pl in phist:
+            for pl in sorted(phist, key=lambda x: (
+                    0 if x.get("season") == "Current" else 1,
+                    -(x["season"] if isinstance(x.get("season"), int)
+                      else 0))):
                 lbl = ("Current playoffs (in progress)"
                        if pl.get("season") == "Current"
                        else _history_season_label(pl.get("season")))
@@ -1569,13 +2399,63 @@ class PlayerProfileScreen(BaseScreen):
                 if goalie:
                     w = int(pl.get("w", 0) or 0)
                     l = int(pl.get("l", 0) or 0)
-                    sv = int(pl.get("sv", 0) or 0)
+                    svv = int(pl.get("sv", 0) or 0)
                     sa = int(pl.get("sa", 0) or 0)
-                    lay.addWidget(self._kv(
+                    pv.addWidget(self._kv(
                         lbl, f"{gp} GP  {w}-{l}  "
-                             f"{(sv / sa if sa else 0.0):.3f} SV%"))
+                             f"{(svv / sa if sa else 0.0):.3f} SV%"))
                 else:
                     g = int(pl.get("g", 0) or 0)
                     a = int(pl.get("a", 0) or 0)
-                    lay.addWidget(self._kv(
+                    pv.addWidget(self._kv(
                         lbl, f"{gp} GP  {g} G  {a} A  {g + a} PTS"))
+        else:
+            self._empty_state(
+                pv, "No playoff hockey on record yet.",
+                "make the dance and dress him — playoff lines seal "
+                "here every spring.")
+        stars = safe_call(lambda: int(getattr(p, "playoff_stars", 0) or 0),
+                          0, context='player_profile/_tab_history')
+        g7 = safe_call(lambda: int(getattr(p, "game7_stars", 0) or 0), 0,
+                       context='player_profile/_tab_history')
+        if stars or g7:
+            self._kv_rows(pv, [("Playoff three-stars", str(stars)),
+                               ("Game 7 three-stars", str(g7))])
+        accolades = [a for a in (safe_call(
+            lambda: list(getattr(p, "career_accolades", []) or []), [],
+            context='player_profile/_tab_history') or [])]
+        if accolades:
+            pv.addWidget(self._section_title("Trophy Case"))
+            for a in accolades[:8]:
+                if isinstance(a, dict):
+                    pv.addWidget(self._kv(
+                        str(a.get("year", "") or "•"),
+                        str(a.get("award", "")).replace("_", " ").title()))
+                else:
+                    pv.addWidget(self._kv("•", str(a)))
+        moments = [m for m in (safe_call(
+            lambda: list(getattr(p, "career_moments", []) or []), [],
+            context='player_profile/_tab_history') or [])]
+        if moments:
+            pv.addWidget(self._section_title("Signature Moments"))
+            for m in moments[-6:]:
+                if isinstance(m, dict):
+                    text = str(m.get("text") or m.get("label") or "")
+                    when = str(m.get("date") or m.get("season") or "")
+                    pv.addWidget(self._kv(when or "•", text))
+                else:
+                    pv.addWidget(self._kv("•", str(m)))
+        self._finish_panel(pv, "Moments are the nights people remember; "
+                               "the trophy case is forever.")
+        self._cols(lay, [(seas, 1), (car, 1), (play, 1)])
+        self._read_strip(
+            lay, "Career read",
+            (f"{tgp} recorded games and {tg + ta} points across "
+             f"{len(seasons)} season(s), {pgp} playoff games. "
+             if not goalie and tgp else
+             f"{tgp} recorded games across {len(seasons)} "
+             f"season(s), {pgp} playoff games. " if tgp else
+             "No sealed seasons yet — his story in this save is "
+             "still being written. ")
+            + "History here is only what the save recorded; "
+              "nothing is backfilled or invented.")

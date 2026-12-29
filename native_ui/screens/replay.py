@@ -33,7 +33,7 @@ from datetime import date, datetime
 from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QPushButton, QComboBox, QTextBrowser, QWidget,
     QGraphicsView, QGraphicsScene, QGraphicsEllipseItem,
-    QGraphicsRectItem, QSlider,
+    QGraphicsRectItem, QSlider, QSplitter, QVBoxLayout,
 )
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import (
@@ -490,14 +490,29 @@ class ReplayScreen(BaseScreen):
         self._view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self._view.setMinimumHeight(300)
-        self._layout.addWidget(self._view)
+        # Rink + feed side by side filling the screen (was: rink
+        # capped at its 300px minimum over a full-width feed, so the
+        # fitted rink rendered tiny in the middle). Splitter stacks
+        # vertically on narrow windows (resizeEvent).
+        self._split = QSplitter(Qt.Horizontal)
+        self._split.setChildrenCollapsible(False)
+        self._split.addWidget(self._view)
+        right = QWidget()
+        rlay = QVBoxLayout(right)
+        rlay.setContentsMargins(0, 0, 0, 0); rlay.setSpacing(6)
+        self._split.addWidget(right)
+        self._split.setStretchFactor(0, 3)
+        self._split.setStretchFactor(1, 2)
+        self._split.setSizes([1150, 700])
+        self._layout.addWidget(self._split, 1)
+        self._rlay = rlay
 
         # Ticker (mainline big-moment ticker parity).
         self._ticker = QLabel("")
         self._ticker.setObjectName("ticker")
         self._ticker.setAlignment(Qt.AlignCenter)
         self._ticker.setWordWrap(True)
-        self._layout.addWidget(self._ticker)
+        rlay.addWidget(self._ticker)
 
         # Mode row
         modes = QHBoxLayout()
@@ -520,16 +535,16 @@ class ReplayScreen(BaseScreen):
         self._btn_next.setCursor(Qt.PointingHandCursor)
         self._btn_next.clicked.connect(self._next_moment)
         modes.addWidget(self._btn_next)
-        self._layout.addLayout(modes)
+        rlay.addLayout(modes)
 
         # Feed
         self._feed = QTextBrowser()
         self._feed.setOpenExternalLinks(False)
-        self._layout.addWidget(self._feed, 1)
+        rlay.addWidget(self._feed, 1)
 
         self._status = QLabel("")
         style_text(self._status, "muted2", 12)
-        self._layout.addWidget(self._status)
+        rlay.addWidget(self._status)
         self._mark_mode_btn("animated")
 
     # -- public / lifecycle -------------------------------------------
@@ -609,15 +624,24 @@ class ReplayScreen(BaseScreen):
             self._by_id = {}
             self._side = {}
             self._anim = None
-            self._scorebug.setText("—")
+            self._scorebug.setText(
+                "No completed games yet — your first final will be "
+                "replayable here")
             self._clock.setText("P1 0:00")
-            self._ticker.setText("")
+            self._ticker.setText(
+                "Play a game from the Schedule; the full event log, "
+                "animated rink and box score land here.")
             self._feed_anim_rows = None
             self._feed_placeholder = None
             self._row_html_cache = {}
             self._feed.setHtml(
                 f'<div style="color:{TOKENS["faint"]};padding:24px" align="center">'
-                "No completed games yet — play some games first.</div>")
+                "No completed games yet — play some games first.<br><br>"
+                "When a game finishes you can replay it here: animated "
+                "rink playback, play-by-play feed, highlights, text "
+                "mode and the full box score.</div>")
+            self._status.setText(
+                "Next step: Schedule → play / sim a game → Replay.")
             self._btn_box.setEnabled(False)
             self._btn_box.setToolTip(
                 "No completed games yet — play a game first")
@@ -1363,7 +1387,24 @@ class ReplayScreen(BaseScreen):
     def resizeEvent(self, event):
         # Lane C: fitInView at build time (view unsized) left rink tiny.
         super().resizeEvent(event)
+        try:
+            want = (Qt.Vertical if self.width() < 1100
+                    else Qt.Horizontal)
+            if self._split.orientation() != want:
+                self._split.setOrientation(want)
+                self._split.setSizes(
+                    [520, 420] if want == Qt.Vertical
+                    else [1150, 700])
+        except Exception:
+            pass
         self._apply_camera(fit=True)
+        # The splitter/layout settles after resizeEvent; refit once
+        # the viewport has its real size or the rink stays tiny.
+        QTimer.singleShot(0, lambda: self._apply_camera(fit=True))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, lambda: self._apply_camera(fit=True))
 
     def _render_anim_chrome(self):
         """Live scorebug + game clock from the animation state."""

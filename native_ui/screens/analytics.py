@@ -716,15 +716,22 @@ class AnalyticsScreen(BaseScreen):
             layout = getattr(
                 self, f"_layout_{self._tab_key(self._tab_names[idx])}")
             self._clear_layout(layout)
-            from .base import empty_state_panels, empty_state_data
-            if getattr(self, "_empty_data", None) is None:
-                self._empty_data = empty_state_data(self.game)
+            from .base import empty_state_panels
+            tab = self._tab_names[idx]
+            note = {
+                "Shots & xG": "No shots tracked yet — the map and "
+                               "xG tables light up after game one.",
+                "Momentum": "No momentum tracked yet — swings are "
+                            "charted from your first game.",
+                "Zone Entries": "No entries tracked yet — carry/dump "
+                                "mix appears after game one.",
+                "Lines": "No line xG yet — trends build game by game.",
+                "Ask the Analyst": "The analyst needs a game to read. "
+                                   "Until then, last season is the "
+                                   "evidence:",
+            }.get(tab, "Play a game and the hub will light up.")
             layout.addWidget(empty_state_panels(
-                self.game,
-                "Play a game and the hub will light up — shot/xG "
-                "maps, momentum and line trends per game. "
-                "Preseason projection until then:",
-                context="analytics"))
+                self.game, note, panels=self._preseason_panels()))
             layout.addStretch()
         else:
             render = (lambda: self._render_shots(self._rec, self._rec_name),
@@ -735,6 +742,56 @@ class AnalyticsScreen(BaseScreen):
                       lambda: self._render_analyst(self._rec_team))[idx]
             render()
         self._dirty_tabs.discard(idx)
+
+    def _preseason_panels(self):
+        """Own-club last-season evidence + next fixture. No rival
+        attribute projections (fog): only public schedule facts."""
+        from .base import last_season_line, user_team
+        team = user_team(self.game)
+        roster = list(getattr(team, "roster", None) or []) if team else []
+        ls_rows = []
+        for p in roster:
+            ls = last_season_line(p)
+            pos = str(getattr(getattr(p, "primary_position", None),
+                              "value", "") or "")
+            if ls and pos != "G":
+                ls_rows.append((ls["pts"], p, ls, pos))
+        ls_rows.sort(key=lambda x: -x[0])
+        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
+                 f"{ls['gp']} GP · {ls['g']}G {ls['a']}A · {pts} PTS")
+                for pts, p, ls, pos in ls_rows[:6]] or \
+            [("No prior season on file", "xG starts game one")]
+        counts = {}
+        for p in roster:
+            pos = str(getattr(getattr(p, "primary_position", None),
+                              "value", "") or "?")
+            counts[pos] = counts.get(pos, 0) + 1
+        depth = [(pos, str(counts[pos]))
+                 for pos in ("LW", "C", "RW", "LD", "RD", "G")
+                 if counts.get(pos)] or [("No roster loaded", "")]
+        nxt = []
+        league = getattr(getattr(self.game, "game_manager", None),
+                         "league", None) or getattr(self.game,
+                                                     "league", None)
+        name = getattr(team, "team_name", "") or ""
+        for g in getattr(league, "schedule", None) or []:
+            if not isinstance(g, dict) or g.get("home_score") is not None:
+                continue
+            home = getattr(g.get("home_team"), "team_name",
+                           g.get("home_team"))
+            away = getattr(g.get("away_team"), "team_name",
+                           g.get("away_team"))
+            if name in (home, away):
+                d = str(g.get("date", "") or "")[:10]
+                opp = away if home == name else home
+                nxt.append((d or "TBD",
+                            f"{'vs' if home == name else '@'} {opp}"
+                            + (" (PRE)" if g.get("preseason") else "")))
+        nxt.sort()
+        return [("Last season's production (LS)", prod),
+                ("Roster depth by position", depth),
+                ("First fixtures", nxt[:6] or
+                 [("No fixtures on file", "")])]
 
     def _on_game_changed(self, idx):
         if idx < 0:
@@ -785,7 +842,10 @@ class AnalyticsScreen(BaseScreen):
         card = self._card(layout,
                           f"Shot map · {_game_label(rec, name)}")
         card.addWidget(QLabel(
-            f"{len(shots)} shots · {xg:.2f} xG · {goals} goals"))
+            f"{len(shots)} shots · {xg:.2f} xG · {goals} goals"
+            if shots else
+            "No shots were tracked in this game — nothing to map, "
+            "and no xG is invented to fill the space."))
         rink = RinkMapWidget()
         rink.set_shots(shots)
         card.addWidget(rink)

@@ -994,7 +994,12 @@ class MediaCenterScreen(BaseScreen):
                 fines_total += int(amt)
             except (TypeError, ValueError):
                 pass
-        if pending:
+        if str(level) == "Disabled":
+            story = ("Media engagement is off — no press events will "
+                     "be generated. Move the slider below to "
+                     "Minimal, Standard or Full to face the "
+                     "microphones.")
+        elif pending:
             story = (f"{pending} press event(s) waiting on you — "
                      "how you answer moves reputation, relationships "
                      "and the room.")
@@ -1152,6 +1157,19 @@ class MediaCenterScreen(BaseScreen):
             self._fines_table.setItem(i, 1, QTableWidgetItem(who))
             self._fines_table.setItem(i, 2, QTableWidgetItem(amt_s))
             self._fines_table.setItem(i, 3, QTableWidgetItem(reason))
+        # Tab counts: sparse tabs say so up front, like News.
+        pending_n = 0
+        if ms is not None:
+            pending_n = len(safe_call(
+                lambda: list(ms.get_pending_media_events()), [],
+                context="media_center/tab_counts") or [])
+        for i, (label, count) in enumerate((
+                ("Journalists", len(reporters)),
+                ("Press Conferences", pending_n),
+                ("Narratives", len(narrs) + len(beefs)),
+                ("Fines", len(fines)))):
+            self.tabs.setTabText(
+                i, f"{label} ({count})" if count else label)
         try:
             self._refresh_soul(ms, reporters, narrs, beefs, fines)
         except Exception as e:

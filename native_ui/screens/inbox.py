@@ -31,14 +31,16 @@ Game methods used (same paths the web bridge's /api/command ops took):
   - app.advance_day() (gameday Quick Sim; fallback _on_continue_pressed)
 """
 
+import time as _time
+
 from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QListWidget, QListWidgetItem, QSplitter, QScrollArea, QFrame,
     QGroupBox, QTextEdit, QTextBrowser, QStackedWidget, QMessageBox,
-    QSizePolicy, QComboBox, QMenu, QInputDialog,
+    QSizePolicy, QComboBox, QMenu, QInputDialog, QApplication,
 )
-from PySide6.QtCore import Qt, QTimer, QSettings
+from PySide6.QtCore import Qt, QTimer, QSettings, QEvent
 from PySide6.QtGui import QKeySequence, QShortcut
 
 from .base import BaseScreen, clear_layout
@@ -687,6 +689,16 @@ class InboxScreen(BaseScreen):
             pass
         self._search = ""
         self._open_id = None
+        self._ctx_cache = {}
+        self._name_index_fp = None
+        self._hovered_link_href = ""
+        self._last_link_click = 0.0
+        self._last_click_open = ("", 0.0)
+        self._pending_row_open = None
+        self._reader_ctx = None
+        self._reader_msg = None
+        self._body_base_html = ""
+        self._body_hover_href = ""
         self._pill_buttons = {}
         # B-UX3: single-level undo snapshot for mark-all-read. List of
         # (message_id, previous is_read, previous date_read) for exactly the
@@ -808,6 +820,7 @@ class InboxScreen(BaseScreen):
         self._list.setViewportMargins(0, 0, 16, 0)
         self._list.itemClicked.connect(self._on_row_clicked)
         self._list.currentRowChanged.connect(self._on_row_current)
+        self._list.viewport().installEventFilter(self)
         splitter.addWidget(self._list)
 
         self._reader = self._build_reader()
@@ -838,12 +851,17 @@ class InboxScreen(BaseScreen):
             self._list.setCurrentRow(row)
 
     def _on_row_current(self, row):
-        # Keyboard up/down (and j/k) opens as you move, like real mail.
+        # Keyboard up/down (and j/k) opens as you move, like real
+        # mail.  A mouse press also changes the current row (and
+        # grabs focus) -- that path must not open here, or it beats
+        # a name-link click inside the row to the punch.
         if row < 0 or not self._list.hasFocus():
+            return
+        if QApplication.mouseButtons() & Qt.LeftButton:
             return
         item = self._list.item(row)
         if item is not None:
-            self._on_row_clicked(item)
+            self._on_row_clicked(item, from_keyboard=True)
 
     def _avatar(self, sender, sender_type, size=40):
         lab = QLabel(_initials(sender))
@@ -893,8 +911,7 @@ class InboxScreen(BaseScreen):
 
         self._r_subject = QLabel("")
         self._r_subject.setWordWrap(True)
-        self._r_subject.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
-        self._r_subject.linkActivated.connect(self._on_link_activated)
+        self._wire_link_label(self._r_subject)
         style_text(self._r_subject, "text_strong", 19, "bold")
         cv.addWidget(self._r_subject)
 
@@ -916,15 +933,13 @@ class InboxScreen(BaseScreen):
         meta_box.setSpacing(2)
         self._r_meta = QLabel("")
         self._r_meta.setWordWrap(True)
-        self._r_meta.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
-        self._r_meta.linkActivated.connect(self._on_link_activated)
+        self._wire_link_label(self._r_meta)
         style_text(self._r_meta, "text_soft", 13,
                    extra="background: transparent; border: none;")
         meta_box.addWidget(self._r_meta)
         self._r_links = QLabel("")
         self._r_links.setWordWrap(True)
-        self._r_links.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
-        self._r_links.linkActivated.connect(self._on_link_activated)
+        self._wire_link_label(self._r_links)
         style_text(self._r_links, None, 12,
                    extra="background: transparent; border: none;")
         meta_box.addWidget(self._r_links)
@@ -967,6 +982,7 @@ class InboxScreen(BaseScreen):
         self._r_body.setOpenLinks(False)
         self._r_body.anchorClicked.connect(
             lambda url: self._on_link_activated(url.toString()))
+        self._r_body.highlighted.connect(self._on_body_highlighted)
         self._r_body.setFrameShape(QFrame.NoFrame)
         self._r_body.setStyleSheet(
             f"background: {TOKENS['panel_alt']};"
@@ -994,8 +1010,7 @@ class InboxScreen(BaseScreen):
 
     def refresh(self):
         try:
-            import workflow_inbox as _wi
-            self._name_index = _wi.build_name_index(self.game)
+            self._ensure_name_index()
             # Same totals as the pills (_tier_totals): decision count
             # includes blockers, exactly like the Decisions view, or
             # pill and summary contradict each other on screen.
@@ -1131,15 +1146,26 @@ class InboxScreen(BaseScreen):
         style_text(head, "danger", 11, "bold",
                    extra="background: transparent;")
         v.addWidget(head)
-        title = QLabel(str(blocker.get("title")
-                           or "Needs attention").strip())
+        title_text = str(blocker.get("title")
+                         or "Needs attention").strip()
+        detail = str(blocker.get("detail") or "").strip()
+        try:
+            import workflow_inbox as _wi
+            ctx = _wi.text_context(
+                title_text + "\n" + detail,
+                self._ensure_name_index())
+        except Exception:
+            ctx = None
+        mid = "blocker:" + str(blocker.get("id") or "")
+        title = self._make_link_label(
+            self._linkify(title_text, ctx=ctx), mid=mid)
         style_text(title, "text_strong", 13, "bold",
                    extra="background: transparent;")
         title.setWordWrap(True)
         v.addWidget(title)
-        detail = str(blocker.get("detail") or "").strip()
         if detail:
-            d = QLabel(detail)
+            d = self._make_link_label(
+                self._linkify(detail, ctx=ctx), mid=mid)
             style_text(d, "muted", 12, None,
                        extra="background: transparent;")
             d.setWordWrap(True)
@@ -1295,7 +1321,9 @@ class InboxScreen(BaseScreen):
         top = QHBoxLayout()
         top.setSpacing(6)
         if "sender" in cols or True:
-            s_lbl = QLabel(_esc(sender))
+            s_lbl = self._make_link_label(
+                self._linkify(sender, m=m, field="sender"),
+                mid=_msg_id(m))
             style_text(s_lbl, "text_strong" if unread else "text_soft",
                        13, "bold" if unread else None,
                        extra="background: transparent;")
@@ -1308,7 +1336,8 @@ class InboxScreen(BaseScreen):
             d_lbl.setAlignment(Qt.AlignRight)
             top.addWidget(d_lbl)
         text.addLayout(top)
-        j_lbl = QLabel(_esc(subject))
+        j_lbl = self._make_link_label(
+            self._linkify(subject, m=m), mid=_msg_id(m))
         j_lbl.setWordWrap(True)
         j_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         style_text(j_lbl, "text" if unread else "muted", 13,
@@ -1317,7 +1346,13 @@ class InboxScreen(BaseScreen):
         text.addWidget(j_lbl)
         snip = _snippet(m, 58)
         if snip:
-            sn_lbl = QLabel(_esc(snip) + "…")
+            # Word-boundary cut: a name sliced in half at the
+            # ellipsis could resolve as a different (wrong) name.
+            full_snip = _snippet(m, 10000)
+            if len(full_snip) > len(snip) and " " in snip:
+                snip = snip.rsplit(" ", 1)[0]
+            sn_lbl = self._make_link_label(
+                self._linkify(snip, m=m) + "…", mid=_msg_id(m))
             sn_lbl.setWordWrap(False)
             sn_lbl.setSizePolicy(QSizePolicy.Ignored,
                                  QSizePolicy.Preferred)
@@ -1543,21 +1578,201 @@ class InboxScreen(BaseScreen):
         self._reload_list()
 
     # -- hyperlinked names (Item 7) ---------------------------------------
+    # Every player/team name in the list and reader is a link:
+    # full, surname-only, first-name-only, initial, city, nickname
+    # and alias forms, resolved against the message context by
+    # workflow_inbox (duplicates that context cannot separate are
+    # left unlinked rather than mislinked).  Links are link-coloured,
+    # underline on hover, and carry a pointing-hand cursor.
+
+    def _ensure_name_index(self):
+        # Reuse the mention index until the pools actually change
+        # (trade/signing/call-up/new career): rebuilding ~10k name
+        # forms on every inbox visit was a visible hitch.
+        import workflow_inbox as _wi
+        try:
+            fp = _wi.name_index_fingerprint(self.game)
+        except Exception:
+            fp = None
+        if self._name_index is None or fp != self._name_index_fp:
+            self._name_index = _wi.build_name_index(self.game)
+            self._name_index_fp = fp
+            self._ctx_cache = {}
+        return self._name_index
+
+    def _msg_ctx(self, m):
+        """Mention context for one message, cached per content."""
+        index = self._ensure_name_index()
+        key = (id(m), hash((
+            str(getattr(m, "sender", "") or ""),
+            str(getattr(m, "subject", "") or ""),
+            str(getattr(m, "content", "") or ""))))
+        ctx = self._ctx_cache.get(key)
+        if ctx is None:
+            import workflow_inbox as _wi
+            ctx = _wi.mention_context(m, index)
+            if len(self._ctx_cache) > 400:
+                self._ctx_cache.clear()
+            self._ctx_cache[key] = ctx
+        return ctx
+
+    def _linkify(self, text, m=None, ctx=None, field=None):
+        try:
+            import workflow_inbox as _wi
+            index = self._ensure_name_index()
+            if ctx is None and m is not None:
+                ctx = self._msg_ctx(m)
+            return _wi.linkify_html(text, index, ctx=ctx, field=field)
+        except Exception:
+            return _esc(text)
+
+    def _wire_link_label(self, label):
+        label.setTextFormat(Qt.RichText)
+        label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+        label.setFocusPolicy(Qt.NoFocus)
+        label._base_html = ""
+        label._hover_href = ""
+        label.linkActivated.connect(self._on_link_activated)
+        label.linkHovered.connect(
+            lambda href, lab=label: self._on_link_hovered(lab, href))
+        return label
+
+    def _make_link_label(self, html, mid=None):
+        label = self._wire_link_label(QLabel(""))
+        self._set_link_html(label, html)
+        if mid is not None:
+            # Clicking the row text (not a name) still opens the
+            # message even though the label sits over the list item.
+            label.setProperty("inbox_mid", str(mid))
+            label.installEventFilter(self)
+        return label
+
+    def _set_link_html(self, label, html):
+        label._base_html = html
+        label._hover_href = ""
+        label.setText(html)
+
+    @staticmethod
+    def _hover_html(base_html, href):
+        if not href:
+            return base_html
+        plain = ('<a style="color:#6db3f2;text-decoration:none;" '
+                 'href="%s"' % href)
+        hover = ('<a style="color:#6db3f2;text-decoration:underline;" '
+                 'href="%s"' % href)
+        return base_html.replace(plain, hover)
+
+    def _on_link_hovered(self, label, href):
+        href = str(href or "")
+        if getattr(label, "_hover_href", "") == href:
+            return
+        label._hover_href = href
+        self._hovered_link_href = href
+        if href:
+            label.setCursor(Qt.PointingHandCursor)
+        else:
+            label.unsetCursor()
+        label.setText(self._hover_html(
+            getattr(label, "_base_html", ""), href))
+
+    def _on_body_highlighted(self, url):
+        href = url.toString() if hasattr(url, "toString") else str(url)
+        if href == self._body_hover_href:
+            return
+        self._body_hover_href = href
+        self._hovered_link_href = href
+        if href:
+            self._r_body.viewport().setCursor(Qt.PointingHandCursor)
+        else:
+            self._r_body.viewport().unsetCursor()
+        scroll = self._r_body.verticalScrollBar()
+        pos = scroll.value()
+        self._r_body.setHtml(self._hover_html(
+            self._body_base_html, href))
+        scroll.setValue(pos)
+
+    def eventFilter(self, obj, event):
+        # Row text labels cover the list item, so the list may
+        # never see a click on row text.  Defer the open one
+        # event-loop turn: if the release was on a name link,
+        # linkActivated fires during the label's own release
+        # handling and the deferred open stands down.  (Deciding
+        # from hover state alone loses fast clicks, where hover
+        # has not updated before the release.)
+        if event.type() == QEvent.MouseButtonRelease \
+                and event.button() == Qt.LeftButton:
+            mid = obj.property("inbox_mid") \
+                if hasattr(obj, "property") else None
+            if mid:
+                released_at = _time.monotonic()
+                QTimer.singleShot(
+                    0, lambda m=str(mid), t=released_at:
+                    self._deferred_row_open(m, t))
+            elif obj is getattr(self._list, "viewport", lambda: None)():
+                QTimer.singleShot(0, self._flush_pending_row_open)
+        return super().eventFilter(obj, event)
+
+    def _deferred_row_open(self, mid, released_at):
+        if self._last_link_click >= released_at:
+            # The click was on a name link; it navigated.  Drop
+            # any pending row open from the press.
+            if self._pending_row_open \
+                    and self._pending_row_open[0] == mid:
+                self._pending_row_open = None
+            return
+        self._open_from_click(mid)
+
+    def _flush_pending_row_open(self, press_time=None):
+        pending = self._pending_row_open
+        if not pending:
+            return
+        mid, pressed_at = pending
+        if press_time is not None and press_time != pressed_at:
+            return
+        self._pending_row_open = None
+        if self._last_link_click >= pressed_at:
+            return  # name link won the click
+        self._open_from_click(mid)
+
+    def _open_from_click(self, mid):
+        now = _time.monotonic()
+        last_mid, last_t = self._last_click_open
+        if mid == last_mid and now - last_t < 0.4:
+            return
+        self._last_click_open = (mid, now)
+        if mid.startswith("blocker:"):
+            bid = mid[len("blocker:"):]
+            for b in _external_blockers(self.game):
+                if str(b.get("id") or "") == bid:
+                    screen, _label = _blocker_destination(b)
+                    self.main_window.show_screen(screen or "hub")
+                    return
+            return
+        m = _find_message(self.game, mid)
+        if m is not None:
+            self._open_message(m)
 
     def _on_link_activated(self, href):
         href = str(href or "")
+        self._last_link_click = _time.monotonic()
+        self._hovered_link_href = ""
         try:
             if href.startswith("player:"):
                 key = href[len("player:"):]
-                index = self._name_index
-                if index is None:
-                    import workflow_inbox as _wi
-                    index = self._name_index = _wi.build_name_index(self.game)
+                index = self._ensure_name_index()
                 player = index[0].get(key) or index[1].get(key)
                 if player is not None:
                     self.main_window.show_player(player)
             elif href.startswith("team:"):
-                self.main_window.open_team(href[len("team:"):])
+                name = href[len("team:"):]
+                index = self._ensure_name_index()
+                canon = index.canonical_team(name) \
+                    if hasattr(index, "canonical_team") else None
+                self.main_window.open_team(canon or name)
+            elif href.startswith("ahl:"):
+                # AHL affiliate names land on the AHL screen (the
+                # affiliate's home), never on a wrong NHL club.
+                self.main_window.show_screen("ahl")
         except Exception:
             pass
 
@@ -1707,21 +1922,30 @@ class InboxScreen(BaseScreen):
 
     # -- reader ---------------------------------------------------------
 
-    def _on_row_clicked(self, item):
+    def _on_row_clicked(self, item, from_keyboard=False):
         mid = item.data(Qt.UserRole)
         if not mid:
             return
-        if str(mid).startswith("blocker:"):
-            bid = str(mid)[len("blocker:"):]
-            for b in _external_blockers(self.game):
-                if str(b.get("id") or "") == bid:
-                    screen, _label = _blocker_destination(b)
-                    self.main_window.show_screen(screen or "hub")
-                    return
+        # A click on a name link inside the row navigates to that
+        # player/team; it must not also open the message.  Mouse
+        # only -- keyboard row movement always opens, even with
+        # the pointer parked over a link.
+        if from_keyboard:
+            self._open_from_click(str(mid))
             return
-        m = _find_message(self.game, mid)
-        if m is not None:
-            self._open_message(m)
+        if self._hovered_link_href \
+                or _time.monotonic() - self._last_link_click < 0.4:
+            return
+        # itemClicked fires on press, before a name link inside
+        # the row activates on release.  Defer the open until
+        # release (viewport/label filter flushes it; the timer is
+        # the safety net for a release outside the list) so the
+        # link can win the click.
+        pressed_at = _time.monotonic()
+        self._pending_row_open = (str(mid), pressed_at)
+        QTimer.singleShot(
+            600, lambda t=pressed_at:
+            self._flush_pending_row_open(t))
 
     def _open_message(self, m):
         self._open_id = _msg_id(m)
@@ -1764,24 +1988,26 @@ class InboxScreen(BaseScreen):
         except Exception:
             date_s = _date_label(m, _today(self.game))
         links = []
+        ctx = None
         try:
             import workflow_inbox as _wi
             tier, _dl, _days = _wi.classify(m, _today(self.game))
             dl_label = _wi.deadline_label(m, _today(self.game))
-            if self._name_index is None:
-                self._name_index = _wi.build_name_index(self.game)
-            links = _wi.message_links(m, self._name_index)
+            ctx = self._msg_ctx(m)
+            # Chip row is capped; subject/sender/body linkification
+            # below scans every mention with no cap.
+            links = _wi.message_links(m, self._ensure_name_index(),
+                                      cap=12)
         except Exception:
             tier, dl_label = "fyi", ""
-        try:
-            import workflow_inbox as _wi
-            from_html = _wi.linkify_html(sender, links)
-            subj_html = _wi.linkify_html(subject, links)
-        except Exception:
-            from_html, subj_html = _esc(sender), _esc(subject)
+        self._reader_msg = m
+        self._reader_ctx = ctx
+        from_html = self._linkify(sender, m=m, ctx=ctx,
+                                  field="sender")
+        subj_html = self._linkify(subject, m=m, ctx=ctx)
         self._r_empty.setVisible(False)
         self._r_content.setVisible(True)
-        self._r_subject.setText(subj_html)
+        self._set_link_html(self._r_subject, subj_html)
         _clear_layout(self._r_avatar_layout)
         self._r_avatar_layout.addWidget(self._avatar(sender, stype, 46))
         team_name = _user_team_name(self.game) or "General Manager"
@@ -1794,11 +2020,11 @@ class InboxScreen(BaseScreen):
             chips.append("❗ Important")
         if _is_archived(m):
             chips.append("Archived")
-        self._r_meta.setText(
+        self._set_link_html(self._r_meta,
             f"<b>{from_html}</b>"
             + (f' <span style="color:{TOKENS["muted2"]}">· '
                f'{_esc(stype)}</span>' if stype else "")
-            + f"<br>To: {_esc(team_name)} GM"
+            + f"<br>To: {self._linkify(team_name, m=m, ctx=ctx)} GM"
             + f'<br><span style="color:{TOKENS["muted_blue"]}">'
             + " · ".join(_esc(c) for c in chips) + "</span>")
         self._r_date.setText(_esc(date_s))
@@ -1820,27 +2046,28 @@ class InboxScreen(BaseScreen):
                 if kind == "player":
                     pid = getattr(target, "id", None)
                     href = f"player:{pid if pid is not None else label}"
+                elif kind == "ahl":
+                    href = f"ahl:{label}"
                 else:
                     href = f"team:{label}"
                 chips_html.append(
-                    f'<a href="{_esc(href)}" '
-                    f'style="color:#6db3f2;text-decoration:none;">'
+                    f'<a style="color:#6db3f2;text-decoration:none;" '
+                    f'href="{_esc(href)}" title="{_esc(label)}">'
                     f'{_esc(label)}</a>')
-            self._r_links.setText("Linked: " + " · ".join(chips_html))
+            self._set_link_html(
+                self._r_links, "Linked: " + " · ".join(chips_html))
             self._r_links.setVisible(True)
         else:
-            self._r_links.setText("")
+            self._set_link_html(self._r_links, "")
             self._r_links.setVisible(False)
         content = str(getattr(m, "content", "") or "") or _snippet(m, 2000) \
             or "(no content)"
-        try:
-            import workflow_inbox as _wi
-            body_html = _wi.linkify_html(content, links)
-        except Exception:
-            body_html = _esc(content).replace("\n", "<br>")
-        self._r_body.setHtml(
+        body_html = self._linkify(content, m=m, ctx=ctx)
+        self._body_base_html = (
             f'<div style="font-size:14px; line-height:1.6;'
             f' color:{TOKENS["text_soft"]};">{body_html}</div>')
+        self._body_hover_href = ""
+        self._r_body.setHtml(self._body_base_html)
 
         saved = bool(getattr(m, "is_saved", False))
         important = bool(getattr(m, "is_important", False))
@@ -1942,11 +2169,14 @@ class InboxScreen(BaseScreen):
             for s in developing:
                 card = QGroupBox()
                 cl = QVBoxLayout(card)
-                title = QLabel(f"{s.get('icon', '📰')}  {s.get('title', '')}")
+                title = self._make_link_label(
+                    _esc(s.get('icon', '📰')) + "  "
+                    + self._linkify(str(s.get('title', '') or "")))
                 style_text(title, None, 14, "bold")
                 title.setWordWrap(True)
                 cl.addWidget(title)
-                desc = QLabel(s.get("desc", ""))
+                desc = self._make_link_label(
+                    self._linkify(str(s.get("desc", "") or "")))
                 style_text(desc, "muted", 12)
                 desc.setWordWrap(True)
                 cl.addWidget(desc)
@@ -1963,22 +2193,51 @@ class InboxScreen(BaseScreen):
         feed = _story_feed(self.game)
         if feed:
             for m in feed:
-                row = QPushButton()
-                row.setFlat(True)
-                style_text(row, None, None, None, extra="text-align: left; padding: 6px;")
+                # Names in the story feed are links like everywhere
+                # else in the inbox; opening the message is its own
+                # explicit button so a name click never opens mail.
                 sender = str(getattr(m, "sender", "") or "")
                 subject = str(getattr(m, "subject", "") or "")
                 snip = _snippet(m, 90)
-                bold = "font-weight: bold;" \
-                    if not bool(getattr(m, "is_read", False)) else ""
-                row.setText(
-                    f'<div style="{bold}">{sender} — {subject}'
-                    f' <span style="color:{TOKENS["muted2"]}">— {snip}</span></div>'
-                    f'<div style="color:{TOKENS["muted2"]}; font-size:11px">'
-                    f'{_date_label(m)}</div>')
+                if len(_snippet(m, 10000)) > len(snip) and " " in snip:
+                    snip = snip.rsplit(" ", 1)[0]
+                unread = not bool(getattr(m, "is_read", False))
+                row = QFrame()
+                row.setStyleSheet(
+                    f"background: {TOKENS['panel_alt']};"
+                    f" border: 1px solid {TOKENS['border']};"
+                    " border-radius: 8px;")
+                rv = QVBoxLayout(row)
+                rv.setContentsMargins(12, 8, 12, 8)
+                rv.setSpacing(3)
+                head = self._make_link_label(
+                    self._linkify(sender, m=m, field="sender")
+                    + " — " + self._linkify(subject, m=m))
+                style_text(head, "text_strong" if unread else "text",
+                           13, "bold" if unread else None,
+                           extra="background: transparent;")
+                head.setWordWrap(True)
+                rv.addWidget(head)
+                if snip:
+                    sn = self._make_link_label(
+                        self._linkify(snip, m=m) + "…")
+                    style_text(sn, "muted2", 12,
+                               extra="background: transparent;")
+                    sn.setWordWrap(True)
+                    rv.addWidget(sn)
+                foot = QHBoxLayout()
+                dl = QLabel(_date_label(m))
+                style_text(dl, "muted2", 11,
+                           extra="background: transparent;")
+                foot.addWidget(dl)
+                foot.addStretch()
+                open_btn = QPushButton("Open message")
+                open_btn.setCursor(Qt.PointingHandCursor)
                 mid = _msg_id(m)
-                row.clicked.connect(
+                open_btn.clicked.connect(
                     lambda _c, i=mid: self._open_story_message(i))
+                foot.addWidget(open_btn)
+                rv.addLayout(foot)
                 self._story_layout.addWidget(row)
         else:
             empty = QLabel("No media or league messages yet.")
@@ -2025,7 +2284,9 @@ class InboxScreen(BaseScreen):
         return btn
 
     def _ia_section(self, layout, title):
-        head = QLabel(title.upper())
+        head = self._make_link_label(self._linkify(
+            title.upper(), m=self._reader_msg,
+            ctx=self._reader_ctx))
         style_text(head, "muted", 12, "bold", extra="letter-spacing: 1px;")
         layout.addWidget(head)
         box = QWidget()
@@ -2036,13 +2297,15 @@ class InboxScreen(BaseScreen):
         return bl
 
     def _ia_note(self, layout, text):
-        lab = QLabel(text)
+        lab = self._make_link_label(self._linkify(
+            text, m=self._reader_msg, ctx=self._reader_ctx))
         lab.setWordWrap(True)
         style_text(lab, "muted", 12, None, italic=True)
         layout.addWidget(lab)
 
     def _ia_line(self, layout, text):
-        lab = QLabel(text)
+        lab = self._make_link_label(self._linkify(
+            text, m=self._reader_msg, ctx=self._reader_ctx))
         lab.setWordWrap(True)
         style_text(lab, None, 13)
         layout.addWidget(lab)

@@ -69,7 +69,25 @@ class DevelopmentScreen(BaseScreen):
         scroll.setFrameShape(QScrollArea.NoFrame)
         content = QWidget()
         self._content = QVBoxLayout(content)
-        self._content.setSpacing(18)
+        self._content.setSpacing(12)
+        # Summary strip + two columns: eight full-width form
+        # sections read as sparse walls with a void on the right
+        # half of every row at desktop widths.
+        self._summary = QLabel("")
+        self._summary.setWordWrap(True)
+        self._summary.setObjectName("tile")
+        style_text(self._summary, "text_soft", 13, 600)
+        self._content.addWidget(self._summary)
+        cols = QHBoxLayout()
+        cols.setSpacing(12)
+        self._col_left = QVBoxLayout()
+        self._col_left.setSpacing(12)
+        self._col_right = QVBoxLayout()
+        self._col_right.setSpacing(12)
+        cols.addLayout(self._col_left, 1)
+        cols.addLayout(self._col_right, 1)
+        self._content.addLayout(cols)
+        self._section_count = 0
         scroll.setWidget(content)
         self._layout.addWidget(scroll, 1)
 
@@ -102,6 +120,10 @@ class DevelopmentScreen(BaseScreen):
         self._build_analytics_form(self._analytics_box)
         self._authority_list = self._list_widget(self._authority_box)
         self._prospects_list = self._list_widget(self._prospects_box)
+        # Stretch at each column's foot, or the first section in
+        # the shorter column balloons to fill the scroll height.
+        self._col_left.addStretch(1)
+        self._col_right.addStretch(1)
 
         self._analytics = {"overview": {}, "positions": [],
                            "age_bands": [], "players": []}
@@ -123,7 +145,12 @@ class DevelopmentScreen(BaseScreen):
             note = QLabel(sub)
             style_text(note, "faint", 12)
             lay.addWidget(note)
-        self._content.addWidget(grp)
+        # Alternate columns, balancing form-heavy left against
+        # list-heavy right.
+        target = (self._col_left if self._section_count % 2 == 0
+                  else self._col_right)
+        self._section_count += 1
+        target.addWidget(grp)
         return grp
 
     @staticmethod
@@ -363,7 +390,7 @@ class DevelopmentScreen(BaseScreen):
         self._programs = self._load_programs()
         if not self._programs:
             self._programs_list.addWidget(
-                self._dim("No active training programs. Assign one below."))
+                self._dim("No active training programs. Why: nobody is on a per-player focus right now. Next step: assign one in the Assign Training Program panel — focus + intensity, then it runs weekly."))
             return
         count = QLabel(f"{len(self._programs)} active program(s)")
         count.setObjectName("section-header")
@@ -1517,7 +1544,7 @@ class DevelopmentScreen(BaseScreen):
             -(self._ovr(p) if isinstance(self._ovr(p), int) else 0)))
         if not young:
             self._prospects_list.addWidget(
-                self._dim("No young prospects on the roster.", 13))
+                self._dim("No young prospects on the roster. Why: nobody aged 23 and under is in the system. Next step: draft, sign or trade for youth — the watchlist fills automatically.", 13))
             return
         for p in young[:12]:
             pid = id(p)
@@ -1558,7 +1585,7 @@ class DevelopmentScreen(BaseScreen):
             -(self._ovr(p) if isinstance(self._ovr(p), int) else 0)))
         if not players:
             self._authority_list.addWidget(
-                self._dim("No developing players.", 13))
+                self._dim("No developing players. Why: nobody is under their potential ceiling with points to spend. Next step: young players under their ceiling appear here as the season budget opens.", 13))
             return
         for p in players[:14]:
             s = _da.ledger_summary(p)
@@ -1613,6 +1640,22 @@ class DevelopmentScreen(BaseScreen):
             self._refresh_analytics()
             self._refresh_authority()
             self._refresh_prospects()
+            young = [p for p, _sq in self._all_players
+                     if int(getattr(p, "age", 99) or 99) <= 23]
+            squads = {}
+            for _p, sq in self._all_players:
+                squads[sq] = squads.get(sq, 0) + 1
+            squad_txt = " · ".join(f"{k} {v}" for k, v in
+                                   sorted(squads.items()))
+            self._summary.setText(
+                f"<b>{len(self._all_players)} players</b> in the "
+                f"system ({squad_txt}) &nbsp;·&nbsp; "
+                f"<b>{len(young)}</b> aged 23 and under &nbsp;·&nbsp; "
+                f"<b>{len(getattr(self, '_programs', []) or [])}</b> "
+                f"active training program(s). Development points "
+                f"share one season budget under each player's "
+                f"potential ceiling — spend them where the ceiling "
+                f"is highest.")
             self._status.setText("")
         except Exception as e:
             self._status.setText(f"Could not load development data: {e}")
