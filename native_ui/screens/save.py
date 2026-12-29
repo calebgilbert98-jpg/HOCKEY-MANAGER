@@ -152,6 +152,27 @@ def discover_saves(sm):
         newest = fallback[0]  # get_save_files is newest-first
         newest["label"] = "Continue snapshot (auto, before last sim)"
         rows.append(newest)
+    # Lane B: Team/Game date must be real, not the stat-only scan's
+    # "Unknown". Sidecar first; a legacy save decodes once and the
+    # result is cached to its sidecar (see save_load_system).
+    for row in rows:
+        if row.get("team") not in (None, "", "Unknown") and \
+                row.get("game_date") not in (None, "", "Unknown"):
+            continue
+        fp = str(row.get("filepath", "") or "")
+        if not fp or not os.path.isfile(fp):
+            continue
+        try:
+            from save_load_system import cached_save_metadata
+            meta = cached_save_metadata(fp) or {}
+        except Exception:
+            meta = {}
+        if meta.get("user_team"):
+            row["team"] = meta["user_team"]
+        if meta.get("game_date"):
+            row["game_date"] = meta["game_date"]
+        if meta.get("description") and not row.get("description"):
+            row["description"] = meta["description"]
     rows.sort(key=lambda r: str(r.get("modified") or ""), reverse=True)
     return rows, base, ""
 
@@ -267,10 +288,11 @@ class SaveScreen(BaseScreen):
         self._table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.Stretch)
-        self._table.horizontalHeader().setSectionResizeMode(
-            6, QHeaderView.ResizeToContents)
+        # File stretches; every other column (incl. Actions, whose
+        # "Properties" button used to truncate) sizes to content.
+        _hdr = self._table.horizontalHeader()
+        _hdr.setSectionResizeMode(QHeaderView.ResizeToContents)
+        _hdr.setSectionResizeMode(0, QHeaderView.Stretch)
         self._table.verticalHeader().setVisible(False)
         # double-click a row = immediate load, no confirm
         self._table.cellDoubleClicked.connect(self._on_row_double_clicked)
@@ -489,9 +511,12 @@ class SaveScreen(BaseScreen):
                         try:
                             st = os.stat(fp)
                             mod = _dt.datetime.fromtimestamp(st.st_mtime)
-                            meta = safe_call(
-                                lambda: sm._load_save_metadata(fp), {},
-                                context="save/load_save_metadata") or {}
+                            try:
+                                from save_load_system import \
+                                    cached_save_metadata
+                                meta = cached_save_metadata(fp) or {}
+                            except Exception:
+                                meta = {}
                             slot.update(
                                 occupied=True,
                                 modified=mod.strftime("%Y-%m-%d %H:%M"),
@@ -667,6 +692,15 @@ class SaveScreen(BaseScreen):
                 self.main_window.refresh()
             except Exception:
                 pass
+            # Lane B: a loaded career lands on the hub, not stranded
+            # on the save list.
+            try:
+                self.navigate_to("hub")
+            except Exception:
+                try:
+                    self.main_window.show_screen("hub")
+                except Exception:
+                    pass
             # Beta13: loading a post-rollover save directly must offer
             # the season's Wrapped too, not only the next Continue.
             try:
@@ -694,6 +728,10 @@ class SaveScreen(BaseScreen):
         self._note(f'Deleting "{s["filename"]}"…')
         try:
             os.remove(path)
+            try:
+                os.remove(path + ".meta.json")
+            except OSError:
+                pass
             self._note("Save deleted.")
             self._load_saves()
         except Exception as e:
@@ -729,6 +767,10 @@ class SaveScreen(BaseScreen):
             return
         try:
             os.rename(path, dest)
+            try:
+                os.rename(path + ".meta.json", dest + ".meta.json")
+            except OSError:
+                pass
             self._note(f"Renamed to {new}.")
             self._load_saves()
         except Exception as e:
@@ -744,26 +786,32 @@ class SaveScreen(BaseScreen):
         if sm is not None and path:
             try:
                 import datetime as _dt
-                meta = safe_call(lambda: sm._load_save_metadata(path), {},
-                                 context="save/load_save_metadata") or {}
+                try:
+                    from save_load_system import cached_save_metadata
+                    meta = cached_save_metadata(path) or {}
+                except Exception:
+                    meta = {}
                 st = os.stat(path)
                 props.update(
                     filename=os.path.basename(path),
-                    team=str(meta.get("user_team", "Unknown") or "Unknown"),
-                    game_date=str(meta.get("game_date", "") or ""),
+                    team=str(meta.get("user_team")
+                             or props.get("team") or "—"),
+                    game_date=str(meta.get("game_date")
+                                  or props.get("game_date") or ""),
                     modified=_dt.datetime.fromtimestamp(
                         st.st_mtime).strftime("%Y-%m-%d %H:%M"),
                     size_kb=int(st.st_size // 1024),
-                    category=str(meta.get("category", "General")
-                                 or "General"),
-                    description=str(meta.get("description", "") or ""),
-                    is_autosave=bool(meta.get("is_autosave")),
+                    category=str(meta.get("category")
+                                 or props.get("category") or "General"),
+                    description=str(meta.get("description")
+                                    or props.get("description") or ""),
+                    is_autosave=bool(props.get("is_autosave")),
                 )
             except Exception:
                 pass
         dlg = QDialog(self)
         dlg.setWindowTitle("Save properties")
-        dlg.setMinimumWidth(420)
+        dlg.setMinimumWidth(560)
         form = QFormLayout(dlg)
         title = QLabel("Save properties")
         title.setObjectName("dialog-title")
@@ -779,8 +827,13 @@ class SaveScreen(BaseScreen):
         ]
         if props.get("description"):
             rows.append(("Description", props["description"]))
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         for k, v in rows:
-            form.addRow(k + ":", QLabel(str(v)))
+            val = QLabel(str(v))
+            # Long filenames/descriptions wrap instead of truncating.
+            val.setWordWrap(True)
+            val.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            form.addRow(k + ":", val)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok)
         buttons.accepted.connect(dlg.accept)
         form.addRow(buttons)

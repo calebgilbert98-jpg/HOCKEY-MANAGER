@@ -77,6 +77,12 @@ class JoinDialog(QDialog):
         self._host.setPlaceholderText("192.168.1.x")
         addr_row.addWidget(self._host, 1)
         layout.addLayout(addr_row)
+        code_row = QHBoxLayout()
+        code_row.addWidget(QLabel("Pairing code:"))
+        self._code = QLineEdit()
+        self._code.setPlaceholderText("Code shown in host lobby")
+        code_row.addWidget(self._code, 1)
+        layout.addLayout(code_row)
         port_row = QHBoxLayout()
         port_row.addWidget(QLabel("Port:"))
         self._port = QLineEdit(str(DEFAULT_MP_PORT))
@@ -108,6 +114,7 @@ class JoinDialog(QDialog):
             "name": self._name.text().strip(),
             "host": self._host.text().strip(),
             "port": port,
+            "join_secret": self._code.text().strip(),
         }
 
 
@@ -444,8 +451,14 @@ class MultiplayerScreen(BaseScreen):
         self._role = "host"
         game.mp_host = host
         game.mp_client = None
+        code = ""
+        try:
+            code = host.join_secret_for_local_display()
+        except Exception:
+            pass
         self._status.setText(
-            f"Hosting on port {cfg['port']} as {cfg['name']}")
+            f"Hosting on port {cfg['port']} as {cfg['name']}"
+            + (f" -- pairing code: {code}" if code else ""))
         self._start_btn.setVisible(True)
         self._ready_box.setVisible(True)
         self._host_btn.setEnabled(False)
@@ -468,7 +481,7 @@ class MultiplayerScreen(BaseScreen):
         self._teardown_session()
         try:
             from multiplayer.net_client import MultiplayerClient
-            client = MultiplayerClient(cfg["name"])
+            client = MultiplayerClient(cfg["name"], join_secret=cfg.get("join_secret") or None)
             welcome = client.connect(cfg["host"], cfg["port"])
         except Exception as e:
             modal.warning(self, "Join", f"Failed to join: {e}")

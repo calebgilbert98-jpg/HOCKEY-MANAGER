@@ -35,7 +35,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen, clear_layout, SortItem
+from .base import BaseScreen, clear_layout, SortItem, make_table, cross_link_row, decorate_player_row
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -552,6 +552,9 @@ class MoraleScreen(BaseScreen):
     # Build
     # ------------------------------------------------------------------
     def _build_body(self):
+        self._layout.addLayout(cross_link_row(self, [
+            ("Dressing Room (groups & talks)", "dressing_room"),
+            ("Condition", "systems_condition")]))
         self._crisis_frame = QFrame()
         self._crisis_frame.setObjectName("tile")
         self._crisis_frame.setStyleSheet(
@@ -800,18 +803,9 @@ class MoraleScreen(BaseScreen):
         resp_title = QLabel("PLAYER RESPONSE TO COACH")
         resp_title.setObjectName("section-subheader")
         resp_layout.addWidget(resp_title)
-        self._response_table = QTableWidget()
-        self._response_table.setColumnCount(6)
-        self._response_table.setHorizontalHeaderLabels(
-            ["Player", "Engagement", "Response", "Happiness", "Morale", "Tier"])
-        self._response_table.setSelectionBehavior(
-            QAbstractItemView.SelectRows)
-        self._response_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._response_table.verticalHeader().setVisible(False)
-        self._response_table.horizontalHeader().setStretchLastSection(True)
-        self._response_table.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.Stretch)
-        self._response_table.setSortingEnabled(True)
+        self._response_table = make_table(
+            ["Player", "Engagement", "Response", "Happiness", "Morale", "Tier"],
+            [248, 140, 180, 130, 110, 110])
         self._response_table.cellClicked.connect(
             self._on_response_name_click)
         resp_layout.addWidget(self._response_table)
@@ -1013,6 +1007,8 @@ class MoraleScreen(BaseScreen):
                     (4, SortItem(str(p["morale"]), p["morale"])),
                     (5, QTableWidgetItem(str(p["tier"])))):
                 self._response_table.setItem(row, col, item)
+            decorate_player_row(self._response_table, row,
+                                p.get("player"), 0)
         self._response_table.setSortingEnabled(True)
 
         # Dynamics feed

@@ -357,6 +357,59 @@ def _present(game, player, aav, years):
         return False, f"Offer sheet failed: {e}"
 
 
+
+def _compensation_tiers(cap=0):
+    """[(range_label, compensation_label)] from the real rfa bands."""
+    rfa = _rfa_mod()
+    bands = None
+    if rfa is not None:
+        try:
+            bands = rfa._scaled_offer_sheet_bands(int(cap or 0))
+        except Exception:
+            bands = getattr(rfa, "OFFER_SHEET_COMPENSATION", None)
+    if not bands:
+        return []
+    out, prev = [], 0
+    for upper, label, _picks in bands:
+        if upper >= 10 ** 17:
+            rng = f"Over {_fmt_money(prev)} AAV"
+        elif prev == 0:
+            rng = f"Up to {_fmt_money(upper)} AAV"
+        else:
+            rng = f"{_fmt_money(prev)} – {_fmt_money(upper)} AAV"
+        out.append((rng, label))
+        prev = upper
+    return out
+
+
+def _own_picks_text(game, user):
+    """Own-pick availability for compensation rounds, next 2 drafts."""
+    rfa = _rfa_mod()
+    league = _user_league(game)
+    if rfa is None or user is None or league is None:
+        return ""
+    year = int(safe_call(lambda: getattr(league, "season_year", 2026),
+                         2026, context="offer_sheets/_own_picks") or 2026) + 1
+    bits = []
+    for yy in (year, year + 1):
+        marks = []
+        for rnd in (1, 2, 3):
+            ok = safe_call(
+                lambda yy=yy, rnd=rnd: rfa.own_pick_available(user, yy, rnd),
+                context="offer_sheets/_own_picks") is not None
+            marks.append(f"R{rnd} {'✓' if ok else '✗'}")
+        bits.append(f"{yy}: " + " ".join(marks))
+    return "Your own picks (compensation needs your own) — " + " · ".join(bits)
+
+
+def _cap_total(team):
+    try:
+        from salary_cap_system import cap_breakdown
+        return int(cap_breakdown(team).get("cap", 0) or 0)
+    except Exception:
+        return 0
+
+
 # ---------------------------------------------------------------------------
 # screen
 # ---------------------------------------------------------------------------
@@ -472,11 +525,59 @@ class OfferSheetsScreen(BaseScreen):
         self._present_btn.clicked.connect(self._on_present)
         right_layout.addWidget(self._present_btn)
 
-        right_layout.addStretch()
+        guide_group = QGroupBox("How offer sheets work")
+        gg = QVBoxLayout(guide_group)
+        self._guide_lbl = QLabel("")
+        self._guide_lbl.setWordWrap(True)
+        self._guide_lbl.setAlignment(Qt.AlignTop)
+        gg.addWidget(self._guide_lbl)
+        gg.addStretch()
+        right_layout.addWidget(guide_group, 1)
+        self._set_terms_enabled(False)
         splitter.addWidget(right)
         splitter.setSizes([320, 520])
 
         self.refresh()
+
+    def _set_terms_enabled(self, enabled):
+        for w in (getattr(self, "_aav_slider", None),
+                  getattr(self, "_yrs_slider", None)):
+            if w is not None:
+                w.setEnabled(bool(enabled))
+                w.setToolTip("" if enabled else
+                             "Select an unsigned RFA target first")
+        if not enabled and getattr(self, "_present_btn", None) is not None:
+            self._present_btn.setEnabled(False)
+
+    def _refresh_guide(self, n_targets, win_ok, win_msg, space):
+        user = _user_team(self.game)
+        lines = [
+            f"Window: July 1 – December 1 "
+            f"({'OPEN' if win_ok else 'CLOSED — ' + (win_msg or 'outside window')}). "
+            "Only a rival club's unsigned RFA can be sheeted; "
+            "arbitration filers are excluded. His club can match "
+            "and keep him, or take the compensation picks below.",
+        ]
+        if n_targets == 0:
+            lines.append(
+                "No targets right now: every rival RFA is signed, "
+                "filed for arbitration, or the window is shut. "
+                "Check back in the July 1 – December 1 window — "
+                "terms stay disabled until a target is selected.")
+        tiers = _compensation_tiers(_cap_total(user))
+        if tiers:
+            lines.append("Compensation by AAV (your own picks, "
+                         "next draft):")
+            lines += [f"• {rng}: {label}" for rng, label in tiers]
+        n_roster = safe_call(
+            lambda: len(list(getattr(user, "roster", None) or [])), 0,
+            context="offer_sheets/_refresh_guide")
+        lines.append(f"Your cap space: {_fmt_money(space)} · "
+                     f"Roster: {n_roster}/23")
+        picks = _own_picks_text(self.game, user)
+        if picks:
+            lines.append(picks)
+        self._guide_lbl.setText("\n".join(lines))
 
     # -- data ----------------------------------------------------------
 
@@ -504,6 +605,17 @@ class OfferSheetsScreen(BaseScreen):
             item.setData(Qt.UserRole, _pid(p))
             self._target_list.addItem(item)
             self._items.append((p, team, market))
+        if not targets:
+            empty = QListWidgetItem(
+                "No unsigned RFA targets right now.\n\n"
+                "Targets appear when a rival club's RFA is\n"
+                "unsigned in the July 1 – December 1 window\n"
+                "(arbitration filers can't be sheeted).\n\n"
+                "See the guide on the right for compensation\n"
+                "tiers, your cap space and your own picks.")
+            empty.setFlags(empty.flags() & ~Qt.ItemIsSelectable
+                           & ~Qt.ItemIsEnabled)
+            self._target_list.addItem(empty)
         n = len(targets)
         self._count_lbl.setText(
             f"{n} target{'s' if n != 1 else ''}")
@@ -516,17 +628,25 @@ class OfferSheetsScreen(BaseScreen):
             sel_pid = _pid(self._selected[0])
             still = [t for t in targets if _pid(t[0]) == sel_pid]
             self._selected = still[0] if still else None
-            if self._selected is None:
-                self._detail_lbl.setText("Select a player on the left.")
-                self._present_btn.setEnabled(False)
+        if self._selected is None:
+            self._detail_lbl.setText(
+                "Select a player on the left." if targets else
+                "No unsigned RFA targets — see the guide below.")
+            self._comp_lbl.setText(
+                "Select a target to preview compensation.")
+            self._checks_lbl.setText("")
+            self._set_terms_enabled(False)
+        self._refresh_guide(n, win_ok, win_msg, space)
 
     # -- selection ------------------------------------------------------
 
     def _on_select(self, row):
         if row < 0 or row >= len(getattr(self, "_items", [])):
             self._selected = None
+            self._set_terms_enabled(False)
             return
         self._selected = self._items[row]
+        self._set_terms_enabled(True)
         player, team, market = self._selected
         self._result_lbl.setText("")
         tname = safe_call(lambda: getattr(team, "team_name", "?"), "?", context='offer_sheets/_on_select')

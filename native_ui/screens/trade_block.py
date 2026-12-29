@@ -26,15 +26,17 @@ Game methods used (all real, same as the web bridge called):
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QAbstractItemView, QComboBox, QListWidget, QListWidgetItem,
-    QMessageBox, QPushButton, QScrollArea,
+    QFrame, QMessageBox, QPushButton, QScrollArea,
     QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
+                   soul_hero, team_accent, user_team)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 
 # ---------------------------------------------------------------------------
@@ -51,12 +53,8 @@ def _player_name(p):
 
 
 def _pos_str(p):
-    pos = safe_call(lambda: getattr(p, "primary_position", ""), "", context="trade_block/get_position")
-    raw = getattr(pos, "value", pos)
-    try:
-        return str(raw or "?").strip().upper()
-    except Exception:
-        return "?"
+    from .base import player_pos
+    return player_pos(p)
 
 
 def _player_ovr(p):
@@ -443,6 +441,72 @@ def _express_interest(game, player_name, team_name, player_id):
         pass
 
 
+
+def _expiry_label(player):
+    try:
+        import rfa_system as _rs
+        if _rs.is_ufa(player):
+            return "UFA"
+        if _rs.is_rfa(player):
+            return "RFA"
+    except Exception:
+        pass
+    return "expiring"
+
+
+def _roster_context(game):
+    """Real roster context for the (often empty) My Block tab:
+    expiring deals, cap picture, positional surplus/shortage."""
+    team = _user_team(game)
+    roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
+                       [], context="trade_block/_roster_context") or []
+    ahl = safe_call(lambda: list(getattr(team, "ahl_roster", None) or []),
+                    [], context="trade_block/_roster_context") or []
+
+    def years(pl):
+        c = getattr(pl, "contract", None)
+        try:
+            return int(getattr(c, "years_remaining", 99) or 99)
+        except Exception:
+            return 99
+
+    expiring = [pl for pl in roster if years(pl) <= 1]
+    expiring.sort(key=_player_salary, reverse=True)
+    cap = {}
+    try:
+        from salary_cap_system import cap_breakdown
+        cap = dict(cap_breakdown(team) or {})
+    except Exception:
+        cap = {}
+    spots = {"F": 14, "D": 7, "G": 2}
+
+    def group(pl):
+        pos = _pos_str(pl)
+        return "G" if pos == "G" else "D" if pos in ("LD", "RD", "D") else "F"
+
+    depth = {}
+    for g in ("F", "D", "G"):
+        nhl = [pl for pl in roster if group(pl) == g]
+        depth[g] = {
+            "nhl": len(nhl),
+            "ahl": len([pl for pl in ahl if group(pl) == g]),
+            "spots": spots[g],
+            "avg_ovr": (round(sum(_player_ovr(pl) for pl in nhl)
+                              / len(nhl)) if nhl else 0),
+        }
+    pos_counts = {}
+    for pl in roster:
+        pos_counts[_pos_str(pl)] = pos_counts.get(_pos_str(pl), 0) + 1
+    top_paid = sorted(roster, key=_player_salary, reverse=True)[:5]
+    two_year = [pl for pl in roster if years(pl) == 2]
+    return {"team": team, "roster_n": len(roster),
+            "expiring": expiring, "cap": cap, "depth": depth,
+            "pos_counts": pos_counts, "top_paid": top_paid,
+            "two_year_n": len(two_year),
+            "two_year_money": sum(_player_salary(pl) for pl in two_year),
+            "expiring_money": sum(_player_salary(pl) for pl in expiring)}
+
+
 # ---------------------------------------------------------------------------
 # add-players dialog
 # ---------------------------------------------------------------------------
@@ -542,6 +606,10 @@ class TradeBlockScreen(BaseScreen):
         self._max_age = 0
         self._selected = None  # pid of the selected block player
 
+        self._hero_host = QWidget()
+        self._hero_lay = QVBoxLayout(self._hero_host)
+        self._hero_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._hero_host)
         self._tabs = QTabWidget()
         self._layout.addWidget(self._tabs, 1)
 
@@ -605,6 +673,25 @@ class TradeBlockScreen(BaseScreen):
                 getattr(self, "_mine_players", []),
                 self._block_list.row(it)))
         lay.addWidget(self._block_list, 1)
+
+        # Roster context: people/bar panels (real data), rebuilt in
+        # _refresh_context. _ctx_labels survive as one-line captions
+        # under each panel, not text walls.
+        self._ctx_labels = {k: QLabel("") for k in
+                            ("expiring", "cap", "depth", "others",
+                             "interest")}
+        for lbl in self._ctx_labels.values():
+            style_text(lbl, "muted", 12, 600)
+            lbl.setWordWrap(True)
+        self._ctx_host = QWidget()
+        self._ctx_lay = QVBoxLayout(self._ctx_host)
+        self._ctx_lay.setContentsMargins(0, 0, 0, 0)
+        self._ctx_lay.setSpacing(8)
+        ctx_scroll = QScrollArea()
+        ctx_scroll.setWidgetResizable(True)
+        ctx_scroll.setFrameShape(QFrame.NoFrame)
+        ctx_scroll.setWidget(self._ctx_host)
+        lay.addWidget(ctx_scroll, 2)
 
         act_row = QHBoxLayout()
         add_btn = QPushButton("Add Players")
@@ -700,6 +787,10 @@ class TradeBlockScreen(BaseScreen):
                 f"{_pos_str(p)} · Age {age} · {_fmt_money(sal)}")
             item.setData(Qt.UserRole, _pid(p))
             self._block_list.addItem(item)
+        # Empty block: cap the list so context panels take the space
+        # instead of a 70% void under one hint row.
+        self._block_list.setMaximumHeight(
+            90 if not self._mine_players else 16777215)
         if not self._mine_players:
             hint = QListWidgetItem(
                 "No players listed. Next: Add Players (below) puts a "
@@ -710,6 +801,227 @@ class TradeBlockScreen(BaseScreen):
             self._block_list.addItem(hint)
         self._selected = None
         self._update_shop_state()
+        self._refresh_context()
+
+    def _player_index(self):
+        """id/name -> player object across the league (for people
+        rows from name-only market listings)."""
+        idx = {}
+        league = _user_league(self.game)
+        for t in getattr(league, "teams", []) or []:
+            for coll in ("roster", "ahl_roster", "prospects",
+                         "trade_block"):
+                for pl in getattr(t, coll, None) or []:
+                    idx.setdefault(str(_pid(pl)), pl)
+                    idx.setdefault(_player_name(pl), pl)
+        return idx
+
+    def _open_player(self, player):
+        try:
+            self.main_window.show_player(player)
+        except Exception:
+            pass
+
+    def _refresh_hero(self):
+        try:
+            block = _user_block(self.game)
+            interest = _my_interest(self.game)
+            others = _others_blocks(self.game)
+            ctx = _roster_context(self.game)
+        except Exception:
+            return
+        cap = ctx.get("cap") or {}
+        if block:
+            best = max(block, key=_player_ovr)
+            story = (f"{_player_name(best)} ({_player_ovr(best)} OVR) "
+                     f"headlines your block"
+                     + (f" — {len(interest)} club(s) sniffing around."
+                        if interest else
+                        " — Shop to All Clubs to drum up offers."))
+        elif ctx["expiring"]:
+            story = (f"Block is empty, but {len(ctx['expiring'])} "
+                     f"deal(s) expire this year "
+                     f"({_fmt_money(ctx['expiring_money'])} walking) — "
+                     "shop or extend before it walks.")
+        else:
+            story = ("Block is empty and no deals are expiring — "
+                     "Add Players if you want to make a market.")
+        clear_layout(self._hero_lay)
+        self._hero_lay.addWidget(soul_hero(
+            "The trade market", story,
+            [("On your block", len(block)),
+             ("Interest in yours", len(interest)),
+             ("Other blocks", len(others)),
+             ("Cap space", _fmt_money(cap.get("space", 0))
+              if cap else "—"),
+             ("Expiring $", _fmt_money(ctx["expiring_money"]))],
+            team_accent(self.game)))
+
+    def _refresh_context(self):
+        labels = getattr(self, "_ctx_labels", None)
+        if not labels or not hasattr(self, "_ctx_lay"):
+            return
+        try:
+            ctx = _roster_context(self.game)
+        except Exception:
+            return
+        accent = team_accent(self.game)
+        team = user_team(self.game)
+        from native_ui.team_colors import colors
+        colours = colors(getattr(team, "team_name", "") if team else "")
+        clear_layout(self._ctx_lay)
+
+        # Row 1: expiring people | cap bars + top paid | depth bars
+        row1 = QHBoxLayout(); row1.setSpacing(8)
+        exp = ctx["expiring"]
+        exp_col = QWidget(); el = QVBoxLayout(exp_col)
+        el.setContentsMargins(0, 0, 0, 0); el.setSpacing(4)
+        el.addWidget(people_panel(
+            "Expiring deals — shop or extend",
+            [(pl, f"{_expiry_label(pl)} · "
+                  f"{_fmt_money(_player_salary(pl))}")
+             for pl in exp[:5]], accent, team_colours=colours,
+            team=team, on_click=self._open_player,
+            empty="No deals expire this year."))
+        labels["expiring"].setText(
+            (f"{_player_name(exp[0])} leads "
+             f"{len(exp)} expiring deal(s); "
+             f"{_fmt_money(ctx['expiring_money'])} comes off the books"
+             + (f"; next summer {ctx['two_year_n']} more, "
+                f"{_fmt_money(ctx['two_year_money'])}."
+                if ctx.get("two_year_n") else "."))
+            if exp else "No deals expire this year.")
+        el.addWidget(labels["expiring"])
+        row1.addWidget(exp_col, 1)
+
+        cap = ctx["cap"]
+        cap_col = QWidget(); cl = QVBoxLayout(cap_col)
+        cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(4)
+        if cap and cap.get("cap"):
+            cl.addWidget(bar_panel(
+                "Cap picture",
+                [("Committed", cap.get("total", 0), cap["cap"],
+                  _fmt_money(cap.get("total", 0))),
+                 ("Space", max(0, cap.get("space", 0)), cap["cap"],
+                  _fmt_money(cap.get("space", 0))),
+                 ("Floor", cap.get("floor", 0), cap["cap"],
+                  _fmt_money(cap.get("floor", 0)))], accent))
+        cl.addWidget(people_panel(
+            "Top cap hits",
+            [(pl, _fmt_money(_player_salary(pl)))
+             for pl in ctx.get("top_paid", [])[:3]], accent,
+            team_colours=colours, team=team,
+            on_click=self._open_player, empty="No contracts loaded."))
+        labels["cap"].setText(
+            f"Roster: {ctx['roster_n']}/23"
+            + (f" · Space {_fmt_money(cap.get('space', 0))} of "
+               f"{_fmt_money(cap.get('cap', 0))}" if cap else "")
+            + (" · OVER THE CAP" if cap.get("over_cap") else "")
+            + (" · UNDER THE FLOOR" if cap.get("under_floor") else ""))
+        cl.addWidget(labels["cap"])
+        row1.addWidget(cap_col, 1)
+
+        names = {"F": "Forwards", "D": "Defence", "G": "Goalies"}
+        depth_rows = []
+        for g in ("F", "D", "G"):
+            d = ctx["depth"][g]
+            diff = d["nhl"] - d["spots"]
+            tag = (f"surplus +{diff}" if diff > 0 else
+                   f"shortage {diff}" if diff < 0 else "at spots")
+            depth_rows.append(
+                (names[g], d["nhl"],
+                 max(d["spots"], d["nhl"], 1),
+                 f"{d['nhl']}/{d['spots']} {tag} · {d['ahl']} AHL · "
+                 f"{d['avg_ovr']} avg"))
+        pc = ctx.get("pos_counts", {})
+        pos_rows = [(pos, pc.get(pos, 0),
+                     max(1, max(pc.values()) if pc else 1),
+                     str(pc.get(pos, 0)))
+                    for pos in ("C", "LW", "RW", "LD", "RD", "G")]
+        depth_col = QWidget(); dl = QVBoxLayout(depth_col)
+        dl.setContentsMargins(0, 0, 0, 0); dl.setSpacing(4)
+        bars_row = QHBoxLayout(); bars_row.setSpacing(8)
+        bars_row.addWidget(bar_panel("Positional depth", depth_rows,
+                                     accent), 1)
+        bars_row.addWidget(bar_panel("By position", pos_rows,
+                                     accent), 1)
+        dl.addLayout(bars_row)
+        weakest = min(ctx["depth"].items(),
+                      key=lambda kv: kv[1]["avg_ovr"])
+        labels["depth"].setText(
+            " · ".join(f"{names[g]}: {ctx['depth'][g]['nhl']}/"
+                       f"{ctx['depth'][g]['spots']}"
+                       for g in ("F", "D", "G"))
+            + f" — weakest group: {names[weakest[0]]} "
+              f"({weakest[1]['avg_ovr']} avg OVR), the natural "
+              "trade target.")
+        dl.addWidget(labels["depth"])
+        self._ctx_lay.addLayout(row1, 1)
+        # Depth bars full width: three people/bar columns overflowed.
+        depth_row = QHBoxLayout(); depth_row.setSpacing(8)
+        depth_row.addWidget(depth_col, 1)
+        self._ctx_lay.addLayout(depth_row)
+
+        # Row 2: other blocks people | interest people
+        row2 = QHBoxLayout(); row2.setSpacing(8)
+        try:
+            others = _others_blocks(self.game)
+        except Exception:
+            others = []
+        try:
+            interest = _my_interest(self.game)
+        except Exception:
+            interest = []
+        index = self._player_index()
+        other_entries = []
+        for d in others[:6]:
+            pl = index.get(str(d.get("player_id") or "")) \
+                or index.get(d.get("player") or "")
+            if pl is not None:
+                other_entries.append((pl, d.get("team", "")))
+        others_col = QWidget(); ol = QVBoxLayout(others_col)
+        ol.setContentsMargins(0, 0, 0, 0); ol.setSpacing(4)
+        ol.addWidget(people_panel(
+            "Around the league — other blocks", other_entries, accent,
+            on_click=self._open_player,
+            empty=("No other clubs have anyone on the block right "
+                   "now. Check the Other Teams tab as the deadline "
+                   "heats up." if not others else
+                   "Listed players could not be resolved.")))
+        labels["others"].setText(
+            f"{len(others)} player(s) listed by other clubs — "
+            "see the Other Teams tab." if others else
+            "No other clubs have anyone on the block right now.")
+        ol.addWidget(labels["others"])
+        row2.addWidget(others_col, 1)
+
+        int_entries = []
+        seen = set()
+        for r in interest:
+            pl = index.get(str(r.get("player_id") or "")) \
+                or index.get(r.get("player") or "")
+            if pl is not None and _pid(pl) not in seen:
+                seen.add(_pid(pl))
+                int_entries.append(
+                    (pl, f"{r.get('team', '')}"
+                         + (f" · {r['interest']}"
+                            if r.get("interest") else "")))
+        int_col = QWidget(); il = QVBoxLayout(int_col)
+        il.setContentsMargins(0, 0, 0, 0); il.setSpacing(4)
+        il.addWidget(people_panel(
+            "Interest in your players", int_entries[:6], accent,
+            team_colours=colours, team=team,
+            on_click=self._open_player,
+            empty="No AI interest yet. Add a player to your block, "
+                  "then Generate Interest or Shop to All Clubs — "
+                  "offers land in the Interest tab."))
+        labels["interest"].setText(
+            f"{len(interest)} expression(s) of interest — "
+            "negotiate in the Interest tab." if interest else
+            "No AI interest yet.")
+        il.addWidget(labels["interest"])
+        row2.addWidget(int_col, 1)
+        self._ctx_lay.addLayout(row2, 1)
 
     def _on_block_select(self, row):
         if 0 <= row < len(getattr(self, "_mine_players", [])):
@@ -931,6 +1243,10 @@ class TradeBlockScreen(BaseScreen):
     def _build_interest_tab(self):
         tab = QWidget()
         lay = QVBoxLayout(tab)
+        self._interest_host = QWidget()
+        self._interest_lay = QVBoxLayout(self._interest_host)
+        self._interest_lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._interest_host)
         self._interest_list = QListWidget()
         self._interest_list.itemDoubleClicked.connect(
             lambda _it: self._on_negotiate())
@@ -949,6 +1265,33 @@ class TradeBlockScreen(BaseScreen):
     def _refresh_interest(self):
         self._interest_list.clear()
         self._interest_rows = _my_interest(self.game)
+        try:
+            accent = team_accent(self.game)
+            index = self._player_index()
+            entries, seen = [], set()
+            for r in self._interest_rows:
+                pl = index.get(str(r.get("player_id") or "")) \
+                    or index.get(r.get("player") or "")
+                if pl is not None and _pid(pl) not in seen:
+                    seen.add(_pid(pl))
+                    entries.append((pl, f"{r.get('team', '')} wants him"))
+            if not entries:
+                # No interest: show who could draw it (block, else
+                # expiring deals) instead of a one-line void.
+                pool = _user_block(self.game) or \
+                    _roster_context(self.game)["expiring"]
+                entries = [(pl, "SHOP HIM") for pl in pool[:6]]
+                title = "No interest yet — who could draw it"
+            else:
+                title = "Your players drawing interest"
+            clear_layout(self._interest_lay)
+            self._interest_lay.addWidget(people_panel(
+                title, entries[:6], accent,
+                on_click=self._open_player,
+                empty="Add a player to your block, then Generate "
+                      "Interest or Shop to All Clubs."))
+        except Exception:
+            pass
         if not self._interest_rows:
             self._interest_list.addItem(
                 "No AI interest yet — use Generate Interest on your block.")
@@ -1033,6 +1376,10 @@ class TradeBlockScreen(BaseScreen):
     def _build_others_tab(self):
         tab = QWidget()
         lay = QVBoxLayout(tab)
+        self._others_host = QWidget()
+        self._others_lay = QVBoxLayout(self._others_host)
+        self._others_lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self._others_host)
         self._others_list = QListWidget()
         self._others_list.itemDoubleClicked.connect(
             lambda _it: self._on_negotiate_others())
@@ -1051,6 +1398,30 @@ class TradeBlockScreen(BaseScreen):
     def _refresh_others(self):
         self._others_list.clear()
         self._other_rows = _others_blocks(self.game)
+        try:
+            accent = team_accent(self.game)
+            index = self._player_index()
+            entries = []
+            for d in self._other_rows[:6]:
+                pl = index.get(str(d.get("player_id") or "")) \
+                    or index.get(d.get("player") or "")
+                if pl is not None:
+                    entries.append((pl, d.get("team", "")))
+            if not entries:
+                entries = [(pl, f"{_expiry_label(pl)} · "
+                                f"{_fmt_money(_player_salary(pl))}")
+                           for pl in
+                           _roster_context(self.game)["expiring"][:6]]
+                title = ("Nobody listed elsewhere — your expiring "
+                         "deals are the market")
+            else:
+                title = "Best names on other blocks"
+            clear_layout(self._others_lay)
+            self._others_lay.addWidget(people_panel(
+                title, entries, accent, on_click=self._open_player,
+                empty="No other block players listed."))
+        except Exception:
+            pass
         if not self._other_rows:
             self._others_list.addItem("No other block players listed.")
             return
@@ -1082,6 +1453,10 @@ class TradeBlockScreen(BaseScreen):
             idx = 0
         try:
             self._refresh_mine()
+        except Exception:
+            pass
+        try:
+            self._refresh_hero()
         except Exception:
             pass
         if idx == 1:

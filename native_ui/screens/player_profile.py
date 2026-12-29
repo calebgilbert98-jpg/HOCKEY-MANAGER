@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QPixmap
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, make_home_button
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
 from .roster import _jersey_validation, _clean_position, _fmt_money
@@ -148,8 +148,8 @@ def _to100(v):
 
 
 def _is_goalie(p):
-    return "GOALIE" in str(
-        safe_call(lambda: getattr(p, "primary_position", ""), "", context='player_profile/_is_goalie')).upper()
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 _PORTRAIT_FILES = None
@@ -301,6 +301,10 @@ class PlayerProfileScreen(BaseScreen):
         self._rights_strip.setWordWrap(True)
         info.addWidget(self._rights_strip)
         hl.addLayout(info, 1)
+        # Custom header suppresses the identity band, so carry the
+        # shared ⌂ HOME button here (career-gated by BaseScreen).
+        self._home_btn = make_home_button(self)
+        hl.addWidget(self._home_btn, 0, Qt.AlignTop)
         self._layout.addWidget(header)
 
         # tabs

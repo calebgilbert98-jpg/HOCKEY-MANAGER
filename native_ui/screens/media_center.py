@@ -46,7 +46,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 
 from ..dialogs import modal as _modal
-from .base import BaseScreen, clear_layout
+from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
+                   soul_hero, team_accent, user_team, _ovr)
+from .stats import fit_table_weights
 from native_ui.safe import safe_call
 from native_ui.theme import style_text
 
@@ -359,10 +361,52 @@ class InterviewView(QDialog):
 InterviewDialog = InterviewView
 
 
+
+def journalist_row(r):
+    """(name, outlet, style, specialty, relationship) from stored
+    fields only. MediaSystem journalists carry type (Supportive/
+    Neutral/Critical/Sensationalist), specialty and relationship on
+    a -10..+10 scale; media_engine beat Reporters carry archetype
+    (stirrer/loyalist/neutral), market and credibility/fan approval.
+    Tour-2: the old code read style/bias (absent -> '—' for all)
+    and judged -10..+10 relationships on a 0-100 scale (all
+    'Hostile')."""
+    name = str(getattr(r, "name", r))
+    outlet = str(getattr(r, "outlet", None)
+                 or getattr(r, "publication", None)
+                 or getattr(r, "market", None) or "—")
+    jtype = getattr(r, "type", None)
+    style = (getattr(jtype, "value", None) or getattr(r, "style", None)
+             or getattr(r, "bias", None)
+             or (str(getattr(r, "archetype")).title()
+                 if getattr(r, "archetype", None) else None) or "—")
+    specialty = str(getattr(r, "specialty", None)
+                    or getattr(r, "beat", None) or "—")
+    rel = getattr(r, "relationship", getattr(r, "rapport", None))
+    if rel is not None:
+        relationship = MediaCenterScreen._relationship_descriptor(rel)
+    elif getattr(r, "archetype", None):
+        # Beat reporter: no stored relationship; label the standing
+        # implied by the stored archetype + credibility, as such.
+        arch = str(r.archetype).lower()
+        word = {"loyalist": "Friendly", "neutral": "Neutral",
+                "stirrer": "Adversarial"}.get(arch, "Neutral")
+        cred = getattr(r, "credibility", None)
+        relationship = word + (f" · cred {cred:.0f}"
+                               if isinstance(cred, (int, float)) else "")
+    else:
+        relationship = "—"
+    return name, outlet, str(style), specialty, relationship
+
+
 class MediaCenterScreen(BaseScreen):
     title = "Media Center"
 
     def _build_body(self):
+        self._hero_host = QWidget()
+        self._hero_lay = QVBoxLayout(self._hero_host)
+        self._hero_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._hero_host)
         # --- Engagement bar (always visible, above the tabs) ---
         eng_box = QGroupBox("Media Engagement")
         eng_layout = QVBoxLayout(eng_box)
@@ -416,10 +460,17 @@ class MediaCenterScreen(BaseScreen):
         style_text(j_note, "muted2", 12)
         j_note.setWordWrap(True)
         j_layout.addWidget(j_note)
+        self._jour_host = QWidget()
+        self._jour_lay = QVBoxLayout(self._jour_host)
+        self._jour_lay.setContentsMargins(0, 0, 0, 0)
+        j_layout.addWidget(self._jour_host)
         self._journalist_table = QTableWidget()
-        self._journalist_table.setColumnCount(4)
+        self._journalist_table.setColumnCount(5)
         self._journalist_table.setHorizontalHeaderLabels(
-            ["Journalist", "Outlet", "Style", "Relationship"])
+            ["Journalist", "Outlet", "Style", "Specialty",
+             "Relationship"])
+        fit_table_weights(self._journalist_table,
+                          [3.0, 2.2, 2.2, 2.2, 2.4])
         self._journalist_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._journalist_table.setSelectionBehavior(QTableWidget.SelectRows)
         j_layout.addWidget(self._journalist_table, 1)
@@ -443,6 +494,10 @@ class MediaCenterScreen(BaseScreen):
         n_layout = QVBoxLayout(n_page)
         self._narr_list = QListWidget()
         n_layout.addWidget(self._narr_list, 1)
+        self._narr_host = QWidget()
+        self._narr_lay = QVBoxLayout(self._narr_host)
+        self._narr_lay.setContentsMargins(0, 0, 0, 0)
+        n_layout.addWidget(self._narr_host, 1)
         self.tabs.addTab(n_page, "Narratives")
 
         # --- Tab 4: Fines ---
@@ -452,9 +507,14 @@ class MediaCenterScreen(BaseScreen):
         self._fines_table.setColumnCount(4)
         self._fines_table.setHorizontalHeaderLabels(
             ["Date", "Player/Staff", "Amount", "Reason"])
+        fit_table_weights(self._fines_table, [1.4, 3.0, 1.4, 4.0])
         self._fines_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._fines_table.setSelectionBehavior(QTableWidget.SelectRows)
         f_layout.addWidget(self._fines_table, 1)
+        self._fines_host = QWidget()
+        self._fines_lay = QVBoxLayout(self._fines_host)
+        self._fines_lay.setContentsMargins(0, 0, 0, 0)
+        f_layout.addWidget(self._fines_host, 1)
         self.tabs.addTab(f_page, "Fines")
 
     # ------------------------------------------------------------------
@@ -718,10 +778,16 @@ class MediaCenterScreen(BaseScreen):
     # ------------------------------------------------------------------
     @staticmethod
     def _relationship_descriptor(rel):
+        """Stored journalist relationship is -10..+10 (media_system);
+        values beyond that are read on the legacy 0-100 scale."""
         try:
             r = float(rel)
         except (TypeError, ValueError):
             return str(rel or "—")
+        if -10 <= r <= 10:
+            word = ("Friendly" if r >= 3 else
+                    "Hostile" if r <= -3 else "Neutral")
+            return f"{word} ({r:+.0f})"
         if r >= 70:
             return "Friendly"
         if r >= 40:
@@ -771,23 +837,33 @@ class MediaCenterScreen(BaseScreen):
                          "based on your engagement level and recent team "
                          "activities.")
             empty = QLabel(note)
-            style_text(empty, "muted2")
+            style_text(empty, "muted2", 13, 600)
             empty.setWordWrap(True)
-            empty.setAlignment(Qt.AlignCenter)
             self._events_layout.addWidget(empty)
+            row = QHBoxLayout(); row.setSpacing(8)
+            row.addWidget(self._core_people(), 1)
+            reporters = safe_call(lambda: list(ms.journalists or []),
+                                  [], context="media_center/empty_press")
+            bars = self._relationship_bars(reporters)
+            if bars is not None:
+                row.addWidget(bars, 1)
+            self._events_layout.addLayout(row)
             return
 
         for event in pending[:50]:
             view = self._event_view(event)
             frame = QFrame()
-            frame.setFrameShape(QFrame.Box)
+            frame.setObjectName("panel")
+            frame.setStyleSheet(
+                "QFrame#panel { border-left: 5px solid %s; }"
+                % team_accent(self.game))
             card_l = QVBoxLayout(frame)
 
             header_row = QHBoxLayout()
             event_type = str(view.get("type", "media_event")).replace(
                 "_", " ").title()
             title = QLabel(event_type)
-            style_text(title, None, 13, "bold")
+            style_text(title, "text_strong", 16, 800)
             header_row.addWidget(title)
             header_row.addStretch(1)
             if view.get("optional"):
@@ -856,6 +932,139 @@ class MediaCenterScreen(BaseScreen):
             self._event_cards.append({"frame": frame, "event": event,
                                       "view": view, "buttons": buttons})
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for t in self.findChildren(QTableWidget):
+            ws = getattr(t, "_lane1_weights", None)
+            if ws and t.isVisible():
+                fit_table_weights(t, ws)
+
+    # -- soul panels ---------------------------------------------------
+
+    def _core_people(self, badge="IN THE SPOTLIGHT", n=6):
+        team = user_team(self.game)
+        roster = sorted(list(getattr(team, "roster", []) or []),
+                        key=_ovr, reverse=True)
+        from native_ui.team_colors import colors
+        colours = colors(getattr(team, "team_name", "") if team else "")
+        return people_panel(
+            "Faces the press will chase",
+            [(pl, badge) for pl in roster[:n]],
+            team_accent(self.game), team_colours=colours, team=team,
+            on_click=lambda pl: self.main_window.show_player(pl)
+            if getattr(self, "main_window", None) else None,
+            empty="No roster loaded.")
+
+    def _relationship_bars(self, reporters):
+        rows = []
+        for r in reporters or []:
+            rel = getattr(r, "relationship", getattr(r, "rapport", None))
+            if isinstance(rel, (int, float)):
+                rows.append((str(getattr(r, "name", "?")),
+                             max(0.0, min(20.0, float(rel) + 10)), 20,
+                             f"{rel:+.0f}"))
+            elif isinstance(getattr(r, "credibility", None),
+                            (int, float)):
+                rows.append((str(getattr(r, "name", "?")),
+                             float(r.credibility), 100,
+                             f"cred {r.credibility:.0f}"))
+        if not rows:
+            return None
+        return bar_panel("Press relationships (hostile → friendly)",
+                         rows[:8], team_accent(self.game))
+
+    def _refresh_soul(self, ms, reporters, narrs, beefs, fines):
+        accent = team_accent(self.game)
+        pending = 0
+        rep = "—"
+        level = "—"
+        if ms is not None:
+            pending = len(safe_call(
+                lambda: list(ms.get_pending_media_events()), [],
+                context="media_center/hero_pending") or [])
+            rep = safe_call(lambda: ms.gm_reputation, "—",
+                            context="media_center/hero_rep")
+            level = safe_call(lambda: ms.engagement_level.value, "—",
+                              context="media_center/hero_level")
+        fines_total = 0
+        for f in fines or []:
+            amt = f.get("amount", 0) if isinstance(f, dict) \
+                else getattr(f, "amount", 0)
+            try:
+                fines_total += int(amt)
+            except (TypeError, ValueError):
+                pass
+        if pending:
+            story = (f"{pending} press event(s) waiting on you — "
+                     "how you answer moves reputation, relationships "
+                     "and the room.")
+        elif narrs or beefs:
+            story = (f"No pressers pending, but {len(narrs)} "
+                     f"storyline(s) and {len(beefs)} beef(s) are "
+                     "simmering.")
+        else:
+            story = ("Quiet news cycle. The faces below are who the "
+                     "press corps will chase when it heats up.")
+        clear_layout(self._hero_lay)
+        self._hero_lay.addWidget(soul_hero(
+            "In front of the microphones", story,
+            [("Pending events", pending), ("Engagement", level),
+             ("GM reputation", f"{rep}/100" if rep != "—" else "—"),
+             ("Journalists", len(reporters or [])),
+             ("Fines total", f"${fines_total:,}")], accent))
+        # Journalists: relationship bars above the table.
+        clear_layout(self._jour_lay)
+        bars = self._relationship_bars(reporters)
+        if bars is not None:
+            self._jour_lay.addWidget(bars)
+        # Narratives: heat bars, or people when quiet.
+        clear_layout(self._narr_lay)
+        heat_rows = []
+        for n in narrs or []:
+            heat = getattr(n, "heat", None)
+            title = getattr(n, "title",
+                            getattr(n, "headline", str(n)))
+            if isinstance(heat, (int, float)):
+                heat_rows.append((str(title)[:48], float(heat), 100,
+                                  f"{heat:.0f}"))
+        if heat_rows:
+            self._narr_lay.addWidget(bar_panel(
+                "Storyline heat", heat_rows[:8], accent))
+        else:
+            row = QHBoxLayout(); row.setSpacing(8)
+            row.addWidget(self._core_people(), 1)
+            if bars is not None:
+                row.addWidget(self._relationship_bars(reporters), 1)
+            self._narr_lay.addLayout(row)
+        # Fines: biggest-fine bars, or people when the ledger is clean.
+        clear_layout(self._fines_lay)
+        fine_rows = []
+        for f in fines or []:
+            if isinstance(f, dict):
+                who, amt = f.get("player", f.get("name", "—")), \
+                    f.get("amount", 0)
+            else:
+                who, amt = getattr(f, "player",
+                                   getattr(f, "name", "—")), \
+                    getattr(f, "amount", 0)
+            try:
+                fine_rows.append((str(who), int(amt), int(amt)))
+            except (TypeError, ValueError):
+                continue
+        if fine_rows:
+            top = max(a for _w, a, _x in fine_rows) or 1
+            fine_rows.sort(key=lambda r: -r[1])
+            self._fines_lay.addWidget(bar_panel(
+                "Biggest fines",
+                [(w, a, top, f"${a:,}") for w, a, _x in
+                 fine_rows[:8]], accent))
+        else:
+            row = QHBoxLayout(); row.setSpacing(8)
+            row.addWidget(self._core_people("STAYING OUT OF TROUBLE"), 1)
+            if bars is not None:
+                row.addWidget(self._relationship_bars(reporters), 1)
+            self._fines_lay.addLayout(row)
+
     def refresh(self):
         gm = _resolve_gm(self.game)
         league = safe_call(lambda: gm.league, context="media_center/reporters_league")
@@ -876,35 +1085,29 @@ class MediaCenterScreen(BaseScreen):
         else:
             self._status_lbl.setText("Media system unavailable.")
 
-        # Journalists
+        # Journalists: MediaSystem press corps first (real outlet /
+        # type / specialty / -10..+10 relationship); media_engine
+        # beat reporters for this market as fallback. (The old code
+        # called reporters_for(team) with the wrong signature, so it
+        # always fell through and then misread the journalists.)
         reporters = []
-        try:
-            import media_engine as me
-            if hasattr(me, "reporters_for") and team is not None:
-                reporters = me.reporters_for(team) or []
-            elif league is not None:
-                reporters = safe_call(
-                    lambda: list(getattr(league, "reporters", None) or []), [],
-                                      context="media_center/reporters_league_list")
-        except Exception:
-            pass
-        if not reporters and ms is not None:
+        if ms is not None:
             reporters = safe_call(lambda: list(ms.journalists or []), [], context="media_center/reporters_fallback")
+        if not reporters:
+            try:
+                import media_engine as me
+                market = getattr(team, "team_name", "") if team else ""
+                if market and league is not None:
+                    reporters = me.reporters_for(market, league) or []
+            except Exception:
+                pass
         self._journalist_table.setRowCount(len(reporters))
         for i, r in enumerate(reporters):
-            self._journalist_table.setItem(
-                i, 0, QTableWidgetItem(
-                    getattr(r, "name", str(r))))
-            self._journalist_table.setItem(
-                i, 1, QTableWidgetItem(
-                    getattr(r, "outlet", getattr(r, "publication", "—"))))
-            self._journalist_table.setItem(
-                i, 2, QTableWidgetItem(
-                    getattr(r, "style", getattr(r, "bias", "—"))))
-            rel = getattr(r, "relationship", getattr(r, "rapport", None))
-            self._journalist_table.setItem(
-                i, 3, QTableWidgetItem(
-                    self._relationship_descriptor(rel)))
+            for col, txt in enumerate(journalist_row(r)):
+                self._journalist_table.setItem(
+                    i, col, QTableWidgetItem(txt))
+        fit_table_weights(self._journalist_table,
+                          [3.0, 2.2, 2.2, 2.2, 2.4])
 
         # Narratives & beefs
         self._narr_list.clear()
@@ -949,3 +1152,7 @@ class MediaCenterScreen(BaseScreen):
             self._fines_table.setItem(i, 1, QTableWidgetItem(who))
             self._fines_table.setItem(i, 2, QTableWidgetItem(amt_s))
             self._fines_table.setItem(i, 3, QTableWidgetItem(reason))
+        try:
+            self._refresh_soul(ms, reporters, narrs, beefs, fines)
+        except Exception as e:
+            print(f"[media_center] soul panels failed: {e}")

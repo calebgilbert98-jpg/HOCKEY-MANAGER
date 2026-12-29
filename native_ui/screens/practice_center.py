@@ -20,7 +20,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, cross_link_row
 from ..widgets.player_table import PlayerTable
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
@@ -47,6 +47,26 @@ INTENSITIES = [
     ("extreme", "Extreme"),
 ]
 
+
+def _top_player(roster):
+    """Highest-OVR healthy roster player (preselection), or None."""
+    def ovr(pl):
+        try:
+            fn = getattr(pl, "overall_rating", None)
+            if callable(fn) and fn():
+                return int(fn())
+        except Exception:
+            pass
+        try:
+            return int(getattr(pl, "overall", 0) or 0)
+        except Exception:
+            return 0
+    healthy = [pl for pl in roster
+               if not getattr(pl, "is_injured", False)]
+    pool = healthy or roster
+    return max(pool, key=ovr) if pool else None
+
+
 class PracticeCenterScreen(BaseScreen):
     title = "Practice Center"
 
@@ -68,6 +88,9 @@ class PracticeCenterScreen(BaseScreen):
         style_text(subtitle, "muted", 13)
         subtitle.setWordWrap(True)
         self._layout.addWidget(subtitle)
+        self._layout.addLayout(cross_link_row(self, [
+            ("Development programs", "development"),
+            ("Condition", "systems_condition")]))
 
         body = QHBoxLayout()
         body.setSpacing(16)
@@ -500,12 +523,15 @@ class PracticeCenterScreen(BaseScreen):
             roster = list(getattr(team, "roster", None) or []) \
                 if team is not None else []
             self._table.set_players(roster)
-            # Keep selection on refresh
-            if self._selected_player is not None:
-                ids = [str(getattr(p, "id", "")) for p in roster]
+            # Keep selection on refresh; preselect the top player on
+            # open so the session panel is populated, not a void.
+            ids = [str(getattr(p, "id", "")) for p in roster]
+            sel = str(getattr(self._selected_player, "id", ""))
+            if self._selected_player is None or sel not in ids:
+                self._selected_player = _top_player(roster)
                 sel = str(getattr(self._selected_player, "id", ""))
-                if sel in ids:
-                    self._table.selectRow(ids.index(sel))
+            if self._selected_player is not None and sel in ids:
+                self._table.selectRow(ids.index(sel))
             self._rebuild_controls()
             self._status.setText("")
         except Exception as e:

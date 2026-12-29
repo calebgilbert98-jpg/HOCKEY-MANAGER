@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, cross_link_row
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -144,6 +144,12 @@ class ManagerScreen(BaseScreen):
     # layout
     # ------------------------------------------------------------------
     def _build_body(self):
+        # Manager owns the dashboard; GM Options/Relations are tools,
+        # not duplicate dashboards -- link, don't duplicate panels.
+        self._layout.addLayout(cross_link_row(self, [
+            ("GM Options (tools)", "gm_options"),
+            ("GM Relationships", "gm_relationships"),
+            ("Rivalry", "systems_rivalry")]))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -310,7 +316,7 @@ class ManagerScreen(BaseScreen):
 
         # confidence + job status
         top = QHBoxLayout()
-        conf_lbl = QLabel(f"Board confidence: {d['confidence']}")
+        conf_lbl = QLabel(f"Board confidence: {d['confidence']}/100")
         style_text(conf_lbl, None, None, 700)
         top.addWidget(conf_lbl)
         bar = QProgressBar()
@@ -334,15 +340,16 @@ class ManagerScreen(BaseScreen):
         if d["verdict_gap"] is not None:
             gap_txt = (f" ({'+' if d['verdict_gap'] >= 0 else ''}"
                        f"{d['verdict_gap']} vs target)")
-        pace_txt = f"on pace for {rec['pace']}" if rec["pace"] else "preseason"
+        pace_txt = (f"on pace for {rec['pace']} pts over {rec['slate']} GP" if rec["pace"] else "preseason — no pace yet")
         info = QLabel(
             f"Expectation ({d['expectation_label']}): {d['target_note']}.")
         info.setWordWrap(True)
         style_text(info, "text_soft", 13)
         lay.addWidget(info)
         rec_row = QHBoxLayout()
-        rec_lbl = QLabel(f"{rec['w']}-{rec['l']}-{rec['otl']} · "
-                         f"{rec['pts']} pts · {pace_txt}{gap_txt}")
+        rec_lbl = QLabel(f"Record {rec['w']}-{rec['l']}-{rec['otl']} "
+                         f"({rec['gp']} GP) · {rec['pts']} pts · "
+                         f"{pace_txt}{gap_txt}")
         style_text(rec_lbl, None, 13)
         rec_row.addWidget(rec_lbl)
         rec_row.addWidget(_pill(vlabel, vcolor))

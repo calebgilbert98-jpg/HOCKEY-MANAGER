@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, make_table, player_pos, cross_link_row, decorate_player_row, pot_text
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -37,23 +37,19 @@ class OffseasonProgramsScreen(BaseScreen):
         explainer.setWordWrap(True)
         style_text(explainer, "muted", 12)
         self._layout.addWidget(explainer)
+        self._layout.addLayout(cross_link_row(self, [
+            ("Season goals", "season_goals"),
+            ("Development", "development"),
+            ("Camp", "camp")]))
 
         self._window_lbl = QLabel("")
         style_text(self._window_lbl, "muted", 12)
         self._layout.addWidget(self._window_lbl)
 
-        self._table = QTableWidget()
-        self._table.setColumnCount(4)
-        self._table.setHorizontalHeaderLabels(
-            ["Player", "Pos", "Focus", "Intensity"])
-        self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self._table = make_table(
+            ["Player", "Pos", "Age", "OVR", "POT", "Focus", "Intensity"],
+            [248, 56, 52, 64, 120, 220, 160])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._table.setSortingEnabled(True)
-        self._table.verticalHeader().setVisible(False)
-        header = self._table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        self._table.setAlternatingRowColors(True)
         self._table.itemSelectionChanged.connect(self._sync_controls)
         self._layout.addWidget(self._table, 1)
 
@@ -96,7 +92,7 @@ class OffseasonProgramsScreen(BaseScreen):
     # ------------------------------------------------------------------
     @staticmethod
     def _pos_str(p):
-        return getattr(getattr(p, "primary_position", None), "name", "?")
+        return player_pos(p)
 
     def refresh(self):
         # Window status: programs run Jul-Aug, assigning opens in June.
@@ -123,7 +119,7 @@ class OffseasonProgramsScreen(BaseScreen):
                 list(getattr(team, "roster", None) or []),
                 key=lambda p: getattr(p, "full_name", "") or "")
         except Exception:
-            roster = []
+            team, roster = None, []
         self._players = roster
         self._table.setSortingEnabled(False)
         self._table.setRowCount(len(roster))
@@ -140,12 +136,17 @@ class OffseasonProgramsScreen(BaseScreen):
             items = [
                 QTableWidgetItem(getattr(p, "full_name", "?")),
                 QTableWidgetItem(self._pos_str(p)),
+                QTableWidgetItem(str(getattr(p, "age", "?"))),
+                QTableWidgetItem(str(int(p.overall_rating()))
+                                 if hasattr(p, "overall_rating") else "?"),
+                QTableWidgetItem(pot_text(p, team=team)[0]),
                 QTableWidgetItem(focus),
                 QTableWidgetItem(intensity),
             ]
             items[0].setData(Qt.UserRole + 1, p)
             for col, item in enumerate(items):
                 self._table.setItem(row, col, item)
+            decorate_player_row(self._table, row, p, 0, 1, 3)
         self._table.setSortingEnabled(True)
 
     # ------------------------------------------------------------------

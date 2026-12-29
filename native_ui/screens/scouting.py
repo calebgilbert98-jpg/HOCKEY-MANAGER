@@ -984,9 +984,7 @@ class ScoutDbTable(PlayerTable):
         from PySide6.QtWidgets import QHeaderView
         hdr = self.horizontalHeader()
         for c, (_k, _l, w) in enumerate(self.COLUMNS):
-            hdr.setSectionResizeMode(
-                c, QHeaderView.Stretch if c == 0
-                else QHeaderView.Interactive)
+            hdr.setSectionResizeMode(c, QHeaderView.Interactive)
             self.setColumnWidth(c, w)
         hdr.setStretchLastSection(False)
 

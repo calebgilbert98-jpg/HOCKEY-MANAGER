@@ -71,10 +71,8 @@ def _league_teams(game):
 
 
 def _is_goalie(p):
-    try:
-        return p.primary_position.value == "G"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _pos_value(p):

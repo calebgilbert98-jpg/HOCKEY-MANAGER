@@ -18,7 +18,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
+                   soul_hero, team_accent, user_team, _ovr)
 from ..widgets.player_table import PlayerTable
 
 from native_ui.safe import safe_call
@@ -116,6 +117,11 @@ class ShortlistScreen(BaseScreen):
     title = "Shortlist"
 
     def _build_body(self):
+        # Soul hero: who you're watching, in tiles not a text list.
+        self._hero_host = QWidget()
+        self._hero_lay = QVBoxLayout(self._hero_host)
+        self._hero_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._hero_host)
         # Category filter
         filter_row = QHBoxLayout()
         filter_row.addWidget(QLabel("Category:"))
@@ -222,52 +228,157 @@ class ShortlistScreen(BaseScreen):
             except Exception:
                 pass
 
-    def _fill_suggestions(self):
-        """Empty shortlist still shows who is worth tracking."""
+    # -- soul panels ---------------------------------------------------
+
+    def _league(self):
+        gm = getattr(self.game, "game_manager", None) or self.game
+        return getattr(gm, "league", None) or getattr(
+            self.game, "league", None)
+
+    def _open(self, player):
         try:
-            from .base import (clear_layout as _cl, make_panel, _ovr,
-                               _pos, user_team)
-            from native_ui.team_colors import colors
-            gm = getattr(self.game, "game_manager", None) or self.game
-            league = getattr(gm, "league", None)
-            fa = list(getattr(league, "free_agents", []) or [])
-            fa.sort(key=_ovr, reverse=True)
+            self.main_window.show_player(player)
+        except Exception:
+            pass
+
+    def _hero(self, entries, tracked):
+        accent = team_accent(self.game)
+        high = sum(1 for e in entries
+                   if getattr(e, "priority", 3) == 1)
+        cats = len({getattr(e, "category", "") for e in entries} - {""})
+        best = max((_ovr(p) for p, _b in tracked), default=0)
+        fa = list(getattr(self._league(), "free_agents", []) or [])
+        if entries:
+            top = tracked[0][0] if tracked else None
+            story = (f"{len(entries)} name(s) on the board"
+                     + (f" — {getattr(top, 'full_name', '?')} leads it."
+                        if top else "."))
+        else:
+            story = ("Nobody tracked yet — the best free agents and "
+                     "your core are below; Add Player puts a name "
+                     "on the board.")
+        clear_layout(self._hero_lay)
+        self._hero_lay.addWidget(soul_hero(
+            "Who you're watching", story,
+            [("Tracked", len(entries)), ("High priority", high),
+             ("Categories", cats),
+             ("Best tracked OVR", best or "—"),
+             ("Free agents", len(fa))], accent))
+
+    def _fill_suggestions(self, entries=(), tracked=()):
+        """People/bar panels, never a void: tracked faces when the
+        board has names, best free agents + your core when it doesn't."""
+        try:
+            accent = team_accent(self.game)
             team = user_team(self.game)
-            accent = colors(getattr(team, "team_name", "")
-                            if team else "")["primary"]
-            self._list.setMaximumHeight(150)
-            _cl(self._suggest_lay)
+            from native_ui.team_colors import colors
+            colours = colors(getattr(team, "team_name", "")
+                             if team else "")
+            clear_layout(self._suggest_lay)
             row = QHBoxLayout(); row.setSpacing(8)
-            row.addWidget(make_panel(
-                "Top free agents to track",
-                [(f"{getattr(p, 'full_name', '?')} ({_pos(p)})", str(_ovr(p)))
-                 for p in fa[:8]] or [("No free agents listed", "")],
-                accent), 1)
-            from .base import top_player_rows
-            row.addWidget(make_panel(
-                "Your core (protect / extend)", top_player_rows(self.game),
-                accent), 1)
-            self._suggest_lay.addLayout(row)
+            if tracked:
+                row.addWidget(people_panel(
+                    "On your board", tracked[:8], accent,
+                    team_colours=colours, team=team,
+                    on_click=self._open), 2)
+                prio_rows = [
+                    (PRIORITIES[k].replace(" Priority", ""),
+                     sum(1 for e in entries
+                         if getattr(e, "priority", 3) == k),
+                     max(1, len(entries)),
+                     str(sum(1 for e in entries
+                             if getattr(e, "priority", 3) == k)))
+                    for k in (1, 2, 3)]
+                cat_rows = [
+                    (c, sum(1 for e in entries
+                            if getattr(e, "category", "") == c),
+                     max(1, len(entries)),
+                     str(sum(1 for e in entries
+                             if getattr(e, "category", "") == c)))
+                    for c in CATEGORIES
+                    if any(getattr(e, "category", "") == c
+                           for e in entries)]
+                side = QWidget(); sl = QVBoxLayout(side)
+                sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(8)
+                sl.addWidget(bar_panel("By priority", prio_rows, accent))
+                if cat_rows:
+                    sl.addWidget(bar_panel("By category", cat_rows,
+                                           accent))
+                row.addWidget(side, 1)
+            else:
+                league = self._league()
+                fa = list(getattr(league, "free_agents", []) or [])
+                fa.sort(key=_ovr, reverse=True)
+                prospects = list(
+                    getattr(league, "draft_prospects", []) or [])
+                prospects.sort(key=_ovr, reverse=True)
+                roster = sorted(
+                    list(getattr(team, "roster", []) or []),
+                    key=_ovr, reverse=True) if team else []
+                self._list.setMaximumHeight(64)
+                row.addWidget(people_panel(
+                    "Top free agents to track",
+                    [(p, f"Age {getattr(p, 'age', '?')}")
+                     for p in fa[:7]], accent, on_click=self._open,
+                    empty="No free agents listed."), 1)
+                row.addWidget(people_panel(
+                    "Your core (protect / extend)",
+                    [(p, "CORE") for p in roster[:7]], accent,
+                    team_colours=colours, team=team,
+                    on_click=self._open,
+                    empty="No roster loaded."), 1)
+            self._suggest_lay.addLayout(row, 1)
+            if not tracked and prospects:
+                self._suggest_lay.addWidget(bar_panel(
+                    "Draft prospects to watch (OVR)",
+                    [(f"{getattr(p, 'full_name', '?')} · "
+                      f"Age {getattr(p, 'age', '?')}", _ovr(p), 100,
+                      str(_ovr(p))) for p in prospects[:6]], accent))
             self._suggest_host.show()
         except Exception as e:
             print(f"[shortlist] suggestions failed: {e}")
 
     def refresh(self):
         self._list.clear()
+        self._list.setMaximumHeight(16777215)
         cat_filter = self._cat_filter.currentText()
         try:
             mgr = self._manager()
             if mgr is None:
                 self._list.addItem("Shortlist unavailable.")
+                self._hero([], [])
                 self._fill_suggestions()
                 return
             entries = list(getattr(mgr, "entries", None) or [])
-            # Sort by priority then name
             entries.sort(key=lambda e: (
                 getattr(e, "priority", 3),
                 getattr(e, "player_name", "")))
+            # Resolve player objects once (rosters + FA + prospects);
+            # entries store the player's `id` (see _add_player).
+            index = {}
+            league = self._league()
+            if league:
+                pools = []
+                for t in getattr(league, "teams", []) or []:
+                    pools.extend(list(getattr(t, "roster", None) or []))
+                for src in ("free_agents", "draft_prospects"):
+                    pools.extend(list(getattr(league, src, None) or []))
+                for p in pools:
+                    cand = getattr(p, "id", None)
+                    if cand is None:
+                        cand = getattr(p, "player_id", None)
+                    if cand is not None:
+                        index.setdefault(str(cand), p)
             shown = 0
+            tracked = []
             for e in entries:
+                player_obj = index.get(str(getattr(e, "player_id", "")))
+                if player_obj is not None:
+                    prio = PRIORITIES.get(
+                        getattr(e, "priority", 3), "?")
+                    tracked.append((player_obj,
+                                    f"{prio.split()[0].upper()} · "
+                                    f"{getattr(e, 'category', '')}"))
                 cat = getattr(e, "category", "")
                 if cat_filter != "All" and cat != cat_filter:
                     continue
@@ -279,46 +390,16 @@ class ShortlistScreen(BaseScreen):
                     text += f" ({notes[:40]})"
                 item = QListWidgetItem(text)
                 item.setData(Qt.UserRole, getattr(e, "player_id", ""))
-                # Resolve the player object for double-click nav.
-                # Search the same pools Add Player uses: team rosters,
-                # free agents, and draft prospects. Entries store the
-                # player's `id` attribute (see _add_player).
-                player_obj = None
-                try:
-                    pid = getattr(e, "player_id", "")
-                    if pid and hasattr(self, "game"):
-                        gm = safe_call(lambda: getattr(self.game, "game_manager",
-                                                       None),
-                                       context="shortlist/get_game_manager") \
-                            or self.game
-                        league = safe_call(lambda: getattr(gm, "league", None),
-                                           context="shortlist/load_league") or \
-                            getattr(self.game, "league", None)
-                        if league:
-                            pools = []
-                            for team in getattr(league, "teams", []) or []:
-                                pools.extend(
-                                    list(getattr(team, "roster", None) or []))
-                            for src in ("free_agents", "draft_prospects"):
-                                pools.extend(list(
-                                    getattr(league, src, None) or []))
-                            for p in pools:
-                                cand = getattr(p, "id", None)
-                                if cand is None:
-                                    cand = getattr(p, "player_id", None)
-                                if str(cand) == str(pid):
-                                    player_obj = p
-                                    break
-                except Exception:
-                    pass
                 item.setData(Qt.UserRole + 1, player_obj)
                 self._list.addItem(item)
                 shown += 1
+            self._hero(entries, tracked)
             if not shown:
                 self._list.addItem(
-                    "Shortlist is empty — Add Player to track targets.")
-                self._fill_suggestions()
-            else:
-                self._suggest_host.hide()
+                    "Shortlist is empty — Add Player to track targets."
+                    if not entries else
+                    f"No entries in {cat_filter} — switch the filter "
+                    "or Add Player.")
+            self._fill_suggestions(entries, tracked)
         except Exception as ex:
             self._list.addItem(f"Could not load shortlist: {ex}")

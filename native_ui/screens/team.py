@@ -17,7 +17,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, make_table, decorate_player_row
+from .stats import fit_table_weights
 from ..widgets.player_table import PlayerTable
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
@@ -142,6 +143,139 @@ def leaders_for_team(t):
             str(_pstat(p, "goals")), str(_pstat(p, "assists")),
         ))
     return out
+
+
+def _prior_line(p):
+    """Last-season line {gp,g,a,w,sv,sa} or None.
+
+    prior_season_stats (seeded at generation) first, else the newest
+    season_history season summed across stints (post-rollover)."""
+    st = getattr(p, "prior_season_stats", None)
+    if st is not None and int(getattr(st, "games_played", 0) or 0) > 0:
+        return {"gp": int(st.games_played), "g": int(getattr(st, "goals", 0) or 0),
+                "a": int(getattr(st, "assists", 0) or 0),
+                "w": int(getattr(st, "wins", 0) or 0),
+                "sv": int(getattr(st, "saves", 0) or 0),
+                "sa": int(getattr(st, "shots_against", 0) or 0)}
+    hist = [h for h in (getattr(p, "season_history", None) or [])
+            if isinstance(h, dict) and h.get("season") is not None]
+    if not hist:
+        return None
+    newest = max(h["season"] for h in hist)
+    rows = [h for h in hist if h["season"] == newest]
+    gp = sum(int(h.get("gp", 0) or 0) for h in rows)
+    if gp <= 0:
+        return None
+    return {"gp": gp,
+            "g": sum(int(h.get("g", 0) or 0) for h in rows),
+            "a": sum(int(h.get("a", 0) or 0) for h in rows),
+            "w": sum(int(h.get("w", 0) or 0) for h in rows),
+            "sv": sum(int(h.get("sv", 0) or 0) for h in rows),
+            "sa": sum(int(h.get("sa", 0) or 0) for h in rows)}
+
+
+def _pos_group_of(p):
+    pos = _clean_pos(p)
+    return "G" if pos == "G" else "D" if pos in ("LD", "RD", "D") else "F"
+
+
+def preseason_leaders(t, count=5):
+    """(mode, rows) for a club with no current-season points.
+
+    mode "last_season" when prior lines exist, else "ones_to_watch"
+    (by rating). Either way the list is position-mixed -- best F,
+    best D and the goalie are seeded in, never five skaters at 0 PTS
+    under a "Team Leaders" heading (the lying-UI defect).
+    Row: {player,name,pos,gp,g,a,detail} (gp/g/a '' when n/a)."""
+    roster = safe_call(lambda: list(getattr(t, "roster", []) or []), [],
+                       context="team/preseason_roster") or []
+    if not roster:
+        return "ones_to_watch", []
+    prior = {id(p): _prior_line(p) for p in roster}
+    if any(prior.values()):
+        def pts(p):
+            ln = prior[id(p)]
+            return (ln["g"] + ln["a"]) if ln else -1
+        def goalie_key(p):
+            ln = prior[id(p)] or {}
+            return (ln.get("w", 0),
+                    ln["sv"] / ln["sa"] if ln.get("sa") else 0.0)
+        picked = []
+        for group, key in (("F", pts), ("D", pts), ("G", goalie_key)):
+            cands = [p for p in roster if _pos_group_of(p) == group
+                     and prior[id(p)] and p not in picked]
+            if cands:
+                picked.append(max(cands, key=key))
+        rest = sorted((p for p in roster if p not in picked
+                       and prior[id(p)] and _pos_group_of(p) != "G"),
+                      key=pts, reverse=True)
+        picked = (picked + rest)[:count]
+        rows = []
+        for p in picked:
+            ln = prior[id(p)]
+            if _pos_group_of(p) == "G":
+                svp = ln["sv"] / ln["sa"] if ln["sa"] else 0.0
+                detail = f"{ln['w']} W · {svp:.3f} SV%"
+                rows.append({"player": p, "name": getattr(p, "full_name", "?"),
+                             "pos": _clean_pos(p), "gp": str(ln["gp"]),
+                             "g": "—", "a": "—", "detail": detail})
+            else:
+                rows.append({"player": p, "name": getattr(p, "full_name", "?"),
+                             "pos": _clean_pos(p), "gp": str(ln["gp"]),
+                             "g": str(ln["g"]), "a": str(ln["a"]),
+                             "detail": f"{ln['g'] + ln['a']} PTS"})
+        return "last_season", rows
+    # No prior lines at all: ones to watch by rating, still mixed.
+    try:
+        from .base import _ovr
+    except Exception:
+        _ovr = lambda p: int(getattr(p, "overall", 0) or 0)
+    pool = sorted(roster, key=_ovr, reverse=True)
+    picked = []
+    for group in ("G", "F", "D"):
+        best = next((p for p in pool if _pos_group_of(p) == group
+                     and p not in picked), None)
+        if best is not None:
+            picked.append(best)
+    young = [p for p in pool if p not in picked
+             and int(getattr(p, "age", 99) or 99) <= 24]
+    if young and len(picked) < count:
+        picked.append(young[0])
+    for p in pool:
+        if len(picked) >= count:
+            break
+        if p not in picked:
+            picked.append(p)
+    rows = [{"player": p, "name": getattr(p, "full_name", "?"),
+             "pos": _clean_pos(p), "gp": "—", "g": "—", "a": "—",
+             "detail": f"{_ovr(p)} OVR"
+                       + (" · breakout" if int(getattr(p, "age", 99) or 99) <= 24 else "")}
+            for p in picked[:count]]
+    return "ones_to_watch", rows
+
+
+def leaders_panel(t):
+    """(title, rows) -- current leaders once points exist, honest
+    preseason fallback (last season / ones to watch) before that."""
+    roster = safe_call(lambda: list(getattr(t, "roster", []) or []), [],
+                       context="team/leaders_panel_roster") or []
+    skaters = [p for p in roster if _clean_pos(p) != "G"]
+    if skaters and max(_pstat(p, "goals") + _pstat(p, "assists")
+                       for p in skaters) > 0:
+        rows = [{"player": p, "name": getattr(p, "full_name", "?"),
+                 "pos": _clean_pos(p),
+                 "gp": str(_pstat(p, "games_played")),
+                 "g": str(_pstat(p, "goals")),
+                 "a": str(_pstat(p, "assists")),
+                 "detail": f"{_pstat(p, 'goals') + _pstat(p, 'assists')} PTS"}
+                for p in sorted(skaters,
+                                key=lambda p: -(_pstat(p, "goals")
+                                                + _pstat(p, "assists")))[:5]]
+        return "Team Leaders", rows
+    mode, rows = preseason_leaders(t)
+    title = ("Team Leaders — Last Season" if mode == "last_season"
+             else "Ones to Watch")
+    return title, rows
 
 
 def _result_name(v):
@@ -279,6 +413,13 @@ class TeamScreen(BaseScreen):
     def refresh(self):
         self._render()
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for t in self.findChildren(QTableWidget):
+            ws = getattr(t, "_lane1_weights", None)
+            if ws and t.isVisible():
+                fit_table_weights(t, ws)
+
     def _clear_host(self):
         layout = self._host_layout
         clear_layout(layout)
@@ -303,7 +444,10 @@ class TeamScreen(BaseScreen):
         name = safe_call(lambda: getattr(t, "team_name", "?"), "?", context="team/header_name")
         w = safe_call(lambda: int(getattr(t, "wins", 0) or 0), 0, context="team/header_wins")
         l = safe_call(lambda: int(getattr(t, "losses", 0) or 0), 0, context="team/header_losses")
-        otl = safe_call(lambda: int(getattr(t, "otl", 0)
+        # ot_losses is the canonical field (identity band/standings);
+        # reading otl/overtime_losses made this header disagree.
+        otl = safe_call(lambda: int(getattr(t, "ot_losses", 0)
+                                or getattr(t, "otl", 0)
                                 or getattr(t, "overtime_losses", 0) or 0), 0,
                         context="team/header_otl")
         pts = w * 2 + otl
@@ -343,30 +487,24 @@ class TeamScreen(BaseScreen):
             hl.addWidget(ml)
         self._host_layout.addWidget(header)
 
-        # ---- leaders ----
-        leaders = self._team_leaders(t)
+        # ---- leaders (preseason: last-season / ones-to-watch) ----
+        leaders_title, leaders = leaders_panel(t)
         if leaders:
             card = QFrame()
             card.setObjectName("tile")
             cl = QVBoxLayout(card)
-            h = QLabel("Team Leaders")
+            h = QLabel(leaders_title)
             h.setObjectName("section-subheader")
             cl.addWidget(h)
-            table = QTableWidget()
-            table.setColumnCount(6)
-            table.setHorizontalHeaderLabels(
-                ["Player", "Pos", "GP", "G", "A", "PTS"])
-            table.setEditTriggers(QTableWidget.NoEditTriggers)
-            table.setSelectionBehavior(QAbstractItemView.SelectRows)
-            table.verticalHeader().setVisible(False)
-            table.setAlternatingRowColors(True)
-            hdr = table.horizontalHeader()
-            hdr.setSectionResizeMode(0, QHeaderView.Stretch)
+            table = make_table(
+                ["Player", "Pos", "GP", "G", "A", "Detail"],
+                [248, 56, 52, 48, 48, 160], sortable=False)
+            table.setMinimumHeight(32 * (len(leaders) + 1) + 8)
             table.setRowCount(len(leaders))
-            for i, (nm, pos, gp_, g_, a_) in enumerate(leaders):
-                pts = int(g_ or 0) + int(a_ or 0)
+            for i, r in enumerate(leaders):
                 for col, txt in enumerate(
-                        [nm, pos, gp_, g_, a_, str(pts)]):
+                        [r["name"], r["pos"], r["gp"], r["g"], r["a"],
+                         r["detail"]]):
                     item = QTableWidgetItem(str(txt))
                     if col == 5:
                         from PySide6.QtGui import QFont
@@ -374,6 +512,9 @@ class TeamScreen(BaseScreen):
                         _f.setBold(True)
                         item.setFont(_f)
                     table.setItem(i, col, item)
+                decorate_player_row(table, i, r.get("player"), 0, 1)
+            # Fill the card width (tour-2: squeezed into left ~40%).
+            fit_table_weights(table, [3.4, 0.7, 0.6, 0.6, 0.6, 1.8])
             cl.addWidget(table)
             self._host_layout.addWidget(card)
 
@@ -413,7 +554,14 @@ class TeamScreen(BaseScreen):
             pt.set_main_window(self.main_window)
             pt.set_players(roster)
             pt.player_clicked.connect(self._on_player_clicked)
-            pt.setMaximumHeight(360)
+            # 360 fixed clipped the bottom row mid-cell; size to
+            # whole rows and let the page scroll instead.
+            pt.setMinimumHeight(min(32 * (len(roster) + 1) + 8, 640))
+            # Fill width with full names (tour-2: roster squeezed
+            # into left ~40%, names/POT/MORALE truncated). Weights
+            # match PlayerTable.COLUMNS order.
+            fit_table_weights(pt, [3.4, 0.75, 0.6, 0.7, 1.15, 0.95,
+                                   1.25, 1.25, 1.1])
             cl.addWidget(pt)
             self._host_layout.addWidget(card)
 
@@ -440,7 +588,8 @@ class TeamScreen(BaseScreen):
                         == division:
                     sw = safe_call(lambda: int(getattr(st, "wins", 0) or 0), 0, context="team/rank_entry_wins")
                     so = safe_call(lambda: int(
-                        getattr(st, "otl", 0)
+                        getattr(st, "ot_losses", 0)
+                        or getattr(st, "otl", 0)
                         or getattr(st, "overtime_losses", 0) or 0), 0,
                                    context="team/rank_entry_otl")
                     div_teams.append(

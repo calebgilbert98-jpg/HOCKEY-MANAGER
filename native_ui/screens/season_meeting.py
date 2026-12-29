@@ -87,7 +87,12 @@ class SeasonMeetingScreen(BaseScreen):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setMinimumHeight(300)
+        # Cap the transcript: uncapped, the opening screen was a
+        # coach line, 450px of void, then the prompt/button pinned
+        # to the bottom (footage). Options sit near the content;
+        # the transcript scrolls as the meeting grows.
+        scroll.setMinimumHeight(170)
+        scroll.setMaximumHeight(380)
         self._transcript_inner = QWidget()
         self._transcript_layout = QVBoxLayout(self._transcript_inner)
         self._transcript_layout.setSpacing(8)

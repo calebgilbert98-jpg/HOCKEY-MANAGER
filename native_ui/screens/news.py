@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
+                   soul_hero, team_accent, user_team, _ovr)
 from ..widgets.attribute_bar import AttributeBar
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
@@ -594,6 +595,10 @@ class NewsScreen(BaseScreen):
     # -- layout -------------------------------------------------------
 
     def _build_body(self):
+        self._hero_host = QWidget()
+        self._hero_lay = QVBoxLayout(self._hero_host)
+        self._hero_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._hero_host)
         self._tabs = QTabWidget()
         self._layout.addWidget(self._tabs, 1)
 
@@ -693,6 +698,11 @@ class NewsScreen(BaseScreen):
         splitter.setStretchFactor(1, 1)
         layout.addWidget(splitter, 1)
 
+        self._wire_empty_host = QWidget()
+        self._wire_empty_lay = QVBoxLayout(self._wire_empty_host)
+        self._wire_empty_lay.setContentsMargins(0, 0, 0, 0)
+        self._wire_empty_host.hide()
+        layout.addWidget(self._wire_empty_host)
         self._wire_empty = QLabel("")
         self._wire_empty.setAlignment(Qt.AlignCenter)
         style_text(self._wire_empty, "muted2", 13)
@@ -747,6 +757,17 @@ class NewsScreen(BaseScreen):
             "" if self._wire_items else
             "No news yet — trades, injuries, suspensions, awards and the "
             "daily beat will be reported here as the season unfolds.")
+        clear_layout(self._wire_empty_lay)
+        if not self._wire_items:
+            row = QHBoxLayout(); row.setSpacing(8)
+            row.addWidget(self._core_people(), 1)
+            bars = self._sentiment_bars()
+            if bars is not None:
+                row.addWidget(bars, 1)
+            self._wire_empty_lay.addLayout(row)
+            self._wire_empty_host.show()
+        else:
+            self._wire_empty_host.hide()
         for it in items:
             cat = it.get("category", "League")
             color = _cat_color(cat)
@@ -830,6 +851,16 @@ class NewsScreen(BaseScreen):
         sub.setWordWrap(True)
         style_text(sub, "muted2", 12)
         layout.addWidget(sub)
+        if rows:
+            layout.addWidget(bar_panel(
+                "Fan buzz leaderboard",
+                [(r["name"], r["score"], 100, f"{r['score']:.0f}")
+                 for r in rows[:8]], team_accent(self.game)))
+            layout.addWidget(people_panel(
+                "Faces the building loves",
+                [(r["player"], f"{r['score']:.0f} · {r['tier']}")
+                 for r in rows[:6]], team_accent(self.game),
+                on_click=self._open_player))
         self._render_playerbuzz_group(
             layout, "Fan Favourites",
             (f"{len(favs)} player{'s' if len(favs) != 1 else ''} the "
@@ -889,6 +920,73 @@ class NewsScreen(BaseScreen):
         if getattr(self, "_chip_scroll", None) is not None:
             self._chip_scroll.setFixedHeight(scaled(40))
 
+    # -- soul panels ---------------------------------------------------
+
+    def _core_people(self, title="Faces of your club",
+                     badge="HEADLINER", n=6):
+        team = user_team(self.game)
+        roster = sorted(list(getattr(team, "roster", []) or []),
+                        key=_ovr, reverse=True)
+        from native_ui.team_colors import colors
+        colours = colors(getattr(team, "team_name", "") if team else "")
+        return people_panel(
+            title, [(pl, badge) for pl in roster[:n]],
+            team_accent(self.game), team_colours=colours, team=team,
+            on_click=self._open_player, empty="No roster loaded.")
+
+    def _sentiment_bars(self, title="Fan sentiment around the league"):
+        teams = []
+        payload = getattr(self, "_payloads", {}).get(4)
+        if payload:
+            teams = payload[0] or []
+        if not teams:
+            return None
+        picks = teams[:4] + [t for t in teams[-2:]
+                             if t not in teams[:4]]
+        return bar_panel(
+            title,
+            [(t["name"], t["sentiment"], 100,
+              f"{t['sentiment']:.0f} {t['label']}") for t in picks],
+            team_accent(self.game))
+
+    def _empty_row(self, layout, note, people_title="Faces of your club",
+                   badge="HEADLINER"):
+        lab = QLabel(note)
+        lab.setWordWrap(True)
+        style_text(lab, "muted2", 13, 600)
+        layout.addWidget(lab)
+        row = QHBoxLayout(); row.setSpacing(8)
+        row.addWidget(self._core_people(people_title, badge), 1)
+        bars = self._sentiment_bars()
+        if bars is not None:
+            row.addWidget(bars, 1)
+        layout.addLayout(row)
+        layout.addStretch()
+
+    def _refresh_hero(self, wire, markets, narratives, beefs, fines,
+                      fines_total, teams):
+        accent = team_accent(self.game)
+        items = wire[0] if wire else []
+        latest = items[0] if items else None
+        if latest:
+            head = str(latest.get("story", "")).split("\n")[0][:110]
+            story = f"Latest: {head}"
+        else:
+            story = ("No stories filed yet — trades, injuries and the "
+                     "daily beat will land here as the season unfolds.")
+        avg = (sum(t["sentiment"] for t in teams) / len(teams)
+               if teams else None)
+        clear_layout(self._hero_lay)
+        self._hero_lay.addWidget(soul_hero(
+            "Around the league", story,
+            [("Stories", len(items)),
+             ("Storylines", len(narratives) + len(beefs)),
+             ("Reporters", sum(len(m["reporters"])
+                                for m in markets or [])),
+             ("Fines total", f"${fines_total:,}"),
+             ("Avg fan sentiment",
+              f"{avg:.0f}" if avg is not None else "—")], accent))
+
     def refresh(self):
         try:
             wire = _wire_payload(self.game)
@@ -912,6 +1010,11 @@ class NewsScreen(BaseScreen):
         for i, (label, count) in enumerate(counts):
             self._tabs.setTabText(i, f"{label} ({count})" if count else label)
         self._dirty_tabs = set(range(5))
+        try:
+            self._refresh_hero(wire, markets, narratives, beefs,
+                               fines, fines_total, teams)
+        except Exception:
+            pass
         self._render_tab(self._tabs.currentIndex())
 
     def _on_tab_changed(self, idx):
@@ -974,12 +1077,11 @@ class NewsScreen(BaseScreen):
         self._tabs.setTabText(
             1, f"Journalists ({count})" if count else "Journalists")
         if not markets:
-            lab = QLabel("No press corps — reporters assemble once the "
-                         "league media state initializes.")
-            lab.setWordWrap(True)
-            style_text(lab, "muted2", 13)
-            layout.addWidget(lab)
-            layout.addStretch()
+            self._empty_row(
+                layout,
+                "No press corps — reporters assemble once the league "
+                "media state initializes. Until then, these are the "
+                "faces they'd be chasing.")
             return
         intro = QLabel(f"{count} reporters across {len(markets)} markets. "
                        "Markets ranked by media intensity — the fishbowls "
@@ -987,6 +1089,11 @@ class NewsScreen(BaseScreen):
         intro.setWordWrap(True)
         style_text(intro, "muted", 13)
         layout.addWidget(intro)
+        layout.addWidget(bar_panel(
+            "Loudest markets (media intensity)",
+            [(mk["market"], mk["intensity"], 100,
+              str(mk["intensity"])) for mk in markets[:8]],
+            team_accent(self.game)))
         for mk in markets:
             card = QGroupBox(mk["market"])
             cl = QVBoxLayout(card)
@@ -1044,15 +1151,19 @@ class NewsScreen(BaseScreen):
         self._tabs.setTabText(
             2, f"Narratives ({count})" if count else "Narratives")
         if not narratives and not beefs:
-            lab = QLabel("Quiet around the league — no ongoing media "
-                         "narratives or coach-reporter feuds right now. "
-                         "Slumps, controversies and heated losses will "
-                         "start them.")
-            lab.setWordWrap(True)
-            style_text(lab, "muted2", 13)
-            layout.addWidget(lab)
-            layout.addStretch()
+            self._empty_row(
+                layout,
+                "Quiet around the league — no ongoing media narratives "
+                "or coach-reporter feuds right now. Slumps, "
+                "controversies and heated losses will start them, "
+                "and these are the likely subjects.")
             return
+        if narratives:
+            layout.addWidget(bar_panel(
+                "Storyline heat",
+                [(n["title"][:48] or n["kind_label"], n["heat"], 100,
+                  f"{n['heat']:.0f}") for n in narratives[:8]],
+                team_accent(self.game)))
         if narratives:
             h = QLabel("ONGOING STORYLINES")
             h.setObjectName("section-header")
@@ -1130,13 +1241,13 @@ class NewsScreen(BaseScreen):
         self._tabs.setTabText(
             3, f"Fines ({len(fines)})" if fines else "Fines")
         if not fines:
-            lab = QLabel("No fines this season — player outbursts and "
-                         "skipped media availabilities land here, with a "
-                         "running season total.")
-            lab.setWordWrap(True)
-            style_text(lab, "muted2", 13)
-            layout.addWidget(lab)
-            layout.addStretch()
+            self._empty_row(
+                layout,
+                "No fines this season — player outbursts and skipped "
+                "media availabilities land here, with a running "
+                "season total.",
+                people_title="Staying out of trouble",
+                badge="CLEAN SHEET")
             return
         summary = QLabel(f"Season total  ${total:,}")
         style_text(summary, None, 16, "bold")
@@ -1145,6 +1256,12 @@ class NewsScreen(BaseScreen):
                      "handed down")
         style_text(cnt, "muted", 12)
         layout.addWidget(cnt)
+        top_fine = max((f["amount"] for f in fines), default=1) or 1
+        layout.addWidget(bar_panel(
+            "Biggest fines",
+            [(f["name"], f["amount"], top_fine, f"${f['amount']:,}")
+             for f in sorted(fines, key=lambda x: -x["amount"])[:8]],
+            team_accent(self.game)))
         for f in fines:
             card = QFrame()
             card.setFrameShape(QFrame.StyledPanel)
@@ -1208,12 +1325,13 @@ class NewsScreen(BaseScreen):
                 style_text(rule, "border_strong")
                 layout.addWidget(rule)
         if not teams:
-            lab = QLabel("No fan data — fan sentiment per team will appear "
-                         "here once the season is underway.")
-            lab.setWordWrap(True)
-            style_text(lab, "muted2", 13)
-            layout.addWidget(lab)
-            layout.addStretch()
+            if not pb:
+                self._empty_row(
+                    layout,
+                    "No fan data — fan sentiment per team will appear "
+                    "here once the season is underway.")
+            else:
+                layout.addStretch()
             return
         # summary pills
         order = ['Electric', 'Happy', 'Content', 'Restless', 'Disgruntled',

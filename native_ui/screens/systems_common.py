@@ -70,8 +70,8 @@ def pos_short(p):
     PlayerPosition values are already short ("C", "LW", "RW", "LD", "RD",
     "D", "G"); str() fallback only for plain-string positions.
     """
-    pos = _attr(p, "primary_position") or _attr(p, "position")
-    return str(getattr(pos, "value", pos) or "?")
+    from .base import player_pos
+    return player_pos(p)
 
 
 def heat_band(intensity):

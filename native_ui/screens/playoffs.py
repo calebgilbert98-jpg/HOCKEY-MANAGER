@@ -15,7 +15,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen, clear_layout, left_click
+from .base import (BaseScreen, bar_panel, clear_layout, left_click,
+                   people_panel, soul_hero, team_accent, user_team, _ovr)
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -275,6 +276,161 @@ def _series_detail(game, series_id):
         return {"found": False}
 
 
+
+# Real bracket flow (playoff_system): R1 -> R2 -> division_finals
+# (the two conference finals) -> Cup. 'conference_finals' is legacy.
+PATH_ORDER = ["wild_card", "division_semifinals", "division_finals",
+              "stanley_cup_final"]
+
+
+def _team_strength(team):
+    """Roster strength for projection picks: top-18 skater OVR avg
+    blended with the top goalie. 0 when unknown."""
+    def ovr(pl):
+        try:
+            fn = getattr(pl, "overall_rating", None)
+            if callable(fn) and fn():
+                return int(fn())
+        except Exception:
+            pass
+        try:
+            return int(getattr(pl, "overall", 0) or 0)
+        except Exception:
+            return 0
+    roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
+                       [], context="playoffs/_team_strength") or []
+    skaters, goalies = [], []
+    for pl in roster:
+        pos = safe_call(lambda: getattr(pl, "primary_position", ""),
+                        "", context="playoffs/_team_strength")
+        raw = str(getattr(pos, "value", pos) or "").upper()
+        (goalies if "GOALIE" in raw or raw == "G" else skaters).append(ovr(pl))
+    if not skaters:
+        return 0.0
+    skaters.sort(reverse=True)
+    top = skaters[:18]
+    strength = sum(top) / len(top)
+    if goalies:
+        strength = 0.85 * strength + 0.15 * max(goalies)
+    return strength
+
+
+def projected_path(game, rounds, projected=True):
+    """Later-round placeholder columns + projected finalists/Cup pick.
+
+    rounds: payload rounds [{key,label,series:[dict]}]. Returns
+    (placeholder_rounds, finalists, cup_pick) where each placeholder
+    card is {a, b, pick} with a/b = 'Winner X / Y' slot labels and
+    pick = projected winner abbr (projection mode only). Pairing
+    follows the fixed bracket: consecutive series within a
+    conference feed the next round (no reseeding)."""
+    by_key = {r["key"]: r for r in rounds}
+    gm = _resolve_gm(game)
+    league = safe_call(lambda: getattr(gm, "league", None),
+                       context="playoffs/projected_path")
+    if league is None:
+        league = safe_call(lambda: getattr(game, "league", None),
+                           context="playoffs/projected_path")
+    teams = {}
+    for t in (safe_call(lambda: list(getattr(league, "teams", None)
+                                     or []), [],
+                        context="playoffs/projected_path") or []):
+        name = safe_call(lambda: getattr(t, "team_name", ""), "",
+                         context="playoffs/projected_path")
+        if name:
+            teams[name] = t
+    strength = {name: _team_strength(t) for name, t in teams.items()}
+
+    def slot_of(series):
+        """One series -> slot {label, pick_abbr, pick_name, conf}."""
+        if series.get("complete") and series.get("winner"):
+            pick_abbr = series["winner"]
+            pick_name = (series["team1_name"]
+                         if pick_abbr == series["team1"]
+                         else series["team2_name"])
+        elif projected:
+            s1 = strength.get(series["team1_name"], 0)
+            s2 = strength.get(series["team2_name"], 0)
+            if s1 >= s2:
+                pick_abbr, pick_name = series["team1"], series["team1_name"]
+            else:
+                pick_abbr, pick_name = series["team2"], series["team2_name"]
+        else:
+            pick_abbr, pick_name = None, None
+        team = teams.get(series["team1_name"])
+        conf = safe_call(lambda: getattr(team, "conference", ""), "",
+                         context="playoffs/projected_path") if team else ""
+        return {"label": f"Winner {series['team1']} / {series['team2']}",
+                "pick": pick_abbr, "pick_name": pick_name, "conf": conf or ""}
+
+    placeholders, finalists, cup_pick = [], [], None
+    slots = None
+    for key in PATH_ORDER:
+        series = (by_key.get(key) or {}).get("series") or []
+        if series:
+            slots = [slot_of(x) for x in series]
+            if key == "division_finals":
+                # Conference finalists = the four teams in the round.
+                finalists = [x["team1_name"] for x in series] + \
+                    [x["team2_name"] for x in series]
+            if key == "stanley_cup_final" and slots:
+                cup_pick = slots[0]["pick_name"]
+            continue
+        if not slots or len(slots) < 2:
+            continue
+        if key == "division_finals":
+            finalists = [x["pick_name"] for x in slots if x["pick_name"]]
+        # Pair consecutive slots within each conference (East, West,
+        # then unknown), fixed bracket order.
+        groups = {}
+        for sl in slots:
+            groups.setdefault(sl["conf"], []).append(sl)
+        ordered = []
+        for conf in ("Eastern", "Western"):
+            ordered += groups.pop(conf, [])
+        for conf in sorted(groups):
+            ordered += groups[conf]
+        # Re-pair per conference, not across the East/West seam.
+        cards, next_slots = [], []
+        conf_groups = {}
+        for sl in ordered:
+            conf_groups.setdefault(sl["conf"], []).append(sl)
+        if key == "stanley_cup_final":
+            seq = [ordered]  # East champion vs West champion
+        else:
+            seq = []
+            for conf in ("Eastern", "Western"):
+                if conf in conf_groups:
+                    seq.append(conf_groups.pop(conf))
+            seq += [conf_groups[c] for c in sorted(conf_groups)]
+        for grp in seq:
+            for i in range(0, len(grp) - 1, 2):
+                a, b = grp[i], grp[i + 1]
+                pick = pick_name = None
+                if projected and a["pick_name"] and b["pick_name"]:
+                    if strength.get(a["pick_name"], 0) >= \
+                            strength.get(b["pick_name"], 0):
+                        pick, pick_name = a["pick"], a["pick_name"]
+                    else:
+                        pick, pick_name = b["pick"], b["pick_name"]
+                cards.append({"a": a["label"], "b": b["label"],
+                              "pick": pick})
+                next_slots.append({
+                    "label": (f"Winner {a['pick']} / {b['pick']}"
+                              if a["pick"] and b["pick"] else
+                              "Winner of previous round"),
+                    "pick": pick, "pick_name": pick_name,
+                    "conf": a["conf"]})
+        if cards:
+            placeholders.append({
+                "key": key, "label": ROUND_LABELS.get(key, key),
+                "cards": cards})
+        slots = next_slots
+        if key == "stanley_cup_final" and slots:
+            cup_pick = slots[0]["pick_name"]
+    return placeholders, finalists, cup_pick
+
+
 # ----------------------------------------------------------------------
 # Series detail dialog
 # ----------------------------------------------------------------------
@@ -360,6 +516,14 @@ class SeriesDetailDialog(QDialog):
                 style_text(x, "muted2", 14, 800)
                 tl.addWidget(x)
         self._body.addWidget(tape)
+        self._body.addWidget(bar_panel(
+            "Tale of the tape — goals",
+            [(f"{t['abbr']} goals for", t["gf"],
+              max(1, t1["gf"], t2["gf"]), str(t["gf"]))
+             for t in (t1, t2)]
+            + [(f"{t['abbr']} goals against", t["ga"],
+                max(1, t1["ga"], t2["ga"]), str(t["ga"]))
+               for t in (t1, t2)], team_accent(self.game)))
         if d["projected"]:
             note = QLabel("Tale of the tape (regular season). Projection "
                           "only — the real series starts at 0–0.")
@@ -398,6 +562,12 @@ class SeriesDetailDialog(QDialog):
             self._body.addWidget(
                 self._section_label("Players to watch (playoff scoring)"))
             ptw = d["players_to_watch"]
+            self._body.addWidget(bar_panel(
+                "Playoff scoring race",
+                [(f"{x['name']} ({x['team']})", x["pts"],
+                  max(1, max(y["pts"] for y in ptw)),
+                  f"{x['pts']} pts") for x in ptw],
+                team_accent(self.game)))
             tbl = QTableWidget(len(ptw), 3)
             tbl.setHorizontalHeaderLabels(["Team", "Player", "Pts (G, A)"])
             tbl.horizontalHeader().setSectionResizeMode(
@@ -448,6 +618,10 @@ class PlayoffsScreen(BaseScreen):
     title = "Playoffs"
 
     def _build_body(self):
+        self._hero_host = QWidget()
+        self._hero_lay = QVBoxLayout(self._hero_host)
+        self._hero_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._hero_host)
         self._status = QLabel("Stanley Cup Playoffs")
         style_text(self._status, "muted2", 14, 600)
         self._layout.addWidget(self._status)
@@ -480,28 +654,95 @@ class PlayoffsScreen(BaseScreen):
         self._scroll.setWidget(inner)
         self._layout.addWidget(self._scroll, 1)
 
-        # Empty state
-        self._empty_wrap = QFrame()
-        self._empty_wrap.setObjectName("tile")
-        el = QVBoxLayout(self._empty_wrap)
-        el.setContentsMargins(24, 32, 24, 32)
-        icon = QLabel("🏆")
-        style_text(icon, None, 42)
-        icon.setAlignment(Qt.AlignCenter)
-        el.addWidget(icon)
-        h = QLabel("Playoffs begin in April")
-        style_text(h, "text_strong", 18, 800)
-        h.setAlignment(Qt.AlignCenter)
-        el.addWidget(h)
-        p = QLabel("The bracket appears here once the regular season wraps up "
-                   "and the playoff field is set.")
-        style_text(p, "muted2", 13)
-        p.setAlignment(Qt.AlignCenter)
-        p.setWordWrap(True)
-        el.addWidget(p)
+        # Empty state: filled in _render_empty with real people/bars
+        # (your core + league strength), never a trophy and a void.
+        self._empty_wrap = QWidget()
+        self._empty_lay = QVBoxLayout(self._empty_wrap)
+        self._empty_lay.setContentsMargins(0, 0, 0, 0)
         self._empty_wrap.hide()
         self._layout.addWidget(self._empty_wrap)
         self._layout.addStretch()
+
+    def _league_teams(self):
+        gm = _resolve_gm(self.game)
+        league = getattr(gm, "league", None) or getattr(
+            self.game, "league", None)
+        return list(getattr(league, "teams", []) or [])
+
+    def _refresh_hero(self, data, rounds, cup_pick=None):
+        accent = team_accent(self.game)
+        team = user_team(self.game)
+        tname = getattr(team, "team_name", "") if team else ""
+        series = [s for r in rounds for s in r.get("series", [])]
+        live = sum(1 for s in series if not s.get("complete"))
+        done = sum(1 for s in series if s.get("complete"))
+        mine = [s for s in series
+                if tname in (s.get("team1_name"), s.get("team2_name"))]
+        w = getattr(team, "wins", 0) or 0
+        l = getattr(team, "losses", 0) or 0
+        otl = getattr(team, "ot_losses", 0) or 0
+        if data.get("champion"):
+            title = f"🏆 {data.get('champion_name') or data['champion']}"
+            story = "Stanley Cup champions. The bracket below is final."
+        elif mine:
+            s = mine[0]
+            opp = (s["team2_name"] if s["team1_name"] == tname
+                   else s["team1_name"])
+            title = "The road to the Cup"
+            story = (f"{tname} vs {opp} — series at "
+                     f"{s['team1_wins']}–{s['team2_wins']}"
+                     + (" (projected pairing)." if data.get(
+                         "is_projection") else "."))
+        elif data.get("is_projection"):
+            title = "The road to the Cup"
+            story = ("Projected from current standings — the real "
+                     "bracket locks in when the regular season ends.")
+        else:
+            title = "The road to the Cup"
+            story = ("Playoffs begin in April. Until the field is "
+                     "set, this is who would have to carry you there.")
+        clear_layout(self._hero_lay)
+        self._hero_lay.addWidget(soul_hero(
+            title, story,
+            [("Round", data.get("current_round") or
+              ("Projection" if data.get("is_projection")
+               else "Not started")),
+             ("Series live", live), ("Series decided", done),
+             ("Your record", f"{w}-{l}-{otl}"),
+             ("Cup pick" if cup_pick else "Your strength",
+              cup_pick or (f"{_team_strength(team):.0f}"
+                           if team else "—"))], accent))
+
+    def _render_empty(self, data):
+        accent = team_accent(self.game)
+        team = user_team(self.game)
+        from native_ui.team_colors import colors
+        colours = colors(getattr(team, "team_name", "") if team else "")
+        roster = sorted(list(getattr(team, "roster", []) or []),
+                        key=_ovr, reverse=True)
+        ranked = sorted(self._league_teams(), key=_team_strength,
+                        reverse=True)[:8]
+        top = max((_team_strength(t) for t in ranked), default=1) or 1
+        clear_layout(self._empty_lay)
+        row = QHBoxLayout(); row.setSpacing(8)
+        row.addWidget(people_panel(
+            "Who carries you there",
+            [(pl, "CORE") for pl in roster[:7]], accent,
+            team_colours=colours, team=team,
+            on_click=lambda pl: self.main_window.show_player(pl)
+            if getattr(self, "main_window", None) else None,
+            empty="Playoffs begin in April — no roster loaded yet."),
+            1)
+        if ranked:
+            row.addWidget(bar_panel(
+                "League strength (top-18 OVR + goalie)",
+                [(getattr(t, "team_name", "?")
+                  + (" ◀ you" if t is team else ""),
+                  _team_strength(t), top,
+                  f"{_team_strength(t):.0f}") for t in ranked],
+                accent), 1)
+        self._empty_lay.addLayout(row)
+        self._refresh_hero(data, [])
 
     # -- data ---------------------------------------------------------
 
@@ -548,6 +789,7 @@ class PlayoffsScreen(BaseScreen):
             self._empty_wrap.show()
             self._proj_banner.hide()
             self._status.setText("Not yet started")
+            self._render_empty(data)
             return
 
         if not started and is_projection:
@@ -564,6 +806,7 @@ class PlayoffsScreen(BaseScreen):
                 self._scroll.hide()
                 self._empty_wrap.show()
                 self._proj_banner.hide()
+                self._render_empty(data)
                 return
 
         self._empty_wrap.hide()
@@ -573,7 +816,96 @@ class PlayoffsScreen(BaseScreen):
                 continue
             col = self._round_col(rnd, data)
             self._bracket_layout.addWidget(col)
+        # Later rounds not yet populated: fixed-bracket placeholders
+        # (+ projected finalists/Cup pick in projection mode) so the
+        # bracket reads as a full path, not one column and a void.
+        try:
+            placeholders, finalists, cup_pick = projected_path(
+                self.game, rounds, projected=bool(is_projection))
+        except Exception as e:
+            print(f"[playoffs] projected path failed: {e}")
+            placeholders, finalists, cup_pick = [], [], None
+        for ph in placeholders:
+            self._bracket_layout.addWidget(
+                self._placeholder_col(ph, bool(is_projection)))
+        if is_projection and (finalists or cup_pick):
+            self._bracket_layout.addWidget(
+                self._cup_pick_col(finalists, cup_pick))
         self._bracket_layout.addStretch()
+        self._refresh_hero(data, rounds, cup_pick)
+
+    def _placeholder_col(self, ph, projected):
+        col = QFrame()
+        cl = QVBoxLayout(col)
+        cl.setSpacing(10)
+        cl.setAlignment(Qt.AlignTop)
+        title = QLabel(ph["label"].upper()
+                       + (" (PROJECTED)" if projected else " (TBD)"))
+        style_text(title, "muted2", 14, 800)
+        title.setAlignment(Qt.AlignCenter)
+        cl.addWidget(title)
+        for card_data in ph["cards"]:
+            card = QFrame()
+            card.setObjectName("tile")
+            card.setMinimumWidth(300)
+            lay = QVBoxLayout(card)
+            lay.setContentsMargins(14, 10, 14, 10)
+            lay.setSpacing(6)
+            for side in ("a", "b"):
+                lbl = QLabel(card_data[side])
+                style_text(lbl, "muted2", 14, 600)
+                lbl.setWordWrap(True)
+                lay.addWidget(lbl)
+                if side == "a":
+                    vs = QLabel("vs")
+                    style_text(vs, "faint", 12, 700)
+                    lay.addWidget(vs)
+            if projected and card_data.get("pick"):
+                pick = QLabel(f"Projected: {card_data['pick']}")
+                style_text(pick, "gold", 12, 700)
+                lay.addWidget(pick)
+            cl.addWidget(card)
+        cl.addStretch()
+        return col
+
+    def _cup_pick_col(self, finalists, cup_pick):
+        col = QFrame()
+        cl = QVBoxLayout(col)
+        cl.setSpacing(10)
+        cl.setAlignment(Qt.AlignTop)
+        title = QLabel("STANLEY CUP (PROJECTED)")
+        style_text(title, "gold", 14, 800)
+        title.setAlignment(Qt.AlignCenter)
+        cl.addWidget(title)
+        card = QFrame()
+        card.setObjectName("tile")
+        card.setMinimumWidth(300)
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(6)
+        trophy = QLabel("🏆")
+        style_text(trophy, None, 32)
+        trophy.setAlignment(Qt.AlignCenter)
+        lay.addWidget(trophy)
+        if finalists:
+            fin = QLabel("Projected conference finalists:\n"
+                         + "\n".join(f"• {n}" for n in finalists))
+            style_text(fin, "text_strong", 13)
+            fin.setWordWrap(True)
+            lay.addWidget(fin)
+        if cup_pick:
+            pick = QLabel(f"Projected Cup pick:\n{cup_pick}")
+            style_text(pick, "gold", 15, 800)
+            pick.setWordWrap(True)
+            lay.addWidget(pick)
+        note = QLabel("Projection by roster strength (top-18 skater "
+                      "OVR + top goalie) — not a result.")
+        style_text(note, "muted2", 12)
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        cl.addWidget(card)
+        cl.addStretch()
+        return col
 
     def _round_col(self, rnd, data):
         col = QFrame()
@@ -595,7 +927,13 @@ class PlayoffsScreen(BaseScreen):
     def _series_card(self, s):
         card = QFrame()
         card.setObjectName("tile")
-        card.setMinimumWidth(230)
+        card.setMinimumWidth(300)
+        team = user_team(self.game)
+        tname = getattr(team, "team_name", "") if team else ""
+        if tname and tname in (s.get("team1_name"), s.get("team2_name")):
+            card.setStyleSheet(
+                "QFrame#tile { border-left: 5px solid %s; }"
+                % team_accent(self.game))
         card.setCursor(Qt.PointingHandCursor)
         cl = QVBoxLayout(card)
         cl.setContentsMargins(14, 10, 14, 10)
@@ -636,7 +974,7 @@ class PlayoffsScreen(BaseScreen):
                     dim=False):
         row = QHBoxLayout()
         row.setSpacing(8)
-        name = QLabel(abbr)
+        name = QLabel(f"{abbr}  {full_name}" if full_name else abbr)
         name.setToolTip(full_name)
         name.setStyleSheet(
             "color: %s; font-size: 15px; font-weight: %s;" %
@@ -648,6 +986,9 @@ class PlayoffsScreen(BaseScreen):
             "color: %s; font-size: 12px; font-weight: 700;" %
             (TOKENS["gold"] if winner else TOKENS["good"]))
         row.addWidget(badge)
+        pips = QLabel("●" * int(wins or 0) + "○" * max(0, 4 - int(wins or 0)))
+        style_text(pips, "gold" if winner else "muted2", 11, 700)
+        row.addWidget(pips)
         w = QLabel(str(wins))
         style_text(w, "text_strong", 18, 800)
         row.addWidget(w)

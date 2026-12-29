@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QLabel, QFrame, QVBoxLayout, QHBoxLayout,
                                QTableWidget, QTableWidgetItem, QHeaderView)
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen
+from .base import BaseScreen, make_table, decorate_player_row
 from .systems_common import (user_team, league_of, today_of, tone_color,
                              explainer_label, section_title, no_game_label,
                              clear_layout, pos_short, player_name,
@@ -115,14 +115,10 @@ class SystemsConditionScreen(BaseScreen):
             "pool. Injury risk = engine multiplier right now "
             "(1.00 = fresh)."))
 
-        table = QTableWidget(len(rows), 7)
-        table.setHorizontalHeaderLabels(
-            ["PLAYER", "POS", "COND", "TIER", "ENERGY", "RISK", "LAST TOI"])
-        table.verticalHeader().setVisible(False)
-        table.setAlternatingRowColors(True)
-        table.setSelectionBehavior(QTableWidget.SelectRows)
-        table.setEditTriggers(QTableWidget.NoEditTriggers)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        table = make_table(
+            ["PLAYER", "POS", "COND", "TIER", "ENERGY", "RISK", "LAST TOI"],
+            [248, 56, 72, 110, 84, 72, 92], sortable=False)
+        table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             tier_item = QTableWidgetItem(r["tier"])
             tier_item.setForeground(QColor(tone_color(r["tone"])))
@@ -134,6 +130,8 @@ class SystemsConditionScreen(BaseScreen):
                     table.setItem(i, j, tier_item)
                 else:
                     table.setItem(i, j, QTableWidgetItem(v))
+        for i in range(len(rows)):
+            decorate_player_row(table, i, None, None, 1)
         table.setMinimumHeight(min(440, 30 + 26 * max(len(rows), 1)))
         content.addWidget(table)
         content.addStretch()

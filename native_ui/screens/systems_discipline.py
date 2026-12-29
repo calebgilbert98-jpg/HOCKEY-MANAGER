@@ -100,7 +100,8 @@ class SystemsDisciplineScreen(BaseScreen):
             if not active:
                 from .base import empty_state_panels
                 content.addWidget(empty_state_panels(
-                    self.game, "Clean sheet league-wide. Club at a glance:"))
+                    self.game, "Clean sheet league-wide.",
+                    context="discipline"))
         for h in hist:
             card = QFrame()
             card.setObjectName("tile")

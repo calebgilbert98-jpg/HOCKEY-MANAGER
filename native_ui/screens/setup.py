@@ -230,6 +230,32 @@ class _RinkAccent(QFrame):
         p.end()
 
 
+def _save_off_ui_thread(save_manager, filename):
+    """Run the initial career save off the UI thread, pumping events
+    so the overlay's spinner/elapsed/indeterminate bar stay alive.
+    The overlay covers the screen and Cancel is disabled during
+    Saving, so nothing else can touch game state meanwhile (the
+    autosave thread already saves this way). Returns save_game's
+    bool; re-raises its exception on this thread."""
+    import threading
+    box = {}
+
+    def _run():
+        try:
+            box["ok"] = bool(save_manager.save_game(filename))
+        except Exception as e:  # surfaced below, same as inline save
+            box["err"] = e
+
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    while t.is_alive():
+        QApplication.processEvents()
+        t.join(0.03)
+    if "err" in box:
+        raise box["err"]
+    return box.get("ok", False)
+
+
 class CareerProgressOverlay(QFrame):
     STAGES = ["Generating league database", "Setting up your team",
               "Starting game", "Simulating to start date",
@@ -443,9 +469,19 @@ class CareerProgressOverlay(QFrame):
 
     def set_progress(self, pct, stage, detail=""):
         self._value = self._overall_value(pct, stage)
-        self._bar.setRange(0, 100)
-        self._bar.setValue(self._value)
-        self._bar.setFormat(f"{self._value}%")
+        if str(stage or "").startswith("Saving") and pct is None:
+            # The save is one monolithic write with no measurable
+            # fraction: a determinate bar sat frozen at the 94%
+            # stage floor for the whole write (stall lie). Claim
+            # no percent -- indeterminate bar + elapsed clock,
+            # which keep moving because the write runs off the UI
+            # thread (see _save_off_ui_thread).
+            self._bar.setRange(0, 0)
+            self._bar.setFormat("Saving…")
+        else:
+            self._bar.setRange(0, 100)
+            self._bar.setValue(self._value)
+            self._bar.setFormat(f"{self._value}%")
         self._stage.setText(str(stage or ""))
         self._detail.setText(str(detail or ""))
         # Saving stage: the write must finish -- Cancel disables
@@ -1970,9 +2006,11 @@ class SetupScreen(BaseScreen):
             _up.apply_pack_to_game(self.game, pack, team_name, gm_name,
                                    fog_of_war=self._opt_fog.isChecked())
             try:
-                from native_ui.screens.lines import auto_populate_team_lines
-                auto_populate_team_lines(
-                    getattr(self.game, "user_team", None))
+                from roster_limits import ensure_all_teams_lines
+                ensure_all_teams_lines(
+                    getattr(getattr(self.game, "league", None),
+                            "teams", None) or
+                    [getattr(self.game, "user_team", None)])
             except Exception as e:
                 print(f"[setup] pack auto-populate lines failed: {e}")
             # Same lane-J persist as a normal career: save immediately
@@ -1984,7 +2022,7 @@ class SetupScreen(BaseScreen):
                 sm = getattr(self.game, "save_manager", None)
                 if sm is not None and getattr(self.game, "user_team", None):
                     _tname = self.game.user_team.team_name.replace(" ", "_")
-                    sm.save_game(f"{_tname}_career.hm")
+                    _save_off_ui_thread(sm, f"{_tname}_career.hm")
             except Exception as e:
                 print(f"[setup] pack initial save failed: {e}")
         except Exception as e:
@@ -2256,9 +2294,11 @@ class SetupScreen(BaseScreen):
             # not land on four empty lines (blind-lane quit point).
             # No-op if the engine already set a lineup.
             try:
-                from native_ui.screens.lines import auto_populate_team_lines
-                auto_populate_team_lines(
-                    getattr(self.game, "user_team", None))
+                from roster_limits import ensure_all_teams_lines
+                ensure_all_teams_lines(
+                    getattr(getattr(self.game, "league", None),
+                            "teams", None) or
+                    [getattr(self.game, "user_team", None)])
             except Exception as e:
                 print(f"[setup] auto-populate lines failed: {e}")
             # Season start date: NEVER teleport current_date (that
@@ -2296,7 +2336,7 @@ class SetupScreen(BaseScreen):
                 sm = getattr(self.game, "save_manager", None)
                 if sm is not None and getattr(self.game, "user_team", None):
                     _tname = self.game.user_team.team_name.replace(" ", "_")
-                    if sm.save_game(f"{_tname}_career.hm"):
+                    if _save_off_ui_thread(sm, f"{_tname}_career.hm"):
                         print(f"[setup] initial career save: "
                               f"{_tname}_career.hm")
                     else:

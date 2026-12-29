@@ -50,8 +50,11 @@ class RinkWidget(QWidget):
         p.setPen(QPen(QColor(TOKENS["danger"]), 3))
         p.drawLine(w // 2, margin, w // 2, h - margin)
         p.setPen(QPen(QColor(TOKENS["accent"]), 2))
-        p.drawLine(w // 4, margin, w // 4, h - margin)
-        p.drawLine(3 * w // 4, margin, 3 * w // 4, h - margin)
+        # Blue lines at 75/125 ft of 200 (3/8 and 5/8), not quarters.
+        p.drawLine(margin + 3 * (w - 2 * margin) // 8, margin,
+                   margin + 3 * (w - 2 * margin) // 8, h - margin)
+        p.drawLine(margin + 5 * (w - 2 * margin) // 8, margin,
+                   margin + 5 * (w - 2 * margin) // 8, h - margin)
 
         # Center circle
         p.setPen(QPen(QColor(TOKENS["accent"]), 2))

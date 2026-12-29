@@ -12,12 +12,13 @@ record_manager, advanced_metrics, awards_race.
 
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
-    QMessageBox, QPushButton, QScrollArea, QSpinBox, QTableWidget,
-    QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QHeaderView, QMessageBox, QPushButton, QScrollArea, QSpinBox,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer
 
-from .base import BaseScreen, SortItem, clear_layout
+from .base import (BaseScreen, SortItem, clear_layout, soul_hero,
+                   people_panel, bar_panel, team_accent, user_team)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
@@ -83,7 +84,8 @@ def _is_goalie(p):
         key = str(pname)
         hit = _GOALIE_CACHE.get(key)
         if hit is None:
-            hit = "GOALIE" in key.upper()
+            from position_utils import is_goalie as _shared_is_goalie
+            hit = _shared_is_goalie(p)
             if len(_GOALIE_CACHE) > 64:
                 _GOALIE_CACHE.clear()
             _GOALIE_CACHE[key] = hit
@@ -301,6 +303,140 @@ AWARDS = ["hart", "ted_lindsay", "art_ross", "rocket", "norris", "selke",
           "byng", "calder", "vezina", "jennings", "adams"]
 
 
+def fit_table_weights(table, weights):
+    """Fill the table viewport exactly, split by `weights`.
+
+    Tour-2 lane 1: stretch-last-section made Value ~1300px while
+    Holder truncated, and BaseScreen._fit_tables caps left other
+    tables squeezed into the left half. Explicit weights + the
+    _keep_stretch flag (which _fit_tables respects) keep Category/
+    Holder/Player readable, numeric columns right-sized, and the
+    table full-width. Re-applied deferred (layout settled) and on
+    screen resize via StatsScreen.resizeEvent."""
+    weights = [float(w) for w in weights]
+    table._keep_stretch = True
+    table._lane1_weights = weights
+    hdr = table.horizontalHeader()
+    hdr.setStretchLastSection(False)
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    for c in range(min(len(weights), table.columnCount())):
+        hdr.setSectionResizeMode(c, QHeaderView.Interactive)
+
+    def _apply(t=table, ws=weights):
+        try:
+            vp = t.viewport().width()
+            if vp < 200 or t.columnCount() != len(ws):
+                return
+            total = sum(ws) or 1.0
+            widths = [max(36, int(vp * w / total)) for w in ws]
+            widths[-1] += vp - sum(widths)
+            for c, w in enumerate(widths):
+                t.setColumnWidth(c, w)
+        except RuntimeError:
+            pass  # table rebuilt/deleted before the deferred fit
+
+    _apply()
+    QTimer.singleShot(0, _apply)
+    # Layout can settle after the deferred fit (team screen's scroll
+    # host first sizes tables to ~640px, then expands to full width
+    # with no screen resize) -- refit on the table's own resizes.
+    if getattr(table, "_lane1_fitter", None) is None:
+        fitter = _TableFitter(table)
+        table._lane1_fitter = fitter
+        table.installEventFilter(fitter)
+    return table
+
+
+class _TableFitter(QObject):
+    """Refits a weighted table whenever its own width changes."""
+
+    def __init__(self, table):
+        super().__init__(table)
+        self._table = table
+        self._last_w = 0
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Resize:
+            w = self._table.viewport().width()
+            if abs(w - self._last_w) >= 4:
+                self._last_w = w
+                ws = getattr(self._table, "_lane1_weights", None)
+                if ws:
+                    # Deferred: column changes during a resize event
+                    # can recurse into layout.
+                    QTimer.singleShot(
+                        0, lambda: fit_table_weights(self._table, ws))
+        return False
+
+
+def _prior_line(p):
+    """Last-season stat dict or None (prior_season_stats seeded at
+    generation, else newest season_history summed across stints --
+    same contract as team.py's preseason leaders)."""
+    st = getattr(p, "prior_season_stats", None)
+    if st is not None and int(getattr(st, "games_played", 0) or 0) > 0:
+        sv = int(getattr(st, "saves", 0) or 0)
+        sa = int(getattr(st, "shots_against", 0) or 0)
+        return {"gp": int(st.games_played),
+                "g": int(getattr(st, "goals", 0) or 0),
+                "a": int(getattr(st, "assists", 0) or 0),
+                "pm": int(getattr(st, "plus_minus", 0) or 0),
+                "pim": int(getattr(st, "penalties_in_minutes", 0)
+                           or getattr(st, "penalty_minutes", 0) or 0),
+                "w": int(getattr(st, "wins", 0) or 0),
+                "sv_pct": round(float(getattr(st, "save_percentage", 0)
+                                      or (sv / sa if sa else 0)), 3),
+                "gaa": round(float(getattr(st, "goals_against_avg", 0)
+                                   or 0), 2),
+                "so": int(getattr(st, "shutouts", 0) or 0)}
+    hist = [h for h in (getattr(p, "season_history", None) or [])
+            if isinstance(h, dict) and h.get("season") is not None]
+    if not hist:
+        return None
+    newest = max(h["season"] for h in hist)
+    rows = [h for h in hist if h["season"] == newest]
+    gp = sum(int(h.get("gp", 0) or 0) for h in rows)
+    if gp <= 0:
+        return None
+    sv = sum(int(h.get("sv", 0) or 0) for h in rows)
+    sa = sum(int(h.get("sa", 0) or 0) for h in rows)
+    return {"gp": gp,
+            "g": sum(int(h.get("g", 0) or 0) for h in rows),
+            "a": sum(int(h.get("a", 0) or 0) for h in rows),
+            "pm": sum(int(h.get("pm", 0) or 0) for h in rows),
+            "pim": sum(int(h.get("pim", 0) or 0) for h in rows),
+            "w": sum(int(h.get("w", 0) or 0) for h in rows),
+            "sv_pct": round(sv / sa, 3) if sa else 0.0,
+            "gaa": 0.0,
+            "so": sum(int(h.get("so", 0) or 0) for h in rows)}
+
+
+def last_season_leaders(pairs):
+    """(scorers, goal_leaders, goalies) leader-row dicts from
+    last-season lines -- the preseason NHL Leaders content instead
+    of three empty GP/G/A tables. Goalies need a real workload
+    (>=10 GP, SV% recorded) so a 1-game cameo can't top the list."""
+    skaters, goalies = [], []
+    for p, tname in pairs:
+        ln = _prior_line(p)
+        if not ln:
+            continue
+        row = {"player": p,
+               "name": getattr(p, "full_name", "?") or "?",
+               "team": tname,
+               "pos": _clean_position(getattr(p, "primary_position", "")),
+               "pts": ln["g"] + ln["a"], **ln}
+        (goalies if _is_goalie(p) else skaters).append(row)
+    scorers = sorted(skaters, key=lambda r: (-r["pts"], -r["g"],
+                                             -r["a"], r["name"]))[:10]
+    goals = sorted(skaters, key=lambda r: (-r["g"], -r["a"],
+                                           -r["pts"], r["name"]))[:5]
+    goalie_leaders = sorted(
+        [r for r in goalies if r["gp"] >= 10 and r["sv_pct"] > 0],
+        key=lambda r: (-r["sv_pct"], r["gaa"], r["name"]))[:5]
+    return scorers, goals, goalie_leaders
+
+
 # ---------------------------------------------------------------------------
 # screen
 # ---------------------------------------------------------------------------
@@ -364,10 +500,10 @@ class StatsScreen(BaseScreen):
         t.setEditTriggers(QTableWidget.NoEditTriggers)
         t.setSelectionBehavior(QTableWidget.SelectRows)
         t.verticalHeader().setVisible(False)
-        t.horizontalHeader().setStretchLastSection(True)
-        # Keep headers readable when the table is empty: without a minimum,
-        # resizeColumnsToContents() collapses columns and clips labels
-        # ("Player" -> "laye").
+        t.horizontalHeader().setStretchLastSection(False)
+        # Keep headers readable when the table is empty. Column widths
+        # are set explicitly per fill via fit_table_weights (tour-2:
+        # stretch-last gave Value the whole slack, Holder truncated).
         t.horizontalHeader().setMinimumSectionSize(70)
         t.horizontalHeader().setToolTip("Click a column header to sort.")
         t.cellClicked.connect(self._on_cell_clicked)
@@ -425,11 +561,60 @@ class StatsScreen(BaseScreen):
                 getattr(self, "_empty_fp", None) != fp:
             self._empty_data = empty_state_data(self.game)
             self._empty_fp = fp
-        return empty_state_panels(self.game, text, _data=self._empty_data)
+        return empty_state_panels(self.game, text, context="stats")
+
+    # -- soul helpers (hero/people/bars, neutral + club accent) --
+    def _accent(self):
+        return team_accent(self.game)
+
+    def _colours(self):
+        try:
+            from native_ui.team_colors import colors
+            team = user_team(self.game)
+            return colors(getattr(team, "team_name", "") or "")
+        except Exception:
+            return None
+
+    def _open_player(self, player):
+        try:
+            self.main_window.show_player(player)
+        except Exception:
+            pass
+
+    def _people(self, title, entries, empty="Nobody here yet."):
+        return people_panel(title, entries, accent=self._accent(),
+                            team_colours=self._colours(),
+                            team=user_team(self.game),
+                            on_click=self._open_player, empty=empty)
+
+    def _soul_scroll(self, pg):
+        """Scrollable host so hero/people sit above full tables
+        instead of crushing them into slivers."""
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        scroll.setWidget(host)
+        pg.layout().addWidget(scroll)
+        return lay
+
+    @staticmethod
+    def _table_min(table, rows, cap=12):
+        table.setMinimumHeight(44 + max(1, min(rows, cap)) * 28)
+        return table
 
     def _on_tab_changed(self, idx):
         if idx in getattr(self, "_dirty_tabs", set()):
             self._render_tab(idx)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for t in self.findChildren(QTableWidget):
+            ws = getattr(t, "_lane1_weights", None)
+            if ws and t.isVisible():
+                fit_table_weights(t, ws)
 
     def _subkey(self, idx):
         if idx == 0:
@@ -614,7 +799,9 @@ class StatsScreen(BaseScreen):
                     raw, (int, float)) else QTableWidgetItem(txt)
                 item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 table.setItem(i, off + 1 + j, item)
-        table.resizeColumnsToContents()
+        fit_table_weights(
+            table, ([0.45] if rank_col else []) + [4.2]
+            + [1.0] * len(cols))
         table.setSortingEnabled(True)
 
     def _metrics(self, kind, p, compute):
@@ -676,6 +863,12 @@ class StatsScreen(BaseScreen):
                                if g[2] >= min_gp and g[3] > 0],
                               key=lambda r: (-r[3], r[4], r[5]))[:5]]
 
+        # Preseason: no current-season games at all -> last season's
+        # leaders, labelled, instead of three empty tables (tour-2).
+        preseason = (not skaters and not goalie_leaders and not any(
+            int(_pstat(p, "games_played") or 0) > 0 for p, _t in pairs))
+        if preseason:
+            scorers, goals, goalie_leaders = last_season_leaders(pairs)
         skater_cols = [("gp", "GP", lambda r: str(r["gp"])),
                        ("g", "G", lambda r: str(r["g"])),
                        ("a", "A", lambda r: str(r["a"])),
@@ -694,10 +887,66 @@ class StatsScreen(BaseScreen):
                                  lambda r: f"{r['sv_pct']:.3f}"),
                                 ("gaa", "GAA", lambda r: f"{r['gaa']:.2f}"),
                                 ("so", "SO", lambda r: str(r["so"]))])
-        pg.layout().addWidget(self._card("Scoring Leaders · Top 10", t1))
-        pg.layout().addWidget(self._card("Goal Leaders · Top 5", t2))
-        pg.layout().addWidget(self._card(
-            f"Save % Leaders · Min {min_gp} GP", t3))
+        suffix = " — Last Season" if preseason else ""
+        lay = self._soul_scroll(pg)
+        from native_ui.team_colors import abbr as _abbr
+        top = scorers[0] if scorers else None
+        story = ("Preseason — no games played yet, so this is last "
+                 "season's race. " if preseason else "")
+        if top:
+            story += (f"{top['name']} ({_abbr(top['team'])}) leads the "
+                      f"scoring race with {top['pts']} points")
+            if goals:
+                story += (f"; {goals[0]['name']} tops the goal list "
+                          f"at {goals[0]['g']}")
+            story += "."
+        lay.addWidget(soul_hero(
+            "NHL Leaders" + suffix, story or "No last-season ledger on this save — on-paper best below.",
+            [("Points leader", top["pts"] if top else "—"),
+             ("Goals leader", goals[0]["g"] if goals else "—"),
+             ("Best SV%", f"{goalie_leaders[0]['sv_pct']:.3f}"
+              if goalie_leaders else "—"),
+             ("Season", "Last" if preseason else "Current")],
+            self._accent()))
+        # stacked full-width: half-width people-rows h-scroll
+        prow = QVBoxLayout(); prow.setSpacing(10)
+        prow.addWidget(self._people(
+            "The scoring race — top 5",
+            [(r["player"], f"{r['pts']} PTS·{_abbr(r['team'])}")
+             for r in scorers[:5] if r.get("player") is not None],
+            "No scorers yet."))
+        if preseason and not scorers and not goalie_leaders:
+            # Save has no prior-season ledgers: on-paper best instead
+            # of empty hero/tables (labelled, never fake stats).
+            from .base import _ovr as _bovr, player_pos as _bpos
+            ranked = sorted(pairs, key=lambda pt: -_bovr(pt[0]))
+            prow.addWidget(self._people(
+                "On paper — best in the league (no last-season ledger on this save)",
+                [(pl, f"{_bovr(pl)} OVR·{_abbr(tn)}")
+                 for pl, tn in ranked[:5]],
+                "No players loaded."))
+            prow.addWidget(self._people(
+                "On paper — top goalies",
+                [(pl, f"{_bovr(pl)} OVR·{_abbr(tn)}")
+                 for pl, tn in ranked if _bpos(pl) == "G"][:3],
+                "No goalies loaded."))
+        prow.addWidget(self._people(
+            "Between the pipes — top 3",
+            [(r["player"], f"{r['sv_pct']:.3f} SV%·{_abbr(r['team'])}")
+             for r in goalie_leaders[:3] if r.get("player") is not None],
+            "No qualified goalies yet."))
+        lay.addLayout(prow)
+        lay.addWidget(self._card(
+            f"Scoring Leaders · Top 10{suffix}",
+            self._table_min(t1, len(scorers))))
+        lay.addWidget(self._card(
+            f"Goal Leaders · Top 5{suffix}",
+            self._table_min(t2, len(goals))))
+        lay.addWidget(self._card(
+            f"Save % Leaders{suffix}" if preseason else
+            f"Save % Leaders · Min {min_gp} GP",
+            self._table_min(t3, len(goalie_leaders))))
+        lay.addStretch()
 
     def _render_advanced(self, pg):
         try:
@@ -944,10 +1193,6 @@ class StatsScreen(BaseScreen):
                           lambda v: (setattr(self, "award", v),
                                      self._render_nhl()))
         pg.layout().addWidget(pills)
-        desc_lbl = QLabel(f"{name}: {desc}")
-        desc_lbl.setWordWrap(True)
-        style_text(desc_lbl, "muted")
-        pg.layout().addWidget(desc_lbl)
 
         pairs = getattr(self, "_leader_pairs", None)
         if pairs is None:
@@ -1031,9 +1276,36 @@ class StatsScreen(BaseScreen):
             t.setItem(i, 4, QTableWidgetItem(r["detail"]))
             if r["player"] is not None:
                 t._row_players[i] = r["player"]
-        t.resizeColumnsToContents()
+        fit_table_weights(t, [0.45, 3.0, 2.4, 1.0, 4.0])
         t.setSortingEnabled(True)
-        pg.layout().addWidget(self._card(f"{name} · Top 15 candidates", t))
+        lay = self._soul_scroll(pg)
+        lead = rows[0] if rows else None
+        gap = (round(rows[0]["score"] - rows[1]["score"], 1)
+               if len(rows) > 1 else "—")
+        lay.addWidget(soul_hero(
+            f"{name} Race",
+            (f"{desc} " if desc else "")
+            + (f"{lead['name']} leads the race"
+               + (f" for {lead['team']}." if lead["team"] else ".")
+               if lead else "No candidates yet."),
+            [("Leader score", lead["score"] if lead else "—"),
+             ("Gap to 2nd", gap), ("Candidates", len(rows))],
+            self._accent()))
+        entries = [(r["player"], f"#{r['rank']}·{r['score']}")
+                   for r in rows[:5] if r.get("player") is not None]
+        if entries:
+            lay.addWidget(self._people(
+                f"{name} frontrunners", entries))
+        elif rows:  # team awards (Jennings/Adams): bars, not people
+            lay.addWidget(bar_panel(
+                f"{name} frontrunners",
+                [(r["name"], r["score"],
+                  max((x["score"] for x in rows), default=1) or 1,
+                  str(r["score"])) for r in rows[:6]],
+                self._accent()))
+        lay.addWidget(self._card(f"{name} · Top 15 candidates",
+                                 self._table_min(t, len(rows))))
+        lay.addStretch()
 
     def _render_milestones(self, pg):
         pairs = getattr(self, "_leader_pairs", None) or \
@@ -1085,10 +1357,30 @@ class StatsScreen(BaseScreen):
                 t.setItem(i, j, it)
             if r.get("player") is not None:
                 t._row_players[i] = r["player"]
-        t.resizeColumnsToContents()
+        fit_table_weights(t, [4.2, 2.0, 1.2, 1.2, 1.4])
         t.setSortingEnabled(True)
-        pg.layout().addWidget(self._card(
-            "Milestone Watch · players closing in on career marks", t))
+        lay = self._soul_scroll(pg)
+        closest = rows[0] if rows else None
+        lay.addWidget(soul_hero(
+            "Milestone Watch",
+            (f"{closest['name']} is {closest['needed']} away from "
+             f"{closest['milestone']} — the closest mark in the league."
+             if closest else
+             "Nobody is closing in on a career mark right now."),
+            [("Closing in", len(watch)),
+             ("Closest", f"{closest['needed']} to go" if closest else "—"),
+             ("Shown", len(rows))], self._accent()))
+        if rows:
+            lay.addWidget(bar_panel(
+                "Closest to the mark",
+                [(f"{r['name']} — {r['milestone']}", r["current"],
+                  r["current"] + r["needed"],
+                  f"{r['needed']} to go") for r in rows[:6]],
+                self._accent()))
+        lay.addWidget(self._card(
+            "Milestone Watch · players closing in on career marks",
+            self._table_min(t, len(rows))))
+        lay.addStretch()
 
     # -- tab 2: AHL ------------------------------------------------------------
 
@@ -1202,7 +1494,7 @@ class StatsScreen(BaseScreen):
             for c, val in enumerate(vals):
                 t.setItem(i, c, SortItem(val, int(val))
                           if c != 1 else QTableWidgetItem(val))
-        t.resizeColumnsToContents()
+        fit_table_weights(t, [0.45, 3.4] + [1.0] * 7)
         t.setSortingEnabled(True)
 
     # -- tab 3: franchise records ------------------------------------------------
@@ -1310,6 +1602,41 @@ class StatsScreen(BaseScreen):
     def _render_records(self):
         clear_layout(self._records_layout)
         data = self._records_payload()
+        champs = data["champions"]
+        latest = champs[-1] if champs else None
+        self._records_layout.addWidget(soul_hero(
+            "Franchise Records",
+            (f"Latest champions: {latest['champion']} "
+             f"({latest['year']}). Your club's record book is first; "
+             "every other franchise follows."
+             if latest else
+             "No completed seasons yet — the record book is written "
+             "as seasons finish. Your club's book is first."),
+            [("Cups on record", len(champs)),
+             ("Record books", len(data["teams"])),
+             ("Latest champion", latest["champion"] if latest else "—")],
+            self._accent()))
+        if champs:
+            from collections import Counter
+            cups = Counter(str(c["champion"]) for c in champs
+                           if c.get("champion"))
+            top_cups = cups.most_common(6)
+            if top_cups:
+                self._records_layout.addWidget(bar_panel(
+                    "Stanley Cups by club",
+                    [(name, n, top_cups[0][1], f"{n} Cup"
+                      + ("s" if n != 1 else ""))
+                     for name, n in top_cups], self._accent()))
+        elif data["teams"]:
+            counts = sorted(
+                ((tm["team"], sum(len(g["records"])
+                                   for g in tm["groups"]))
+                 for tm in data["teams"]), key=lambda x: -x[1])[:6]
+            if counts and counts[0][1] > counts[-1][1]:
+                self._records_layout.addWidget(bar_panel(
+                    "Records on file by club",
+                    [(name, n, counts[0][1], f"{n} records")
+                     for name, n in counts], self._accent()))
 
         # champions card
         champ_box = QGroupBox("Stanley Cup Champions")
@@ -1323,7 +1650,7 @@ class StatsScreen(BaseScreen):
                     str(r["smythe"] or "—")]
             for c, val in enumerate(vals):
                 ct.setItem(i, c, QTableWidgetItem(val))
-        ct.resizeColumnsToContents()
+        fit_table_weights(ct, [1.1, 3.0, 3.0, 1.2, 2.6])
         ct.setSortingEnabled(True)
         cv.addWidget(ct if data["champions"] else self._empty(
             "No completed seasons on record yet."))
@@ -1333,8 +1660,13 @@ class StatsScreen(BaseScreen):
             self._records_layout.addWidget(self._empty(
                 "The record book is empty — records are written as seasons "
                 "complete."))
-        for tm in data["teams"]:
-            box = QGroupBox(f"{tm['team']} · Franchise records")
+        _user = user_team(self.game)
+        _uname = getattr(_user, "team_name", "") if _user else ""
+        for tm in sorted(data["teams"],
+                         key=lambda tm: tm["team"] != _uname):
+            box = QGroupBox(f"{tm['team']} · Franchise records"
+                            + (" · your club"
+                               if tm["team"] == _uname else ""))
             bv = QVBoxLayout(box)
             for g in tm["groups"]:
                 bv.addWidget(QLabel(f"<b>{g['label']}</b>"))
@@ -1350,7 +1682,7 @@ class StatsScreen(BaseScreen):
                         else QTableWidgetItem(str(r["value"]))
                     val.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                     t.setItem(i, 2, val)
-                t.resizeColumnsToContents()
+                fit_table_weights(t, [4.5, 4.5, 1.1])
                 t.setSortingEnabled(True)
                 bv.addWidget(t)
             self._records_layout.addWidget(box)
@@ -1524,6 +1856,36 @@ class StatsScreen(BaseScreen):
                 s += f"  [{e['games']} GP]"
             return s
 
+        _titles = {"season": "Season Records", "career": "Career Records",
+                   "team": "Team Records", "special": "Special Records",
+                   "chase": "Record Chase",
+                   "achievements": "Achievements"}
+        _rows_now = data.get(self.rtab, [])
+        if self.rtab == "chase":
+            _story = (f"{_rows_now[0]['name']} is "
+                      f"{_rows_now[0]['pct']}% of the way to the "
+                      f"{_rows_now[0]['record']} record."
+                      if _rows_now else
+                      "Nobody is 25% of the way to a season record yet.")
+        elif self.rtab == "achievements":
+            _story = (f"{len(_rows_now)} records broken this career."
+                      if _rows_now else
+                      "No records broken yet this career.")
+        else:
+            _story = (f"{len(_rows_now)} marks in this book — "
+                      f"{data.get('total', 0)} official records in all.")
+        pg.layout().addWidget(soul_hero(
+            _titles.get(self.rtab, "NHL Records"), _story,
+            [("Official records", data.get("total", 0)),
+             ("In this book", len(_rows_now)),
+             ("On the chase", len(data.get("chase", [])))],
+            self._accent()))
+        if self.rtab == "chase" and _rows_now:
+            pg.layout().addWidget(bar_panel(
+                "Closest to history",
+                [(f"{r['name']} — {r['record']}", r["pct"], 100,
+                  f"{r['current']}/{r['target']} · {r['pct']}%")
+                 for r in _rows_now[:6]], self._accent()))
         if self.rtab == "chase":
             t = self._make_table([])
             t.setColumnCount(7)
@@ -1548,7 +1910,7 @@ class StatsScreen(BaseScreen):
                 t.setItem(i, 6, SortItem(f"{r['pct']}%", r["pct"]))
                 if r.get("player") is not None:
                     t._row_players[i] = r["player"]
-            t.resizeColumnsToContents()
+            fit_table_weights(t, [0.45, 4.2, 1.8, 1.1, 1.1, 1.1, 1.3])
             t.setSortingEnabled(True)
             pg.layout().addWidget(self._card(
                 "Record Chase · 25%+ progress toward a record", t))
@@ -1565,7 +1927,7 @@ class StatsScreen(BaseScreen):
                         str(r["value"]), str(r["previous"])]
                 for c, val in enumerate(vals):
                     t.setItem(i, c, QTableWidgetItem(val))
-            t.resizeColumnsToContents()
+            fit_table_weights(t, [1.4, 3.2, 3.0, 1.4, 1.6])
             t.setSortingEnabled(True)
             pg.layout().addWidget(self._card(
                 "Achievements · records broken this career", t))
@@ -1582,7 +1944,7 @@ class StatsScreen(BaseScreen):
                 t.setItem(i, 2, QTableWidgetItem(
                     _fmt_entry(r.get("rookie_record")) if r.get("rookie_record")
                     else "—"))
-            t.resizeColumnsToContents()
+            fit_table_weights(t, [2.6, 4.6, 3.4])
             t.setSortingEnabled(True)
             label = {"season": "Season Records", "career": "Career Records",
                      "team": "Team Records",
@@ -1657,11 +2019,16 @@ class StatsScreen(BaseScreen):
             except Exception:
                 continue
 
-        head = QLabel(
-            f"<b>Expected Goals</b> · Archived game · {away} @ {home}"
-            f"{' · ' + str(g.get('date')) if g.get('date') else ''}")
-        head.setObjectName("section-header")
-        self._xg_layout.addWidget(head)
+        self._xg_layout.addWidget(soul_hero(
+            "Expected Goals",
+            f"Archived game · {away} @ {home}"
+            f"{' · ' + str(g.get('date')) if g.get('date') else ''}. "
+            "Archived shot charts predate team attribution, so xG is "
+            "game-wide — watch a game live for the per-team split.",
+            [("xG", f"{total_xg:.2f}"), ("Shots", len(shots)),
+             ("Goals", n_goals),
+             ("xG / shot", f"{total_xg / len(shots):.2f}"
+              if shots else "—")], self._accent()))
         gid = g.get("game_id")
         if gid:
             chart_btn = QPushButton("View shot chart")
@@ -1669,11 +2036,6 @@ class StatsScreen(BaseScreen):
             chart_btn.clicked.connect(
                 lambda _=False, _gid=gid: self._open_shot_chart(_gid))
             self._xg_layout.addWidget(chart_btn)
-        tot = QLabel(f"<b>{total_xg:.2f}</b> xG · {len(shots)} shots · "
-                     f"{n_goals} goals")
-        style_text(tot, None, 18)
-        self._xg_layout.addWidget(tot)
-
         zt = self._make_table(["Zone", "Shots", "xG"])
         rows = sorted(zone_counts.items(), key=lambda kv: -kv[1])
         zt.setRowCount(len(rows))
@@ -1683,18 +2045,15 @@ class StatsScreen(BaseScreen):
             zt.setItem(i, 1, SortItem(str(c), c))
             zt.setItem(i, 2, SortItem(f"{zone_xg.get(z, 0.0):.2f}",
                                        zone_xg.get(z, 0.0)))
-        zt.resizeColumnsToContents()
+        fit_table_weights(zt, [3.0, 1.4, 1.4])
         zt.setSortingEnabled(True)
+        if rows:
+            self._xg_layout.addWidget(bar_panel(
+                "Where the shots came from",
+                [(z.replace("_", " ").title(), c, rows[0][1],
+                  f"{c} shots · {zone_xg.get(z, 0.0):.2f} xG")
+                 for z, c in rows], self._accent()))
         self._xg_layout.addWidget(self._card("Shot Quality by Zone", zt))
-
-        report = (f"Final tracked: {home} vs {away}.\n"
-                  f"Total expected goals: {total_xg:.2f} on {len(shots)} "
-                  f"attempts.\nArchived shot charts predate team attribution, "
-                  f"so xG is shown game-wide — watch a game live for the "
-                  f"per-team split.")
-        rpt = QLabel(report)
-        rpt.setWordWrap(True)
-        self._xg_layout.addWidget(self._card("Analyst Report", rpt))
         self._xg_layout.addStretch()
 
     def _open_shot_chart(self, game_id):
