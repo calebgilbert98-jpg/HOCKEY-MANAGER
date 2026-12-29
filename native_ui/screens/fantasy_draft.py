@@ -30,8 +30,9 @@ Game methods used (all real, same as the web bridge called):
 """
 
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QScrollArea, QTabWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
+    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSplitter,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -41,6 +42,7 @@ from .base import BaseScreen, clear_layout
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
+from native_ui import team_colors as _tc
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +260,6 @@ def begin_fantasy_draft(game):
                 gm.pending_fantasy_draft = True
         except Exception:
             pass
-        _run_ai(mgr)
         if mgr.is_draft_complete():
             _complete_draft(game, mgr)
         return ""
@@ -286,9 +287,8 @@ def begin_fantasy_draft(game):
         mgr.draft_started = True
     except Exception as e:
         return f"could not start draft: {e}"
-    # AI clubs ahead of the user pick immediately (Tk/headless builds
-    # run the chain on start; native only polled, so no picks happened).
-    _run_ai(mgr, live_rounds=draft_settings(game)["live_rounds"])
+    # Caleb 2026-12-29: do NOT auto-sim to the user's pick. Draft
+    # pauses on pick #1; GM steps / sims to my pick / sims rest.
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
     return ""
@@ -306,18 +306,7 @@ def _run_ai(mgr, max_picks=4000, live_rounds=40):
             break
         if _same_team(getattr(cur, "team", None),
                       getattr(mgr, "user_team", None)):
-            if int(getattr(cur, "round_num", 1) or 1) <= live_rounds:
-                break
-            # Auto phase (tool live/auto split): queue, else Assistant.
-            queued = mgr.queue_players()
-            pick = queued[0] if queued else (
-                mgr.assistant_recommendations(cur.team, 1)[0][1]
-                if mgr.assistant_recommendations(cur.team, 1) else None)
-            if pick is None or not mgr.make_pick(pick):
-                break
-            try: mgr.assign_drafted_player(cur.team, pick)
-            except Exception: pass
-            n += 1; continue
+            break  # always pause on the user's pick (no auto phase)
         try:
             ai_pick = mgr.make_ai_pick(cur.team)
         except Exception:
@@ -448,15 +437,27 @@ def _complete_draft(game, mgr):
         pass
 
 
-def advance_fantasy_draft(game, whole=False):
-    """Advance AI picks: to the user's next pick, or sim the rest
-    (user club auto-picks too). Returns "" or an error message."""
+def advance_fantasy_draft(game, whole=False, step=False):
+    """GM-controlled advance: step = one AI pick (watch it land),
+    default = sim to user's next pick, whole = sim rest (user club
+    auto-picks too). Nothing advances without the GM asking."""
     mgr, err = _get_manager(game, create=False)
     if mgr is None:
         return err or "no live draft session"
     if not getattr(mgr, "all_players", None):
         return "Fantasy draft pool is empty -- no picks can be made."
-    if whole:
+    if step:
+        cur = mgr.get_current_pick()
+        if cur is None or mgr.is_draft_complete():
+            return "the draft is already complete"
+        if _same_team(cur.team, getattr(mgr, "user_team", None)):
+            return "your pick -- draft a player, or Auto-pick"
+        pick = mgr.make_ai_pick(cur.team)
+        if pick is None or not mgr.make_pick(pick):
+            return "pick failed"
+        try: mgr.assign_drafted_player(cur.team, pick)
+        except Exception: pass
+    elif whole:
         n = 0
         while not mgr.is_draft_complete() and n < 4000:
             cur = mgr.get_current_pick()
@@ -474,15 +475,15 @@ def advance_fantasy_draft(game, whole=False):
                 pass
             n += 1
     else:
-        _run_ai(mgr, live_rounds=draft_settings(game)["live_rounds"])
+        _run_ai(mgr)
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
     return ""
 
 
 def make_fantasy_pick(game, player_id):
-    """Human pick + AI auto-run until the next user pick. Returns ""
-    on success, else an error message."""
+    """Human pick, then PAUSE on the next pick (no auto-sim).
+    Returns "" on success, else an error message."""
     mgr, err = _get_manager(game, create=False)
     if mgr is None:
         return err or "no live draft session"
@@ -523,7 +524,6 @@ def make_fantasy_pick(game, player_id):
         mgr.assign_drafted_player(cur.team, player)
     except Exception:
         pass
-    _run_ai(mgr, live_rounds=draft_settings(game)["live_rounds"])
     if mgr.is_draft_complete():
         _complete_draft(game, mgr)
     return ""
@@ -781,6 +781,16 @@ def get_fantasy_status(game):
                 "team": getattr(getattr(pk, "team", None), "team_name", "?"),
                 "is_user": _same_team(pk.team, user_team),
             } for pk in picks_all[mgr.current_pick:mgr.current_pick+64]]
+            status["board_cells"] = [{
+                "overall": int(getattr(pk, "overall_pick", 0) or 0),
+                "round": int(getattr(pk, "round_num", 0) or 0),
+                "team": getattr(getattr(pk, "team", None), "team_name", "?"),
+                "player": getattr(pk.player, "full_name", "?") if getattr(pk, "player", None) else "",
+                "position": _clean_pos(pk.player) if getattr(pk, "player", None) else "",
+                "ovr": _player_ovr(pk.player) if getattr(pk, "player", None) else 0,
+                "is_user": _same_team(pk.team, user_team),
+                "is_current": int(getattr(pk, "overall_pick", 0) or 0) == mgr.current_pick + 1,
+            } for pk in picks_all]
             status["board"] = [{
                 "overall": int(getattr(pk, "overall_pick", 0) or 0),
                 "round": int(getattr(pk, "round_num", 0) or 0),
@@ -868,8 +878,13 @@ class FantasyDraftScreen(BaseScreen):
         bl = QVBoxLayout(self._begin_wrap)
         bl.setSpacing(8)
         note = QLabel("Every NHL roster will be emptied into one draft pool "
-                      "and redistributed snake-style over 40 rounds. "
-                      "A safety checkpoint is taken first.")
+                      "and redistributed snake-style over 40 rounds (1,280 picks). "
+                      "A safety checkpoint is taken first.\n\n"
+                      "You control the pace: the draft pauses on every pick. "
+                      "Use Next Pick to watch AI picks land on the board, "
+                      "Sim to My Pick to jump to your turn, or Sim Rest of "
+                      "Draft to finish it. Queue, Assistant GM, projected "
+                      "lines and pick trades are in the draft room.")
         note.setWordWrap(True)
         style_text(note, "muted", 13)
         bl.addWidget(note)
@@ -883,11 +898,15 @@ class FantasyDraftScreen(BaseScreen):
         self._controls_wrap = QWidget()
         cl = QHBoxLayout(self._controls_wrap)
         cl.setContentsMargins(0, 0, 0, 0)
-        self._btn_advance = QPushButton("Advance")
+        self._btn_step = QPushButton("Next Pick ▸")
+        self._btn_step.setToolTip("Advance one AI pick and watch it land on the board")
+        self._btn_step.clicked.connect(lambda: self._on_advance(step=True))
+        cl.addWidget(self._btn_step)
+        self._btn_advance = QPushButton("Sim to My Pick")
         self._btn_advance.clicked.connect(
             lambda: self._on_advance(False))
         cl.addWidget(self._btn_advance)
-        self._btn_sim_rest = QPushButton("Sim Rest")
+        self._btn_sim_rest = QPushButton("Sim Rest of Draft")
         self._btn_sim_rest.clicked.connect(
             lambda: self._on_advance(True))
         cl.addWidget(self._btn_sim_rest)
@@ -924,10 +943,44 @@ class FantasyDraftScreen(BaseScreen):
         self._controls_wrap.setVisible(False)
         self._layout.addWidget(self._controls_wrap)
 
-        # Tabs.
+        # Draft board is PRIMARY (like the NHL fantasy draft app):
+        # prominent round grid above the working tabs, always visible.
+        self._board_wrap = QFrame(); self._board_wrap.setObjectName("tile")
+        bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(8,6,8,8); bl2.setSpacing(6)
+        bh = QHBoxLayout()
+        bt = QLabel("DRAFT BOARD"); style_text(bt, None, 14, "bold")
+        bh.addWidget(bt)
+        self._board_round_lbl = QLabel(""); style_text(self._board_round_lbl, "muted", 12)
+        bh.addWidget(self._board_round_lbl); bh.addStretch()
+        self._btn_round_prev = QPushButton("◂ Round")
+        self._btn_round_prev.clicked.connect(lambda: self._board_page(-1))
+        bh.addWidget(self._btn_round_prev)
+        self._board_round_combo = QComboBox()
+        self._board_round_combo.currentIndexChanged.connect(self._board_combo_changed)
+        bh.addWidget(self._board_round_combo)
+        self._btn_round_next = QPushButton("Round ▸")
+        self._btn_round_next.clicked.connect(lambda: self._board_page(1))
+        bh.addWidget(self._btn_round_next)
+        self._board_follow = QCheckBox("Follow live round")
+        self._board_follow.setChecked(True)
+        self._board_follow.toggled.connect(lambda *_: self.refresh())
+        bh.addWidget(self._board_follow)
+        bl2.addLayout(bh)
+        self._board_scroll = QScrollArea(); self._board_scroll.setWidgetResizable(True)
+        self._board_inner = QWidget()
+        self._board_grid = QGridLayout(self._board_inner)
+        self._board_grid.setSpacing(6); self._board_grid.setAlignment(Qt.AlignTop)
+        self._board_scroll.setWidget(self._board_inner)
+        bl2.addWidget(self._board_scroll, 1)
+        self._board_sig = None; self._board_round = 1
+        self._split = QSplitter(Qt.Vertical)
+        self._split.addWidget(self._board_wrap)
         self._tabs = QTabWidget()
-        self._tabs.setVisible(False)
-        self._layout.addWidget(self._tabs, 1)
+        self._split.addWidget(self._tabs)
+        self._split.setStretchFactor(0, 0); self._split.setStretchFactor(1, 1)
+        self._board_wrap.setMaximumHeight(440)
+        self._split.setVisible(False)
+        self._layout.addWidget(self._split, 1)
 
         # -- Available tab: search + position pills + board.
         avail_tab = QWidget()
@@ -981,8 +1034,6 @@ class FantasyDraftScreen(BaseScreen):
         self._tabs.addTab(self._assistant_inner, "Assistant GM")
         self._queue_inner, self._queue_list = self._make_list_tab()
         self._tabs.addTab(self._queue_inner, "Queue")
-        self._board_inner, self._board_list = self._make_list_tab()
-        self._tabs.addTab(self._board_inner, "Board")
         # -- Order tab.
         self._order_inner, self._order_list = self._make_list_tab()
         self._tabs.addTab(self._order_inner, "Draft Order")
@@ -1083,7 +1134,7 @@ class FantasyDraftScreen(BaseScreen):
 
         if not st.get("active"):
             self._begin_wrap.setVisible(bool(st.get("pending")))
-            self._tabs.setVisible(False)
+            self._split.setVisible(False)
             self._count_lbl.setText("")
             if st.get("completed"):
                 self._kicker_lbl.setText("DRAFT COMPLETE")
@@ -1105,7 +1156,7 @@ class FantasyDraftScreen(BaseScreen):
 
         if not st.get("started"):
             self._begin_wrap.setVisible(True)
-            self._tabs.setVisible(False)
+            self._split.setVisible(False)
             self._count_lbl.setText("")
             self._kicker_lbl.setText("DRAFT PENDING")
             self._big_lbl.setText("Ready when you are.")
@@ -1114,7 +1165,7 @@ class FantasyDraftScreen(BaseScreen):
 
         if st.get("complete"):
             self._begin_wrap.setVisible(False)
-            self._tabs.setVisible(False)
+            self._split.setVisible(False)
             self._count_lbl.setText("")
             self._kicker_lbl.setText("DRAFT COMPLETE")
             self._big_lbl.setText(
@@ -1125,7 +1176,7 @@ class FantasyDraftScreen(BaseScreen):
 
         # Active draft.
         self._begin_wrap.setVisible(False)
-        self._tabs.setVisible(True)
+        self._split.setVisible(True)
         cur = st.get("current") or {}
         mine = bool(cur.get("is_user_pick"))
         self._count_lbl.setText(
@@ -1135,11 +1186,13 @@ class FantasyDraftScreen(BaseScreen):
         self._big_lbl.setText(
             f"Pick #{cur.get('overall', '?')}: {cur.get('team', '')} "
             + ("— you are up!" if mine else "selecting…"))
+        _nd = st.get("needs") or {}
         self._dim_lbl.setText(
             f"{st.get('picks_made', 0)} of {st.get('total_picks', 0)} "
             f"picks made · {st.get('available_count', 0)} in pool · "
-            f"needs {((st.get('needs') or {}).get('counts') or {})} / "
-            f"{((st.get('needs') or {}).get('quotas') or {})} · "
+            f"roster F {_nd.get('counts',{}).get('F',0)}/{_nd.get('quotas',{}).get('F','?')} "
+            f"· D {_nd.get('counts',{}).get('D',0)}/{_nd.get('quotas',{}).get('D','?')} "
+            f"· G {_nd.get('counts',{}).get('G',0)}/{_nd.get('quotas',{}).get('G','?')} · "
             f"committed {_fmt_salary((st.get('needs') or {}).get('committed'))} "
             f"of {_fmt_salary((st.get('needs') or {}).get('cap'))}")
 
@@ -1161,10 +1214,10 @@ class FantasyDraftScreen(BaseScreen):
         self._render_board(st)
         self._render_projected(st)
 
-        # While the AI chain runs (not your pick), keep polling until
-        # it's your turn again or the draft completes.
-        if not mine:
-            self._poll.start()
+        # No auto-sim, no polling: draft waits for the GM.
+        self._btn_step.setEnabled(not mine)
+        self._btn_advance.setEnabled(not mine)
+        self._btn_auto.setEnabled(mine)
 
     # -- tab renderers ---------------------------------------------------
     def _player_row(self, name, sub, ovr, extra=None, pid=None,
@@ -1172,22 +1225,24 @@ class FantasyDraftScreen(BaseScreen):
         frame = QFrame()
         frame.setObjectName("tile")
         h = QHBoxLayout(frame)
-        h.setSpacing(12)
+        h.setContentsMargins(10, 4, 10, 4)
+        h.setSpacing(10)
         main = QVBoxLayout()
         nm = QLabel(name)
-        style_text(nm, None, 14, "bold")
+        style_text(nm, None, 13, "bold")
         nm.setWordWrap(True)
         main.addWidget(nm)
         if sub:
             sb = QLabel(sub)
-            style_text(sb, "muted", 12)
+            style_text(sb, "muted", 11)
             sb.setWordWrap(True)
             main.addWidget(sb)
         h.addLayout(main, 1)
-        ov = QLabel(f"{ovr}\novr")
-        ov.setAlignment(Qt.AlignCenter)
-        style_text(ov, None, 14, "bold")
-        h.addWidget(ov)
+        if ovr not in (None, ""):
+            ov = QLabel(f"{ovr} OVR")
+            ov.setAlignment(Qt.AlignCenter)
+            style_text(ov, None, 13, "bold")
+            h.addWidget(ov)
         if extra:
             ex = QLabel(extra)
             style_text(ex, "muted", 13)
@@ -1211,6 +1266,8 @@ class FantasyDraftScreen(BaseScreen):
         return lbl
 
     def _render_available(self, st, mine):
+        _sb = self._avail_scroll.verticalScrollBar()
+        _pos = _sb.value()
         self._clear(self._avail_list)
         q = self._search.text().strip().lower()
         pos = self._current_pos_filter()
@@ -1240,6 +1297,8 @@ class FantasyDraftScreen(BaseScreen):
             shown += 1
         if not shown:
             self._avail_list.addWidget(self._empty_note("No players match."))
+        # Preserve scroll (refresh rebuild used to jump the list).
+        QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
     def _render_mypicks(self, st):
         self._clear(self._mypicks_list)
@@ -1319,16 +1378,84 @@ class FantasyDraftScreen(BaseScreen):
                 lay.addWidget(b)
             self._queue_list.addWidget(frame)
 
+    def _board_page(self, delta):
+        self._board_follow.setChecked(False)
+        self._board_round = max(1, self._board_round + delta)
+        self._board_sig = None
+        if self._state: self._render_board(self._state)
+
+    def _board_combo_changed(self, idx):
+        if idx >= 0:
+            self._board_follow.setChecked(False)
+            self._board_round = idx + 1
+            self._board_sig = None
+            if self._state: self._render_board(self._state)
+
     def _render_board(self, st):
-        self._clear(self._board_list)
-        board = st.get("board") or []
-        if not board:
-            self._board_list.addWidget(self._empty_note("No picks yet."))
+        """Prominent round grid like the NHL fantasy draft app:
+        8 cols of pick cards, team colours, on-clock highlight."""
+        cells = st.get("board_cells") or []
+        if not cells:
             return
-        for p in reversed(board):
-            self._board_list.addWidget(self._player_row(
-                f"#{p.get('overall')} R{p.get('round')} — {p.get('player')}",
-                str(p.get("team") or ""), p.get("ovr")))
+        rounds = max(c["round"] for c in cells)
+        if self._board_round_combo.count() != rounds:
+            self._board_round_combo.blockSignals(True)
+            self._board_round_combo.clear()
+            self._board_round_combo.addItems([f"Round {i}" for i in range(1, rounds+1)])
+            self._board_round_combo.blockSignals(False)
+        cur_round = (st.get("current") or {}).get("round") or 1
+        if self._board_follow.isChecked():
+            self._board_round = cur_round
+        self._board_round = min(max(1, self._board_round), rounds)
+        if self._board_round_combo.currentIndex() != self._board_round - 1:
+            self._board_round_combo.blockSignals(True)
+            self._board_round_combo.setCurrentIndex(self._board_round - 1)
+            self._board_round_combo.blockSignals(False)
+        rc = [c for c in cells if c["round"] == self._board_round]
+        sig = (self._board_round, st.get("picks_made"), len(rc))
+        self._board_round_lbl.setText(
+            f"Round {self._board_round} of {rounds} · "
+            f"{sum(1 for c in rc if c['player'])}/{len(rc)} picks in"
+            + (" · LIVE" if self._board_round == cur_round else ""))
+        if sig == self._board_sig:
+            return
+        self._board_sig = sig
+        self._clear(self._board_grid)
+        for i, c in enumerate(rc):
+            col = _tc.colors(c["team"])
+            card = QFrame()
+            border = "#34d399" if c["is_current"] else (
+                "#38bdf8" if c["is_user"] else "rgba(148,163,184,0.35)")
+            bg = "rgba(52,211,153,0.12)" if c["is_current"] else (
+                "rgba(56,189,248,0.10)" if c["is_user"] else "rgba(22,35,63,0.55)")
+            card.setStyleSheet(
+                f"QFrame{{border:{'2px' if c['is_current'] else '1px'} solid {border};"
+                f"border-left:4px solid {col['primary']};border-radius:8px;background:{bg};}}"
+                "QLabel{border:none;background:transparent;}")
+            v = QVBoxLayout(card); v.setContentsMargins(7,5,7,5); v.setSpacing(1)
+            top = QLabel(f"#{c['overall']}  "
+                         f"<span style='background:{col['primary']};color:{col['on_primary']};"
+                         f"font-weight:800;'>&nbsp;{col['abbr']}&nbsp;</span> {c['team']}"
+                         + ("  (you)" if c["is_user"] else ""))
+            top.setTextFormat(Qt.RichText); style_text(top, "muted", 11)
+            top.setWordWrap(False); v.addWidget(top)
+            if c["player"]:
+                nm = QLabel(c["player"]); style_text(nm, None, 13, "bold")
+                nm.setWordWrap(True); v.addWidget(nm)
+                meta = QLabel(f"{c['position']} · {c['ovr']} OVR")
+                style_text(meta, "muted", 11); v.addWidget(meta)
+            elif c["is_current"]:
+                nm = QLabel("ON THE CLOCK"); style_text(nm, None, 13, "bold")
+                v.addWidget(nm)
+                meta = QLabel("selecting…" if not c["is_user"] else "your pick")
+                style_text(meta, "muted", 11); v.addWidget(meta)
+            else:
+                nm = QLabel("—"); style_text(nm, "muted", 13); v.addWidget(nm)
+                meta = QLabel("upcoming"); style_text(meta, "muted", 11); v.addWidget(meta)
+            card.setMinimumHeight(64)
+            self._board_grid.addWidget(card, i // 8, i % 8)
+        for col_i in range(8):
+            self._board_grid.setColumnStretch(col_i, 1)
 
     def _render_projected(self, st):
         if not hasattr(self,"_proj_list"): return
@@ -1418,14 +1545,9 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_begin.setText("Begin Draft")
         if err:
             modal.warning(self, "Draft failed", str(err))
-        self.refresh()
-        # Start polling (AI picks may need to run before the user's turn).
-        st = self._state or {}
-        cur = (st.get("current") or {}).get("is_user_pick", False)
-        if st.get("active") and not cur and not st.get("complete"):
-            self._poll.start()
+        self.refresh()  # pauses on pick #1; GM advances
 
-    def _on_advance(self, whole):
+    def _on_advance(self, whole=False, step=False):
         if whole:
             confirm = modal.question(
                 self, "Sim rest of draft",
@@ -1433,7 +1555,7 @@ class FantasyDraftScreen(BaseScreen):
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if confirm != QMessageBox.Yes:
                 return
-        err = advance_fantasy_draft(self.game, whole=whole)
+        err = advance_fantasy_draft(self.game, whole=whole, step=step)
         if err:
             modal.warning(self, "Draft failed", str(err))
         self.refresh()

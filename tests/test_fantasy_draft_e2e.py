@@ -80,14 +80,33 @@ def test_fantasy_draft_real_new_game_path():
     assert fd._avail_list.count() > 1
     assert fd._current_pos_filter() == ""
 
-    # User pick through the real pick path when on the clock.
-    cur = mgr.get_current_pick()
-    if cur is not None and cur.team.team_name == game.user_team.team_name:
-        avail = mgr.get_available_players()
-        err = fdmod.make_fantasy_pick(game, avail[0].id)
-        assert err == "", err
-        fd.refresh()
-        app.processEvents()
+    # Caleb 2026-12-29: NO auto-sim. Begin pauses on pick #1.
+    assert mgr.current_pick == 0, mgr.current_pick
+    st = fdmod.get_fantasy_status(game)
+    assert len(st["board_cells"]) == st["total_picks"] > 1000
+    assert "{" not in fd._dim_lbl.text(), fd._dim_lbl.text()
+    assert "None" not in fd._dim_lbl.text()
+    # Step one AI pick (or user is first), then sim to my pick.
+    if mgr.get_current_pick().team.team_name != game.user_team.team_name:
+        fd._btn_step.click(); app.processEvents()
+        assert mgr.current_pick == 1
+    fd._btn_advance.click(); app.processEvents()  # Sim to My Pick
+    assert mgr.get_current_pick().team.team_name == game.user_team.team_name
+    # User pick, then PAUSE (exactly one pick advances).
+    before = mgr.current_pick
+    avail = mgr.get_available_players()
+    err = fdmod.make_fantasy_pick(game, avail[0].id)
+    assert err == "", err
+    assert mgr.current_pick == before + 1, (before, mgr.current_pick)
+    fd.refresh(); app.processEvents()
+    # Board grid rendered + projected lines have no "None ovr".
+    assert fd._board_grid.count() >= 32
+    proj_text = " ".join(
+        fd._proj_list.itemAt(i).widget().findChildren(object)[0].text()
+        if False else "" for i in range(fd._proj_list.count()))
+    from PySide6.QtWidgets import QLabel as _QL
+    labels = [w.text() for w in fd.findChildren(_QL)]
+    assert not any("None ovr" in t for t in labels), [t for t in labels if "None" in t][:5]
 
     # Sim Rest must finish promptly (was minutes / frozen UI).
     t0 = time.time()

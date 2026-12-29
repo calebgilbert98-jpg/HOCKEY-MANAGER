@@ -152,7 +152,7 @@ class CareerProgressOverlay(QFrame):
         style_text(self._elapsed, "faint", 12)
         self._elapsed.setAlignment(Qt.AlignCenter)
         lay.addWidget(self._elapsed)
-        note = QLabel("A full league database takes a minute or two. "
+        note = QLabel("Building the full league database — usually under a minute. "
                       "Your career is saved automatically when it opens.")
         style_text(note, "faint", 12)
         note.setAlignment(Qt.AlignCenter)
@@ -727,7 +727,9 @@ class SetupScreen(BaseScreen):
         self._gm_difficulty.setCurrentIndex(1)
         for cb in (self._opt_fog, self._opt_fantasy, self._opt_cap,
                    self._opt_inj, self._opt_morale):
-            style_text(cb, "accent_pale", 13)
+            style_text(cb, "accent_pale", 14)
+            cb.setMinimumHeight(36)  # big hit target (footage review)
+            cb.setStyleSheet("QCheckBox::indicator{width:22px;height:22px;}")
             lay.addWidget(cb)
         lay.addWidget(self._gm_difficulty)
 

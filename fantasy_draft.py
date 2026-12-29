@@ -740,9 +740,9 @@ class FantasyDraftManager:
             why = []
             if need > 0.5: why.append(f"fills {grp} need ({counts[grp]}/{quotas[grp]})")
             if pot - ovr >= 6: why.append(f"upside to ~{int(pot)}")
-            if expected - sal_m > 1: why.append("below-market salary")
-            if age <= 23: why.append("young core piece")
-            if not why: why.append("best market value available")
+            if expected - sal_m > 1: why.append(f"${expected-sal_m:.1f}M under market")
+            if age <= 23: why.append(f"age {age}, prime ahead")
+            if not why: why.append(f"market value {market:.0f} at {grp}")
             out.append((market+need+cap_term, pl, "; ".join(why[:2])))
         out.sort(key=lambda t: t[0], reverse=True)
         return out[:n]
