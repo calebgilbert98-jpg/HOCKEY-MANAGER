@@ -28,18 +28,22 @@ _POSITION_ABBR = {
     "CENTER": "C", "LEFT_WING": "LW", "RIGHT_WING": "RW",
     "LEFT_DEFENSE": "LD", "RIGHT_DEFENSE": "RD", "GOALIE": "G",
     "C": "C", "LW": "LW", "RW": "RW", "LD": "LD", "RD": "RD", "G": "G",
+    "DEFENSE": "D", "DEFENCE": "D", "D": "D", "CENTRE": "C",
+    "LEFT DEFENSE": "LD", "RIGHT DEFENSE": "RD",
+    "LEFT WING": "LW", "RIGHT WING": "RW",
 }
 
 
 def _clean_position(pos):
     """Map a position enum/string to a clean abbreviation."""
     try:
-        s = str(pos or "")
-        # Handle "PlayerPosition.CENTER" -> "CENTER" -> "C"
+        raw = getattr(pos, "name", None) or getattr(pos, "value", None) or pos
+        s = str(raw or "")
         if "." in s:
             s = s.split(".")[-1]
-        s = s.strip().upper()
-        return _POSITION_ABBR.get(s, s or "?")
+        s = s.strip().upper().replace("_", " ")
+        return _POSITION_ABBR.get(s, _POSITION_ABBR.get(
+            s.replace(" ", "_"), s[:2] if s else "?"))
     except Exception:
         return "?"
 

@@ -1449,13 +1449,8 @@ class PlayoffBracket:
 
     @staticmethod
     def _smythe_is_goalie(p: Any) -> bool:
-        try:
-            pos = getattr(p, "primary_position", None)
-            pv = str(getattr(pos, "value", pos) or "").upper()
-            return pv in ("G", "GOALIE", "GOALTENDER") or bool(
-                getattr(p, "is_goalie", False))
-        except Exception:
-            return False
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(p) or bool(getattr(p, "is_goalie", False))
 
     def _decide_conn_smythe(self) -> Optional[Any]:
         """Pick the playoff MVP by real-life criteria and bank it.

@@ -846,13 +846,33 @@ def _shape_spots(phase: str, systems: TeamSystems, pu: float, pv: float,
                 _sp("centre_trailer", base - (8 if pp else 11), s * 4, _F),
                 _sp("trail_d_strong", base - (27 if pp else 32), s * 17, _D),
                 _sp("trail_d_weak", base - (35 if pp else 40), -s * 16, _D)]
-    # Loose puck: one chaser (assigned in plan_team), everyone else holds
-    # the structure of the zone the puck is in.
+    # Loose puck: one chaser (assigned in plan_team) + ONE support lane;
+    # everyone else holds ANCHORED structure (house / points / lanes),
+    # never puck-relative spots. The old code reused forecheck/DZ/NZ
+    # shapes whose anchors track the puck (F2 pu-24, pressure pu+7...),
+    # so a loose puck dragged all five skaters toward it -- measured
+    # 71% of skaters heading straight at a loose puck (peewee swarm,
+    # Caleb footage Dec 29). Anchors below are fixed to net/blue line.
     if pu > BLUE_U:
-        return _forecheck_spots(systems, pu, pv, s, sit)
+        # OZ loose: support lane weak-side of the battle, F3 high,
+        # D at the points. Nobody else below the dots.
+        return [_sp("loose_support", max(38.0, pu - 16), -s * 14, _F),
+                _sp("F3_high", 52, s * 4, _F),
+                _sp("point_strong", 33, s * POINT_V, _D),
+                _sp("point_weak", 30, -s * 14, _D)]
     if pu < -BLUE_U:
-        return _dz_spots(systems, pu, pv, s, opps, sit.manpower)
-    return _nz_defend_spots(systems, pu, pv, s, sit)
+        # DZ loose: protect the house, weak slot, net-front D,
+        # strong winger ready at the hash marks for the exit.
+        return [_sp("house_centre", -71, s * 4, _F),
+                _sp("weak_side_slot", -60, -s * 13, _F),
+                _sp("net_front_d", -84, -s * 4, _D),
+                _sp("strong_wing_point", -42, s * 25, _F)]
+    # NZ loose: lanes with width, D gapped at our blue. Support stays
+    # onside; the race is chaser vs chaser, not five vs five.
+    return [_sp("lane_strong", min(20.0, pu + 8), s * 28, _F),
+            _sp("lane_weak", min(16.0, pu + 4), -s * 28, _F),
+            _sp("gap_strong", -28, s * 14, _D),
+            _sp("gap_weak", -34, -s * 13, _D)]
 
 
 # ---------------------------------------------------------------------------

@@ -373,10 +373,8 @@ def _pos_short(p):
 
 
 def _is_goalie(p):
-    name = str(safe_call(lambda: getattr(
-        getattr(p, "primary_position", None), "name", ""), "",
-        context="watch/is_goalie") or "").upper()
-    return "GOALIE" in name
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 # ----------------------------------------------------------------------
@@ -405,16 +403,46 @@ def draw_rink(scene):
         ice_item = scene.addPath(path, QPen(_ICE_EDGE, 1.2), QBrush(_ICE))
         ice_item.setZValue(-9)
 
+        # NHL geometry, corner-origin feet (200x85): goal lines 11 ft
+        # from the end boards, blue lines 75/125 (25 ft either side of
+        # centre -- the old 25/175 used centre-origin offsets as corner
+        # coords, putting the blues through the faceoff circles and
+        # making the neutral zone 150 ft wide; Caleb footage Dec 29).
+        # Lines are clipped to the rounded ice so they never overshoot
+        # the boards at the corners.
+        # Clip parent: children are clipped to the rounded ice shape.
+        from PySide6.QtWidgets import QGraphicsPathItem as _GPI
+        from PySide6.QtWidgets import QGraphicsItem as _GI
+        _clip = _GPI(path)
+        _clip.setPen(QPen(Qt.NoPen))
+        _clip.setBrush(QBrush(Qt.NoBrush))
+        _clip.setFlag(_GI.ItemClipsChildrenToShape, True)
+        _clip.setZValue(-8)
+        scene.addItem(_clip)
+
         def _line(x, color, width=0.9):
-            it = scene.addLine(x, 2, x, RINK_W - 2, QPen(color, width))
-            it.setZValue(-8)
+            from PySide6.QtWidgets import QGraphicsLineItem as _GLI
+            it = _GLI(x, 0, x, RINK_W, _clip)
+            it.setPen(QPen(color, width))
             return it
 
         _line(100, _RED, 1.0)          # center red line
-        _line(25, _BLUE, 1.0)          # blue lines
-        _line(175, _BLUE, 1.0)
-        _line(11, _RED, 0.6)           # goal lines
-        _line(189, _RED, 0.6)
+        _line(75, _BLUE, 1.0)          # blue lines
+        _line(125, _BLUE, 1.0)
+        _line(11, _RED, 0.25)          # goal lines (2 in)
+        _line(189, _RED, 0.25)
+
+        # Goalie trapezoids behind each net (NHL: 28 ft wide at the
+        # goal line tapering to 22 ft at the end boards).
+        for gx, flip in ((11, 1), (189, -1)):
+            trap = QPainterPath()
+            trap.moveTo(gx, RINK_W / 2 - 14)
+            trap.lineTo(gx - flip * 11, RINK_W / 2 - 11)
+            trap.lineTo(gx - flip * 11, RINK_W / 2 + 11)
+            trap.lineTo(gx, RINK_W / 2 + 14)
+            it = _GPI(trap, _clip)
+            it.setPen(QPen(_RED, 0.4))
+            it.setBrush(QBrush(Qt.NoBrush))
 
         # Center ice circle
         c = scene.addEllipse(100 - 15, RINK_W / 2 - 15, 30, 30,
@@ -424,11 +452,23 @@ def draw_rink(scene):
                                QPen(Qt.NoPen), QBrush(_BLUE))
         dot.setZValue(-8)
 
-        # Faceoff circles + dots
-        for fx, fy in ((31, 22), (31, 63), (169, 22), (169, 63)):
+        # Faceoff circles + dots: end dots 20 ft from the goal line,
+        # 44 ft apart (y=20.5/64.5), 15 ft radius, with hash marks.
+        # Neutral-zone dots 5 ft outside each blue line, same y.
+        for fx, fy in ((31, 20.5), (31, 64.5), (169, 20.5), (169, 64.5)):
             ring = scene.addEllipse(fx - 15, fy - 15, 30, 30,
                                     QPen(_RED, 0.8), QBrush(Qt.NoBrush))
             ring.setZValue(-8)
+            d = scene.addEllipse(fx - 1.2, fy - 1.2, 2.4, 2.4,
+                                 QPen(Qt.NoPen), QBrush(_RED))
+            d.setZValue(-8)
+            for sgn in (-1, 1):
+                for hy in (fy - 15, fy + 15):
+                    h = scene.addLine(fx + sgn * 8.25, hy - 2,
+                                      fx + sgn * 8.25, hy + 2,
+                                      QPen(_RED, 0.5))
+                    h.setZValue(-8)
+        for fx, fy in ((70, 20.5), (70, 64.5), (130, 20.5), (130, 64.5)):
             d = scene.addEllipse(fx - 1.2, fy - 1.2, 2.4, 2.4,
                                  QPen(Qt.NoPen), QBrush(_RED))
             d.setZValue(-8)

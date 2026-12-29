@@ -401,51 +401,140 @@ def user_controlled_lines(team):
 
 
 def flatten_lineup(lineup):
-    """Add flat F1_LW..F4_RW / D1_L..D3_R keys the sim reads, from nested lines.
+    """Sync every flat representation from the nested lines (single source).
 
-    Editors and best_lines() write nested {'Forwards': [[LW,C,RW]x4],
-    'Defense': [[L,R]xN], 'Goalies': [...]}. GameSim._get_on_ice reads flat
-    keys, so without this the sim silently ignores user lines and dresses
-    best-available-by-overall instead. Idempotent: safe to call repeatedly.
+    A stored lineup carries three representations of the same decision:
+    nested {'Forwards': [[LW,C,RW]x4], 'Defense': [[L,R]x3],
+    'Goalies': [...], 'PP1': {'Forwards': [...], 'Defense': [...]}},
+    sim-flat keys (F1_LW..F4_RW / D1_L..D3_R / G1..G2 / PP1_F_LW.. --
+    what GameSim._lineup_player reads first), and native editor keys
+    (LW1..RW4 / D1..D6 / PP1_LW.. -- what LinesScreen reads first).
+    Scrub/upgrade passes mutate nested; syncing only sim-flat left the
+    editor showing the pre-scrub player while the sim dressed the
+    replacement (Boston LW2/LW3 desync, 2026-12-29). This is the one
+    sync point: nested wins, both flat forms are rewritten from it.
+    Representations whose nested source is absent are left untouched
+    (a native-only PP unit is not wiped by an EV-only flatten).
+    Idempotent: safe to call repeatedly.
     """
     if not isinstance(lineup, dict):
         return lineup
-    # Clear stale flat keys first: if a slot was emptied or replaced, an old
-    # assignment must not linger and dress the wrong player.
-    import re as _re
-    _flat_pat = _re.compile(r'^[FD]\d+_[LRCW]+$|^G\d+$')
-    for key in list(lineup.keys()):
-        if _flat_pat.match(key):
-            del lineup[key]
-    forwards = lineup.get('Forwards') or []
-    for i, line in enumerate(forwards[:4]):
-        if not line:
-            continue
-        for j, key in enumerate(('LW', 'C', 'RW')):
-            try:
-                player = line[j] if isinstance(line, (list, tuple)) else None
-            except (IndexError, TypeError):
-                player = None
-            if player:
-                lineup[f"F{i + 1}_{key}"] = player
-    defense = lineup.get('Defense') or []
-    for i, pair in enumerate(defense[:4]):
-        if not pair:
-            continue
+
+    def _slot(unit, j):
         try:
-            ld = pair[0] if isinstance(pair, (list, tuple)) else None
-            rd = pair[1] if isinstance(pair, (list, tuple)) and len(pair) > 1 else None
+            return unit[j] if isinstance(unit, (list, tuple)) else None
         except (IndexError, TypeError):
-            ld = rd = None
-        if ld:
-            lineup[f"D{i + 1}_L"] = ld
-        if rd:
-            lineup[f"D{i + 1}_R"] = rd
-    goalies = lineup.get('Goalies') or []
-    for i, goalie in enumerate(goalies[:2]):
-        if goalie:
-            lineup[f"G{i + 1}"] = goalie
+            return None
+
+    def _put(key, player):
+        if player:
+            lineup[key] = player
+        else:
+            lineup.pop(key, None)
+
+    if any(k in lineup for k in ('Forwards', 'Defense', 'Goalies')):
+        # Clear stale flat keys first: if a slot was emptied or replaced,
+        # an old assignment must not linger and dress the wrong player.
+        import re as _re
+        _flat_pat = _re.compile(
+            r'^[FD]\d+_[LRCW]+$|^G\d+$|^(LW|C|RW)[1-4]$|^D[1-8]$')
+        for key in list(lineup.keys()):
+            if _flat_pat.match(key):
+                del lineup[key]
+        forwards = lineup.get('Forwards') or []
+        for i in range(4):
+            line = forwards[i] if i < len(forwards) else None
+            for j, key in enumerate(('LW', 'C', 'RW')):
+                player = _slot(line, j)
+                _put(f"F{i + 1}_{key}", player)
+                _put(f"{key}{i + 1}", player)
+        defense = lineup.get('Defense') or []
+        for i in range(4):
+            pair = defense[i] if i < len(defense) else None
+            ld, rd = _slot(pair, 0), _slot(pair, 1)
+            _put(f"D{i + 1}_L", ld)
+            _put(f"D{i + 1}_R", rd)
+            _put(f"D{2 * i + 1}", ld)
+            _put(f"D{2 * i + 2}", rd)
+        goalies = lineup.get('Goalies') or []
+        for i in range(2):
+            _put(f"G{i + 1}", _slot(goalies, i))
+    for unit_key in ('PP1', 'PP2', 'PK1', 'PK2'):
+        unit = lineup.get(unit_key)
+        if not isinstance(unit, dict):
+            continue
+        fw = unit.get('Forwards') or []
+        df = unit.get('Defense') or []
+        if unit_key.startswith('PP'):
+            for j, key in enumerate(('LW', 'C', 'RW')):
+                player = _slot(fw, j)
+                _put(f"{unit_key}_{key}", player)
+                _put(f"{unit_key}_F_{key}", player)
+        else:
+            for j in range(2):
+                _put(f"{unit_key}_F{j + 1}", _slot(fw, j))
+        for j, side in enumerate(('L', 'R')):
+            player = _slot(df, j)
+            _put(f"{unit_key}_D{j + 1}", player)
+            _put(f"{unit_key}_D_{side}", player)
     return lineup
+
+
+def lineup_representations_agree(lineup):
+    """Invariant: sim-flat and native keys match nested, slot for slot.
+
+    Returns (True, []) when they agree, else (False, [mismatch, ...]).
+    A flat key present where nested is empty/absent counts as a
+    mismatch only when the nested source exists (flatten's contract).
+    """
+    if not isinstance(lineup, dict):
+        return True, []
+    bad = []
+
+    def _slot(unit, j):
+        try:
+            return unit[j] if isinstance(unit, (list, tuple)) else None
+        except (IndexError, TypeError):
+            return None
+
+    def _check(key, player):
+        if lineup.get(key) is not player:
+            bad.append(key)
+
+    if any(k in lineup for k in ('Forwards', 'Defense', 'Goalies')):
+        forwards = lineup.get('Forwards') or []
+        for i in range(4):
+            line = forwards[i] if i < len(forwards) else None
+            for j, key in enumerate(('LW', 'C', 'RW')):
+                _check(f"F{i + 1}_{key}", _slot(line, j))
+                _check(f"{key}{i + 1}", _slot(line, j))
+        defense = lineup.get('Defense') or []
+        for i in range(4):
+            pair = defense[i] if i < len(defense) else None
+            _check(f"D{i + 1}_L", _slot(pair, 0))
+            _check(f"D{i + 1}_R", _slot(pair, 1))
+            _check(f"D{2 * i + 1}", _slot(pair, 0))
+            _check(f"D{2 * i + 2}", _slot(pair, 1))
+        goalies = lineup.get('Goalies') or []
+        for i in range(2):
+            _check(f"G{i + 1}", _slot(goalies, i))
+    for unit_key in ('PP1', 'PP2', 'PK1', 'PK2'):
+        unit = lineup.get(unit_key)
+        if not isinstance(unit, dict):
+            continue
+        fw = unit.get('Forwards') or []
+        df = unit.get('Defense') or []
+        if unit_key.startswith('PP'):
+            for j, key in enumerate(('LW', 'C', 'RW')):
+                _check(f"{unit_key}_{key}", _slot(fw, j))
+                _check(f"{unit_key}_F_{key}", _slot(fw, j))
+        else:
+            for j in range(2):
+                _check(f"{unit_key}_F{j + 1}", _slot(fw, j))
+        for j, side in enumerate(('L', 'R')):
+            _check(f"{unit_key}_D{j + 1}", _slot(df, j))
+            _check(f"{unit_key}_D_{side}", _slot(df, j))
+    return (not bad), bad
 
 
 def resolve_game_lineup(team, context=None):

@@ -3,12 +3,17 @@
 Sortable, clickable player list used across roster, free agents,
 scouting, draft, and other screens. Replaces the HTML tables in web UI.
 """
-from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QHeaderView, QMenu
+from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QMenu
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont
 
-from native_ui.screens.base import SortItem
-from native_ui.theme import TOKENS, TABLE_ROW_H
+from native_ui.screens.base import (SortItem, POS_PILL, ovr_pill,
+                                    avatar_icon, apply_table_layout,
+                                    player_pos, PillDelegate as _PillDelegate, pot_text,
+                                    morale_text, health_text, form_text)
+from native_ui.screens.fog_display import archetype_label
+from native_ui.theme import TOKENS
 
 
 class PlayerTable(QTableWidget):
@@ -18,11 +23,16 @@ class PlayerTable(QTableWidget):
 
     # Columns: (key, header, width)
     COLUMNS = [
-        ("name", "PLAYER", 180),
-        ("pos", "POS", 60),
-        ("age", "AGE", 50),
-        ("overall", "OVR", 60),
-        ("cap_hit", "CAP HIT", 100),
+        ("name", "PLAYER", 218),
+        ("pos", "POS", 52),
+        ("archetype", "ARCHETYPE", 158),
+        ("age", "AGE", 48),
+        ("overall", "OVR", 64),
+        ("pot", "POT", 96),
+        ("form", "FORM", 72),
+        ("morale", "MORALE", 96),
+        ("health", "HEALTH", 96),
+        ("cap_hit", "CAP HIT", 92),
     ]
 
     def __init__(self, parent=None):
@@ -35,14 +45,16 @@ class PlayerTable(QTableWidget):
         self.setEditTriggers(QTableWidget.NoEditTriggers)
         self.setSortingEnabled(True)
 
-        header = self.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.Interactive)
-        for i, (_, _, w) in enumerate(self.COLUMNS):
-            self.setColumnWidth(i, w)
-        # Density: name column stretches to fill the table width
-        # (fixed widths left the right ~45% blank on roster/FA/scout).
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        self.verticalHeader().setDefaultSectionSize(TABLE_ROW_H)
+        # Lane B: NO giant PLAYER column. Shared layout caps the name
+        # column and BaseScreen._fit_tables distributes slack across
+        # columns (roster pattern); subclasses with wider COLUMNS get
+        # the same policy from their own widths.
+        apply_table_layout(self, [w for _, _, w in self.COLUMNS])
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(self.__class__.ScrollMode.ScrollPerPixel)  # bottom row never half-clipped
+        self.setIconSize(self.iconSize().__class__(28, 28))
+        self.verticalHeader().setDefaultSectionSize(32)
+        self.setItemDelegate(_PillDelegate(self))
         # Table font density: shared theme style.
 
         self._players = []
@@ -105,8 +117,14 @@ class PlayerTable(QTableWidget):
         vals = {
             "name": getattr(p, "full_name", "?"),
             "pos": self._pos_str(p),
+            "archetype": archetype_label(p),
             "age": str(getattr(p, "age", "?")),
             "overall": str(self._overall(p)),
+            "pot": pot_text(p, team=self._perceiver())[0],
+            "form": form_text(p)[0],
+            "morale": morale_text(p)[0],
+            "health": ("✚ " if health_text(p)[1] else "⚠ ")
+                      + health_text(p)[0],
             "cap_hit": self._cap_str(p),
         }
         for col, (key, _, _) in enumerate(self.COLUMNS):
@@ -122,7 +140,28 @@ class PlayerTable(QTableWidget):
             # Store player ref on the name column
             if key == "name":
                 item.setData(Qt.UserRole + 1, p)
+                item.setIcon(avatar_icon(p, getattr(
+                    self, "team_colours", None)))
+                num = getattr(p, "jersey_number", None)
+                cap = str(getattr(p, "captaincy", "") or "").strip()
+                suffix = (f"  #{num}" if num else "") + \
+                    (f"  ({cap})" if cap in ("C", "A") else "")
+                if suffix:
+                    item.setText(vals[key] + suffix)
+                item.setToolTip(vals[key])
                 f = QFont(); f.setBold(True); item.setFont(f)
+            elif key == "pos":
+                bg, fg = POS_PILL.get(vals[key], ("#263449", "#c7d0e0"))
+                item.setData(Qt.UserRole + 2, bg)
+                item.setData(Qt.UserRole + 3, fg)
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key == "archetype":
+                item.setData(Qt.UserRole + 2, TOKENS["panel_alt"])
+                item.setData(Qt.UserRole + 3, TOKENS["accent_light"])
+                item.setToolTip(f"Archetype: {vals[key]} — how he plays")
+                f = QFont(); f.setBold(True); f.setPixelSize(13)
+                item.setFont(f)
+                item.setTextAlignment(Qt.AlignCenter)
             elif key == "overall":
                 try:
                     v = int(vals[key])
@@ -134,8 +173,26 @@ class PlayerTable(QTableWidget):
                     f = QFont(); f.setBold(True); item.setFont(f)
                 except (ValueError, TypeError):
                     pass
+                try:
+                    bg, fg = ovr_pill(int(vals[key]))
+                    item.setData(Qt.UserRole + 2, bg)
+                    item.setData(Qt.UserRole + 3, fg)
+                except (ValueError, TypeError):
+                    pass
                 item.setTextAlignment(Qt.AlignCenter)
-            elif key in ("pos", "age"):
+            elif key == "form":
+                item.setToolTip("Form: last-5 grades; LS = last-season "
+                                "production before games are played")
+                item.setForeground(QColor(form_text(p)[1]))
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key in ("morale", "health"):
+                colour = (form_text(p)[1] if key == "form"
+                       else morale_text(p)[1] if key == "morale"
+                       else TOKENS["good"] if health_text(p)[1]
+                       else TOKENS["danger_light"])
+                item.setForeground(QColor(colour))
+                item.setTextAlignment(Qt.AlignCenter)
+            elif key in ("age", "pot"):
                 item.setForeground(QColor(TOKENS["muted"]))
                 item.setTextAlignment(Qt.AlignCenter)
             self.setItem(row, col, item)
@@ -153,14 +210,7 @@ class PlayerTable(QTableWidget):
         # Players carry primary_position (PlayerPosition enum); there is
         # no `position` attribute, so reading it rendered "?" for every
         # roster row (lane D tour_09). Clean via the canonical mapper.
-        pos = getattr(p, "primary_position", None)
-        if pos is None:
-            pos = getattr(p, "position", None)
-        try:
-            from native_ui.utils import _clean_position
-            return _clean_position(pos)
-        except Exception:
-            return str(getattr(pos, "value", pos) or "?")
+        return player_pos(p)
 
     def _perceiver(self):
         # The perceiving club for scout-belief display (fog of war).

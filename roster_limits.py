@@ -51,12 +51,8 @@ def is_emergency_filler(p) -> bool:
 
 
 def _is_goalie(p) -> bool:
-    try:
-        pos = getattr(p, "primary_position", None)
-        v = getattr(pos, "value", pos)
-        return v == "G" or str(v) == "G"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def has_active_contract(p) -> bool:
@@ -1931,10 +1927,13 @@ def _pos_group(p):
     try:
         v = str(pp.value or "")
     except AttributeError:
-        v = ""
-    if v == "G":
+        # Plain-string positions ("GOALIE"/"G"/"LD") from packs/imports
+        # have no .value; normalize instead of defaulting to forward.
+        v = str(pp or "")
+    v = v.upper()
+    if v in ("G", "GOALIE", "GOALTENDER"):
         return "G"
-    if v in ("D", "LD", "RD"):
+    if v in ("D", "LD", "RD", "DEFENSE", "LEFT_DEFENSE", "RIGHT_DEFENSE"):
         return "D"
     return "F"
 
@@ -1944,6 +1943,22 @@ def _lineup_available(p):
     # gate (is_available), not a slot-validity gate -- requiring it here
     # emptied GM lines for contract-less synthetic rosters.
     return (not bool(getattr(p, "is_injured", False))
+            and not bool(getattr(p, "season_ineligible", False))
+            and str(getattr(p, "ir_status", "None") or "None")
+            not in ("IR", "LTIR")
+            and not (getattr(p, "suspension_games_remaining", 0) or 0))
+
+
+def _injured_fillable(p):
+    # Tier-2 dressability: hurt but not hard-ineligible. When no healthy
+    # body remains for a slot, an injured player dresses last (the
+    # native/backend Auto Best builders already do this; scrub dropping
+    # him left Edmonton with 1 goalie and Detroit/Minnesota at 11F on
+    # the real Boston save). IR/LTIR, suspended and season-ineligible
+    # players never dress. The sim still skips injured skaters on the
+    # ice; the stored slot is filled so the lineup is complete and he
+    # is dressed the day he recovers.
+    return (bool(getattr(p, "is_injured", False))
             and not bool(getattr(p, "season_ineligible", False))
             and str(getattr(p, "ir_status", "None") or "None")
             not in ("IR", "LTIR")
@@ -1960,9 +1975,12 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
     flooded invariant_checker with lineup_not_on_roster/unavailable.
     Valid slots keep their order (GM lines are law where legal); invalid
     slots take the best available undressed roster player from the same
-    position group, else None (short bench beats dressing an injured or
-    off-roster player). PP/PK duplicates vs EV are legal; duplicates
-    within a unit are not. Never raises.
+    position group; only when no healthy body remains does an injured
+    (not IR/suspended/ineligible) player dress last, else None. PP/PK
+    duplicates vs EV are legal; duplicates within a unit are not.
+    Nested is the working representation; flatten_lineup syncs the
+    sim-flat and native editor keys from it before returning, so all
+    three representations agree slot for slot. Never raises.
     """
     fixed = 0
     try:
@@ -1974,11 +1992,14 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
         by_id = {}
         for p in roster:
             by_id.setdefault(getattr(p, "id", id(p)), p)
-        # Reconstruct nested groups from flat keys when nested is absent.
+        # Reconstruct nested groups from flat keys when nested is absent
+        # (sim-flat first -- what the sim dressed -- native editor keys
+        # as fallback; Boston's save carried native+sim-flat, no nested).
         if not lineup.get("Forwards"):
             lines = []
             for i in range(1, 5):
-                line = [lineup.get(f"F{i}_{k}") for k in ("LW", "C", "RW")]
+                line = [lineup.get(f"F{i}_{k}") or lineup.get(f"{k}{i}")
+                        for k in ("LW", "C", "RW")]
                 if any(line):
                     lines.append(line)
             if lines:
@@ -1986,7 +2007,8 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
         if not lineup.get("Defense"):
             pairs = []
             for i in range(1, 4):
-                pair = [lineup.get(f"D{i}_L"), lineup.get(f"D{i}_R")]
+                pair = [lineup.get(f"D{i}_L") or lineup.get(f"D{2 * i - 1}"),
+                        lineup.get(f"D{i}_R") or lineup.get(f"D{2 * i}")]
                 if any(pair):
                     pairs.append(pair)
             if pairs:
@@ -1995,6 +2017,27 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
             gs = [lineup.get("G1"), lineup.get("G2")]
             if any(gs):
                 lineup["Goalies"] = gs
+        # Same for PP/PK: without a nested unit the scrub never
+        # validated special teams and flatten never synced their flat
+        # keys, so an injured/off-roster PP player lingered in the
+        # editor (and a valid PP choice must survive an EV upgrade
+        # swap -- PP2 keeping the EV-scratched winger is a unit choice,
+        # not desync, as long as every representation says so).
+        for _u in ("PP1", "PP2"):
+            if not isinstance(lineup.get(_u), dict):
+                _fw = [lineup.get(f"{_u}_{k}") or lineup.get(f"{_u}_F_{k}")
+                       for k in ("LW", "C", "RW")]
+                _df = [lineup.get(f"{_u}_D1") or lineup.get(f"{_u}_D_L"),
+                       lineup.get(f"{_u}_D2") or lineup.get(f"{_u}_D_R")]
+                if any(_fw) or any(_df):
+                    lineup[_u] = {"Forwards": _fw, "Defense": _df}
+        for _u in ("PK1", "PK2"):
+            if not isinstance(lineup.get(_u), dict):
+                _fw = [lineup.get(f"{_u}_F1"), lineup.get(f"{_u}_F2")]
+                _df = [lineup.get(f"{_u}_D1") or lineup.get(f"{_u}_D_L"),
+                       lineup.get(f"{_u}_D2") or lineup.get(f"{_u}_D_R")]
+                if any(_fw) or any(_df):
+                    lineup[_u] = {"Forwards": _fw, "Defense": _df}
         if not (lineup.get("Forwards") or lineup.get("Defense")
                 or lineup.get("Goalies")):
             return lineup, 0
@@ -2007,52 +2050,69 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                 return None
             return rp
 
-        # First pass: keep valid EV/goalie slots, mark holes.
+        # First pass: keep valid EV/goalie slots, mark holes. Original
+        # occupants are remembered so re-dressing the same injured
+        # player as the tier-2 fill (below) is not counted as a fix
+        # on every scrub -- second call must report 0 changes.
         groups = []
+        orig = {}
         seen = set()
         for key, width, count in (("Forwards", 3, 4), ("Defense", 2, 4)):
             units = []
             for unit in (lineup.get(key) or [])[:count]:
                 row = []
+                orow = []
                 for j in range(width):
                     p = unit[j] if isinstance(unit, (list, tuple)) \
                         and j < len(unit) else None
+                    orow.append(by_id.get(getattr(p, "id", None))
+                                if p is not None else None)
                     rp = _valid(p, seen)
                     if rp is not None:
                         seen.add(id(rp))
-                    elif p is not None:
-                        fixed += 1
                     row.append(rp)
                 units.append(row)
+                orig[id(row)] = orow
             while len(units) < (4 if key == "Forwards" else 3):
-                units.append([None] * width)
+                row = [None] * width
+                units.append(row)
+                orig[id(row)] = [None] * width
             groups.append((key, units))
         goalies = []
+        gorig = []
         for j in range(2):
             p = (lineup.get("Goalies") or [None, None])[j] \
                 if j < len(lineup.get("Goalies") or []) else None
+            gorig.append(by_id.get(getattr(p, "id", None))
+                         if p is not None else None)
             rp = _valid(p, seen)
             if rp is not None and _pos_group(rp) == "G":
                 seen.add(id(rp))
             else:
-                if p is not None:
-                    fixed += 1
                 rp = None
             goalies.append(rp)
 
         pool = [p for p in roster
                 if id(p) not in seen and _lineup_available(p)]
         pool.sort(key=lambda p: -_overall(p))
+        # Tier 2: injured-but-not-hard-ineligible, dressed only into
+        # slots the healthy pool cannot fill (healthy first, always).
+        hurt_pool = [p for p in roster
+                     if id(p) not in seen and _injured_fillable(p)]
+        hurt_pool.sort(key=lambda p: -_overall(p))
+
+        def _take_from(cands, group):
+            for i, p in enumerate(cands):
+                if _pos_group(p) == group:
+                    return cands.pop(i)
+            if group in ("F", "D"):  # emergency skater, never a goalie
+                for i, p in enumerate(cands):
+                    if _pos_group(p) != "G":
+                        return cands.pop(i)
+            return None
 
         def _take(group):
-            for i, p in enumerate(pool):
-                if _pos_group(p) == group:
-                    return pool.pop(i)
-            if group in ("F", "D"):  # emergency skater, never a goalie
-                for i, p in enumerate(pool):
-                    if _pos_group(p) != "G":
-                        return pool.pop(i)
-            return None
+            return _take_from(pool, group) or _take_from(hurt_pool, group)
 
         for key, units in groups:
             group = "F" if key == "Forwards" else "D"
@@ -2063,6 +2123,9 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                         if rep is not None:
                             row[j] = rep
                             seen.add(id(rep))
+                            if rep is not orig[id(row)][j]:
+                                fixed += 1
+                        elif orig[id(row)][j] is not None:
                             fixed += 1
             lineup[key] = units
         for j in range(2):
@@ -2071,6 +2134,9 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                 if rep is not None:
                     goalies[j] = rep
                     seen.add(id(rep))
+                    if rep is not gorig[j]:
+                        fixed += 1
+                elif gorig[j] is not None:
                     fixed += 1
         lineup["Goalies"] = goalies
 
@@ -2084,7 +2150,41 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
         # counts; >=2 restores the better player while the <=3 swap
         # bound keeps depth churn contained).
         if str(getattr(team, "line_control", "coach") or "coach") != "gm":
-            for _ in range(3):
+            # Goalies were excluded from the upgrade swap: a healthy
+            # 93 OVR scratch stayed undressed behind a pre-populated
+            # 82 starter forever. Same >=2 bound; dressed pair is
+            # re-ordered so the better goalie is G1 (the starter).
+            # Converge within one scrub: a single swap per call left
+            # the second scrub still changing G2 (soak trial: dressed
+            # 88/89, scratches 95/92 -> 95/89, then 95/92 next call).
+            for _ in range(4):
+                _gscratch = [p for p in roster
+                             if id(p) not in seen
+                             and _lineup_available(p)
+                             and _pos_group(p) == "G"]
+                _gdressed = [g for g in goalies if g is not None]
+                if not _gscratch or not _gdressed:
+                    break
+                _gcand = max(_gscratch, key=_overall)
+                _gworst = min(_gdressed, key=_overall)
+                if _overall(_gcand) < _overall(_gworst) + 2:
+                    break
+                goalies[goalies.index(_gworst)] = _gcand
+                seen.discard(id(_gworst))
+                seen.add(id(_gcand))
+                fixed += 1
+            _gdressed = [g for g in goalies if g is not None]
+            # Never reorder an injured tier-2 backup into the starter
+            # slot (Edmonton: healthy 67 G1, injured 81 G2).
+            if len(_gdressed) == 2 and _lineup_available(_gdressed[1]) \
+                    and _overall(_gdressed[1]) \
+                    >= _overall(_gdressed[0]) + 2:
+                goalies = [_gdressed[1], _gdressed[0]]
+                fixed += 1
+            lineup["Goalies"] = goalies
+            # Bounded convergence (each swap raises the dressed sum,
+            # so no cycle); 3 was not always enough for idempotence.
+            for _ in range(20):
                 scratches = [p for p in roster
                              if id(p) not in seen
                              and _lineup_available(p)
@@ -2129,8 +2229,11 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                     if p is not None:
                         fixed += 1
                     want = "F" if grp == "Forwards" else "D"
+                    # Healthy dressed only: a tier-2 injured EV fill is
+                    # an emergency body, not a PP/PK option.
                     cands = [q for q in dressed
-                             if id(q) not in useen and _pos_group(q) == want]
+                             if id(q) not in useen and _pos_group(q) == want
+                             and _lineup_available(q)]
                     cands.sort(key=lambda q: -_overall(q))
                     lst[j] = cands[0] if cands else None
                     if lst[j] is not None:
@@ -2145,6 +2248,81 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
     except Exception:
         pass
     return lineup, fixed
+
+
+def ensure_team_lines_populated(team):
+    """Dress a club whose lineup is completely empty; scrub the rest.
+
+    Root: auto_populate_team_lines was only ever called for the user
+    club (setup + first Lines visit), so AI clubs post-fantasy-draft
+    skated with empty lineups (93 OVR healthy scratch, empty Anaheim
+    lineup) while a pre-populated club (Boston) looked fine. Empty
+    lineup -> Auto Best (native builder when Qt is present, backend
+    builder otherwise); existing lineup -> scrub only, which keeps
+    GM-held lines law and applies the coach upgrade swap on
+    coach-held lines. A GM-cleared lineup is respected. Never raises.
+    Returns True when it populated an empty lineup.
+    """
+    try:
+        if team is None or getattr(team, "_lines_cleared_by_gm", False):
+            return False
+        lineup = getattr(team, "lineup", None)
+        populated = False
+        if not (isinstance(lineup, dict)
+                and any(v is not None for v in lineup.values())):
+            try:
+                from native_ui.screens.lines import auto_populate_team_lines
+                populated = bool(auto_populate_team_lines(team))
+            except Exception:
+                populated = False
+            if not populated:
+                roster = _unique_players(getattr(team, "roster", None) or [])
+                # Healthy first, then overall: injured dress last.
+                roster.sort(key=lambda p: (not _lineup_available(p),
+                                           -_overall(p)))
+                used = set()
+
+                def _take(group):
+                    for p in roster:
+                        if id(p) not in used and _pos_group(p) == group:
+                            used.add(id(p))
+                            return p
+                    return None
+
+                forwards = [[_take("F") for _ in range(3)]
+                            for _ in range(4)]
+                defense = [[_take("D") for _ in range(2)]
+                           for _ in range(3)]
+                goalies = [_take("G"), _take("G")]
+                if any(p for row in forwards + defense for p in row) \
+                        or any(goalies):
+                    team.lineup = {"Forwards": forwards,
+                                   "Defense": defense,
+                                   "Goalies": goalies}
+                    try:
+                        from quick_sim import flatten_lineup
+                        flatten_lineup(team.lineup)
+                    except Exception:
+                        pass
+                    populated = True
+        # Coach upgrade / invalid-slot scrub (GM lines untouched
+        # beyond invalid slots inside scrub_team_lineup).
+        scrub_team_lineup(team)
+        return populated
+    except Exception:
+        return False
+
+
+def ensure_all_teams_lines(teams):
+    """ensure_team_lines_populated for every club; returns count filled."""
+    filled = 0
+    for team in (teams or []):
+        try:
+            if ensure_team_lines_populated(team):
+                filled += 1
+        except Exception:
+            pass
+    return filled
 
 
 def trim_spc_to_limit(team, league=None):
@@ -2391,7 +2569,9 @@ def daily_roster_tick(app):
                 release_unneeded_fillers(team, league=league)
                 # Stored lineups go stale daily (injuries/trades/demotions);
                 # scrub so no club dresses an invalid slot tomorrow.
-                scrub_team_lineup(team)
+                # Ensure-populated also fills a completely empty
+                # lineup (AI clubs post-fantasy-draft) -- idempotent.
+                ensure_team_lines_populated(team)
             except Exception:
                 continue
     except Exception:

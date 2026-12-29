@@ -146,10 +146,8 @@ def _f(v: Any, default: float = 0.0) -> float:
 
 
 def _is_goalie(player: Any) -> bool:
-    pos = getattr(getattr(player, "primary_position", None), "value", "")
-    if not pos:
-        pos = getattr(player, "position", "") or ""
-    return str(pos).strip().upper() in ("G", "GOALIE")
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _is_defenceman(player: Any) -> bool:

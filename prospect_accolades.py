@@ -89,11 +89,8 @@ _WJC_POWER = {
 # ---------------------------------------------------------------------------
 
 def _is_goalie(player: Any) -> bool:
-    try:
-        pos = getattr(getattr(player, "primary_position", None), "value", "")
-        return str(pos or "").upper() == "G"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _is_defenceman(player: Any) -> bool:

@@ -15,20 +15,23 @@ Game methods used (all real, same as the web bridge called):
   - waiver_logic.is_waiver_eligible(p)         (exempt read)
   - waiver_logic.waiver_priority_order / waiver_priority_rank /
     waiver_priority_basis_label                 (priority strip)
-  - trade_engine.clause_of(p)                  (NMC blocks placement)
+  - trade_engine.clause_of(p)                  (NMC/NTC/M-NTC + injury block placement)
   - transaction_windows.check_window("waiver_place", date)
 """
 
 from PySide6.QtWidgets import (
-    QFrame, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget,
+    QFrame, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import (BaseScreen, bar_panel, clear_layout, people_panel,
+                   player_row_widget, soul_hero, team_accent, user_team,
+                   _ovr)
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
+from native_ui.theme import style_text
 
 
 # ---------------------------------------------------------------------------
@@ -162,10 +165,25 @@ def _eligible(game):
                     exempt = not bool(eligible_fn(p))
                 except Exception:
                     exempt = None
+            injured = bool(safe_call(
+                lambda: getattr(p, "is_injured", False), False,
+                context="waivers/get_injured"))
+            # NMC/NTC/M-NTC all block waiver placement (and exempt
+            # assignment) here; injured players cannot be waived.
+            if kind in ("NMC", "NTC", "M-NTC"):
+                reason = (f"{kind} — clause blocks waiver "
+                          "placement/assignment")
+            elif injured:
+                reason = "Injured — cannot be placed on waivers"
+            else:
+                reason = ""
             out.append({
                 "player": p,
                 "clause": kind,
                 "nmc_block": (kind == "NMC"),
+                "clause_block": kind in ("NMC", "NTC", "M-NTC"),
+                "injured": injured,
+                "block_reason": reason,
                 "waiver_exempt": bool(exempt) if exempt is not None else False,
                 "exempt_unknown": exempt is None,
             })
@@ -324,12 +342,16 @@ def _place_on_waivers(game, player):
             return False, str(why or "Waiver placement window closed.")
     except Exception:
         pass
+    if bool(safe_call(lambda: getattr(player, "is_injured", False),
+                      False, context="waivers/get_injured")):
+        return False, (f"{_player_name(player)} is injured — injured "
+                       "players cannot be placed on waivers.")
     try:
         import trade_engine as _te
         kind, _detail = _te.clause_of(player)
-        if kind == "NMC":
-            return False, (f"{_player_name(player)} has a no-movement "
-                           "clause — placement blocked.")
+        if kind in ("NMC", "NTC", "M-NTC"):
+            return False, (f"{_player_name(player)} has a {kind} "
+                           "clause — waiver placement blocked.")
     except Exception:
         pass
     try:
@@ -353,6 +375,17 @@ def _demote_exempt(game, player):
     team = _user_team(game)
     if team is None:
         return False, "No user team."
+    if bool(safe_call(lambda: getattr(player, "is_injured", False),
+                      False, context="waivers/get_injured")):
+        return False, f"{_player_name(player)} is injured — assignment blocked."
+    try:
+        import trade_engine as _te
+        kind, _detail = _te.clause_of(player)
+        if kind in ("NMC", "NTC", "M-NTC"):
+            return False, (f"{_player_name(player)} has a {kind} "
+                           "clause — assignment blocked.")
+    except Exception:
+        pass
     try:
         roster = list(getattr(team, "roster", None) or [])
         if player not in roster:
@@ -390,12 +423,21 @@ class WaiversScreen(BaseScreen):
     title = "Waivers"
 
     def _build_body(self):
+        self._hero_host = QWidget()
+        self._hero_lay = QVBoxLayout(self._hero_host)
+        self._hero_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._hero_host)
         # --- claim priority strip ---
         self._prio_group = QGroupBox("Claim priority")
         prio_layout = QVBoxLayout(self._prio_group)
         self._prio_strip = QLabel("")
         self._prio_strip.setWordWrap(True)
         prio_layout.addWidget(self._prio_strip)
+        self._prio_grid_w = QWidget()
+        self._prio_grid = QGridLayout(self._prio_grid_w)
+        self._prio_grid.setContentsMargins(0, 0, 0, 0)
+        self._prio_grid.setSpacing(6)
+        prio_layout.addWidget(self._prio_grid_w)
         self._layout.addWidget(self._prio_group)
 
         # --- wire list ---
@@ -408,9 +450,10 @@ class WaiversScreen(BaseScreen):
         self._wire_body = QWidget()
         self._wire_rows = QVBoxLayout(self._wire_body)
         self._wire_rows.setSpacing(6)
+        self._wire_rows.setAlignment(Qt.AlignTop)
         self._wire_scroll.setWidget(self._wire_body)
         wire_layout.addWidget(self._wire_scroll)
-        self._layout.addWidget(self._wire_group)
+        self._layout.addWidget(self._wire_group, 1)
 
         # --- eligible to waive ---
         self._elig_group = QGroupBox("Place on waivers")
@@ -420,9 +463,10 @@ class WaiversScreen(BaseScreen):
         self._elig_body = QWidget()
         self._elig_rows = QVBoxLayout(self._elig_body)
         self._elig_rows.setSpacing(6)
+        self._elig_rows.setAlignment(Qt.AlignTop)
         self._elig_scroll.setWidget(self._elig_body)
         elig_layout.addWidget(self._elig_scroll)
-        self._layout.addWidget(self._elig_group)
+        self._layout.addWidget(self._elig_group, 2)
 
         self._status_lbl = QLabel("")
         self._status_lbl.setWordWrap(True)
@@ -438,148 +482,211 @@ class WaiversScreen(BaseScreen):
     def _make_row(self):
         row = QFrame()
         row.setObjectName("tile")
+        row.setMinimumHeight(46)
         lay = QHBoxLayout(row)
         lay.setContentsMargins(10, 6, 10, 6)
         return row, lay
 
+
+    @staticmethod
+    def _fit_scroll_body(body, rows):
+        """Scroll content must be as tall as its rows, else Qt
+        overlaps them into the viewport height instead of scrolling."""
+        total = 18
+        for i in range(rows.count()):
+            w = rows.itemAt(i).widget()
+            if w is not None:
+                total += max(46, w.sizeHint().height()) + 6
+        body.setMinimumHeight(total)
+
     # -- refresh --------------------------------------------------------
 
     def refresh(self):
+        for fn in (self._refresh_priority, self._refresh_wire,
+                   self._refresh_eligible):
+            try:
+                fn()
+            except Exception:
+                pass
         try:
-            self._refresh_priority()
-        except Exception:
-            pass
-        try:
-            self._refresh_wire()
-        except Exception:
-            pass
-        try:
-            self._refresh_eligible()
+            self._refresh_hero()
         except Exception:
             pass
 
+    def _refresh_hero(self):
+        wire = getattr(self, "_wire_cache", [])
+        elig = getattr(self, "_elig_cache", [])
+        prio = getattr(self, "_prio_cache", {})
+        rank = prio.get("my_rank")
+        exempt = sum(1 for d in elig if d.get("waiver_exempt"))
+        blocked = sum(1 for d in elig if d.get("block_reason"))
+        if wire:
+            best = max(wire, key=_player_ovr)
+            story = (f"{_player_name(best)} ({_player_ovr(best)} OVR) "
+                     f"is the best name on the wire — claims resolve "
+                     f"in priority order"
+                     + (f", you pick #{rank}." if rank else "."))
+        else:
+            story = ("The wire is clear. Your bubble players and the "
+                     "best unsigned free agents are below.")
+        clear_layout(self._hero_lay)
+        self._hero_lay.addWidget(soul_hero(
+            "The waiver wire", story,
+            [("On waivers", len(wire)),
+             ("Your claim rank", f"#{rank}" if rank else "—"),
+             ("You can waive", len(elig) - blocked),
+             ("Exempt (free demote)", exempt),
+             ("Blocked", blocked)], team_accent(self.game)))
+
+    def _people_row(self, p, caption, badge=""):
+        """People-row + money/age caption; click opens the profile."""
+        team = user_team(self.game)
+        from native_ui.team_colors import colors
+        colours = colors(getattr(team, "team_name", "") if team else "")
+        wrap = QWidget()
+        lay = QHBoxLayout(wrap)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        lay.addWidget(player_row_widget(
+            p, colours, team=team, show_pot=False,
+            on_click=lambda pl=p: self.main_window.show_player(pl)
+            if self.main_window else None), 1)
+        cap = QLabel(caption)
+        cap.setWordWrap(True)
+        style_text(cap, "muted", 12, 600)
+        cap.setMinimumWidth(190)
+        lay.addWidget(cap)
+        return wrap, lay
+
     def _refresh_priority(self):
         data = _priority(self.game)
+        self._prio_cache = data
         order = data.get("order") or []
-        if order:
-            parts = []
-            for t in order:
-                rank, name = t["rank"], t["team"]
-                if t.get("is_user"):
-                    parts.append(f"<b>#{rank} {name} (you)</b>")  # was literal **markdown**
-                else:
-                    parts.append(f"#{rank} {name}")
-            text = " → ".join(parts)
-        else:
-            text = "Priority order unavailable."
         basis = data.get("basis") or ""
         rank = data.get("my_rank")
-        suffix = []
+        bits = []
         if basis:
-            suffix.append(basis)
+            bits.append(basis)
         if rank:
-            suffix.append(f"your claim rank: #{rank}")
-        if suffix:
-            text += "\n" + " · ".join(suffix)
-        self._prio_strip.setText(text)
+            bits.append(f"your claim rank: #{rank} of {len(order)}")
+        self._prio_strip.setText(
+            " · ".join(bits) if bits else "Priority order unavailable.")
+        clear_layout(self._prio_grid)
+        cols = 8
+        for i, t in enumerate(order):
+            chip = QFrame()
+            chip.setObjectName("tile")
+            lay = QHBoxLayout(chip)
+            lay.setContentsMargins(8, 4, 8, 4)
+            lbl = QLabel(f"#{t['rank']} {t['team']}"
+                         + (" (you)" if t.get("is_user") else ""))
+            style_text(lbl, "gold" if t.get("is_user") else "text_soft",
+                       11, 800 if t.get("is_user") else 400)
+            lay.addWidget(lbl)
+            self._prio_grid.addWidget(chip, i // cols, i % cols)
+        for c in range(cols):
+            self._prio_grid.setColumnStretch(c, 1)
 
     def _refresh_wire(self):
         self._clear_rows(self._wire_rows)
         wire = _wire(self.game)
+        self._wire_cache = wire
         self._wire_count.setText(
             f"{len(wire)} player{'s' if len(wire) != 1 else ''} on waivers")
+        self._wire_scroll.setMaximumHeight(16777215)
+        # Empty wire shows people/bar panels: give it the taller half.
+        self._layout.setStretchFactor(self._wire_group,
+                                      2 if not wire else 1)
+        self._layout.setStretchFactor(self._elig_group,
+                                      1 if not wire else 2)
+        accent = team_accent(self.game)
         if not wire:
-            self._wire_rows.addWidget(
-                QLabel("The waiver wire is empty."))
+            # Empty wire is not a void: best unsigned bodies + who
+            # would pick ahead of you if a name does hit the wire.
+            league = _user_league(self.game)
+            fa = sorted(list(getattr(league, "free_agents", []) or []),
+                        key=_ovr, reverse=True)
+            row = QWidget(); rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0); rl.setSpacing(8)
+            rl.addWidget(people_panel(
+                "Wire is clear — top free agents",
+                [(pl, f"Age {getattr(pl, 'age', '?')}") for pl in fa[:4]],
+                accent,
+                on_click=lambda pl: self.main_window.show_player(pl)
+                if self.main_window else None,
+                empty="The waiver wire is empty, and no free agents "
+                      "are listed either."), 1)
+            order = (getattr(self, "_prio_cache", {}) or {}).get(
+                "order") or []
+            if order:
+                rl.addWidget(bar_panel(
+                    "Claim priority — first picks",
+                    [(f"#{t['rank']} {t['team']}"
+                      + (" (you)" if t.get("is_user") else ""),
+                      len(order) - t["rank"] + 1, len(order),
+                      f"#{t['rank']}") for t in order[:6]], accent), 1)
+            self._wire_rows.addWidget(row)
+            self._fit_scroll_body(self._wire_body, self._wire_rows)
             return
         for p in wire:
-            row, lay = self._make_row()
-            ovr = QLabel(str(_player_ovr(p)))
-            ovr.setObjectName("section-header")
-            ovr.setMinimumWidth(36)
-            lay.addWidget(ovr)
-
-            name = _player_name(p)
             wteam = safe_call(lambda: getattr(p, "waiver_team", ""), "", context="waivers/get_waiver_team") or ""
-            sub = (f"{_pos_str(p)} · Age "
-                   f"{safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='waivers/get_age')} · "
-                   f"{_fmt_money(safe_call(lambda: int(getattr(p, 'salary', 0) or 0), 0, context='waivers/get_salary'))}"
-                   + (f" · from {wteam}" if wteam else ""))
-            info = QLabel(f"{name}\n{sub}")
-            info.setWordWrap(True)
-            info.setToolTip(
-                "Click for player profile"
-                + (" · NTC blocks trades, not waivers — only an NMC "
-                   "blocks waiver placement" if d.get("clause") == "NTC"
-                   else ""))
-            info.setCursor(Qt.PointingHandCursor)
-            from .base import left_click
-            info.mousePressEvent = left_click(
-                lambda pl=p: self.main_window.show_player(pl)
-                if self.main_window else None)
-            lay.addWidget(info, 1)
-
+            caption = (f"Age {safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='waivers/get_age')} · "
+                       f"{_fmt_money(safe_call(lambda: int(getattr(p, 'salary', 0) or 0), 0, context='waivers/get_salary'))}"
+                       + (f"\nfrom {wteam}" if wteam else ""))
+            row, lay = self._people_row(p, caption)
             clock = QLabel("⏱ " + _deadline_str(
                 safe_call(lambda: int(getattr(p, "waiver_days", 0) or 0), 0, context="waivers/get_waiver_days")))
+            style_text(clock, "warn", 12, 700)
             lay.addWidget(clock)
-
             btn = QPushButton("Claim")
             btn.setObjectName("primary-btn")
             btn.clicked.connect(
                 lambda _c, b=btn, pl=p: self._on_claim(b, pl))
             lay.addWidget(btn)
             self._wire_rows.addWidget(row)
+        self._fit_scroll_body(self._wire_body, self._wire_rows)
 
     def _refresh_eligible(self):
         self._clear_rows(self._elig_rows)
         elig = _eligible(self.game)
+        self._elig_cache = elig
         if not elig:
-            self._elig_rows.addWidget(
-                QLabel("No waiver-eligible players on your roster."))
+            team = user_team(self.game)
+            roster = sorted(list(getattr(team, "roster", []) or []),
+                            key=_ovr, reverse=True)
+            self._elig_rows.addWidget(people_panel(
+                "Your roster",
+                [(pl, "ON ROSTER") for pl in roster[:6]],
+                team_accent(self.game),
+                on_click=lambda pl: self.main_window.show_player(pl)
+                if self.main_window else None,
+                empty="No waiver-eligible players on your roster."))
+            self._fit_scroll_body(self._elig_body, self._elig_rows)
             return
         for d in elig:
             p = d["player"]
-            row, lay = self._make_row()
-            ovr = QLabel(str(_player_ovr(p)))
-            ovr.setMinimumWidth(36)
-            lay.addWidget(ovr)
-
-            tags = ""
-            if d.get("nmc_block"):
-                tags += "  [NMC]"
-            elif d.get("clause") == "NTC":
-                tags += "  [NTC]"
-            name = _player_name(p) + tags
-            sub = (f"{_pos_str(p)} · Age "
-                   f"{safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='waivers/get_age')} · "
-                   f"{_fmt_money(safe_call(lambda: int(getattr(p, 'salary', 0) or 0), 0, context='waivers/get_salary'))}"
-                   + (" · exempt — demotes freely"
-                      if d.get("waiver_exempt") else ""))
-            info = QLabel(f"{name}\n{sub}")
-            info.setWordWrap(True)
-            info.setToolTip(
-                "Click for player profile"
-                + (" · NTC blocks trades, not waivers — only an NMC "
-                   "blocks waiver placement" if d.get("clause") == "NTC"
-                   else ""))
-            info.setCursor(Qt.PointingHandCursor)
-            from .base import left_click
-            info.mousePressEvent = left_click(
-                lambda pl=p: self.main_window.show_player(pl)
-                if self.main_window else None)
-            lay.addWidget(info, 1)
-
+            tags = f"[{d['clause']}] " if d.get("clause") else ""
+            if d.get("injured"):
+                tags += "[INJURED] "
+            reason = d.get("block_reason") or ""
+            caption = (tags
+                       + f"Age {safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='waivers/get_age')} · "
+                       f"{_fmt_money(safe_call(lambda: int(getattr(p, 'salary', 0) or 0), 0, context='waivers/get_salary'))}"
+                       + (f"\n{reason}" if reason else
+                          "\nexempt — demotes freely"
+                          if d.get("waiver_exempt") else ""))
+            row, lay = self._people_row(p, caption)
             btn = QPushButton("Demote" if d.get("waiver_exempt") else "Waive")
-            if d.get("nmc_block"):
+            if d.get("block_reason"):
                 btn.setEnabled(False)
-                btn.setToolTip(
-                    "No-movement clause blocks waiver placement")
+                btn.setToolTip(d["block_reason"])
             else:
                 btn.clicked.connect(
                     lambda _c, b=btn, pl=p,
                            ex=d.get("waiver_exempt"): self._on_waive(b, pl, ex))
             lay.addWidget(btn)
             self._elig_rows.addWidget(row)
+        self._fit_scroll_body(self._elig_body, self._elig_rows)
 
     # -- actions --------------------------------------------------------
 

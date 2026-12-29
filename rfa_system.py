@@ -189,8 +189,8 @@ def contract_expired(player) -> bool:
 
 
 def _is_goalie(player) -> bool:
-    pos = getattr(getattr(player, "primary_position", None), "value", None)
-    return str(pos or "") == "G"
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def is_group6_ufa(player) -> bool:

@@ -253,9 +253,8 @@ def _name(player) -> str:
 
 
 def _is_goalie(player) -> bool:
-    pos = getattr(getattr(player, "primary_position", None), "value", "")
-    return str(pos).upper() == "G" or "GOALIE" in str(
-        getattr(player, "primary_position", "")).upper()
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _human(team) -> bool:

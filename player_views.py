@@ -336,10 +336,8 @@ def _stats(player):
 
 
 def _is_goalie(player):
-    try:
-        return player.primary_position.value == "G"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _contract(player):

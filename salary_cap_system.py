@@ -987,6 +987,39 @@ def _public_payroll_target(team):
         return None
 
 
+def generation_band_ceiling(pricing) -> int:
+    """Max day-one salary a perceived/pricing overall may carry.
+
+    Single table for roster repricing AND the salary-floor lift:
+    the floor backstop used to lift any deal toward $20.5M, and
+    repricing relaxed to the CBA max when a payroll target was
+    unreachable -- both minted $16M depth (77 OVR) deals. Band
+    shape is the invariant; payroll target is not."""
+    try:
+        pricing = float(pricing)
+    except Exception:
+        pricing = 75.0
+    if pricing >= 97:
+        return int(DEFAULT_CAP * 0.20)
+    if pricing >= 93:
+        return 18_000_000
+    if pricing >= 90:
+        return 15_500_000
+    if pricing >= 87:
+        return 13_000_000
+    if pricing >= 85:
+        return 11_000_000
+    if pricing >= 82:
+        return 9_500_000
+    if pricing >= 80:
+        return 7_500_000
+    if pricing >= 77:
+        return 6_000_000
+    if pricing >= 74:
+        return 4_500_000
+    return 3_000_000
+
+
 def _reprice_roster(team) -> None:
     roster = list(getattr(team, "roster", None) or [])
     rows = [(p, _gen_contract_terms(p)) for p in roster]
@@ -1019,26 +1052,7 @@ def _reprice_roster(team) -> None:
     # player's scaled deal now stays inside what his perceived
     # band could plausibly sign; residual redistributes to players
     # still under their band ceiling.
-    def _band_ceil(pricing):
-        if pricing >= 97:
-            return ceil_sal
-        if pricing >= 93:
-            return 18_000_000
-        if pricing >= 90:
-            return 15_500_000
-        if pricing >= 87:
-            return 13_000_000
-        if pricing >= 85:
-            return 11_000_000
-        if pricing >= 82:
-            return 9_500_000
-        if pricing >= 80:
-            return 7_500_000
-        if pricing >= 77:
-            return 6_000_000
-        if pricing >= 74:
-            return 4_500_000
-        return 3_000_000
+    _band_ceil = generation_band_ceiling
     ceilings = [_band_ceil(float(t[0])) for _p, t in non]
     raw = [float(t[1]) for _p, t in non]
 
@@ -1078,15 +1092,14 @@ def _reprice_roster(team) -> None:
         return vals
 
     scaled = _waterfill(raw, ceilings, non_target)
-    # Payroll-target preservation is the invariant; band ceilings are
-    # shape. If the target is unreachable inside the bands, relax
-    # graduated (+25%, +60%, then CBA max for synthetic clubs) --
-    # still proportionally, never dumped on one deal.
-    for _mult in (1.25, 1.6, None):
+    # Band shape is the invariant (lane A): if the payroll target is
+    # unreachable inside the bands, relax at most +25% and then stop
+    # under target. The old +60%/CBA-max relaxation is what paid a
+    # 77-OVR depth player $16.2M to hit a club payroll number.
+    for _mult in (1.25,):
         if sum(scaled) >= non_target - 1:
             break
-        caps = [ceil_sal if _mult is None
-                else min(ceil_sal, int(c * _mult)) for c in ceilings]
+        caps = [min(ceil_sal, int(c * _mult)) for c in ceilings]
         scaled = _waterfill(scaled, caps, non_target)
         ceilings = caps
     rounded = [max(floor_sal, min(c,

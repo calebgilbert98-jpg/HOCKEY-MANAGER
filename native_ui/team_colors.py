@@ -135,7 +135,7 @@ def colors(name):
 def chip_text(name):
     """Rich-text team chip for QLabel HTML: coloured abbr block + name."""
     c = colors(name)
-    return (f"<span style='background:{c['primary']};color:{c['on_primary']};"
+    return (f"<span style='background:#111a2c;color:{c['primary']};"
             f"font-weight:800;'>&nbsp;{c['abbr']}&nbsp;</span>&nbsp;{name}")
 
 
@@ -145,8 +145,8 @@ def make_chip(name, parent=None):
     c = colors(name)
     lab = QLabel(f"{c['abbr']}  {name}", parent)
     lab.setStyleSheet(
-        f"background:{c['primary']}; color:{c['on_primary']};"
+        f"background:#111a2c; color:{c['primary']};"
         "font-size:12px; font-weight:800; letter-spacing:1px;"
-        f"border:1px solid {c['secondary']}; border-radius:4px;"
+        f"border:1px solid {c['primary']}; border-radius:4px;"
         "padding:3px 10px;")
     return lab
