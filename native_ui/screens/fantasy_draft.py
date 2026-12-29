@@ -41,7 +41,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, draft_people_row
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
@@ -1381,7 +1381,7 @@ class FantasyDraftScreen(BaseScreen):
         note = QLabel("Every NHL roster will be emptied into one draft pool "
                       "and redistributed snake-style over 40 rounds (1,280 picks). "
                       "A safety checkpoint is taken first.\n\n"
-                      "You control the pace: the draft pauses on every pick. "
+                      "AI picks auto-advance at 5s/pick by default (Pace menu; Pause any time) and stop on your pick. "
                       "Use Next Pick to watch AI picks land on the board, "
                       "Sim to My Pick to jump to your turn, or Sim Rest of "
                       "Draft to finish it. Queue, Assistant GM, projected "
@@ -1411,6 +1411,19 @@ class FantasyDraftScreen(BaseScreen):
         self._controls_wrap = QWidget()
         cl = QHBoxLayout(self._controls_wrap)
         cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(5)
+        self._pace = QComboBox()
+        for label, val in (("Pace: Manual", 0), ("Pace: 5s/pick", 5),
+                           ("Pace: 2s/pick", 2), ("Pace: 10s/pick", 10)):
+            self._pace.addItem(label, val)
+        self._pace.setCurrentIndex(1)  # PD-06: 5s/pick default
+        self._pace.setToolTip("AI picks auto-advance at this pace; stops on your pick")
+        self._pace.currentIndexChanged.connect(lambda *_: self.refresh())
+        cl.addWidget(self._pace)
+        self._btn_pause = QPushButton("Pause")
+        self._btn_pause.setCheckable(True)
+        self._btn_pause.setToolTip("Pause/resume AI auto-advance")
+        self._btn_pause.toggled.connect(self._on_pause_toggled)
+        cl.addWidget(self._btn_pause)
         self._btn_step = QPushButton("Next Pick ▸")
         self._btn_step.setToolTip("Advance one AI pick and watch it land on the board")
         self._btn_step.clicked.connect(lambda: self._on_advance(step=True))
@@ -1617,6 +1630,8 @@ class FantasyDraftScreen(BaseScreen):
         self._poll = QTimer(self)
         self._poll.setInterval(2000)
         self._poll.timeout.connect(self._poll_tick)
+        self._pace_timer = QTimer(self)
+        self._pace_timer.timeout.connect(self._pace_tick)
 
         self._state = None
         self._timer_left = None
@@ -1680,6 +1695,26 @@ class FantasyDraftScreen(BaseScreen):
             self._search.blockSignals(True); self._search.clear()
             self._search.blockSignals(False)
         self._on_filter_changed()
+
+    def _on_pause_toggled(self, paused):
+        self._btn_pause.setText("Resume" if paused else "Pause")
+        if paused:
+            self._pace_timer.stop()
+        else:
+            self.refresh()
+
+    def _pace_tick(self):
+        st = self._state or {}
+        cur = st.get("current") or {}
+        if (not st.get("active") or cur.get("is_user_pick")
+                or self._btn_pause.isChecked()
+                or not (self._pace.currentData() or 0)):
+            self._pace_timer.stop()
+            return
+        err = advance_fantasy_draft(self.game, step=True)
+        if err:
+            self._pace_timer.stop()
+        self.refresh()
 
     def _poll_tick(self):
         try:
@@ -1971,7 +2006,17 @@ class FantasyDraftScreen(BaseScreen):
                     self._known[str(_p["id"])] = _p
         self._render_compare(st)
 
-        # No auto-sim, no polling: draft waits for the GM.
+        # PD-06: AI auto-advance at chosen pace (5s default), Pause
+        # holds it, and it always stops on the user's pick.
+        pace = self._pace.currentData() or 0
+        if pace and not mine and not self._btn_pause.isChecked():
+            self._pace_timer.start(int(pace) * 1000)
+            self._count_lbl.setText(self._count_lbl.text()
+                                    + f" · AI pace {pace}s/pick")
+        else:
+            self._pace_timer.stop()
+            if self._btn_pause.isChecked() and not mine:
+                self._count_lbl.setText(self._count_lbl.text() + " · PAUSED")
         self._btn_step.setEnabled(not mine)
         self._btn_advance.setEnabled(not mine)
         self._btn_auto.setEnabled(mine)
@@ -2051,6 +2096,24 @@ class FantasyDraftScreen(BaseScreen):
         lbl.setAlignment(Qt.AlignCenter)
         return lbl
 
+    def _people_row(self, p, mine=False, queue_btn=False):
+        """Available/assistant/queue people-row + actions (Caleb:
+        lifeless text fix)."""
+        pid=p.get("id")
+        frame=draft_people_row(p, on_name=(lambda _pid=pid: self._open_card(_pid)) if pid is not None else None)
+        lay=frame.layout()
+        if pid is not None:
+            cb=_compact_btn(QPushButton("Card")); cb.clicked.connect(lambda _=False,_pid=pid: self._open_card(_pid)); lay.addWidget(cb)
+            in_cmp=str(pid) in getattr(self,"_compare_ids",[])
+            cmp_b=_compact_btn(QPushButton("✓ Compare" if in_cmp else "Compare")); cmp_b.setCheckable(True); cmp_b.setChecked(in_cmp)
+            cmp_b.clicked.connect(lambda _=False,_pid=pid: self._toggle_compare(_pid)); lay.addWidget(cmp_b)
+        if queue_btn and pid is not None:
+            qb=_compact_btn(QPushButton("Queue")); qb.clicked.connect(lambda _=False,_pid=pid: self._on_queue("add",_pid)); lay.addWidget(qb)
+        if mine and pid is not None:
+            btn=_compact_btn(QPushButton("Draft")); btn.setObjectName("primary-btn")
+            btn.clicked.connect(lambda _=False,_pid=pid: self._on_draft(_pid)); lay.addWidget(btn)
+        return frame
+
     def _render_available(self, st, mine):
         _sb = self._avail_scroll.verticalScrollBar()
         _pos = _sb.value()
@@ -2074,20 +2137,9 @@ class FantasyDraftScreen(BaseScreen):
             max_sal=[0,2_000_000,5_000_000,10_000_000][self._max_sal.currentIndex()] if hasattr(self,"_max_sal") else 0)
         # Search/filter ran over the full pool; cap only the rendered
         # widgets (1,280 QFrames would crawl) and say so honestly.
-        shown_rows = matched[:250]
+        shown_rows = matched[:120]  # people-rows are heavier; count stays honest
         for p in shown_rows:
-            sub = (f"{p.get('position')} · Age {p.get('age')} · "
-                   f"POT {p.get('potential_grade') or '—'} · "
-                   f"{p.get('archetype') or '—'}"
-                   + (f" · {p['personality']}" if p.get("personality") else "")
-                   + (f" · wants {p['ambition']}" if p.get("ambition") else "")
-                   + f" · {p.get('contract') or _fmt_salary(p.get('salary'))}"
-                   + (f" · {p.get('former_team')}" if p.get("former_team") else ""))
-            row = self._player_row(p.get("name"), sub, p.get("overall"),
-                                   p.get("contract_short")
-                                   or _fmt_salary(p.get("salary")),
-                                   pid=p.get("id"), can_pick=mine, queue_btn=True)
-            self._avail_list.addWidget(row)
+            self._avail_list.addWidget(self._people_row(p, mine, queue_btn=True))
         shown = len(shown_rows)
         if hasattr(self, "_avail_count"):
             self._avail_count.setText(
@@ -2097,7 +2149,7 @@ class FantasyDraftScreen(BaseScreen):
         if not shown:
             self._avail_list.addWidget(self._empty_note(
                 "No players match — Clear filters to see the full pool."))
-        self._avail_inner.setMinimumHeight(max(1, shown) * 35 + 8)
+        self._avail_inner.setMinimumHeight(max(1, shown) * 64 + 8)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
 
     def _render_mypicks(self, st):

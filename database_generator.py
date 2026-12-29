@@ -986,6 +986,14 @@ class DatabaseGenerator:
             debug_print(f"generation perceived pricing FAILED: "
                         f"{_e_perc}")
 
+        # PD-09: deal personality/ambition for the whole generated
+        # pool (established players bypass draft-prospect dealing).
+        try:
+            import player_decision as _pd_identity
+            _pd_identity.seed_league_identity_fields(main_league)
+        except Exception as _e_identity:
+            debug_print(f"identity seeding FAILED: {_e_identity}")
+
         return main_league
 
     @staticmethod

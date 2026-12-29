@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, draft_people_row, set_draft_row_selected
 from ..widgets.attribute_bar import AttributeBar
 
 # --- hoisted: formerly function-level imports (PyInstaller-safe) ---
@@ -1734,62 +1734,21 @@ class ScoutDialog(QDialog):
 
 
 class ProspectRow(QWidget):
-    """One selectable prospect card for the Available/Shortlist tabs."""
+    """Selectable prospect people-row (shared draft_people_row):
+    portrait, junior-team accent, chips, OVR/POT bars, hover/selected."""
 
     def __init__(self, prospect, on_name=None, parent=None):
         super().__init__(parent)
         self._prospect = prospect
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
-        layout.setSpacing(10)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self._frame = draft_people_row(
+            prospect,
+            on_name=(lambda: on_name(prospect)) if on_name else None)
+        layout.addWidget(self._frame)
 
-        centre = prospect.get("overall", 0) or 0
-        ovr_text = str(prospect.get("ovr_text") or centre)
-        ovr = QLabel(ovr_text)
-        ovr.setFixedSize(64 if "–" in ovr_text else 44, 44)
-        ovr.setAlignment(Qt.AlignCenter)
-        ovr.setToolTip("Scout estimate — range around your staff's "
-                       "belief; file viewings to narrow it.")
-        c = _ovr_color(centre)
-        style_text(ovr, "panel", 13 if "–" in ovr_text else 16,
-                   "bold",
-                   extra=f"background: {c}; border-radius: 6px;")
-        layout.addWidget(ovr)
-
-        info = QVBoxLayout()
-        info.setSpacing(2)
-        name_btn = QPushButton(prospect.get("name", "?"))
-        name_btn.setFlat(True)
-        name_btn.setCursor(Qt.PointingHandCursor)
-        style_text(name_btn, "accent_light", 14, "bold", extra="text-align: left; padding: 0;")
-        if on_name is not None:
-            name_btn.clicked.connect(
-                lambda _=False: on_name(prospect))
-        info.addWidget(name_btn)
-        sub = QLabel(f"{prospect.get('position', '')} · "
-                     f"Age {prospect.get('age', 0)} · "
-                     f"Potential {prospect.get('pot_text') or prospect.get('potential', '?')}")
-        style_text(sub, "muted", 12)
-        info.addWidget(sub)
-        _bits = [x for x in (
-            prospect.get("archetype"), prospect.get("nationality"),
-            prospect.get("junior_league"), prospect.get("personality"),
-            (f"wants {prospect['ambition']}"
-             if prospect.get("ambition") else "")) if x and x != "—"]
-        if _bits:
-            sub2 = QLabel(" · ".join(_bits))
-            style_text(sub2, "muted_blue", 11.5, 700)
-            sub2.setToolTip(" · ".join(_bits))
-            info.addWidget(sub2)
-        layout.addLayout(info, 1)
-
-        bar_wrap = QWidget()
-        bar_l = QVBoxLayout(bar_wrap)
-        bar_l.setContentsMargins(0, 0, 0, 0)
-        bar_l.addWidget(AttributeBar(
-            "OVR est.", centre, value_text=ovr_text))
-        bar_wrap.setFixedWidth(180)
-        layout.addWidget(bar_wrap)
+    def set_selected(self, selected):
+        set_draft_row_selected(self._frame, selected)
 
 
 class TradePickDialog(QDialog):
@@ -2236,6 +2195,18 @@ class DraftScreen(BaseScreen):
         self._sim_timer.stop()
         self._call_timer.stop()
 
+    def _cached_available(self):
+        """available_prospects() was re-serialized 3-4x per refresh
+        (summary+preseason+available+assistant). Cache on class size
+        + picks made; any pick changes the signature."""
+        league=_league(self.game); session=_session(self.game)
+        sig=(len(getattr(league,"draft_prospects",[]) or []),
+             int(getattr(session,"current_pick",0) or 0) if session else 0)
+        if getattr(self,"_avail_cache_sig",None)!=sig:
+            self._avail_cache=available_prospects(self.game)
+            self._avail_cache_sig=sig
+        return self._avail_cache
+
     def refresh(self):
         state = get_draft_state(self.game)
         self._refresh_summary(state)
@@ -2246,7 +2217,7 @@ class DraftScreen(BaseScreen):
 
     def _refresh_summary(self, state):
         if not state.get("active"):
-            cls = available_prospects(self.game)
+            cls = self._cached_available()
             cap = self._pick_capital()
             n = sum(len(v) for v in cap.values())
             self._summary.setText(
@@ -2372,7 +2343,7 @@ class DraftScreen(BaseScreen):
         from .base import (context_panels, make_panel, soul_hero,
                            team_accent, top_player_rows)
         accent = team_accent(self.game)
-        cls = available_prospects(self.game)
+        cls = self._cached_available()
         capital = self._pick_capital()
         n_picks = sum(len(v) for v in capital.values())
         next_year = sorted(capital)[0] if capital else ""
@@ -2556,7 +2527,7 @@ class DraftScreen(BaseScreen):
         self._reload_available()
 
     def _reload_available(self):
-        _all = available_prospects(self.game)
+        _all = self._cached_available()
         def _data(name):
             _c = getattr(self, name, None)
             return _c.currentData() if _c is not None else ""
@@ -2566,7 +2537,7 @@ class DraftScreen(BaseScreen):
             personality=_data("_av_pers"))
         if hasattr(self, "_av_count"):
             self._av_count.setText(
-                f"{len(self._avail)} of {len(_all)} prospects match")
+                f"{len(self._avail)} of {len(_all)} prospects match" + (f" — showing first 120, refine to narrow" if len(self._avail)>120 else ""))
         mode = (self._av_sort.currentIndex()
                 if hasattr(self, "_av_sort") else 0)
         if mode == 1:
@@ -2585,22 +2556,26 @@ class DraftScreen(BaseScreen):
         if hasattr(self, "_btn_queue"):
             self._btn_queue.setEnabled(False)
         self._avail_list.clear()
+        self._avail_rows = []
         if not self._avail:
             self._avail_list.addItem(
                 "No prospects match — the class may not be generated "
                 "yet, or the filter/search is hiding everyone. "
                 "Clear the search or pick All.")
-        for p in self._avail:
+        for p in self._avail[:120]:  # people-rows heavier; filters see all
             item = QListWidgetItem()
             row = ProspectRow(p, on_name=self._open_profile)
             item.setSizeHint(row.sizeHint())
             self._avail_list.addItem(item)
             self._avail_list.setItemWidget(item, row)
+            self._avail_rows.append(row)
             item.setData(Qt.UserRole, p)
 
     def _on_avail_clicked(self, item):
         p = item.data(Qt.UserRole)
         self._selected = p
+        for r in getattr(self, "_avail_rows", []):
+            r.set_selected(r._prospect is p)
         self._btn_draft.setEnabled(True)
         self._btn_short.setEnabled(True)
         if hasattr(self, "_btn_queue"):

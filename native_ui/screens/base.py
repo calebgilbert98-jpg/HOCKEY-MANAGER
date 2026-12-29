@@ -895,6 +895,83 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
     return frame
 
 
+_GRADE_POT = {"A+":96,"A":93,"A-":90,"B+":87,"B":84,"B-":81,"C+":78,"C":75,"C-":72,"D+":68,"D":64,"D-":60,"F":50}
+
+def _tier_bar(label, value, text):
+    from PySide6.QtWidgets import QProgressBar
+    wrap=QWidget(); lay=QHBoxLayout(wrap); lay.setContentsMargins(0,0,0,0); lay.setSpacing(4)
+    lab=QLabel(label); style_text(lab,"muted",10,800); lab.setFixedWidth(28); lay.addWidget(lab)
+    bar=QProgressBar(); bar.setRange(40,100); bar.setValue(max(40,min(100,int(value or 40)))); bar.setTextVisible(False); bar.setFixedSize(72,9)
+    bg,_fg=ovr_pill(value)
+    bar_col="#e8b34b" if value>=90 else "#22c55e" if value>=85 else "#06b6d4" if value>=80 else "#3b82f6" if value>=75 else "#8b5cf6" if value>=70 else "#64748b"
+    bg=bar_col
+    bar.setStyleSheet(f"QProgressBar{{background:{TOKENS['surface']};border:none;border-radius:4px;}}QProgressBar::chunk{{background:{bg};border-radius:4px;}}")
+    lay.addWidget(bar)
+    val=QLabel(str(text)); style_text(val,bg,11,800); val.setMinimumWidth(38); lay.addWidget(val)
+    return wrap
+
+def draft_people_row(d, team_name="", on_name=None, selected=False):
+    """Caleb lifeless-text fix: draft Available people-row (fantasy+entry).
+    Portrait, team-colour accent stripe (never text fill), pos pill,
+    archetype/personality/ambition chips, OVR+POT tier bars, contract
+    pill, hover + selected states. Dict-only, fog-safe: POT is the
+    grade/band already in the dict, never a sealed ceiling."""
+    from types import SimpleNamespace
+    from native_ui.team_colors import colors as _team_colors
+    team_name = team_name or d.get("former_team") or d.get("team") or d.get("junior_league") or ""
+    tc=_team_colors(team_name) if team_name else {"primary":TOKENS["accent"],"on_primary":"#fff","abbr":""}
+    accent=tc.get("primary") or TOKENS["accent"]
+    frame=QFrame(); frame.setObjectName("draft-people-row"); frame.setMinimumHeight(58)
+    frame.setProperty("selected", bool(selected))
+    frame.setStyleSheet(
+      f"QFrame#draft-people-row{{background:{TOKENS['panel']};border:1px solid {TOKENS['border']};border-left:5px solid {accent};border-radius:8px;}}"
+      f"QFrame#draft-people-row:hover{{background:{TOKENS['surface_alt']};border-color:{accent};border-left:5px solid {accent};}}"
+      f"QFrame#draft-people-row[selected=true]{{background:{TOKENS['surface_alt']};border:2px solid {accent};border-left:6px solid {accent};}}")
+    row=QHBoxLayout(frame); row.setContentsMargins(8,5,8,5); row.setSpacing(9)
+    proxy=SimpleNamespace(full_name=d.get("name","?"), id=d.get("id",""), primary_position=d.get("position",""))
+    face=QLabel(); face.setPixmap(avatar_icon(proxy,tc,42).pixmap(42,42)); row.addWidget(face)
+    if tc.get("abbr"):
+        _ab=pill_label(tc["abbr"],accent,tc.get("on_primary") or "#fff",str(team_name)); _ab.setMaximumHeight(24); row.addWidget(_ab)
+    _pp=pos_pill(d.get("position") or "?"); _pp.setMaximumHeight(24); row.addWidget(_pp)
+    info=QVBoxLayout(); info.setSpacing(3)
+    top=QHBoxLayout(); top.setSpacing(7)
+    if on_name is not None:
+        nm=QPushButton(str(d.get("name","?"))); nm.setFlat(True); nm.setCursor(Qt.PointingHandCursor)
+        nm.setStyleSheet("QPushButton{text-align:left;font-size:15px;font-weight:800;background:transparent;border:none;padding:0;}QPushButton:hover{text-decoration:underline;}")
+        nm.clicked.connect(lambda _=False: on_name())
+    else:
+        nm=QLabel(str(d.get("name","?"))); style_text(nm,"text_strong",15,800)
+    top.addWidget(nm)
+    meta=" · ".join(str(x) for x in (f"Age {d.get('age')}" if d.get("age") else "", d.get("nationality") or "", team_name if d.get("former_team") else "") if x)
+    if meta:
+        ml=QLabel(meta); style_text(ml,"muted",11,600); top.addWidget(ml)
+    top.addStretch(1); info.addLayout(top)
+    chips=QHBoxLayout(); chips.setSpacing(5)
+    chip_specs=[(d.get("archetype"),"#164e7e","#bfe3ff"),(d.get("personality"),"#4c1d95","#ddd6fe"),
+                ((f"wants {d['ambition']}" if d.get("ambition") else ""),"#713f12","#fde68a"),
+                (d.get("junior_league") if not d.get("former_team") else "","#14532d","#bbf7d0")]
+    for text,bg,fg in chip_specs:
+        if text and text!="—":
+            _ch=pill_label(text,bg,fg); _ch.setMaximumHeight(22); chips.addWidget(_ch)
+    chips.addStretch(1); info.addLayout(chips)
+    row.addLayout(info,1)
+    bars=QVBoxLayout(); bars.setSpacing(4)
+    ovr=d.get("overall") or 0
+    bars.addWidget(_tier_bar("OVR",ovr,d.get("ovr_text") or ovr or "—"))
+    grade=str(d.get("potential_grade") or d.get("potential") or "")
+    pot_val=_GRADE_POT.get(grade, ovr)
+    bars.addWidget(_tier_bar("POT",pot_val,d.get("pot_text") or grade or "—"))
+    row.addLayout(bars)
+    contract=d.get("contract_short") or d.get("contract") or ""
+    if contract:
+        _ct=pill_label(contract,"#14532d","#bbf7d0","Contract"); _ct.setMaximumHeight(26); row.addWidget(_ct)
+    return frame
+
+def set_draft_row_selected(frame, selected):
+    frame.setProperty("selected", bool(selected))
+    frame.style().unpolish(frame); frame.style().polish(frame)
+
+
 def section_header_row(title, accent, right=""):
     """Grouped-section header with club-accent rule (FORWARDS etc.)."""
     row = QHBoxLayout()

@@ -462,9 +462,7 @@ class CompareScreen(BaseScreen):
     def _on_slot_clicked(self):
         btn = self.sender()
         self._active_slot = int(btn.property("slot"))
-        self._render_slots()
-        self._search.setFocus()
-        self._search.selectAll()
+        self._render_slots()  # no setFocus: it yanked scroll to search (auto-jump)
 
     def _on_remove_slot(self):
         btn = self.sender()
@@ -738,6 +736,7 @@ class CompareScreen(BaseScreen):
     # table
     # ------------------------------------------------------------------
     def _rebuild_table(self):
+        _sb=self._table.verticalScrollBar(); _pos=_sb.value()
         datas = []
         for p in self._players:
             try:
@@ -933,7 +932,8 @@ class CompareScreen(BaseScreen):
                     t.setItem(r, c, item)
                     if t.rowHeight(r) < 24:
                         t.setRowHeight(r, 24)
-
+        from PySide6.QtCore import QTimer as _QT
+        _QT.singleShot(0, lambda: _sb.setValue(min(_pos,_sb.maximum())))
 
     def _update_verdict(self, datas, rows):
         wins = [0] * len(datas)

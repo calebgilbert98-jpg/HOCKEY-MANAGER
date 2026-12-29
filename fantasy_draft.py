@@ -170,6 +170,13 @@ class FantasyDraftManager:
         
         self.setup_draft_order()
         self._top_up_pool()
+        # PD-09: fantasy pool (incl. top-up fillers / existing saves)
+        # must carry dealt personality + ambition, not dataclass 0/"".
+        try:
+            import player_decision as _pd
+            _pd.seed_identity_fields(self.all_players)
+        except Exception:
+            pass
         self.setup_draft_picks()
         self.setup_team_strategies()
         

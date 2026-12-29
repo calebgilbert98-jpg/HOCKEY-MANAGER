@@ -104,6 +104,46 @@ def ensure_decision_fields(player) -> None:
             player.ambition = _roll_ambition(player)
 
 
+def seed_identity_fields(players) -> int:
+    """Deal personality + ambition once for a player pool (PD-09).
+
+    Established/fantasy pools bypassed draft-prospect generation, so
+    controversy stayed at the dataclass 0 ("Model professional" for
+    everyone) and ambition stayed empty. Personality is dealt from
+    existing traits (no trait reshaping / rating change), then ambition
+    rolls from age/personality/loyalty. Idempotent: locked
+    base_controversy and valid ambition are never re-dealt.
+    """
+    try:
+        import reputation_system as _rs
+    except Exception:
+        _rs = None
+    seen, seeded = set(), 0
+    for player in players or []:
+        if id(player) in seen:
+            continue
+        seen.add(id(player))
+        try:
+            if _rs is not None:
+                _rs.generate_personality(player)
+            ensure_decision_fields(player)
+            seeded += 1
+        except Exception:
+            continue
+    return seeded
+
+
+def seed_league_identity_fields(league) -> int:
+    """Seed every generated player bucket, deduped by object."""
+    players = []
+    for team in getattr(league, "teams", []) or []:
+        for bucket in ("roster", "ahl_roster", "prospects"):
+            players.extend(getattr(team, bucket, None) or [])
+    players.extend(getattr(league, "free_agents", None) or [])
+    players.extend(getattr(league, "draft_prospects", None) or [])
+    return seed_identity_fields(players)
+
+
 def seed_league_decision_fields(league) -> None:
     """Bulk-seed every skater/goalie once (cheap; idempotent)."""
     for team in getattr(league, "teams", []) or []:

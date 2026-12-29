@@ -201,3 +201,53 @@ def test_compare_player_data_contract_and_identity():
     assert profile["PERS"] == "Fiery"
     assert profile["AMB"] == "Stanley Cup"
     assert profile["NAT"] == "Canada · OHL"
+
+
+def test_pd09_identity_seeding_distribution_and_idempotent():
+    """Fantasy/established pool: dealt personality + ambition, not
+    all Model professional / empty; never re-dealt."""
+    import random
+    from collections import Counter
+    import player_decision as pd
+    from native_ui.screens.fantasy_draft import identity_info
+    random.seed(9)
+    players = []
+    for i in range(400):
+        players.append(_player(
+            i, age=random.randint(18, 38), controversy=0, ambition="",
+            loyalty=None, discipline=random.randint(45, 90),
+            composure=random.randint(45, 90),
+            aggressiveness=random.randint(25, 90),
+            teamwork=random.randint(40, 90),
+            leadership=random.randint(40, 90)))
+    assert pd.seed_identity_fields(players) == 400
+    personalities = Counter(identity_info(p)["personality"]
+                            for p in players)
+    ambitions = Counter(p.ambition for p in players)
+    assert len(personalities) >= 4, personalities
+    assert personalities["Model professional"] < 200, personalities
+    assert set(ambitions) == set(pd.AMBITIONS), ambitions
+    before = [(p.base_controversy, p.ambition) for p in players]
+    pd.seed_identity_fields(players)
+    assert [(p.base_controversy, p.ambition) for p in players] == before
+
+
+def test_available_people_row_and_fantasy_pace():
+    """Caleb lifeless-text fix + PD-06 pace defaults (source contract;
+    offscreen render verified in footage)."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1]
+    base = (root / "native_ui/screens/base.py").read_text()
+    assert "def draft_people_row" in base
+    for token in ("avatar_icon", "border-left:5px", "_tier_bar",
+                  "archetype", "personality", "contract",
+                  "QFrame#draft-people-row:hover", "selected=true"):
+        assert token in base, token
+    fan = (root / "native_ui/screens/fantasy_draft.py").read_text()
+    assert "draft_people_row(p" in fan
+    assert '("Pace: 5s/pick", 5)' in fan
+    assert "setCurrentIndex(1)  # PD-06: 5s/pick default" in fan
+    assert "_btn_pause" in fan and "_pace_tick" in fan
+    assert "cur.get(\"is_user_pick\")" in fan  # stops on user pick
+    entry = (root / "native_ui/screens/draft.py").read_text()
+    assert "draft_people_row(" in entry and "set_selected" in entry
