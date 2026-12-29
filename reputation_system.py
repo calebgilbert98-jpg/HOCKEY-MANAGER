@@ -3587,7 +3587,8 @@ def ensure_ahl_front_office(team: Any, league: Any = None,
         if staff is None:
             return False
         created = False
-        from game_classes import Staff, StaffRole
+        from game_classes import (Staff, StaffRole, staff_salary_for,
+                                  ensure_gm_outrates_agm)
         import random as _r
         _first = ["Adam", "Brian", "Carl", "Dan", "Eric", "Glen", "Jack",
                   "Ken", "Mark", "Paul", "Scott", "Tom"]
@@ -3628,11 +3629,17 @@ def ensure_ahl_front_office(team: Any, league: Any = None,
                 except Exception:
                     hired = None
             if hired is None:
-                staff.append(Staff(
+                _age = _r.randint(30, 60)
+                _fresh = Staff(
                     first_name=_r.choice(_first), last_name=_r.choice(_last),
-                    role=StaffRole.ASSOCIATE_COACH, age=_r.randint(30, 60),
-                    experience=_r.randint(1, 15), assignment="ahl",
-                    salary=_r.randint(150000, 400000)))
+                    role=StaffRole.ASSOCIATE_COACH, age=_age,
+                    experience=_r.randint(1, min(15, max(1, _age - 22))),
+                    assignment="ahl")
+                # Farm base x rating factor (generator's AHL base),
+                # not a flat random range a weak coach could top.
+                _fresh.salary = staff_salary_for(
+                    _fresh.role, _fresh.overall_rating, base=200_000)
+                staff.append(_fresh)
             created = True
         # Exactly one GM per club: demote surplus GMs (legacy farm GM)
         # to assistant GM, keeping assignment -- same rule as
@@ -3650,13 +3657,19 @@ def ensure_ahl_front_office(team: Any, league: Any = None,
                     s.role = StaffRole.ASSISTANT_GENERAL_MANAGER
             created = True
         if _ahl_gm_of(team) is None:
-            staff.append(Staff(
+            _age = _r.randint(35, 65)
+            _fresh = Staff(
                 first_name=_r.choice(_first), last_name=_r.choice(_last),
                 role=StaffRole.ASSISTANT_GENERAL_MANAGER,
-                age=_r.randint(35, 65),
-                experience=_r.randint(5, 20), assignment="ahl",
-                salary=_r.randint(200000, 500000)))
+                age=_age,
+                experience=_r.randint(5, max(5, min(20, _age - 22))),
+                assignment="ahl")
+            _fresh.salary = staff_salary_for(
+                _fresh.role, _fresh.overall_rating, base=150_000)
+            staff.append(_fresh)
             created = True
+        # A freshly dealt farm AGM must not out-rate the GM.
+        ensure_gm_outrates_agm(staff)
         return created
     except Exception:
         return False

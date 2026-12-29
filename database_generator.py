@@ -6,7 +6,9 @@
 import random
 from typing import (List, Dict, Optional)
 from game_classes import (Player, Team, League, PlayerPosition, Contract, debug_print,
-                                StaffRole)
+                                StaffRole, STAFF_ROLE_BASE_SALARY,
+                                staff_salary_for, ensure_gm_outrates_agm,
+                                clamp_staff_experience)
 from dataclasses import dataclass
 import mesh_system
 
@@ -57,36 +59,36 @@ BACKGROUND_STAFF_ROLES = (
 # generation and the old-save backfill so they never drift.
 TEAM_STAFF_TEMPLATE = [
     # Management
-    (StaffRole.GENERAL_MANAGER, 1, 700_000),
-    (StaffRole.ASSISTANT_GENERAL_MANAGER, 1, 300_000),
+    (StaffRole.GENERAL_MANAGER, 1, STAFF_ROLE_BASE_SALARY[StaffRole.GENERAL_MANAGER]),
+    (StaffRole.ASSISTANT_GENERAL_MANAGER, 1, STAFF_ROLE_BASE_SALARY[StaffRole.ASSISTANT_GENERAL_MANAGER]),
     # Coaching staff
-    (StaffRole.HEAD_COACH, 1, 600_000),
-    (StaffRole.ASSOCIATE_COACH, 1, 350_000),
-    (StaffRole.ASSISTANT_COACH, 2, 275_000),
-    (StaffRole.GOALIE_COACH, 1, 250_000),
-    (StaffRole.POWER_PLAY_COACH, 1, 250_000),
-    (StaffRole.PENALTY_KILL_COACH, 1, 250_000),
-    (StaffRole.VIDEO_COACH, 1, 125_000),
+    (StaffRole.HEAD_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.HEAD_COACH]),
+    (StaffRole.ASSOCIATE_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.ASSOCIATE_COACH]),
+    (StaffRole.ASSISTANT_COACH, 2, STAFF_ROLE_BASE_SALARY[StaffRole.ASSISTANT_COACH]),
+    (StaffRole.GOALIE_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.GOALIE_COACH]),
+    (StaffRole.POWER_PLAY_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.POWER_PLAY_COACH]),
+    (StaffRole.PENALTY_KILL_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.PENALTY_KILL_COACH]),
+    (StaffRole.VIDEO_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.VIDEO_COACH]),
     # Development staff
-    (StaffRole.SKILLS_COACH, 1, 160_000),
-    (StaffRole.SKATING_COACH, 1, 150_000),
-    (StaffRole.CONDITIONING_COACH, 1, 150_000),
-    (StaffRole.STRENGTH_COACH, 1, 150_000),
+    (StaffRole.SKILLS_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.SKILLS_COACH]),
+    (StaffRole.SKATING_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.SKATING_COACH]),
+    (StaffRole.CONDITIONING_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.CONDITIONING_COACH]),
+    (StaffRole.STRENGTH_COACH, 1, STAFF_ROLE_BASE_SALARY[StaffRole.STRENGTH_COACH]),
     # Scouting staff
-    (StaffRole.HEAD_SCOUT, 1, 275_000),
-    (StaffRole.PROFESSIONAL_SCOUT, 2, 125_000),
-    (StaffRole.AMATEUR_SCOUT, 2, 110_000),
-    (StaffRole.EUROPEAN_SCOUT, 1, 125_000),
-    (StaffRole.ADVANCE_SCOUT, 1, 110_000),
+    (StaffRole.HEAD_SCOUT, 1, STAFF_ROLE_BASE_SALARY[StaffRole.HEAD_SCOUT]),
+    (StaffRole.PROFESSIONAL_SCOUT, 2, STAFF_ROLE_BASE_SALARY[StaffRole.PROFESSIONAL_SCOUT]),
+    (StaffRole.AMATEUR_SCOUT, 2, STAFF_ROLE_BASE_SALARY[StaffRole.AMATEUR_SCOUT]),
+    (StaffRole.EUROPEAN_SCOUT, 1, STAFF_ROLE_BASE_SALARY[StaffRole.EUROPEAN_SCOUT]),
+    (StaffRole.ADVANCE_SCOUT, 1, STAFF_ROLE_BASE_SALARY[StaffRole.ADVANCE_SCOUT]),
     # Analytics
-    (StaffRole.ANALYTICS_DIRECTOR, 1, 250_000),
+    (StaffRole.ANALYTICS_DIRECTOR, 1, STAFF_ROLE_BASE_SALARY[StaffRole.ANALYTICS_DIRECTOR]),
     # Medical & support (background: auto-filled, never hireable)
-    (StaffRole.TEAM_DOCTOR, 1, 200_000),
-    (StaffRole.PHYSIOTHERAPIST, 1, 100_000),
-    (StaffRole.EQUIPMENT_MANAGER, 1, 80_000),
+    (StaffRole.TEAM_DOCTOR, 1, STAFF_ROLE_BASE_SALARY[StaffRole.TEAM_DOCTOR]),
+    (StaffRole.PHYSIOTHERAPIST, 1, STAFF_ROLE_BASE_SALARY[StaffRole.PHYSIOTHERAPIST]),
+    (StaffRole.EQUIPMENT_MANAGER, 1, STAFF_ROLE_BASE_SALARY[StaffRole.EQUIPMENT_MANAGER]),
     # Analytics & media (background: auto-filled, never hireable)
-    (StaffRole.STATISTICIAN, 1, 75_000),
-    (StaffRole.MEDIA_RELATIONS, 1, 90_000),
+    (StaffRole.STATISTICIAN, 1, STAFF_ROLE_BASE_SALARY[StaffRole.STATISTICIAN]),
+    (StaffRole.MEDIA_RELATIONS, 1, STAFF_ROLE_BASE_SALARY[StaffRole.MEDIA_RELATIONS]),
 ]
 
 @dataclass
@@ -1664,18 +1666,22 @@ class DatabaseGenerator:
                     first_name = random.choice(first_names)
                     last_name = random.choice(last_names)
 
-                    # Create staff member using the dataclass constructor.
-                    # Tiered salary keeps the full staff inside the
-                    # small-market budget with room to hire.
+                    # Salary is role base x rating factor, no noise:
+                    # pay order inside a role is rating order (a 54
+                    # never out-earns a 73). Experience is capped by
+                    # age (<= age-22) at construction.
+                    age = random.randint(35, 65)
                     staff_member = Staff(
                         first_name=first_name,
                         last_name=last_name,
                         role=role,
-                        age=random.randint(35, 65),
-                        experience=random.randint(1, 20),
+                        age=age,
+                        experience=random.randint(
+                            1, min(20, max(1, age - 22))),
                         assignment="ahl" if is_ahl else "nhl",
-                        salary=salary + random.randint(-20_000, 20_000),
                     )
+                    staff_member.salary = staff_salary_for(
+                        role, staff_member.overall_rating, base=salary)
 
                     # Add to team staff
                     team.staff.append(staff_member)
@@ -1686,19 +1692,29 @@ class DatabaseGenerator:
                     last_name = random.choice(last_names)
 
                     # AHL affiliate staff: assignment="ahl" so the AHL
-                    # system finds them on the parent NHL club.
+                    # system finds them on the parent NHL club. Farm
+                    # base, same rating factor (monotonic within
+                    # role + assignment).
+                    age = random.randint(30, 60)
                     staff_member = Staff(
                         first_name=first_name,
                         last_name=last_name,
                         role=role,
-                        age=random.randint(30, 60),
-                        experience=random.randint(1, 15),
+                        age=age,
+                        experience=random.randint(
+                            1, min(15, max(1, age - 22))),
                         assignment="ahl",
-                        salary=salary + random.randint(-15_000, 15_000),
                     )
+                    staff_member.salary = staff_salary_for(
+                        role, staff_member.overall_rating, base=salary)
 
                     # Add to team staff
                     team.staff.append(staff_member)
+
+            # The GM out-rates his AGM(s) on every club, farm chair
+            # included (split-the-gap repair; salaries rescale with
+            # the rating shift so monotonic pay survives it).
+            ensure_gm_outrates_agm(team.staff)
     
     def _generate_free_agent_staff(self, count):
         """Generate unemployed staff members available for hiring.
@@ -1832,6 +1848,13 @@ class DatabaseGenerator:
                 s.reputation = max(10, min(95, int(random.gauss(base, 8))))
             except Exception:
                 pass
+            # Price AFTER the tier re-deal: role base x final rating,
+            # same rule as employed staff (the old flat random
+            # $75k-$500k default let weak FAs out-earn strong ones).
+            try:
+                s.salary = staff_salary_for(role, s.overall_rating)
+            except Exception:
+                pass
             return s
 
         from game_classes import StaffRole as _SR
@@ -1923,13 +1946,15 @@ class DatabaseGenerator:
         overseas = []
         for _ in range(count):
             club = random.choice(clubs)
+            age = random.randint(32, 62)
             staff_member = Staff(
                 first_name=random.choice(first_names),
                 last_name=random.choice(last_names),
                 role=random.choice(roles),
-                age=random.randint(32, 62),
+                age=age,
                 nationality=random.choice(nationalities),
-                experience=random.randint(4, 22),
+                experience=random.randint(
+                    4, max(4, min(22, age - 22))),
                 assignment="overseas",
                 current_club=club,
             )
@@ -2909,15 +2934,21 @@ def backfill_team_staff(league):
                       "White", "Williams", "Wilson", "Young"]
 
         def _make(role, salary, assignment="nhl"):
-            return Staff(
+            age = random.randint(35, 65)
+            member = Staff(
                 first_name=random.choice(first_names),
                 last_name=random.choice(last_names),
                 role=role,
-                age=random.randint(35, 65),
-                experience=random.randint(1, 20),
+                age=age,
+                experience=random.randint(
+                    1, min(20, max(1, age - 22))),
                 assignment=assignment,
-                salary=int(salary) + random.randint(-20_000, 20_000),
             )
+            # Role base x rating factor, same as generation: no
+            # noise that lets a weak staffer out-earn a strong one.
+            member.salary = staff_salary_for(
+                role, member.overall_rating, base=int(salary))
+            return member
 
         unique_roles = {StaffRole.GENERAL_MANAGER, StaffRole.HEAD_COACH}
         # AHL affiliate positions (Muck 2026-10-02): old saves may lack
@@ -3009,6 +3040,16 @@ def backfill_team_staff(league):
                         except Exception:
                             break
                         have_ahl[role] = have_ahl.get(role, 0) + 1
+            # Repair existing staff (lane C): restored saves bypass
+            # Staff.__post_init__, so re-apply the generation
+            # invariants that are facts, not choices -- experience
+            # cannot predate age 22, and the GM out-rates his AGM(s).
+            # Morale and negotiated salaries are deliberately NOT
+            # reset here: morale is a living system that earns its
+            # extremes, and a negotiated deal is the user's call.
+            for s in staff:
+                clamp_staff_experience(s)
+            ensure_gm_outrates_agm(staff)
 
         # Free-agent pool: guarantee the per-role minimums for hireable
         # roles so old saves can hire into any position.
@@ -3019,18 +3060,21 @@ def backfill_team_staff(league):
                 league.free_agent_staff = pool
             pool_have = {}
             for s in pool:
+                clamp_staff_experience(s)
                 r = getattr(s, "role", None)
                 pool_have[r] = pool_have.get(r, 0) + 1
             for role in HIREABLE_STAFF_ROLES:
                 need = 6 - int(pool_have.get(role, 0))
                 for _ in range(max(0, need)):
                     try:
+                        age = random.randint(30, 70)
                         pool.append(Staff(
                             first_name=random.choice(first_names),
                             last_name=random.choice(last_names),
                             role=role,
-                            age=random.randint(30, 70),
-                            experience=random.randint(5, 25),
+                            age=age,
+                            experience=random.randint(
+                                5, max(5, min(25, age - 22))),
                         ))
                     except Exception:
                         break

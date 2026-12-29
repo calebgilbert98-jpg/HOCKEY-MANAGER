@@ -1,0 +1,317 @@
+"""Hub lane B: plain red inbox count, solid team-colour Continue,
+preseason strip/Atlantic/camp labels, merged schedule panels,
+prospect position mix, breakout watch, compact availability,
+customizable panels, one-screen fit at 1600x1000."""
+import os
+import sys
+from datetime import date
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+CAPTAINS = {
+    "id": "captaincy_choice", "title": "Name your captains",
+    "detail": "NHL Rule 6.1: exactly one C and two As.",
+    "action": ("Choose Captains", lambda: None),
+}
+COACH = {
+    "id": "season_meeting", "title": "Meet with your head coach",
+    "detail": "Agree expectations before the season starts.",
+    "action": ("Open", lambda: None),
+}
+ATLANTIC = ["Boston Bruins", "Buffalo Sabres", "Detroit Red Wings",
+            "Florida Panthers", "Montreal Canadiens",
+            "Ottawa Senators", "Tampa Bay Lightning",
+            "Toronto Maple Leafs"]
+
+
+def _app():
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def _player(name, pos, ovr, age=27, goalie=False, pot="B"):
+    return NS(full_name=name, primary_position=pos, age=age,
+              is_goalie=goalie, overall_rating=lambda o=ovr: o,
+              potential_grade=pot,
+              stats=NS(goals=0, assists=0), injury=None,
+              is_injured=False, morale=72, career_games=300)
+
+
+def _team():
+    roster = [
+        _player("Star Wing", "RIGHT_WING", 91, age=29),
+        _player("Top Centre", "CENTER", 88),
+        _player("Young Centre", "CENTER", 80, age=21, pot="A-"),
+        _player("Depth Wing", "LEFT_WING", 78),
+        _player("Top Defense", "RIGHT_DEFENSE", 90),
+        _player("Second Defense", "LEFT_DEFENSE", 84),
+        _player("Starter Goalie", "GOALIE", 89, goalie=True),
+        _player("Backup Goalie", "GOALIE", 80, goalie=True),
+    ]
+    prospects = [
+        _player("Goalie Prospect A", "GOALIE", 76, age=24, pot="A"),
+        _player("Goalie Prospect B", "GOALIE", 75, age=23, pot="A-"),
+        _player("Goalie Prospect C", "GOALIE", 74, age=22, pot="A-"),
+        _player("Centre Prospect", "CENTER", 72, age=20, pot="B+"),
+        _player("Defense Prospect", "LEFT_DEFENSE", 71, age=21),
+        _player("Wing Prospect", "LEFT_WING", 70, age=20),
+        _player("Centre Prospect Two", "CENTER", 69, age=19,
+                pot="B-"),
+        _player("Wing Prospect Two", "RIGHT_WING", 68, age=19,
+                pot="C+"),
+    ]
+    return NS(team_name="Boston Bruins", division="Atlantic",
+              roster=roster, lineup={str(i): p for i, p in
+                                     enumerate(roster)},
+              prospects=prospects, ahl_roster=[],
+              goals_for=0, goals_against=0, wins=0, losses=0,
+              salary_cap=95500000, iconic_games=[],
+              inbox=NS(messages=[
+                  NS(subject="Welcome", sender="Owner",
+                     is_read=False)]))
+
+
+def _sched(d, home, away, pre=True):
+    return {"date": d, "home_team": NS(team_name=home),
+            "away_team": NS(team_name=away), "league": "NHL",
+            "preseason": pre}
+
+
+def _game():
+    team = _team()
+    teams = [NS(team_name=n, division="Atlantic", wins=0, losses=0,
+                goals_for=0, goals_against=0, games_played=0)
+             for n in ATLANTIC]
+    teams[0] = team
+    game = NS(
+        user_team=team, current_date=date(2026, 9, 15),
+        league=NS(schedule=[
+            _sched(date(2026, 9, 22), "Boston Bruins",
+                   "Washington Capitals"),
+            _sched(date(2026, 9, 24), "New York Rangers",
+                   "Boston Bruins"),
+            _sched(date(2026, 10, 8), "Boston Bruins",
+                   "Chicago Blackhawks", pre=False),
+        ], teams=teams),
+        game_results=[], news_log=[])
+    game.game_manager = game
+    game.get_continue_state = lambda: ("Continue",
+                                       [CAPTAINS, COACH])
+    return game
+
+
+def _hub(game):
+    _app()
+    from PySide6.QtWidgets import QPushButton
+    from native_ui.main_window import HubPage
+    shown = []
+    main = NS(game=game, _BLOCKER_SCREEN_MAP={
+        "captaincy_choice": "captains",
+        "season_meeting": "season_meeting"})
+    main.show_screen = shown.append
+    main.on_continue = lambda: shown.append("continue")
+    main.topbar = NS(inbox_btn=QPushButton("INBOX"))
+    hub = HubPage(main)
+    hub._panel_user_hidden = set()  # ignore dev-machine prefs
+    return hub, main
+
+
+def _texts(panel):
+    from PySide6.QtWidgets import QLabel
+    return [l.text() for l in panel.findChildren(QLabel)]
+
+
+def test_inbox_badge_plain_red_number_topbar_inbox_2():
+    game = _game()
+    hub, main = _hub(game)
+    hub._refresh_inbox_badge(game, game)
+    assert hub.inbox_badge.text() == "2"
+    assert "!" not in hub.inbox_badge.text()
+    from native_ui.theme import TOKENS
+    assert TOKENS["danger"] in hub.inbox_badge.styleSheet()
+    assert main.topbar.inbox_btn.text() == "INBOX 2"
+    assert TOKENS["danger"] in main.topbar.inbox_btn.styleSheet()
+
+
+def test_continue_solid_team_colour_contrast_text():
+    from native_ui.main_window import HubPage
+    assert HubPage._contrast_text("#FFB81C") == "#111111"  # gold
+    assert HubPage._contrast_text("#0038A8") == "#ffffff"  # blue
+    game = _game()
+    hub, _main = _hub(game)
+    hub._refresh_apply_theming("#0038A8", "#001", "#335")
+    assert "background: #0038A8" in hub.hero.styleSheet()
+    assert "qlineargradient" not in hub.hero.styleSheet()
+    assert hub._hero_fg == "#ffffff"
+    assert "#ffffff" in hub.hero_next.styleSheet()
+
+
+def test_preseason_strip_shows_strength_cap_prospects():
+    game = _game()
+    hub, _main = _hub(game)
+    hub._refresh_strip_preseason(game, game, game.user_team,
+                                 "Boston Bruins")
+    labels = {k: c._lab.text() for k, c in hub._strip.items()}
+    vals = {k: c._val.text() for k, c in hub._strip.items()}
+    assert labels["record"] == "ROSTER STRENGTH"
+    assert labels["pp"] == "PROSPECTS"
+    assert labels["cap"] == "CAP SPACE"
+    assert vals["pp"] == "8"
+    assert vals["streak"] == "Sep 22"
+    assert "preseason" in hub._strip["streak"]._sub.text()
+    assert "\u2014" not in vals.values()
+
+
+def test_atlantic_compact_all_zero_then_full_table():
+    game = _game()
+    hub, _main = _hub(game)
+    rows = [{"name": n, "w": 0, "l": 0, "otl": 0, "pts": 0}
+            for n in ATLANTIC]
+    hub._fill_standings(rows, "Boston Bruins", "Atlantic",
+                        "#ffb81c", "rgba(0,0,0,0.1)")
+    assert "PRESEASON" in hub.panel_stand._head.text()
+    texts = _texts(hub.panel_stand)
+    assert any("0-0-0" in t and "Oct 8" in t for t in texts)
+    assert "BOS" in texts and "GP" not in texts
+    assert hub.panel_stand.minimumHeight() == 0
+    rows[0].update(w=3, l=1, pts=6)
+    hub._fill_standings(rows, "Boston Bruins", "Atlantic",
+                        "#ffb81c", "rgba(0,0,0,0.1)")
+    assert hub.panel_stand._head.text() == "ATLANTIC DIVISION"
+    assert "GP" in _texts(hub.panel_stand)
+    assert hub.panel_stand.minimumHeight() == 182
+
+
+def test_schedule_panels_merged_camp_gap_explained():
+    game = _game()
+    hub, _main = _hub(game)
+    hub.refresh(game)
+    _app().processEvents()
+    assert hub.panel_sched.isHidden()
+    assert hub.panel_morale.isHidden()
+    assert hub.panel_iconic.isHidden()
+    assert hub.panel_form._head.text() == "OPENING STRETCH"
+    form_texts = _texts(hub.panel_form)
+    assert any("Training camp" in t and "Sep 22" in t
+               for t in form_texts)
+    assert any("PRE" in t for t in form_texts)
+    assert any("Training camp" in t
+               for t in _texts(hub.panel_next))
+    assert "Training camp" in hub.hero_next.text()
+    assert hub.record_label.text() == "TRAINING CAMP"
+    assert "preseason opener Sep 22" in hub.streak_pill.text()
+
+
+def test_top_prospects_mix_positions_not_all_goalies():
+    game = _game()
+    hub, _main = _hub(game)
+    hub._fill_prospects(game.user_team)
+    texts = _texts(hub.panel_prosp)
+    joined = " | ".join(texts)
+    assert joined.count("Goalie Prospect") == 1
+    assert "Centre Prospect" in joined
+    assert "Defense Prospect" in joined
+    assert "Wing Prospect" in joined
+
+
+def test_ones_to_watch_includes_young_breakout():
+    from native_ui.main_window import HubPage
+    from native_ui.screens.base import _ovr
+    picks = HubPage._ones_to_watch(_team().roster, _ovr)
+    names = [p.full_name for p in picks]
+    assert "Young Centre" in names
+    assert any(p.is_goalie for p in picks)
+    assert any("DEFENSE" in p.primary_position for p in picks)
+
+
+def test_availability_compact_healthy_full_when_hurt():
+    game = _game()
+    hub, _main = _hub(game)
+    hub._fill_availability(game.user_team)
+    texts = _texts(hub.panel_inj)
+    assert any("Full roster available" in t for t in texts)
+    assert any("no concerns" in t for t in texts)
+    assert hub.panel_inj.maximumHeight() == 96
+    game.user_team.roster[1].injury = NS(
+        description="Upper body", games_remaining=6)
+    game.user_team.roster[2].morale = 30
+    hub._fill_availability(game.user_team)
+    texts = _texts(hub.panel_inj)
+    assert any("Top Centre" in t for t in texts)
+    assert any("Poor" in t for t in texts)
+
+
+def test_history_panel_hidden_until_content():
+    game = _game()
+    hub, _main = _hub(game)
+    hub._fill_history(game.user_team)
+    assert hub.panel_mile._hub_auto_hidden is True
+    game.user_team.iconic_games = [{
+        "headline": "Comeback vs Toronto", "date": "2026-11-02",
+        "score": "5-4 OT", "starred": True}]
+    hub._fill_history(game.user_team)
+    assert hub.panel_mile._hub_auto_hidden is False
+    assert any("Comeback" in t for t in _texts(hub.panel_mile))
+
+
+def test_customize_toggle_hides_and_restores_panel():
+    game = _game()
+    hub, _main = _hub(game)
+    hub.refresh(game)
+    _app().processEvents()
+    assert not hub.panel_prosp.isHidden()
+    hub._save_panel_prefs = lambda: None  # no dev-machine writes
+    hub._toggle_panel("prosp", False)
+    assert hub.panel_prosp.isHidden()
+    hub._toggle_panel("prosp", True)
+    assert not hub.panel_prosp.isHidden()
+
+
+def test_hub_fits_one_screen_1600x1000_no_scroll():
+    from PySide6.QtWidgets import (QFrame, QScrollArea,
+                                   QVBoxLayout, QWidget)
+    from native_ui.main_window import TopBar
+    from native_ui.theme import THEME_QSS
+    game = _game()
+    # Realistic dressed lineup (18+) so no set-your-lines task row.
+    fillers = [_player("Filler %d" % i, "CENTER", 75)
+               for i in range(12)]
+    game.user_team.roster += fillers
+    game.user_team.lineup.update(
+        {str(100 + i): p for i, p in enumerate(fillers)})
+    hub, main = _hub(game)
+    main.show_inbox = lambda: None
+    main.show_section = lambda s: None
+    main.go_back = lambda: None
+    main.go_forward = lambda: None
+    main.show_shortcuts_dialog = lambda: None
+    main.topbar = TopBar(main)
+    main.topbar.refresh_gating(True)
+    main.topbar.set_main_menu_mode(False)
+    host = QWidget()
+    host.setStyleSheet(THEME_QSS)
+    lay = QVBoxLayout(host)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(0)
+    lay.addWidget(main.topbar)
+    scroll = QScrollArea()
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setWidget(hub)
+    lay.addWidget(scroll, 1)
+    host.resize(1600, 1000)
+    host.show()
+    _app().processEvents()
+    hub.refresh(game)
+    _app().processEvents()
+    try:
+        assert scroll.verticalScrollBar().maximum() == 0, (
+            hub.height(), scroll.viewport().height())
+        assert scroll.horizontalScrollBar().maximum() == 0
+        assert main.topbar.inbox_btn.text() == "INBOX 2"
+        assert hub.inbox_badge.text() == "2"
+    finally:
+        host.hide()

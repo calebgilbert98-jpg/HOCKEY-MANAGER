@@ -178,27 +178,50 @@ class MainMenuScreen(BaseScreen):
         self.refresh()
 
     def _team_strip(self):
-        """32 club-colour chips: the league, at a glance."""
+        """32 club-colour chips: the league, at a glance -- and a
+        quick-start. Clicking a chip opens the setup wizard with
+        that club already selected (they were dead labels)."""
         from native_ui.team_colors import colors
         strip = QHBoxLayout()
         strip.setSpacing(3)
         strip.setContentsMargins(0, 0, 0, 0)
         wrap = QWidget()
         wrap.setLayout(strip)
+        self._club_chips = {}
         for name in _TEAMS:
             c = colors(name)
-            chip = QLabel(c["abbr"])
-            chip.setAlignment(Qt.AlignCenter)
-            chip.setToolTip(name)
+            chip = QPushButton(c["abbr"])
+            chip.setObjectName("club-chip")
+            chip.setToolTip(f"Start a career as the {name}")
+            chip.setAccessibleName(f"Start a career as the {name}")
+            chip.setCursor(Qt.PointingHandCursor)
             chip.setMinimumHeight(24)
+            chip.setMinimumWidth(0)
             chip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             chip.setStyleSheet(
+                "QPushButton#club-chip {"
                 f"background:{c['primary']}; color:{c['on_primary']};"
                 "font-size:10px; font-weight:800; letter-spacing:1px;"
+                "border:none;"
                 f"border-bottom:3px solid {c['secondary']};"
-                "border-radius:4px; padding:3px 0;")
+                "border-radius:4px; padding:3px 0; }"
+                "QPushButton#club-chip:hover {"
+                f"border:2px solid {c['secondary']};"
+                "border-bottom:3px solid #ffffff; padding:1px 0; }"
+                "QPushButton#club-chip:focus {"
+                "border:2px solid #ffffff; padding:1px 0; }")
+            chip.clicked.connect(
+                lambda _c=False, n=name: self._quick_start_club(n))
             strip.addWidget(chip, 1)
+            self._club_chips[name] = chip
         return wrap
+
+    def _quick_start_club(self, name):
+        opener = getattr(self.main_window, "open_setup_with_team", None)
+        if callable(opener):
+            opener(name)
+        else:  # bare test doubles: at least land on setup
+            self.main_window.show_screen("setup")
 
     def _hero(self):
         hero = RinkHero()
@@ -243,18 +266,24 @@ class MainMenuScreen(BaseScreen):
         col = QVBoxLayout()
         col.setSpacing(8)
         self._buttons = {}
-        for label, screen, sub in [
-                ("Continue", "hub", ""),
-                ("New Game", "setup", "Pick your club"),
-                ("Load Game", "save", "Resume a saved career"),
-                ("Settings", "settings", "Simulation, interface, audio"),
-                ("Multiplayer", "multiplayer", "Host or join a league")]:
+        # Key hints are real: C/N/L/S/M are wired in
+        # MainWindow._shortcut_menu_key (main-menu scope only).
+        for label, screen, sub, key in [
+                ("Continue", "hub", "", "C"),
+                ("New Game", "setup", "Pick your club", "N"),
+                ("Load Game", "save", "Resume a saved career", "L"),
+                ("Settings", "settings", "Simulation, interface, audio",
+                 "S"),
+                ("Multiplayer", "multiplayer", "Host or join a league",
+                 "M")]:
             btn = QPushButton(f"▸  {label.upper()}"
-                              + (f"   ·   {sub}" if sub else ""))
+                              + (f"   ·   {sub}" if sub else "")
+                              + f"      [{key}]")
             btn.setObjectName("menu-btn")
             btn.setMinimumHeight(50)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setAccessibleName(label)
+            btn.setToolTip(f"{label}  (press {key})")
             btn.clicked.connect(
                 lambda _c=False, s=screen:
                 self.main_window.show_screen(s))
@@ -282,6 +311,16 @@ class MainMenuScreen(BaseScreen):
                    extra="background:transparent;")
         self._card_body.setWordWrap(True)
         lay.addWidget(self._card_body)
+        # Continue card action (career only; filled in refresh).
+        self._card_continue = QPushButton("")
+        self._card_continue.setObjectName("menu-continue-card")
+        self._card_continue.setMinimumHeight(48)
+        self._card_continue.setCursor(Qt.PointingHandCursor)
+        self._card_continue.setAccessibleName("Continue career")
+        self._card_continue.clicked.connect(
+            lambda _c=False: self.main_window.show_screen("hub"))
+        self._card_continue.hide()
+        lay.addWidget(self._card_continue)
         lay.addStretch(1)
         self._card_rows = QVBoxLayout()
         self._card_rows.setSpacing(6)
@@ -294,6 +333,11 @@ class MainMenuScreen(BaseScreen):
         ver = QLabel(f"Version {v}" if v else "")
         style_text(ver, "faint", 12)
         foot.addWidget(ver)
+        foot.addStretch(1)
+        keys = QLabel("Keys:  C Continue  ·  N New  ·  L Load  ·  "
+                      "S Settings  ·  M Multiplayer  ·  ? Shortcuts")
+        style_text(keys, "faint", 12)
+        foot.addWidget(keys)
         foot.addStretch(1)
         note = QLabel("Runs fully offline — your franchise lives "
                       "on this machine.")
@@ -350,10 +394,25 @@ class MainMenuScreen(BaseScreen):
                                   "picks up exactly where you left off.")
         # Continue button mirrors the menu column's, with the summary.
         self._buttons["Continue"].setText(
-            f"▸  CONTINUE   ·   {c['abbr']}  {w}-{l}-{otl}")
+            f"▸  CONTINUE   ·   {c['abbr']}  {w}-{l}-{otl}      [C]")
+        # The card itself is the Continue card: team-colour button
+        # carrying team / record / date, one click back in.
+        date_txt = (date.strftime("%b %d, %Y")
+                    if date is not None and hasattr(date, "strftime")
+                    else str(date)[:10] if date else "")
+        self._card_continue.setText(
+            f"▸  CONTINUE — {name}  ·  {w}-{l}-{otl}"
+            + (f"  ·  {date_txt}" if date_txt else "") + "   [C]")
+        self._card_continue.setStyleSheet(
+            f"background:{c['primary']}; color:{c['on_primary']};"
+            f"border:1px solid {c['secondary']}; border-radius:9px;"
+            "padding:12px 16px; font-size:15px; font-weight:800;"
+            "text-align:left;")
+        self._card_continue.setVisible(True)
         self._add_feature_rows()
 
     def _fill_new_card(self):
+        self._card_continue.hide()
         self._card_kicker.setText("NO CAREER LOADED")
         self._card_title.setText("Your dynasty starts here")
         self._card_body.setText(

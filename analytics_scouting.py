@@ -1648,9 +1648,12 @@ def _make_scout(rng, role, jpa_lo=25, jpa_hi=85):
                   role=role)
         s.judging_player_ability = int(rng.randint(jpa_lo, jpa_hi))
         s.judging_player_potential = int(rng.randint(jpa_lo, jpa_hi))
-        s.experience = int(rng.randint(1, 12))
         s.age = int(rng.randint(28, 55))
-        s.salary = int(rng.randint(90000, 400000))
+        # Experience cannot predate age 22; salary is role base x
+        # rating (priced after the JPA re-deal), never flat random.
+        s.experience = int(rng.randint(1, min(12, max(1, s.age - 22))))
+        from game_classes import staff_salary_for
+        s.salary = staff_salary_for(role, s.overall_rating)
         s.contract_years = int(rng.randint(1, 4))
         ensure_analytics_fields(s)
         return s
@@ -1882,7 +1885,9 @@ def _make_director(rng) -> Any:
         s.judging_player_ability = int(rng.randint(55, 95))
         s.tactical_knowledge = int(rng.randint(55, 95))
         s.adaptability = int(rng.randint(55, 95))
-        s.salary = int(rng.randint(120000, 300000))
+        from game_classes import staff_salary_for
+        s.salary = staff_salary_for(
+            StaffRole.ANALYTICS_DIRECTOR, s.overall_rating)
         s.contract_years = int(rng.randint(2, 4))
         ensure_analytics_fields(s)
         return s

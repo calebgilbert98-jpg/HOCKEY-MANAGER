@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
     QLabel, QPushButton, QStackedWidget, QScrollArea, QFrame, QGridLayout,
     QSizePolicy, QComboBox, QToolButton, QMenu,
 )
-from PySide6.QtCore import Qt, QTimer, Signal, Slot, QSettings
+from PySide6.QtCore import (
+    Qt, QTimer, Signal, Slot, QSettings, QCoreApplication,
+    QEventLoop)
 from PySide6.QtGui import QAction, QFont, QShortcut, QKeySequence
 
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
@@ -138,6 +140,17 @@ class TopBar(QWidget):
         super().__init__(parent)
         self.setObjectName("topbar")
         self._main = main_window
+        # Chrome visibility state (lane A): ONE source of truth.
+        # INBOX/SAVE/GAME (and the section row) exist only once a
+        # career is loaded, never on the main menu (they duplicate
+        # its own buttons) and never over the loading screen (the
+        # career may be half-built; nav clicks queued during the
+        # overlay's processEvents would land mid-generation).
+        # Defaults are the pre-career truth, so a freshly built
+        # topbar never flashes career chrome before gating runs.
+        self._has_career = False
+        self._on_main_menu = True
+        self._loading = False
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 8, 16, 8)
@@ -303,6 +316,7 @@ class TopBar(QWidget):
             lambda: self._main.show_shortcuts_dialog())
         layout.addWidget(self.shortcuts_btn)
         self._apply_nav_labels(self.width())
+        self._apply_chrome_visibility()
 
     def _apply_nav_labels(self, width):
         idx = 0 if width >= 1600 else 1 if width >= 1400 else 2
@@ -347,33 +361,50 @@ class TopBar(QWidget):
         self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
         self.breadcrumb.setToolTip(self._breadcrumb_text)
 
+    def _apply_chrome_visibility(self):
+        """INBOX/SAVE/GAME + section row: career-loaded only, off
+        the main menu, and never over the loading screen. Every
+        state change funnels here so refresh_gating (career just
+        set mid-generation) cannot resurrect chrome over the
+        loading overlay, and leaving the menu cannot resurrect it
+        before a career exists (setup/settings/load screens)."""
+        show = (self._has_career and not self._on_main_menu
+                and not self._loading)
+        for btn in list(self._nav_buttons.values()) + [
+                self.inbox_btn, self.save_btn, self.game_btn,
+                self.back_btn, self.fwd_btn]:
+            btn.setVisible(show)
+
     def set_main_menu_mode(self, on_main_menu):
-        """Main menu only: SAVE/GAME duplicate the menu's own
-        Load/Settings/Multiplayer buttons, so hide them there and
-        restore them on every other screen (career or not)."""
-        for btn in (self.save_btn, self.game_btn, self.inbox_btn):
-            btn.setVisible(not on_main_menu)
+        """Main menu only: SAVE/GAME/INBOX duplicate the menu's own
+        buttons, so hide them there; elsewhere they still wait for
+        a loaded career (see _apply_chrome_visibility)."""
+        self._on_main_menu = bool(on_main_menu)
+        self._apply_chrome_visibility()
+
+    def set_loading(self, loading):
+        """Loading screen up/down (career generation / load): all
+        career chrome hides for the duration, whatever the career
+        state underneath, and restores exactly as it was after."""
+        self._loading = bool(loading)
+        self._apply_chrome_visibility()
 
     def refresh_gating(self, has_career):
-        """Pre-career: section/inbox buttons grey out with the reason,
-        matching the menu bar (beta11 lane F: topbar LEAGUE opened an
-        empty Standings screen before any career existed, while the
-        same destination was correctly greyed in the menu). SAVE /
-        MULTIPLAYER / SETTINGS / ? stay live -- they are how a career
-        starts."""
+        """Pre-career: career chrome is hidden entirely (beta11
+        lane F: topbar LEAGUE opened an empty Standings screen
+        before any career existed; lane A: SAVE/GAME over the
+        setup/loading screens promised a career that did not
+        exist yet). Brand + ? stay -- they are how a career
+        starts / help is reached."""
+        self._has_career = bool(has_career)
         reason = "Start or load a career first (Game > Setup Wizard)."
-        # Pre-career (main menu/setup): hide career nav entirely --
-        # greyed CLUB/LEAGUE/... row read as broken chrome in footage.
-        for btn in list(self._nav_buttons.values()) + [self.inbox_btn,
-                                                       self.back_btn,
-                                                       self.fwd_btn]:
-            btn.setVisible(bool(has_career))
         for btn in list(self._nav_buttons.values()) + [self.inbox_btn]:
             btn.setEnabled(bool(has_career))
             btn.setToolTip(getattr(btn, "_nav_tip", "")
                            if has_career else reason)
             if not has_career:
                 btn.setChecked(False)
+        self._apply_chrome_visibility()
 
     # Short labels for narrow windows: full labels measured 1,249px
     # minimum against the 1,024px window floor, so the topbar forced
@@ -436,6 +467,29 @@ class HubPage(QWidget):
             return hexstr
         return 'rgba(%d,%d,%d,%s)' % (c[0], c[1], c[2], alpha)
 
+    @staticmethod
+    def _contrast_text(hexstr):
+        """Black or white, whichever reads on a solid team colour."""
+        c = HubPage._hex_rgb(hexstr)
+        if not c:
+            return "#ffffff"
+        r, g, b = (v / 255.0 for v in c)
+        lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return "#111111" if lum > 0.55 else "#ffffff"
+
+    @staticmethod
+    def _pos_group(p):
+        pos = str(getattr(getattr(p, "primary_position", ""),
+                          "value",
+                          getattr(p, "primary_position", ""))
+                  or "").upper()
+        if getattr(p, "is_goalie", False) or "GOALIE" in pos \
+                or pos == "G":
+            return "G"
+        if "DEFENSE" in pos or pos in ("LD", "RD", "D"):
+            return "D"
+        return "F"
+
     def _team_colors(self, team_name):
         """Return (primary, deep, soft, wash, glow) from real team data."""
         primary = TOKENS["accent"]
@@ -462,10 +516,12 @@ class HubPage(QWidget):
         self._ticker_pos = 0
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(14, 6, 14, 0)
+        self._outer.setContentsMargins(14, 4, 14, 0)
         self._outer.setSpacing(0)
         self._has_career = False
 
+        self._hero_fg = "#ffffff"
+        self._panel_user_hidden = self._load_panel_prefs()
         self._build_header()
         # Lane J: ACTION NEEDED above the Continue banner -- blockers
         # were buried under it (tester defect 7).
@@ -514,7 +570,7 @@ class HubPage(QWidget):
         rule.setObjectName("hub-rule")
         rule.setFixedHeight(1)
         self._outer.addWidget(rule)
-        self._outer.addSpacing(10)
+        self._outer.addSpacing(6)
 
 
     def _build_hero(self):
@@ -529,14 +585,14 @@ class HubPage(QWidget):
             lambda: (self._main.on_continue() if self._has_career
                      else self._main.show_screen("setup")))
         hero_l = QVBoxLayout(self.hero)
-        hero_l.setContentsMargins(18, 5, 18, 5)
-        hero_l.setSpacing(5)
+        hero_l.setContentsMargins(18, 4, 18, 4)
+        hero_l.setSpacing(3)
         hero_top = QHBoxLayout()
         hero_top.setSpacing(14)
         self.ready_pill = QLabel("\u25cf Ready to play")
         self.ready_pill.setObjectName("hub-ready-pill")
-        self.ready_pill.setWordWrap(True)
-        self.ready_pill.setMaximumWidth(320)
+        self.ready_pill.setWordWrap(False)
+        self.ready_pill.setMaximumWidth(460)
         self.ready_pill.setMinimumWidth(170)
         hero_top.addWidget(self.ready_pill)
         hero_title = QLabel("CONTINUE SEASON")
@@ -586,7 +642,7 @@ class HubPage(QWidget):
         hero_foot.addStretch()
         hero_l.addLayout(hero_foot)
         self._outer.addWidget(self.hero)
-        self._outer.addSpacing(8)
+        self._outer.addSpacing(5)
 
 
     def _build_first_tasks(self):
@@ -600,8 +656,8 @@ class HubPage(QWidget):
         self.first_tasks = QFrame()
         self.first_tasks.setObjectName("hub-first-tasks")
         lay = QVBoxLayout(self.first_tasks)
-        lay.setContentsMargins(16, 6, 16, 6)
-        lay.setSpacing(3)
+        lay.setContentsMargins(16, 4, 16, 4)
+        lay.setSpacing(2)
         self.first_tasks_head = QLabel("FIRST TASKS — START HERE")
         self.first_tasks_head.setObjectName("hub-first-tasks-head")
         lay.addWidget(self.first_tasks_head)
@@ -610,7 +666,7 @@ class HubPage(QWidget):
         lay.addLayout(self._first_tasks_rows)
         self.first_tasks.hide()
         self._outer.addWidget(self.first_tasks)
-        self._outer.addSpacing(8)
+        self._outer.addSpacing(5)
 
     def _build_tiles(self):
         """Build primary and secondary navigation tiles."""
@@ -679,7 +735,7 @@ class HubPage(QWidget):
         for _c in range(6):
             more_grid.setColumnStretch(_c, 1)
         self._outer.addLayout(more_grid)
-        self._outer.addSpacing(8)
+        self._outer.addSpacing(5)
 
 
     def _build_strip(self):
@@ -699,14 +755,15 @@ class HubPage(QWidget):
             strip.addWidget(cell, 1)
             self._strip[key] = cell
         self._outer.addLayout(strip)
-        self._outer.addSpacing(8)
+        self._outer.addSpacing(5)
 
 
     def _build_panels(self):
         """Build the panels grid."""
         # ---- panels grid (4 columns, matching HTML .th-panels) ----
         panels = QGridLayout()
-        panels.setSpacing(8)
+        panels.setSpacing(6)
+        self._panels_grid = panels
         self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule")
         self.panel_next.setMinimumHeight(126)
         # No AlignTop here: aligned widgets overflow their grid cell
@@ -723,17 +780,28 @@ class HubPage(QWidget):
         self.panel_form = self._make_panel("RECENT FORM", click_screen="schedule")
         panels.addWidget(self.panel_form, 0, 3, Qt.AlignTop)
         # Batch D: the 7 HTML panels the native hub was missing
+        # SCHEDULE panel merged away (lane B): Next Game + Opening
+        # Stretch/Recent Form already carry the fixtures; a third
+        # schedule list was pure duplication.  Widget kept (hidden)
+        # so references/customize state stay stable.
         self.panel_sched = self._make_panel("SCHEDULE", click_screen="schedule")
+        self.panel_sched._hub_auto_hidden = True
         panels.addWidget(self.panel_sched, 1, 0)
-        self.panel_inj = self._make_panel("INJURIES", click_screen="morale")
+        self.panel_inj = self._make_panel(
+            "INJURIES & MORALE", click_screen="morale")
         panels.addWidget(self.panel_inj, 1, 1)
+        # Morale folds into the injuries panel (same destination);
+        # widget kept hidden for reference stability.
         self.panel_morale = self._make_panel("MORALE", click_screen="morale")
+        self.panel_morale._hub_auto_hidden = True
         panels.addWidget(self.panel_morale, 1, 2)
         self.panel_prosp = self._make_panel("TOP PROSPECTS", click_screen="development")
         panels.addWidget(self.panel_prosp, 1, 3)
-        self.panel_mile = self._make_panel("MILESTONES", click_screen="history")
+        self.panel_mile = self._make_panel(
+            "MILESTONES & ICONIC GAMES", click_screen="history")
         panels.addWidget(self.panel_mile, 2, 0)
         self.panel_iconic = self._make_panel("ICONIC GAMES", click_screen="history")
+        self.panel_iconic._hub_auto_hidden = True
         panels.addWidget(self.panel_iconic, 2, 1)
         self.panel_inbox = self._make_panel("INBOX \u2014 RECENT", click_screen="inbox")
         panels.addWidget(self.panel_inbox, 2, 2)
@@ -769,7 +837,7 @@ class HubPage(QWidget):
         """Build the footer hints bar."""
         # ---- footer hints bar (mirrors web footer.hints) ----
         foot = QHBoxLayout()
-        foot.setContentsMargins(0, 6, 0, 8)
+        foot.setContentsMargins(0, 3, 0, 4)
         foot.setSpacing(18)
         hint1 = QLabel("<b>Click</b> a tile to open")
         hint1.setObjectName("hub-hint")
@@ -780,6 +848,13 @@ class HubPage(QWidget):
         hint2.setTextFormat(Qt.RichText)
         foot.addWidget(hint2)
         foot.addStretch()
+        self.customize_btn = QPushButton("Customize hub \u25be")
+        self.customize_btn.setObjectName("hub-exit-btn")
+        self.customize_btn.setToolTip(
+            "Show or hide hub panels (remembered between sessions)")
+        self.customize_btn.setCursor(Qt.PointingHandCursor)
+        self.customize_btn.clicked.connect(self._open_customize_menu)
+        foot.addWidget(self.customize_btn)
         self.exit_btn = QPushButton("\u23fb Exit")
         self.exit_btn.setObjectName("hub-exit-btn")
         self.exit_btn.setToolTip("Save and quit Puck Dynasty")
@@ -921,12 +996,12 @@ class HubPage(QWidget):
             #hub-ticker-label {{
                 background: #1e3a8a; color: {TOKENS["text_strong"]};
                 font-size: 11px; font-weight: 800; letter-spacing: 2px;
-                padding: 8px 14px;
+                padding: 5px 14px;
             }}
             #hub-ticker {{
                 background: {TOKENS["bg"]}; color: {TOKENS["text"]};
                 font-size: 13px; font-weight: 600; letter-spacing: 0.6px;
-                padding: 8px 12px;
+                padding: 5px 12px;
             }}
         """)
 
@@ -937,17 +1012,17 @@ class HubPage(QWidget):
         # Dense two-row tile: icon+label on one row, live sub below.
         # The old icon-row / stretch / label / sub stack left a tall
         # empty middle on every tile (footage).
-        frame.setMinimumHeight(46 if big else 40)
+        frame.setMinimumHeight(44 if big else 38)
         frame.setToolTip("Open %s" % label.title())
         lay = QVBoxLayout(frame)
-        lay.setContentsMargins(10, 5, 10, 5)
+        lay.setContentsMargins(10, 4, 10, 4)
         lay.setSpacing(1)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
         ic = QLabel(icon)
         ic.setAlignment(Qt.AlignCenter)
-        _isz = 32 if big else 26
+        _isz = 30 if big else 24
         ic.setFixedSize(_isz, _isz)
         ic.setStyleSheet(
             f"font-size: %dpx; color: {TOKENS['accent_light']};"
@@ -1003,6 +1078,7 @@ class HubPage(QWidget):
         lay.addWidget(lab)
         lay.addWidget(sub)
         cell._val = val
+        cell._lab = lab
         cell._sub = sub
         return cell
 
@@ -1031,6 +1107,127 @@ class HubPage(QWidget):
         panel.setMinimumWidth(0)
         panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         return panel
+
+    # ---------- customizable panels / one-screen layout ----------
+    # (key, label, attr) in display priority order.  SCHEDULE is
+    # gone (merged into Next/Opening), MORALE folds into INJURIES,
+    # ICONIC folds into MILESTONES -- 8 panels = 2 rows at 1600px.
+    _PANEL_DEFS = (
+        ("next", "Next Game", "panel_next"),
+        ("stand", "Division", "panel_stand"),
+        ("lead", "Leaders / Ones to Watch", "panel_lead"),
+        ("form", "Opening Stretch / Recent Form", "panel_form"),
+        ("inj", "Injuries & Morale", "panel_inj"),
+        ("prosp", "Top Prospects", "panel_prosp"),
+        ("mile", "Milestones & Iconic Games", "panel_mile"),
+        ("inbox", "Inbox \u2014 Recent", "panel_inbox"),
+    )
+
+    @staticmethod
+    def _load_panel_prefs():
+        try:
+            raw = QSettings("Puck Dynasty", "Hub").value(
+                "hidden_panels", "")
+            return {k for k in str(raw or "").split(",") if k}
+        except Exception:
+            return set()
+
+    def _save_panel_prefs(self):
+        try:
+            QSettings("Puck Dynasty", "Hub").setValue(
+                "hidden_panels",
+                ",".join(sorted(self._panel_user_hidden)))
+        except Exception:
+            _log.debug("suppressed in _save_panel_prefs",
+                       exc_info=True)
+
+    def _open_customize_menu(self):
+        menu = QMenu(self)
+        for key, label, _attr in self._PANEL_DEFS:
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(key not in self._panel_user_hidden)
+            act.toggled.connect(
+                lambda on, k=key: self._toggle_panel(k, on))
+        menu.exec(self.customize_btn.mapToGlobal(
+            self.customize_btn.rect().bottomLeft()))
+
+    def _toggle_panel(self, key, visible):
+        if visible:
+            self._panel_user_hidden.discard(key)
+        else:
+            self._panel_user_hidden.add(key)
+        self._save_panel_prefs()
+        self._relayout_panels()
+
+    def _relayout_panels(self):
+        """Re-grid visible panels 4-wide in priority order.
+
+        Auto-hidden panels (merged SCHEDULE/MORALE/ICONIC widgets,
+        empty Milestones/Prospects) and user-hidden panels drop
+        out and the rest close ranks, so the hub fits one screen
+        at 1600x1000 instead of carrying a third panel row of
+        empty boxes."""
+        grid = getattr(self, "_panels_grid", None)
+        if grid is None:
+            return
+        # Freshly-filled panel rows are hidden widgets until the
+        # LayoutRequest event lands, and layouts ignore hidden
+        # widgets -- minimums measured head-only and rows were
+        # squeezed to 33px.  Flush layout requests first.
+        try:
+            QCoreApplication.processEvents(
+                QEventLoop.ExcludeUserInputEvents)
+        except Exception:
+            pass
+        visible = []
+        for key, _label, attr in self._PANEL_DEFS:
+            panel = getattr(self, attr, None)
+            if panel is None:
+                continue
+            show = (key not in self._panel_user_hidden
+                    and not getattr(panel, "_hub_auto_hidden", False))
+            panel.setVisible(show and self._has_career)
+            if show:
+                visible.append(panel)
+        for panel in (self.panel_sched, self.panel_morale,
+                      self.panel_iconic):
+            panel.hide()
+        # Detach everything, then re-place (QGridLayout keeps
+        # stale row heights for removed widgets otherwise).
+        while grid.count():
+            grid.takeAt(0)
+        for i, panel in enumerate(visible):
+            # Last panel spans the empty cell(s) beside it (max 2)
+            # instead of leaving a dead hole in the grid.
+            span = 1
+            if i == len(visible) - 1 and i % 4 in (2, 3):
+                span = 2 if i % 4 == 2 else 1
+            grid.addWidget(panel, i // 4, i % 4, 1, span)
+        for pn in visible:
+            try:
+                # Freshly-filled labels report head-only minimums
+                # until polished; force it so row minimums are
+                # real on the first relayout, not the second.
+                pn.ensurePolished()
+                for child in pn.findChildren(QWidget):
+                    child.ensurePolished()
+                pn._body.invalidate()
+                pn._body.activate()
+                pn.layout().invalidate()
+                pn.layout().activate()
+            except Exception:
+                pass
+        for r in range(3):
+            row = visible[r * 4:(r + 1) * 4]
+            # Rows stretch to fill a tall hub (no dead gap above
+            # the ticker when everything fits one screen).
+            grid.setRowStretch(r, 1 if row else 0)
+            grid.setRowMinimumHeight(
+                r, max((pn.minimumSizeHint().height()
+                        for pn in row), default=0))
+        grid.invalidate()
+        self.updateGeometry()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1076,8 +1273,8 @@ class HubPage(QWidget):
             if n:
                 self.auto_note.setStyleSheet(
                     "font-size: 12px; font-weight: 700;"
-                    " color: rgba(255,255,255,0.95);"
-                    " background: transparent;")
+                    " color: %s; background: transparent;"
+                    % getattr(self, "_hero_fg", "#ffffff"))
                 self.auto_note.setText(
                     "Auto-advance unavailable \u2014 clear the %d "
                     "blocker%s above first" % (
@@ -1130,8 +1327,10 @@ class HubPage(QWidget):
         text = "   \u2022   ".join(self._ticker_items)
         if len(text) < 2:
             return
-        self._ticker_pos = (self._ticker_pos + 1) % len(text)
         window = 140
+        if len(text) <= window:  # fits: static, never scrolls clipped
+            self.ticker.setText(text.upper()); return
+        self._ticker_pos = (self._ticker_pos + 1) % len(text)
         doubled = text + "   \u2022   " + text
         start = self._ticker_pos % len(text)
         self.ticker.setText(doubled[start:start + window].upper())
@@ -1363,15 +1562,23 @@ class HubPage(QWidget):
             self._refresh_apply_theming(primary, deep, soft)
             wins, losses, otl = self._refresh_header(
                 game, gm, team, team_name, my_row)
-            self._refresh_strip_record_points(
-                team, team_name, wins, losses, otl, div_rows, my_row)
-            self._refresh_strip_offense_defense(game, gm, team, wins, losses, otl)
-            self._refresh_strip_special_teams(gm, team, gp=wins + losses + otl)
+            if wins + losses + otl == 0:
+                # Preseason strip: roster strength / cap / prospects
+                # instead of a row of dashes and zeroes.
+                self._refresh_strip_preseason(game, gm, team, team_name)
+            else:
+                self._refresh_strip_record_points(
+                    team, team_name, wins, losses, otl, div_rows, my_row)
+                self._refresh_strip_offense_defense(
+                    game, gm, team, wins, losses, otl)
+                self._refresh_strip_special_teams(
+                    gm, team, gp=wins + losses + otl)
             self._refresh_next_game(game, gm, team_name)
             self._refresh_inbox_badge(game, gm)
             self._refresh_tile_subs(game, gm, team)
             self._refresh_hub_panels(
                 game, gm, team, team_name, div_rows, primary, wash)
+            self._relayout_panels()
             blockers = self._refresh_hero_state(game)
             self._refresh_first_tasks(game, team, wins + losses + otl,
                                       blockers)
@@ -1399,9 +1606,10 @@ class HubPage(QWidget):
             # minimums and Atlantic/Next Game get cut/overlapped.
             # Claim the layout's real height so the scroll area
             # scrolls instead of squeezing panels.
+            self._relayout_panels()
             try:
                 self.layout().activate()
-                hint_h = self.layout().sizeHint().height()
+                hint_h = self.layout().minimumSize().height()
                 if hint_h > 0:
                     self.setMinimumHeight(hint_h)
             except Exception:
@@ -1428,6 +1636,8 @@ class HubPage(QWidget):
         try:
             if blockers:
                 first = str((blockers[0] or {}).get("title") or "")
+                if len(first) > 30:
+                    first = first[:29].rstrip() + "\u2026"
                 self.ready_pill.setText(
                     "\u25cf %d thing%s need%s attention%s" % (
                         len(blockers), "s" if len(blockers) != 1 else "",
@@ -1443,8 +1653,8 @@ class HubPage(QWidget):
                 # gradients (gold hero in screenshot).
                 self.auto_note.setStyleSheet(
                     "font-size: 12px; font-weight: 700;"
-                    " color: rgba(255,255,255,0.95);"
-                    " background: transparent;")
+                    " color: %s; background: transparent;"
+                    % getattr(self, "_hero_fg", "#ffffff"))
                 self.auto_note.setText(
                     "Auto-advance unavailable \u2014 clear the %d "
                     "blocker%s above first" % (
@@ -1486,11 +1696,11 @@ class HubPage(QWidget):
             self._more_label.setVisible(visible)
         for cell in getattr(self, "_strip", {}).values():
             cell.setVisible(visible)
-        for panel in (self.panel_next, self.panel_stand, self.panel_lead,
-                      self.panel_form, self.panel_sched, self.panel_inj,
-                      self.panel_morale, self.panel_prosp, self.panel_mile,
-                      self.panel_iconic, self.panel_inbox):
-            panel.setVisible(visible)
+        for _key, _label, attr in self._PANEL_DEFS:
+            getattr(self, attr).setVisible(visible)
+        for panel in (self.panel_sched, self.panel_morale,
+                      self.panel_iconic):
+            panel.hide()
         self.ticker.setVisible(visible)
         if getattr(self, "_ticker_label", None) is not None:
             self._ticker_label.setVisible(visible)
@@ -1662,24 +1872,46 @@ class HubPage(QWidget):
         self.eyebrow.setStyleSheet(
             "font-size: 12px; font-weight: 800; letter-spacing: 3px; "
             "color: %s;" % primary)
-        # Continue gradient is the CLUB's colour end to end (was
-        # deep -> generic accent blue -> fixed #16367f, so every
-        # team's hero looked blue).  Stops are primary darkened
-        # toward black so white hero text keeps contrast even for
-        # gold/yellow primaries.
-        deep = self._mix_hex(primary, TOKENS["black"], 0.58)
-        mid = self._mix_hex(primary, TOKENS["black"], 0.70)
-        end = self._mix_hex(primary, TOKENS["black"], 0.84)
+        # Continue is SOLID club colour (lane B) -- the darkened
+        # gradient read as generic navy/brown for every team.
+        # Text flips black/white by luminance so gold/yellow
+        # primaries keep contrast.
+        fg = self._contrast_text(primary)
+        self._hero_fg = fg
         self.hero.setStyleSheet(
-            "#hub-hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
-            " stop:0 %s, stop:0.55 %s, stop:1 %s);"
-            " border-radius: 12px; }" % (deep, mid, end))
+            "#hub-hero { background: %s; border-radius: 12px; }"
+            % primary)
+        self.hero_title.setStyleSheet(
+            "font-size: 23px; font-weight: 900; color: %s;"
+            " letter-spacing: 1px; background: transparent;" % fg)
+        self.hero_next.setStyleSheet(
+            "font-size: 14px; font-weight: 700; color: %s;"
+            " background: transparent;" % fg)
+        self.ready_pill.setStyleSheet(
+            "background: %s; color: %s; border: 1px solid %s;"
+            " border-radius: 14px; padding: 5px 12px;"
+            " font-size: 12px; font-weight: 700;"
+            % ("rgba(0,0,0,0.18)" if fg == "#111111"
+               else "rgba(255,255,255,0.16)", fg, fg))
         self.hero_arrow.setStyleSheet(
             "background: %s; color: %s; border-radius: 22px;"
             " min-width: 44px; min-height: 44px;"
             " max-width: 44px; max-height: 44px;"
-            " font-size: 22px; font-weight: 800;"
-            % (TOKENS["text_strong"], end))
+            " font-size: 22px; font-weight: 800;" % (fg, primary))
+        for btn in (self.auto_btn, self.load_btn):
+            btn.setStyleSheet(
+                "background: transparent; color: %s;"
+                " border: 1px solid %s; border-radius: 8px;"
+                " padding: 6px 14px; font-size: 13px;"
+                " font-weight: 700;" % (fg, fg))
+        self.new_career_btn.setStyleSheet(
+            "background: %s; color: %s; border: none;"
+            " border-radius: 8px; padding: 8px 22px;"
+            " font-size: 15px; font-weight: 800;" % (fg, primary))
+        if not getattr(self, "_blocker_count", 0):
+            self.auto_note.setStyleSheet(
+                "font-size: 12px; font-weight: 600; color: %s;"
+                " background: transparent;" % fg)
         for _key, tile in self._nav_tiles.items():
             tile.setStyleSheet(
                 f"#hub-nav-tile {{ background: {TOKENS["panel"]};"
@@ -1707,6 +1939,7 @@ class HubPage(QWidget):
             losses = getattr(team, "losses", 0) or 0
             otl = getattr(team, "otl", 0) or getattr(team, "ties", 0) or 0
         self.record_label.setText("%d-%d-%d" % (wins, losses, otl))
+        self._phase_pill = ""
 
         try:
             date = getattr(game, "current_date", None) or getattr(gm, "current_date", None)
@@ -1722,14 +1955,31 @@ class HubPage(QWidget):
                         "\u25f7 " + date.strftime("%B %d, %Y"))
                 except Exception:
                     self.date_pill.setText("\u25f7 " + datestr)
+                # Sep 15-22 gap explained: camp runs Sep 15 until
+                # the preseason opener Sep 22 (engine schedule:
+                # exhibitions Sep 22-Oct 5, opener Oct 8).
+                if wins + losses + otl == 0 and hasattr(date, "month"):
+                    if date.month == 9 and date.day < 22:
+                        self.record_label.setText("TRAINING CAMP")
+                        self._phase_pill = (
+                            "Training camp \u2014 preseason "
+                            "opener Sep 22")
+                    elif (date.month == 9
+                          or (date.month == 10 and date.day < 8)):
+                        self.record_label.setText("PRESEASON")
+                        self._phase_pill = (
+                            "Preseason \u2014 regular season "
+                            "opens Oct 8")
         except Exception:
             _log.debug("suppressed in _refresh_header", exc_info=True)
 
         try:
             recent = self._team_recent_results(gm, team, 82)
-            if recent:
+            if recent and not getattr(self, "_phase_pill", ""):
                 self.streak_pill.setText(
                     "\u25b2 " + self._streak_str(recent))
+            elif getattr(self, "_phase_pill", ""):
+                self.streak_pill.setText(self._phase_pill)
             else:
                 self.streak_pill.setText("\u25b2 \u2014")
         except Exception:
@@ -1741,6 +1991,8 @@ class HubPage(QWidget):
         """Strip cells: record and points/division rank."""
         # ---- strip ----
         gp = wins + losses + otl
+        self._strip["record"]._lab.setText("RECORD")
+        self._strip["points"]._lab.setText("POINTS")
         self._strip["record"]._val.setText("%d-%d-%d" % (wins, losses, otl))
         self._strip["record"]._sub.setText("%d GP" % gp)
 
@@ -1771,6 +2023,8 @@ class HubPage(QWidget):
 
     def _refresh_strip_offense_defense(self, game, gm, team, wins, losses, otl):
         """Strip cells: goals for/against per game + league ranks."""
+        self._strip["gf"]._lab.setText("GOALS / GM")
+        self._strip["ga"]._lab.setText("AGAINST / GM")
         gp = wins + losses + otl
         try:
             gf = getattr(team, "goals_for", 0) or 0
@@ -1840,6 +2094,10 @@ class HubPage(QWidget):
 
     def _refresh_strip_special_teams(self, gm, team, gp=None):
         """Strip cells: PP/PK percentages, last-10 streak, cap space."""
+        self._strip["pp"]._lab.setText("POWER PLAY")
+        self._strip["pk"]._lab.setText("PENALTY KILL")
+        self._strip["streak"]._lab.setText("STREAK")
+        self._strip["cap"]._lab.setText("CAP SPACE")
         try:
             _st = _special_teams_detail(gm, team)
             pp, pk = _st["pp_pct"], _st["pk_pct"]
@@ -1883,6 +2141,116 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
+    def _refresh_strip_preseason(self, game, gm, team, team_name):
+        """0 GP strip: roster strength, unit ratings, prospects,
+        young core, preseason opener and cap -- real numbers a GM
+        acts on in camp, not eight dashes."""
+        from native_ui.screens.base import _ovr
+        roster = list(getattr(team, "roster", None) or [])
+
+        def avg_top(players, n):
+            vals = sorted((_ovr(p) for p in players), reverse=True)[:n]
+            return (sum(vals) / len(vals)) if vals else 0.0
+
+        def set_cell(key, label, val, sub):
+            cell = self._strip[key]
+            cell._lab.setText(label)
+            cell._val.setText(val)
+            cell._sub.setText(sub)
+
+        fwd = [p for p in roster if self._pos_group(p) == "F"]
+        dfn = [p for p in roster if self._pos_group(p) == "D"]
+        gol = [p for p in roster if self._pos_group(p) == "G"]
+        best = max(roster, key=_ovr, default=None)
+        set_cell("record", "ROSTER STRENGTH",
+                 "%.1f" % avg_top(roster, 20) if roster else "\u2014",
+                 "Top-20 avg OVR" + (
+                     " \u00b7 best %s %d" % (
+                         (getattr(best, "full_name", "") or "")
+                         .split()[-1], _ovr(best)) if best else ""))
+        set_cell("points", "FORWARDS",
+                 "%.1f" % avg_top(fwd, 12) if fwd else "\u2014",
+                 "Top-12 avg \u00b7 %d rostered" % len(fwd))
+        set_cell("gf", "DEFENSE",
+                 "%.1f" % avg_top(dfn, 6) if dfn else "\u2014",
+                 "Top-6 avg \u00b7 %d rostered" % len(dfn))
+        set_cell("ga", "GOALTENDING",
+                 str(_ovr(max(gol, key=_ovr))) if gol else "\u2014",
+                 "Starter OVR \u00b7 %d rostered" % len(gol))
+        pool = (list(getattr(team, "prospects", None) or [])
+                + list(getattr(team, "ahl_roster", None) or []))
+        top_prosp = ""
+        if pool:
+            try:
+                from grade_ladder import grade_rank
+                tp = max(pool, key=lambda p: (
+                    grade_rank(getattr(p, "potential_grade", "")),
+                    _ovr(p)))
+                top_prosp = "Top: %s %s" % (
+                    (getattr(tp, "full_name", "") or "").split()[-1],
+                    getattr(tp, "potential_grade", "") or "")
+            except Exception:
+                top_prosp = ""
+        set_cell("pp", "PROSPECTS", str(len(pool)),
+                 top_prosp or "In the system")
+        young = [p for p in roster
+                 if (getattr(p, "age", 99) or 99) <= 24]
+        set_cell("pk", "YOUNG CORE", str(len(young)),
+                 "Age 24 & under" + (
+                     " \u00b7 " + ", ".join(
+                         (getattr(p, "full_name", "") or "")
+                         .split()[-1]
+                         for p in sorted(young, key=_ovr,
+                                         reverse=True)[:2])
+                     if young else ""))
+        # Preseason opener: actual next exhibition if scheduled.
+        opener_val, opener_sub = "Sep 22", "Preseason opener"
+        try:
+            league = (getattr(game, "league", None)
+                      or getattr(gm, "league", None))
+            today = (getattr(game, "current_date", None)
+                     or getattr(gm, "current_date", None))
+            upcoming = []
+            for g in (getattr(league, "schedule", None) or []):
+                if not self._sched_is_game(g):
+                    continue
+                home, away = self._sched_teams(g)
+                if team_name not in (home, away):
+                    continue
+                gd = self._sched_date(g)
+                if gd is None or (today is not None and gd < today):
+                    continue
+                if self._sched_played(g, game, gm):
+                    continue
+                upcoming.append((gd, home, away, g))
+            upcoming.sort(key=lambda r: r[0])
+            if upcoming:
+                gd, home, away, g = upcoming[0]
+                opp = away if home == team_name else home
+                opener_val = gd.strftime("%b %d")
+                opener_sub = "%s %s \u00b7 %s" % (
+                    "vs" if home == team_name else "at",
+                    _team_abbr(opp),
+                    "preseason" if self._entry_is_preseason(g, gd)
+                    else "season opener")
+        except Exception:
+            _log.debug("suppressed in strip preseason opener",
+                       exc_info=True)
+        set_cell("streak", "NEXT GAME", opener_val, opener_sub)
+        try:
+            from salary_cap_system import cap_breakdown
+            space = cap_breakdown(team).get("space", 0)
+            set_cell("cap", "CAP SPACE", "$%.2fM" % (space / 1e6),
+                     "Salary cap")
+        except Exception:
+            set_cell("cap", "CAP SPACE", "\u2014", "Salary cap")
+
+    @staticmethod
+    def _entry_is_preseason(g, gd=None):
+        if isinstance(g, dict) and "preseason" in g:
+            return bool(g.get("preseason"))
+        return bool(gd is not None and getattr(gd, "month", None) == 9)
+
     def _refresh_next_game(self, game, gm, team_name):
         """Hero 'next game' line and the next-game side panel."""
         # ---- next game (date-driven) ----
@@ -1890,6 +2258,7 @@ class HubPage(QWidget):
         # the engine sims games when their date == current_date.
         next_txt = "Next: \u2014"
         next_game = None
+        today = None
         try:
             league = getattr(game, "league", None) or getattr(gm, "league", None)
             sched = getattr(league, "schedule", None) or []
@@ -1920,11 +2289,22 @@ class HubPage(QWidget):
                     next_txt = "Next: %s at %s" % (away, team_name)
                 else:
                     next_txt = "Next: %s at %s" % (team_name, home)
+                gd = upcoming[0][0]
+                try:
+                    next_txt += " \u00b7 " + gd.strftime("%a %b %d")
+                except Exception:
+                    pass
+                if self._entry_is_preseason(next_game, gd):
+                    next_txt += " (preseason)"
+                    if (today is not None and gd > today
+                            and getattr(today, "month", None) == 9
+                            and today.day < 22):
+                        next_txt = ("Training camp \u2014 " + next_txt)
         except Exception:
             _log.debug("suppressed in _refresh_next_game", exc_info=True)
         self.hero_next.setText(next_txt)
         if next_game is not None:
-            self._fill_next_panel(next_game, team_name)
+            self._fill_next_panel(next_game, team_name, today=today)
         else:
             self._clear_panel(self.panel_next)
             self.panel_next._body.addWidget(self._hub_empty_label(
@@ -1954,24 +2334,34 @@ class HubPage(QWidget):
             # + non-mail blockers (captains/coach meeting): the hub
             # ACTION NEEDED card counts them, so the badge must too.
             blockers += len(_external_blockers(game))
-            if blockers > 0:
-                self.inbox_badge.setText(f"! {blockers}")
+            # Plain red number (lane B): the badge itself is red,
+            # so "! 2" / "INBOX (!2)" shouted twice.  Blockers
+            # outrank unread; the tooltip carries the distinction.
+            count = blockers if blockers > 0 else unread
+            if count > 0:
+                self.inbox_badge.setText(str(count))
+                self.inbox_badge.setStyleSheet(
+                    "background: %s; color: #ffffff;"
+                    " border-radius: 13px; min-width: 26px;"
+                    " min-height: 26px; max-height: 26px;"
+                    " padding: 0 6px; font-size: 13px;"
+                    " font-weight: 800;" % TOKENS["danger"])
                 self.inbox_badge.setToolTip(
-                    f"{blockers} blocker(s) stop Continue — open the "
-                    f"inbox to clear them ({unread} unread mail)")
-                self.inbox_badge.show()
-            elif unread > 0:
-                self.inbox_badge.setText(str(unread))
-                self.inbox_badge.setToolTip(f"{unread} unread (no blockers)")
+                    f"{blockers} blocker(s) stop Continue \u2014 "
+                    f"open the inbox to clear them "
+                    f"({unread} unread mail)" if blockers
+                    else f"{unread} unread (no blockers)")
                 self.inbox_badge.show()
             else:
                 self.inbox_badge.hide()
-            # Topbar INBOX carries the same count, visible off-hub.
+            # Topbar INBOX carries the same plain count, red when
+            # anything waits, visible off-hub.
             try:
                 btn = self._main.topbar.inbox_btn
-                btn.setText(
-                    f"INBOX (!{blockers})" if blockers
-                    else f"INBOX ({unread})" if unread else "INBOX")
+                btn.setText(f"INBOX {count}" if count else "INBOX")
+                btn.setStyleSheet(
+                    "color: %s; font-weight: 800;"
+                    % TOKENS["danger"] if count else "")
             except Exception:
                 pass
         except Exception:
@@ -2030,14 +2420,17 @@ class HubPage(QWidget):
             _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
         try:
             self._nav_tiles["schedule"]._sub.setText(
-                self.hero_next.text().replace("Next: ", "Next \u00b7 ", 1))
+                self.hero_next.text()
+                .replace("Training camp \u2014 ", "")
+                .replace("Next: ", "Next \u00b7 ", 1))
         except Exception:
             _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
         try:
             gf = getattr(team, "goals_for", 0) or 0
             ga = getattr(team, "goals_against", 0) or 0
             self._nav_tiles["stats"]._sub.setText(
-                "%d GF \u00b7 %d GA" % (gf, ga))
+                "%d GF \u00b7 %d GA" % (gf, ga) if (gf or ga)
+                else "Preseason \u2014 stats open Oct 8")
         except Exception:
             _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
         # Secondary tiles: live subs where the data is already here,
@@ -2085,19 +2478,16 @@ class HubPage(QWidget):
         """All hub content panels (standings, leaders, form, schedule,
         injuries, morale, prospects, milestones, iconic, inbox)."""
         division = getattr(team, "division", "") or ""
-        # ---- panels ----
+        # ---- panels (2 rows; SCHEDULE merged into Next/Opening,
+        # MORALE into Injuries, ICONIC into Milestones) ----
         self._fill_standings(div_rows, team_name, division, primary, wash)
         self._fill_leaders(team, gm)
         self._fill_form(team, gm, team_name)
-        # Batch D: the 7 HTML panels the native hub was missing
-        self._fill_sched_panel(game, gm, team, team_name)
-        self._fill_injuries(team)
-        self._fill_morale_panel(team)
+        self._fill_availability(team)
         self._fill_prospects(team)
-        self._fill_milestones(team)
-        self._fill_iconic(team)
+        self._fill_history(team)
         self._fill_inbox_recent(team)
-    def _fill_next_panel(self, g, team_name):
+    def _fill_next_panel(self, g, team_name, today=None):
         panel = self.panel_next
         self._clear_panel(panel)
         home, away = self._sched_teams(g)
@@ -2156,8 +2546,20 @@ class HubPage(QWidget):
         venue.setMinimumWidth(0)
         style_text(venue, "accent", 11, 700, extra=f"letter-spacing: 1px; border: 1px solid {TOKENS['accent']}; border-radius: 3px; padding: 2px 8px; background: transparent;")
         panel._body.addWidget(venue)
-        _mu = QLabel("%s at %s — preseason opener" % (
-            _team_abbr(away), _team_abbr(home)))
+        _gd = self._sched_date(g)
+        if (today is not None and _gd is not None and _gd > today
+                and getattr(today, "month", None) == 9
+                and today.day < 22
+                and self._entry_is_preseason(g, _gd)):
+            _mu_text = ("Training camp \u2014 preseason opener %s"
+                        % _gd.strftime("%b %d"))
+        elif self._entry_is_preseason(g, _gd):
+            _mu_text = "%s at %s \u2014 preseason" % (
+                _team_abbr(away), _team_abbr(home))
+        else:
+            _mu_text = "%s at %s \u2014 regular season" % (
+                _team_abbr(away), _team_abbr(home))
+        _mu = QLabel(_mu_text)
         style_text(_mu, "muted", 12, None,
                    extra="background: transparent;")
         _mu.setWordWrap(True)
@@ -2185,10 +2587,55 @@ class HubPage(QWidget):
             " border-bottom: 2px solid %s;" % primary)
         self._clear_panel(panel)
         if not div_rows:
+            panel.setMinimumHeight(0)
+            self._compact_panel(panel, True)
             e = QLabel("No standings yet — Continue to start the season.")
             style_text(e, "faint", 12, None, extra="background: transparent;")
             panel._body.addWidget(e)
             return
+        if all((r["w"] + r["l"] + r["otl"]) == 0 for r in div_rows):
+            # Preseason all-zero: eight identical 0-0-0 rows are
+            # noise.  Collapse to the club list + when it counts.
+            panel.setMinimumHeight(0)
+            self._compact_panel(panel, True)
+            panel._head.setText(
+                ("%s DIVISION \u2014 PRESEASON" % division.upper())
+                if division else "DIVISION \u2014 PRESEASON")
+            note = QLabel(
+                "All %d clubs 0-0-0 \u00b7 preseason results "
+                "don't count \u00b7 standings open Oct 8."
+                % len(div_rows))
+            style_text(note, "faint", 11.5, None,
+                       extra="background: transparent;")
+            note.setWordWrap(True)
+            panel._body.addWidget(note)
+            chips = QGridLayout()
+            chips.setHorizontalSpacing(6)
+            chips.setVerticalSpacing(3)
+            chips.setContentsMargins(0, 2, 0, 0)
+            for i, r in enumerate(div_rows[:8]):
+                tn = r["name"] or "?"
+                lab = QLabel(_team_abbr(tn))
+                lab.setObjectName("hub-stand-cell")
+                lab.setWordWrap(False)
+                lab.setAlignment(Qt.AlignCenter)
+                lab.setToolTip(tn)
+                me = (tn == team_name)
+                lab.setStyleSheet(
+                    "font-size: 12px; font-weight: %d; color: %s;"
+                    " background: %s; border: 1px solid %s;"
+                    " border-radius: 4px; padding: 3px 0;"
+                    % (800 if me else 600,
+                       TOKENS["text_strong"] if me else TOKENS["text"],
+                       wash if me else "transparent",
+                       primary if me else "rgba(255,255,255,0.10)"))
+                chips.addWidget(lab, i // 4, i % 4)
+            for _j in range(4):
+                chips.setColumnStretch(_j, 1)
+            panel._body.addLayout(chips)
+            return
+        panel.setMinimumHeight(182)
+        self._compact_panel(panel, False)
         grid = QGridLayout()
         grid.setHorizontalSpacing(7)
         grid.setVerticalSpacing(1)
@@ -2244,11 +2691,11 @@ class HubPage(QWidget):
             grid.setColumnMinimumWidth(_j, _w)
         panel._body.addLayout(grid)
 
-    def _compact_panel(self, panel, compact):
+    def _compact_panel(self, panel, compact, max_h=190):
         """Pre-season dead panels shrink to content (top-aligned in
         their grid cell) instead of stretching into tall empty boxes
         beside the 8-row division panel."""
-        panel.setMaximumHeight(190 if compact else 16777215)
+        panel.setMaximumHeight(max_h if compact else 16777215)
         panel.setSizePolicy(QSizePolicy.Expanding,
                             QSizePolicy.Maximum if compact
                             else QSizePolicy.Preferred)
@@ -2258,23 +2705,13 @@ class HubPage(QWidget):
         """Varied pre-season watch list, not just top-4 OVR skaters.
 
         Guarantees (when the roster allows): the best goalie is in,
-        forward/defense/goalie groups are all represented, and no
-        OVR value appears 3+ times if a near-rated alternative
-        (within 4 OVR of the pick it replaces) exists.  Greedy by
-        adjusted score: raw OVR minus penalties for an already-
-        represented group and for duplicating an OVR already shown.
+        forward/defense/goalie groups are all represented, one
+        young/breakout player (age <=24, plausible NHL rating or
+        high potential grade) is in, and no OVR value appears 3+
+        times if a near-rated alternative exists.  Greedy by
+        adjusted score after the seeds.
         """
-        def group(p):
-            pos = str(getattr(getattr(p, "primary_position", ""),
-                              "value",
-                              getattr(p, "primary_position", ""))
-                      or "").upper()
-            if getattr(p, "is_goalie", False) or "GOALIE" in pos \
-                    or pos == "G":
-                return "G"
-            if "DEFENSE" in pos or pos in ("LD", "RD", "D"):
-                return "D"
-            return "F"
+        group = HubPage._pos_group
 
         pool = sorted(players, key=ovr_fn, reverse=True)
         picked, groups, ovrs = [], {}, {}
@@ -2287,6 +2724,28 @@ class HubPage(QWidget):
                 picked.append(best)
                 groups[g] = groups.get(g, 0) + 1
                 ovrs[ovr_fn(best)] = ovrs.get(ovr_fn(best), 0) + 1
+        # Breakout slot: best young player not already seeded.
+        # Without this the list was four established veterans and
+        # camp's actual storyline never showed.
+        def _young(p):
+            age = getattr(p, "age", None) or 99
+            if age > 24:
+                return False
+            pot = str(getattr(p, "potential_grade", "") or "")
+            return ovr_fn(p) >= 74 or pot.startswith(("A", "B+"))
+        if len(picked) < count and not any(_young(p) for p in picked):
+            cands = [p for p in pool if p not in picked and _young(p)]
+            if cands:
+                def _breakout_score(p):
+                    pot = str(getattr(p, "potential_grade", "")
+                              or "")
+                    bonus = {"A": 4, "A-": 3, "B+": 2}.get(pot, 0)
+                    return ovr_fn(p) + bonus - max(
+                        0, (getattr(p, "age", 24) or 24) - 20) * 0.5
+                nxt = max(cands, key=_breakout_score)
+                picked.append(nxt)
+                groups[group(nxt)] = groups.get(group(nxt), 0) + 1
+                ovrs[ovr_fn(nxt)] = ovrs.get(ovr_fn(nxt), 0) + 1
         while len(picked) < count:
             rest = [p for p in pool if p not in picked]
             if not rest:
@@ -2330,8 +2789,9 @@ class HubPage(QWidget):
                 from native_ui.screens.base import _ovr, _pos
                 panel._head.setText("ONES TO WATCH")
                 self._compact_panel(panel, True)
-                note = QLabel("Best forward, defense and goalie — "
-                              "leaders board opens after game one.")
+                note = QLabel("Best F, D and G plus a breakout "
+                              "watch — leaders board opens after "
+                              "game one.")
                 style_text(note, "faint", 11, None,
                            extra="background: transparent;")
                 note.setWordWrap(True)
@@ -2343,9 +2803,11 @@ class HubPage(QWidget):
                         "%s  %s" % (
                             getattr(p, "full_name", "?") or "?",
                             _pos(p)),
-                        "%d OVR%s" % (
+                        "%d OVR%s%s" % (
                             _ovr(p),
-                            " · age %s" % age if age else "")))
+                            " · age %s" % age if age else "",
+                            " · breakout"
+                            if age and age <= 24 else "")))
                 return
             panel._head.setText("TEAM LEADERS")
             self._compact_panel(panel, False)
@@ -2399,10 +2861,8 @@ class HubPage(QWidget):
             recent = self._team_recent_results(gm, team, 82)
             if recent:
                 streak_l = QLabel("STREAK   " + self._streak_str(recent))
-            else:
-                streak_l = QLabel("STREAK   \u2014")
-            style_text(streak_l, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
-            panel._body.addWidget(streak_l)
+                style_text(streak_l, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
+                panel._body.addWidget(streak_l)
             if not recent:
                 # Pre-season: form does not exist yet -- show the
                 # opening stretch (first fixtures) compactly instead
@@ -2431,7 +2891,9 @@ class HubPage(QWidget):
                         opp = away if home == team_name else home
                         fixtures.append((gd, ds,
                                          "vs" if home == team_name
-                                         else "at", _team_abbr(opp)))
+                                         else "at", _team_abbr(opp),
+                                         self._entry_is_preseason(
+                                             g, gd)))
                     except Exception:
                         continue
                 fixtures.sort(key=lambda r: (r[0] is None, r[0]))
@@ -2439,9 +2901,24 @@ class HubPage(QWidget):
                     panel._body.addWidget(self._hub_empty_label(
                         "No games yet — Continue to play your first."))
                     return
-                for _gd, ds, where, opp in fixtures[:4]:
-                    panel._body.addLayout(
-                        self._hub_row(ds, "%s %s" % (where, opp)))
+                today = getattr(gm, "current_date", None)
+                first_gd = fixtures[0][0]
+                if (today is not None and first_gd is not None
+                        and first_gd > today
+                        and getattr(today, "month", None) == 9
+                        and today.day < 22):
+                    camp = QLabel(
+                        "Training camp \u2014 preseason opener %s"
+                        % first_gd.strftime("%b %d"))
+                    style_text(camp, "accent", 11.5, 700,
+                               extra="background: transparent;")
+                    camp.setWordWrap(True)
+                    panel._body.addWidget(camp)
+                for _gd, ds, where, opp, is_pre in fixtures[:5]:
+                    panel._body.addLayout(self._hub_row(
+                        ds, "%s %s%s" % (
+                            where, opp,
+                            " \u00b7 PRE" if is_pre else "")))
                 return
             panel._head.setText("RECENT FORM")
             self._compact_panel(panel, False)
@@ -2487,111 +2964,14 @@ class HubPage(QWidget):
         row.addWidget(vl)
         return row
 
-    def _fill_sched_panel(self, game, gm, team, team_name):
-        panel = self.panel_sched
-        self._clear_panel(panel)
-        try:
-            league = getattr(game, "league", None) or getattr(gm, "league", None)
-            sched = getattr(league, "schedule", None) or []
-            today = getattr(game, "current_date", None) or getattr(gm, "current_date", None)
-            upcoming, results = [], []
-            for g in sched:
-                try:
-                    if not self._sched_is_game(g):
-                        continue
-                    home, away = self._sched_teams(g)
-                    if team_name and team_name not in (home, away):
-                        continue
-                    gd = self._sched_date(g)
-                    ds = gd.strftime("%a %b %d") if hasattr(gd, "strftime") else str(gd or "")
-                    opp = away if home == team_name else home
-                    opp_abbr = _team_abbr(opp)
-                    where = "vs" if home == team_name else "at"
-                    hs, aws, _ot, _so = self._sched_scores(g, game, gm)
-                    if hs is None:
-                        upcoming.append((gd, ds, where, opp_abbr))
-                    else:
-                        mine = hs if home == team_name else aws
-                        theirs = aws if home == team_name else hs
-                        # OTL is determined by the game going to overtime/
-                        # shootout, not by score margin (a 1-goal regulation
-                        # loss is a regulation loss). OT metadata comes from
-                        # the authoritative result record, not the schedule
-                        # entry.
-                        went_ot = bool(_ot or _so)
-                        if mine > theirs:
-                            wl = "W"
-                        elif went_ot:
-                            wl = "OTL"
-                        else:
-                            wl = "L"
-                        results.append((gd, ds, where, opp_abbr, "%d-%d" % (mine, theirs), wl))
-                except Exception as e:
-                    # Loud once: a swallowed per-entry error here hid
-                    # self._team_abbr (nonexistent) and emptied the
-                    # whole SCHEDULE panel silently.
-                    if not getattr(self, "_sched_panel_err_logged", False):
-                        self._sched_panel_err_logged = True
-                        print(f"[hub] schedule entry failed: {e}")
-                    continue
-            upcoming.sort(key=lambda r: (r[0] is None, r[0]))
-            results.sort(key=lambda r: (r[0] is None, r[0]), reverse=True)
+    def _fill_availability(self, team):
+        """INJURIES & MORALE in one panel (same destination).
 
-            scope = QComboBox()
-            scope.addItems(["Upcoming", "Results"])
-            style_text(scope, "text_soft", 11, None, extra=f"background: {TOKENS['panel_alt']}; border: 1px solid rgba(255,255,255,0.12); border-radius: 4px; padding: 3px 6px;")
-            body_rows = QVBoxLayout()
-            body_rows.setSpacing(6)
-
-            def paint():
-                clear_layout(body_rows)
-                rows = upcoming[:5] if scope.currentText() == "Upcoming" else results[:5]
-                if not rows:
-                    body_rows.addWidget(self._hub_empty_label(
-                        "Nothing here yet — Continue to advance the season."))
-                    return
-                for r in rows:
-                    if len(r) == 4:
-                        _, ds, where, opp_abbr = r
-                        row = QHBoxLayout()
-                        row.setSpacing(6)
-                        d = QLabel(ds)
-                        style_text(d, "muted", 12, None, extra="background: transparent;")
-                        o = QLabel("%s %s" % (where, opp_abbr))
-                        style_text(o, "text", 12.5, None, extra="background: transparent;")
-                        row.addWidget(d)
-                        row.addWidget(o, 1)
-                        body_rows.addLayout(row)
-                    else:
-                        _, ds, where, opp_abbr, score, wl = r
-                        row = QHBoxLayout()
-                        row.setSpacing(6)
-                        d = QLabel(ds)
-                        style_text(d, "muted", 12, None, extra="background: transparent;")
-                        o = QLabel("%s %s" % (where, opp_abbr))
-                        style_text(o, "text", 12.5, None, extra="background: transparent;")
-                        res = QLabel(wl)
-                        bg = TOKENS["good"] if wl == "W" else (TOKENS["warn2"] if wl == "OTL" else TOKENS["danger"])
-                        res.setStyleSheet(
-                            f"font-size: 11px; font-weight: 800; color: {TOKENS["text_strong"]};"
-                            " background: %s; border-radius: 3px; padding: 2px 6px;" % bg)
-                        sc = QLabel(score)
-                        style_text(sc, "muted", 12, None, extra="background: transparent;")
-                        row.addWidget(d)
-                        row.addWidget(o, 1)
-                        row.addWidget(res)
-                        row.addWidget(sc)
-                        body_rows.addLayout(row)
-
-            scope.currentTextChanged.connect(lambda _t: paint())
-            panel._body.addWidget(scope)
-            panel._body.addLayout(body_rows)
-            paint()
-        except Exception as e:
-            print("[hub] schedule panel failed: %s" % e)
-
-    def _fill_injuries(self, team):
+        Compact two-line form when the roster is healthy and
+        morale has no concerns; full detail only when there is
+        something to act on."""
         panel = self.panel_inj
+        panel._head.setText("INJURIES & MORALE")
         self._clear_panel(panel)
         try:
             injured = []
@@ -2601,52 +2981,56 @@ class HubPage(QWidget):
                     name = getattr(p, "full_name", "?") or "?"
                     if inj:
                         desc = (getattr(inj, "description", None)
-                                or getattr(inj, "injury_type", "Injured"))
-                        games = getattr(inj, "games_remaining",
-                                        getattr(inj, "days_remaining", "?"))
-                        injured.append((name, "%s \u00b7 %s out" % (desc, games)))
+                                or getattr(inj, "injury_type",
+                                           "Injured"))
+                        games = getattr(
+                            inj, "games_remaining",
+                            getattr(inj, "days_remaining", "?"))
+                        injured.append(
+                            (name, "%s \u00b7 %s out" % (desc, games)))
                     elif getattr(p, "is_injured", False):
                         injured.append((name, "Injured \u00b7 ? out"))
                 except Exception:
                     continue
-            if not injured:
-                panel._body.addWidget(self._hub_empty_label(
-                    "No injuries — full roster available."))
-                panel._body.addWidget(self._hub_empty_label(
-                    "Click INJURIES for morale & availability."))
-                return
-            for name, desc in injured[:5]:
-                panel._body.addLayout(self._hub_row(name, desc))
-        except Exception as e:
-            print("[hub] injuries panel failed: %s" % e)
-
-    def _fill_morale_panel(self, team):
-        panel = self.panel_morale
-        self._clear_panel(panel)
-        try:
             roster = getattr(team, "roster", None) or []
-            mors = [
-                float(70 if getattr(p, "morale", None) is None else p.morale)
-                for p in roster
-            ]
-            if not mors:
-                panel._body.addWidget(self._hub_empty_label("\u2014"))
-                return
-            avg = sum(mors) / len(mors)
-            label = self._morale_label(avg)
-            head = QLabel("AVG   %.1f \u00b7 %s" % (avg, label))
-            style_text(head, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
-            panel._body.addWidget(head)
+            mors = [float(70 if getattr(p, "morale", None) is None
+                          else p.morale) for p in roster]
+            avg = (sum(mors) / len(mors)) if mors else None
             bands = {}
             for m in mors:
                 b = self._morale_label(m)
                 bands[b] = bands.get(b, 0) + 1
-            for b in ("Superb", "Good", "Okay", "Poor", "Abysmal"):
-                if bands.get(b):
-                    panel._body.addLayout(
-                        self._hub_row(b, "%d players" % bands[b]))
+            concerns = bands.get("Poor", 0) + bands.get("Abysmal", 0)
+            if not injured and not concerns:
+                self._compact_panel(panel, True, max_h=96)
+                panel._body.addWidget(self._hub_empty_label(
+                    "\u2713 Full roster available \u2014 no injuries."))
+                if avg is not None:
+                    panel._body.addLayout(self._hub_row(
+                        "Morale", "%.0f \u00b7 %s \u00b7 no concerns"
+                        % (avg, self._morale_label(avg))))
+                return
+            self._compact_panel(panel, False)
+            if injured:
+                for name, desc in injured[:4]:
+                    panel._body.addLayout(self._hub_row(name, desc))
+                if len(injured) > 4:
+                    panel._body.addWidget(self._hub_empty_label(
+                        "+%d more injured" % (len(injured) - 4)))
+            else:
+                panel._body.addWidget(self._hub_empty_label(
+                    "\u2713 No injuries \u2014 full roster available."))
+            if avg is not None:
+                panel._body.addLayout(self._hub_row(
+                    "Morale avg", "%.1f \u00b7 %s"
+                    % (avg, self._morale_label(avg))))
+                for b in ("Superb", "Good", "Okay", "Poor",
+                          "Abysmal"):
+                    if bands.get(b):
+                        panel._body.addLayout(self._hub_row(
+                            b, "%d players" % bands[b]))
         except Exception as e:
-            print("[hub] morale panel failed: %s" % e)
+            print("[hub] availability panel failed: %s" % e)
 
     @staticmethod
     def _morale_label(m):
@@ -2665,6 +3049,39 @@ class HubPage(QWidget):
         if m >= 25:
             return "Poor"
         return "Abysmal"
+
+    @staticmethod
+    def _select_prospects(scored, count=5):
+        """Top prospects with a position mix, not five goalies.
+
+        scored is [(pot_rank, ovr, player)] best-first.  Seeds the
+        best forward, defenseman and goalie, then fills by rank
+        with at most one goalie total while skaters remain."""
+        picked, goalies = [], 0
+        for g in ("F", "D", "G"):
+            best = next((t for t in scored
+                         if HubPage._pos_group(t[2]) == g
+                         and t not in picked), None)
+            if best is not None and len(picked) < count:
+                picked.append(best)
+                goalies += 1 if g == "G" else 0
+        for t in scored:
+            if len(picked) >= count:
+                break
+            if t in picked:
+                continue
+            if HubPage._pos_group(t[2]) == "G" and goalies >= 1:
+                continue
+            picked.append(t)
+            goalies += 1 if HubPage._pos_group(t[2]) == "G" else 0
+        if len(picked) < min(count, len(scored)):
+            for t in scored:  # only goalies left in the pool
+                if len(picked) >= count:
+                    break
+                if t not in picked:
+                    picked.append(t)
+        return sorted(picked, key=lambda t: (t[0], t[1]),
+                      reverse=True)
 
     def _fill_prospects(self, team):
         panel = self.panel_prosp
@@ -2688,13 +3105,16 @@ class HubPage(QWidget):
                     continue
             scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
             if not scored:
+                panel._hub_auto_hidden = True
                 panel._body.addWidget(self._hub_empty_label("No prospects tracked"))
                 return
+            panel._hub_auto_hidden = False
+            scored = self._select_prospects(scored, count=5)
             try:
                 from attribute_composites import talent_tier_for_player as _ttfp
             except Exception:
                 _ttfp = None
-            for _, _, p in scored[:5]:
+            for _, _, p in scored:
                 name = getattr(p, "full_name", "?") or "?"
                 # primary_position is the PlayerPosition enum: raw
                 # str() leaks "PlayerPosition.GOALIE" (hub cycle 1).
@@ -2720,73 +3140,69 @@ class HubPage(QWidget):
         except Exception as e:
             print("[hub] prospects panel failed: %s" % e)
 
-    def _fill_milestones(self, team):
+    def _fill_history(self, team):
+        """MILESTONES & ICONIC GAMES in one panel (same League
+        History destination).  Hidden entirely while both are
+        empty -- two dead boxes were a third of the old hub."""
         panel = self.panel_mile
+        panel._head.setText("MILESTONES & ICONIC GAMES")
         self._clear_panel(panel)
         try:
-            roster = getattr(team, "roster", None) or []
             hits = []
-            for p in roster:
+            for p in (getattr(team, "roster", None) or []):
                 try:
-                    pos = str(getattr(p, "primary_position", "") or "")
-                    if "GOALIE" in pos.upper():
+                    if self._pos_group(p) == "G":
                         continue
                     name = getattr(p, "full_name", "?") or "?"
-                    # Season totals are authoritative in p.stats; legacy
-                    # attributes can be stale.
                     stats = getattr(p, "stats", None) or {}
+                    if not isinstance(stats, dict):
+                        stats = {"goals": getattr(stats, "goals", 0),
+                                 "assists": getattr(stats,
+                                                    "assists", 0)}
                     pts = (int(stats.get("goals", 0) or 0)
                            + int(stats.get("assists", 0) or 0))
                     for m in (25, 50, 75, 100):
                         if pts < m <= pts + 8:
-                            hits.append((m - pts, name, "%d PTS from %d" % (m - pts, m)))
+                            hits.append((m - pts, name,
+                                         "%d PTS from %d"
+                                         % (m - pts, m)))
                     cg = int(getattr(p, "career_games", 0) or 0)
                     for m in (500, 1000, 1500):
                         if cg < m <= cg + 10:
-                            hits.append((m - cg, name, "%d GP from %d career" % (m - cg, m)))
+                            hits.append((m - cg, name,
+                                         "%d GP from %d career"
+                                         % (m - cg, m)))
                 except Exception:
                     continue
             hits.sort(key=lambda h: h[0])
-            if not hits:
-                panel._body.addWidget(self._hub_empty_label(
-                    "No milestones within reach yet."))
-                panel._body.addWidget(self._hub_empty_label(
-                    "Points and career-games chases appear here "
-                    "as players close in."))
-                return
-            for _, name, text in hits[:6]:
-                panel._body.addLayout(self._hub_row(name, "\u25c6 " + text))
-        except Exception as e:
-            print("[hub] milestones panel failed: %s" % e)
-
-    def _fill_iconic(self, team):
-        panel = self.panel_iconic
-        self._clear_panel(panel)
-        try:
-            entries = [e for e in (getattr(team, "iconic_games", None) or [])
+            entries = [e for e in
+                       (getattr(team, "iconic_games", None) or [])
                        if isinstance(e, dict)]
             entries.sort(key=lambda e: (not bool(e.get("starred")),
                                         str(e.get("date", ""))))
-            if not entries:
-                panel._body.addWidget(self._hub_empty_label(
-                    "No iconic games yet."))
-                panel._body.addWidget(self._hub_empty_label(
-                    "Comebacks, shutouts and rivalry classics get "
-                    "archived here — go make one."))
+            if not hits and not entries:
+                panel._hub_auto_hidden = True
                 return
-            for e in entries[:6]:
+            panel._hub_auto_hidden = False
+            self._compact_panel(panel, False)
+            for _, name, text in hits[:3]:
+                panel._body.addLayout(
+                    self._hub_row(name, "\u25c6 " + text))
+            for e in entries[:3]:
                 star = "\u2b50 " if e.get("starred") else ""
-                head = star + str(e.get("headline", "Unforgettable night") or "")
+                head = star + str(e.get("headline",
+                                        "Unforgettable night") or "")
                 sub = str(e.get("date", "") or "")
                 if e.get("score"):
-                    sub = (sub + " \u00b7 " + str(e["score"])).strip(" \u00b7")
+                    sub = (sub + " \u00b7 "
+                           + str(e["score"])).strip(" \u00b7")
                 panel._body.addLayout(self._hub_row(head, sub))
-            more = len(entries) - 6
-            if more > 0:
-                panel._body.addWidget(
-                    self._hub_empty_label("+%d more in League History" % more))
+            more = max(0, len(hits) - 3) + max(0, len(entries) - 3)
+            if more:
+                panel._body.addWidget(self._hub_empty_label(
+                    "+%d more in League History" % more))
         except Exception as e:
-            print("[hub] iconic panel failed: %s" % e)
+            print("[hub] history panel failed: %s" % e)
 
     def _fill_inbox_recent(self, team):
         panel = self.panel_inbox
@@ -3527,11 +3943,18 @@ class MainWindow(QMainWindow):
         # section-less screens (hub, roster, inbox, lines), and
         # set_active(None) unchecks every button, so a section-less
         # screen never leaves a stale topbar selection behind.
+        self._current_screen = name
         try:
             if hasattr(self, "topbar"):
                 self.topbar.set_active(self._section_for_screen(name))
                 self.topbar.set_main_menu_mode(name == "main_menu")
                 self.topbar.set_breadcrumb(*self._breadcrumb_for(name))
+                # Career state may have changed since the last
+                # refresh() (load/new career routes land here):
+                # re-gate so INBOX/SAVE/GAME appear exactly when a
+                # career exists, not whenever refresh() next runs.
+                self.topbar.refresh_gating(bool(getattr(
+                    getattr(self, "game", None), "user_team", None)))
         except Exception:
             _log.debug("suppressed in show_screen", exc_info=True)
         # Beta9 perf: _navigating suppresses BaseScreen.showEvent's
@@ -3655,6 +4078,22 @@ class MainWindow(QMainWindow):
             self._post_refresh(inner)
         except Exception as e:
             print(f"[native] trade preselect failed: {e}")
+
+    def open_setup_with_team(self, team_name):
+        """Club-strip quick-start: setup wizard, that club already
+        selected on Choose Team (menu chips used to be dead labels).
+        show_screen first -- its refresh repopulates the team list --
+        then preselect, so the refresh cannot reset the pick."""
+        self.show_screen("setup")
+        scroll = self._screens.get("setup")
+        inner = scroll.widget() if scroll is not None \
+            and hasattr(scroll, "widget") else None
+        preselect = getattr(inner, "preselect_team", None)
+        if callable(preselect):
+            try:
+                preselect(team_name)
+            except Exception as e:
+                print(f"[native] setup preselect failed: {e}")
 
     def invalidate_name_index(self):
         """Name index cache: invalidate() existed but was never called,
@@ -4992,6 +5431,15 @@ class MainWindow(QMainWindow):
         _bind("?", self._shortcut_cheat_sheet)
         _bind("Shift+?", self._shortcut_cheat_sheet)
 
+        # Main-menu letters (shown on the menu buttons): C/N/L/S/M.
+        # ApplicationShortcut so they work wherever focus sits on
+        # the menu, but the handler refuses off-menu -- plain S on
+        # the roster must never yank the player into Settings.
+        for key, screen in (("C", "hub"), ("N", "setup"),
+                            ("L", "save"), ("S", "settings"),
+                            ("M", "multiplayer")):
+            _bind(key, lambda s=screen: self._shortcut_menu_key(s))
+
         # 1-9: Quick navigation
         nav_targets = {
             "1": "hub",
@@ -5050,6 +5498,19 @@ class MainWindow(QMainWindow):
 
     def _shortcut_navigate(self, screen):
         if self._typing_in_field() or self._modal_dialog_open():
+            return
+        self.show_screen(screen)
+
+    def _shortcut_menu_key(self, screen):
+        """C/N/L/S/M: main-menu only (labels on the menu buttons).
+        C with no career is a no-op, matching the hidden Continue
+        button -- it must not fall through to the setup wizard."""
+        if self._typing_in_field() or self._modal_dialog_open():
+            return
+        if getattr(self, "_current_screen", None) != "main_menu":
+            return
+        if screen == "hub" and not getattr(
+                getattr(self, "game", None), "user_team", None):
             return
         self.show_screen(screen)
 

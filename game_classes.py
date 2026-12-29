@@ -2404,6 +2404,176 @@ def _roll_staff_quality(role, assignment="nhl") -> float:
 
 
 # ---------------------------------------------------------------------------
+# Staff generation coherence (lane C staff pass).
+#
+# One salary rule everywhere staff are generated: role base x a rating
+# factor, NO independent noise. The old template salary +/- $20k (and
+# the free-agent pool's flat random $75k-$500k) let a 54-rated staffer
+# out-earn a 73 in the same role. With a deterministic factor the pay
+# order inside a role is the rating order, by construction.
+# database_generator.TEAM_STAFF_TEMPLATE reads its bases from this
+# table so generation, backfill and the Staff default never drift.
+# ---------------------------------------------------------------------------
+STAFF_ROLE_BASE_SALARY = {
+    StaffRole.GENERAL_MANAGER: 700_000,
+    StaffRole.ASSISTANT_GENERAL_MANAGER: 300_000,
+    StaffRole.HEAD_COACH: 600_000,
+    StaffRole.ASSOCIATE_COACH: 350_000,
+    StaffRole.ASSISTANT_COACH: 275_000,
+    StaffRole.GOALIE_COACH: 250_000,
+    StaffRole.POWER_PLAY_COACH: 250_000,
+    StaffRole.PENALTY_KILL_COACH: 250_000,
+    StaffRole.VIDEO_COACH: 125_000,
+    StaffRole.SKILLS_COACH: 160_000,
+    StaffRole.SKATING_COACH: 150_000,
+    StaffRole.CONDITIONING_COACH: 150_000,
+    StaffRole.STRENGTH_COACH: 150_000,
+    StaffRole.HEAD_SCOUT: 275_000,
+    StaffRole.PROFESSIONAL_SCOUT: 125_000,
+    StaffRole.AMATEUR_SCOUT: 110_000,
+    StaffRole.EUROPEAN_SCOUT: 125_000,
+    StaffRole.ADVANCE_SCOUT: 110_000,
+    StaffRole.ANALYTICS_DIRECTOR: 250_000,
+    StaffRole.TEAM_DOCTOR: 200_000,
+    StaffRole.PHYSIOTHERAPIST: 100_000,
+    StaffRole.EQUIPMENT_MANAGER: 80_000,
+    StaffRole.STATISTICIAN: 75_000,
+    StaffRole.MEDIA_RELATIONS: 90_000,
+}
+_STAFF_SALARY_BASE_DEFAULT = 150_000
+# A 67-rated staffer (the league mean) earns exactly the role base;
+# each rating point moves pay 1.5% of base (54 -> 0.805x, 73 -> 1.09x).
+_STAFF_SALARY_ANCHOR_RATING = 67
+_STAFF_SALARY_PER_POINT = 0.015
+
+
+def _staff_salary_factor(rating) -> float:
+    try:
+        r = float(rating)
+    except Exception:
+        r = float(_STAFF_SALARY_ANCHOR_RATING)
+    factor = 1.0 + (r - _STAFF_SALARY_ANCHOR_RATING) \
+        * _STAFF_SALARY_PER_POINT
+    return max(0.55, min(1.60, factor))
+
+
+def staff_salary_for(role, rating, base=None) -> int:
+    """Generated salary for a staffer: role base scaled by rating.
+
+    Monotonic non-decreasing in rating for any fixed base (the $500
+    rounding step is below the smallest per-point increment, $75k
+    base x 1.5% = $1,125), so within a role a weaker staffer never
+    out-earns a stronger one. ``base`` overrides the NHL role base
+    for farm/other-league chairs, which are a cheaper labour market
+    (monotonic within role + assignment)."""
+    if base is None:
+        base = STAFF_ROLE_BASE_SALARY.get(
+            role, _STAFF_SALARY_BASE_DEFAULT)
+    raw = float(base) * _staff_salary_factor(rating)
+    return max(25_000, int(round(raw / 500.0) * 500))
+
+
+def clamp_staff_experience(staff) -> None:
+    """Experience cannot predate age 22 (nobody has 20 years in the
+    job at 35). Clamps in place; used at construction and by the
+    old-save backfill, whose restored values bypass __post_init__."""
+    try:
+        age = int(getattr(staff, "age", 0) or 0)
+        cap = max(0, age - 22)
+        exp = getattr(staff, "experience", None)
+        if exp is None:
+            staff.experience = int(random.triangular(
+                0, cap, cap * 0.55)) if cap else 0
+        else:
+            staff.experience = max(0, min(cap, int(exp)))
+    except Exception:
+        pass
+
+
+def _shift_staff_attributes(staff, delta) -> None:
+    """Move every staff attribute (and reputation, half as far) by
+    delta points, clamped to the attribute scale."""
+    if not delta:
+        return
+    for attr in _STAFF_ATTRS:
+        try:
+            v = getattr(staff, attr, None)
+            if v is not None:
+                setattr(staff, attr, max(25, min(97, int(v) + delta)))
+        except Exception:
+            pass
+    try:
+        rep = getattr(staff, "reputation", None)
+        if rep is not None:
+            staff.reputation = max(
+                10, min(95, int(rep) + int(round(delta / 2.0))))
+    except Exception:
+        pass
+
+
+def ensure_gm_outrates_agm(staff_list) -> bool:
+    """The GM is the boss: his rating is >= every AGM's on the club.
+
+    Generation dealt GM quality centre 70 vs AGM 68 (sd 8.5 each), so
+    ~43% of clubs had the assistant out-rating the GM. Repair splits
+    the gap -- GM attributes up half, the out-rating AGM(s) down half
+    -- so neither distribution moves much, and rescales the touched
+    salaries by the rating-factor ratio so pay stays monotonic in
+    rating without wiping a negotiated salary level. Idempotent;
+    returns True when it changed anyone. Never raises."""
+    try:
+        staff = list(staff_list or [])
+        gms = [s for s in staff
+               if getattr(s, "role", None)
+               == StaffRole.GENERAL_MANAGER]
+        agms = [s for s in staff
+                if getattr(s, "role", None)
+                == StaffRole.ASSISTANT_GENERAL_MANAGER]
+        if not gms or not agms:
+            return False
+        # The NHL chair is the GM of record if a legacy save has two.
+        gm = next((s for s in gms if str(
+            getattr(s, "assignment", "") or "").lower() != "ahl"),
+            gms[0])
+        changed = False
+        for _ in range(8):  # attribute caps can eat part of a shift
+            gm_rating = int(gm.overall_rating)
+            worst = max(int(a.overall_rating) for a in agms)
+            if gm_rating >= worst:
+                break
+            gap = worst - gm_rating
+            up = (gap + 1) // 2
+            down = gap - up
+            touched = [(gm, up)] + [
+                (a, -down) for a in agms
+                if int(a.overall_rating) > gm_rating]
+            for person, delta in touched:
+                if not delta:
+                    continue
+                before = int(person.overall_rating)
+                _shift_staff_attributes(person, delta)
+                after = int(person.overall_rating)
+                try:
+                    sal = int(getattr(person, "salary", 0) or 0)
+                    if sal > 0 and after != before:
+                        # Reprice through the formula at the salary's
+                        # implied base (role bases are $5k multiples),
+                        # so equal rating + equal base = equal salary;
+                        # a negotiated level survives as its base.
+                        implied_base = int(round(
+                            sal / _staff_salary_factor(before)
+                            / 5000.0) * 5000)
+                        person.salary = staff_salary_for(
+                            person.role, after, base=implied_base)
+                except Exception:
+                    pass
+            changed = True
+        return changed
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------------------
 # Staff market: budgets, asks, and approach rules (Sept 2026)
 #
 # Every club operates under an annual staff payroll budget (hockey-ops
@@ -3308,15 +3478,24 @@ class Staff:
     # audit: staff_morale.staff_morale_tick moves it monthly toward a target
     # from results/job security/contract/ambition/controversy, and the sim
     # reads it (parity coach quality, assistant drift, practice ratings).
-    morale: int = field(default_factory=lambda: max(10, min(99, int(random.gauss(60, 15)))))
-    
-    # Contract Information
-    salary: int = field(default_factory=lambda: random.randint(75000, 500000))
+    # Starting morale is a settled-professional band, 55-75: nobody
+    # starts a job ecstatic (99) or already checked out (10); the tick
+    # earns those extremes from results. (Old gauss(60,15) dealt both.)
+    morale: int = field(default_factory=lambda: max(
+        55, min(75, int(round(random.gauss(65, 5))))))
+
+    # Contract Information. Salary None = price it in __post_init__
+    # from role base x rating factor (staff_salary_for) once the
+    # attributes exist; an explicitly passed salary (negotiated deal,
+    # farm-league base) is kept as-is.
+    salary: int = None
     contract_years: int = field(default_factory=lambda: random.randint(1, 5))
-    
+
     # Performance Tracking (reputation on the 1-100 scale)
     reputation: int = None  # filled from latent quality in __post_init__
-    experience: int = field(default_factory=lambda: random.randint(1, 30))  # Years of experience
+    # Years of experience; None = dealt in __post_init__ under the
+    # age-22 cap (clamp_staff_experience), explicit values clamped.
+    experience: int = None
     years_with_team: int = field(default_factory=lambda: random.randint(0, 4))  # Tenure with current team (room-status shelf life)
     gm_trust: int = 70  # 0-100 GM-coach trust; evolves as advice is taken/ignored
     # stanley_cup | climb | developer | hometown | lifer -- rolled per
@@ -3395,6 +3574,16 @@ class Staff:
             if self.reputation is None:
                 self.reputation = max(10, min(95, int(round(
                     random.gauss(quality - 13.0, 7.0)))))
+        # Generation coherence (lane C): experience never predates
+        # age 22, and an unpriced salary is role base x rating factor
+        # so pay order inside a role is rating order.
+        clamp_staff_experience(self)
+        if getattr(self, "salary", None) is None:
+            try:
+                self.salary = staff_salary_for(
+                    self.role, self.overall_rating)
+            except Exception:
+                self.salary = _STAFF_SALARY_BASE_DEFAULT
 
     @property
     def full_name(self) -> str:

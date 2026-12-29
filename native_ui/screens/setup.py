@@ -99,20 +99,152 @@ def _remove_qt_progress_shim():
 
 
 # ---------------------------------------------------------------------------
-# Full-window progress overlay (beta11 lane J).
+# Full-window progress overlay (beta11 lane J; lane A rework).
 #
 # New-career generation took ~80-133s behind a small QProgressDialog
 # label on an otherwise static screen -- indistinguishable from a hang.
-# This overlay covers the setup screen: big stage title, % bar, stage
-# checklist, elapsed clock and an animated spinner ticking on a timer,
-# so the screen visibly lives even between engine progress callbacks.
-# The generation shim drives set_progress(); stages without a % get an
-# indeterminate (animated) bar instead of a frozen number.
+# This overlay covers the setup screen: team-colour rink accent, big
+# stage title, % bar, stage checklist, rotating tips, elapsed clock
+# and an animated spinner ticking on a timer, so the screen visibly
+# lives even between engine progress callbacks.
+#
+# PROGRESS TRUTH (lane A): the bar is ONE overall fraction, determinate
+# from zero. It used to be stage-local (generation 0-100%, then an
+# indeterminate segment floating offset from the left edge, then
+# fast-forward 0-100% again) -- the fill claimed completion, vanished
+# and restarted, and the indeterminate chunk's inset read as progress
+# already made. Now each stage owns a slice of the whole (generation
+# is the long pole, so it owns most of it), a stage-local % scales
+# into its slice, a stage without a % holds at its slice floor (at
+# least that far -- no invented motion), the value never decreases,
+# and 100 is never claimed before the overlay closes. The chunk is
+# flush with the track's left edge (no border inset) so 0% is empty
+# and every % starts exactly at zero.
 # ---------------------------------------------------------------------------
+_LOADING_TIPS = [
+    "Press ? anywhere for the keyboard shortcuts cheat sheet.",
+    "On the main menu: N new game, L load, S settings, M multiplayer.",
+    "Inbox blockers stop Continue — clear the red items first.",
+    "Fog of war means scouted ratings are estimates. Send scouts "
+    "before you trust a number.",
+    "Lines matter: chemistry grows when linemates stay together.",
+    "Watch the cap before deadline day — space is a trade asset.",
+    "Fantasy draft redistributes every player in the league. "
+    "Try it from Advanced Setup.",
+    "GM difficulty scales fog, trade pressure and owner patience — "
+    "change it in Settings.",
+    "Your career autosaves on close; Ctrl+S quick-saves any time.",
+]
+
+
+class _RinkAccent(QFrame):
+    """Slim code-drawn rink in the chosen club's colours: dark ice
+    tinted toward the primary, club-colour centre line, blue lines,
+    faceoff circles, boards in the secondary. Generic broadcast
+    blue when no club is known yet (load path)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(92)
+        self._primary = TOKENS["accent"]
+        self._secondary = TOKENS["gold"]
+        self._label = ""
+
+    def set_team(self, team_name):
+        self._label = str(team_name or "")
+        if team_name:
+            try:
+                from native_ui.team_colors import colors
+                c = colors(team_name)
+                self._primary = c["primary"]
+                self._secondary = c["secondary"]
+                self._label = f"{c['abbr']}  ·  {team_name}"
+            except Exception:
+                pass
+        else:
+            self._primary = TOKENS["accent"]
+            self._secondary = TOKENS["gold"]
+        self.update()
+
+    def paintEvent(self, event):
+        from PySide6.QtCore import QPointF, QRectF
+        from PySide6.QtGui import (QColor, QLinearGradient, QPainter,
+                                   QPen)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        grad = QLinearGradient(r.left(), 0, r.right(), 0)
+        grad.setColorAt(0.0, QColor("#0b1830"))
+        grad.setColorAt(0.5, QColor(self._primary).darker(220))
+        grad.setColorAt(1.0, QColor("#0b1830"))
+        p.setBrush(grad)
+        p.setPen(QPen(QColor(self._secondary), 2))
+        p.drawRoundedRect(r, 12, 12)
+        ice = r.adjusted(10, 8, -10, -8)
+        w, h = ice.width(), ice.height()
+        cx, cy = ice.center().x(), ice.center().y()
+        p.save()
+        p.setClipRect(ice)
+
+        def vline(frac, color, width):
+            x = ice.left() + w * frac
+            p.setPen(QPen(color, width))
+            p.drawLine(QPointF(x, ice.top()), QPointF(x, ice.bottom()))
+
+        centre = QColor(self._secondary)
+        centre.setAlpha(200)
+        vline(0.5, centre, 5)
+        vline(0.36, QColor(70, 130, 240, 170), 9)
+        vline(0.64, QColor(70, 130, 240, 170), 9)
+        vline(0.07, QColor(220, 60, 70, 110), 2)
+        vline(0.93, QColor(220, 60, 70, 110), 2)
+        rad = min(h * 0.16, w * 0.045)
+        for fx in (0.20, 0.50, 0.80):
+            for fy in ((0.5,) if fx == 0.50 else (0.32, 0.68)):
+                x, y = ice.left() + w * fx, ice.top() + h * fy
+                col = QColor(230, 90, 100, 150) if fx != 0.50 \
+                    else QColor(120, 170, 255, 180)
+                p.setPen(QPen(col, 2))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QPointF(x, y), rad, rad)
+                p.setBrush(col)
+                p.drawEllipse(QPointF(x, y), 3, 3)
+        p.restore()
+        if self._label:
+            # Dark backing so the club name stays readable over the
+            # centre line/circle whatever the club colours are.
+            from PySide6.QtCore import QRectF as _RF
+            tw = min(r.width() - 24, 30 + 11 * len(self._label))
+            back = _RF(cx - tw / 2, cy - 15, tw, 30)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(6, 12, 26, 165))
+            p.drawRoundedRect(back, 8, 8)
+            p.setPen(QColor("#ffffff"))
+            font = p.font()
+            font.setPixelSize(15)
+            font.setBold(True)
+            from PySide6.QtGui import QFont
+            font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2)
+            p.setFont(font)
+            p.drawText(r, Qt.AlignCenter, self._label.upper())
+        p.end()
+
+
 class CareerProgressOverlay(QFrame):
     STAGES = ["Generating league database", "Setting up your team",
               "Starting game", "Simulating to start date",
               "Saving your career"]
+    # Each stage's slice of the OVERALL bar (floor, ceiling).
+    # Generation dominates wall time; saving is short but last, so
+    # it owns the run-up to (never reaching) 100.
+    _STAGE_SPAN = {
+        "Generating league database": (0, 70),
+        "Setting up your team": (70, 76),
+        "Starting game": (76, 82),
+        "Simulating to start date": (82, 94),
+        "Saving your career": (94, 99),
+    }
+    _TIP_EVERY_S = 4.0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -123,6 +255,8 @@ class CareerProgressOverlay(QFrame):
         lay.setContentsMargins(60, 40, 60, 40)
         lay.setSpacing(14)
         lay.addStretch(1)
+        self._rink = _RinkAccent()
+        lay.addWidget(self._rink)
         self._spin = QLabel("\u27f3")
         style_text(self._spin, "accent", 44, 800)
         self._spin.setAlignment(Qt.AlignCenter)
@@ -136,16 +270,15 @@ class CareerProgressOverlay(QFrame):
         self._stage.setAlignment(Qt.AlignCenter)
         self._stage.setWordWrap(True)
         lay.addWidget(self._stage)
+        # Determinate from zero, chunk flush with the left edge:
+        # border:none + chunk margin:0 removes the inset that made
+        # the old indeterminate segment float off zero.
         self._bar = QProgressBar()
-        self._bar.setRange(0, 0)  # indeterminate until a real pct arrives
+        self._bar.setRange(0, 100)
+        self._bar.setValue(0)
+        self._bar.setFormat("0%")
         self._bar.setMinimumHeight(22)
-        self._bar.setStyleSheet(
-            f"QProgressBar {{ background: {TOKENS['panel_alt']};"
-            f" border: 1px solid {TOKENS['border_strong']};"
-            " border-radius: 8px; text-align: center;"
-            f" color: {TOKENS['text_strong']}; font-weight: 800; }}"
-            f"QProgressBar::chunk {{ background: {TOKENS['accent']};"
-            " border-radius: 7px; }")
+        self._apply_bar_colour(TOKENS["accent"])
         lay.addWidget(self._bar)
         self._detail = QLabel("")
         style_text(self._detail, "muted_blue", 13)
@@ -156,6 +289,11 @@ class CareerProgressOverlay(QFrame):
         style_text(self._checklist, "muted_blue", 13)
         self._checklist.setAlignment(Qt.AlignCenter)
         lay.addWidget(self._checklist)
+        self._tip = QLabel("")
+        style_text(self._tip, "gold", 13, 600)
+        self._tip.setAlignment(Qt.AlignCenter)
+        self._tip.setWordWrap(True)
+        lay.addWidget(self._tip)
         self._elapsed = QLabel("")
         style_text(self._elapsed, "faint", 12)
         self._elapsed.setAlignment(Qt.AlignCenter)
@@ -166,9 +304,10 @@ class CareerProgressOverlay(QFrame):
         note.setAlignment(Qt.AlignCenter)
         note.setWordWrap(True)
         lay.addWidget(note)
-        # Pass11: cancel on the single progress surface (was the
+        # Cancel lives on the single progress surface (was the
         # modal QProgressDialog's Cancel button).
         self.cancelled = False
+        self._saving = False
         self._cancel_btn = QPushButton("Cancel")
         self._cancel_btn.setMaximumWidth(160)
         self._cancel_btn.clicked.connect(self._on_cancel)
@@ -176,59 +315,154 @@ class CareerProgressOverlay(QFrame):
         lay.addStretch(1)
         self._t0 = None
         self._frame = 0
+        self._value = 0
+        self._tip_idx = 0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self.hide()
 
+    # -- accent ----------------------------------------------------
+    def _apply_bar_colour(self, colour):
+        self._bar.setStyleSheet(
+            f"QProgressBar {{ background: {TOKENS['panel_alt']};"
+            " border: none; border-radius: 8px; text-align: center;"
+            f" color: {TOKENS['text_strong']}; font-weight: 800; }}"
+            f"QProgressBar::chunk {{ background: {colour};"
+            " margin: 0px; border-radius: 8px; }")
+
+    def _set_team_accent(self, team_name):
+        self._rink.set_team(team_name)
+        colour = TOKENS["accent"]
+        if team_name:
+            try:
+                from native_ui.team_colors import colors
+                c = colors(team_name)
+                # Near-black primaries (BOS/LAK) would vanish on the
+                # track; their secondary is the visible identity.
+                from PySide6.QtGui import QColor
+                primary = QColor(c["primary"])
+                lum = (0.299 * primary.red() + 0.587 * primary.green()
+                       + 0.114 * primary.blue()) / 255.0
+                colour = c["primary"] if lum > 0.22 else c["secondary"]
+            except Exception:
+                pass
+        self._apply_bar_colour(colour)
+        style_text(self._spin, None, 44, 800,
+                   extra=f"color: {colour}; background: transparent;")
+
+    # -- lifecycle ---------------------------------------------------
+    def _notify_topbar(self, loading):
+        """Hide INBOX/SAVE/GAME + section row while loading (the
+        career underneath may be half-built). Best-effort: a
+        standalone overlay (tests) has no topbar to notify."""
+        try:
+            topbar = getattr(self.window(), "topbar", None)
+            if topbar is not None:
+                topbar.set_loading(loading)
+        except Exception:
+            pass
+
     def _on_cancel(self):
+        if self._saving:
+            return  # write in flight: cancelling now corrupts it
         self.cancelled = True
         self._cancel_btn.setText("Cancelling\u2026")
         self._cancel_btn.setEnabled(False)
 
     def start(self, title="Building your dynasty\u2026",
-              show_cancel=True):
+              show_cancel=True, team_name=None):
         self.cancelled = False
+        self._saving = False
         self._cancel_btn.setText("Cancel")
         self._cancel_btn.setEnabled(True)
+        self._cancel_btn.setToolTip("")
         # Load path has no cancel poller -- never show a dead button.
         self._cancel_btn.setVisible(show_cancel)
         self._title.setText(title)
+        self._set_team_accent(team_name)
         self._t0 = time.time()
         self._frame = 0
-        self.set_progress(None, "Starting\u2026")  # no % claimed yet
+        self._value = 0
+        self._tip_idx = 0
+        self._show_tip()
+        self.set_progress(None, "Starting\u2026")  # bar at honest 0
         if self.parentWidget() is not None:
             self.resize(self.parentWidget().size())
         self.show()
         self.raise_()
+        self._notify_topbar(True)
         self._timer.start(120)
         QApplication.processEvents()
 
     def stop(self):
         self._timer.stop()
         self.hide()
+        self._notify_topbar(False)
+
+    # -- ticking: spinner, elapsed, rotating tips --------------------
+    def _show_tip(self):
+        self._tip.setText(
+            "TIP  ·  " + _LOADING_TIPS[self._tip_idx % len(_LOADING_TIPS)])
 
     def _tick(self):
-        # Animation heartbeat: spinner glyph + elapsed clock. Runs on
-        # the UI thread between engine callbacks (processEvents in the
-        # shim / stage setters), proving the app is alive.
+        # Animation heartbeat: spinner glyph + elapsed clock + tip
+        # rotation. Runs on the UI thread between engine callbacks
+        # (processEvents in the shim / stage setters), proving the
+        # app is alive even while the bar honestly holds.
         self._frame += 1
         glyphs = "\u27f3\u27f2"
         self._spin.setText(glyphs[self._frame % 2])
         if self._t0:
-            el = int(time.time() - self._t0)
-            self._elapsed.setText(f"Elapsed {el // 60}:{el % 60:02d}")
+            el = time.time() - self._t0
+            self._elapsed.setText(
+                f"Elapsed {int(el) // 60}:{int(el) % 60:02d}")
+            idx = int(el // self._TIP_EVERY_S)
+            if idx != self._tip_idx:
+                self._tip_idx = idx
+                self._show_tip()
 
-    def set_progress(self, pct, stage, detail=""):
+    # -- progress ------------------------------------------------------
+    def _overall_value(self, pct, stage):
+        """Stage-local report -> overall bar value (monotonic)."""
+        span = None
+        for name, s in self._STAGE_SPAN.items():
+            if str(stage or "").startswith(name):
+                span = s
+                break
+        if span is None:
+            # Unknown/single-stage work (load game, universe pack):
+            # no fraction exists, so claim none -- hold current.
+            return self._value
+        floor, ceil = span
         if pct is None:
-            self._bar.setRange(0, 0)  # indeterminate animation
-            self._bar.setFormat(stage)
+            value = floor
         else:
             pct = max(0, min(100, int(pct)))
-            self._bar.setRange(0, 100)
-            self._bar.setValue(pct)
-            self._bar.setFormat(f"{pct}%")
+            value = floor + (ceil - floor) * pct // 100
+        return max(self._value, min(99, value))
+
+    def set_progress(self, pct, stage, detail=""):
+        self._value = self._overall_value(pct, stage)
+        self._bar.setRange(0, 100)
+        self._bar.setValue(self._value)
+        self._bar.setFormat(f"{self._value}%")
         self._stage.setText(str(stage or ""))
         self._detail.setText(str(detail or ""))
+        # Saving stage: the write must finish -- Cancel disables
+        # (and _on_cancel refuses) until the stage moves on.
+        saving = str(stage or "").startswith("Saving")
+        if saving != self._saving:
+            self._saving = saving
+            if saving and not self.cancelled:
+                self._cancel_btn.setEnabled(False)
+                self._cancel_btn.setText("Saving\u2026")
+                self._cancel_btn.setToolTip(
+                    "Can't cancel while your career is being saved "
+                    "— the write has to finish.")
+            elif not self.cancelled:
+                self._cancel_btn.setEnabled(True)
+                self._cancel_btn.setText("Cancel")
+                self._cancel_btn.setToolTip("")
         cur = str(stage or "")
         lines = []
         for st in self.STAGES:
@@ -906,6 +1140,34 @@ class SetupScreen(BaseScreen):
             self._team_combo.setCurrentIndex(idx)  # fires preview/state
         else:
             self._update_team_preview(name)
+
+    def preselect_team(self, name):
+        """Menu club-chip quick-start: land on Choose Team with that
+        club already selected (Start Career armed). Names differ by
+        source -- menu says "New York Rangers", the picker says
+        "NY Rangers" -- so fall back to abbreviation match. Returns
+        the picker name actually selected, or None."""
+        if not name:
+            return None
+        if self._team_combo.count() == 0:
+            self._populate_teams()
+        target = name
+        if self._team_combo.findData(target) < 0:
+            try:
+                from native_ui.team_colors import abbr
+                want = abbr(name)
+                target = next(
+                    (self._team_combo.itemData(i)
+                     for i in range(self._team_combo.count())
+                     if abbr(self._team_combo.itemData(i)) == want),
+                    None)
+            except Exception:
+                target = None
+        if not target:
+            return None
+        self._tabs.setCurrentIndex(0)  # 1 · Choose Team
+        self._select_team(target)
+        return target
 
     def _on_league_pills_changed(self):
         sel = self._league_pills.selected()
@@ -1699,7 +1961,8 @@ class SetupScreen(BaseScreen):
         import universe_packs as _up
         manifest = pack.get("manifest") or {}
         try:
-            self._progress.start(title="Building your universe…")
+            self._progress.start(title="Building your universe…",
+                                 team_name=team_name)
             self._progress.set_progress(
                 None, "Loading universe pack",
                 f"{manifest.get('name', '')} · {team_name}")
@@ -1935,7 +2198,7 @@ class SetupScreen(BaseScreen):
         _install_qt_progress_shim()
         _install_overlay(getattr(self, "_progress", None))
         try:
-            self._progress.start()
+            self._progress.start(team_name=team)
             self._progress.set_progress(
                 None, "Generating league database",
                 f"{cfg.get('team')} \u00b7 {cfg.get('database_size')} "

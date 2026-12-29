@@ -23,6 +23,8 @@ SHORTCUT_ROWS = [
     ("Right-click a name", "Player/team actions menu (any table)"),
     ("Double-click a name", "Open player profile / team page"),
     ("?", "Show this cheat sheet"),
+    ("C / N / L / S / M", "Main menu: Continue / New / Load / "
+                           "Settings / Multiplayer"),
     ("1", "Hub"),
     ("2", "Roster"),
     ("3", "Lines"),

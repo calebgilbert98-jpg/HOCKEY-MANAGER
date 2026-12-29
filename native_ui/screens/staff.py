@@ -1,6 +1,7 @@
 """Staff screen: coaches & management.
 
-Three tabs (lazy-loaded, one at a time): Staff list, Org Chart, Staff Report.
+Tabs (lazy-loaded, one at a time), Org Chart first/default: Org Chart,
+Staff cards (3-column grid), Staff Report, Assistants.
 Per-staff actions: Negotiate (multi-round contract negotiation with
 persist/resume chain), Release (confirm dialog mentioning severance),
 Reassign (modal dialog with role selector), Declare Rival (personal
@@ -106,7 +107,7 @@ def _rating_color(v):
 
 _STAFF_CATEGORIES = [
     ("Management", ["GENERAL_MANAGER", "ASSISTANT_GENERAL_MANAGER"]),
-    ("Coaching", ["HEAD_COACH", "ASSISTANT_COACH", "ASSOCIATE_COACH",
+    ("Coaching", ["HEAD_COACH", "ASSOCIATE_COACH", "ASSISTANT_COACH",
                   "GOALIE_COACH", "POWER_PLAY_COACH", "PENALTY_KILL_COACH",
                   "SKATING_COACH", "SKILLS_COACH", "STRENGTH_COACH",
                   "CONDITIONING_COACH", "VIDEO_COACH"]),
@@ -126,17 +127,37 @@ def _staff_cat(s):
     return "Other"
 
 
+def _contract_years(s):
+    """Years left on the deal, or None when unknown. 0 is a real
+    value (expiring now) -- the old ``or 2`` masked it as 2 years."""
+    raw = safe_call(lambda: getattr(s, "contract_years", None), None,
+                    context='staff contract_years')
+    if raw is None:
+        return None
+    try:
+        return int(raw)
+    except Exception:
+        return None
+
+
+def _expiry_badge_text(s):
+    """Contract-expiry warning for deals with <=1 year left, else ''."""
+    years = _contract_years(s)
+    if years is None or years > 1:
+        return ""
+    if years <= 0:
+        return "\u26a0 EXPIRING NOW"
+    return "\u26a0 EXPIRING \u00b7 1y left"
+
+
 def _staff_status(s):
     """One-line staff status (web staff_detail parity)."""
     try:
         morale = int(getattr(s, "morale", 70) or 70)
     except Exception:
         morale = 70
-    try:
-        years = int(getattr(s, "contract_years", 2) or 2)
-    except Exception:
-        years = 2
-    if years <= 1:
+    years = _contract_years(s)
+    if years is not None and years <= 1:
         return "Expiring contract"
     if morale >= 80:
         return "Content"
@@ -145,6 +166,72 @@ def _staff_status(s):
     if morale >= 40:
         return "Restless"
     return "Unhappy"
+
+
+# Short card labels for role attributes (mini-bars). Full names stay
+# on the tooltip / staff detail; cards are dense by design.
+_ATTR_SHORT = {
+    "coaching_forwards": "Fwds", "coaching_defensemen": "Def",
+    "coaching_goalies": "Goalies", "tactical_knowledge": "Tactical",
+    "game_preparation": "Game Prep", "match_preparation": "Match Prep",
+    "working_with_youngsters": "Youngsters",
+    "player_development": "Development", "man_management": "Man Mgmt",
+    "motivating": "Motivating", "discipline": "Discipline",
+    "leadership": "Leadership",
+    "judging_player_ability": "Judging Ability",
+    "judging_player_potential": "Judging Potential",
+    "media_handling": "Media", "determination": "Determination",
+    "adaptability": "Adaptability",
+    "level_of_discipline": "Discipline Level",
+    "attacking_coaching": "Attacking",
+    "defensive_coaching": "Defensive",
+    "mental_coaching": "Mental", "technical_coaching": "Technical",
+}
+
+
+def _top_attributes(s, count=3):
+    """[(short_label, full_label, value)] -- the staffer's strongest
+    role-relevant attributes for the card mini-bars. Reads the same
+    get_attributes_for_role set the detail screen shows; falls back
+    to any numeric attribute fields on duck-typed staff."""
+    getter = getattr(s, "get_attributes_for_role", None)
+    attrs = safe_call(getter, None,
+                      context='card role attributes') \
+        if callable(getter) else None
+    if not isinstance(attrs, dict) or not attrs:
+        attrs = {}
+        for key in _ATTR_SHORT:
+            v = safe_call(lambda k=key: getattr(s, k, None), None,
+                          context='card attribute fallback')
+            if isinstance(v, (int, float)):
+                attrs[key] = v
+    items = []
+    for key, v in attrs.items():
+        try:
+            items.append((key, int(v)))
+        except Exception:
+            continue
+    items.sort(key=lambda kv: kv[1], reverse=True)
+    return [(_ATTR_SHORT.get(k, _humanize(k)), _humanize(k), v)
+            for k, v in items[:count]]
+
+
+def _staff_sort_key(s):
+    """Org order for the card grid: department, role seniority,
+    NHL chair before farm chair, then rating."""
+    name = _staff_role_name(s)
+    cat_idx = len(_STAFF_CATEGORIES)
+    role_idx = 99
+    for i, (_cat, roles) in enumerate(_STAFF_CATEGORIES):
+        if name in roles:
+            cat_idx, role_idx = i, roles.index(name)
+            break
+    farm = 1 if str(safe_call(
+        lambda: getattr(s, "assignment", ""), "",
+        context='staff sort assignment') or "").lower() == "ahl" else 0
+    rating = int(safe_call(lambda: getattr(s, "overall_rating", 0), 0,
+                           context='staff sort rating') or 0)
+    return (cat_idx, role_idx, farm, -rating, _staff_name(s))
 
 
 # ---------------------------------------------------------------------------
@@ -546,10 +633,13 @@ class StaffScreen(BaseScreen):
 
         self._tabs = QTabWidget()
         self._tabs.setObjectName("staff-tabs")
-        self._tabs.addTab(self._make_list_page(), "Staff")
+        # Org Chart is the default view: who reports to whom is the
+        # first question on this screen; the card grid is one tab over.
         self._tabs.addTab(self._make_org_page(), "Org Chart")
+        self._tabs.addTab(self._make_list_page(), "Staff")
         self._tabs.addTab(self._make_report_page(), "Staff Report")
         self._tabs.addTab(self._make_assistant_page(), "Assistants")
+        self._tabs.setCurrentIndex(0)
         self._tabs.currentChanged.connect(self._on_tab_changed)
         self._layout.addWidget(self._tabs)
 
@@ -627,9 +717,9 @@ class StaffScreen(BaseScreen):
         if self._loaded.get(idx):
             return
         if idx == 0:
-            self._render_list()
-        elif idx == 1:
             self._render_org()
+        elif idx == 1:
+            self._render_list()
         elif idx == 2:
             self._render_report()
         elif idx == 3:
@@ -651,8 +741,12 @@ class StaffScreen(BaseScreen):
         lay = self._list_lay
         self._clear(lay)
         count = len(self._staff)
+        expiring = sum(1 for s in self._staff if _expiry_badge_text(s))
         self._count_label.setText(
-            f"{count} staff member{'s' if count != 1 else ''}")
+            f"{count} staff member{'s' if count != 1 else ''}"
+            + (f"  \u00b7  \u26a0 {expiring} contract"
+               f"{'s' if expiring != 1 else ''} expiring (\u22641y)"
+               if expiring else ""))
         header = QHBoxLayout()
         header.addWidget(self._count_label)
         header.addStretch()
@@ -671,28 +765,19 @@ class StaffScreen(BaseScreen):
             lay.addStretch()
             return
 
-        # Group by role, preserving first-seen order
-        groups = {}
-        for s in self._staff:
-            role = _staff_role_value(s)
-            groups.setdefault(role, []).append(s)
-
-        for role, members in groups.items():
-            members.sort(key=lambda m: int(
-                safe_call(lambda: getattr(m, "overall_rating", 0), 0, context='list sort overall_rating') or 0),
-                         reverse=True)
-            header = QLabel(
-                f"{role.upper()}  ({len(members)})")
-            header.setObjectName("section-subheader")
-            lay.addWidget(header)
-
-            grid = QGridLayout()
-            grid.setSpacing(8)
-            for c in range(4):
-                grid.setColumnStretch(c, 1)
-            for i, s in enumerate(members):
-                grid.addWidget(self._staff_card(s), i // 4, i % 4)
-            lay.addLayout(grid)
+        # One 3-column grid in org order, filling the width. The old
+        # per-role 4-column grids left single-member roles (most of
+        # the org) as one card in the left quarter with the rest of
+        # the row empty. Role/department structure lives on the Org
+        # Chart tab (the default view) and on each card's sub-line.
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        for i, s in enumerate(sorted(self._staff,
+                                     key=_staff_sort_key)):
+            grid.addWidget(self._staff_card(s), i // 3, i % 3)
+        lay.addLayout(grid)
         lay.addStretch()
         # Prune cards for staff no longer on the team.
         live = {id(s) for s in self._staff}
@@ -713,7 +798,11 @@ class StaffScreen(BaseScreen):
               safe_call(lambda: getattr(s, "experience", "—"), "—",
                         context='card fp experience'),
               safe_call(lambda: getattr(s, "salary", 0), 0,
-                        context='card fp salary'))
+                        context='card fp salary'),
+              _contract_years(s),
+              tuple(_top_attributes(s)),
+              safe_call(lambda: getattr(s, "assignment", ""), "",
+                        context='card fp assignment'))
         hit = self._staff_card_cache.get(id(s))
         if hit is not None and hit[0] == fp:
             return hit[1]
@@ -724,9 +813,10 @@ class StaffScreen(BaseScreen):
     def _make_staff_card(self, s):
         card = QFrame()
         card.setObjectName("tile")
-        # Compact card: capped height so a role group reads as a
-        # dense grid, not a wall of giant tiles.
-        card.setMaximumHeight(132)
+        # Compact card: capped height so the 3-column grid reads
+        # dense, not a wall of giant tiles. Room for header, rating
+        # bar, meta, attribute mini-bars and actions.
+        card.setMaximumHeight(184)
         v = QVBoxLayout(card)
         v.setContentsMargins(10, 8, 10, 8)
         v.setSpacing(4)
@@ -734,7 +824,7 @@ class StaffScreen(BaseScreen):
         rating = int(safe_call(lambda: getattr(s, "overall_rating", 0), 0, context='card overall_rating') or 0)
         color = _rating_color(rating)
 
-        # Header: rating badge + name/sub
+        # Header: rating badge + name/sub + expiry badge
         head = QHBoxLayout()
         badge = QLabel(str(rating))
         style_text(badge, color, 20, 900, extra="min-width: 34px;")
@@ -752,43 +842,92 @@ class StaffScreen(BaseScreen):
         name_col.addWidget(name_lbl)
         age = safe_call(lambda: getattr(s, "age", 0), 0, context='card age') or 0
         nat = safe_call(lambda: getattr(s, "nationality", ""), "", context='card nationality') or ""
-        sub = " · ".join(x for x in
-                         ([f"Age {age}"] if age else [])
+        farm = str(safe_call(lambda: getattr(s, "assignment", ""), "",
+                             context='card assignment') or "").lower() == "ahl"
+        sub = " \u00b7 ".join(x for x in
+                         [_staff_role_value(s)
+                          + (" (AHL)" if farm else "")]
+                         + ([f"Age {age}"] if age else [])
                          + ([_humanize(nat)] if nat else []))
-        sub_lbl = QLabel(sub or _staff_role_value(s))
+        sub_lbl = QLabel(sub)
         style_text(sub_lbl, "muted2", 11.5)
         name_col.addWidget(sub_lbl)
         head.addLayout(name_col, 1)
+        # Contract-expiry warning: <=1 year left gets a badge in the
+        # header, where it cannot be missed in the grid.
+        expiry = _expiry_badge_text(s)
+        if expiry:
+            exp_lbl = QLabel(expiry)
+            exp_lbl.setObjectName("staff-expiry-badge")
+            exp_lbl.setToolTip(
+                "Contract has one year or less remaining -- "
+                "negotiate an extension or plan a replacement")
+            style_text(
+                exp_lbl, "danger_light", 10.5, 800,
+                extra=f"background-color: {TOKENS['danger_bg']};"
+                      " border-radius: 6px; padding: 3px 7px;")
+            head.addWidget(exp_lbl, 0, Qt.AlignVCenter)
         v.addLayout(head)
 
-        # Rating bar: fixed width so bars compare across cards
-        # instead of stretching with the card.
-        bar_row = QHBoxLayout()
-        bar_row.setSpacing(6)
+        # Rating bar: stretches with the card so the grid fills its
+        # width; the number in the header carries the exact value.
         bar = QProgressBar()
         bar.setRange(0, 100)
         bar.setValue(min(100, max(0, rating)))
         bar.setTextVisible(False)
-        bar.setFixedSize(140, 6)
+        bar.setFixedHeight(6)
         bar.setStyleSheet(
             f"QProgressBar {{ background-color: {TOKENS['surface']}; border: none;"
             " border-radius: 3px; }"
             f"QProgressBar::chunk {{ background-color: {color};"
             " border-radius: 3px; }")
-        bar_row.addWidget(bar)
-        bar_row.addStretch(1)
-        v.addLayout(bar_row)
+        v.addWidget(bar)
 
-        # Meta
-        morale = safe_call(lambda: getattr(s, "morale", "—"), "—", context='card morale')
-        exp = safe_call(lambda: getattr(s, "experience", "—"), "—", context='card experience')
+        # Meta, including contract term for every card (the badge
+        # above is the <=1y alarm; the term is the quiet fact).
+        morale = safe_call(lambda: getattr(s, "morale", "\u2014"), "\u2014", context='card morale')
+        exp = safe_call(lambda: getattr(s, "experience", "\u2014"), "\u2014", context='card experience')
         sal = _fmt_salary(safe_call(lambda: getattr(s, "salary", 0), 0, context='card salary'))
+        years = _contract_years(s)
+        term = f"{years}y" if years is not None else "\u2014"
         meta = QLabel(
-            f"<span style='color:{TOKENS["muted2"]}'>Morale</span> <b>{_humanize(morale)}</b>"
-            f" &nbsp; <span style='color:{TOKENS["muted2"]}'>Exp</span> <b>{exp}y</b>"
-            f" &nbsp; <span style='color:{TOKENS["muted2"]}'>Salary</span> <b>{sal}</b>")
+            f"<span style='color:{TOKENS['muted2']}'>Morale</span> <b>{_humanize(morale)}</b>"
+            f" &nbsp; <span style='color:{TOKENS['muted2']}'>Exp</span> <b>{exp}y</b>"
+            f" &nbsp; <span style='color:{TOKENS['muted2']}'>Salary</span> <b>{sal}</b>"
+            f" &nbsp; <span style='color:{TOKENS['muted2']}'>Term</span> <b>{term}</b>")
         style_text(meta, "text_soft", 11.5)
         v.addWidget(meta)
+
+        # Attribute mini-bars: strongest role attributes, label +
+        # value + bar, three across so cards compare at a glance.
+        top = _top_attributes(s)
+        if top:
+            mini = QHBoxLayout()
+            mini.setSpacing(10)
+            for short, full, value in top:
+                cell = QVBoxLayout()
+                cell.setSpacing(1)
+                lab = QLabel(
+                    f"<span style='color:{TOKENS['muted2']}'>{short}</span>"
+                    f" <b>{value}</b>")
+                style_text(lab, "text_soft", 10.5)
+                lab.setToolTip(full)
+                cell.addWidget(lab)
+                mbar = QProgressBar()
+                mbar.setObjectName("staff-attr-mini-bar")
+                mbar.setRange(0, 100)
+                mbar.setValue(min(100, max(0, value)))
+                mbar.setTextVisible(False)
+                mbar.setFixedHeight(5)
+                mbar.setToolTip(f"{full}: {value}")
+                mbar.setStyleSheet(
+                    f"QProgressBar {{ background-color: {TOKENS['surface']};"
+                    " border: none; border-radius: 2px; }"
+                    f"QProgressBar::chunk {{ background-color: "
+                    f"{_rating_color(value)}; border-radius: 2px; }}")
+                cell.addWidget(mbar)
+                mini.addLayout(cell, 1)
+            v.addLayout(mini)
 
         # Actions
         row = QHBoxLayout()
@@ -806,9 +945,9 @@ class StaffScreen(BaseScreen):
         release_btn = QPushButton("Release")
         release_btn.setCursor(Qt.PointingHandCursor)
         release_btn.setStyleSheet(
-            f"QPushButton {{ background-color: {TOKENS["danger_bg"]}; color: {TOKENS["danger_light"]};"
-            f" border: 1px solid {TOKENS["danger_bg"]}; border-radius: 6px; padding: 6px; }}"
-            f"QPushButton:hover {{ background-color: {TOKENS["danger_bg"]}; }}")
+            f"QPushButton {{ background-color: {TOKENS['danger_bg']}; color: {TOKENS['danger_light']};"
+            f" border: 1px solid {TOKENS['danger_bg']}; border-radius: 6px; padding: 6px; }}"
+            f"QPushButton:hover {{ background-color: {TOKENS['danger_bg']}; }}")
         release_btn.clicked.connect(
             lambda _=False, staff=s: self._release_staff(staff))
         # No "Declare Rival" button here by design: these cards show the
@@ -818,10 +957,9 @@ class StaffScreen(BaseScreen):
         # popup). A button here would be dead, misleading UI.
         for _b in (negotiate_btn, reassign_btn, release_btn):
             _b.setFixedHeight(26)
-        row.addWidget(negotiate_btn)
-        row.addWidget(reassign_btn)
-        row.addWidget(release_btn)
-        row.addStretch()
+        row.addWidget(negotiate_btn, 1)
+        row.addWidget(reassign_btn, 1)
+        row.addWidget(release_btn, 1)
         v.addLayout(row)
         return card
 
@@ -890,10 +1028,23 @@ class StaffScreen(BaseScreen):
         rating = safe_call(lambda: getattr(s, "overall_rating", 0), 0, context='org person overall_rating') or 0
         sal = int(safe_call(lambda: getattr(s, "salary", 0), 0, context='org person salary') or 0)
         money = f" · {_fmt_salary(sal)}" if sal else ""
+        farm = str(safe_call(lambda: getattr(s, "assignment", ""), "",
+                             context='org person assignment')
+                   or "").lower() == "ahl"
         dim = QLabel(
-            f"{_staff_role_value(s)} · {rating} OVR{money}")
+            f"{_staff_role_value(s)}{' (AHL)' if farm else ''}"
+            f" · {rating} OVR{money}")
         style_text(dim, "muted2", 11)
         box.addWidget(dim)
+        bar = QProgressBar(); bar.setRange(0, 100); bar.setValue(int(rating or 0))
+        bar.setTextVisible(False); bar.setFixedHeight(5); bar.setMaximumWidth(220)
+        box.addWidget(bar)
+        expiry = _expiry_badge_text(s)
+        if expiry:
+            exp_lbl = QLabel(expiry)
+            exp_lbl.setObjectName("staff-expiry-badge")
+            style_text(exp_lbl, "danger_light", 10, 800)
+            box.addWidget(exp_lbl)
         w = QWidget()
         w.setLayout(box)
         return w
@@ -930,9 +1081,18 @@ class StaffScreen(BaseScreen):
                 else:
                     people = payload or []
                     if not people:
-                        fl.addWidget(QLabel("—"))
-                    for s in people:
-                        fl.addWidget(self._org_person_widget(s))
+                        fl.addWidget(QLabel("\u2014"))
+                    # People 3-across, filling the frame width --
+                    # a single stacked column left the right half
+                    # of every org frame empty.
+                    grid = QGridLayout()
+                    grid.setSpacing(8)
+                    for c in range(3):
+                        grid.setColumnStretch(c, 1)
+                    for i, s in enumerate(people):
+                        grid.addWidget(self._org_person_widget(s),
+                                       i // 3, i % 3)
+                    fl.addLayout(grid)
                 lay.addWidget(frame)
         lay.addStretch()
 
@@ -1018,16 +1178,13 @@ class StaffScreen(BaseScreen):
                 rl.addWidget(detail, 1)
                 lay.addWidget(row)
 
-        expiring = [s for s in staff
-                    if int(safe_call(lambda: getattr(s, "contract_years", 99),
-                                 99, context='report expiring filter') or 99) <= 1]
+        expiring = [s for s in staff if _expiry_badge_text(s)]
         if expiring:
             header = QLabel("CONTRACT EXPIRATIONS")
             header.setObjectName("section-subheader")
             lay.addWidget(header)
             for s in expiring:
-                years = int(safe_call(lambda: getattr(s, "contract_years", 0),
-                                  0, context='report row contract_years') or 0)
+                years = _contract_years(s) or 0
                 row = QLabel(
                     f"• <b>{_humanize(_staff_name(s))}</b> "
                     f"<span style='color:{TOKENS["muted2"]}'>{_staff_role_value(s)} — "

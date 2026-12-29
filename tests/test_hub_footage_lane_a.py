@@ -148,8 +148,8 @@ def test_hub_tile_badge_topbar_count_blockers_not_all_caught_up():
     game = _game()
     hub, main = _hub(game)
     hub._refresh_inbox_badge(game, game)
-    assert hub.inbox_badge.text() == "! 2"
-    assert main.topbar.inbox_btn.text() == "INBOX (!2)"
+    assert hub.inbox_badge.text() == "2"  # plain red number (lane B)
+    assert main.topbar.inbox_btn.text() == "INBOX 2"
     hub._refresh_tile_subs(game, game, game.user_team)
     sub = hub._nav_tiles["inbox"]._sub.text()
     assert "2 blockers" in sub
@@ -203,18 +203,17 @@ def test_ones_to_watch_variety_goalie_no_triple_ovr():
 
 
 def test_continue_gradient_is_team_colour_based():
+    # Lane B supersedes the gradient: Continue is SOLID club
+    # colour with contrast text (gold -> black text).
     game = _game()
     hub, _main = _hub(game)
     primary, deep, soft, _w, _g = hub._team_colors("Boston Bruins")
     hub._refresh_apply_theming(primary, deep, soft)
     qss = hub.hero.styleSheet()
-    assert "#16367f" not in qss  # old fixed blue end stop
-    from native_ui.theme import TOKENS as _T
-    assert hub._mix_hex(primary, _T["black"], 0.58) in qss  # contrast-darkened
-    # Every stop derives from the club primary (darkened), not the
-    # generic accent blue.
-    from native_ui.theme import TOKENS
-    assert TOKENS["accent"] not in qss
+    assert "qlineargradient" not in qss
+    assert "background: %s" % primary in qss
+    assert hub._hero_fg == "#111111"  # black on Bruins gold
+    assert "#111111" in hub.hero_title.styleSheet()
 
 
 def test_atlantic_rows_abbr_only_no_wrap():
