@@ -2299,11 +2299,8 @@ def _pq_career_goals(p):
 
 
 def _pq_is_goalie(p) -> bool:
-    pos = getattr(p, "primary_position", None)
-    if pos is None:
-        pos = getattr(p, "position", "")
-    token = str(pos or "").upper().split(".")[-1].strip()
-    return token in ("GOALIE", "G")
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(p)
 
 
 def _pq_is_injured(p) -> bool:

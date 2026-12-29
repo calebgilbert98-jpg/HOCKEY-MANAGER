@@ -305,8 +305,8 @@ class FranchiseRecords:
 
     @staticmethod
     def _is_goalie(player: Any) -> bool:
-        pos = getattr(player, "primary_position", None)
-        return "GOALIE" in getattr(pos, "name", str(pos)).upper()
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(player)
 
     def _accum(self, team_name: str, player: Any) -> Dict[str, float]:
         tc = self.franchise_career.setdefault(team_name, {})

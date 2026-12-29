@@ -327,13 +327,8 @@ def ironman_weight(player):
 
 
 def _is_goalie(player):
-    try:
-        pos = getattr(player, "primary_position", None)
-        if pos is None:
-            return False
-        return getattr(pos, "name", "") == "GOALIE" or getattr(pos, "value", "") == "G"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 # ---------------------------------------------------------------------------

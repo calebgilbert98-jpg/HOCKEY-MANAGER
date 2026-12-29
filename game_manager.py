@@ -779,11 +779,8 @@ class GameManager(MultiplayerMixin):
                 return 0.0
 
         def _is_goalie(p):
-            try:
-                from game_classes import PlayerPosition
-                return p.primary_position == PlayerPosition.GOALIE
-            except Exception:
-                return False
+            from position_utils import is_goalie as _shared_is_goalie
+            return _shared_is_goalie(p)
 
         def _goalies_drafted(team):
             try:
@@ -1102,7 +1099,8 @@ class GameManager(MultiplayerMixin):
                 debug_print(f"DEBUG: Checking team '{team.team_name}' == '{selected_team_name}'")
                 if team.team_name == selected_team_name:
                     self.user_team = team
-                    team.is_user_team = True
+                    for _t in self.league.teams:
+                        _t.is_user_team = _t is team
                     team_found = True
                     print(f"User team set to: {selected_team_name}")
                     break
@@ -1392,6 +1390,15 @@ NHL League Office""",
         except ImportError:
             self.has_position_specific_attributes = False
             
+        # Day-one cap guarantee AFTER camp: camp invites/signings ran
+        # after the generation compliance pass and could land a club
+        # over the cap (21-man roster, -$125K) before opening night.
+        try:
+            from database_generator import DatabaseGenerator as _DG
+            _DG._enforce_nhl_cap_compliance(
+                getattr(self.league, 'teams', []) or [])
+        except Exception as _cce:
+            print(f"⚠️ Post-camp cap compliance skipped: {_cce}")
         print("Game setup complete with comprehensive player database.")
         print(f"Total players in database: {len(self.database_manager.all_players)}")
         print(f"Free agents available: {len(self.database_manager.get_free_agents())}")
@@ -1403,6 +1410,17 @@ NHL League Office""",
             self._seed_regional_rivalries()
         except Exception as e:
             print(f"Regional rivalry seeding skipped: {e}")
+
+        # Dress every club at season start, not just the user club:
+        # AI teams with empty lineups get Auto Best, existing lineups
+        # get the coach-upgrade scrub (GM lines stay law).
+        try:
+            from roster_limits import ensure_all_teams_lines
+            ensure_all_teams_lines(
+                [t for t in self.league.teams
+                 if getattr(t, "league_name", "") == "National Hockey League"])
+        except Exception as e:
+            print(f"League lines populate skipped: {e}")
 
     def _generate_players(self, count):
         """
@@ -2211,10 +2229,8 @@ NHL League Office""",
             return None
 
         def _is_goalie(p):
-            try:
-                return _PP is not None and getattr(p, "primary_position", None) == _PP.GOALIE
-            except Exception:
-                return False
+            from position_utils import is_goalie as _shared_is_goalie
+            return _shared_is_goalie(p)
 
         def _lead(p):
             try:
@@ -2288,12 +2304,8 @@ NHL League Office""",
     # --- Item 7: mandatory captaincy user-choice blocker -------------------
     @staticmethod
     def _cap_letter_is_goalie(p) -> bool:
-        """NHL Rule 6.1 goalie check shared by the captaincy helpers."""
-        try:
-            from game_classes import PlayerPosition as _PP
-            return getattr(p, "primary_position", None) == _PP.GOALIE
-        except Exception:
-            return False
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(p)
 
     def _captaincy_needs_choice(self, team) -> bool:
         """True when the club does not already wear exactly 1 C + 2 As.
@@ -2533,6 +2545,8 @@ NHL League Office""",
         
         if user_team:
             self.user_team = user_team
+            for _t in self.league.teams:
+                _t.is_user_team = _t is user_team
             print(f"User team set to: {team_name}")
             # Item 7 follow-up: setup auto-repairs every club before the
             # user's team is known -- reclaim the human club so the user
@@ -4202,6 +4216,31 @@ NHL League Office""",
             blockers.extend(_rl.roster_limit_blockers(self))
         except Exception as _e:
             _fail_closed('roster_limits', _e)
+        # Hard lineup eligibility: injured/IR dressed (L1/PP1) blocks
+        # Continue -- a label on the card is not eligibility.
+        try:
+            _ut_ir = getattr(self, 'user_team', None) or (
+                getattr(gm, 'user_team', None) if gm else None)
+            if _ut_ir is not None:
+                import ir_system as _irs_gate
+                _bad = _irs_gate.ineligible_dressed(
+                    getattr(_ut_ir, 'lineup', None) or {})
+                if _bad:
+                    _detail = "; ".join(
+                        f"{getattr(pl, 'full_name', '?')} at "
+                        f"{', '.join(slots)}" for pl, slots in _bad)
+                    blockers.append({
+                        'id': 'injured_dressed',
+                        'title': 'Injured/IR player dressed',
+                        'detail': (
+                            f"{_detail}. Injured and IR/LTIR players "
+                            "cannot be dressed — replace them in Lines "
+                            "or activate them from IR first."),
+                        'action_id': 'lines',
+                        'action_label': 'Open Lines',
+                    })
+        except Exception as _e:
+            _fail_closed('injured_dressed', _e)
         # Item 7 follow-up: the human club must wear exactly 1 C + 2 As --
         # chosen by the user, never auto-repaired -- before the day can
         # advance. The action opens the mandatory picker directly.

@@ -1557,8 +1557,8 @@ class MultiplayerMixin:
         # Item 10: the GameManager port had lost @staticmethod (legacy
         # GUI has it), so every MP set_lines/set_captaincy call raised
         # TypeError. Found by rebinding mp_adversarial to live handlers.
-        pos = getattr(player, "primary_position", "")
-        return getattr(pos, "value", pos) == "G"
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(player)
 
     def _mp_mark_inbox_decision(self, team, message_id, key, value,
                                 done_key=None):

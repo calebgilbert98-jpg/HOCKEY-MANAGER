@@ -71,6 +71,52 @@ def is_on_any_ir(player: Any) -> bool:
     return ir_status_of(player) in ("IR", "LTIR")
 
 
+def dress_eligible(player: Any) -> bool:
+    """Hard lineup eligibility: healthy AND not on IR/LTIR.
+
+    Lane A (2026-12-29): an IR player was dressed on L1/PP1 -- the
+    lines screen only *labelled* him. Every dressing path (auto-best,
+    picker, save, Continue gate) must consult this, never re-derive
+    a softer check. A healed player still on IR is ineligible until
+    activated (real NHL rule)."""
+    if player is None:
+        return False
+    if is_on_any_ir(player):
+        return False
+    return not bool(getattr(player, "is_injured", False))
+
+
+def ineligible_dressed(lineup: Any) -> List[Tuple[Any, List[str]]]:
+    """[(player, [slots])] for hard-ineligible players in a lineup
+    dict (any spelling; duplicate native/sim keys collapse by slot
+    family). Empty list = legal to dress."""
+    if not isinstance(lineup, dict):
+        return []
+    by_player: Dict[str, Tuple[Any, List[str]]] = {}
+    seen_families = set()
+    for slot, player in lineup.items():
+        if player is None or dress_eligible(player):
+            continue
+        # Collapse native/sim spellings of the same slot (LW1/F1_LW,
+        # PP1_LW/PP1_F_LW) so one dressed man reports once per unit.
+        fam = str(slot)
+        for pre, post in (("F1_", ""), ("F2_", ""), ("F3_", ""),
+                          ("F4_", ""), ("_F_", "_")):
+            if fam.startswith(pre):
+                fam = fam[len(pre):] + pre[1]
+                break
+            if post and pre in fam:
+                fam = fam.replace(pre, post)
+                break
+        pid = str(getattr(player, "id", id(player)))
+        if (pid, fam) in seen_families:
+            continue
+        seen_families.add((pid, fam))
+        entry = by_player.setdefault(pid, (player, []))
+        entry[1].append(str(slot))
+    return list(by_player.values())
+
+
 def days_on_ir(player: Any, current_date: Any) -> int:
     """Calendar days since placement. 0 when never placed / unparseable."""
     try:

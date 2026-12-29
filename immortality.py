@@ -28,11 +28,8 @@ from typing import Any, Dict, List, Optional, Tuple
 # ---------------------------------------------------------------------------
 
 def _is_goalie(player: Any) -> bool:
-    try:
-        pos = getattr(player, "primary_position", None)
-        return "GOALIE" in str(getattr(pos, "name", pos or "")).upper()
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _player_name(player: Any) -> str:

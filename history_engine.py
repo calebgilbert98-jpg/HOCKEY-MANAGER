@@ -153,9 +153,8 @@ def _name(player: Any) -> str:
 
 
 def _is_goalie(player: Any) -> bool:
-    pos = getattr(player, "primary_position", None)
-    return "GOALIE" in str(getattr(pos, "name", pos or "")).upper() \
-        or str(getattr(pos, "value", "")) == "G"
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def new_history() -> Dict[str, Any]:
