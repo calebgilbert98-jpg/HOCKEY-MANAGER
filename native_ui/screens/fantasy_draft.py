@@ -30,9 +30,10 @@ Game methods used (all real, same as the web bridge called):
 """
 
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QSplitter,
-    QTabWidget, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+    QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+    QWidget,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -752,6 +753,11 @@ def get_fantasy_status(game):
                 "player": safe_call(lambda: getattr(pk.player, "full_name",
                                                 "?"), "?", context="fantasy_draft/get_fantasy_status"),
                 "ovr": _player_ovr(pk.player),
+                "id": str(getattr(pk.player, "id", id(pk.player))),
+                "position": _clean_pos(pk.player),
+                "age": int(getattr(pk.player, "age", 0) or 0),
+                "potential_grade": str(getattr(pk.player, "potential_grade", "") or ""),
+                "salary": int(mgr._aav(pk.player)) if hasattr(mgr, "_aav") else 0,
             } for pk in done
                 if safe_call(lambda: getattr(
                     getattr(pk, "team", None), "team_name", ""), "", context="fantasy_draft/get_fantasy_status") == uname]
@@ -837,6 +843,89 @@ def get_fantasy_status(game):
 
 _POS_PILLS = [("", "All"), ("C", "C"), ("LW", "LW"), ("RW", "RW"),
               ("LD", "LD"), ("RD", "RD"), ("G", "G")]
+
+_ATTR_GROUPS = [
+    ("Technical", [("Shooting", "shooting"), ("Passing", "passing"),
+                   ("Puck Handling", "puck_handling"),
+                   ("Off. Awareness", "offensive_awareness"),
+                   ("Def. Awareness", "defensive_awareness"),
+                   ("Faceoffs", "faceoffs")]),
+    ("Mental", [("Vision", "vision"), ("Hockey IQ", "hockey_iq"),
+                ("Anticipation", "anticipation"),
+                ("Decisions", "decision_making"),
+                ("Composure", "composure"), ("Teamwork", "teamwork")]),
+    ("Physical", [("Skating", "skating"), ("Speed", "speed"),
+                  ("Strength", "strength"), ("Checking", "checking"),
+                  ("Stamina", "stamina"), ("Aggression", "aggressiveness")]),
+]
+_GOALIE_ATTRS = [
+    ("Goaltending", [("Goaltending", "goaltending"),
+                     ("Positioning", "positioning"),
+                     ("Reflexes", "reflexes"), ("Glove", "glove_hand"),
+                     ("Rebound Ctrl", "rebound_control"),
+                     ("Breakaway", "breakaway_skill")]),
+    ("Mental", [("Anticipation", "anticipation"), ("Vision", "vision"),
+                ("Focus", "focus"), ("Composure", "composure")]),
+    ("Physical", [("Skating", "skating"), ("Agility", "agility"),
+                  ("Balance", "balance"), ("Stamina", "stamina")]),
+]
+
+
+def player_card_data(game, player_id):
+    """Fog-safe draft player card: scout-belief attributes via
+    displayed_attribute, potential GRADE only (never exact potential),
+    season stats, contract. Returns dict or None."""
+    mgr, _ = _get_manager(game, create=False)
+    if mgr is None:
+        return None
+    pl = next((x for x in (getattr(mgr, "all_players", None) or [])
+               if str(getattr(x, "id", id(x))) == str(player_id)), None)
+    if pl is None:
+        return None
+    user_team = getattr(mgr, "user_team", None) or _user_team(game)
+    goalie = _clean_pos(pl) == "G"
+    try:
+        from scouting_profiles import displayed_attribute as _dattr
+    except Exception:
+        _dattr = lambda p, f, _t: getattr(p, f, 50)
+    groups = []
+    for gname, attrs in (_GOALIE_ATTRS if goalie else _ATTR_GROUPS):
+        rows = []
+        for label, field in attrs:
+            try:
+                v = _dattr(pl, field, user_team)
+                v = int(round(float(v) * 100)) if 0 < float(v) <= 1.5 else int(round(float(v)))
+            except Exception:
+                continue
+            rows.append((label, max(0, min(100, v))))
+        if rows:
+            groups.append((gname, rows))
+    st = getattr(pl, "stats", None)
+    def _s(attr, default=0):
+        return getattr(st, attr, default) if st is not None else default
+    if goalie:
+        stats = [("GP", _s("games_played")), ("W", _s("wins")),
+                 ("SV%", f"{float(_s('save_percentage', 0) or 0):.3f}"),
+                 ("GAA", f"{float(_s('goals_against_average', 0) or 0):.2f}")]
+    else:
+        g, a = int(_s("goals") or 0), int(_s("assists") or 0)
+        stats = [("GP", _s("games_played")), ("G", g), ("A", a),
+                 ("PTS", g + a)]
+    return {
+        "id": str(getattr(pl, "id", id(pl))),
+        "name": getattr(pl, "full_name", "?"),
+        "position": _clean_pos(pl), "age": int(getattr(pl, "age", 0) or 0),
+        "overall": _player_ovr(pl),
+        "potential_grade": str(getattr(pl, "potential_grade", "") or "—"),
+        "salary": int(mgr._aav(pl)) if hasattr(mgr, "_aav") else 0,
+        "former_team": getattr(pl, "former_team", "") or "",
+        "height": getattr(pl, "height", "") or "",
+        "weight": getattr(pl, "weight", "") or "",
+        "shoots": getattr(pl, "shoots", "") or getattr(pl, "handedness", "") or "",
+        "stats": stats, "groups": groups,
+        "attrs": {label: v for _g, rows in groups for label, v in rows},
+    }
+
 
 
 class FantasyDraftScreen(BaseScreen):
@@ -1049,6 +1138,10 @@ class FantasyDraftScreen(BaseScreen):
         self._proj_scroll.setWidget(self._proj_inner)
         pl_lay.addWidget(self._proj_scroll,1)
         self._tabs.addTab(proj_tab, "Projected Lines")
+        self._compare_inner, self._compare_list = self._make_list_tab()
+        self._tabs.addTab(self._compare_inner, "Compare")
+        self._compare_ids = []
+        self._known = {}
 
         # Complete-state action.
         self._btn_roster = QPushButton("Review your roster →")
@@ -1213,6 +1306,12 @@ class FantasyDraftScreen(BaseScreen):
         self._render_queue(st, mine)
         self._render_board(st)
         self._render_projected(st)
+        for _src in (st.get("available") or [], st.get("assistant") or [],
+                     st.get("queue") or []):
+            for _p in _src:
+                if _p.get("id") is not None:
+                    self._known[str(_p["id"])] = _p
+        self._render_compare(st)
 
         # No auto-sim, no polling: draft waits for the GM.
         self._btn_step.setEnabled(not mine)
@@ -1228,9 +1327,20 @@ class FantasyDraftScreen(BaseScreen):
         h.setContentsMargins(10, 4, 10, 4)
         h.setSpacing(10)
         main = QVBoxLayout()
-        nm = QLabel(name)
-        style_text(nm, None, 13, "bold")
-        nm.setWordWrap(True)
+        if pid is not None:
+            nm = QPushButton(str(name))
+            nm.setFlat(True)
+            nm.setCursor(Qt.PointingHandCursor)
+            nm.setToolTip("Open player card")
+            nm.setStyleSheet("QPushButton{text-align:left;font-size:13px;"
+                             "font-weight:700;background:transparent;"
+                             "border:none;padding:0;}"
+                             "QPushButton:hover{text-decoration:underline;}")
+            nm.clicked.connect(lambda _=False, _pid=pid: self._open_card(_pid))
+        else:
+            nm = QLabel(name)
+            style_text(nm, None, 13, "bold")
+            nm.setWordWrap(True)
         main.addWidget(nm)
         if sub:
             sb = QLabel(sub)
@@ -1247,6 +1357,17 @@ class FantasyDraftScreen(BaseScreen):
             ex = QLabel(extra)
             style_text(ex, "muted", 13)
             h.addWidget(ex)
+        if pid is not None:
+            cb = QPushButton("Card")
+            cb.setToolTip("Player card: stats + attributes")
+            cb.clicked.connect(lambda _=False, _pid=pid: self._open_card(_pid))
+            h.addWidget(cb)
+            in_cmp = str(pid) in getattr(self, "_compare_ids", [])
+            cmp_b = QPushButton("✓ Compare" if in_cmp else "Compare")
+            cmp_b.setCheckable(True); cmp_b.setChecked(in_cmp)
+            cmp_b.setToolTip("Add to Compare tab (2-3 players)")
+            cmp_b.clicked.connect(lambda _=False, _pid=pid: self._toggle_compare(_pid))
+            h.addWidget(cmp_b)
         if queue_btn and pid is not None:
             qb = QPushButton("Queue")
             qb.clicked.connect(lambda _=False, _pid=pid: self._on_queue("add", _pid))
@@ -1308,7 +1429,10 @@ class FantasyDraftScreen(BaseScreen):
             return
         for p in mine:
             self._mypicks_list.addWidget(self._player_row(
-                f"#{p.get('overall')} — {p.get('player')}", "", p.get("ovr")))
+                f"#{p.get('overall')} — {p.get('player')}",
+                f"{p.get('position','')} · Age {p.get('age','?')} · "
+                f"POT {p.get('potential_grade') or '—'} · {_fmt_salary(p.get('salary'))}",
+                p.get("ovr"), pid=p.get("id")))
 
     def _render_recent(self, st):
         self._clear(self._recent_list)
@@ -1496,6 +1620,130 @@ class FantasyDraftScreen(BaseScreen):
         self._proj_list.addWidget(self._player_row(
             f"Drafted roster ({len(roster)})",
             ", ".join(fmt(pl) for pl in roster) or "—", None))
+
+    def _toggle_compare(self, pid):
+        pid = str(pid)
+        if pid in self._compare_ids:
+            self._compare_ids.remove(pid)
+        elif len(self._compare_ids) >= 3:
+            modal.warning(self, "Compare", "Compare holds 3 players max — remove one first.")
+            self.refresh(); return
+        else:
+            self._compare_ids.append(pid)
+        self.refresh()
+        if len(self._compare_ids) >= 2:
+            for i in range(self._tabs.count()):
+                if self._tabs.tabText(i) == "Compare":
+                    self._tabs.setCurrentIndex(i); break
+
+    def _render_compare(self, st):
+        if not hasattr(self, "_compare_list"):
+            return
+        self._clear(self._compare_list)
+        ids = [i for i in self._compare_ids if i in self._known]
+        if len(ids) < 2:
+            self._compare_list.addWidget(self._empty_note(
+                "Pick 2-3 players with the Compare button on Available / "
+                "Assistant GM rows to see them side by side."))
+            if ids:
+                p = self._known[ids[0]]
+                self._compare_list.addWidget(self._player_row(
+                    p.get("name"), f"{p.get('position')} · Age {p.get('age')}",
+                    p.get("overall"), _fmt_salary(p.get("salary")), pid=p.get("id")))
+            return
+        cards = [player_card_data(self.game, i) for i in ids]
+        cards = [c for c in cards if c]
+        if len(cards) < 2:
+            self._compare_list.addWidget(self._empty_note("Players no longer available."))
+            return
+        rows = [("Position", lambda c: c["position"]),
+                ("Age", lambda c: c["age"]),
+                ("Overall", lambda c: c["overall"]),
+                ("Potential", lambda c: c["potential_grade"]),
+                ("Salary", lambda c: _fmt_salary(c["salary"])),
+                ("Former team", lambda c: c["former_team"] or "—")]
+        rows += [(k, lambda c, k=k: dict(c["stats"]).get(k, "—"))
+                 for k, _v in cards[0]["stats"]]
+        attr_labels = []
+        for c in cards:
+            for k in c["attrs"]:
+                if k not in attr_labels:
+                    attr_labels.append(k)
+        rows += [(k, lambda c, k=k: c["attrs"].get(k, "—")) for k in attr_labels]
+        table = QTableWidget(len(rows), len(cards) + 1)
+        table.setHorizontalHeaderLabels([""] + [c["name"] for c in cards])
+        table.verticalHeader().setVisible(False)
+        for r, (label, fn) in enumerate(rows):
+            table.setItem(r, 0, QTableWidgetItem(str(label)))
+            vals = [fn(c) for c in cards]
+            nums = [v for v in vals if isinstance(v, (int, float))]
+            best = max(nums) if nums and label not in ("Age", "Salary") else None
+            for col, v in enumerate(vals, 1):
+                item = QTableWidgetItem(str(v))
+                if best is not None and v == best:
+                    from PySide6.QtGui import QColor as _QC
+                    item.setForeground(_QC("#34d399"))
+                table.setItem(r, col, item)
+        table.resizeColumnsToContents()
+        table.horizontalHeader().setStretchLastSection(True)
+        table.setMinimumHeight(420)
+        self._compare_list.addWidget(table)
+        note = QLabel("Green = best in row. Attributes are scout belief; "
+                      "potential is grade only.")
+        style_text(note, "muted", 12)
+        self._compare_list.addWidget(note)
+
+    def _open_card(self, pid):
+        card = player_card_data(self.game, pid)
+        if not card:
+            modal.warning(self, "Player card", "Player not found in draft pool.")
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"{card['name']} — player card")
+        dlg.resize(860, 620)
+        lay = QVBoxLayout(dlg)
+        head = QLabel(f"{card['name']}  ·  {card['position']}  ·  "
+                      f"{card['overall']} OVR  ·  POT {card['potential_grade']}")
+        style_text(head, None, 20, "bold"); lay.addWidget(head)
+        sub = QLabel(f"Age {card['age']} · {_fmt_salary(card['salary'])} · "
+                     f"formerly {card['former_team'] or '—'}"
+                     + (f" · {card['height']} / {card['weight']}" if card['height'] else "")
+                     + (f" · shoots {card['shoots']}" if card['shoots'] else ""))
+        style_text(sub, "muted", 13); lay.addWidget(sub)
+        stats = QLabel("   ".join(f"{k} {v}" for k, v in card["stats"]))
+        style_text(stats, None, 15, "bold"); lay.addWidget(stats)
+        cols = QHBoxLayout()
+        try:
+            from native_ui.widgets.attribute_bar import AttributeBar
+        except Exception:
+            AttributeBar = None
+        for gname, rows in card["groups"]:
+            col = QVBoxLayout()
+            gl = QLabel(gname.upper()); style_text(gl, "muted", 12, "bold")
+            col.addWidget(gl)
+            for label, val in rows:
+                if AttributeBar is not None:
+                    col.addWidget(AttributeBar(label, val, compact=True))
+                else:
+                    col.addWidget(QLabel(f"{label}: {val}"))
+            col.addStretch()
+            cols.addLayout(col, 1)
+        lay.addLayout(cols, 1)
+        note = QLabel("Attributes shown as your scouts believe them; "
+                      "potential is grade only.")
+        style_text(note, "muted", 12); lay.addWidget(note)
+        btns = QHBoxLayout()
+        qb = QPushButton("Queue")
+        qb.clicked.connect(lambda: (self._on_queue("add", card["id"]), dlg.accept()))
+        btns.addWidget(qb)
+        cmp_b = QPushButton("Compare")
+        cmp_b.clicked.connect(lambda: (dlg.accept(), self._toggle_compare(card["id"])))
+        btns.addWidget(cmp_b)
+        close = QPushButton("Close"); close.setObjectName("primary-btn")
+        close.clicked.connect(dlg.accept); btns.addWidget(close)
+        lay.addLayout(btns)
+        self._card_dialog = dlg
+        dlg.show()  # non-modal: draft room stays visible behind card
 
     def _on_queue(self, action, pid):
         err = queue_action(self.game, action, pid)

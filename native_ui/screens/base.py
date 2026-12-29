@@ -513,6 +513,7 @@ class BaseScreen(QWidget):
         are never stale."""
         band = QFrame()
         band.setObjectName("identity-band")
+        band.setFixedHeight(38)  # chip stretched into a giant block when band grew
         h = QHBoxLayout(band)
         h.setContentsMargins(0, 4, 10, 4)
         h.setSpacing(10)
@@ -527,7 +528,8 @@ class BaseScreen(QWidget):
         self._identity_context.setObjectName("identity-context")
         h.addWidget(self._identity_context)
         self._identity_chip = QLabel("")
-        h.addWidget(self._identity_chip)
+        self._identity_chip.setAlignment(Qt.AlignCenter)
+        h.addWidget(self._identity_chip, 0, Qt.AlignVCenter)
         self._layout.addWidget(band)
         self._refresh_identity()
 

@@ -108,6 +108,25 @@ def test_fantasy_draft_real_new_game_path():
     labels = [w.text() for w in fd.findChildren(_QL)]
     assert not any("None ovr" in t for t in labels), [t for t in labels if "None" in t][:5]
 
+    # Player card + compare (Caleb footage ask)
+    st = fdmod.get_fantasy_status(game)
+    recs = st.get("assistant") or st.get("available") or []
+    assert len(recs) >= 2
+    card = fdmod.player_card_data(game, recs[0]["id"])
+    assert card and card["groups"] and card["stats"], card
+    assert card["potential_grade"] and "potential" not in card
+    fd._open_card(recs[0]["id"]); app.processEvents()
+    assert fd._card_dialog.isVisible()
+    fd._card_dialog.close()
+    fd._toggle_compare(recs[0]["id"]); app.processEvents()
+    fd._toggle_compare(recs[1]["id"]); app.processEvents()
+    assert len(fd._compare_ids) == 2
+    from PySide6.QtWidgets import QTableWidget as _QTW
+    tables = fd._compare_inner.findChildren(_QTW)
+    assert tables and tables[0].columnCount() == 3 and tables[0].rowCount() >= 10
+    assert st["my_picks"] and st["my_picks"][0]["position"]
+    assert st["projected"]["picks"] >= 1
+
     # Sim Rest must finish promptly (was minutes / frozen UI).
     t0 = time.time()
     fd._btn_sim_rest.click()

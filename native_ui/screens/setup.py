@@ -267,6 +267,7 @@ class PillGroup(QWidget):
                 value, label, tip = opt, str(opt), ""
             btn = QPushButton(label)
             btn.setCheckable(True)
+            btn.setMinimumHeight(34)
             btn.setCursor(Qt.PointingHandCursor)
             if tip:
                 btn.setToolTip(tip)
@@ -430,6 +431,13 @@ class SetupScreen(BaseScreen):
         self._mp_pending_host = None  # {name, port} staged by Host button
         self._mp_timer = QTimer(self)
         self._mp_timer.timeout.connect(self._mp_poll)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Footage: tab content opened scrolled, pills clipped under tab bar.
+        for sc in self.findChildren(QScrollArea):
+            sc.verticalScrollBar().setValue(0)
+            sc.horizontalScrollBar().setValue(0)
 
     # -- shared builders --------------------------------------------------
     def _section_label(self, text):
@@ -602,6 +610,7 @@ class SetupScreen(BaseScreen):
         data holder every other flow already reads."""
         page = QWidget()
         outer = QHBoxLayout(page)
+        outer.setContentsMargins(14, 14, 14, 14)
         outer.setSpacing(18)
         lay = QVBoxLayout()
         lay.setSpacing(8)
@@ -814,6 +823,9 @@ class SetupScreen(BaseScreen):
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setFixedHeight(32)
+            btn.setMinimumWidth(0)
+            from PySide6.QtWidgets import QSizePolicy as _QSP
+            btn.setSizePolicy(_QSP.Ignored, _QSP.Fixed)
             btn.setToolTip(name)
             btn.setStyleSheet(
                 f"QPushButton {{ background: {TOKENS['panel_alt']};"

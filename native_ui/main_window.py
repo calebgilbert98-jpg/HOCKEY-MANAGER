@@ -324,6 +324,12 @@ class TopBar(QWidget):
         MULTIPLAYER / SETTINGS / ? stay live -- they are how a career
         starts."""
         reason = "Start or load a career first (Game > Setup Wizard)."
+        # Pre-career (main menu/setup): hide career nav entirely --
+        # greyed CLUB/LEAGUE/... row read as broken chrome in footage.
+        for btn in list(self._nav_buttons.values()) + [self.inbox_btn,
+                                                       self.back_btn,
+                                                       self.fwd_btn]:
+            btn.setVisible(bool(has_career))
         for btn in list(self._nav_buttons.values()) + [self.inbox_btn]:
             btn.setEnabled(bool(has_career))
             btn.setToolTip(getattr(btn, "_nav_tip", "")
@@ -1788,10 +1794,18 @@ class HubPage(QWidget):
     def _refresh_tile_subs(self, game, gm, team):
         """Live info under primary tile labels (density pass)."""
         try:
-            roster = list(getattr(team, "roster", None) or [])
-            cap_txt = self._strip["cap"]._val.text()
-            self._nav_tiles["roster"]._sub.setText(
-                "%d players \u00b7 %s cap space" % (len(roster), cap_txt))
+            if getattr(gm, "pending_fantasy_draft", False):
+                # Pre-draft roster/cap are about to be redistributed;
+                # showing 24 players / $9.70M was misleading.
+                self._nav_tiles["roster"]._sub.setText(
+                    "Fantasy draft pending \u2014 roster redistributes")
+                self._strip["cap"]._val.setText("\u2014")
+                self._strip["cap"]._sub.setText("Fantasy draft pending")
+            else:
+                roster = list(getattr(team, "roster", None) or [])
+                cap_txt = self._strip["cap"]._val.text()
+                self._nav_tiles["roster"]._sub.setText(
+                    "%d players \u00b7 %s cap space" % (len(roster), cap_txt))
         except Exception:
             pass
         try:
