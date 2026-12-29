@@ -148,13 +148,14 @@ def test_hub_tile_badge_topbar_count_blockers_not_all_caught_up():
     game = _game()
     hub, main = _hub(game)
     hub._refresh_inbox_badge(game, game)
-    assert hub.inbox_badge.text() == "⛔ 2"
-    assert main.topbar.inbox_btn.text() == "INBOX ⛔2"
+    assert hub.inbox_badge.text() == "! 2"
+    assert main.topbar.inbox_btn.text() == "INBOX (!2)"
     hub._refresh_tile_subs(game, game, game.user_team)
     sub = hub._nav_tiles["inbox"]._sub.text()
     assert "2 blockers" in sub
     assert "All caught up" not in sub
-    assert "Name your captains" in sub
+    assert "0 unread" not in sub
+    assert "Name your captains" in hub._nav_tiles["inbox"].toolTip()
 
 
 def test_auto_advance_hidden_and_disabled_with_blockers():
@@ -208,7 +209,8 @@ def test_continue_gradient_is_team_colour_based():
     hub._refresh_apply_theming(primary, deep, soft)
     qss = hub.hero.styleSheet()
     assert "#16367f" not in qss  # old fixed blue end stop
-    assert deep in qss
+    from native_ui.theme import TOKENS as _T
+    assert hub._mix_hex(primary, _T["black"], 0.58) in qss  # contrast-darkened
     # Every stop derives from the club primary (darkened), not the
     # generic accent blue.
     from native_ui.theme import TOKENS
@@ -249,7 +251,14 @@ def test_breadcrumb_location():
                     go_back=lambda: None, go_forward=lambda: None,
                     show_shortcuts_dialog=lambda: None))
     bar.set_breadcrumb("CLUB", "CAPTAINS")
-    assert bar.breadcrumb.text() == "CLUB › CAPTAINS"
+    # Approved identity: sub-brand stays HOCKEY MANAGER; breadcrumb
+    # is recorded, not displayed as redundant HUB text.
+    assert bar.breadcrumb.text() == "HOCKEY MANAGER"
+    assert bar._breadcrumb_text == "CLUB › CAPTAINS"
+    bar.set_main_menu_mode(True)
+    assert not bar.save_btn.isVisible()
+    assert not bar.game_btn.isVisible()
+    assert not bar.inbox_btn.isVisible()
 
 
 # -- hub cycle 1: enum leak / inbox count agreement / pill truncation --
@@ -325,3 +334,25 @@ def test_inbox_pills_never_squeezed_below_text():
         if "(" in btn.text():
             assert btn.text().endswith(")"), (key, btn.text())
     host.hide()
+
+
+def test_launch_lands_on_approved_main_menu():
+    _app()
+    from game_manager import GameManager
+    from native_ui.main_window import MainWindow
+    win = MainWindow(game=GameManager())
+    try:
+        cur = win.stack.currentWidget()
+        assert cur is win._screens.get("main_menu"), "launch not main menu"
+        from PySide6.QtWidgets import QLabel, QPushButton
+        texts = [w.text() for w in win.findChildren(QLabel)]
+        assert any("Your dynasty starts here" in t for t in texts)
+        assert any("FRANCHISE MODE" in t for t in texts)
+        btns = [b.text() for b in win.findChildren(QPushButton)]
+        for want in ("NEW GAME", "LOAD GAME", "SETTINGS", "MULTIPLAYER"):
+            assert any(want in b for b in btns), want
+        assert win.topbar.breadcrumb.text() == "HOCKEY MANAGER"
+        assert not win.topbar.save_btn.isVisible()
+        assert not win.topbar.game_btn.isVisible()
+    finally:
+        win.close()

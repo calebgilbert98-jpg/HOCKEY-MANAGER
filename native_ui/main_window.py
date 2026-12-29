@@ -150,14 +150,13 @@ class TopBar(QWidget):
         brand.setObjectName("brand")
         brand.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         self._brand = brand
-        # Breadcrumb lives under the brand (no extra chrome row):
-        # "CLUB › CAPTAINS" always says where you are.  It replaced
-        # the static "HOCKEY MANAGER" sub-brand, which told the user
-        # nothing; show_screen() keeps it current.
-        brand_sub = QLabel("HUB")
+        # Approved menu identity: static HOCKEY MANAGER sub-brand.
+        # (Breadcrumb-under-brand replaced it and read as a redundant
+        # "HUB" on the hub / broke the approved main menu.)
+        brand_sub = QLabel("HOCKEY MANAGER")
         brand_sub.setObjectName("brand-sub")
         brand_sub.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
-        brand_sub.setToolTip("You are here")
+        brand_sub.setToolTip("Puck Dynasty Hockey Manager")
         self._brand_sub = brand_sub
         self.breadcrumb = brand_sub
         brand_box.addWidget(brand)
@@ -341,19 +340,18 @@ class TopBar(QWidget):
             btn.setChecked(n == name)
 
     def set_breadcrumb(self, section, screen_label):
-        """Location breadcrumb under the brand: SECTION › SCREEN."""
+        """Record location; do NOT overwrite the HOCKEY MANAGER
+        sub-brand (redundant HUB breadcrumb in footage). Screen
+        identity bands already name the current screen."""
         parts = [p for p in (section, screen_label) if p]
-        # Section home screens (CLUB › TEAM) keep both parts; the hub
-        # and section-less screens show just their own name.
-        text = " › ".join(parts) if parts else "HUB"
-        if self.breadcrumb.text() != text:
-            self.breadcrumb.setText(text)
+        self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
+        self.breadcrumb.setToolTip(self._breadcrumb_text)
 
     def set_main_menu_mode(self, on_main_menu):
         """Main menu only: SAVE/GAME duplicate the menu's own
         Load/Settings/Multiplayer buttons, so hide them there and
         restore them on every other screen (career or not)."""
-        for btn in (self.save_btn, self.game_btn):
+        for btn in (self.save_btn, self.game_btn, self.inbox_btn):
             btn.setVisible(not on_main_menu)
 
     def refresh_gating(self, has_career):
@@ -464,7 +462,7 @@ class HubPage(QWidget):
         self._ticker_pos = 0
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(14, 10, 14, 0)
+        self._outer.setContentsMargins(14, 6, 14, 0)
         self._outer.setSpacing(0)
         self._has_career = False
 
@@ -531,7 +529,7 @@ class HubPage(QWidget):
             lambda: (self._main.on_continue() if self._has_career
                      else self._main.show_screen("setup")))
         hero_l = QVBoxLayout(self.hero)
-        hero_l.setContentsMargins(18, 8, 18, 8)
+        hero_l.setContentsMargins(18, 5, 18, 5)
         hero_l.setSpacing(5)
         hero_top = QHBoxLayout()
         hero_top.setSpacing(14)
@@ -602,8 +600,8 @@ class HubPage(QWidget):
         self.first_tasks = QFrame()
         self.first_tasks.setObjectName("hub-first-tasks")
         lay = QVBoxLayout(self.first_tasks)
-        lay.setContentsMargins(16, 10, 16, 10)
-        lay.setSpacing(6)
+        lay.setContentsMargins(16, 6, 16, 6)
+        lay.setSpacing(3)
         self.first_tasks_head = QLabel("FIRST TASKS — START HERE")
         self.first_tasks_head.setObjectName("hub-first-tasks-head")
         lay.addWidget(self.first_tasks_head)
@@ -710,7 +708,7 @@ class HubPage(QWidget):
         panels = QGridLayout()
         panels.setSpacing(8)
         self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule")
-        self.panel_next.setMinimumHeight(168)
+        self.panel_next.setMinimumHeight(126)
         # No AlignTop here: aligned widgets overflow their grid cell
         # when taller than the row (Atlantic panel overlapped the
         # INJURIES panel and its last rows were cut in footage).
@@ -718,7 +716,7 @@ class HubPage(QWidget):
         self.panel_stand = self._make_panel("DIVISION", click_screen="standings")
         # Head + header + 8 rows at 17px + margins; below this the
         # grid compresses rows into each other.
-        self.panel_stand.setMinimumHeight(212)
+        self.panel_stand.setMinimumHeight(182)
         panels.addWidget(self.panel_stand, 0, 1)
         self.panel_lead = self._make_panel("TEAM LEADERS", click_screen="stats")
         panels.addWidget(self.panel_lead, 0, 2, Qt.AlignTop)
@@ -740,8 +738,8 @@ class HubPage(QWidget):
         self.panel_inbox = self._make_panel("INBOX \u2014 RECENT", click_screen="inbox")
         panels.addWidget(self.panel_inbox, 2, 2)
         panels.setColumnStretch(0, 11)
-        panels.setColumnStretch(1, 13)
-        panels.setColumnStretch(2, 15)
+        panels.setColumnStretch(1, 16)
+        panels.setColumnStretch(2, 13)
         panels.setColumnStretch(3, 10)
         self._outer.addLayout(panels)
 
@@ -814,7 +812,7 @@ class HubPage(QWidget):
                 color: {TOKENS["accent"]};
             }}
             #hub-team {{
-                font-size: 30px; font-weight: 900; color: {TOKENS["text_strong"]};
+                font-size: 26px; font-weight: 900; color: {TOKENS["text_strong"]};
             }}
             #hub-record {{
                 font-size: 22px; font-weight: 800; color: {TOKENS["text_strong"]};
@@ -903,7 +901,7 @@ class HubPage(QWidget):
             #hub-strip-cell {{
                 background: {TOKENS["panel_alt"]};
                 border: 1px solid rgba(255,255,255,0.07);
-                border-radius: 4px; padding: 8px 10px;
+                border-radius: 4px; padding: 4px 10px;
             }}
             #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
             #hub-strip-label {{
@@ -939,7 +937,7 @@ class HubPage(QWidget):
         # Dense two-row tile: icon+label on one row, live sub below.
         # The old icon-row / stretch / label / sub stack left a tall
         # empty middle on every tile (footage).
-        frame.setMinimumHeight(50 if big else 42)
+        frame.setMinimumHeight(46 if big else 40)
         frame.setToolTip("Open %s" % label.title())
         lay = QVBoxLayout(frame)
         lay.setContentsMargins(10, 5, 10, 5)
@@ -949,14 +947,14 @@ class HubPage(QWidget):
         top.setSpacing(8)
         ic = QLabel(icon)
         ic.setAlignment(Qt.AlignCenter)
-        _isz = 30 if big else 24
+        _isz = 32 if big else 26
         ic.setFixedSize(_isz, _isz)
         ic.setStyleSheet(
             f"font-size: %dpx; color: {TOKENS['accent_light']};"
             f" background: {TOKENS['surface']};"
             f" border: 1px solid {TOKENS['border_strong']};"
             " border-radius: 7px;"
-            % (17 if big else 14))
+            % (19 if big else 16))
         top.addWidget(ic)
         lb = QLabel(label)
         lb.setStyleSheet(
@@ -1018,15 +1016,15 @@ class HubPage(QWidget):
         head.setObjectName("hub-panel-head")
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
-            style_text(head, "muted", 12, 800, extra="letter-spacing: 2px; padding: 10px 12px 0 12px; background: transparent; text-decoration: underline;")
+            style_text(head, "muted", 12, 800, extra="letter-spacing: 2px; padding: 6px 12px 0 12px; background: transparent; text-decoration: underline;")
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
             head.mousePressEvent = left_click(
                 lambda s=click_screen: self._main.show_screen(s))
         lay.addWidget(head)
         body_wrap = QWidget()
         body = QVBoxLayout(body_wrap)
-        body.setContentsMargins(10, 7, 10, 7)
-        body.setSpacing(4)
+        body.setContentsMargins(10, 4, 10, 4)
+        body.setSpacing(3)
         lay.addWidget(body_wrap)
         panel._body = body
         panel._head = head
@@ -1669,8 +1667,9 @@ class HubPage(QWidget):
         # team's hero looked blue).  Stops are primary darkened
         # toward black so white hero text keeps contrast even for
         # gold/yellow primaries.
-        mid = self._mix_hex(primary, TOKENS["black"], 0.30)
-        end = self._mix_hex(primary, TOKENS["black"], 0.62)
+        deep = self._mix_hex(primary, TOKENS["black"], 0.58)
+        mid = self._mix_hex(primary, TOKENS["black"], 0.70)
+        end = self._mix_hex(primary, TOKENS["black"], 0.84)
         self.hero.setStyleSheet(
             "#hub-hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:0,"
             " stop:0 %s, stop:0.55 %s, stop:1 %s);"
@@ -1692,7 +1691,7 @@ class HubPage(QWidget):
                 f"#hub-strip-cell {{ background: {TOKENS["panel_alt"]};"
                 " border: 1px solid rgba(255,255,255,0.07);"
                 " border-top: 2px solid %s;"
-                " border-radius: 4px; padding: 8px 10px; }" % soft)
+                " border-radius: 4px; padding: 4px 10px; }" % soft)
 
     def _refresh_header(self, game, gm, team, team_name, my_row):
         """Header: team name, record, season eyebrow, date and streak
@@ -1956,7 +1955,7 @@ class HubPage(QWidget):
             # ACTION NEEDED card counts them, so the badge must too.
             blockers += len(_external_blockers(game))
             if blockers > 0:
-                self.inbox_badge.setText(f"\u26d4 {blockers}")
+                self.inbox_badge.setText(f"! {blockers}")
                 self.inbox_badge.setToolTip(
                     f"{blockers} blocker(s) stop Continue — open the "
                     f"inbox to clear them ({unread} unread mail)")
@@ -1971,7 +1970,7 @@ class HubPage(QWidget):
             try:
                 btn = self._main.topbar.inbox_btn
                 btn.setText(
-                    f"INBOX \u26d4{blockers}" if blockers
+                    f"INBOX (!{blockers})" if blockers
                     else f"INBOX ({unread})" if unread else "INBOX")
             except Exception:
                 pass
@@ -2011,19 +2010,21 @@ class HubPage(QWidget):
                     names = ", ".join(
                         str(b.get("title") or "").strip()
                         for b in ext[:2] if b.get("title"))
-                    _sub = (f"\u26d4 {total_blockers} blocker"
-                            f"{'s' if total_blockers != 1 else ''} — "
+                    _sub = (f"{total_blockers} blocker"
+                            f"{'s' if total_blockers != 1 else ''} · "
                             f"stops Continue"
-                            + (f": {names}" if names else "")
-                            + f" · {unread} unread")
+                            + (f" · {unread} unread" if unread else ""))
+                    self._nav_tiles["inbox"].setToolTip(
+                        "Open Inbox" + (f" — {names}" if names else ""))
                 elif _tc["decision"]:
-                    _sub = (f"{_tc['decision']} decision(s) pending · "
-                            f"{unread} unread")
+                    _sub = (f"{_tc['decision']} decision(s) pending"
+                            + (f" · {unread} unread" if unread else ""))
             except Exception:
                 if ext:
-                    _sub = (f"\u26d4 {len(ext)} blocker"
-                            f"{'s' if len(ext) != 1 else ''} — stops "
-                            f"Continue · {unread} unread")
+                    _sub = (f"{len(ext)} blocker"
+                            f"{'s' if len(ext) != 1 else ''} · stops "
+                            f"Continue"
+                            + (f" · {unread} unread" if unread else ""))
             self._nav_tiles["inbox"]._sub.setText(_sub)
         except Exception:
             _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
@@ -2063,6 +2064,19 @@ class HubPage(QWidget):
             if prospects:
                 self._nav_tiles["scouting"]._sub.setText(
                     "%d prospects tracked · assignments" % prospects)
+            _subs = {
+                "trades": "Trade center · deadline watch",
+                "staff": "Coaches & management · roles",
+                "tactics": "Systems & practice · whiteboard",
+                "goals": "Player targets · season goals",
+                "offseason": "Summer programs · development",
+                "jerseys": "Jersey numbers · captains",
+                "gmrels": "GM relationships · trust",
+                "gmopts": "Front-office tools · options",
+            }
+            for _k, _v in _subs.items():
+                if _k in self._nav_tiles:
+                    self._nav_tiles[_k]._sub.setText(_v)
         except Exception:
             _log.debug("suppressed in _refresh_tile_subs", exc_info=True)
 
@@ -2136,12 +2150,18 @@ class HubPage(QWidget):
             row.addLayout(_team_col(opp_abbr, home))
         panel._body.addLayout(row)
         opp = away if is_home else home
-        venue = QLabel("%s · vs %s" % (
-            "HOME" if is_home else "AWAY", _team_abbr(opp)))
+        venue = QLabel(("HOME · vs %s" % _team_abbr(opp)) if is_home
+                       else ("AWAY · at %s" % _team_abbr(opp)))
         venue.setWordWrap(True)
         venue.setMinimumWidth(0)
         style_text(venue, "accent", 11, 700, extra=f"letter-spacing: 1px; border: 1px solid {TOKENS['accent']}; border-radius: 3px; padding: 2px 8px; background: transparent;")
         panel._body.addWidget(venue)
+        _mu = QLabel("%s at %s — preseason opener" % (
+            _team_abbr(away), _team_abbr(home)))
+        style_text(_mu, "muted", 12, None,
+                   extra="background: transparent;")
+        _mu.setWordWrap(True)
+        panel._body.addWidget(_mu)
         hint = QLabel("Click NEXT GAME for the full schedule ›")
         style_text(hint, "faint", 11, None,
                    extra="background: transparent;")
@@ -2170,7 +2190,8 @@ class HubPage(QWidget):
             panel._body.addWidget(e)
             return
         grid = QGridLayout()
-        grid.setSpacing(1)
+        grid.setHorizontalSpacing(7)
+        grid.setVerticalSpacing(1)
         grid.setContentsMargins(0, 0, 0, 0)
         # Abbreviation-only team column (full name in tooltip): the
         # "BOS  Boston Bruins" cell wrapped to two lines at hub
@@ -2181,7 +2202,7 @@ class HubPage(QWidget):
             l = QLabel(h)
             l.setObjectName("hub-stand-cell")
             l.setWordWrap(False)
-            l.setMinimumHeight(17)
+            l.setMinimumHeight(15)
             style_text(l, "faint", 11, None, extra="letter-spacing: 1px; background: transparent;")
             l.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
             grid.addWidget(l, 0, j)
@@ -2203,20 +2224,24 @@ class HubPage(QWidget):
                 # Minimum row height: without it the panels grid
                 # squeezed 9 rows into the neighbouring panels'
                 # height and rows overlapped (screenshot).
-                lab.setMinimumHeight(17)
+                lab.setMinimumHeight(15)
                 if j == 1:
                     lab.setToolTip(tn)
                 st = f"font-size: 12px; color: {TOKENS["text"]}; padding: 1px 4px;" \
                      " background: transparent;"
                 if me:
                     st = f"font-size: 12px; color: {TOKENS["text_strong"]}; padding: 1px 4px;" \
-                         " background: %s; font-weight: 700;" % wash
+                         " background: %s; font-weight: 700;" % (
+                             wash if j == 1 else "transparent")
                 if j in (1, 6):
                     st += " font-weight: 800;"
                 lab.setStyleSheet(st)
                 lab.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
                 grid.addWidget(lab, i + 1, j)
-        grid.setColumnStretch(1, 1)
+        for _j in range(7):
+            grid.setColumnStretch(_j, 1)
+        for _j, _w in enumerate((16, 44, 30, 22, 22, 34, 36)):
+            grid.setColumnMinimumWidth(_j, _w)
         panel._body.addLayout(grid)
 
     def _compact_panel(self, panel, compact):
@@ -2320,7 +2345,7 @@ class HubPage(QWidget):
                             _pos(p)),
                         "%d OVR%s" % (
                             _ovr(p),
-                            " · %s" % age if age else "")))
+                            " · age %s" % age if age else "")))
                 return
             panel._head.setText("TEAM LEADERS")
             self._compact_panel(panel, False)
@@ -3084,6 +3109,15 @@ class MainWindow(QMainWindow):
             self.hub.refresh(self.game)
         except Exception:
             _log.debug("suppressed in __init__", exc_info=True)
+        # Launch ALWAYS lands on the approved main menu (Continue
+        # when a career is loaded). Root cause of hub-no-career
+        # footage: stack defaulted to hub (first widget added) and
+        # only run() routed to main_menu, so any direct MainWindow
+        # construction / filming rig opened the empty hub banner.
+        try:
+            self.show_screen("main_menu")
+        except Exception:
+            _log.debug("suppressed main_menu launch", exc_info=True)
 
     def closeEvent(self, event):
         try:
@@ -5076,9 +5110,8 @@ def run(game=None, app=None, splash=None):
             splash.deleteLater()
         except Exception:
             _log.debug("suppressed in run", exc_info=True)
-    # Show setup wizard if no game OR game has no career started yet
-    # (fresh GameManager from launcher has user_team=None -- V-A1 fix)
-    if game is None or getattr(game, "user_team", None) is None:
+    # Launch lands on main menu always (Continue if career loaded).
+    if True:
         try:
             window.show_screen("main_menu")
         except Exception as e:
