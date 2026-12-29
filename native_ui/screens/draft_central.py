@@ -25,7 +25,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import (BaseScreen, clear_layout, pos_pill, pill_label,
+                   ovr_pill)
 
 from native_ui.safe import safe_call
 from native_ui.theme import style_text
@@ -43,7 +44,8 @@ class DraftCentralScreen(BaseScreen):
         # Header: kicker + tagline + quick nav buttons (Tkinter: action bar).
         head = QHBoxLayout()
         title_box = QVBoxLayout()
-        kicker = QLabel("PUCK DYNASTY · EVENT DAY")
+        self._kicker = QLabel("PUCK DYNASTY · DRAFT PREVIEW")
+        kicker = self._kicker
         style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
         title_box.addWidget(kicker)
         self._tagline = QLabel("DRAFT DAY CENTRAL")
@@ -68,13 +70,32 @@ class DraftCentralScreen(BaseScreen):
 
         # Empty state (only meaningful around draft week / live draft).
         self._empty = QLabel(
-            "No draft day today.\n"
-            "The entry draft runs June 23-25 — check the calendar.")
+            "Preseason draft preview — this is not draft day.\n"
+            "The entry draft runs June 23-25; until then this is your "
+            "needs board and the class to scout.")
         self._empty.setAlignment(Qt.AlignCenter)
         self._empty.setWordWrap(True)
         style_text(self._empty, "muted", 16)
         self._empty.setVisible(False)
-        self._layout.addWidget(self._empty, 1)
+        self._empty.setMaximumHeight(64)
+        self._layout.addWidget(self._empty)
+        from .base import empty_state_panels
+        self._empty_panels = empty_state_panels(
+            self.game, "Until draft day, your needs board:",
+            context="draft_central")
+        self._empty_panels.setVisible(False)
+        # Natural height, not stretched: footage panels were 60%
+        # void under four rows.
+        self._empty_panels.setMaximumHeight(340)
+        self._layout.addWidget(self._empty_panels, 0)
+        # Second honest board row so the preview fills the screen
+        # instead of one panel row over a void (footage cycle4).
+        self._empty_panels2 = empty_state_panels(
+            self.game, "The club around the pick:", context="manager")
+        self._empty_panels2.setVisible(False)
+        self._empty_panels2.setMaximumHeight(340)
+        self._layout.addWidget(self._empty_panels2, 0)
+        self._layout.addStretch(1)
 
         # Three-column hub (Tkinter: left/center/right).
         self._cols = QSplitter(Qt.Horizontal)
@@ -236,12 +257,9 @@ class DraftCentralScreen(BaseScreen):
                 return True
         except Exception:
             pass
-        try:
-            from .draft import available_prospects
-            if available_prospects(self.game):
-                return True
-        except Exception:
-            pass
+        # A generated prospect class existing in September does NOT
+        # make it draft day (footage: fake EVENT DAY hub all
+        # preseason). Only a live session or draft week counts.
         # Draft week fallback (Tkinter: is_draft_day June 23-25, buzz
         # window June 20-25).
         try:
@@ -314,20 +332,24 @@ class DraftCentralScreen(BaseScreen):
         except Exception:
             lines = []
         if not lines:
-            lines = ["The draft floor is buzzing. Picks will appear here "
-                     "live,",
-                     "selection by selection, as the night unfolds.",
-                     "",
-                     "Open the Draft Board to run your war room."]
+            # Board, not buzz: the wire duplicated the buzz ticker
+            # (buzz = board). Show who picks next instead.
+            lines = ["No picks made yet. Next on the board:"]
             try:
-                from .draft import buzz_items
-                for item in (buzz_items(self.game) or [])[:4]:
-                    text = item.get("text") if isinstance(item, dict) \
-                        else str(item)
-                    if text:
-                        lines.append(f"BUZZ: {text}")
+                from .draft import get_draft_state
+                st = get_draft_state(self.game) or {}
+                for b in [b for b in (st.get("board") or [])
+                          if not b.get("made")][:8]:
+                    lines.append(
+                        f"Pick #{b.get('overall')}: "
+                        f"{b.get('owner') or b.get('team') or '?'}")
+                ups = st.get("user_picks") or []
+                if ups:
+                    lines.append(f"Your next pick: #{ups[0]}")
             except Exception:
                 pass
+            if len(lines) == 1:
+                lines.append("Open the Draft Board to run your war room.")
         return lines
 
     def _deals_lines(self):
@@ -363,7 +385,17 @@ class DraftCentralScreen(BaseScreen):
     def refresh(self):
         active = self._draft_active()
         self._empty.setVisible(not active)
+        if hasattr(self, "_empty_panels"):
+            self._empty_panels.setVisible(not active)
+        if hasattr(self, "_empty_panels2"):
+            self._empty_panels2.setVisible(not active)
         self._cols.setVisible(active)
+        self._kicker.setText("PUCK DYNASTY · EVENT DAY" if active
+                             else "PUCK DYNASTY · DRAFT PREVIEW")
+        self._btn_trade.setEnabled(active)
+        self._btn_trade.setToolTip(
+            "Open the Trade Center to shop this pick" if active else
+            "Pick trading opens on draft day")
         if active:
             self._tagline.setText(
                 "Seven rounds. 224 picks. One future. Follow every "
@@ -376,7 +408,9 @@ class DraftCentralScreen(BaseScreen):
             if not self._timer.isActive():
                 self._timer.start()
         else:
-            self._tagline.setText("DRAFT DAY CENTRAL")
+            self._tagline.setText(
+                "DRAFT PREVIEW — needs, holes and the class to scout "
+                "until June 23-25.")
             self._timer.stop()
 
     # ------------------------------------------------------------------
@@ -415,15 +449,15 @@ class DraftCentralScreen(BaseScreen):
             style_text(name, None, 14, "bold")
             name.setWordWrap(True)
             top.addWidget(name, 1)
-            meta = QLabel(f"{p.get('position') or '?'} · "
-                          f"Age {p.get('age') or '?'} · "
-                          f"OVR {p.get('overall') or '?'}")
+            top.addWidget(pos_pill(p.get("position") or "?"))
+            meta = QLabel(f"Age {p.get('age') or '?'} · "
+                          f"OVR {p.get('ovr_text') or '?'} (scout est.)")
             style_text(meta, "muted", 12)
             top.addWidget(meta)
             fl.addLayout(top)
 
             mid = QHBoxLayout()
-            pot = QLabel(f"POT {p.get('potential') or '—'}")
+            pot = QLabel(f"POT {p.get('pot_text') or p.get('potential') or '—'}")
             style_text(pot, "accent_light", 12, "bold")
             mid.addWidget(pot)
             fl.addLayout(mid)

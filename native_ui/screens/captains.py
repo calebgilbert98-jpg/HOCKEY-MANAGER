@@ -13,7 +13,11 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, SortItem
+from .base import (BaseScreen, SortItem, make_table, player_pos,
+                   decorate_player_row, pot_text, morale_text, health_text,
+                   avatar_icon, pos_pill, pill_label, ovr_pill, tier_label,
+                   form_text)
+from .fog_display import leadership_word
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -34,14 +38,22 @@ class CaptainsScreen(BaseScreen):
             letter_lbl = QLabel(letter)
             style_text(letter_lbl, "accent", 36, 800)
             letter_lbl.setAlignment(Qt.AlignCenter)
-            name_lbl = QLabel("—")
+            face_lbl = QLabel()
+            face_lbl.setAlignment(Qt.AlignCenter)
+            name_lbl = QLabel("Vacant")
             style_text(name_lbl, "text_strong", 15, 700)
             name_lbl.setAlignment(Qt.AlignCenter)
             name_lbl.setWordWrap(True)
+            meta_lbl = QLabel("pick below")
+            style_text(meta_lbl, "muted", 12)
+            meta_lbl.setAlignment(Qt.AlignCenter)
+            meta_lbl.setWordWrap(True)
             layout.addWidget(letter_lbl)
+            layout.addWidget(face_lbl)
             layout.addWidget(name_lbl)
+            layout.addWidget(meta_lbl)
             cur_row.addWidget(frame, 1)
-            self._current_slots[slot_id] = name_lbl
+            self._current_slots[slot_id] = (name_lbl, face_lbl, meta_lbl)
         self._layout.addLayout(cur_row)
 
         # Picker
@@ -60,7 +72,7 @@ class CaptainsScreen(BaseScreen):
             lab = QLabel(label)
             style_text(lab, "muted", 13)
             combo = QComboBox()
-            combo.setMinimumWidth(220)
+            combo.setMinimumWidth(150)
             wrap_layout.addWidget(lab)
             wrap_layout.addWidget(combo)
             picker.addWidget(wrap)
@@ -84,22 +96,20 @@ class CaptainsScreen(BaseScreen):
         cand_head = QLabel("CANDIDATES")
         cand_head.setObjectName("section-header")
         self._layout.addWidget(cand_head)
-        note = QLabel("Ranked by leadership, then overall. "
-                      "Goaltenders cannot wear a letter (NHL Rule 6.1).")
+        note = QLabel("Ranked by leadership, then overall. Click a "
+                      "candidate to fill the first vacant letter. "
+                      "Goaltenders (NHL Rule 6.1) and injured players "
+                      "are excluded.")
+        note.setWordWrap(True)
         style_text(note, "muted", 13)
         self._layout.addWidget(note)
 
-        self._cand_table = QTableWidget()
-        self._cand_table.setColumnCount(4)
-        self._cand_table.setHorizontalHeaderLabels(
-            ["PLAYER", "POS", "OVR", "LEADERSHIP"])
-        self._cand_table.verticalHeader().setVisible(False)
-        self._cand_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._cand_table.setSelectionBehavior(QTableWidget.SelectRows)
-        self._cand_table.setSortingEnabled(True)
-        header = self._cand_table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.Stretch)
+        self._cand_table = make_table(
+            ["PLAYER", "POS", "AGE", "OVR", "POT", "LEADERSHIP",
+             "FORM", "MORALE", "HEALTH", "CAP HIT"],
+            [248, 56, 48, 64, 96, 112, 72, 96, 96, 92])
         self._cand_table.setMinimumHeight(200)
+        self._cand_table.cellClicked.connect(self._on_candidate_click)
         self._layout.addWidget(self._cand_table, 1)
 
     # --- game access -------------------------------------------------------
@@ -142,24 +152,19 @@ class CaptainsScreen(BaseScreen):
                 return 50
 
     @staticmethod
+    def _cap_str(p):
+        c = getattr(p, "contract", None)
+        v = float(getattr(c, "cap_hit", 0) or getattr(c, "salary", 0) or 0)
+        return f"${v / 1e6:.2f}M" if v else "—"
+
+    @staticmethod
     def _is_goalie(p):
-        """NHL Rule 6.1: goaltenders cannot wear a letter. Mirrors
-        GameManager._cap_letter_is_goalie (primary_position == GOALIE)
-        plus the string shapes other UI code accepts."""
-        pos = getattr(p, "primary_position", None)
-        if pos is None:
-            pos = getattr(p, "position", None)
-        val = getattr(pos, "value", None)
-        if val is None:
-            val = getattr(pos, "name", None)
-        if val is None:
-            val = pos
-        return str(val or "").strip().upper() in ("G", "GOALIE", "GOALTENDER")
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(p)
 
     @staticmethod
     def _pos_str(p):
-        pos = getattr(p, "position", getattr(p, "primary_position", "?"))
-        return getattr(pos, "value", str(pos))
+        return player_pos(p)
 
     # --- refresh -----------------------------------------------------------
     def refresh(self):
@@ -178,9 +183,22 @@ class CaptainsScreen(BaseScreen):
             cur["a1"] = alts[0]
         if len(alts) > 1:
             cur["a2"] = alts[1]
-        for slot_id, name_lbl in self._current_slots.items():
+        for slot_id, (name_lbl, face_lbl, meta_lbl) in \
+                self._current_slots.items():
             p = cur[slot_id]
-            name_lbl.setText(getattr(p, "full_name", "—") if p else "—")
+            if p is None:
+                name_lbl.setText("Vacant")
+                face_lbl.clear()
+                meta_lbl.setText("pick below — not pre-filled")
+            else:
+                name_lbl.setText(getattr(p, "full_name", "—"))
+                face_lbl.setPixmap(avatar_icon(p, size=40).pixmap(40, 40))
+                hlabel, ok = health_text(p)
+                meta_lbl.setText(
+                    f"{player_pos(p)} · Age {getattr(p, 'age', '?')} · "
+                    f"{self._overall(p)} OVR {tier_label(self._overall(p))} · "
+                    f"Leadership {leadership_word(self._leadership(p))}"
+                    + ("" if ok else f" · ⚠ {hlabel}"))
 
         # Dropdowns (leadership-sorted, current holders preselected).
         # Beta22 footage: the prefilled Alternate was the goalie and
@@ -188,8 +206,11 @@ class CaptainsScreen(BaseScreen):
         # are not letter-eligible, so they are not picker candidates
         # at all; defaults are three DISTINCT eligible skaters even
         # when some slots already have (valid or invalid) holders.
+        # Injured players are not candidates: a letter on IR helps
+        # nobody and the old picker happily pre-filled one.
         ordered = sorted(
-            (p for p in roster if not self._is_goalie(p)),
+            (p for p in roster if not self._is_goalie(p)
+             and health_text(p)[1]),
             key=lambda p: (-self._leadership(p),
                            -self._overall(p),
                            getattr(p, "full_name", "") or ""))
@@ -197,47 +218,86 @@ class CaptainsScreen(BaseScreen):
         for slot_id, combo in self._combos.items():
             combo.blockSignals(True)
             combo.clear()
+            # Cards and picker must agree: a vacant letter stays
+            # vacant in the picker (the old build pre-filled the
+            # top candidate, so it looked set while cards said —).
+            combo.addItem("— vacant —", None)
             for p in ordered:
                 label = getattr(p, "full_name", "?") or "?"
                 letter = (getattr(p, "captaincy", "") or "").strip()
                 if letter in ("C", "A"):
                     label = f"{label} ({letter})"
+                label += (f" · {player_pos(p)} · {self._overall(p)} OVR"
+                          f" · LDR {leadership_word(self._leadership(p))}")
                 combo.addItem(label, p)
-            pick = None
             holder = cur[slot_id]
-            if (holder is not None and not self._is_goalie(holder)
+            if (holder is not None and holder in ordered
                     and id(holder) not in used):
-                pick = holder
+                used.add(id(holder))
+                combo.setCurrentIndex(ordered.index(holder) + 1)
             else:
-                for p in ordered:
-                    if id(p) not in used:
-                        pick = p
-                        break
-            if pick is not None:
-                used.add(id(pick))
-                combo.setCurrentIndex(ordered.index(pick))
+                combo.setCurrentIndex(0)
             combo.blockSignals(False)
 
         # Candidate table
+        team = self._team()
         self._cand_table.setSortingEnabled(False)
         self._cand_table.setRowCount(len(ordered))
         for row, p in enumerate(ordered):
             vals = [
                 getattr(p, "full_name", "?") or "?",
                 self._pos_str(p),
+                str(getattr(p, "age", "?")),
                 str(self._overall(p)),
-                str(self._leadership(p)),
+                pot_text(p, team=team)[0],
+                leadership_word(self._leadership(p)),
+                form_text(p)[0],
+                morale_text(p)[0],
+                ("✚ " if health_text(p)[1] else "⚠ ") + health_text(p)[0],
+                self._cap_str(p),
             ]
             for col, val in enumerate(vals):
                 item = SortItem(val)
-                if col >= 2:
+                if col == 5:
+                    # Band rank only -- exact leadership stays fogged.
+                    item._sort_key = ("Quiet", "Average", "Solid",
+                                      "Strong", "Elite").index(val)
+                    item.setData(Qt.UserRole, item._sort_key)
+                    item.setToolTip(
+                        "Leadership band (Elite 85+ · Strong 75+ · "
+                        "Solid 65+ · Average 50+ · Quiet below) — "
+                        "exact rating is not shown.")
+                elif col >= 2:
                     try:
                         item._sort_key = int(val); item.setData(Qt.UserRole, item._sort_key)
                     except (ValueError, TypeError):
                         pass
                 self._cand_table.setItem(row, col, item)
+            self._cand_table.item(row, 0).setData(Qt.UserRole + 1, p)
+            decorate_player_row(self._cand_table, row, p, 0, 1, 3)
         self._cand_table.setSortingEnabled(True)
-        self._cand_table.sortByColumn(3, Qt.DescendingOrder)
+        self._cand_table.sortByColumn(5, Qt.DescendingOrder)
+
+    def _on_candidate_click(self, row, _col):
+        item = self._cand_table.item(row, 0)
+        p = item.data(Qt.UserRole + 1) if item else None
+        if p is None:
+            return
+        chosen = {id(c.currentData()) for c in self._combos.values()
+                  if c.currentData() is not None}
+        if id(p) in chosen:
+            return
+        for combo in self._combos.values():
+            if combo.currentData() is None:
+                idx = combo.findData(p)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+                    self._status.setText(
+                        f"{getattr(p, 'full_name', '?')} slotted — "
+                        "press Set captains to confirm.")
+                return
+        self._status.setText("All letters filled — clear one in the "
+                             "pickers first.")
 
     # --- save ---------------------------------------------------------------
     def _validate_pick(self, cap, a1, a2):
@@ -249,6 +309,10 @@ class CaptainsScreen(BaseScreen):
         }
         if not cap or not a1 or not a2:
             return "Select a player for the C and both As."
+        for p in (cap, a1, a2):
+            if not health_text(p)[1]:
+                return (f"{getattr(p, 'full_name', '?')} is injured — "
+                        "pick a healthy letter-wearer.")
         if cap is a1 or cap is a2:
             return ("One player cannot wear both the C and an A — "
                     "pick a different alternate.")

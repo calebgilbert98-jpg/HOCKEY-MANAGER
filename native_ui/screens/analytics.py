@@ -723,7 +723,8 @@ class AnalyticsScreen(BaseScreen):
                 self.game,
                 "Play a game and the hub will light up — shot/xG "
                 "maps, momentum and line trends per game. "
-                "Club at a glance:", _data=self._empty_data))
+                "Preseason projection until then:",
+                context="analytics"))
             layout.addStretch()
         else:
             render = (lambda: self._render_shots(self._rec, self._rec_name),

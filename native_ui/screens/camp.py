@@ -18,12 +18,87 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, SortItem
+from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
+                   people_panel, bar_panel, make_panel, team_accent)
 from native_ui.theme import style_text
 
 # Training camp window (training_camp.py CAMP_START=(9,12), runs Sep 12-30).
 CAMP_LABEL = "Sep 12 – 30"
 ROSTER_LIMIT = 23
+
+# --- camp picture (real roster data, no invented results) -------------
+# NHL roster spots per group on a 23-man roster; locks sit safely above
+# the cut line on paper, the bubble fights for the last spots.
+GROUP_SPOTS = {"F": 14, "D": 7, "G": 2}
+GROUP_LOCKS = {"F": 11, "D": 5, "G": 1}
+GROUP_BUBBLE = {"F": 7, "D": 5, "G": 3}
+GROUP_LABELS = {"F": "Forwards", "D": "Defence", "G": "Goalies"}
+
+
+def _ovr(player):
+    try:
+        fn = getattr(player, "overall_rating", None)
+        if callable(fn) and fn():
+            return int(fn())
+    except Exception:
+        pass
+    try:
+        return int(getattr(player, "overall", 0) or 0)
+    except Exception:
+        return 0
+
+
+def _group_of(player):
+    from .base import player_pos
+    pos = player_pos(player)
+    if pos == "G":
+        return "G"
+    if pos in ("LD", "RD", "D"):
+        return "D"
+    return "F"
+
+
+def camp_pool(team):
+    """[(player, pool_label)] NHL + AHL + prospects, deduped by id."""
+    out, seen = [], set()
+    for attr, label in (("roster", "NHL"), ("ahl_roster", "AHL"),
+                        ("prospects", "Prospect")):
+        for pl in (getattr(team, attr, None) or []):
+            pid = str(getattr(pl, "id", id(pl)))
+            if pid in seen:
+                continue
+            seen.add(pid)
+            out.append((pl, label))
+    return out
+
+
+def camp_picture(team):
+    """Locks / bubble / outside per position group, sorted by OVR.
+
+    Pure read of the real pool -- a paper depth chart for camp, not a
+    result. Returns {group: {locks, bubble, outside, spots}} plus
+    prospects-to-watch and the goalie list."""
+    pool = camp_pool(team) if team is not None else []
+    groups = {}
+    for g in ("F", "D", "G"):
+        rows = [(pl, lab) for pl, lab in pool if _group_of(pl) == g]
+        rows.sort(key=lambda r: _ovr(r[0]), reverse=True)
+        n_lock, n_bub = GROUP_LOCKS[g], GROUP_BUBBLE[g]
+        groups[g] = {
+            "locks": rows[:n_lock],
+            "bubble": rows[n_lock:n_lock + n_bub],
+            "outside": rows[n_lock + n_bub:],
+            "spots": GROUP_SPOTS[g],
+            "total": len(rows),
+        }
+    young = [(pl, lab) for pl, lab in pool
+             if int(getattr(pl, "age", 99) or 99) <= 23]
+    young.sort(key=lambda r: (int(getattr(r[0], "potential", 0) or 0),
+                              _ovr(r[0])), reverse=True)
+    return {"groups": groups, "prospects": young[:6],
+            "goalies": groups["G"]["locks"] + groups["G"]["bubble"]
+            + groups["G"]["outside"],
+            "pool_size": len(pool)}
 
 
 class CampScreen(BaseScreen):
@@ -37,15 +112,8 @@ class CampScreen(BaseScreen):
         tl_layout = QVBoxLayout(timeline_page)
         tl_layout.setContentsMargins(0, 8, 0, 0)
 
-        window_lbl = QLabel(f"Camp window: {CAMP_LABEL}")
-        style_text(window_lbl, "muted", 13)
-        tl_layout.addWidget(window_lbl)
-
-        self._note = QLabel("")
-        style_text(self._note, "text_soft", 14)
-        self._note.setWordWrap(True)
-        tl_layout.addWidget(self._note)
-
+        # Hero inside the battle board carries window/roster story;
+        # no plain-text preamble above it (soul pass).
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._timeline = QWidget()
@@ -220,31 +288,163 @@ class CampScreen(BaseScreen):
 
     def _refresh_timeline(self):
         stories = self._stories()
-        roster_size = self._roster_size()
-
-        # Client-side over-23-man warning (mirrors camp.js renderCamp).
-        over = (" — camp invites have the roster over the 23-man limit, "
-                "so cut/waiver decisions are pending"
-                if roster_size > ROSTER_LIMIT else "")
-        self._note.setText(
-            f"Camp ran {CAMP_LABEL} and its storylines are below. "
-            f"{roster_size} players are currently on the roster{over}.")
-
         self._clear_timeline()
+        # Battle board from the real pool fills the tab before (and
+        # after) any storyline exists -- paper depth chart, labelled.
+        self._timeline_layout.addWidget(self._battle_board())
         if stories:
+            head = QLabel("CAMP STORYLINES")
+            head.setObjectName("section-header")
+            self._timeline_layout.addWidget(head)
             for date_str, text in stories:
                 self._timeline_layout.addWidget(
                     self._story_card(date_str, text))
         else:
-            empty = QLabel(
-                "No camp report yet\n\n"
-                "Training camp runs Sep 12–30 during new-season setup. "
-                "Start or load a season that went through camp to see "
-                "the storylines here.")
-            style_text(empty, "faint", 14, 700)
-            empty.setAlignment(Qt.AlignCenter)
-            empty.setWordWrap(True)
-            self._timeline_layout.addWidget(empty)
+            note = QLabel(
+                "No camp storylines yet — scrimmage reports land here "
+                "as camp days are played (see Camp Ratings / "
+                "Scrimmages tabs). The battles above are the paper "
+                "depth chart going in, not results.")
+            style_text(note, "muted", 13)
+            note.setWordWrap(True)
+            self._timeline_layout.addWidget(note)
+
+
+    # --- battle board (soul: hero + people-rows + bars) ----------------
+    def _colours(self, team):
+        try:
+            from native_ui.team_colors import colors
+            return colors(getattr(team, "team_name", "") or "")
+        except Exception:
+            return None
+
+    def _open_player(self, player):
+        try:
+            self.main_window.show_player(player)
+        except Exception:
+            pass
+
+    def _people(self, title, entries, accent, colours, team, empty):
+        return people_panel(title, entries, accent=accent,
+                            team_colours=colours, team=team,
+                            on_click=self._open_player, empty=empty)
+
+    def _battle_board(self):
+        team = self._team()
+        pic = camp_picture(team)
+        accent = team_accent(self.game)
+        colours = self._colours(team)
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        if pic["pool_size"] == 0:
+            lay.addWidget(soul_hero(
+                "Training Camp Battles",
+                f"Camp window {CAMP_LABEL} — no roster loaded yet. "
+                "Start or load a career to see who is fighting for "
+                "the 23 NHL spots.",
+                [("In camp", 0), ("NHL spots", ROSTER_LIMIT),
+                 ("Camp window", CAMP_LABEL)], accent))
+            return host
+        locks = sum(len(pic["groups"][g]["locks"]) for g in ("F", "D", "G"))
+        bubble = sum(len(pic["groups"][g]["bubble"])
+                     for g in ("F", "D", "G"))
+        roster_size = self._roster_size()
+        over = (f" Camp invites have the roster {roster_size - ROSTER_LIMIT} "
+                "over the 23-man limit — cut/waiver decisions pending."
+                if roster_size > ROSTER_LIMIT else "")
+        tname = getattr(team, "team_name", "") or "Your club"
+        lay.addWidget(soul_hero(
+            f"{tname} — Training Camp Battles",
+            f"{CAMP_LABEL} · {pic['pool_size']} in camp for "
+            f"{ROSTER_LIMIT} NHL spots. Locks are safe on paper; the "
+            f"bubble fights for the last spots.{over}",
+            [("In camp", pic["pool_size"]), ("NHL spots", ROSTER_LIMIT),
+             ("Locks", locks), ("On the bubble", bubble),
+             ("Roster now", f"{roster_size}/{ROSTER_LIMIT}")], accent))
+        lay.addWidget(bar_panel(
+            "Locks vs bubble",
+            [(GROUP_LABELS[g], len(pic["groups"][g]["locks"]),
+              pic["groups"][g]["spots"],
+              f"{len(pic['groups'][g]['locks'])} locks · "
+              f"{len(pic['groups'][g]['bubble'])} bubble · "
+              f"{pic['groups'][g]['spots'] - len(pic['groups'][g]['locks'])} "
+              f"of {pic['groups'][g]['spots']} spots open")
+             for g in ("F", "D", "G")], accent))
+
+        # Single column: people-rows (face/#/pos/archetype/form/
+        # morale/health/badge) overflow a half-width panel and
+        # h-scroll the page (footage check 1280px). Bubble first --
+        # that is the fight; locks below for reference.
+        for g in ("F", "D"):
+            d = pic["groups"][g]
+            lay.addWidget(self._people(
+                f"Camp battles — {GROUP_LABELS[g]} — bubble "
+                f"({d['spots'] - len(d['locks'])} spots left · "
+                f"{len(d['outside'])} outside)",
+                [(pl, f"BUBBLE·{pool}") for pl, pool in d["bubble"]],
+                accent, colours, team,
+                "Nobody on the bubble."))
+        roles = ["STARTER", "BACKUP", "THIRD", "FOURTH"]
+        lay.addWidget(self._people(
+            "Goalie battle — 2 NHL spots",
+            [(pl, roles[i] if i < len(roles) else f"OUTSIDE·{pool}")
+             for i, (pl, pool) in enumerate(pic["goalies"])],
+            accent, colours, team, "No goalies in camp."))
+        lay.addWidget(self._people(
+            "Prospects to watch (age 23 & under)",
+            [(pl, f"{pool}·{getattr(pl, 'age', '?')}")
+             for pl, pool in pic["prospects"]],
+            accent, colours, team,
+            "No players 23 or under in camp."))
+        for g in ("F", "D"):
+            d = pic["groups"][g]
+            lay.addWidget(self._people(
+                f"Camp battles — {GROUP_LABELS[g]} — locks "
+                f"({len(d['locks'])} of {d['spots']} spots)",
+                [(pl, f"LOCK·{pool}") for pl, pool in d["locks"]],
+                accent, colours, team,
+                "No locks on paper yet."))
+        lay.addWidget(make_panel(
+            "Dates & next steps",
+            [(line, "") for line in self._next_steps_lines()], accent))
+        return host
+
+    def _next_steps_lines(self):
+        lines = [f"Camp window: {CAMP_LABEL}"]
+        cur = getattr(self.game, "current_date", None)
+        try:
+            from datetime import date as _date
+            if cur is not None:
+                start = _date(cur.year, 9, 12)
+                end = _date(cur.year, 9, 30)
+                if cur < start:
+                    lines.append(f"Opens in {(start - cur).days} "
+                                 f"day(s) — today is {cur:%b %d}.")
+                elif cur <= end:
+                    lines.append(f"Camp is on: day "
+                                 f"{(cur - start).days + 1} of 19, "
+                                 f"{(end - cur).days} day(s) left.")
+                else:
+                    lines.append("Camp has closed for this season.")
+        except Exception:
+            pass
+        over = self._roster_size() - ROSTER_LIMIT
+        if over > 0:
+            lines.append(f"Roster is {over} over the {ROSTER_LIMIT}-man "
+                         "limit — cuts/waivers due before opening night.")
+        else:
+            lines.append(f"Roster at {self._roster_size()}/"
+                         f"{ROSTER_LIMIT} — bubble players are fighting "
+                         "to take a spot, not just fill one.")
+        lines += [
+            "Scrimmage ratings: Camp Ratings tab; Red vs White "
+            "results: Scrimmages tab.",
+            "Cuts follow in early October: waiver-exempt players "
+            "demote freely, others must clear waivers (Waivers screen).",
+        ]
+        return lines
 
     # --- ratings tab ------------------------------------------------------
     def _note_for(self, player, ratings, avg, standout):
@@ -269,9 +469,8 @@ class CampScreen(BaseScreen):
             return "--"
 
     def _pos_str(self, player):
-        pos = getattr(player, "primary_position", None) or getattr(
-            player, "position", "")
-        return getattr(pos, "name", str(pos) or "")
+        from .base import player_pos
+        return player_pos(player)
 
     def _refresh_ratings(self):
         rows = self._camp_rows()
@@ -295,7 +494,7 @@ class CampScreen(BaseScreen):
             status = ""
         self._ratings_status.setText(status)
 
-        cols = (["Player", "Age", "Pos", "Tier"]
+        cols = (["Player", "Age", "Pos", "Archetype", "Tier"]
                 + [f"S{i + 1}" for i in range(n_games)]
                 + ["Avg", "Cond", "Note"])
         table = self._ratings_table
@@ -308,10 +507,12 @@ class CampScreen(BaseScreen):
         if rows:
             for row, (p, ratings, avg, standout) in enumerate(rows):
                 self._ratings_players.append(p)
+                from .fog_display import archetype_label
                 vals = [
                     str(getattr(p, "full_name", "?")),
                     str(getattr(p, "age", "?")),
                     self._pos_str(p),
+                    archetype_label(p),
                     self._tier_label(p),
                 ]
                 for i in range(n_games):
@@ -331,7 +532,7 @@ class CampScreen(BaseScreen):
                     if col == 0:
                         item.setData(Qt.UserRole + 1, p)
                     # Numeric columns sort numerically
-                    if col in (1, 4 + n_games):  # Age, Avg
+                    if col in (1, 5 + n_games):  # Age, Avg
                         try:
                             item._sort_key = float(v)
                             item.setData(Qt.UserRole, item._sort_key)

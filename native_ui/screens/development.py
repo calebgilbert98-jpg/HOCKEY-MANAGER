@@ -24,7 +24,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, cross_link_row
 from ..widgets.attribute_bar import AttributeBar
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -60,6 +60,10 @@ class DevelopmentScreen(BaseScreen):
     # layout
     # ------------------------------------------------------------------
     def _build_body(self):
+        self._layout.addLayout(cross_link_row(self, [
+            ("Practice Center", "practice_center"),
+            ("Offseason programs", "offseason_programs"),
+            ("Season goals", "season_goals")]))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)

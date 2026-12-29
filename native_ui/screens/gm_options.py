@@ -27,7 +27,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, cross_link_row
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -76,6 +76,9 @@ class GMOptionsScreen(BaseScreen):
         sub = QLabel("Executive Management Tools")
         style_text(sub, "muted", 13)
         self._layout.addWidget(sub)
+        self._layout.addLayout(cross_link_row(self, [
+            ("Manager dashboard", "manager"),
+            ("GM Relationships", "gm_relationships")]))
 
         self._build_section("Player Management", [
             ("Player Shortlist", lambda: self._navigate_first(

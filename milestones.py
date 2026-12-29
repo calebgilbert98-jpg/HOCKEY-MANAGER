@@ -45,11 +45,8 @@ WATCH_DEFS = {
 
 
 def _is_goalie(player: Any) -> bool:
-    try:
-        pos = getattr(player, "primary_position", None)
-        return str(getattr(pos, "name", pos or "")).upper() == "GOALIE"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _player_name(player: Any) -> str:

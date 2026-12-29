@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, make_table, player_pos, decorate_player_row
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -57,20 +57,10 @@ class JerseyNumbersScreen(BaseScreen):
         style_text(explainer, "muted", 12)
         self._layout.addWidget(explainer)
 
-        self._table = QTableWidget()
-        self._table.setColumnCount(5)
-        self._table.setHorizontalHeaderLabels(
-            ["#", "C", "Player", "Pos", "OVR"])
-        self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self._table = make_table(
+            ["#", "C", "Player", "Pos", "OVR"],
+            [56, 44, 248, 56, 64])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self._table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self._table.setSortingEnabled(True)
-        self._table.verticalHeader().setVisible(False)
-        header = self._table.horizontalHeader()
-        header.setSectionResizeMode(2, QHeaderView.Stretch)
-        for col, width in ((0, 60), (1, 40), (3, 90), (4, 70)):
-            self._table.setColumnWidth(col, width)
-        self._table.setAlternatingRowColors(True)
         self._table.itemDoubleClicked.connect(self._on_reassign)
         self._layout.addWidget(self._table, 1)
 
@@ -98,7 +88,7 @@ class JerseyNumbersScreen(BaseScreen):
     # ------------------------------------------------------------------
     @staticmethod
     def _pos_str(p):
-        return getattr(getattr(p, "primary_position", None), "name", "?")
+        return player_pos(p)
 
     @staticmethod
     def _ovr(p):
@@ -109,11 +99,8 @@ class JerseyNumbersScreen(BaseScreen):
 
     @staticmethod
     def _is_goalie(p):
-        try:
-            from game_classes import PlayerPosition as _PP
-            return getattr(p, "primary_position", None) == _PP.GOALIE
-        except Exception:
-            return False
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(p)
 
     def refresh(self):
         if self.game is None:
@@ -142,6 +129,7 @@ class JerseyNumbersScreen(BaseScreen):
             items[2].setData(Qt.UserRole + 1, p)
             for col, item in enumerate(items):
                 self._table.setItem(row, col, item)
+            decorate_player_row(self._table, row, p, 2, 3, 4)
         self._table.setSortingEnabled(True)
         # Footer: team's retired numbers, for reference.
         try:

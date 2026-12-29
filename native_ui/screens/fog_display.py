@@ -21,6 +21,20 @@ import re
 
 _logger = logging.getLogger(__name__)
 
+def archetype_label(player):
+    """Prominent, canonical player archetype for roster/lines.
+
+    One source (player_archetypes.get_archetype) so roster, edit-lines
+    cards, overview and picker never disagree. Own-club identity, not
+    a fog leak: archetype is how he plays, visible on the ice.
+    """
+    try:
+        from player_archetypes import get_archetype
+        return str(get_archetype(player) or "—")
+    except Exception:
+        _logger.exception("archetype_label failed")
+        return str(getattr(player, "archetype", "") or "—")
+
 #: Neutral prior centre when the belief machinery itself fails.  The
 #: league median overall is ~73 and the age/status prior centres in
 #: scouting_profiles sit in the high-60s/low-70s; 70 is the planner's
@@ -245,6 +259,7 @@ def unit_title(tab_id):
     return {"line1": "Line 1", "line2": "Line 2", "line3": "Line 3",
             "line4": "Line 4", "pp1": "Power Play 1", "pp2": "Power Play 2",
             "pk1": "Penalty Kill 1", "pk2": "Penalty Kill 2",
+            "goalies": "Goalies",
             "overview": "Overview"}.get(str(tab_id or ""), str(tab_id or ""))
 
 
@@ -252,13 +267,18 @@ def unit_title(tab_id):
 # projected TOI (labelled projection; actual avg_toi wins when it exists)
 # ---------------------------------------------------------------------------
 
-_PROJ_TOI = {  # typical deployment minutes for the slot's situation
-    "LW1": "18:30", "C1": "19:30", "RW1": "18:30",
-    "LW2": "16:30", "C2": "17:30", "RW2": "16:30",
-    "LW3": "14:00", "C3": "15:00", "RW3": "14:00",
-    "LW4": "10:00", "C4": "11:00", "RW4": "10:00",
-    "D1": "24:00", "D2": "23:00", "D3": "20:00", "D4": "19:00",
-    "D5": "16:00", "D6": "15:00", "G1": "60:00", "G2": "0:00",
+# Projected deployment must add up: one man per position is on the
+# ice for the whole 60, so every position column sums to 60:00 and
+# line/pair partners (who play together) carry equal minutes. The
+# old table summed LW 59 / C 63 / LD 60 / RD 57 with pair partners
+# a minute apart -- arithmetic no real deployment can produce.
+_PROJ_TOI = {
+    "LW1": "19:00", "C1": "19:00", "RW1": "19:00",
+    "LW2": "17:00", "C2": "17:00", "RW2": "17:00",
+    "LW3": "14:00", "C3": "14:00", "RW3": "14:00",
+    "LW4": "10:00", "C4": "10:00", "RW4": "10:00",
+    "D1": "24:00", "D2": "24:00", "D3": "20:00", "D4": "20:00",
+    "D5": "16:00", "D6": "16:00", "G1": "60:00", "G2": "0:00",
 }
 _PROJ_TOI_UNIT = {"PP1": "3:30", "PP2": "2:00", "PK1": "2:30", "PK2": "1:30"}
 
@@ -305,15 +325,39 @@ def chemistry(players, situation="ev", team=None):
         return None, "unavailable", "Chemistry read unavailable."
 
 
+# ONE band table for score word, engine hook and bar ticks. The
+# word used 75/62/50/38 while line_chemistry._story_for hooks at
+# 72/58/42, so a 60 read "Ordinary (gelling)" and its why-line
+# called the same unit gelling -- two truths on one strip. Bands
+# now mirror the engine hook thresholds exactly.
+CHEM_BANDS = ((72, "Excellent", "electric"),
+              (58, "Good", "gelling"),
+              (42, "Ordinary", "ordinary"),
+              (0, "Poor", "disjointed"))
+
+
 def chemistry_word(score):
     if score is None:
         return "—"
-    if score >= 75:
-        return "Excellent"
-    if score >= 62:
-        return "Good"
-    if score >= 50:
-        return "Ordinary"
-    if score >= 38:
-        return "Shaky"
+    for floor, word, _hook in CHEM_BANDS:
+        if score >= floor:
+            return word
     return "Poor"
+
+
+def leadership_word(v):
+    """Leadership as a band word, never the exact sealed number
+    (85+ is the engine's elite anchor, captaincy_growth)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return "—"
+    if v >= 85:
+        return "Elite"
+    if v >= 75:
+        return "Strong"
+    if v >= 65:
+        return "Solid"
+    if v >= 50:
+        return "Average"
+    return "Quiet"

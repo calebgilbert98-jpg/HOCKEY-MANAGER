@@ -378,8 +378,8 @@ class MainMenuScreen(BaseScreen):
                 or getattr(self.game, "current_date", None))
         self._card_kicker.setText("CAREER IN PROGRESS")
         self._card_title.setText(
-            f"<span style='background:{c['primary']};"
-            f"color:{c['on_primary']}'>&nbsp;{c['abbr']}&nbsp;</span>"
+            f"<span style='background:#111a2c;"
+            f"color:{c['primary']}'>&nbsp;{c['abbr']}&nbsp;</span>"
             f"&nbsp; {name}")
         bits = [f"Record {w}-{l}-{otl}"]
         if date:
@@ -404,8 +404,9 @@ class MainMenuScreen(BaseScreen):
             f"▸  CONTINUE — {name}  ·  {w}-{l}-{otl}"
             + (f"  ·  {date_txt}" if date_txt else "") + "   [C]")
         self._card_continue.setStyleSheet(
-            f"background:{c['primary']}; color:{c['on_primary']};"
-            f"border:1px solid {c['secondary']}; border-radius:9px;"
+            f"background:#111a2c; color:#ffffff;"
+            f"border:1px solid {c['primary']};"
+            f"border-left:4px solid {c['primary']}; border-radius:9px;"
             "padding:12px 16px; font-size:15px; font-weight:800;"
             "text-align:left;")
         self._card_continue.setVisible(True)

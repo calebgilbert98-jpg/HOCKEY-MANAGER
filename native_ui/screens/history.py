@@ -93,7 +93,7 @@ class HistoryScreen(BaseScreen):
 
     def _empty_label(self, text):
         from .base import empty_state_panels
-        return empty_state_panels(self.game, text)
+        return empty_state_panels(self.game, text, context="history")
 
     # --- champions ------------------------------------------------------
     def _make_champions_page(self):

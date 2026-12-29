@@ -524,11 +524,8 @@ def _game_lines(sim: Any, idx: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _is_goalie(player: Any) -> bool:
-    try:
-        pos = getattr(player, "primary_position", None)
-        return getattr(pos, "name", "") == "GOALIE"
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def log_player_moments(sim: Any, home: Any, away: Any,

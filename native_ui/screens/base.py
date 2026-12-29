@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QPushButton, QComboBox, QLineEdit, QListWidget,
                                QCheckBox, QRadioButton, QSpinBox,
                                QDoubleSpinBox, QSlider, QTabWidget,
-                               QTextEdit, QPlainTextEdit)
+                               QTextEdit, QPlainTextEdit,
+                               QStyledItemDelegate)
 from PySide6.QtCore import Qt, QRect, QSize, QPoint
 from PySide6.QtWidgets import QLayout
 from native_ui.theme import (TOKENS, style_text, TYPE, SPACE,
@@ -251,6 +252,39 @@ def make_button(text, kind="secondary", tooltip=""):
     return btn
 
 
+def make_home_button(screen):
+    """⌂ HOME button: the visible mouse route back to the hub.
+
+    The topbar carries sections/INBOX/SAVE/GAME but no Home, the
+    brand is a plain label, and the GAME menu has no Hub item --
+    the only routes home were Esc (which is really Back: hub only
+    at the history root), the "1" key, or pressing Back repeatedly.
+    Every BaseScreen identity band carries this button; screens
+    with a custom header (player profile) add it via this factory
+    so label/style/behaviour stay single-sourced. Visibility is
+    career-gated by BaseScreen._refresh_home_btn, mirroring the
+    topbar chrome doctrine (no hub-to-nowhere before a career)."""
+    btn = QPushButton("⌂ HOME")
+    btn.setObjectName("home-btn")
+    btn.setToolTip("Back to hub (Home) — shortcut: 1")
+    btn.setAccessibleName("Home (hub)")
+    btn.setCursor(Qt.PointingHandCursor)
+    btn.setStyleSheet(
+        "QPushButton#home-btn {"
+        f" background: {TOKENS['surface']}; color: {TOKENS['text_soft']};"
+        f" border: 1px solid {TOKENS['border_strong']};"
+        " border-radius: 4px; padding: 3px 10px;"
+        " font-size: 12px; font-weight: 800; letter-spacing: 1px; }"
+        "QPushButton#home-btn:hover {"
+        f" border-color: {TOKENS['accent']};"
+        f" color: {TOKENS['text_strong']}; }}"
+        "QPushButton#home-btn:focus {"
+        f" border-color: {TOKENS['accent']}; }}")
+    btn.clicked.connect(lambda _c=False: screen._go_home())
+    btn.setVisible(user_team(getattr(screen, "game", None)) is not None)
+    return btn
+
+
 def apply_table_density(table, row_h=TABLE_ROW_H):
     """Shared table density: row height + no vertical header.
 
@@ -260,6 +294,641 @@ def apply_table_density(table, row_h=TABLE_ROW_H):
     table.verticalHeader().setDefaultSectionSize(int(row_h))
     table.setAlternatingRowColors(True)
     return table
+
+
+# ---- canonical position labels (lane B) ---------------------------------
+# PlayerPosition.CENTER / "LEFT_WING" / "Left Wing" must never reach a
+# table cell: every screen shows LW/C/RW/LD/RD/G (DEFENSE stays "D" --
+# inventing a side would be a lie). One mapper, used everywhere.
+_POS_ABBR = {
+    "CENTER": "C", "CENTRE": "C", "C": "C",
+    "LEFT_WING": "LW", "LEFTWING": "LW", "LW": "LW", "L": "LW",
+    "RIGHT_WING": "RW", "RIGHTWING": "RW", "RW": "RW", "R": "RW",
+    "LEFT_DEFENSE": "LD", "LEFT_DEFENCE": "LD", "LD": "LD",
+    "RIGHT_DEFENSE": "RD", "RIGHT_DEFENCE": "RD", "RD": "RD",
+    "DEFENSE": "D", "DEFENCE": "D", "D": "D",
+    "GOALIE": "G", "GOALTENDER": "G", "G": "G",
+}
+
+
+def pos_abbr(pos):
+    """Enum / enum-name / enum-value / prose -> LW/C/RW/LD/RD/G."""
+    if pos is None:
+        return "?"
+    raw = getattr(pos, "name", None) or getattr(pos, "value", None) or pos
+    key = str(raw).split(".")[-1].strip().upper().replace(" ", "_")
+    key = key.replace("-", "_")
+    return _POS_ABBR.get(key, key[:2] if key else "?")
+
+
+def player_pos(p):
+    return pos_abbr(getattr(p, "primary_position", None)
+                    or getattr(p, "position", None))
+
+
+# ---- shared table layout: kill the giant PLAYER column (lane B) ---------
+# Root cause was BaseScreen._fit_tables stretching the PLAYER/TEAM/NAME
+# column to swallow ALL slack (900px name, 52px POS), copied by screens
+# that set Stretch on column 0 / every column. Roster already proved the
+# fix (PLAYER ~248 capped, slack spread over flex columns); this is that
+# pattern as the shared component. Name columns are capped, slack is
+# distributed proportionally, and genuinely flexible prose columns
+# (Goal/Progress/Detail/...) may take a larger share -- never all of it.
+_NAME_HEADERS = ("PLAYER", "NAME", "TEAM", "CLUB", "PROSPECT", "GOALIE")
+# Short-word columns (POT/MORALE/LEADERSHIP/HEALTH/TIER/FORM) are NOT
+# flex: footage showed "B 80-84" centred in a 330px POT column.
+_FLEX_HEADERS = ("GOAL", "PROGRESS", "DETAIL", "FOCUS", "STATUS", "ROLE",
+                 "NOTE", "NOTES", "DESCRIPTION", "RESPONSE",
+                 "ENGAGEMENT", "HAPPINESS", "INTENSITY", "TERM")
+_HEADER_WIDTHS = {
+    "POS": 52, "AGE": 48, "OVR": 56, "#": 48, "C": 40, "GP": 48,
+    "G": 44, "A": 44, "PTS": 52, "CAP HIT": 96, "SALARY": 96,
+    "COND": 62, "ENERGY": 72, "RISK": 62, "LAST TOI": 76,
+    "POT": 96, "LEADERSHIP": 112, "MORALE": 96, "FORM": 72,
+    "HEALTH": 96, "TIER": 72,
+}
+NAME_COL_MAX = 248
+
+
+def _is_name_header(label):
+    u = str(label or "").upper().strip()
+    return any(u == h or u.startswith(h + " ") for h in _NAME_HEADERS)
+
+
+def default_column_width(label):
+    u = str(label or "").upper().strip()
+    if _is_name_header(u):
+        return 232
+    if u in _HEADER_WIDTHS:
+        return _HEADER_WIDTHS[u]
+    if any(u.startswith(h) for h in _FLEX_HEADERS):
+        return 132
+    return 104
+
+
+def distribute_column_widths(widths, headers, viewport):
+    """Pure: fit `widths` into `viewport`, capping name columns.
+
+    Slack spreads proportionally (flex prose columns weighted 2x);
+    overflow shrinks name columns first, then everything to a floor.
+    Returns a new list summing to ~viewport (or the caps' sum)."""
+    widths = [max(36, int(w or default_column_width(h)))
+              for w, h in zip(widths, headers)]
+    if viewport is None or viewport < 200 or not widths:
+        return widths
+    caps = []
+    for h in headers:
+        u = str(h or "").upper().strip()
+        if _is_name_header(u):
+            caps.append(NAME_COL_MAX)
+        elif any(u.startswith(f) for f in _FLEX_HEADERS):
+            caps.append(180)
+        elif u in _HEADER_WIDTHS:
+            caps.append(_HEADER_WIDTHS[u] + 20)
+        else:
+            caps.append(180)
+    widths = [min(w, c) for w, c in zip(widths, caps)]
+    total = sum(widths)
+    if total < viewport:
+        slack = viewport - total
+        weights = [2.0 if any(str(h or "").upper().startswith(f)
+                              for f in _FLEX_HEADERS) else 1.0
+                   for h in headers]
+        # Water-fill proportionally until slack or headroom runs out.
+        for _ in range(4):
+            room = [max(0, c - w) for w, c in zip(widths, caps)]
+            wsum = sum(wt for wt, r in zip(weights, room) if r > 0)
+            if slack <= 0 or wsum <= 0:
+                break
+            used = 0
+            for i in range(len(widths)):
+                if room[i] <= 0:
+                    continue
+                add = min(room[i], int(slack * weights[i] / wsum))
+                widths[i] += add
+                used += add
+            slack -= used
+            if used == 0:
+                break
+        if slack > 0:
+            # Caps exhausted: spread the rest over non-name columns,
+            # none past ~13% of the viewport (footage: POT/FORM at
+            # 330px). Leftover slack stays unfilled rather than
+            # inflating short-word columns past readability.
+            ceiling = max(170, int(viewport * 0.13))
+            for _ in range(4):
+                # Header-capped short columns (POS/AGE/OVR/POT/...)
+                # may take at most cap+40 here -- footage contracts
+                # POS/OVR pills inflated to ~200px when this phase
+                # ignored their caps, but leaving 400px of table
+                # unfilled reads as missing columns.
+                room = []
+                for w, h, c in zip(widths, headers, caps):
+                    if _is_name_header(h):
+                        room.append(0)
+                    elif str(h or "").upper().strip() in _HEADER_WIDTHS:
+                        room.append(max(0, min(c + 40, ceiling) - w))
+                    else:
+                        room.append(max(0, ceiling - w))
+                wsum = sum(w for w, r in zip(widths, room) if r > 0)
+                if slack <= 0 or wsum <= 0:
+                    break
+                used = 0
+                for i in range(len(widths)):
+                    if room[i] <= 0:
+                        continue
+                    add = min(room[i], int(slack * widths[i] / wsum))
+                    widths[i] += add
+                    used += add
+                slack -= used
+                if used == 0:
+                    break
+    elif total > viewport:
+        over = total - viewport
+        # Shrink name columns to 170 first, then all to floors.
+        for floor_name, floor_other in ((170, 44), (130, 36), (110, 30)):
+            for i, h in enumerate(headers):
+                if over <= 0:
+                    break
+                floor = floor_name if _is_name_header(h) else floor_other
+                cut = min(over, max(0, widths[i] - floor))
+                widths[i] -= cut
+                over -= cut
+        if over > 0 and sum(widths) > viewport:
+            # Last resort: proportional squeeze so the table NEVER
+            # needs a horizontal scrollbar at usable widths.
+            scale = viewport / sum(widths)
+            widths = [max(28, int(w * scale)) for w in widths]
+            while sum(widths) > viewport:
+                i = max(range(len(widths)), key=lambda j: widths[j])
+                if widths[i] <= 28:
+                    break
+                widths[i] -= 1
+    return widths
+
+
+def apply_table_layout(table, widths=None):
+    """Shared column policy for any QTableWidget.
+
+    Interactive columns at sane widths; no Stretch (the giant-column
+    source). BaseScreen._fit_tables distributes real viewport slack
+    on show/resize via distribute_column_widths()."""
+    headers = []
+    for c in range(table.columnCount()):
+        item = table.horizontalHeaderItem(c)
+        headers.append(item.text() if item else "")
+    if widths is None:
+        widths = [default_column_width(h) for h in headers]
+    hdr = table.horizontalHeader()
+    hdr.setStretchLastSection(False)
+    for c, w in enumerate(widths):
+        hdr.setSectionResizeMode(c, QHeaderView.Interactive)
+        table.setColumnWidth(c, int(w))
+    table._lane_b_widths = list(widths)
+    table._density_fitted = False
+    apply_table_density(table)
+    return table
+
+
+class PillDelegate(QStyledItemDelegate):
+    """Rounded pos/OVR/jersey pills; colours ride UserRole+2/+3."""
+
+    def paint(self, painter, option, index):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QBrush, QColor, QFont, QPainter
+        from PySide6.QtWidgets import QStyle
+        bg = index.data(Qt.UserRole + 2)
+        # Role collision guard: some screens (contracts/schedule) store
+        # a row payload in UserRole+2; only a colour string/QColor is a pill.
+        if not isinstance(bg, (str, QColor)):
+            super().paint(painter, option, index)
+            return
+        painter.save()
+        style = option.widget.style() if option.widget else None
+        if style is not None:
+            style.drawPrimitive(QStyle.PE_PanelItemViewItem, option,
+                                painter, option.widget)
+        rect = QRectF(option.rect).adjusted(3, 4, -3, -4)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(QBrush(QColor(bg)))
+        painter.setPen(Qt.NoPen)
+        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
+        fg = index.data(Qt.UserRole + 3)
+        painter.setPen(QColor(fg if isinstance(fg, (str, QColor))
+                              else "#ffffff"))
+        f = QFont(option.font)
+        f.setBold(True)
+        painter.setFont(f)
+        painter.drawText(rect, Qt.AlignCenter, str(index.data() or ""))
+        painter.restore()
+
+
+def decorate_player_row(table, row, player, name_col=0, pos_col=None,
+                        ovr_col=None, team_colours=None):
+    """Roster-soul cells on any table: face/# on the name, pos pill,
+    OVR tier pill. Call after the row's items are set."""
+    if name_col is not None:
+        item = table.item(row, name_col)
+        if item is not None and player is not None:
+            item.setIcon(avatar_icon(player, team_colours))
+            num = getattr(player, "jersey_number", None)
+            if num and f"#{num}" not in item.text():
+                item.setText(f"{item.text()}  #{num}")
+            from PySide6.QtGui import QFont
+            f = QFont(); f.setBold(True); item.setFont(f)
+    if pos_col is not None:
+        item = table.item(row, pos_col)
+        if item is not None:
+            pos = pos_abbr(item.text()) if player is None else player_pos(player)
+            item.setText(pos)
+            bg, fg = POS_PILL.get(pos, ("#263449", "#c7d0e0"))
+            item.setData(Qt.UserRole + 2, bg)
+            item.setData(Qt.UserRole + 3, fg)
+            item.setTextAlignment(Qt.AlignCenter)
+    if ovr_col is not None:
+        item = table.item(row, ovr_col)
+        if item is not None:
+            try:
+                bg, fg = ovr_pill(int(float(item.text())))
+                item.setData(Qt.UserRole + 2, bg)
+                item.setData(Qt.UserRole + 3, fg)
+            except (ValueError, TypeError):
+                pass
+            item.setTextAlignment(Qt.AlignCenter)
+
+
+def make_table(headers, widths=None, sortable=True, row_h=TABLE_ROW_H):
+    """The shared table component: headers + capped/distributed widths."""
+    table = QTableWidget()
+    table.setColumnCount(len(headers))
+    table.setHorizontalHeaderLabels(list(headers))
+    table.setSelectionBehavior(QTableWidget.SelectRows)
+    table.setEditTriggers(QTableWidget.NoEditTriggers)
+    table.setSortingEnabled(bool(sortable))
+    apply_table_layout(table, widths)
+    table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    table.setVerticalScrollMode(table.__class__.ScrollMode.ScrollPerPixel)
+    table.setItemDelegate(PillDelegate(table))
+    table.setIconSize(QSize(28, 28))
+    table.verticalHeader().setDefaultSectionSize(max(int(row_h), 28))
+    return table
+
+
+def team_accent(game):
+    """User club primary colour (identity soul), brand blue fallback."""
+    try:
+        from native_ui.team_colors import colors
+        team = user_team(game)
+        name = getattr(team, "team_name", "") if team else ""
+        return colors(name)["primary"] if name else TOKENS["accent"]
+    except Exception:
+        return TOKENS["accent"]
+
+
+# ---- roster-soul components, shared (lane B follow-up) ------------------
+# Caleb: roster screens are the bar; depth chart + similar table screens
+# get the same people-rows. These are roster.py's pill/avatar/status
+# language lifted into base so every screen renders players identically
+# instead of copying hex per screen.
+POS_PILL = {
+    "C": ("#164e7e", "#bfe3ff"), "LW": ("#14532d", "#bbf7d0"),
+    "RW": ("#4c1d95", "#ddd6fe"), "LD": ("#713f12", "#fde68a"),
+    "RD": ("#7c2d12", "#fed7aa"), "D": ("#713f12", "#fde68a"),
+    "G": ("#831843", "#fbcfe8"),
+}
+
+
+def ovr_pill(ovr):
+    """(bg, fg) OVR tier colours -- same tiers as the roster table."""
+    try:
+        o = int(ovr or 0)
+    except (TypeError, ValueError):
+        o = 0
+    if o >= 90:
+        return "#e8b34b", "#1a1205"
+    if o >= 85:
+        return "#166534", "#dcfce7"
+    if o >= 80:
+        return "#155e75", "#cffafe"
+    if o >= 75:
+        return "#1e3a5f", "#bfdbfe"
+    if o >= 70:
+        return "#263449", "#c7d0e0"
+    return "#1a2233", "#8b95ab"
+
+
+def tier_label(ovr):
+    try:
+        o = int(ovr or 0)
+    except (TypeError, ValueError):
+        return "?"
+    for floor, label in ((90, "Elite"), (85, "Top"), (80, "1st"),
+                         (75, "2nd"), (70, "3rd"), (65, "4th"),
+                         (60, "Depth")):
+        if o >= floor:
+            return label
+    return "Minors"
+
+
+def initials(name):
+    import re as _re
+    parts = [w for w in _re.split(r"\s+", str(name or "?")) if w]
+    if not parts:
+        return "?"
+    return (parts[0][0] + (parts[-1][0] if len(parts) > 1 else "")).upper()
+
+
+_AVATAR_CACHE = {}
+_PORTRAIT_FILES = None
+
+
+def avatar_icon(player, team_colours=None, size=28):
+    """Face thumb (assets/web_portraits, md5 pick like profile/roster)
+    or initials disc in club colour. Cached QIcon."""
+    from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor, QBrush, \
+        QPen, QFont, QPainterPath
+    from PySide6.QtCore import QRectF
+    name = str(getattr(player, "full_name", "?") or "?")
+    pid = str(getattr(player, "id", "") or name)
+    bg = (team_colours or {}).get("primary") or POS_PILL.get(
+        player_pos(player), ("#263449", ""))[0]
+    key = (pid, bg, size)
+    if key in _AVATAR_CACHE:
+        return _AVATAR_CACHE[key]
+    pm = QPixmap(size, size)
+    pm.fill(Qt.transparent)
+    face = None
+    global _PORTRAIT_FILES
+    try:
+        import hashlib, os
+        root = os.path.dirname(os.path.dirname(
+            os.path.dirname(os.path.abspath(__file__))))
+        d = os.path.join(root, "assets", "web_portraits")
+        if _PORTRAIT_FILES is None:
+            _PORTRAIT_FILES = sorted(
+                f for f in os.listdir(d)
+                if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
+        if _PORTRAIT_FILES:
+            h = hashlib.md5(pid.encode("utf-8")).hexdigest()
+            src = QPixmap(os.path.join(
+                d, _PORTRAIT_FILES[int(h, 16) % len(_PORTRAIT_FILES)]))
+            if not src.isNull():
+                side = min(src.width(), src.height())
+                face = src.copy((src.width() - side) // 2, 0, side, side)\
+                    .scaled(size, size, Qt.KeepAspectRatio,
+                            Qt.SmoothTransformation)
+    except Exception:
+        face = None
+    pt = QPainter(pm)
+    pt.setRenderHint(QPainter.Antialiasing)
+    if face is not None and not face.isNull():
+        path = QPainterPath()
+        path.addEllipse(QRectF(1, 1, size - 2, size - 2))
+        pt.setClipPath(path)
+        pt.drawPixmap(0, 0, face)
+        pt.setClipping(False)
+        pt.setPen(QPen(QColor(bg), 2))
+        pt.setBrush(Qt.NoBrush)
+        pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
+    else:
+        pt.setBrush(QBrush(QColor(bg)))
+        pt.setPen(Qt.NoPen)
+        pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
+        pt.setPen(QColor((team_colours or {}).get("on_primary")
+                         or "#ffffff"))
+        f = QFont()
+        f.setBold(True)
+        f.setPixelSize(max(9, size * 2 // 5))
+        pt.setFont(f)
+        pt.drawText(pm.rect(), Qt.AlignCenter, initials(name))
+    pt.end()
+    icon = QIcon(pm)
+    if len(_AVATAR_CACHE) < 768:
+        _AVATAR_CACHE[key] = icon
+    return icon
+
+
+def pill_label(text, bg, fg, tooltip=""):
+    lab = QLabel(str(text))
+    lab.setAlignment(Qt.AlignCenter)
+    lab.setStyleSheet(
+        f"background:{bg}; color:{fg}; font-size:11px; font-weight:800;"
+        "border-radius:8px; padding:2px 7px;")
+    if tooltip:
+        lab.setToolTip(tooltip)
+    return lab
+
+
+def pos_pill(player_or_pos):
+    pos = (player_pos(player_or_pos)
+           if hasattr(player_or_pos, "full_name")
+           or hasattr(player_or_pos, "primary_position")
+           else pos_abbr(player_or_pos))
+    bg, fg = POS_PILL.get(pos, ("#263449", "#c7d0e0"))
+    return pill_label(pos, bg, fg)
+
+
+def last_season_line(player):
+    """Normalised last-season dict {gp,g,a,pts,w,sv_pct} or None.
+
+    One reader for the several stash shapes (last_season dict,
+    prior_season_stats object, season_history tail) so preseason
+    screens seed from LS identically instead of showing dead zeros."""
+    ls = getattr(player, "last_season", None)
+    if isinstance(ls, dict) and int(ls.get("gp", 0) or 0) > 0:
+        g, a = int(ls.get("g", 0) or 0), int(ls.get("a", 0) or 0)
+        return {"gp": int(ls.get("gp", 0) or 0), "g": g, "a": a,
+                "pts": int(ls.get("pts", g + a) or (g + a)),
+                "w": int(ls.get("w", ls.get("wins", 0)) or 0),
+                "sv_pct": float(ls.get("sv_pct", ls.get("save_percentage", 0)) or 0)}
+    prior = getattr(player, "prior_season_stats", None)
+    if prior is not None and int(getattr(prior, "games_played", 0) or 0) > 0:
+        g = int(getattr(prior, "goals", 0) or 0)
+        a = int(getattr(prior, "assists", 0) or 0)
+        return {"gp": int(prior.games_played), "g": g, "a": a, "pts": g + a,
+                "w": int(getattr(prior, "wins", 0) or 0),
+                "sv_pct": float(getattr(prior, "save_percentage", 0) or 0)}
+    hist = getattr(player, "season_history", None) or []
+    for entry in reversed(list(hist)):
+        if isinstance(entry, dict) and int(entry.get("gp", entry.get("games_played", 0)) or 0) > 0:
+            g = int(entry.get("g", entry.get("goals", 0)) or 0)
+            a = int(entry.get("a", entry.get("assists", 0)) or 0)
+            return {"gp": int(entry.get("gp", entry.get("games_played", 0)) or 0),
+                    "g": g, "a": a, "pts": g + a,
+                    "w": int(entry.get("w", entry.get("wins", 0)) or 0),
+                    "sv_pct": float(entry.get("sv_pct", 0) or 0)}
+    return None
+
+
+def form_text(player):
+    """(text, colour) honest form: last-5 grades, mesh trend, else
+    last-season seed (labelled LS) -- a column of dead dashes all
+    preseason told the GM nothing; LS production is real signal."""
+    grades = [float(g) for g in (getattr(player, "recent_game_grades", None)
+                                 or []) if isinstance(g, (int, float))]
+    if grades:
+        avg = sum(grades[-5:]) / len(grades[-5:])
+        if avg >= 65:
+            return f"▲ {avg:.0f}", TOKENS["good_light"]
+        if avg <= 45:
+            return f"▼ {avg:.0f}", TOKENS["danger_light"]
+        return f"● {avg:.0f}", TOKENS["muted"]
+    mesh = float(getattr(player, "mesh_form", 0) or 0)
+    if mesh >= 0.15:
+        return "▲", TOKENS["good_light"]
+    if mesh <= -0.15:
+        return "▼", TOKENS["danger_light"]
+    ls = last_season_line(player)
+    if ls:
+        if player_pos(player) == "G":
+            return (f"LS {ls['w']}W" if ls["w"] else f"LS {ls['gp']}GP"), TOKENS["muted"]
+        return f"LS {ls['pts']}", TOKENS["muted"]
+    return "—", TOKENS["faint"]
+
+
+def morale_text(player):
+    """(word, colour, icon-kind) -- word, not fake-precision number."""
+    try:
+        v = float(getattr(player, "morale", 70) or 70)
+    except (TypeError, ValueError):
+        v = 70.0
+    if v >= 80:
+        return "Elated", TOKENS["good_light"], "morale_up"
+    if v >= 60:
+        return "Happy", TOKENS["good"], "morale_up"
+    if v >= 40:
+        return "Content", TOKENS["warn"], "morale_flat"
+    if v >= 20:
+        return "Unhappy", TOKENS["danger_light"], "morale_down"
+    return "Angry", TOKENS["danger"], "morale_down"
+
+
+def health_text(player):
+    """(label, ok) from IR/injury state -- exact engine read."""
+    try:
+        import ir_system as _irs
+        st = _irs.ir_status_of(player)
+        if st and st != "None":
+            return str(st), False
+    except Exception:
+        pass
+    if getattr(player, "is_injured", False):
+        return "INJ", False
+    return "Healthy", True
+
+
+def pot_text(player, team=None):
+    """Scout POT band (never sealed ceiling), fog_display contract."""
+    try:
+        from .fog_display import pot_band
+        return pot_band(player, team=team)
+    except Exception:
+        return "—", 0.0, "Potential band unavailable."
+
+
+def player_row_widget(player, team_colours=None, team=None, slot="",
+                      on_click=None, show_pot=True):
+    """One people-row: face/# chip, pos pill, name (+C/A), OVR tier
+    pill, POT band, form/morale/health. Click -> profile. This is the
+    depth-chart / similar-screen row; tables use the pill delegate."""
+    from PySide6.QtGui import QCursor
+    frame = QFrame()
+    frame.setObjectName("tile")
+    frame.setMinimumHeight(42)  # last row in a scroll host clipped at 32px face + margins
+    accent = (team_colours or {}).get("primary") or TOKENS["accent"]
+    frame.setStyleSheet(
+        f"QFrame#tile {{ border-left: 3px solid {accent}; }}")
+    row = QHBoxLayout(frame)
+    row.setContentsMargins(8, 4, 8, 4)
+    row.setSpacing(8)
+    face = QLabel()
+    face.setPixmap(avatar_icon(player, team_colours, 32).pixmap(32, 32))
+    row.addWidget(face)
+    num = getattr(player, "jersey_number", None)
+    if num:
+        bg = (team_colours or {}).get("primary") or TOKENS["surface"]
+        fg = (team_colours or {}).get("on_primary") or "#ffffff"
+        row.addWidget(pill_label(f"#{num}", bg, fg))
+    if slot:
+        row.addWidget(pill_label(slot, TOKENS["surface_alt"],
+                                 TOKENS["muted_blue"], "Lineup slot"))
+    row.addWidget(pos_pill(player))
+    name = str(getattr(player, "full_name", "?") or "?")
+    cap = str(getattr(player, "captaincy", "") or "").strip()
+    if cap in ("C", "A"):
+        name = f"{name}  ({cap})"
+    name_lab = QLabel(name)
+    style_text(name_lab, "text_strong", 13, 700)
+    name_lab.setToolTip(name)
+    row.addWidget(name_lab, 1)
+    ovr = _ovr(player)
+    bg, fg = ovr_pill(ovr)
+    row.addWidget(pill_label(f"{ovr} {tier_label(ovr)}", bg, fg,
+                             "Overall / tier"))
+    if show_pot:
+        text, _sort, tip = pot_text(player, team=team)
+        pot = QLabel(f"POT {text}")
+        style_text(pot, "muted", 11, 600)
+        pot.setToolTip(tip)
+        row.addWidget(pot)
+    ftext, fcol = form_text(player)
+    form = QLabel(ftext)
+    style_text(form, fcol, 12, 700)
+    form.setToolTip("Form (last 5 grades; LS = last-season points before games are played)")
+    row.addWidget(form)
+    mword, mcol, _kind = morale_text(player)
+    mor = QLabel(mword)
+    style_text(mor, mcol, 11, 600)
+    mor.setToolTip("Morale")
+    row.addWidget(mor)
+    hlabel, ok = health_text(player)
+    health = QLabel(("✚ " if ok else "⚠ ") + hlabel)
+    style_text(health, TOKENS["good"] if ok else TOKENS["danger_light"],
+               11, 700)
+    row.addWidget(health)
+    if on_click is not None:
+        frame.setCursor(QCursor(Qt.PointingHandCursor))
+        frame.mousePressEvent = left_click(
+            lambda p=player: on_click(p))
+    return frame
+
+
+def section_header_row(title, accent, right=""):
+    """Grouped-section header with club-accent rule (FORWARDS etc.)."""
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    bar = QFrame()
+    bar.setFixedWidth(4)
+    bar.setStyleSheet(f"background:{accent}; border-radius:2px;")
+    row.addWidget(bar)
+    lab = QLabel(str(title).upper())
+    lab.setObjectName("section-subheader")
+    row.addWidget(lab)
+    if right:
+        r = QLabel(str(right))
+        style_text(r, "muted", 11, 600)
+        row.addWidget(r)
+    row.addStretch()
+    return row
+
+
+def cross_link_row(screen, links):
+    """Dedupe navigation: [(label, screen_name)] chip row so sibling
+    screens (Morale/Dressing, Dev/Practice, Goals/Offseason,
+    Manager/GM) point at each other instead of duplicating panels."""
+    row = QHBoxLayout()
+    row.setSpacing(6)
+    lab = QLabel("ALSO:")
+    lab.setObjectName("caption")
+    row.addWidget(lab)
+    for label, name in links:
+        btn = make_button(label, "chip")
+        btn.setCursor(Qt.PointingHandCursor)
+        btn.clicked.connect(
+            lambda _c=False, n=name: screen.main_window.show_screen(n))
+        row.addWidget(btn)
+    row.addStretch()
+    return row
 
 # ---- dense panel / tile helpers (density pass 2026-12-24) ----------------
 # Empty-state screens were one plain-text line in a sea of blank.
@@ -281,9 +950,9 @@ def _ovr(p):
     try:
         fn = getattr(p, "overall_rating", None)
         if callable(fn):
-            v = fn()
+            v = float(fn())
             if v:
-                return int(round(float(v)))
+                return int(round(v * 100)) if 0 < v <= 1.5 else int(round(v))
         v = float(getattr(p, "overall", 0) or 0)
         return int(round(v * 100)) if 0 < v <= 1.5 else int(round(v))
     except Exception:
@@ -291,11 +960,7 @@ def _ovr(p):
 
 
 def _pos(p):
-    pos = getattr(p, "primary_position", None) or getattr(p, "position", "?")
-    pos = getattr(pos, "value", str(pos))
-    return {"CENTER": "C", "LEFT_WING": "LW", "RIGHT_WING": "RW",
-            "LEFT_DEFENSE": "LD", "RIGHT_DEFENSE": "RD",
-            "GOALIE": "G"}.get(pos.upper(), pos)
+    return player_pos(p)
 
 
 def make_panel(title, rows, accent=TOKENS["accent"]):
@@ -353,6 +1018,75 @@ def make_tiles(items, accent=TOKENS["accent"]):
     return row
 
 
+
+# ---- soul pass: lifeless text pages (Caleb 2026-12-29) ------------------
+# Camp/stats/records/media/waivers/etc. were walls of small text in
+# bordered boxes. Shared language: big hero + stat tiles, people-rows
+# (face/# /pos/OVR/archetype), visual bars instead of prose lines.
+# Neutral panels, club colour accent only (colour-fix rule).
+
+def soul_hero(title, subtitle, tiles, accent=TOKENS["accent"]):
+    """Big screen hero: title, one-line story, stat tiles row."""
+    frame = QFrame(); frame.setObjectName("panel")
+    frame.setStyleSheet(f"QFrame#panel {{ border-left: 5px solid {accent}; }}")
+    lay = QVBoxLayout(frame); lay.setContentsMargins(14, 8, 14, 10); lay.setSpacing(4)
+    t = QLabel(str(title)); style_text(t, "text_strong", 22, 900); lay.addWidget(t)
+    if subtitle:
+        sub = QLabel(str(subtitle)); style_text(sub, "muted", 13); sub.setWordWrap(True); lay.addWidget(sub)
+    if tiles:
+        lay.addLayout(make_tiles(tiles, accent))
+    return frame
+
+
+def people_panel(title, entries, accent=TOKENS["accent"], team_colours=None,
+                 team=None, on_click=None, empty="Nobody here yet."):
+    """entries: [(player, badge_text)] -> panel of people-rows.
+    Badge (LOCK/BUBBLE/role/…) sits right; archetype under name."""
+    from .fog_display import archetype_label
+    frame = QFrame(); frame.setObjectName("panel")
+    frame.setStyleSheet(f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+    lay = QVBoxLayout(frame); lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(4)
+    head = QLabel(str(title).upper()); head.setObjectName("panel-title"); lay.addWidget(head)
+    if not entries:
+        lab = QLabel(empty); style_text(lab, "muted", 13); lay.addWidget(lab)
+    for player, badge in entries:
+        row_w = player_row_widget(player, team_colours, team=team,
+                                  on_click=on_click, show_pot=False)
+        # archetype + badge appended into the row layout
+        rl = row_w.layout()
+        arch = QLabel(archetype_label(player)); style_text(arch, "muted_blue", 11, 700)
+        rl.insertWidget(rl.count() - 3, arch)
+        if badge:
+            rl.addWidget(pill_label(str(badge), TOKENS["surface_alt"], TOKENS["muted_blue"]))
+        lay.addWidget(row_w)
+    lay.addStretch()
+    return frame
+
+
+def bar_panel(title, rows, accent=TOKENS["accent"]):
+    """rows: [(label, value, max, right_text)] -> labelled visual bars."""
+    frame = QFrame(); frame.setObjectName("panel")
+    frame.setStyleSheet(f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+    lay = QVBoxLayout(frame); lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(5)
+    head = QLabel(str(title).upper()); head.setObjectName("panel-title"); lay.addWidget(head)
+    for label, value, vmax, right in rows:
+        h = QHBoxLayout(); h.setSpacing(8)
+        ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600); ll.setMinimumWidth(150)
+        h.addWidget(ll)
+        track = QFrame(); track.setFixedHeight(10)
+        track.setStyleSheet(f"background:{TOKENS['surface_alt']}; border-radius:5px;")
+        fill = QFrame(track); fill.setFixedHeight(10)
+        frac = max(0.0, min(1.0, float(value) / float(vmax))) if vmax else 0.0
+        fill.setStyleSheet(f"background:{TOKENS['accent']}; border-radius:5px;")
+        # width set on resize via stretch trick: use layout proportions
+        th = QHBoxLayout(track); th.setContentsMargins(0, 0, 0, 0); th.setSpacing(0)
+        th.addWidget(fill, max(1, int(frac * 100))); th.addStretch(max(1, int((1 - frac) * 100)))
+        h.addWidget(track, 1)
+        rl = QLabel(str(right)); style_text(rl, "text_strong", 12, 700); h.addWidget(rl)
+        lay.addLayout(h)
+    lay.addStretch()
+    return frame
+
 def club_snapshot_rows(game):
     """(rows, accent) -- record / division / cap / roster strength."""
     from native_ui.team_colors import colors
@@ -364,24 +1098,34 @@ def club_snapshot_rows(game):
     w = getattr(team, "wins", 0) or 0
     l = getattr(team, "losses", 0) or 0
     otl = getattr(team, "ot_losses", 0) or getattr(team, "otl", 0) or 0
-    rows = [(name, f"{w}-{l}-{otl}")]
+    rows = [(name, f"{w}-{l}-{otl} · {2 * w + otl} pts")]
     div = getattr(team, "division", "") or ""
     conf = getattr(team, "conference", "") or ""
     if div or conf:
         rows.append(("Division", " · ".join(x for x in (div, conf) if x)))
     if roster:
         top = sorted(roster, key=_ovr, reverse=True)
-        rows.append(("Roster", f"{len(roster)} players"))
-        rows.append(("Team OVR (top 18)",
-                     str(round(sum(_ovr(p) for p in top[:18]) /
-                               max(1, min(18, len(top)))))))
+        ahl = list(getattr(team, "ahl_roster", []) or [])
+        rows.append(("NHL roster", f"{len(roster)} players"
+                     + (f" (+{len(ahl)} AHL)" if ahl else "")))
+        n_top = min(18, len(top))
+        rows.append((f"Team OVR (top {n_top})",
+                     str(round(sum(_ovr(p) for p in top[:n_top]) /
+                               max(1, n_top)))))
         rows.append(("Best player",
                      f"{getattr(top[0], 'full_name', '?')} · {_ovr(top[0])}"))
-    cap = getattr(team, "cap_space", None)
-    if cap is None:
-        cap = getattr(team, "salary_cap_space", None)
-    if isinstance(cap, (int, float)) and cap:
-        rows.append(("Cap space", f"${cap / 1e6:.1f}M"))
+    # Cap space must reconcile with Contracts/Finances: derive from
+    # the real cap charge, never a stale team.cap_space attribute.
+    cap = None
+    try:
+        from salary_cap_system import cap_breakdown
+        cap = float(cap_breakdown(team).get("space"))
+    except Exception:
+        cap = getattr(team, "cap_space", None)
+        if cap is None:
+            cap = getattr(team, "salary_cap_space", None)
+    if isinstance(cap, (int, float)):
+        rows.append(("Cap space (after charge)", f"${cap / 1e6:.1f}M"))
     gm = _gm(game)
     date = getattr(gm, "current_date", None) or getattr(
         game, "current_date", None)
@@ -446,13 +1190,11 @@ def league_best_rows(game, n=8):
 
 
 def empty_state_data(game):
-    """Rows behind empty_state_panels, computed once.
+    """Back-compat shim: (accent, club, top, division, best) rows.
 
-    Beta9 perf: player profile built these panels for all 7 tabs and
-    stats/analytics for every empty section -- each call rescanned
-    every league roster for League Best. Callers building several
-    panel sets in one refresh compute the data once and pass it to
-    empty_state_panels(_data=...); renders are identical."""
+    Lane B: empty_state_panels no longer renders these generic
+    snapshot panels (they were filler on Draft/History/Analytics/...).
+    Kept for callers that pass _data=; the panels ignore it."""
     from native_ui.team_colors import colors
     team = user_team(game)
     accent = colors(getattr(team, "team_name", "") if team else "")["primary"]
@@ -461,11 +1203,254 @@ def empty_state_data(game):
             league_snapshot_rows(game), league_best_rows(game))
 
 
-def empty_state_panels(game, note="", _data=None):
-    """Standard 3-panel fill for empty screens: club / top players /
-    division. Returns a QWidget to add under the empty-state note."""
-    accent, club_rows, top_rows, div_rows, best_rows = \
-        _data if _data is not None else empty_state_data(game)
+def _league(game):
+    gm = _gm(game)
+    return getattr(gm, "league", None) or getattr(game, "league", None)
+
+
+def _roster(game):
+    team = user_team(game)
+    return list(getattr(team, "roster", []) or []) if team else []
+
+
+def _team_strength(team):
+    roster = list(getattr(team, "roster", []) or [])
+    top = sorted((_ovr(p) for p in roster), reverse=True)[:18]
+    return round(sum(top) / max(1, len(top))) if top else 0
+
+
+def _projected_rows(game, division_only=False, n=8):
+    """Projected order by roster strength (labelled projected, never
+    presented as standings). Own club marked."""
+    from native_ui.team_colors import abbr
+    team = user_team(game)
+    teams = list(getattr(_league(game), "teams", []) or [])
+    if division_only and team is not None:
+        div = getattr(team, "division", "")
+        pool = [t for t in teams if div and getattr(t, "division", "") == div]
+        teams = pool or teams
+    ranked = sorted(teams, key=_team_strength, reverse=True)
+    rows = []
+    for i, t in enumerate(ranked[:n], 1):
+        nm = getattr(t, "team_name", "?")
+        mark = " ◀ you" if team is not None and t is team else ""
+        rows.append((f"{i}. {abbr(nm)} {nm}{mark}",
+                     f"proj {_team_strength(t)} OVR"))
+    return rows or [("No league loaded", "")]
+
+
+def _last_season_rows(game, n=8):
+    """Last-season scoring from prior-season stashes; honest empty."""
+    out = []
+    for p in _roster(game):
+        ls = last_season_line(p)
+        if ls and player_pos(p) != "G":
+            out.append((ls["pts"], p, ls["gp"], ls["g"], ls["a"]))
+    out.sort(key=lambda x: -x[0])
+    return [(f"{getattr(p, 'full_name', '?')} ({player_pos(p)})",
+             f"{gp} GP · {g}G {a}A · {pts} PTS")
+            for pts, p, gp, g, a in out[:n]]
+
+
+def _position_rows(game):
+    counts = {}
+    for p in _roster(game):
+        counts[player_pos(p)] = counts.get(player_pos(p), 0) + 1
+    order = ("LW", "C", "RW", "LD", "RD", "D", "G")
+    return [(pos, str(counts[pos])) for pos in order if counts.get(pos)] \
+        or [("No roster loaded", "")]
+
+
+def _age_rows(game):
+    roster = _roster(game)
+    if not roster:
+        return [("No roster loaded", "")]
+    bands = [("U23", 0), ("23-27 prime", 0), ("28-32", 0), ("33+", 0)]
+    bands = [[k, 0] for k, _ in bands]
+    for p in roster:
+        age = int(getattr(p, "age", 25) or 25)
+        bands[0 if age < 23 else 1 if age <= 27 else 2 if age <= 32 else 3][1] += 1
+    avg = sum(int(getattr(p, "age", 25) or 25) for p in roster) / len(roster)
+    return [(k, str(v)) for k, v in bands] + [("Average age", f"{avg:.1f}")]
+
+
+def _contract_rows(game):
+    expiring, total = [], 0.0
+    for p in _roster(game):
+        c = getattr(p, "contract", None)
+        hit = float(getattr(c, "cap_hit", getattr(c, "salary", 0)) or 0) \
+            if c else 0.0
+        total += hit
+        yrs = int(getattr(c, "years_remaining", 0) or 0) if c else 0
+        if yrs <= 1:
+            expiring.append((hit, p, yrs))
+    expiring.sort(key=lambda x: -x[0])
+    rows = [(f"{getattr(p, 'full_name', '?')} ({player_pos(p)})",
+             f"${hit / 1e6:.2f}M · {'expiring' if yrs <= 0 else '1 yr'}")
+            for hit, p, yrs in expiring[:6]]
+    return rows or [("No expiring deals", f"payroll ${total / 1e6:.1f}M")]
+
+
+def _room_rows(game):
+    roster = _roster(game)
+    if not roster:
+        return [("No roster loaded", "")]
+    morale = [float(getattr(p, "morale", 70) or 70) for p in roster]
+    hurt = [p for p in roster if not health_text(p)[1]]
+    captains = [f"{getattr(p, 'full_name', '?')} ({p.captaincy})"
+                for p in roster
+                if str(getattr(p, "captaincy", "") or "") in ("C", "A")]
+    rows = [("Room morale", morale_text(roster[0])[0] if False else
+             ("Elated" if sum(morale) / len(morale) >= 80 else
+              "Happy" if sum(morale) / len(morale) >= 60 else
+              "Content" if sum(morale) / len(morale) >= 40 else "Unhappy")),
+            ("Leadership", ", ".join(captains) or "no letters yet"),
+            ("Unavailable", ", ".join(
+                getattr(p, "full_name", "?") for p in hurt[:4])
+             or "everyone healthy")]
+    low = min(roster, key=lambda p: float(getattr(p, "morale", 70) or 70))
+    rows.append(("Watch", f"{getattr(low, 'full_name', '?')} · "
+                          f"{morale_text(low)[0]}"))
+    return rows
+
+
+def _rival_rows(game, n=6):
+    """Division rivals by projected strength -- day-one differentiation
+    without inventing a rivalry history that has not happened yet."""
+    team = user_team(game)
+    if team is None:
+        return [("No club loaded", "")]
+    div = getattr(team, "division", "")
+    rivals = [t for t in list(getattr(_league(game), "teams", []) or [])
+              if t is not team and (not div
+                                    or getattr(t, "division", "") == div)]
+    rivals.sort(key=_team_strength, reverse=True)
+    from native_ui.team_colors import abbr
+    return [(f"{abbr(getattr(t, 'team_name', '?'))} "
+             f"{getattr(t, 'team_name', '?')}",
+             f"proj {_team_strength(t)} OVR") for t in rivals[:n]] \
+        or [("No division rivals loaded", "")]
+
+
+# Context -> [(panel title, rows-fn)] : each empty/preseason screen
+# shows ITS OWN next content (projected / last-season / watch-list),
+# never the old Club snapshot / Top players / Division / League best
+# filler that made Draft, History, Analytics, Journal and Discipline
+# all look like the same screen.
+_CONTEXT_PANELS = {
+    "draft": [("Your draft needs (by position)", _position_rows),
+              ("Age curve to draft against", _age_rows),
+              ("Expiring deals creating holes", _contract_rows)],
+    "history": [("Franchise cornerstones today", lambda g: top_player_rows(g, 6)),
+                ("Projected division order", lambda g: _projected_rows(g, True, 8)),
+                ("Last season's leaders", lambda g: _last_season_rows(g, 6)
+                 or [("No prior season on file", "history starts now")])],
+    "records": [("Last season's leaders", lambda g: _last_season_rows(g, 8)
+                 or [("No prior season on file", "records start now")]),
+                ("Closest to the book (OVR)", lambda g: top_player_rows(g, 6))],
+    "analytics": [("Projected strength by position", _position_rows),
+                  ("Last season's production", lambda g: _last_season_rows(g, 6)
+                   or [("No prior season on file", "xG starts game one")]),
+                  ("Projected division order", lambda g: _projected_rows(g, True, 8))],
+    "journal": [("Decisions coming due", _contract_rows),
+                ("Room state behind them", _room_rows)],
+    "discipline": [("Clean sheet watch", _room_rows),
+                   ("Division rivals to keep cool against", _rival_rows)],
+    "stats": [("Last season (LS) leaders", lambda g: _last_season_rows(g, 8)
+               or [("No prior season on file", "stats start game one")]),
+              ("Projected club leaders (OVR)", lambda g: top_player_rows(g, 6))],
+    "standings": [("Projected division order", lambda g: _projected_rows(g, True, 8)),
+                  ("Projected league order", lambda g: _projected_rows(g, False, 8))],
+    "playoffs": [("Projected bracket seeds", lambda g: _projected_rows(g, False, 8)),
+                 ("Division rivals in the way", _rival_rows)],
+    "ahl": [("Call-up depth by position", _position_rows),
+            ("Youngest NHLers (option watch)", _age_rows)],
+    "news": [("Storylines to watch", _room_rows),
+             ("Rivals making noise", _rival_rows)],
+    "camp": [("Camp battles by position", _position_rows),
+             ("Room entering camp", _room_rows),
+             ("Age curve in camp", _age_rows)],
+    "offer_sheets": [("Your expiring RFAs to protect", _contract_rows),
+                     ("Needs an offer sheet could fill", _position_rows)],
+    "trade_block": [("Surplus by position", _position_rows),
+                    ("Expiring deals to shop", _contract_rows)],
+    "shortlist": [("Needs to shortlist for", _position_rows),
+                  ("Age curve to target", _age_rows)],
+    "draft_central": [("Your draft needs", _position_rows),
+                      ("Holes opening up", _contract_rows),
+                      ("Age curve to replace", _age_rows),
+                      ("Young core to build around",
+                       lambda g: top_player_rows(g, 8))],
+    "lottery": [("Projected lottery odds order (weakest first)",
+                 lambda g: list(reversed(_projected_rows(g, False, 8)))),
+                ("Your age curve", _age_rows)],
+    "compare": [("Start with your best", lambda g: top_player_rows(g, 10)),
+                ("Last season's leaders", lambda g: _last_season_rows(g, 10)
+                 or [("No prior season on file", "")])],
+    "fantasy": [("Your core to build around", lambda g: top_player_rows(g, 6)),
+                ("Positional scarcity on your roster", _position_rows)],
+    "multiplayer": [("Your club entering the league", lambda g: top_player_rows(g, 6)),
+                    ("Division rivals (human or AI)", _rival_rows)],
+    "gm_options": [("Front-office watch list", _contract_rows),
+                   ("Room state", _room_rows)],
+    "inbox": [("While it's quiet: watch list", _contract_rows),
+              ("Room state", _room_rows)],
+    "manager": [("GM watch list", _contract_rows),
+                ("Division rivals", _rival_rows), ("Room state", _room_rows)],
+    "morale": [("Room state", _room_rows)],
+    "condition": [("Availability", _room_rows),
+                  ("Workload by position", _position_rows)],
+}
+_CONTEXT_KEYS = (
+    ("draft central", "draft_central"), ("offer sheet", "offer_sheets"),
+    ("trade block", "trade_block"), ("shortlist", "shortlist"),
+    ("lottery", "lottery"), ("compare", "compare"),
+    ("fantasy", "fantasy"), ("multiplayer", "multiplayer"),
+    ("gm option", "gm_options"), ("inbox", "inbox"),
+    ("discipline", "discipline"), ("suspension", "discipline"),
+    ("journal", "journal"), ("decision", "journal"),
+    ("homegrown", "journal"), ("analytics", "analytics"),
+    ("shot/xg", "analytics"), ("history", "history"),
+    ("champion", "history"), ("record", "records"),
+    ("draft", "draft"), ("standings", "standings"),
+    ("playoff", "playoffs"), ("ahl", "ahl"), ("news", "news"),
+    ("camp", "camp"), ("stats", "stats"), ("manager", "manager"),
+    ("morale", "morale"), ("condition", "condition"),
+)
+
+
+def infer_context(note="", title=""):
+    text = f"{title} {note}".lower()
+    for needle, key in _CONTEXT_KEYS:
+        if needle in text:
+            return key
+    return ""
+
+
+def context_panels(game, context="", note="", title=""):
+    """[(title, rows)] for a screen's own empty/preseason content."""
+    key = context or infer_context(note, title)
+    spec = _CONTEXT_PANELS.get(key)
+    if not spec:
+        # Generic but still own-club specific, not snapshot filler.
+        spec = [("Watch list", _contract_rows), ("Room state", _room_rows),
+                ("Division rivals", _rival_rows)]
+    out = []
+    for panel_title, fn in spec:
+        try:
+            rows = fn(game)
+        except Exception:
+            rows = [("Unavailable right now", "")]
+        out.append((panel_title, rows or [("Nothing yet", "")]))
+    return out
+
+
+def empty_state_panels(game, note="", _data=None, context="", title="",
+                       panels=None):
+    """Empty/preseason fill: the screen's OWN projected/last-season/
+    watch-list panels in club colours. `_data` accepted for back-compat
+    and ignored -- the generic snapshot panels are gone."""
+    accent = team_accent(game)
     wrap = QWidget()
     lay = QVBoxLayout(wrap)
     lay.setContentsMargins(0, 0, 0, 0)
@@ -475,12 +1460,12 @@ def empty_state_panels(game, note="", _data=None):
         lab.setWordWrap(True)
         style_text(lab, "muted", 13)
         lay.addWidget(lab)
+    spec = panels if panels is not None else context_panels(
+        game, context=context, note=note, title=title)
     row = QHBoxLayout()
     row.setSpacing(8)
-    row.addWidget(make_panel("Club snapshot", club_rows, accent), 1)
-    row.addWidget(make_panel("Top players", top_rows, accent), 1)
-    row.addWidget(make_panel("Division", div_rows, accent), 1)
-    row.addWidget(make_panel("League best (OVR)", best_rows, accent), 1)
+    for panel_title, rows in spec:
+        row.addWidget(make_panel(panel_title, rows, accent), 1)
     lay.addLayout(row, 1)
     return wrap
 
@@ -503,8 +1488,18 @@ class BaseScreen(QWidget):
         self._identity_chip = None
         self._identity_context = None
         self._identity_bar = None
+        self._home_btn = None
         self._build_header()
         self._build_body()
+        # Career state can flip while this screen stays current
+        # (load/new career routes through other screens, but a
+        # same-screen re-show fires no showEvent and refresh()
+        # overrides never call super). Poll like the topbar's
+        # degraded badge; only the visible screen does any work.
+        from PySide6.QtCore import QTimer
+        self._home_poll = QTimer(self)
+        self._home_poll.timeout.connect(self._poll_home_btn)
+        self._home_poll.start(1000)
 
     def _build_header(self):
         """Identity band: team-colour bar + title + club chip/context.
@@ -512,16 +1507,23 @@ class BaseScreen(QWidget):
         Was one plain-text label. Updated on every show so record/date
         are never stale."""
         band = QFrame()
+        self._identity_band = band
         band.setObjectName("identity-band")
-        band.setFixedHeight(38)  # chip stretched into a giant block when band grew
+        band.setFixedHeight(42)  # chip stretched into a giant block when band grew
         h = QHBoxLayout(band)
         h.setContentsMargins(0, 4, 10, 4)
         h.setSpacing(10)
         self._identity_bar = QFrame()
-        self._identity_bar.setFixedWidth(6)
+        self._identity_bar.setFixedWidth(4)
         h.addWidget(self._identity_bar)
+        # Visible mouse route home on every screen (see
+        # make_home_button); career-gated in _refresh_home_btn.
+        self._home_btn = make_home_button(self)
+        h.addWidget(self._home_btn, 0, Qt.AlignVCenter)
         header = QLabel(self.title.upper())
         header.setObjectName("section-header")
+        header.setMinimumWidth(0)  # elides instead of overlapping chip mid-transition
+        self._identity_title = header
         h.addWidget(header)
         h.addStretch()
         self._identity_context = QLabel("")
@@ -533,7 +1535,28 @@ class BaseScreen(QWidget):
         self._layout.addWidget(band)
         self._refresh_identity()
 
+    def _go_home(self):
+        """⌂ HOME: straight to the hub, whatever the back-history."""
+        if self.main_window is not None:
+            self.navigate_to("hub")
+
+    def _refresh_home_btn(self):
+        """HOME shows only once a career exists (topbar doctrine:
+        pre-career chrome must not promise a hub that isn't there).
+        Runs even when the identity band is suppressed (player
+        profile's custom header carries the same button)."""
+        btn = getattr(self, "_home_btn", None)
+        if btn is not None:
+            want = user_team(self.game) is not None
+            if btn.isVisible() != want:
+                btn.setVisible(want)
+
+    def _poll_home_btn(self):
+        if self.isVisible():
+            self._refresh_home_btn()
+
     def _refresh_identity(self):
+        self._refresh_home_btn()
         if self._identity_chip is None:
             return
         try:
@@ -546,9 +1569,28 @@ class BaseScreen(QWidget):
                 return
             name = getattr(team, "team_name", "") or ""
             c = colors(name)
+            # Caleb 2026-12-29: team-colour fill behind text boxes
+            # looks awful (muddy gold/brown gradient on every
+            # screen). Neutral panel behind text; club colour is
+            # only a thin accent rule + chip outline.
+            band = getattr(self, "_identity_band", None)
+            if band is not None:
+                band.setStyleSheet(
+                    "QFrame#identity-band { "
+                    f"background: {TOKENS['panel']}; "
+                    f"border: 1px solid {TOKENS['border']}; "
+                    f"border-bottom: 2px solid {c['primary']}; "
+                    "border-radius: 4px; }")
             style_text(self._identity_bar, None, None, None, extra=f"background:{c['primary']}; border-radius:2px;")
-            self._identity_chip.setText(f"{c['abbr']}  {name}")
-            style_text(self._identity_chip, c['on_primary'], 12, 800, extra=f"background:{c['primary']}; letter-spacing:1px; border:1px solid {c['secondary']}; border-radius:4px; padding:3px 10px;")
+            narrow = self.width() and self.width() < 900
+            self._identity_chip.setText(
+                c['abbr'] if narrow else f"{c['abbr']}  {name}")
+            self._identity_chip.setToolTip(name)
+            # Context (record/date) drops first, chip second: at
+            # transition widths all three overlapped/clipped.
+            self._identity_context.setVisible(
+                not (self.width() and self.width() < 1180))
+            style_text(self._identity_chip, c['primary'], 12, 800, extra=f"background:{TOKENS['panel_alt']}; letter-spacing:1px; border:1px solid {c['primary']}; border-radius:4px; padding:3px 10px;")
             self._identity_chip.show()
             w = getattr(team, "wins", 0) or 0
             l = getattr(team, "losses", 0) or 0
@@ -581,6 +1623,16 @@ class BaseScreen(QWidget):
                 hook()
             except Exception as e:
                 print(f"[base] scale heights failed: {e}")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Transition/window-resize: refit tables + identity instead of
+        # leaving giant/clipped columns from the previous width.
+        w = event.size().width()
+        if abs(w - getattr(self, "_last_fit_w", 0)) >= 8:
+            self._last_fit_w = w
+            self._refresh_identity()
+            self._fit_tables()
 
     def _name_controls(self):
         """Screen-reader names for key controls (a11y lane 4: only one
@@ -617,38 +1669,46 @@ class BaseScreen(QWidget):
             print(f"[base] accessible naming failed: {e}")
 
     def _fit_tables(self):
-        """Tables fill the width: stretch the name/team/player column
-        instead of leaving the right 40% blank (roster/standings).
-        Only touches tables whose columns under-fill the viewport."""
+        """Tables fill the width WITHOUT a giant PLAYER column.
+
+        Lane B: slack is distributed across columns with name columns
+        capped (distribute_column_widths, roster pattern). Tables a
+        screen deliberately multi-stretched (roster/standings) and
+        tables flagged _keep_stretch/_density_fitted are left alone;
+        all-Stretch and single name-Stretch tables are converted."""
         try:
             for t in self.findChildren(QTableWidget):
                 if t.columnCount() < 2 or t.width() < 200:
                     continue
-                total = sum(t.columnWidth(c) for c in range(t.columnCount()))
-                if total >= t.viewport().width() - 24:
+                if getattr(t, "_keep_stretch", False) or \
+                        getattr(t, "_density_fitted", False):
                     continue
-                if getattr(t, "_density_fitted", False):
+                hdr = t.horizontalHeader()
+                headers = [(t.horizontalHeaderItem(c).text()
+                            if t.horizontalHeaderItem(c) else "")
+                           for c in range(t.columnCount())]
+                stretch = [c for c in range(t.columnCount())
+                           if hdr.sectionResizeMode(c) == QHeaderView.Stretch]
+                # Deliberate multi-column spread (roster/standings):
+                # respect it. A lone stretch on a prose column is fine.
+                if len(stretch) >= 2:
                     continue
-                # Screen already declared its own stretch column(s)
-                # (roster PLAYER+HEALTH, standings spread): respect it
-                # instead of re-stretching the name column over them.
-                if any(t.horizontalHeader().sectionResizeMode(c)
-                       == QHeaderView.Stretch
-                       for c in range(t.columnCount())):
+                # A lone Stretch (name OR prose: POT/LEADERSHIP/Form)
+                # is the giant-column source -- convert it too and let
+                # distribute_column_widths cap every column.
+                viewport = t.viewport().width()
+                if viewport < 200:
                     continue
-                pick = None
-                for c in range(t.columnCount()):
-                    item = t.horizontalHeaderItem(c)
-                    label = (item.text() if item else "").upper()
-                    if any(k in label for k in ("PLAYER", "TEAM", "NAME")):
-                        pick = c
-                        break
-                if pick is None:
-                    pick = max(range(t.columnCount()),
-                               key=lambda c: t.columnWidth(c))
-                t.horizontalHeader().setSectionResizeMode(
-                    pick, QHeaderView.Stretch)
-                t._density_fitted = True
+                base_widths = getattr(t, "_lane_b_widths", None) or [
+                    t.columnWidth(c) or default_column_width(headers[c])
+                    for c in range(t.columnCount())]
+                widths = distribute_column_widths(
+                    base_widths, headers, viewport)
+                hdr.setStretchLastSection(False)
+                for c, w in enumerate(widths):
+                    hdr.setSectionResizeMode(c, QHeaderView.Interactive)
+                    if t.columnWidth(c) != w:
+                        t.setColumnWidth(c, w)
         except Exception as e:
             print(f"[base] table fit failed: {e}")
 

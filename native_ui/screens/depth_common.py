@@ -60,11 +60,8 @@ def all_players(game):
 
 
 def pos_label(p):
-    pos = getattr(p, "primary_position", None) or getattr(p, "position", "?")
-    v = str(getattr(pos, "value", pos) or "?")
-    return {"CENTER": "C", "LEFT_WING": "LW", "RIGHT_WING": "RW",
-            "LEFT_DEFENSE": "LD", "RIGHT_DEFENSE": "RD",
-            "GOALIE": "G"}.get(v.upper(), v)
+    from .base import player_pos
+    return player_pos(p)
 
 
 def make_table(headers, stretch_col=1, tooltip=""):
@@ -81,10 +78,14 @@ def make_table(headers, stretch_col=1, tooltip=""):
     t.verticalHeader().setVisible(False)
     t.verticalHeader().setDefaultSectionSize(TABLE_ROW_H)
     t.setWordWrap(False)
-    t._stretch_col = stretch_col
-    if 0 <= stretch_col < len(headers):
-        t.horizontalHeader().setSectionResizeMode(
-            stretch_col, QHeaderView.Stretch)
+    # Lane B: no giant stretch column; shared capped/distributed
+    # layout (stretch_col kept for call-site compatibility).
+    t._stretch_col = -1
+    from .base import apply_table_layout, PillDelegate
+    apply_table_layout(t)
+    t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    t.setVerticalScrollMode(t.__class__.ScrollMode.ScrollPerPixel)
+    t.setItemDelegate(PillDelegate(t))
     if tooltip:
         t.setToolTip(tooltip)
     return t
@@ -102,10 +103,15 @@ def fill_table(t, rows):
     t.setSortingEnabled(True)
     # Non-stretch columns size to their content (capped); the
     # stretch column takes the rest. Rows stay at TABLE_ROW_H.
-    stretch = getattr(t, "_stretch_col", 1)
+    from .base import decorate_player_row
     for c in range(t.columnCount()):
-        if c == stretch:
-            continue
         t.resizeColumnToContents(c)
-        if t.columnWidth(c) > 220:
-            t.setColumnWidth(c, 220)
+        cap = 248 if c == 1 else 180
+        if t.columnWidth(c) > cap:
+            t.setColumnWidth(c, cap)
+    # Pos pills wherever a POS column exists.
+    for c in range(t.columnCount()):
+        item = t.horizontalHeaderItem(c)
+        if item and item.text().upper() in ("POS", "POSITION"):
+            for r in range(t.rowCount()):
+                decorate_player_row(t, r, None, None, c)

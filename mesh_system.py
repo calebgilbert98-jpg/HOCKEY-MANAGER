@@ -357,13 +357,8 @@ def defensive_positioning(player) -> float:
 
 
 def is_goalie_position(player) -> bool:
-    """True if the player is a goalie (keeps single `positioning`)."""
-    try:
-        pos = getattr(player, "primary_position", None)
-        name = getattr(pos, "name", "") or str(pos)
-        return "GOALIE" in name
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def roll_positioning_split(off_lo, off_hi, def_lo, def_hi, unicorn_rate=0.015):
@@ -729,14 +724,8 @@ def _is_defenseman(player) -> bool:
 
 
 def _is_goalie(player) -> bool:
-    """True for goalies. Never raises."""
-    try:
-        pos = getattr(player, 'primary_position', None)
-        name = str(getattr(pos, 'value', None)
-                   or getattr(pos, 'name', '') or '').upper()
-        return 'GOALIE' in name or name == 'G'
-    except Exception:
-        return False
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def compute_skater_game_grade_v2(player, game_stats):

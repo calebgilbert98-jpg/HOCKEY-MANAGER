@@ -194,6 +194,19 @@ class TopBar(QWidget):
         self.fwd_btn.setFixedWidth(30)
         self.fwd_btn.clicked.connect(lambda: self._main.go_forward())
         layout.addWidget(self.fwd_btn)
+        # HOME exists only once a career does (and never over the
+        # loading screen): pre-career it promised a hub that did
+        # not exist and duplicated the main menu it landed on.
+        # With a career it is reachable from every screen incl.
+        # the main menu. Visibility: _apply_chrome_visibility.
+        self.home_btn = QPushButton("HOME")
+        self.home_btn.setObjectName("nav-btn")
+        self.home_btn.setCheckable(True)
+        self.home_btn.setToolTip("Home (career hub)")
+        self.home_btn.setAccessibleName("Home")
+        self.home_btn.setCursor(Qt.PointingHandCursor)
+        self.home_btn.clicked.connect(lambda: self._main.go_home())
+        layout.addWidget(self.home_btn)
         layout.addSpacing(12)
 
         # ONE nav system (beta11 lane J, defect 6): the old OS menu row
@@ -280,6 +293,7 @@ class TopBar(QWidget):
         # Inbox + Save
         self.inbox_btn = QPushButton("INBOX")
         self.inbox_btn.setObjectName("nav-btn")
+        self.inbox_btn.setCheckable(True)
         self.inbox_btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         self.inbox_btn.setCursor(Qt.PointingHandCursor)
         self.inbox_btn.clicked.connect(self._main.show_inbox)
@@ -287,6 +301,7 @@ class TopBar(QWidget):
 
         self.save_btn = QPushButton("SAVE")
         self.save_btn.setObjectName("nav-btn")
+        self.save_btn.setCheckable(True)
         self.save_btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         self.save_btn.setCursor(Qt.PointingHandCursor)
         self.save_btn.clicked.connect(lambda: self._main.show_screen("save"))
@@ -348,10 +363,50 @@ class TopBar(QWidget):
         else:
             badge.setVisible(False)
 
-    def set_active(self, name):
+    def set_active(self, name, screen=None):
+        """Exactly one topbar highlight, naming the current screen.
+
+        Stale-double root: only section buttons were checked, while
+        HOME/INBOX/SAVE (QPushButton#nav-btn) kept keyboard focus
+        after a click -- the :focus rule painted the old button
+        white beside the newly checked section. Now HOME/INBOX/
+        SAVE are checkable members of the same exclusive set, and
+        focus left on a non-current nav button is cleared."""
         self.refresh_degraded()
+        current = {"hub": self.home_btn, "inbox": self.inbox_btn,
+                   "save": self.save_btn}.get(screen)
         for n, btn in self._nav_buttons.items():
-            btn.setChecked(n == name)
+            btn.setChecked(current is None and n == name)
+        for btn in (self.home_btn, self.inbox_btn, self.save_btn):
+            btn.setChecked(btn is current)
+            if btn is not current and btn.hasFocus():
+                btn.clearFocus()
+
+    def set_breadcrumb(self, section, screen_label):
+        """Record location; do NOT overwrite the HOCKEY MANAGER
+        sub-brand (redundant HUB breadcrumb in footage). Screen
+        identity bands already name the current screen."""
+        parts = [p for p in (section, screen_label) if p]
+        self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
+        self.breadcrumb.setToolTip(self._breadcrumb_text)
+
+    def _apply_chrome_visibility(self):
+        """INBOX/SAVE/GAME + section row: career-loaded only, off
+        the main menu, and never over the loading screen. Every
+        state change funnels here so refresh_gating (career just
+        set mid-generation) cannot resurrect chrome over the
+        loading overlay, and leaving the menu cannot resurrect it
+        before a career exists (setup/settings/load screens)."""
+        show = (self._has_career and not self._on_main_menu
+                and not self._loading)
+        for btn in list(self._nav_buttons.values()) + [
+                self.inbox_btn, self.save_btn, self.game_btn,
+                self.back_btn, self.fwd_btn]:
+            btn.setVisible(show)
+        # HOME: career-only (incl. from the main menu once a career
+        # exists), hidden pre-career and while loading. Shortcuts
+        # (?) stay always reachable.
+        self.home_btn.setVisible(self._has_career and not self._loading)
 
     def set_breadcrumb(self, section, screen_label):
         """Record location; do NOT overwrite the HOCKEY MANAGER
@@ -1872,15 +1927,15 @@ class HubPage(QWidget):
         self.eyebrow.setStyleSheet(
             "font-size: 12px; font-weight: 800; letter-spacing: 3px; "
             "color: %s;" % primary)
-        # Continue is SOLID club colour (lane B) -- the darkened
-        # gradient read as generic navy/brown for every team.
-        # Text flips black/white by luminance so gold/yellow
-        # primaries keep contrast.
-        fg = self._contrast_text(primary)
+        # Caleb 2026-12-29: solid club colour behind the hero
+        # text box looks awful. Neutral panel, club colour as
+        # border/accent only; text stays white.
+        fg = "#ffffff"
         self._hero_fg = fg
         self.hero.setStyleSheet(
-            "#hub-hero { background: %s; border-radius: 12px; }"
-            % primary)
+            "#hub-hero { background: %s; border: 1px solid %s;"
+            " border-left: 4px solid %s; border-radius: 12px; }"
+            % (TOKENS["panel_alt"], TOKENS["border"], primary))
         self.hero_title.setStyleSheet(
             "font-size: 23px; font-weight: 900; color: %s;"
             " letter-spacing: 1px; background: transparent;" % fg)
@@ -1891,19 +1946,19 @@ class HubPage(QWidget):
             "background: %s; color: %s; border: 1px solid %s;"
             " border-radius: 14px; padding: 5px 12px;"
             " font-size: 12px; font-weight: 700;"
-            % ("rgba(0,0,0,0.18)" if fg == "#111111"
-               else "rgba(255,255,255,0.16)", fg, fg))
+            % ("rgba(255,255,255,0.08)", fg, primary))
         self.hero_arrow.setStyleSheet(
             "background: %s; color: %s; border-radius: 22px;"
             " min-width: 44px; min-height: 44px;"
             " max-width: 44px; max-height: 44px;"
-            " font-size: 22px; font-weight: 800;" % (fg, primary))
+            " font-size: 22px; font-weight: 800;"
+            % (primary, self._contrast_text(primary)))
         for btn in (self.auto_btn, self.load_btn):
             btn.setStyleSheet(
                 "background: transparent; color: %s;"
                 " border: 1px solid %s; border-radius: 8px;"
                 " padding: 6px 14px; font-size: 13px;"
-                " font-weight: 700;" % (fg, fg))
+                " font-weight: 700;" % (fg, primary))
         self.new_career_btn.setStyleSheet(
             "background: %s; color: %s; border: none;"
             " border-radius: 8px; padding: 8px 22px;"
@@ -2787,6 +2842,27 @@ class HubPage(QWidget):
                 # leaders are expected to be (top-rated skaters)
                 # instead of a dead "no points yet" box.
                 from native_ui.screens.base import _ovr, _pos
+                # Lane B: last season's actual leaders (mixed F/D/G)
+                # beat a rating guess when prior lines exist.
+                try:
+                    from native_ui.screens.team import preseason_leaders
+                    _mode, _rows = preseason_leaders(team, count=4)
+                except Exception:
+                    _mode, _rows = "", []
+                if _mode == "last_season" and _rows:
+                    panel._head.setText("TEAM LEADERS · LAST SEASON")
+                    self._compact_panel(panel, True)
+                    note = QLabel("Last season's leaders — this "
+                                  "season's board opens after game one.")
+                    style_text(note, "faint", 11, None,
+                               extra="background: transparent;")
+                    note.setWordWrap(True)
+                    panel._body.addWidget(note)
+                    for r in _rows:
+                        panel._body.addLayout(self._hub_row(
+                            "%s  %s" % (r["name"], r["pos"]),
+                            "%s · %s GP" % (r["detail"], r["gp"])))
+                    return
                 panel._head.setText("ONES TO WATCH")
                 self._compact_panel(panel, True)
                 note = QLabel("Best F, D and G plus a breakout "
@@ -3424,7 +3500,7 @@ class MainWindow(QMainWindow):
             print(f"[native] _ui_notify signal wiring failed: {e}")
         self.setWindowTitle("Puck Dynasty")
         self.setMinimumSize(1024, 640)  # Lane C: was 1280x800 floor
-        self._nav_history = [("hub", None)]  # Lane C back/forward
+        self._nav_history = [("main_menu", None)]  # boot root: approved menu, never empty hub
         # Lane J: close-save only when the career changed since the
         # last save (full save encode measured ~31s under load --
         # closing an untouched career must not hang on it).
@@ -3549,7 +3625,7 @@ class MainWindow(QMainWindow):
         # launch). Write/refresh the Continue save on close.
         try:
             game = getattr(self, "game", None)
-            team = getattr(game, "user_team", None)
+            team = self._user_team()
             sm = getattr(game, "save_manager", None)
             if team is not None and sm is not None:
                 fname = "Continue_%s.hm" % team.team_name.replace(" ", "_")
@@ -3903,10 +3979,13 @@ class MainWindow(QMainWindow):
         # on the wizard that fixes it, with the reason in the status
         # bar. Back/forward restore is exempt (_nav_suppress) so
         # history never rewrites itself.
+        if name == "hub" and not self._user_team():
+            # Empty hub is not a landing place: boot/Continue/HOME
+            # without a career belong on the approved main menu.
+            name = "main_menu"
         if (name not in self._PRE_CAREER_SCREENS
                 and not getattr(self, "_nav_suppress", False)
-                and not getattr(getattr(self, "game", None),
-                                "user_team", None)):
+                and not self._user_team()):
             try:
                 self.statusBar().showMessage(
                     "Start or load a career first — pick your club "
@@ -3946,7 +4025,8 @@ class MainWindow(QMainWindow):
         self._current_screen = name
         try:
             if hasattr(self, "topbar"):
-                self.topbar.set_active(self._section_for_screen(name))
+                self.topbar.set_active(self._section_for_screen(name),
+                                       screen=name)
                 self.topbar.set_main_menu_mode(name == "main_menu")
                 self.topbar.set_breadcrumb(*self._breadcrumb_for(name))
                 # Career state may have changed since the last
@@ -4014,7 +4094,8 @@ class MainWindow(QMainWindow):
                         cur = hist[self._nav_pos][0] if hist else "hub"
                         try:
                             self.topbar.set_active(
-                                self._section_for_screen(cur))
+                                self._section_for_screen(cur),
+                                screen=cur)
                             self.topbar.set_main_menu_mode(
                                 cur == "main_menu")
                             self.topbar.set_breadcrumb(
@@ -4191,6 +4272,20 @@ class MainWindow(QMainWindow):
     def show_inbox(self):
         self.show_screen("inbox")
 
+    def _user_team(self):
+        """The one user-team resolution: inner GM wins, wrapper mirror
+        second. Guards used to read game.user_team only, so a Boston
+        load into the GM with a stale Toronto wrapper mirror landed
+        Continue/nav on Toronto (or bounced to setup)."""
+        game = getattr(self, "game", None)
+        gm = getattr(game, "game_manager", None) or game
+        return (getattr(gm, "user_team", None)
+                or getattr(game, "user_team", None))
+
+    def go_home(self):
+        """Executive HOME: hub with a career, approved menu without."""
+        self.show_screen("hub" if self._user_team() else "main_menu")
+
     def save_game(self):
         try:
             if self.game and hasattr(self.game, "save_manager"):
@@ -4223,10 +4318,17 @@ class MainWindow(QMainWindow):
         """
         if not self.game:
             return
-        if getattr(self.game, "user_team", None) is None:
-            # Continue with no career used to bounce silently; the
-            # fix is the setup wizard, so go there.
-            self.show_screen("setup")
+        if self._user_team() is None:
+            # Continue with no career: approved main menu (Continue
+            # card / Load / New live there), never a setup redirect
+            # that reads as the save load having failed.
+            try:
+                self.statusBar().showMessage(
+                    "No career loaded — Continue, Load or New Game "
+                    "from the main menu.", 5000)
+            except Exception:
+                pass
+            self.show_screen("main_menu")
             return
         # Race guard: a season-flow quick advance / automation may still be
         # running its worker thread after its progress dialog was closed.
@@ -4884,6 +4986,8 @@ class MainWindow(QMainWindow):
         "roster_limit_23": "roster",
         "dress_minimum": "recall_picker",
         "inbox": "inbox",  # Item 7 due inbox decisions
+        "lines": "lines",
+        "injured_dressed": "lines",
     }
 
     @staticmethod
@@ -5140,8 +5244,8 @@ class MainWindow(QMainWindow):
             # fresh launch straight to the setup wizard.
             self.hub.refresh(self.game)
         else:
-            # No game loaded — show the setup wizard
-            self.show_screen("setup")
+            # No game object: still the approved main menu at boot.
+            self.show_screen("main_menu")
 
     # ------------------------------------------------------------------
     # Keyboard shortcuts
@@ -5209,7 +5313,7 @@ class MainWindow(QMainWindow):
                            "multiplayer", "onboarding"}
 
     def _refresh_menu_gating(self):
-        has_career = bool(getattr(self.game, "user_team", None))
+        has_career = bool(self._user_team())
         try:
             self.topbar.refresh_gating(has_career)
         except Exception:
@@ -5479,8 +5583,8 @@ class MainWindow(QMainWindow):
     def _shortcut_escape(self):
         if self._modal_dialog_open():
             return  # dialog handles Esc itself (top card only)
-        if not self.go_back():  # Lane C: back, hub only at history root
-            self.show_screen("hub")
+        if not self.go_back():  # history root: HOME, never empty hub
+            self.go_home()
 
     def _shortcut_backspace(self):
         if self._typing_in_field() or self._modal_dialog_open():
@@ -5571,24 +5675,20 @@ def run(game=None, app=None, splash=None):
             splash.deleteLater()
         except Exception:
             _log.debug("suppressed in run", exc_info=True)
-    # Launch lands on main menu always (Continue if career loaded).
-    if True:
-        try:
-            window.show_screen("main_menu")
-        except Exception as e:
-            _nav_error(f"[nav] main menu failed on launch: {e}")
-        # Verify the setup screen actually became visible; if the screen
-        # module failed to register (e.g. missing from the bundle), the
-        # user would otherwise be stranded on an empty hub with no error.
-        cur = window.stack.currentWidget()
-        is_setup = cur is window._screens.get("main_menu")
-        if not is_setup:
-            detail = "registered screens: " + ", ".join(
-                sorted(window._screen_classes.keys())[:8]) + "..."
-            _nav_error(f"[nav] setup screen not shown after launch. {detail}")
-            _modal.critical(
-                window, "Setup unavailable",
-                "The new-career setup wizard could not be loaded.\n\n"
-                "Please report this and attach puck_dynasty_errors.log "
-                "from the install folder.")
+    # Launch lands on the approved main menu always (Continue card
+    # when a career is loaded), every entry path.
+    try:
+        window.show_screen("main_menu")
+    except Exception as e:
+        _nav_error(f"[nav] main menu failed on launch: {e}")
+    cur = window.stack.currentWidget()
+    if cur is not window._screens.get("main_menu"):
+        detail = "registered screens: " + ", ".join(
+            sorted(window._screen_classes.keys())[:8]) + "..."
+        _nav_error(f"[nav] main menu not shown after launch. {detail}")
+        _modal.critical(
+            window, "Main menu unavailable",
+            "The main menu could not be loaded.\n\n"
+            "Please report this and attach puck_dynasty_errors.log "
+            "from the install folder.")
     return app.exec()

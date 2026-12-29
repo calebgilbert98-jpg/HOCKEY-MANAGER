@@ -253,13 +253,19 @@ def available_prospects(game):
             pid = str(getattr(p, "id", ""))
             if pid in picked_ids:
                 continue
+            from .fog_display import ovr_estimate, pot_band
             out.append({
                 "id": pid,
                 "name": safe_call(lambda: getattr(p, "full_name", "?"), "?", context="draft/get_full_name"),
                 "position": _prospect_pos(p),
                 "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="draft/get_age"),
                 "overall": _player_ovr(p, _ut),
+                # Fogged display: range + band, never an exact-
+                # looking prospect OVR/POT (overall above is the
+                # belief centre, kept for sorting only).
+                "ovr_text": ovr_estimate(p, _ut)[0],
                 "potential": _perceived_grade(p, _ut),
+                "pot_text": pot_band(p, team=_ut)[0],
             })
         except Exception:
             continue
@@ -2035,7 +2041,7 @@ class DraftScreen(BaseScreen):
                 self.game,
                 "No draft in progress. The entry draft appears here "
                 "once the season reaches draft day. Your club and "
-                "division heading there:"))
+                "Your draft needs heading there:", context="draft"))
             return
         last_round = None
         for b in state.get("board", []):

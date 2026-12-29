@@ -12,7 +12,9 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QTimer
 
-from .base import BaseScreen, clear_layout
+from .base import (BaseScreen, clear_layout, avatar_icon, pos_pill,
+                   pill_label, ovr_pill, player_pos, last_season_line,
+                   distribute_column_widths)
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
 from native_ui.dialogs import modal
@@ -180,8 +182,8 @@ class CompareScreen(BaseScreen):
                 or safe_call(lambda: getattr(self.game, "user_team", None), context="compare/_user_team"))
 
     def _is_goalie(self, p):
-        return "GOALIE" in str(
-            safe_call(lambda: getattr(p, "primary_position", ""), "", context="compare/_is_goalie")).upper()
+        from position_utils import is_goalie as _shared_is_goalie
+        return _shared_is_goalie(p)
 
     def _overall(self, p):
         # Lane E: belief OVR (own exact, others JPA-noisy); p.overall
@@ -194,11 +196,7 @@ class CompareScreen(BaseScreen):
             return int(_to100(raw))
 
     def _pos_str(self, p):
-        pos = safe_call(lambda: getattr(p, "primary_position", None), context="compare/_pos_str")
-        if pos:
-            return str(pos)
-        pos = safe_call(lambda: getattr(p, "position", "?"), context="compare/_pos_str")
-        return getattr(pos, "value", str(pos))
+        return player_pos(p)  # canonical LW/C/RW/LD/RD/G, never enum repr
 
     def _find_player(self, pid):
         league = self._league()
@@ -269,14 +267,21 @@ class CompareScreen(BaseScreen):
         self._results = QListWidget()
         self._results.setMaximumHeight(200)
         self._results.hide()
-        self._results.itemDoubleClicked.connect(self._on_result_chosen)
+        self._results.itemClicked.connect(self._on_result_chosen)
         self._layout.addWidget(self._results)
 
         # empty state
         self._empty = QLabel("Select at least two players to start comparing.")
         self._empty.setAlignment(Qt.AlignCenter)
-        style_text(self._empty, "faint", 15, None, extra="padding: 40px;")
+        style_text(self._empty, "faint", 15, None, extra="padding: 12px;")
         self._layout.addWidget(self._empty)
+        # Clickable suggestions fill the slots (the old panels were
+        # dead text rows that looked clickable and did nothing).
+        self._empty_panels = QWidget()
+        self._suggest_layout = QVBoxLayout(self._empty_panels)
+        self._suggest_layout.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._empty_panels, 1)
+        self._render_suggestions()
 
         # comparison table
         self._table = QTableWidget()
@@ -286,6 +291,96 @@ class CompareScreen(BaseScreen):
         self._table.hide()
         self._layout.addWidget(self._table, 1)
 
+        self._rebuild_table()
+
+    def _suggestions(self):
+        """[(label, [players])] real matchups from the user's club."""
+        team = self._user_team()
+        roster = list(getattr(team, "roster", []) or []) if team else []
+        if len(roster) < 2:
+            return []
+        by_ovr = sorted(roster, key=self._overall, reverse=True)
+        out = []
+        # Best vs second-best at the same position.
+        for pos in ("C", "LW", "RW", "LD", "RD", "G"):
+            same = [p for p in by_ovr if player_pos(p) == pos]
+            if len(same) >= 2:
+                out.append((f"Top two {pos}: {same[0].full_name} vs "
+                            f"{same[1].full_name}", same[:2]))
+                break
+        out.append((f"Best vs next best: {by_ovr[0].full_name} vs "
+                    f"{by_ovr[1].full_name}", by_ovr[:2]))
+        young = [p for p in by_ovr if int(getattr(p, "age", 99) or 99) <= 23]
+        vet = [p for p in by_ovr if int(getattr(p, "age", 0) or 0) >= 30]
+        if young and vet and young[0] is not vet[0]:
+            out.append((f"Future vs veteran: {young[0].full_name} "
+                        f"({young[0].age}) vs {vet[0].full_name} "
+                        f"({vet[0].age})", [young[0], vet[0]]))
+        ls = [(last_season_line(p) or {}).get("pts", 0) for p in roster]
+        if any(ls):
+            ranked = [p for _v, p in sorted(zip(ls, roster),
+                                            key=lambda x: -x[0])]
+            if ranked[0] is not by_ovr[0]:
+                out.append((f"Last season's top scorer vs best OVR: "
+                            f"{ranked[0].full_name} vs "
+                            f"{by_ovr[0].full_name}",
+                            [ranked[0], by_ovr[0]]))
+        return out[:4]
+
+    def _render_suggestions(self):
+        if not hasattr(self, "_suggest_layout"):
+            return
+        clear_layout(self._suggest_layout)
+        head = QLabel("SUGGESTED COMPARISONS — CLICK TO LOAD")
+        head.setObjectName("section-subheader")
+        self._suggest_layout.addWidget(head)
+        sugg = self._suggestions()
+        if not sugg:
+            self._suggest_layout.addWidget(
+                QLabel("Add players above to start comparing."))
+        for label, players in sugg:
+            btn = QPushButton(label)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _c=False, ps=list(players): self.set_players(ps))
+            self._suggest_layout.addWidget(btn)
+        # Individual quick-add chips for the club's best.
+        team = self._user_team()
+        roster = sorted(list(getattr(team, "roster", []) or [])
+                        if team else [], key=self._overall, reverse=True)
+        if roster:
+            lab = QLabel("Or click a player to add them:")
+            style_text(lab, "muted", 12)
+            self._suggest_layout.addWidget(lab)
+            row = QHBoxLayout()
+            for p in roster[:6]:
+                chip = QPushButton(
+                    f"{p.full_name} · {player_pos(p)} · "
+                    f"{self._overall(p)} OVR")
+                chip.setObjectName("chip-btn")
+                chip.setCursor(Qt.PointingHandCursor)
+                chip.clicked.connect(
+                    lambda _c=False, q=p: self._add_player(q))
+                row.addWidget(chip)
+            row.addStretch()
+            self._suggest_layout.addLayout(row)
+        # Fill the empty state with the club's own boards instead
+        # of a void under the chips (footage).
+        try:
+            from .base import empty_state_panels
+            panels = empty_state_panels(
+                self.game, "Or start from your best:", context="compare")
+            panels.setMaximumHeight(360)
+            self._suggest_layout.addWidget(panels)
+        except Exception:
+            pass
+        self._suggest_layout.addStretch()
+
+    def _add_player(self, p):
+        if p in self._players or len(self._players) >= self.MAX_PLAYERS:
+            return
+        self._players.append(p)
+        self._render_slots()
         self._rebuild_table()
 
     # ------------------------------------------------------------------
@@ -298,8 +393,18 @@ class CompareScreen(BaseScreen):
             if i < len(self._players):
                 p = self._players[i]
                 name = safe_call(lambda: getattr(p, "full_name", "?"), "?", context='compare/_render_slots')
-                meta = (f"{safe_call(lambda: str(getattr(p, 'team_name', '')), '', context='compare/_render_slots')} · "
-                        f"{self._pos_str(p)} · {self._overall(p)} OVR")
+                meta = (f"{safe_call(lambda: str(getattr(p, 'team_name', '')), '', context='compare/_render_slots') or 'Your club'} · "
+                        f"Age {getattr(p, 'age', '?')}")
+                top = QHBoxLayout()
+                face = QLabel()
+                face.setPixmap(avatar_icon(p, size=36).pixmap(36, 36))
+                top.addWidget(face)
+                top.addWidget(pos_pill(p))
+                ovr = self._overall(p)
+                bg, fg = ovr_pill(ovr)
+                top.addWidget(pill_label(f"{ovr} OVR", bg, fg))
+                top.addStretch()
+                lay.addLayout(top)
                 name_l = QLabel(str(name))
                 style_text(name_l, None, 14, 700)
                 name_l.setWordWrap(True)
@@ -433,6 +538,7 @@ class CompareScreen(BaseScreen):
 
     def refresh(self):
         self._render_slots()
+        self._render_suggestions()
         self._rebuild_table()
 
     # ------------------------------------------------------------------
@@ -446,8 +552,13 @@ class CompareScreen(BaseScreen):
         pos = self._pos_str(p)
         age = safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="compare/_player_data")
 
-        # stats
+        # stats (preseason: last-season line, labelled, not dead zeros)
         st = safe_call(lambda: getattr(p, "stats", None), context="compare/_player_data")
+        ls = last_season_line(p)
+        gp_now = safe_call(lambda: int(getattr(st, "games_played", 0) or 0),
+                           0, context="compare/_player_data")
+        self._stats_label = "Season Stats" if gp_now else \
+            ("Last Season Stats" if ls else "Season Stats")
         stats = []
         if goalie:
             for key, label, field, hb in _STAT_DEFS_GOALIE:
@@ -464,11 +575,15 @@ class CompareScreen(BaseScreen):
         else:
             g = safe_call(lambda: int(getattr(st, "goals", 0) or 0), 0, context="compare/_player_data")
             a = safe_call(lambda: int(getattr(st, "assists", 0) or 0), 0, context="compare/_player_data")
+            if not gp_now and ls:
+                g, a = ls["g"], ls["a"]
             pm = safe_call(lambda: int(getattr(p, "plus_minus", 0) or 0), 0, context="compare/_player_data")
             vals = {"G": g, "A": a, "PTS": g + a, "+/-": pm}
             for key, label, field, hb in _STAT_DEFS_SKATER:
                 if key in vals:
                     num = vals[key]
+                elif key == "GP" and not gp_now and ls:
+                    num = ls["gp"]
                 else:
                     num = safe_call(lambda: int(getattr(st, field, 0) or 0), 0, context="compare/_player_data")
                 stats.append({"key": key, "label": label,
@@ -531,8 +646,10 @@ class CompareScreen(BaseScreen):
         if n < 2:
             self._table.hide()
             self._empty.show()
+            self._empty_panels.show()
             return
         self._empty.hide()
+        self._empty_panels.hide()
         self._table.show()
 
         # Build unified row list:
@@ -548,7 +665,7 @@ class CompareScreen(BaseScreen):
                                        "higher_better": True, "bar": False})
             return cells
 
-        rows.append(("section", "Season Stats"))
+        rows.append(("section", getattr(self, "_stats_label", "Season Stats")))
         stat_labels = {}
         for d in datas:
             for s in d["stats"]:
@@ -601,17 +718,27 @@ class CompareScreen(BaseScreen):
         t.setColumnCount(n + 1)
         t.setHorizontalHeaderLabels([""] + [d["name"] for d in datas])
         t.horizontalHeader().setStretchLastSection(False)
-        t.setColumnWidth(0, 190)
-        for c in range(1, n + 1):
-            t.setColumnWidth(c, 200)
+        t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        t.setVerticalScrollMode(t.__class__.ScrollMode.ScrollPerPixel)
+        viewport = max(560, t.viewport().width() or self.width() - 40)
+        # Player columns fill the table (footage: matchup table
+        # ended at half width, right half void -- PLAYER headers
+        # hit the name-column cap in distribute_column_widths).
+        label_w = 220
+        each = max(180, (viewport - label_w) // max(1, n))
+        widths = [label_w] + [each] * n
+        for c, w in enumerate(widths):
+            t.setColumnWidth(c, w)
 
         # header row (row 0): player cards
         for c, d in enumerate(datas, start=1):
+            _bg, _fg = ovr_pill(d["overall"])
             head = QLabel(
                 f"<b style='font-size:14px'>{d['name']}</b><br>"
                 f"<span style='color:{TOKENS["muted"]}'>{d['team']} · {d['position']} "
                 f"· Age {d['age']}</span><br>"
-                f"<b style='color:{TOKENS["accent"]}'>{d['overall']} OVR</b>")
+                f"<span style='background:{_bg}; color:{_fg}; "
+                f"font-weight:800'>&nbsp;{d['overall']} OVR&nbsp;</span>")
             head.setAlignment(Qt.AlignCenter)
             head.setWordWrap(True)
             t.setCellWidget(0, c, head)

@@ -133,10 +133,8 @@ def _pos_short(player):
 
 
 def _is_goalie(player):
-    def _pos_name():
-        return getattr(getattr(player, "primary_position", None), "name", "")
-    name = str(safe_call(_pos_name, "", context="boxscore/get_pos_name") or "").upper()
-    return "GOALIE" in name
+    from position_utils import is_goalie as _shared_is_goalie
+    return _shared_is_goalie(player)
 
 
 def _roster_lookup(r):

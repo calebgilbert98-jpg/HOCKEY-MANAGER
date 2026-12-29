@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 
-from .base import BaseScreen, clear_layout, SortItem
+from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
+                   people_panel, bar_panel, make_panel,
+                   team_accent, user_team)
+from .stats import fit_table_weights
 from native_ui.safe import safe_call
 from native_ui.theme import style_text
 
@@ -52,10 +55,8 @@ def _pname(p):
 
 
 def _pos_str(p):
-    try:
-        return str(p.primary_position.value)
-    except Exception:
-        return str(getattr(p, "primary_position", ""))[:2]
+    from .base import player_pos
+    return player_pos(p)
 
 
 def _farm_fake_league(teams):
@@ -78,13 +79,132 @@ def _user_farm_idx(league, game):
         uname = safe_call(lambda: user.team_name, "", context="ahl/farm_idx_team_name")
         teams = _ahl_teams(league)
         for i, t in enumerate(teams):
-            parent = getattr(t, "parent_team", None)
-            if parent is not None and \
-                    getattr(parent, "team_name", "") == uname:
+            if affiliate_name(t, league) == uname:
                 return i
     except Exception:
         pass
     return None
+
+
+# Standard AHL->NHL affiliations (mirror of database_generator's
+# _AHL_AFFILIATES, inverted). Needed because saves strip the
+# parent_team/affiliate_team object links (tour-2: NHL Affiliate
+# empty for all 32 farm clubs, Providence included), so the screen
+# resolves the affiliate by name against the live league instead.
+AHL_AFFILIATES = {
+    "Abbotsford Canucks": "Vancouver Canucks",
+    "Bakersfield Condors": "Edmonton Oilers",
+    "Belleville Senators": "Ottawa Senators",
+    "Bridgeport Islanders": "New York Islanders",
+    "Calgary Wranglers": "Calgary Flames",
+    "Charlotte Checkers": "Florida Panthers",
+    "Chicago Wolves": "Carolina Hurricanes",
+    "Cleveland Monsters": "Columbus Blue Jackets",
+    "Coachella Valley Firebirds": "Seattle Kraken",
+    "Colorado Eagles": "Colorado Avalanche",
+    "Grand Rapids Griffins": "Detroit Red Wings",
+    "Hartford Wolf Pack": "New York Rangers",
+    "Henderson Silver Knights": "Vegas Golden Knights",
+    "Hershey Bears": "Washington Capitals",
+    "Iowa Wild": "Minnesota Wild",
+    "Laval Rocket": "Montreal Canadiens",
+    "Lehigh Valley Phantoms": "Philadelphia Flyers",
+    "Manitoba Moose": "Winnipeg Jets",
+    "Milwaukee Admirals": "Nashville Predators",
+    "Ontario Reign": "Los Angeles Kings",
+    "Providence Bruins": "Boston Bruins",
+    "Rochester Americans": "Buffalo Sabres",
+    "Rockford IceHogs": "Chicago Blackhawks",
+    "San Diego Gulls": "Anaheim Ducks",
+    "San Jose Barracuda": "San Jose Sharks",
+    "Springfield Thunderbirds": "St. Louis Blues",
+    "Syracuse Crunch": "Tampa Bay Lightning",
+    "Texas Stars": "Dallas Stars",
+    "Toronto Marlies": "Toronto Maple Leafs",
+    "Tucson Roadrunners": "Utah Hockey Club",
+    "Utica Comets": "New Jersey Devils",
+    "Wilkes-Barre/Scranton Penguins": "Pittsburgh Penguins",
+}
+
+_AFFILIATE_ALIASES = {
+    "montreal canadiens": "montreal canadiens",
+    "new york islanders": "new york islanders",
+    "ny islanders": "new york islanders",
+    "new york rangers": "new york rangers",
+    "ny rangers": "new york rangers",
+    "utah hockey club": "utah hockey club",
+    "utah mammoth": "utah hockey club",
+}
+
+
+def _norm_name(name):
+    import unicodedata
+    txt = unicodedata.normalize("NFKD", str(name or ""))
+    txt = "".join(c for c in txt if not unicodedata.combining(c))
+    key = " ".join(txt.lower().replace(".", " ").split())
+    return _AFFILIATE_ALIASES.get(key, key)
+
+
+def _nhl_teams(league):
+    farm_ids = {id(t) for t in _ahl_teams(league)}
+    return [t for t in (getattr(league, "teams", None) or [])
+            if id(t) not in farm_ids]
+
+
+def affiliate_name(farm_team, league=None):
+    """NHL affiliate display name for a farm club: live parent link
+    first, then the standard affiliation map resolved to the actual
+    league club name (Montreal/Utah/NY variants)."""
+    parent = getattr(farm_team, "parent_team", None)
+    pname = getattr(parent, "team_name", "") if parent else ""
+    if pname:
+        return pname
+    farm_name = getattr(farm_team, "team_name", "") or ""
+    canonical = AHL_AFFILIATES.get(farm_name, "")
+    if not canonical:
+        return ""
+    if league is not None:
+        want = _norm_name(canonical)
+        for t in _nhl_teams(league):
+            if _norm_name(getattr(t, "team_name", "")) == want:
+                return t.team_name
+    return canonical
+
+
+def affiliate_team(farm_team, league):
+    """Resolved NHL club object for a farm club, or None."""
+    parent = getattr(farm_team, "parent_team", None)
+    if parent is not None:
+        return parent
+    want = _norm_name(affiliate_name(farm_team, league))
+    if not want or league is None:
+        return None
+    for t in _nhl_teams(league):
+        if _norm_name(getattr(t, "team_name", "")) == want:
+            return t
+        aff = getattr(t, "affiliate_team", None)
+        if aff is farm_team:
+            return t
+    return None
+
+
+def _avg_ovr(players, top=None):
+    vals = []
+    for p in players or []:
+        try:
+            vals.append(float(p.overall_rating()))
+        except Exception:
+            try:
+                vals.append(float(getattr(p, "overall", 0) or 0))
+            except Exception:
+                continue
+    vals = [v for v in vals if v > 0]
+    if not vals:
+        return 0.0
+    vals.sort(reverse=True)
+    if top:
+        vals = vals[:top]
+    return round(sum(vals) / len(vals), 1)
 
 
 class AhIScreen(BaseScreen):
@@ -134,6 +254,38 @@ class AhIScreen(BaseScreen):
         style_text(lbl, "faint", 14)
         return lbl
 
+    # -- soul helpers --
+    def _accent(self):
+        return team_accent(self.game)
+
+    def _colours(self):
+        try:
+            from native_ui.team_colors import colors
+            team = user_team(self.game)
+            return colors(getattr(team, "team_name", "") or "")
+        except Exception:
+            return None
+
+    def _open_player(self, player):
+        try:
+            self.main_window.show_player(player)
+        except Exception:
+            pass
+
+    def _people(self, title, entries, empty="Nobody here yet."):
+        return people_panel(title, entries, accent=self._accent(),
+                            team_colours=self._colours(),
+                            team=user_team(self.game),
+                            on_click=self._open_player, empty=empty)
+
+    def _hero_slot(self, layout):
+        host = QWidget()
+        lay = QVBoxLayout(host)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        layout.addWidget(host)
+        return lay
+
     def _note_label(self):
         lbl = QLabel("")
         style_text(lbl, "muted", 13)
@@ -143,6 +295,9 @@ class AhIScreen(BaseScreen):
     # --- Standings ------------------------------------------------------
     def _make_standings_page(self):
         scroll, _inner, layout = self._scroll_host()
+        self._stand_hero = self._hero_slot(layout)
+        self._stand_note = self._note_label()
+        layout.addWidget(self._stand_note)
         self._stand_table = QTableWidget()
         self._stand_table.setColumnCount(11)
         self._stand_table.setHorizontalHeaderLabels(
@@ -154,16 +309,15 @@ class AhIScreen(BaseScreen):
         self._stand_table.setSortingEnabled(True)
         self._stand_table.verticalHeader().setVisible(False)
         self._stand_table.setAlternatingRowColors(True)
-        hdr = self._stand_table.horizontalHeader()
-        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
-        hdr.setSectionResizeMode(10, QHeaderView.Stretch)
         self._stand_table.cellClicked.connect(self._on_stand_click)
         layout.addWidget(self._stand_table)
         return scroll
 
     def _on_stand_click(self, row, col):
-        # NHL Affiliate column routes to that club's page.
-        if col != 10:
+        # NHL Affiliate column routes to that club's page (its index
+        # differs between preseason and in-season layouts).
+        hdr = self._stand_table.horizontalHeaderItem(col)
+        if hdr is None or hdr.text() != "NHL Affiliate":
             return
         item = self._stand_table.item(row, col)
         name = item.text().strip() if item else ""
@@ -181,50 +335,121 @@ class AhIScreen(BaseScreen):
             teams = _ahl_teams(league)
             for idx, rec in get_ahl_standings(league):
                 try:
-                    parent = ""
-                    try:
-                        p = getattr(teams[idx], "parent_team", None)
-                        parent = getattr(p, "team_name", "") if p else ""
-                    except Exception:
-                        pass
+                    farm = teams[idx]
+                    parent = affiliate_team(farm, league)
+                    farm_roster = (getattr(parent, "ahl_roster", None)
+                                   if parent is not None else None) or []
                     gp = int(rec.get("gp", 0) or 0)
                     pts = int(rec.get("pts", 0) or 0)
-                    rows.append((
-                        _tname(teams, idx),
-                        gp,
-                        int(rec.get("w", 0) or 0),
-                        int(rec.get("l", 0) or 0),
-                        int(rec.get("otl", 0) or 0),
-                        pts,
-                        round(pts / (2 * gp), 3) if gp else 0.0,
-                        int(rec.get("gf", 0) or 0),
-                        int(rec.get("ga", 0) or 0),
-                        parent,
-                    ))
+                    rows.append({
+                        "name": _tname(teams, idx), "gp": gp,
+                        "w": int(rec.get("w", 0) or 0),
+                        "l": int(rec.get("l", 0) or 0),
+                        "otl": int(rec.get("otl", 0) or 0), "pts": pts,
+                        "ptpct": round(pts / (2 * gp), 3) if gp else 0.0,
+                        "gf": int(rec.get("gf", 0) or 0),
+                        "ga": int(rec.get("ga", 0) or 0),
+                        "affiliate": affiliate_name(farm, league),
+                        "farm_ovr": _avg_ovr(farm_roster),
+                        "parent_ovr": _avg_ovr(
+                            getattr(parent, "roster", None), top=20)
+                        if parent is not None else 0.0,
+                        "prospects": len(farm_roster),
+                    })
                 except Exception:
                     continue
-            rows.sort(key=lambda r: (-r[5], -r[2], r[0]))
         except Exception:
             pass
+        preseason = bool(rows) and all(r["gp"] == 0 for r in rows)
+        if preseason:
+            # No games yet: affiliate + strength instead of a wall
+            # of zeros (tour-2), ranked by farm-club strength.
+            rows.sort(key=lambda r: (-r["farm_ovr"], -r["parent_ovr"],
+                                     r["name"]))
+            headers = ["#", "Farm Club", "NHL Affiliate",
+                       "Farm Strength", "Parent Strength", "Prospects"]
+            weights = [0.45, 3.2, 3.2, 1.5, 1.6, 1.2]
+            self._stand_note.setText(
+                "Preseason — no AHL games played yet. Ranked by farm-"
+                "club strength (average overall of the affiliate's "
+                "AHL roster); parent strength is the NHL club's top 20.")
+            cells_of = lambda i, r: [
+                str(i + 1), r["name"], r["affiliate"],
+                f"{r['farm_ovr']:.1f}" if r["farm_ovr"] else "—",
+                f"{r['parent_ovr']:.1f}" if r["parent_ovr"] else "—",
+                str(r["prospects"])]
+        else:
+            rows.sort(key=lambda r: (-r["pts"], -r["w"], r["name"]))
+            headers = ["#", "Farm Club", "GP", "W", "L", "OTL", "PTS",
+                       "PT%", "GF", "GA", "NHL Affiliate"]
+            weights = [0.45, 3.2] + [0.85] * 8 + [3.0]
+            self._stand_note.setText("")
+            cells_of = lambda i, r: [
+                str(i + 1), r["name"], str(r["gp"]), str(r["w"]),
+                str(r["l"]), str(r["otl"]), str(r["pts"]),
+                str(r["ptpct"]), str(r["gf"]), str(r["ga"]),
+                r["affiliate"]]
+        table.setColumnCount(len(headers))
+        table.setHorizontalHeaderLabels(headers)
         table.setRowCount(len(rows))
         for i, r in enumerate(rows):
-            cells = [str(i + 1)] + [str(v) for v in r]
-            for col, txt in enumerate(cells):
+            for col, txt in enumerate(cells_of(i, r)):
                 item = SortItem(txt)
-                if col not in (1, 10):
-                    try:
-                        item._sort_key = float(txt); item.setData(Qt.UserRole, item._sort_key)
-                    except Exception:
-                        pass
-                if col == 6:
-                    # QTableWidgetItem has no setStyleSheet (that call
-                    # crashed every standings refresh); bold via font.
+                try:
+                    item._sort_key = float(txt)
+                    item.setData(Qt.UserRole, item._sort_key)
+                except Exception:
+                    pass
+                if headers[col] in ("PTS", "Farm Strength"):
                     _f = QFont(); _f.setBold(True); item.setFont(_f)
                 table.setItem(i, col, item)
+        fit_table_weights(table, weights)
         table.setSortingEnabled(True)
+        # soul hero + top-of-the-table bars above the full table
+        clear_layout(self._stand_hero)
+        if rows:
+            leader = rows[0]
+            uf = _user_farm_idx(league, self.game)
+            teams_all = _ahl_teams(league)
+            farm_name = (_tname(teams_all, uf)
+                         if uf is not None else "")
+            rank = next((i + 1 for i, r in enumerate(rows)
+                         if r["name"] == farm_name), None)
+            metric = "farm_ovr" if preseason else "pts"
+            self._stand_hero.addWidget(soul_hero(
+                "AHL Standings" if not preseason
+                else "Farm Clubs — Preseason",
+                f"{leader['name']} "
+                + (f"has the strongest farm club on paper "
+                   f"({leader['farm_ovr']:.1f} avg OVR)."
+                   if preseason else
+                   f"leads the AHL with {leader['pts']} points.")
+                + (f" Your farm club, {farm_name}, sits #{rank}."
+                   if rank else ""),
+                [(leader["name"],
+                  f"{leader['farm_ovr']:.1f}" if preseason
+                  else f"{leader['pts']} PTS"),
+                 ("Farm clubs", len(rows)),
+                 ("Your farm", f"#{rank}" if rank else "—"),
+                 ("Prospects tracked",
+                  sum(r["prospects"] for r in rows))],
+                self._accent()))
+            top6 = rows[:6]
+            # avg-OVR bars from 0 all look full (62-64); scale from
+            # 50 and say so in the title. Points bars stay from 0.
+            base = 50.0 if preseason else 0.0
+            vmax = max((r[metric] - base for r in top6),
+                       default=0) or 1
+            self._stand_hero.addWidget(bar_panel(
+                "Strongest farm clubs (avg OVR, bars from 50)"
+                if preseason else "Top of the AHL",
+                [(r["name"], r[metric] - base, vmax,
+                  f"{r['farm_ovr']:.1f} OVR" if preseason
+                  else f"{r['pts']} PTS") for r in top6],
+                self._accent()))
         if not rows:
             table.setRowCount(1)
-            table.setSpan(0, 0, 1, 11)
+            table.setSpan(0, 0, 1, len(headers))
             item = QTableWidgetItem("No AHL standings yet.")
             item.setTextAlignment(Qt.AlignCenter)
             table.setItem(0, 0, item)
@@ -232,6 +457,7 @@ class AhIScreen(BaseScreen):
     # --- Scores ---------------------------------------------------------
     def _make_scores_page(self):
         scroll, _inner, layout = self._scroll_host()
+        self._scores_hero = self._hero_slot(layout)
         self._scores_note = self._note_label()
         layout.addWidget(self._scores_note)
         h = QLabel("Recent Finals")
@@ -256,9 +482,7 @@ class AhIScreen(BaseScreen):
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
         t.verticalHeader().setVisible(False)
         t.setAlternatingRowColors(True)
-        hdr = t.horizontalHeader()
-        for i in range(len(headers)):
-            hdr.setSectionResizeMode(i, QHeaderView.Stretch)
+        fit_table_weights(t, [1.2, 3.4, 1.2, 3.4][:len(headers)])
         return t
 
     def _load_scores(self):
@@ -297,6 +521,17 @@ class AhIScreen(BaseScreen):
                     table.setItem(i, col, QTableWidgetItem(str(txt)))
         self._scores_note.setText(
             f"{len(recent)} recent finals — {len(upcoming)} games upcoming.")
+        clear_layout(self._scores_hero)
+        latest = recent[0] if recent else None
+        self._scores_hero.addWidget(soul_hero(
+            "AHL Scores",
+            (f"Latest final: {latest[1]} {latest[2]} {latest[3]}."
+             if latest else
+             "No finals yet — the farm schedule is still to come."),
+            [("Recent finals", len(recent)),
+             ("Upcoming", len(upcoming)),
+             ("Next up", f"{upcoming[0][1]} @ {upcoming[0][3]}"
+              if upcoming else "—")], self._accent()))
 
     # --- Calder Cup -----------------------------------------------------
     def _make_calder_page(self):
@@ -314,6 +549,20 @@ class AhIScreen(BaseScreen):
                                     or []), [],
                            context="ahl/calder_champions") or []
         made = False
+        latest_champ = champs[-1] if champs else None
+        layout.addWidget(soul_hero(
+            "Calder Cup",
+            ((f"Latest champions: {latest_champ.get('champion', '?')} "
+              f"({latest_champ.get('season', '')}). ")
+             if latest_champ else
+             "The farm playoffs: top 16 by points, best-of-5 series. ")
+            + ("The bracket is live below."
+               if isinstance(bracket, dict) and bracket.get("rounds")
+               else "No bracket yet this season."),
+            [("Farm clubs", len(teams)),
+             ("Champions on record", len(champs)),
+             ("Field", "Top 16"), ("Series", "Best of 5")],
+            self._accent()))
         if isinstance(bracket, dict) and bracket.get("rounds"):
             made = True
             season = str(bracket.get("season", "") or "")
@@ -325,9 +574,7 @@ class AhIScreen(BaseScreen):
             for ri, rnd in enumerate(bracket["rounds"]):
                 rn = (round_names[ri] if ri < len(round_names)
                       else f"Round {ri + 1}")
-                rl = QLabel(rn)
-                style_text(rl, "gold", 15, 700)
-                layout.addWidget(rl)
+                series_rows = []
                 for s in rnd:
                     try:
                         hn = _tname(teams, s["home"])
@@ -342,11 +589,14 @@ class AhIScreen(BaseScreen):
                                 line += f" in {gp}"
                         else:
                             line += "TBD"
-                        sl = QLabel(line)
-                        style_text(sl, "text_soft", 13)
-                        layout.addWidget(sl)
+                        series_rows.append(
+                            (f"{an} vs {hn}",
+                             line.split(" — ", 1)[-1]))
                     except Exception:
                         continue
+                layout.addWidget(make_panel(
+                    rn, series_rows or [("No series yet", "")],
+                    self._accent()))
             ci = bracket.get("champion_idx")
             if ci is not None:
                 cl = QLabel(f"\U0001F3C6 {_tname(teams, ci)} — "
@@ -378,12 +628,30 @@ class AhIScreen(BaseScreen):
                                       QTableWidgetItem(str(txt)))
                 except Exception:
                     continue
+            fit_table_weights(table, [1.2, 3.4, 1.0, 3.0])
             layout.addWidget(table)
         if made:
-            note = self._note_label()
-            note.setText("Top 16 by points — best-of-5 series.")
-            layout.addWidget(note)
+            pass  # format already in the hero tiles
         else:
+            # No bracket yet: contenders on paper instead of a void.
+            contenders = []
+            for farm_team in teams:
+                parent = affiliate_team(farm_team, league)
+                roster = (getattr(parent, "ahl_roster", None)
+                          or []) if parent is not None else []
+                if roster:
+                    contenders.append(
+                        (getattr(farm_team, "team_name", "?"),
+                         _avg_ovr(roster)))
+            contenders.sort(key=lambda r: -r[1])
+            if contenders:
+                layout.addWidget(bar_panel(
+                    "Calder contenders — on paper (avg OVR, bars from 50)",
+                    [(name, ovr - 50.0,
+                      max(contenders[0][1] - 50.0, 1.0),
+                      f"{ovr:.1f} OVR")
+                     for name, ovr in contenders[:8]],
+                    self._accent()))
             layout.addWidget(self._empty(
                 "No Calder Cup played yet — the playoffs run when the "
                 "AHL regular season ends."))
@@ -436,28 +704,30 @@ class AhIScreen(BaseScreen):
             rec = dict(get_ahl_standings(league)).get(idx, {}) or {}
         except Exception:
             pass
-        head = QLabel(tname)
-        head.setObjectName("section-subheader")
-        self._team_body_layout.addWidget(head)
         r = rec
-        parent = getattr(team, "parent_team", None)
-        aff = getattr(parent, "team_name", "") if parent else ""
-        sub = QLabel(
+        aff = affiliate_name(team, league)
+        self._team_hero_slot = self._hero_slot(self._team_body_layout)
+        self._team_record = (
             f"{int(r.get('w', 0) or 0)}-{int(r.get('l', 0) or 0)}-"
-            f"{int(r.get('otl', 0) or 0)} — "
-            f"{int(r.get('pts', 0) or 0)} PTS"
-            + (f" · NHL affiliate: {aff}" if aff else ""))
-        style_text(sub, "muted", 13)
-        self._team_body_layout.addWidget(sub)
+            f"{int(r.get('otl', 0) or 0)}")
+        self._team_pts = int(r.get('pts', 0) or 0)
+        self._team_aff = aff
+        self._team_name_now = tname
 
         # roster
-        rh = QLabel("Roster")
-        rh.setObjectName("section-subheader")
-        self._team_body_layout.addWidget(rh)
         roster_rows = []
+        roster_players_all = []
         try:
             from ahl_league import get_ahl_roster
-            for p in get_ahl_roster(team) or []:
+            roster_players = get_ahl_roster(team) or []
+            if not roster_players:
+                # parent_team link stripped in saves: read the
+                # resolved NHL affiliate's farm list instead.
+                parent = affiliate_team(team, league)
+                roster_players = (getattr(parent, "ahl_roster", None)
+                                  if parent is not None else None) or []
+            roster_players_all = list(roster_players)
+            for p in roster_players:
                 try:
                     led = getattr(p, "ahl_stats", None)
                     gp = g = a = 0
@@ -473,6 +743,41 @@ class AhIScreen(BaseScreen):
                     continue
         except Exception:
             pass
+        # hero + top-of-the-farm people above the full roster table
+        def _ovr_of(pl):
+            try:
+                return float(pl.overall_rating())
+            except Exception:
+                return float(getattr(pl, "overall", 0) or 0)
+        top_farm = sorted(roster_players_all, key=_ovr_of,
+                          reverse=True)[:6]
+        def _pts_badge(pl):
+            led = getattr(pl, "ahl_stats", None)
+            if led is not None:
+                gp = int(getattr(led, "games_played", 0) or 0)
+                if gp:
+                    pts = (int(getattr(led, "goals", 0) or 0)
+                           + int(getattr(led, "assists", 0) or 0))
+                    return f"{pts} PTS·{gp} GP"
+            return f"age {getattr(pl, 'age', '?')}"
+        self._team_hero_slot.addWidget(soul_hero(
+            self._team_name_now,
+            f"{self._team_record} — {self._team_pts} PTS"
+            + (f" · NHL affiliate: {self._team_aff}"
+               if self._team_aff else "")
+            + ". The next call-ups are below.",
+            [("Record", self._team_record), ("Points", self._team_pts),
+             ("Roster", len(roster_players_all)),
+             ("Farm strength",
+              f"{_avg_ovr(roster_players_all):.1f}"
+              if roster_players_all else "—")], self._accent()))
+        if top_farm:
+            self._team_hero_slot.addWidget(self._people(
+                "Top of the farm — next call-ups",
+                [(pl, _pts_badge(pl)) for pl in top_farm]))
+        rh = QLabel("Roster")
+        rh.setObjectName("section-subheader")
+        self._team_body_layout.addWidget(rh)
         rtable = QTableWidget()
         rtable.setColumnCount(8)
         rtable.setHorizontalHeaderLabels(
@@ -482,8 +787,7 @@ class AhIScreen(BaseScreen):
         rtable.setSortingEnabled(True)
         rtable.verticalHeader().setVisible(False)
         rtable.setAlternatingRowColors(True)
-        rtable.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.Stretch)
+        fit_table_weights(rtable, [3.4, 0.7, 0.6, 0.7, 0.7, 0.7, 0.7, 0.8])
         rtable.setSortingEnabled(False)
         rtable.setRowCount(len(roster_rows))
         for i, r_ in enumerate(roster_rows):
@@ -520,8 +824,7 @@ class AhIScreen(BaseScreen):
         stable.setSelectionBehavior(QAbstractItemView.SelectRows)
         stable.verticalHeader().setVisible(False)
         stable.setAlternatingRowColors(True)
-        stable.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.Stretch)
+        fit_table_weights(stable, [1.2, 4.0, 1.0])
         stable.setRowCount(len(sched))
         for i, s_ in enumerate(sched):
             for col, txt in enumerate(s_):
@@ -553,6 +856,8 @@ class AhIScreen(BaseScreen):
                 "Prospects module unavailable."))
             return
 
+        counts = {"skaters": 0, "cooks": 0, "goalies": 0}
+        cook_entries = []
         # top skaters
         try:
             skaters = []
@@ -568,6 +873,7 @@ class AhIScreen(BaseScreen):
                     str(int(getattr(led, "goals", 0) or 0)),
                     str(int(getattr(led, "assists", 0) or 0)),
                     str(pts), f"{round(pts / gp, 2):.2f}"))
+            counts["skaters"] = len(skaters)
             self._prospect_section(
                 layout, "Top Skaters",
                 ["#", "Player", "Team", "Pos", "Age", "GP", "G", "A",
@@ -587,6 +893,11 @@ class AhIScreen(BaseScreen):
                     str(getattr(p, "age", "")),
                     str(int(getattr(led, "games_played", 0) or 0)),
                     str(pts), f"{round(float(ppg or 0), 2):.2f}"))
+                if len(cook_entries) < 5:
+                    from native_ui.team_colors import abbr as _abbr
+                    cook_entries.append(
+                        (p, f"{pts} PTS·{_abbr(tname)}"))
+            counts["cooks"] = len(cooks)
             self._prospect_section(
                 layout, "Who's Cooking \U0001F525",
                 ["#", "Player", "Team", "Pos", "Age", "GP", "PTS", "PPG"],
@@ -605,12 +916,47 @@ class AhIScreen(BaseScreen):
                     str(int(getattr(led, "wins", 0) or 0)),
                     f"{round(float(getattr(led, 'goals_against_avg', 0) or 0), 2):.2f}",
                     f"{round(float(getattr(led, 'save_percentage', 0) or 0), 3):.3f}"))
+            counts["goalies"] = len(goalies)
             self._prospect_section(
                 layout, "Top Goalies",
                 ["#", "Player", "Team", "GP", "W", "GAA", "SV%"],
                 goalies)
         except Exception:
             pass
+        hot = cook_entries[0][0] if cook_entries else None
+        if not cook_entries:
+            # Preseason: ledgers are all zero, leaderboards empty.
+            # Best farm players on paper (real pool, labelled) fill
+            # the page instead of three empty tables.
+            pool = []
+            for farm_team in teams:
+                parent = affiliate_team(farm_team, league)
+                for pl in (getattr(parent, "ahl_roster", None)
+                           or []) if parent is not None else []:
+                    pool.append((pl, getattr(farm_team, "team_name", "")))
+            def _ovr_of(pl):
+                try:
+                    return float(pl.overall_rating())
+                except Exception:
+                    return float(getattr(pl, "overall", 0) or 0)
+            pool.sort(key=lambda r: _ovr_of(r[0]), reverse=True)
+            from native_ui.team_colors import abbr as _abbr
+            cook_entries = [(pl, f"{_abbr(tn)}·age "
+                             f"{getattr(pl, 'age', '?')}")
+                            for pl, tn in pool[:6]]
+        layout.insertWidget(0, soul_hero(
+            "AHL Prospects",
+            (f"{_pname(hot)} is the hottest hand on the farm right "
+             "now. Full leaderboards below." if hot else
+             "No AHL games yet — leaderboards fill in once the farm "
+             "season starts. Best farm players on paper below."),
+            [("Top skaters", counts["skaters"]),
+             ("Who's cooking", counts["cooks"]),
+             ("Top goalies", counts["goalies"])], self._accent()))
+        if cook_entries:
+            layout.insertWidget(1, self._people(
+                "Who's cooking — hottest on the farm" if hot else
+                "Best on the farm — on paper", cook_entries))
 
     def _prospect_section(self, layout, title, headers, rows):
         h = QLabel(title)
@@ -624,8 +970,8 @@ class AhIScreen(BaseScreen):
         t.setSortingEnabled(True)
         t.verticalHeader().setVisible(False)
         t.setAlternatingRowColors(True)
-        hdr = t.horizontalHeader()
-        hdr.setSectionResizeMode(1, QHeaderView.Stretch)
+        fit_table_weights(t, [0.45, 3.4] + [
+            2.4 if h == "Team" else 0.9 for h in headers[2:]])
         t.setSortingEnabled(False)
         t.setRowCount(len(rows))
         for i, r_ in enumerate(rows):
@@ -659,6 +1005,13 @@ class AhIScreen(BaseScreen):
             loaders[name]()
         except Exception as e:
             print(f"[ahl] {name} tab failed: {e}")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for t in self.findChildren(QTableWidget):
+            ws = getattr(t, "_lane1_weights", None)
+            if ws and t.isVisible():
+                fit_table_weights(t, ws)
 
     def refresh(self):
         idx = self._tabs.currentIndex()

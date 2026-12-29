@@ -31,7 +31,9 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator, QFont
 
-from .base import BaseScreen, clear_layout, SortItem, dispose_widget
+from .base import (BaseScreen, clear_layout, SortItem, dispose_widget,
+                   decorate_player_row, pos_abbr, pot_text, form_text,
+                   morale_text)
 from native_ui.theme import TOKENS, style_text
 from native_ui.safe import safe_call
 from ..widgets.player_table import PlayerTable
@@ -1115,7 +1117,8 @@ class ExtensionDialog(QDialog):
             meta = " ".join(x for x in (c.get("tier"), c.get("team"))
                             if x).strip()
             lab = QLabel(
-                f"{c.get('name', '?')}  ·  {meta}  —  "
+                f"{c.get('name', '?')}  ·  {pos_abbr(c.get('position'))} "
+                f"{round(c.get('overall') or 0)} OVR  ·  {meta}  —  "
                 f"{_fmt_money(c.get('salary', 0))}/yr × "
                 f"{c.get('years_remaining', 0)}")
             style_text(lab, None, 12)
@@ -1787,13 +1790,16 @@ class ContractsTable(PlayerTable):
     talks_requested = Signal(str)      # player id -> negotiation dialog
 
     COLUMNS = [
-        ("name", "PLAYER", 200),
-        ("pos", "POS", 60),
-        ("age", "AGE", 55),
-        ("ovr", "OVR", 60),
-        ("cap_hit", "CAP HIT", 110),
-        ("term", "TERM", 130),
-        ("action", "", 120),
+        ("name", "PLAYER", 248),
+        ("pos", "POS", 56),
+        ("age", "AGE", 48),
+        ("ovr", "OVR", 64),
+        ("pot", "POT", 96),
+        ("form", "FORM", 72),
+        ("morale", "MORALE", 96),
+        ("cap_hit", "CAP HIT", 96),
+        ("term", "TERM", 112),
+        ("action", "", 104),
     ]
 
     def __init__(self, parent=None):
@@ -1804,7 +1810,7 @@ class ContractsTable(PlayerTable):
         # attached to each row position and rebind it in place.
         # (removeCellWidget() schedules the widget for deletion even
         # after setParent(None), so detached pooling is unsafe.)
-        self.verticalHeader().setDefaultSectionSize(30)
+        self.verticalHeader().setDefaultSectionSize(32)
         self.horizontalHeader().sortIndicatorChanged.connect(
             self._rebuild_action_buttons)
         # Single-click the name opens the profile (roster parity);
@@ -1859,6 +1865,9 @@ class ContractsTable(PlayerTable):
             "pos": row["position"],
             "age": str(row["age"]),
             "ovr": str(row["overall"]),
+            "pot": pot_text(p, team=self._perceiver())[0],
+            "form": form_text(p)[0],
+            "morale": morale_text(p)[0],
             "cap_hit": _fmt_money(row["cap_hit"]),
             "term": ("Expiring ⚠" if row["expiring"]
                      else f"{row['years_remaining']} yrs left"),
@@ -1885,18 +1894,22 @@ class ContractsTable(PlayerTable):
                 item.setFont(font)
                 item.setForeground(QColor(TOKENS["danger2"]))
             self.setItem(r, col, item)
+        # Roster-standard face/#, pos pill, OVR tier colour. Name
+        # item keeps UserRole+2=row dict (action rebuild); pills
+        # ride the pos/ovr items, so no role collision.
+        decorate_player_row(self, r, p, 0, 1, 3)
         self._set_action_button(r, row)
 
     def _set_action_button(self, r, row):
         p = row["player"]
         key = (row["id"], id(p), bool(row.get("talks")))
-        btn = self.cellWidget(r, 6)
+        btn = self.cellWidget(r, 9)
         if btn is not None and getattr(btn, "_bound_key", None) == key:
             return
         if btn is None or not isinstance(btn, QPushButton):
             btn = QPushButton()
             btn._default_font = QFont(btn.font())
-            self.setCellWidget(r, 6, btn)
+            self.setCellWidget(r, 9, btn)
         elif not hasattr(btn, "_default_font"):
             btn._default_font = QFont(btn.font())
         had_binding = getattr(btn, "_bound_key", None) is not None
@@ -2024,9 +2037,16 @@ class ContractsScreen(BaseScreen):
         except Exception:
             used = sum(r["cap_hit"] for r in rows)
         pct = round(used / cap * 100) if cap else 0
+        listed = sum(r["cap_hit"] for r in rows)
+        extra = used - listed
+        extra_txt = (f" Listed contracts {_fmt_money(listed)}; "
+                     f"{_fmt_money(extra)} more in buried/IR/dead "
+                     f"charge not listed below." if extra else
+                     " Listed contracts match the cap charge.")
         self._cap_line.setText(
-            f"Cap hit: {_fmt_money(used)} / {_fmt_money(cap)} "
-            f"({pct}% used) — roster contracts sorted by cap hit.")
+            f"Cap charge: {_fmt_money(used)} / {_fmt_money(cap)} "
+            f"({pct}% used) · space {_fmt_money(cap - used)} — "
+            f"sorted by cap hit.{extra_txt}")
         self._tabs.setTabText(0, f"All Contracts ({len(rows)})")
         self._tabs.setTabText(1, f"Expiring ({len(expiring)})")
 

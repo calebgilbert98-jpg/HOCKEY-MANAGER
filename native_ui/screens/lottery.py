@@ -233,6 +233,10 @@ class LotteryScreen(BaseScreen):
                    "before the entry draft")
             self._btn_next.setToolTip(why)
             self._btn_skip.setToolTip(why)
+            from .base import empty_state_panels
+            self._board_layout.addWidget(empty_state_panels(
+                self.game, why + ". Projected order until then:",
+                context="lottery"))
             return
         self._btn_next.setEnabled(True)
         self._btn_skip.setEnabled(True)

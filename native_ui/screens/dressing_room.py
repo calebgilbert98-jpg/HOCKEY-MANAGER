@@ -23,7 +23,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen
+from .base import BaseScreen, cross_link_row
 from native_ui.safe import safe_call
 from ..widgets.player_table import PlayerTable
 from native_ui.dialogs import modal
@@ -44,6 +44,9 @@ class DressingRoomScreen(BaseScreen):
     title = "Dressing Room"
 
     def _build_body(self):
+        self._layout.addLayout(cross_link_row(self, [
+            ("Morale", "morale"),
+            ("Captains", "captains")]))
         self.tabs = QTabWidget()
         self._layout.addWidget(self.tabs, 1)
 
@@ -51,8 +54,9 @@ class DressingRoomScreen(BaseScreen):
         hier_page = QWidget()
         hier_layout = QVBoxLayout(hier_page)
         hier_note = QLabel(
-            "The captain and alternates carry extra influence; "
-            "veteran voices outrank fringe players.")
+            "Influence = letter + leadership + on-ice standing (OVR) "
+            "+ tenure/games + morale. Age is a small tiebreak only — "
+            "a 38-year-old fringe player does not outrank the core.")
         style_text(hier_note, "muted2", 12)
         hier_note.setWordWrap(True)
         hier_layout.addWidget(hier_note)
@@ -136,15 +140,41 @@ class DressingRoomScreen(BaseScreen):
             return
         roster = safe_call(lambda: list(getattr(team, "roster", None) or []), [], context="dressing_room/refresh")
 
-        # Hierarchy: sort by influence (captaincy + tenure + age)
+        # Hierarchy: NOT age-only (old formula: any veteran beat a
+        # young star). Letter, leadership attribute, OVR standing,
+        # tenure with the club / career games, morale; age capped.
         def _influence(p):
-            score = 50
-            cap = getattr(p, "captaincy", "") or ""
-            if cap == "C":
-                score += 30
-            elif cap == "A":
-                score += 15
-            score += min(20, (getattr(p, "age", 25) or 25) - 20)
+            score = 0.0
+            cap = str(getattr(p, "captaincy", "") or "").strip()
+            score += 30 if cap == "C" else 15 if cap == "A" else 0
+            try:
+                score += float(getattr(p, "leadership", 50) or 50) * 0.35
+            except (TypeError, ValueError):
+                pass
+            try:
+                score += float(p.overall_rating()) * 0.30
+            except Exception:
+                pass
+            tenure = getattr(p, "seasons_with_team", None)
+            if tenure is None:
+                tenure = getattr(p, "tenure_years", 0) or 0
+            try:
+                score += min(10.0, float(tenure or 0) * 1.5)
+            except (TypeError, ValueError):
+                pass
+            stats = getattr(p, "stats", None)
+            gp = int(getattr(stats, "games_played", 0) or 0) if stats else 0
+            ls_gp = 0
+            ls = getattr(p, "last_season", None)
+            if isinstance(ls, dict):
+                ls_gp = int(ls.get("gp", 0) or 0)
+            score += min(6.0, (gp + ls_gp) / 40.0)
+            try:
+                score += (float(getattr(p, "morale", 70) or 70) - 70) * 0.05
+            except (TypeError, ValueError):
+                pass
+            age = int(getattr(p, "age", 25) or 25)
+            score += min(4.0, max(0.0, (age - 24) * 0.3))
             return score
 
         hier = sorted(roster, key=_influence, reverse=True)
