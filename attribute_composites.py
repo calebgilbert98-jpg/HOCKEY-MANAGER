@@ -602,12 +602,14 @@ _TIER_INDEX = {name: i for i, (name, _, _) in enumerate(TALENT_TIERS)}
 
 #: Tasteful tier accent colors (dark-theme safe, no rainbow). Generational
 #: gold matches ctk_theme.GOLD; the rest step down in prominence.
+# Same ramp as attribute bars (red/white/green/gold, no light blue):
+# 84+ gold, 76-83 green, <=75 white.
 TALENT_TIER_COLORS = {
-    "Generational": "#e8b93c",  # gold
-    "Elite":        "#c3ccd6",  # platinum
-    "Very good":    "#7aa3c7",  # muted steel blue
-    "Good":         "#9aa3ad",  # neutral gray
-    "Decent":       "#6e747c",  # dim gray
+    "Generational": "#e8b34b",  # gold
+    "Elite":        "#e8b34b",  # gold
+    "Very good":    "#22c55e",  # green
+    "Good":         "#22c55e",  # green
+    "Decent":       "#f1f5f9",  # white
 }
 
 

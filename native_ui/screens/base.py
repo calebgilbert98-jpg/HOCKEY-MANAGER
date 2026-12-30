@@ -608,17 +608,16 @@ def ovr_pill(ovr):
         o = int(ovr or 0)
     except (TypeError, ValueError):
         o = 0
-    if o >= 90:
-        return "#e8b34b", "#1a1205"
+    # Shared ramp (palette.rating_color): gold great / green good /
+    # white ok / red bad. Pill bgs are dark tints of the ramp colour
+    # (white pill would glare); fg carries the ramp colour itself.
     if o >= 85:
-        return "#166534", "#dcfce7"
-    if o >= 80:
-        return "#155e75", "#cffafe"
+        return "#e8b34b", "#1a1205"
     if o >= 75:
-        return "#1e3a5f", "#bfdbfe"
-    if o >= 70:
-        return "#263449", "#c7d0e0"
-    return "#1a2233", "#8b95ab"
+        return "#166534", "#dcfce7"
+    if o >= 60:
+        return "#334155", "#f1f5f9"
+    return "#7f1d1d", "#fecaca"
 
 
 def tier_label(ovr):
@@ -904,9 +903,8 @@ def _tier_bar(label, value, text):
     wrap=QWidget(); lay=QHBoxLayout(wrap); lay.setContentsMargins(0,0,0,0); lay.setSpacing(4)
     lab=QLabel(label); style_text(lab,"muted",10,800); lab.setFixedWidth(28); lay.addWidget(lab)
     bar=QProgressBar(); bar.setRange(40,100); bar.setValue(max(40,min(100,int(value or 40)))); bar.setTextVisible(False); bar.setFixedSize(72,9)
-    bg,_fg=ovr_pill(value)
-    bar_col="#e8b34b" if value>=90 else "#22c55e" if value>=85 else "#06b6d4" if value>=80 else "#3b82f6" if value>=75 else "#8b5cf6" if value>=70 else "#64748b"
-    bg=bar_col
+    from native_ui.palette import rating_color
+    bg=rating_color(value)
     bar.setStyleSheet(f"QProgressBar{{background:{TOKENS['surface']};border:none;border-radius:4px;}}QProgressBar::chunk{{background:{bg};border-radius:4px;}}")
     lay.addWidget(bar)
     val=QLabel(str(text)); style_text(val,bg,11,800); val.setMinimumWidth(38); lay.addWidget(val)

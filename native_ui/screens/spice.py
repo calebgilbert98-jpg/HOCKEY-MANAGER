@@ -39,16 +39,15 @@ SEVERITY = {
     "neutral": ("#263449", "#c7d0e0"),
 }
 _KIND_COLOUR = {"good": "#22c55e", "warn": "#f59e0b", "bad": "#ef4444",
-                "gold": "#e8b34b", "info": "#06b6d4",
+                "gold": "#e8b34b", "info": "#f1f5f9",
                 "violet": "#8b5cf6", "neutral": "#64748b"}
 
 
 def tier_colour(value):
-    """Absolute OVR-tier colour (same palette as base._tier_bar)."""
-    v = float(value or 0)
-    return ("#e8b34b" if v >= 90 else "#22c55e" if v >= 85 else
-            "#06b6d4" if v >= 80 else "#3b82f6" if v >= 75 else
-            "#64748b" if v >= 70 else "#475569")
+    """Absolute OVR-tier colour: the shared attribute ramp
+    (red/white/green/gold, palette.rating_color)."""
+    from native_ui.palette import rating_color
+    return rating_color(value or 0)
 
 
 def frac_colour(frac):
@@ -56,9 +55,10 @@ def frac_colour(frac):
     league sits in one absolute tier (AHL farm strength ~62-64 avg
     OVR painted every bar grey)."""
     f = float(frac or 0)
+    # Same four ramp colours, relative cutoffs: gold near the
+    # leader, green strong, white ok, red thin/weak.
     return ("#e8b34b" if f >= 0.92 else "#22c55e" if f >= 0.78 else
-            "#06b6d4" if f >= 0.6 else "#3b82f6" if f >= 0.42 else
-            "#64748b" if f >= 0.25 else "#475569")
+            "#f1f5f9" if f >= 0.42 else "#ef4444")
 
 
 def frac_word(frac):
@@ -365,7 +365,7 @@ def gauge_colour(frac, invert=False):
     if invert:
         f = 1.0 - f
     return ("#ef4444" if f > 0.97 else "#f59e0b" if f > 0.88 else
-            "#06b6d4" if f > 0.7 else "#22c55e")
+            "#f1f5f9" if f > 0.7 else "#22c55e")
 
 
 # --- QLabel rich-text pills (watch side lineups) ---------------------------

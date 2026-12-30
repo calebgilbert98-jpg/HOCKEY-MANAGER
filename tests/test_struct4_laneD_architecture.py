@@ -13,8 +13,15 @@ second -- never exclude a module with a live closure importer):
    ehm_roster_importer (sole importer was the wizard). The Tk
    wizard/EHM-db import were unreachable in the native bundle
    (tkinter/customtkinter hard-excluded); CSV import stays via
-   csv_roster_importer. new_game_setup re-exports the logic so the
-   legacy Tk entry (main.py) is unchanged.
+   csv_roster_importer. new_game_setup re-exports the logic.
+
+   Update 2026-12-29 (Item 10 delete-debt, fd7a4bc): the
+   quarantined legacy Tk modules (analytics_hub, new_game_setup,
+   windows, settings_window, trade_deadline_center, main, ...)
+   moved from the repo root to archive/legacy_tk_2026-12-29/;
+   native Qt is the sole UI. Differentials below load the frozen
+   originals from that quarantine by path and assert the root
+   copies stay gone.
 
 Closure 323 -> 320, allowlist updated in the same change.
 
@@ -30,6 +37,7 @@ Run: python -m unittest tests.test_struct4_laneD_architecture
 """
 import ast
 import glob
+import importlib.util
 import os
 import sys
 import types
@@ -74,6 +82,43 @@ RED_LIST_IMPORTERS = {
 }
 
 _CENSUS = None
+
+# Item 10 (2026-12-29, fd7a4bc) moved the quarantined legacy Tk
+# modules from the repo root to archive/legacy_tk_2026-12-29/;
+# native Qt is the sole UI and nothing shipped imports them.
+# Differential tests load the frozen originals from the quarantine
+# by path so the verbatim-extract identity checks keep their teeth
+# without resurrecting a root import path.
+LEGACY_TK_DIR = os.path.join(ROOT, "archive", "legacy_tk_2026-12-29")
+
+
+def _load_quarantined(name):
+    """Load a quarantined legacy module from the archive by path.
+
+    Loaded under a quarantined_* name (never the bare name); the
+    archive dir is on sys.path only during exec so sibling legacy
+    imports resolve, and sibling legacy modules pulled in are
+    evicted from sys.modules afterwards.
+    """
+    path = os.path.join(LEGACY_TK_DIR, name + ".py")
+    assert os.path.isfile(path), f"{name} missing from quarantine"
+    assert not os.path.isfile(os.path.join(ROOT, name + ".py")), \
+        f"{name} resurrected at repo root"
+    spec = importlib.util.spec_from_file_location(
+        f"quarantined_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    before = set(sys.modules)
+    sys.path.insert(0, LEGACY_TK_DIR)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(LEGACY_TK_DIR)
+        for key in set(sys.modules) - before:
+            f = getattr(sys.modules[key], "__file__", "") or ""
+            if f and os.path.dirname(os.path.abspath(f)) == LEGACY_TK_DIR:
+                del sys.modules[key]
+    return mod
+
 
 
 def _census():
@@ -186,7 +231,7 @@ class TestCallerMigration(unittest.TestCase):
 
     def test_new_game_config_differential(self):
         import new_game_config as cfg
-        import new_game_setup as wiz  # legacy Tk module re-exports
+        wiz = _load_quarantined("new_game_setup")  # frozen original
         for name in ("make_config", "build_database_config",
                      "preview_team_names", "parse_start_date",
                      "fast_forward_to_start_date"):
@@ -220,7 +265,7 @@ class TestCallerMigration(unittest.TestCase):
         # Native ports (manager's new source) vs Tk analytics_hub
         # originals, same fixtures, exact equality.
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-        import analytics_hub as hub
+        hub = _load_quarantined("analytics_hub")  # frozen original
         from native_ui.screens import analytics as nat
 
         class Team:

@@ -337,9 +337,27 @@ class TestGradeMonotonicRegistry(unittest.TestCase):
 # naming why in the commit/report, not silently editing numbers up.
 # Item 10 (2026-12-29): main_window's 64 except-pass converted to
 # debug logging (752 -> 688); budget ratcheted down to lock the gain.
-EXCEPT_PASS_BUDGET_NATIVE_UI = 688
+# 2026-12-29 census: except/pass fell further to 665, so the budget
+# ratchets down again to lock that gain too.
+EXCEPT_PASS_BUDGET_NATIVE_UI = 665
 # Items 1-9 screens added legitimate safe_call sites (1630 -> 1655).
-SAFE_CALL_BUDGET_NATIVE_UI = 1655
+# Justified ratchet 1655 -> 1768 (2026-12-29, census at HEAD
+# 5adc1a5; evidence, not a blind bump): the budget was set at
+# fd7a4bc where the census was exactly 1655; the +113 net since
+# (225 added / 112 removed safe_call lines over 123 commits) is
+# new screen surface, dominated by player_profile +60
+# (126 -> 186, 8cda0d5 void/sparse profile tabs), tactics +10,
+# offer_sheets +10, team_analytics +9, playoffs +7. The added
+# sites are context-labelled degraded-visible calls (234 added
+# context= lines vs 225 added safe_call lines; 1711/1766 AST
+# calls carry context=), not silent fallbacks, and except/pass
+# fell over the same span (688 -> 665, ratcheted above). Budget
+# is set exactly at census: the next safe_call addition fails
+# this guard and must argue its case. Known future reduction:
+# 643 sites wrap getattr-with-default lambdas that cannot raise
+# barring a property; unwrapping those is a prod-screen change,
+# deliberately not bundled into this guard fix.
+SAFE_CALL_BUDGET_NATIVE_UI = 1768
 
 
 class TestSilentFallbackGuards(unittest.TestCase):
@@ -392,7 +410,12 @@ class TestSilentFallbackGuards(unittest.TestCase):
             f"except/pass grew to {except_pass} (budget "
             f"{EXCEPT_PASS_BUDGET_NATIVE_UI}); new silent fallbacks "
             "must surface via degraded badge/log or not land")
-        self.assertLessEqual(safe_calls, SAFE_CALL_BUDGET_NATIVE_UI)
+        self.assertLessEqual(
+            safe_calls, SAFE_CALL_BUDGET_NATIVE_UI,
+            f"safe_call grew to {safe_calls} (budget "
+            f"{SAFE_CALL_BUDGET_NATIVE_UI}); new sites must be "
+            "context-labelled and argued in the budget comment, "
+            "or unwrapped if the getter cannot raise")
 
 
 # ----------------------------------------------------------------------

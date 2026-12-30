@@ -199,28 +199,20 @@ def _ovr_color(ovr):
         v = float(ovr)
     except (TypeError, ValueError):
         v = 0
-    if v >= 85:
-        return semantic("elite")
-    if v >= 80:
-        return semantic("good")
-    if v >= 75:
-        return semantic("strong")
-    if v >= 70:
-        return TOKENS["text"]
-    if v >= 65:
-        return semantic("warn")
-    return semantic("bad")
+    from native_ui.palette import rating_color
+    return rating_color(v)
 
 
 def _chem_color(score):
     if score is None:
         return TOKENS["faint"]
+    # Ramp colours on the chemistry bands (no info-blue tier).
     if score >= CHEM_BANDS[0][0]:
-        return semantic("elite")
+        return semantic("gold")
     if score >= CHEM_BANDS[1][0]:
         return semantic("good")
     if score >= CHEM_BANDS[2][0]:
-        return semantic("info")
+        return semantic("ok")
     return semantic("bad")
 
 
@@ -277,17 +269,9 @@ def _attr_value(player, field):
 
 
 def _bar_color(value):
-    if value >= 85:
-        return semantic("elite")
-    if value >= 80:
-        return semantic("good")
-    if value >= 75:
-        return semantic("strong")
-    if value >= 65:
-        return semantic("info")
-    if value >= 55:
-        return semantic("warn")
-    return semantic("bad")
+    """Shared attribute ramp (palette.rating_color)."""
+    from native_ui.palette import rating_color
+    return rating_color(value)
 
 
 class _AttrBar(QWidget):
@@ -325,7 +309,9 @@ class _AttrBar(QWidget):
         p.setBrush(QColor(TOKENS["surface"]))
         p.drawRoundedRect(QRectF(r), 3.5, 3.5)
         fill = QRectF(r)
-        fill.setWidth(max(7.0, r.width() * self._value / 100.0))
+        # Player-card 40-100 fill scale, like AttributeBar.
+        from native_ui.widgets.attribute_bar import rescale
+        fill.setWidth(max(7.0, r.width() * rescale(self._value) / 100.0))
         p.setBrush(QColor(_bar_color(self._value)))
         p.drawRoundedRect(fill, 3.5, 3.5)
         p.end()

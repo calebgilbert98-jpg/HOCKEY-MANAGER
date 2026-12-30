@@ -4229,6 +4229,14 @@ NHL League Office""",
                     _detail = "; ".join(
                         f"{getattr(pl, 'full_name', '?')} at "
                         f"{', '.join(slots)}" for pl, slots in _bad)
+                    def _auto_scrub_lineup(_t=_ut_ir):
+                        """Auto-fix: replace ineligible dressed slots with
+                        best healthy scratches (scrub_team_lineup). Headless
+                        sims have no Lines screen -- without this the day
+                        soft-locks forever (R16b determinism boot)."""
+                        from roster_limits import scrub_team_lineup
+                        _lu, _fixed = scrub_team_lineup(_t)
+                        return _fixed > 0
                     blockers.append({
                         'id': 'injured_dressed',
                         'title': 'Injured/IR player dressed',
@@ -4238,6 +4246,8 @@ NHL League Office""",
                             "or activate them from IR first."),
                         'action_id': 'lines',
                         'action_label': 'Open Lines',
+                        'auto_action': ('Auto-replace with healthy scratches',
+                                        _auto_scrub_lineup),
                     })
         except Exception as _e:
             _fail_closed('injured_dressed', _e)

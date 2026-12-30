@@ -65,6 +65,108 @@ def _team_abbr(team_name):
         return str(team_name)[:3].upper()
 
 
+# Hub palette (Caleb 2026-12-29, full-hub photo): team colour is an
+# accent only -- top bar, franchise eyebrow/rule, Continue hero.
+# Every other hub widget carries a CONSTANT pop colour below, the
+# same for every club, on neutral graphite surfaces.  Before this,
+# tiles/strip/panels all derived from the club primary over
+# blue-tinted panels, so a blue club (Leafs/Lightning, primaries
+# #003E7E/#002868) rendered as one lifeless blue wash and the
+# eyebrow/hero border were near-invisible on the dark page.
+HUB_SURFACE = {
+    "bg": "#0e0f12",        # neutral graphite, not blue-black
+    "panel": "#16181d",
+    "panel_alt": "#1c1f26",
+    "head": "#20232b",
+    "border": "rgba(255,255,255,0.10)",
+}
+HUB_POP = {
+    "gold": "#e8b34b", "orange": "#fb923c", "coral": "#f87171",
+    "red": "#ef4444", "green": "#22c55e", "lime": "#a3e635",
+    "teal": "#2dd4bf", "sky": "#38bdf8", "violet": "#a78bfa",
+    "pink": "#f472b6",
+}
+# One constant hue per nav tile (icon chip + top border).
+HUB_TILE_HUES = {
+    "ROSTER": "teal", "INBOX": "gold", "SCHEDULE": "violet",
+    "TEAM STATS": "coral", "LINES": "green", "TRADES": "orange",
+    "SCOUTING": "sky", "STAFF": "pink", "TACTICS": "violet",
+    "STANDINGS": "gold", "PRACTICE": "coral",
+    "SEASON GOALS": "lime", "OFFSEASON": "orange",
+    "JERSEYS": "pink", "GM RELATIONS": "teal",
+    "GM OPTIONS": "violet",
+}
+# One constant hue per stat-strip cell (label + top border).
+HUB_STRIP_HUES = {
+    "record": "gold", "points": "green", "gf": "orange",
+    "ga": "coral", "pp": "violet", "pk": "teal",
+    "streak": "pink", "cap": "lime",
+}
+# One constant hue per hub panel (head text + underline).
+HUB_PANEL_HUES = {
+    "NEXT GAME": "orange", "DIVISION": "gold",
+    "TEAM LEADERS": "violet", "RECENT FORM": "green",
+    "SCHEDULE": "sky", "INJURIES & MORALE": "coral",
+    "MORALE": "green", "TOP PROSPECTS": "teal",
+    "MILESTONES & ICONIC GAMES": "gold", "ICONIC GAMES": "orange",
+    "INBOX \u2014 RECENT": "pink",
+}
+
+
+def _hub_rgba(hexstr, alpha):
+    m = re.match(r"^#([0-9a-fA-F]{6})$", str(hexstr or "").strip())
+    if not m:
+        return hexstr
+    n = int(m.group(1), 16)
+    return "rgba(%d,%d,%d,%s)" % ((n >> 16) & 255, (n >> 8) & 255,
+                                  n & 255, alpha)
+
+
+class _HubElideLabel(QLabel):
+    """Single-line hub-row label that elides with … to its
+    allotted width instead of squeezing its neighbour.
+
+    A plain QLabel's minimumSizeHint is its full text, so in a
+    narrow hub panel the layout stole width from the right-hand
+    stat label and the tail of the line ('41 GP' on Felix
+    Schulz's Team Leaders row) spilled onto a second line.  The
+    name/subject side gives way; the stat side stays whole.
+    ElideMiddle keeps both ends (name start and the trailing
+    position/tag) readable; full text stays in the tooltip."""
+
+    def __init__(self, text="", parent=None, elide=Qt.ElideMiddle):
+        super().__init__(parent)
+        self._full = str(text or "")
+        self._elide = elide
+        self.setWordWrap(False)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        if self._full:
+            self.setToolTip(self._full)
+        self._apply()
+
+    def set_full_text(self, text):
+        self._full = str(text or "")
+        self.setToolTip(self._full)
+        self._apply()
+
+    def full_text(self):
+        return self._full
+
+    def _apply(self):
+        w = self.width()
+        if w <= 0 or self.fontMetrics().horizontalAdvance(
+                self._full) <= w:
+            super().setText(self._full)
+            return
+        super().setText(self.fontMetrics().elidedText(
+            self._full, self._elide, w))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply()
+
+
 def _inbox_messages(game, gm, team=None):
     """The user's mail: team.inbox.messages (EmailInbox).
 
@@ -236,21 +338,9 @@ class TopBar(QWidget):
         # section is a split button -- click goes to the section's
         # home screen, the arrow opens its full directory menu (the
         # former menu-bar items, same labels). No second chrome row.
-        self.setStyleSheet(
-            "QToolButton#nav-btn { background: transparent; border: none;"
-            f" color: {TOKENS['muted']}; font-size: 13px; font-weight: 700;"
-            " letter-spacing: 1px; padding: 7px 34px 7px 10px; }"
-            "QToolButton#nav-btn:hover { color: #ffffff;"
-            " background-color: #162032; }"
-            "QToolButton#nav-btn:checked { color: #ffffff;"
-            " background-color: #1a2740;"
-            " border-bottom: 3px solid #3B82F6; }"
-            "QToolButton#nav-btn:disabled { color: #55617a; }"
-            # Pass9 footage: the 18px dropdown arrow was the only route
-            # to LEAGUE > Watch Live and was missed on first pass.
-            # Wider, visibly separated arrow target.
-            "QToolButton#nav-btn::menu-button { border: none;"
-            " border-left: 1px solid #2a3a56; width: 26px; }")
+        # Team colour lives here (top bar) + the hub hero/header
+        # only; constant gold until a career club is known.
+        self.set_team_accent(HUB_POP["gold"])
         # Responsive labels (Chris dynamic screen sizes): full at
         # >=1600, short 1400-1599, shorter <1400.  Section keys
         # (routing/tooltips) always stay the full name.
@@ -353,6 +443,39 @@ class TopBar(QWidget):
         layout.addWidget(self.shortcuts_btn)
         self._apply_nav_labels(self.width())
         self._apply_chrome_visibility()
+
+    def set_team_accent(self, accent):
+        """Top-bar team accent: bottom rule, sub-brand, checked-nav
+        underline.  The one place club colour runs app-wide; hub
+        widgets below it use the constant HUB_POP palette."""
+        if getattr(self, "_team_accent", None) == accent:
+            return
+        self._team_accent = accent
+        self.setStyleSheet(
+            "QWidget#topbar { background-color: %s;"
+            " border-bottom: 3px solid %s; }"
+            "QLabel#brand-sub { color: %s; }"
+            "QPushButton#nav-btn:checked { color: #ffffff;"
+            " background-color: %s;"
+            " border-bottom: 3px solid %s; }"
+            "QToolButton#nav-btn { background: transparent; border: none;"
+            f" color: {TOKENS['muted']}; font-size: 13px; font-weight: 700;"
+            " letter-spacing: 1px; padding: 7px 34px 7px 10px; }"
+            "QToolButton#nav-btn:hover { color: #ffffff;"
+            " background-color: %s; }"
+            "QToolButton#nav-btn:checked { color: #ffffff;"
+            " background-color: %s;"
+            " border-bottom: 3px solid %s; }"
+            "QToolButton#nav-btn:disabled { color: #55617a; }"
+            # Pass9 footage: the 18px dropdown arrow was the only route
+            # to LEAGUE > Watch Live and was missed on first pass.
+            # Wider, visibly separated arrow target.
+            "QToolButton#nav-btn::menu-button { border: none;"
+            " border-left: 1px solid rgba(255,255,255,0.16);"
+            " width: 26px; }"
+            % (HUB_SURFACE["panel"], accent, accent,
+               HUB_SURFACE["head"], accent,
+               HUB_SURFACE["head"], HUB_SURFACE["head"], accent))
 
     def _apply_nav_labels(self, width):
         idx = 0 if width >= 1600 else 1 if width >= 1400 else 2
@@ -566,9 +689,31 @@ class HubPage(QWidget):
             return "D"
         return "F"
 
+    @classmethod
+    def _team_accent(cls, primary):
+        """Club primary lifted until it reads as an accent on the
+        dark hub.  Leafs/Lightning primaries are near-black blue
+        (#003E7E/#002868): used raw, the eyebrow and hero border
+        vanished.  HSL lightness lift keeps the club hue vivid
+        (mix-to-white greys it, RGB scaling turns it cyan);
+        bright primaries (Bruins gold) pass through."""
+        c = cls._hex_rgb(primary)
+        if not c:
+            return HUB_POP["gold"]
+        import colorsys
+        h, light, sat = colorsys.rgb_to_hls(
+            c[0] / 255.0, c[1] / 255.0, c[2] / 255.0)
+        if light >= 0.42:
+            return primary
+        # Achromatic primaries (black) stay grey, not tinted.
+        r, g, b = colorsys.hls_to_rgb(
+            h, 0.42, max(sat, 0.55) if sat >= 0.08 else 0.0)
+        return "#%02x%02x%02x" % (round(r * 255), round(g * 255),
+                                  round(b * 255))
+
     def _team_colors(self, team_name):
         """Return (primary, deep, soft, wash, glow) from real team data."""
-        primary = TOKENS["accent"]
+        primary = HUB_POP["gold"]
         try:
             from team_identity_system import NHLTeamIdentity
             ident = NHLTeamIdentity()
@@ -652,6 +797,7 @@ class HubPage(QWidget):
 
         # thin rule
         rule = QFrame()
+        self._hub_rule = rule
         rule.setObjectName("hub-rule")
         rule.setFixedHeight(1)
         self._outer.addWidget(rule)
@@ -843,7 +989,7 @@ class HubPage(QWidget):
             ("streak", "STREAK"), ("cap", "CAP SPACE"),
         ]
         for key, label in strip_defs:
-            cell = self._make_strip_cell(label)
+            cell = self._make_strip_cell(label, key)
             strip.addWidget(cell, 1)
             self._strip[key] = cell
         self._outer.addLayout(strip)
@@ -973,10 +1119,10 @@ class HubPage(QWidget):
     # ---------- widget factories ----------
     def _apply_base_styles(self):
         self.setStyleSheet(f"""
-            #hub-page {{ background: {TOKENS["bg"]}; }}
+            #hub-page {{ background: {HUB_SURFACE["bg"]}; }}
             #hub-eyebrow {{
                 font-size: 12px; font-weight: 800; letter-spacing: 3px;
-                color: {TOKENS["accent"]};
+                color: {HUB_POP["gold"]};
             }}
             #hub-team {{
                 font-size: 26px; font-weight: 900; color: {TOKENS["text_strong"]};
@@ -991,7 +1137,7 @@ class HubPage(QWidget):
                 border-radius: 12px; padding: 4px 12px;
                 font-size: 12px; color: {TOKENS["text"]};
             }}
-            #hub-rule {{ background: rgba(255,255,255,0.09); border: none; }}
+            #hub-rule {{ background: {HUB_POP["gold"]}; border: none; }}
             #hub-ready-pill {{
                 background: rgba(6,12,26,0.32);
                 border: 1px solid rgba(255,255,255,0.28);
@@ -1003,7 +1149,7 @@ class HubPage(QWidget):
                 letter-spacing: 1px; background: transparent;
             }}
             #hub-hero-arrow {{
-                background: {TOKENS["text_strong"]}; color: #1c3f92;
+                background: {HUB_POP["gold"]}; color: #16181d;
                 border-radius: 22px; min-width: 44px; min-height: 44px;
                 max-width: 44px; max-height: 44px;
                 font-size: 22px; font-weight: 800;
@@ -1014,15 +1160,15 @@ class HubPage(QWidget):
                 border: 1px solid rgba(255,255,255,0.35); border-radius: 8px;
                 padding: 6px 14px; font-size: 13px; font-weight: 600;
             }}
-            #hub-auto-btn:hover {{ border-color: {TOKENS["accent"]}; color: {TOKENS["text"]}; }}
+            #hub-auto-btn:hover {{ border-color: {HUB_POP["gold"]}; color: {TOKENS["text"]}; }}
             #hub-new-btn {{
-                background: {TOKENS["text_strong"]}; color: #1c3f92; border: none;
+                background: {HUB_POP["gold"]}; color: #16181d; border: none;
                 border-radius: 8px; padding: 8px 22px;
                 font-size: 15px; font-weight: 800;
             }}
-            #hub-new-btn:hover {{ background: {TOKENS["accent_pale"]}; }}
+            #hub-new-btn:hover {{ background: #f2c66d; }}
             #hub-first-tasks {{
-                background: {TOKENS["panel"]};
+                background: {HUB_SURFACE["panel"]};
                 border: 1px solid rgba(245,158,11,0.55);
                 border-left: 4px solid {TOKENS["warn2"]}; border-radius: 10px;
             }}
@@ -1034,11 +1180,11 @@ class HubPage(QWidget):
                 font-size: 13px; color: {TOKENS["text"]}; background: transparent;
             }}
             #hub-task-btn {{
-                background: rgba(59,130,246,0.18); color: {TOKENS["accent_pale"]};
-                border: 1px solid rgba(59,130,246,0.6); border-radius: 6px;
+                background: rgba(232,179,75,0.16); color: #f2c66d;
+                border: 1px solid rgba(232,179,75,0.65); border-radius: 6px;
                 padding: 4px 14px; font-size: 12px; font-weight: 700;
             }}
-            #hub-task-btn:hover {{ background: rgba(59,130,246,0.35); }}
+            #hub-task-btn:hover {{ background: rgba(232,179,75,0.32); }}
             #hub-auto-note {{
                 font-size: 12px; color: {TOKENS["muted"]}; font-style: italic;
             }}
@@ -1053,7 +1199,7 @@ class HubPage(QWidget):
             #hub-loading {{
                 background: rgba(6,10,19,0.82);
                 font-size: 18px; font-weight: 800; letter-spacing: 3px;
-                color: {TOKENS["accent"]};
+                color: {HUB_POP["gold"]};
             }}
             #hub-more-label {{
                 font-size: 12px; font-weight: 800; letter-spacing: 4px;
@@ -1066,32 +1212,32 @@ class HubPage(QWidget):
                 font-size: 13px; font-weight: 800;
             }}
             #hub-strip-cell {{
-                background: {TOKENS["panel_alt"]};
-                border: 1px solid rgba(255,255,255,0.07);
+                background: {HUB_SURFACE["panel_alt"]};
+                border: 1px solid {HUB_SURFACE["border"]};
                 border-radius: 4px; padding: 4px 10px;
             }}
             #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
             #hub-strip-label {{
                 font-size: 10px; font-weight: 700; letter-spacing: 1px;
-                color: {TOKENS["accent"]};
+                color: {HUB_POP["gold"]};
             }}
             #hub-strip-sub {{ font-size: 10px; color: {TOKENS["faint"]}; }}
             #hub-panel {{
-                background: {TOKENS["bg"]};
-                border: 1px solid #1b2740; border-radius: 3px;
+                background: {HUB_SURFACE["panel"]};
+                border: 1px solid {HUB_SURFACE["border"]}; border-radius: 6px;
             }}
             #hub-panel-head {{
                 font-size: 13px; font-weight: 700; letter-spacing: 2px;
                 color: {TOKENS["text_strong"]};
-                background: {TOKENS["panel"]}; padding: 8px 12px;
+                background: {HUB_SURFACE["head"]}; padding: 8px 12px;
             }}
             #hub-ticker-label {{
-                background: #1e3a8a; color: {TOKENS["text_strong"]};
+                background: {HUB_POP["gold"]}; color: #16181d;
                 font-size: 11px; font-weight: 800; letter-spacing: 2px;
                 padding: 5px 14px;
             }}
             #hub-ticker {{
-                background: {TOKENS["bg"]}; color: {TOKENS["text"]};
+                background: {HUB_SURFACE["bg"]}; color: {TOKENS["text"]};
                 font-size: 13px; font-weight: 600; letter-spacing: 0.6px;
                 padding: 5px 12px;
             }}
@@ -1116,12 +1262,16 @@ class HubPage(QWidget):
         ic.setAlignment(Qt.AlignCenter)
         _isz = 34 if big else 28
         ic.setFixedSize(_isz, _isz)
+        # Constant pop hue per tile, same for every club.
+        hue = HUB_POP[HUB_TILE_HUES.get(label, "gold")]
+        frame._hue = hue
         ic.setStyleSheet(
-            f"font-size: %dpx; color: {TOKENS['accent_light']};"
-            f" background: {TOKENS['surface']};"
-            f" border: 1px solid {TOKENS['border_strong']};"
+            "font-size: %dpx; color: %s;"
+            " background: %s;"
+            " border: 1px solid %s;"
             " border-radius: 7px;"
-            % (17 if big else 14))
+            % (17 if big else 14, hue,
+               _hub_rgba(hue, 0.16), _hub_rgba(hue, 0.50)))
         top.addWidget(ic)
         lb = QLabel(label)
         lb.setStyleSheet(
@@ -1144,9 +1294,11 @@ class HubPage(QWidget):
         for _lab in (ic, lb, sb):
             _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         frame.setStyleSheet(
-            f"#hub-nav-tile {{ background: {TOKENS['panel']};"
-            " border: 1px solid rgba(255,255,255,0.09);"
-            " border-radius: 10px; }")
+            "#hub-nav-tile { background: %s;"
+            " border: 1px solid %s;"
+            " border-top: 3px solid %s;"
+            " border-radius: 10px; }"
+            % (HUB_SURFACE["panel"], HUB_SURFACE["border"], hue))
         frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         lb.setWordWrap(True)
         frame.mousePressEvent = left_click(
@@ -1154,7 +1306,7 @@ class HubPage(QWidget):
         frame._badge_holder = badge_holder
         return frame
 
-    def _make_strip_cell(self, label):
+    def _make_strip_cell(self, label, key=""):
         cell = QFrame()
         cell.setObjectName("hub-strip-cell")
         lay = QVBoxLayout(cell)
@@ -1175,6 +1327,18 @@ class HubPage(QWidget):
         cell._val = val
         cell._lab = lab
         cell._sub = sub
+        # Constant pop hue per stat, same for every club.
+        hue = HUB_POP[HUB_STRIP_HUES.get(key, "gold")]
+        cell._hue = hue
+        lab.setStyleSheet(
+            "font-size: 10px; font-weight: 800; letter-spacing: 1px;"
+            " color: %s; background: transparent;" % hue)
+        cell.setStyleSheet(
+            "#hub-strip-cell { background: %s;"
+            " border: 1px solid %s;"
+            " border-top: 3px solid %s;"
+            " border-radius: 6px; padding: 4px 10px; }"
+            % (HUB_SURFACE["panel_alt"], HUB_SURFACE["border"], hue))
         return cell
 
     def _make_panel(self, title, click_screen=None):
@@ -1185,9 +1349,18 @@ class HubPage(QWidget):
         lay.setSpacing(0)
         head = QLabel(title)
         head.setObjectName("hub-panel-head")
+        # Constant pop hue per panel, same for every club.  Titles
+        # change in refresh (ATLANTIC DIVISION, ONES TO WATCH...);
+        # the hue is keyed to the panel, stored for those fills.
+        hue = HUB_POP[HUB_PANEL_HUES.get(title, "gold")]
+        panel._hue = hue
+        head.setStyleSheet(
+            "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
+            " color: %s; background: %s; padding: 7px 12px;"
+            " border-bottom: 2px solid %s;"
+            % (hue, HUB_SURFACE["head"], _hub_rgba(hue, 0.55)))
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
-            style_text(head, "muted", 12, 800, extra="letter-spacing: 2px; padding: 6px 12px 0 12px; background: transparent; text-decoration: underline;")
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
             head.mousePressEvent = left_click(
                 lambda s=click_screen: self._main.show_screen(s))
@@ -2157,11 +2330,21 @@ class HubPage(QWidget):
         return div_rows, my_row
 
     def _refresh_apply_theming(self, primary, deep, soft):
-        """Apply team colors to eyebrow, hero, nav tiles, and strip."""
-        # ---- team theming ----
+        """Team colour as accent only: top bar, franchise
+        eyebrow/rule, Continue hero.  Tiles, strip and panels keep
+        their constant HUB_POP hues (set at build) for every club
+        -- deriving them from the club primary is what washed a
+        blue club's whole hub blue (Caleb 2026-12-29)."""
+        accent = self._team_accent(primary)
+        self._team_accent_hex = accent
+        topbar = getattr(self._main, "topbar", None)
+        if topbar is not None and hasattr(topbar, "set_team_accent"):
+            topbar.set_team_accent(accent)
         self.eyebrow.setStyleSheet(
             "font-size: 12px; font-weight: 800; letter-spacing: 3px; "
-            "color: %s;" % primary)
+            "color: %s; background: transparent;" % accent)
+        self._hub_rule.setStyleSheet(
+            "background: %s; border: none;" % accent)
         # Caleb 2026-12-29: solid club colour behind the hero
         # text box looks awful. Neutral panel, club colour as
         # border/accent only; text stays white.
@@ -2169,8 +2352,9 @@ class HubPage(QWidget):
         self._hero_fg = fg
         self.hero.setStyleSheet(
             "#hub-hero { background: %s; border: 1px solid %s;"
-            " border-left: 4px solid %s; border-radius: 12px; }"
-            % (TOKENS["panel_alt"], TOKENS["border"], primary))
+            " border-left: 5px solid %s; border-radius: 12px; }"
+            % (HUB_SURFACE["panel_alt"], HUB_SURFACE["border"],
+               accent))
         self.hero_title.setStyleSheet(
             "font-size: 23px; font-weight: 900; color: %s;"
             " letter-spacing: 1px; background: transparent;" % fg)
@@ -2181,39 +2365,28 @@ class HubPage(QWidget):
             "background: %s; color: %s; border: 1px solid %s;"
             " border-radius: 14px; padding: 5px 12px;"
             " font-size: 12px; font-weight: 700;"
-            % ("rgba(255,255,255,0.08)", fg, primary))
+            % (_hub_rgba(accent, 0.18), fg, accent))
         self.hero_arrow.setStyleSheet(
             "background: %s; color: %s; border-radius: 22px;"
             " min-width: 44px; min-height: 44px;"
             " max-width: 44px; max-height: 44px;"
             " font-size: 22px; font-weight: 800;"
-            % (primary, self._contrast_text(primary)))
+            % (accent, self._contrast_text(accent)))
         for btn in (self.auto_btn, self.load_btn):
             btn.setStyleSheet(
                 "background: transparent; color: %s;"
                 " border: 1px solid %s; border-radius: 8px;"
                 " padding: 6px 14px; font-size: 13px;"
-                " font-weight: 700;" % (fg, primary))
+                " font-weight: 700;" % (fg, accent))
         self.new_career_btn.setStyleSheet(
             "background: %s; color: %s; border: none;"
             " border-radius: 8px; padding: 8px 22px;"
-            " font-size: 15px; font-weight: 800;" % (fg, primary))
+            " font-size: 15px; font-weight: 800;"
+            % (accent, self._contrast_text(accent)))
         if not getattr(self, "_blocker_count", 0):
             self.auto_note.setStyleSheet(
                 "font-size: 12px; font-weight: 600; color: %s;"
                 " background: transparent;" % fg)
-        for _key, tile in self._nav_tiles.items():
-            tile.setStyleSheet(
-                f"#hub-nav-tile {{ background: {TOKENS['panel']};"
-                " border: 1px solid rgba(255,255,255,0.09);"
-                " border-top: 3px solid %s;"
-                " border-radius: 10px; }" % soft)
-        for _key, cell in self._strip.items():
-            cell.setStyleSheet(
-                f"#hub-strip-cell {{ background: {TOKENS['panel_alt']};"
-                " border: 1px solid rgba(255,255,255,0.07);"
-                " border-top: 2px solid %s;"
-                " border-radius: 4px; padding: 4px 10px; }" % soft)
 
     def _refresh_header(self, game, gm, team, team_name, my_row):
         """Header: team name, record, season eyebrow, date and streak
@@ -2807,14 +2980,14 @@ class HubPage(QWidget):
             opp_abbr = _team_abbr(away)
             row.addLayout(_team_col(opp_abbr, away))
             at = QLabel("@")
-            style_text(at, "accent", 18, 700, extra="background: transparent;")
+            style_text(at, HUB_POP["orange"], 18, 800, extra="background: transparent;")
             row.addWidget(at)
             row.addLayout(_team_col(my_abbr, team_name))
         else:
             opp_abbr = _team_abbr(home)
             row.addLayout(_team_col(my_abbr, team_name))
             at = QLabel("@")
-            style_text(at, "accent", 18, 700, extra="background: transparent;")
+            style_text(at, HUB_POP["orange"], 18, 800, extra="background: transparent;")
             row.addWidget(at)
             row.addLayout(_team_col(opp_abbr, home))
         panel._body.addLayout(row)
@@ -2823,7 +2996,7 @@ class HubPage(QWidget):
                        else ("AWAY · at %s" % _team_abbr(opp)))
         venue.setWordWrap(True)
         venue.setMinimumWidth(0)
-        style_text(venue, "accent", 11, 700, extra=f"letter-spacing: 1px; border: 1px solid {TOKENS['accent']}; border-radius: 3px; padding: 2px 8px; background: transparent;")
+        style_text(venue, HUB_POP["orange"], 11, 800, extra=f"letter-spacing: 1px; border: 1px solid {_hub_rgba(HUB_POP['orange'], 0.65)}; background: {_hub_rgba(HUB_POP['orange'], 0.14)}; border-radius: 4px; padding: 2px 8px;")
         panel._body.addWidget(venue)
         _gd = self._sched_date(g)
         if (today is not None and _gd is not None and _gd > today
@@ -2860,10 +3033,12 @@ class HubPage(QWidget):
         panel = self.panel_stand
         panel._head.setText(
             ("%s DIVISION" % division.upper()) if division else "DIVISION STANDINGS")
+        _hue = getattr(panel, "_hue", HUB_POP["gold"])
         panel._head.setStyleSheet(
-            "font-size: 13px; font-weight: 700; letter-spacing: 2px;"
-            f" color: {TOKENS['text_strong']}; background: {TOKENS['panel']}; padding: 8px 12px;"
-            " border-bottom: 2px solid %s;" % primary)
+            "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
+            " color: %s; background: %s; padding: 7px 12px;"
+            " border-bottom: 2px solid %s;"
+            % (_hue, HUB_SURFACE["head"], _hub_rgba(_hue, 0.55)))
         self._clear_panel(panel)
         if not div_rows:
             panel.setMinimumHeight(0)
@@ -2906,8 +3081,10 @@ class HubPage(QWidget):
                     " border-radius: 4px; padding: 3px 0;"
                     % (800 if me else 600,
                        TOKENS["text_strong"] if me else TOKENS["text"],
-                       wash if me else "transparent",
-                       primary if me else "rgba(255,255,255,0.10)"))
+                       _hub_rgba(HUB_POP["gold"], 0.20)
+                       if me else "transparent",
+                       HUB_POP["gold"] if me
+                       else "rgba(255,255,255,0.10)"))
                 chips.addWidget(lab, i // 4, i % 4)
             for _j in range(4):
                 chips.setColumnStretch(_j, 1)
@@ -2956,9 +3133,13 @@ class HubPage(QWidget):
                 st = f"font-size: 12px; color: {TOKENS['text']}; padding: 1px 4px;" \
                      " background: transparent;"
                 if me:
-                    st = f"font-size: 12px; color: {TOKENS['text_strong']}; padding: 1px 4px;" \
-                         " background: %s; font-weight: 700;" % (
-                             wash if j == 1 else "transparent")
+                    st = ("font-size: 12px; color: %s;"
+                          " padding: 1px 4px; background: %s;"
+                          " font-weight: 700;"
+                          % (HUB_POP["gold"] if j in (1, 6)
+                             else TOKENS["text_strong"],
+                             _hub_rgba(HUB_POP["gold"], 0.16)
+                             if j == 1 else "transparent"))
                 if j in (1, 6):
                     st += " font-weight: 800;"
                 lab.setStyleSheet(st)
@@ -3085,7 +3266,8 @@ class HubPage(QWidget):
                     for r in _rows:
                         panel._body.addLayout(self._hub_row(
                             "%s  %s" % (r["name"], r["pos"]),
-                            "%s · %s GP" % (r["detail"], r["gp"])))
+                            "%s · %s GP" % (r["detail"], r["gp"]),
+                            right_color=HUB_POP["gold"]))
                     return
                 panel._head.setText("ONES TO WATCH")
                 self._compact_panel(panel, True)
@@ -3107,20 +3289,23 @@ class HubPage(QWidget):
                             _ovr(p),
                             " · age %s" % age if age else "",
                             " · breakout"
-                            if age and age <= 24 else "")))
+                            if age and age <= 24 else ""),
+                        right_color=HUB_POP["violet"]))
                 return
             panel._head.setText("TEAM LEADERS")
             self._compact_panel(panel, False)
             cols = QHBoxLayout()
-            cols.setSpacing(10)
-            for title, keyfn in [
-                    ("POINTS", lambda p: self._pstat(p, "goals") + self._pstat(p, "assists")),
-                    ("GOALS", lambda p: self._pstat(p, "goals")),
-                    ("ASSISTS", lambda p: self._pstat(p, "assists"))]:
+            # Tighter gaps: three sub-columns in one panel leave
+            # the name column only ~50px at 1280px hub width.
+            cols.setSpacing(6)
+            for title, _hue, keyfn in [
+                    ("POINTS", HUB_POP["gold"], lambda p: self._pstat(p, "goals") + self._pstat(p, "assists")),
+                    ("GOALS", HUB_POP["coral"], lambda p: self._pstat(p, "goals")),
+                    ("ASSISTS", HUB_POP["teal"], lambda p: self._pstat(p, "assists"))]:
                 col = QVBoxLayout()
                 col.setSpacing(2)
                 t = QLabel(title)
-                style_text(t, "muted", 11, None, extra="letter-spacing: 1px; background: transparent;")
+                style_text(t, _hue, 11, 800, extra="letter-spacing: 1px; background: transparent;")
                 col.addWidget(t)
                 top3 = sorted(roster, key=keyfn, reverse=True)[:3]
                 for i, p in enumerate(top3):
@@ -3134,14 +3319,27 @@ class HubPage(QWidget):
                         pos = ""
                     val = keyfn(p)
                     row = QHBoxLayout()
-                    row.setSpacing(6)
+                    row.setSpacing(4)
                     rk = QLabel(str(i + 1))
+                    rk.setWordWrap(False)
+                    rk.setSizePolicy(QSizePolicy.Fixed,
+                                     QSizePolicy.Preferred)
                     style_text(rk, "faint", 11, None, extra="background: transparent;")
-                    nm = QLabel(name)
+                    # Name elides inside its third of the panel;
+                    # rank/pos/value keep their full width, no wrap
+                    # (same squeeze that spilled '41 GP' in the
+                    # last-season leaders rows).
+                    nm = _HubElideLabel(name, elide=Qt.ElideRight)
                     style_text(nm, "text", 12.5, None, extra="background: transparent;")
                     em = QLabel(pos)
+                    em.setWordWrap(False)
+                    em.setSizePolicy(QSizePolicy.Fixed,
+                                     QSizePolicy.Preferred)
                     style_text(em, "faint", 11, None, extra="background: transparent;")
                     vl = QLabel(str(val))
+                    vl.setWordWrap(False)
+                    vl.setSizePolicy(QSizePolicy.Fixed,
+                                     QSizePolicy.Preferred)
                     style_text(vl, "text_strong", 15, 800, extra="background: transparent;")
                     row.addWidget(rk)
                     row.addWidget(nm, 1)
@@ -3210,7 +3408,7 @@ class HubPage(QWidget):
                     camp = QLabel(
                         "Training camp \u2014 preseason opener %s"
                         % first_gd.strftime("%b %d"))
-                    style_text(camp, "accent", 11.5, 700,
+                    style_text(camp, HUB_POP["orange"], 11.5, 700,
                                extra="background: transparent;")
                     camp.setWordWrap(True)
                     panel._body.addWidget(camp)
@@ -3250,16 +3448,33 @@ class HubPage(QWidget):
         style_text(e, "faint", 12, None, extra="padding: 3px 0; background: transparent;")
         return e
 
-    def _hub_row(self, left_text, right_text, left_bold=False):
+    def _hub_row(self, left_text, right_text, left_bold=False,
+                 right_color=None):
+        """One-line name | stat row for every hub panel (leaders,
+        ones-to-watch, opening stretch, injuries/morale,
+        prospects, milestones, inbox).  Left elides, right is
+        fixed at its full text width and never wraps: a squeezed
+        stat label is what spilled '41 GP' onto a second line in
+        the Team Leaders panel."""
         row = QHBoxLayout()
         row.setSpacing(6)
-        nm = QLabel(left_text)
+        nm = _HubElideLabel(left_text)
         nm.setStyleSheet(
             f"font-size: 12.5px; %s color: {TOKENS['text']}; background: transparent;"
             % ("font-weight: 700;" if left_bold else ""))
-        vl = QLabel(right_text)
-        style_text(vl, "muted", 12, None, extra="background: transparent;")
+        vl = _HubElideLabel(right_text, elide=Qt.ElideRight)
+        style_text(vl, right_color or "muted", 12,
+                   700 if right_color else None,
+                   extra="background: transparent;")
         vl.setAlignment(Qt.AlignRight)
+        # Full stat width guaranteed (longest leaders line,
+        # '18 W · 0.907 SV% · 41 GP', is ~140px); the 175px cap
+        # only bites freak-long right sides (injury descriptions)
+        # so they elide instead of crushing the name to nothing.
+        vl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        _cap = min(vl.sizeHint().width(), 175)
+        vl.setMinimumWidth(_cap)
+        vl.setMaximumWidth(_cap)
         row.addWidget(nm, 1)
         row.addWidget(vl)
         return row
@@ -3450,7 +3665,8 @@ class HubPage(QWidget):
                             right = "%s \u00b7 %s" % (pot, tier)
                     except Exception:
                         _log.debug("suppressed in _fill_prospects", exc_info=True)
-                panel._body.addLayout(self._hub_row(left, right))
+                panel._body.addLayout(self._hub_row(
+                    left, right, right_color=HUB_POP["teal"]))
         except Exception as e:
             print("[hub] prospects panel failed: %s" % e)
 
@@ -3501,7 +3717,8 @@ class HubPage(QWidget):
             self._compact_panel(panel, False)
             for _, name, text in hits[:3]:
                 panel._body.addLayout(
-                    self._hub_row(name, "\u25c6 " + text))
+                    self._hub_row(name, "\u25c6 " + text,
+                                  right_color=HUB_POP["gold"]))
             for e in entries[:3]:
                 star = "\u2b50 " if e.get("starred") else ""
                 head = star + str(e.get("headline",
@@ -3532,7 +3749,8 @@ class HubPage(QWidget):
                 panel._body.addLayout(self._hub_row(
                     "\u26d4 " + str(b.get("title")
                                    or "Needs attention").strip(),
-                    "BLOCKER", left_bold=True))
+                    "BLOCKER", left_bold=True,
+                    right_color=HUB_POP["red"]))
             if not msgs:
                 if not ext:
                     panel._body.addWidget(self._hub_empty_label(

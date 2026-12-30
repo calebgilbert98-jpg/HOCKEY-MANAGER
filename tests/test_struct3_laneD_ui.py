@@ -204,23 +204,44 @@ class TestCaptains(unittest.TestCase):
                   player("Charlie", "D", 80), player("Delta", "RW", 70)]
         scr = CaptainsScreen.__new__(CaptainsScreen)
         from PySide6.QtWidgets import QComboBox, QLabel, QTableWidget
-        scr._current_slots = {k: QLabel("—") for k in ("c", "a1", "a2")}
+        # _build_body stores (name, face, meta) per slot (soul-screen
+        # cards); the harness must mirror that shape or refresh()
+        # cannot unpack it.
+        scr._current_slots = {
+            k: (QLabel("—"), QLabel(), QLabel())
+            for k in ("c", "a1", "a2")}
         scr._combos = {k: QComboBox() for k in ("c", "a1", "a2")}
-        scr._cand_table = QTableWidget()
+        # make_table() builds 10 candidate columns in production.
+        scr._cand_table = QTableWidget(0, 10)
         scr.game = SimpleNamespace(
             user_team=SimpleNamespace(roster=roster))
         scr.refresh()
+        # Cards and picker agree: no letters -> vacant everywhere,
+        # never a fake prefill of the top candidates (let alone the
+        # goalie, who is not a picker candidate at all).
+        self.assertEqual(
+            [scr._current_slots[k][0].text() for k in ("c", "a1", "a2")],
+            ["Vacant", "Vacant", "Vacant"])
+        picks = [scr._combos[k].currentData() for k in ("c", "a1", "a2")]
+        self.assertEqual(picks, [None, None, None])
+        for combo in scr._combos.values():
+            names = [combo.itemData(i).full_name
+                     for i in range(combo.count())
+                     if combo.itemData(i) is not None]
+            self.assertNotIn("Goalie Guy", names)
+            self.assertEqual(names,
+                             ["Alpha", "Bravo", "Charlie", "Delta"])
+        # Picking the top three eligible skaters validates clean
+        # (no self-rejection of the screen's own candidates).
+        for slot, p in zip(("c", "a1", "a2"), roster[1:4]):
+            combo = scr._combos[slot]
+            combo.setCurrentIndex(combo.findData(p))
         picks = [scr._combos[k].currentData() for k in ("c", "a1", "a2")]
         self.assertEqual([p.full_name for p in picks],
                          ["Alpha", "Bravo", "Charlie"])
-        for combo in scr._combos.values():
-            names = [combo.itemData(i).full_name
-                     for i in range(combo.count())]
-            self.assertNotIn("Goalie Guy", names)
-        # Untouched screen validates clean (no self-rejection).
         self.assertIsNone(scr._validate_pick(*picks))
 
-    def test_goalie_holder_is_replaced_in_defaults(self):
+    def test_goalie_holder_is_not_preselected(self):
         from native_ui.screens.captains import CaptainsScreen
 
         def player(name, pos, leadership, letter=""):
@@ -235,15 +256,27 @@ class TestCaptains(unittest.TestCase):
                   player("Charlie", "D", 80)]
         scr = CaptainsScreen.__new__(CaptainsScreen)
         from PySide6.QtWidgets import QComboBox, QLabel, QTableWidget
-        scr._current_slots = {k: QLabel("—") for k in ("c", "a1", "a2")}
+        scr._current_slots = {
+            k: (QLabel("—"), QLabel(), QLabel())
+            for k in ("c", "a1", "a2")}
         scr._combos = {k: QComboBox() for k in ("c", "a1", "a2")}
-        scr._cand_table = QTableWidget()
+        # make_table() builds 10 candidate columns in production.
+        scr._cand_table = QTableWidget(0, 10)
         scr.game = SimpleNamespace(
             user_team=SimpleNamespace(roster=roster))
         scr.refresh()
+        # Valid C holder stays preselected; the goalie's invalid A
+        # is not preselected (goalies are not candidates) and the
+        # alternate slots stay vacant rather than fake-prefilled.
         picks = [scr._combos[k].currentData() for k in ("c", "a1", "a2")]
-        self.assertEqual(len({id(p) for p in picks}), 3)
-        self.assertNotIn("Goalie Guy", [p.full_name for p in picks])
+        self.assertEqual(
+            [p.full_name if p is not None else None for p in picks],
+            ["Alpha", None, None])
+        for combo in scr._combos.values():
+            names = [combo.itemData(i).full_name
+                     for i in range(combo.count())
+                     if combo.itemData(i) is not None]
+            self.assertNotIn("Goalie Guy", names)
 
 
 class TestBannerActor(unittest.TestCase):

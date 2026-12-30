@@ -217,9 +217,8 @@ def _pot_heat_bar(pot_text, grade=""):
         lo = hi - 8
     lo = max(50, min(99, lo)); hi = max(lo, min(99, hi))
     bg, _fg = ovr_pill(hi)
-    heat = ("#e8b34b" if hi >= 90 else "#22c55e" if hi >= 85 else
-            "#06b6d4" if hi >= 80 else "#3b82f6" if hi >= 75 else
-            "#8b5cf6" if hi >= 70 else "#64748b")
+    from native_ui.palette import rating_color
+    heat = rating_color(hi)  # shared red/white/green/gold ramp
     wrap = QWidget()
     wrap.setToolTip(f"Scout POT band {text or '—'} on a 50–99 scale")
     lay = QHBoxLayout(wrap)

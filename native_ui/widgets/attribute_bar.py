@@ -1,6 +1,10 @@
-"""Attribute bar widget: red/yellow/green bars for player ratings.
+"""Attribute bar widget: the one bar for player AND staff ratings.
 
-Matches the v0.18.4 desktop visual: horizontal bars colored by 1-100 value.
+Colour ramp (palette.rating_color, Caleb 2026-12-29): red bad
+(<60), white ok (60-74), green good (75-84), gold great (85+).
+No light blue anywhere. Card and compact bars fill over the
+40-100 domain (player-card scale) so staff and player bars are
+directly comparable; the printed number stays truthful.
 """
 from PySide6.QtWidgets import QWidget, QHBoxLayout, QLabel, QProgressBar
 from PySide6.QtCore import Qt
@@ -8,32 +12,16 @@ from native_ui.theme import TOKENS, style_text
 
 
 def _bar_color(value):
-    """bad < 60, warn 60-79, good 80+ (palette: colourblind-safe aware).
-    The number is always printed beside the bar -- colour is redundant."""
+    """The shared ramp (palette.rating_color). The number is always
+    printed beside the bar -- colour is redundant."""
     from native_ui.palette import rating_color
     return rating_color(value)
 
 
-# Player-card tier ramp (Caleb 2026-12-29: bars all looked the same).
-# Six tiers so 62 / 72 / 82 / 92 read at a glance; colourblind mode
-# falls back to the semantic palette (number always printed anyway).
-_CARD_TIERS = ((90, "#2dd4bf"), (85, "#22c55e"), (75, "#a3e635"),
-               (65, "#eab308"), (55, "#f97316"), (0, "#ef4444"))
-
-
 def card_tier_color(value):
-    try:
-        v = float(value)
-    except (TypeError, ValueError):
-        v = 0
-    from native_ui.palette import colour_vision_mode, semantic
-    if str(colour_vision_mode()).lower().startswith("colourblind"):
-        return semantic("elite" if v >= 90 else "good" if v >= 75
-                        else "warn" if v >= 60 else "bad")
-    for floor, hex_ in _CARD_TIERS:
-        if v >= floor:
-            return hex_
-    return _CARD_TIERS[-1][1]
+    """Player-card colour = the same shared ramp as every other
+    attribute bar (kept as a name for existing callers)."""
+    return _bar_color(value)
 
 
 def rescale(value, domain=(40, 100)):
@@ -108,7 +96,7 @@ class AttributeBar(QWidget):
                    extra="background: transparent;")
         layout.addWidget(label)
 
-        color = card_tier_color(value) if card else _bar_color(value)
+        color = _bar_color(value)
         # Compact (staff/player attribute grids): number FIRST and
         # prominent, bar short and fixed -- a full-width bar pushed
         # the small number to the far edge where it was hard to read
@@ -128,9 +116,11 @@ class AttributeBar(QWidget):
 
         self._bar = QProgressBar()
         self._bar.setRange(0, 100)
-        # Card bars fill over the 40-100 domain (labelled on the
-        # profile) so real differences read; other bars stay 0-100.
-        self._bar.setValue(rescale(value) if card else
+        # Card + compact (attribute grids: player card, staff,
+        # fantasy) fill over the 40-100 domain so real differences
+        # read and staff/player bars compare directly. Plain bars
+        # (0-100 gauges like sentiment/heat) stay 0-100.
+        self._bar.setValue(rescale(value) if (card or compact) else
                            max(0, min(100, int(value))))
         self._bar.setTextVisible(False)
         self._bar.setFixedHeight(11 if card else 7 if compact else 10)
@@ -148,14 +138,16 @@ class AttributeBar(QWidget):
         elif compact:
             layout.addStretch(1)
             self.setFixedHeight(16)
+            self.setToolTip(f"{name}: {int(value)} (bar scale 40-100)")
         else:
             layout.addWidget(self._val_label)
 
     def set_value(self, value):
-        color = (card_tier_color(value) if getattr(self, "_card", False)
-                 else _bar_color(value))
-        self._bar.setValue(rescale(value) if getattr(self, "_card", False)
-                           else max(0, min(100, int(value))))
+        color = _bar_color(value)
+        self._bar.setValue(
+            rescale(value) if (getattr(self, "_card", False)
+                               or self._compact)
+            else max(0, min(100, int(value))))
         self._apply_bar_color(color)
         self._val_label.setText(str(int(value)))
         style_text(self._val_label, color,

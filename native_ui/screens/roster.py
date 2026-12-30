@@ -1402,12 +1402,12 @@ class RosterScreen(BaseScreen):
                 lab.setFixedWidth(14)
                 row.addWidget(lab)
                 bar = QProgressBar()
-                bar.setRange(55, 95)
-                bar.setValue(value or 55)
+                bar.setRange(40, 100)  # player-card fill scale
+                bar.setValue(max(40, min(100, value or 40)))
                 bar.setTextVisible(False)
                 bar.setFixedSize(118, 9)
-                chunk = {"F": "#22c55e", "D": "#f59e0b",
-                         "G": "#ec4899"}[label]
+                from native_ui.palette import rating_color
+                chunk = rating_color(value or 0)
                 bar.setStyleSheet(
                     f"QProgressBar {{ background:{TOKENS['bg']};"
                     "border:none; border-radius:4px; }"
@@ -2104,7 +2104,7 @@ class RosterScreen(BaseScreen):
         self._cap_bar.setValue(int(min(100, pct) * 10))
         # Over the cap must read red, not calm blue (header band
         # already does; this bar disagreed with it).
-        _chunk = TOKENS["danger"] if space < 0 else TOKENS["accent"]
+        _chunk = TOKENS["danger"] if space < 0 else "#f1f5f9"
         self._cap_bar.setStyleSheet(
             "QProgressBar { background: " + TOKENS["surface"] + ";"
             " border: none; border-radius: 5px; }"

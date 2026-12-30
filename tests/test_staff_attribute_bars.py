@@ -33,7 +33,13 @@ def main():
         host.close()
     bar = AttributeBar("Coaching Forwards", 50, compact=True)
     bar.set_value(91)
-    assert bar._val_label.text() == "91" and bar._bar.value() == 91
+    # Number truthful; fill on the player-card 40-100 scale.
+    assert bar._val_label.text() == "91" and bar._bar.value() == 85
+    assert "#e8b34b" in bar._bar.styleSheet()  # 91 = gold great
+    bar.set_value(70)
+    assert "#f1f5f9" in bar._bar.styleSheet()  # 70 = white ok
+    bar.set_value(52)
+    assert "#ef4444" in bar._bar.styleSheet()  # 52 = red bad
     print("test_staff_attribute_bars: PASS")
 
 

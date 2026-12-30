@@ -23,19 +23,16 @@ from native_ui.theme import TOKENS, style_text
 
 
 def _tier_colour(value):
-    """Same palette as base.py _tier_bar (OVR tiers)."""
-    v = float(value or 0)
-    return ("#e8b34b" if v >= 90 else "#22c55e" if v >= 85 else
-            "#06b6d4" if v >= 80 else "#3b82f6" if v >= 75 else
-            "#8b5cf6" if v >= 70 else "#64748b")
+    """Shared attribute ramp (palette.rating_color)."""
+    from native_ui.palette import rating_color
+    return rating_color(value or 0)
 
 
 def _frac_colour(frac):
-    """Tier palette by share of the leader (points bars)."""
+    """Ramp colours by share of the leader (points bars):
+    gold/green/white/red, same as spice.frac_colour."""
     return ("#e8b34b" if frac >= 0.92 else "#22c55e" if frac >= 0.78
-            else "#06b6d4" if frac >= 0.6 else "#3b82f6"
-            if frac >= 0.42 else "#8b5cf6" if frac >= 0.25
-            else "#64748b")
+            else "#f1f5f9" if frac >= 0.42 else "#ef4444")
 
 
 # Spice sweep: heatmap bars + standings discs + relative tier words.

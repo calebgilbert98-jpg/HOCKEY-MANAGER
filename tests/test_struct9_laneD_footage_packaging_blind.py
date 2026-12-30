@@ -15,6 +15,7 @@ Run: python -m unittest tests.test_struct9_laneD_footage_packaging_blind
 """
 import importlib.util
 import os
+import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,6 +33,50 @@ def _manifest_mod():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def _assert_version_sources_agree(tc, v):
+    """All shipped version sources agree with VERSION.
+
+    CHANGELOG may carry [Unreleased] section(s) above the latest
+    release (post-release work not yet cut); the first *released*
+    heading must equal VERSION. Forcing the top heading to equal
+    VERSION would mislabel unreleased work as the shipped release
+    (2026-12-29: three Unreleased batches above [0.26.78]).
+    installer.iss + version_info.txt are version sources too and
+    were previously unguarded (version_info FixedFileInfo lagged
+    its own FileVersion string by one patch)."""
+    core = [v["VERSION"], v["native_ui/VERSION"],
+            v["installer.nsi APP_VERSION"]]
+    tc.assertEqual(len(set(core)), 1, f"version drift reopened: {v}")
+    headings = re.findall(r"^## \[([^\]]+)\]",
+                          _read("CHANGELOG.md"), re.M)
+    released = [h for h in headings if h != "Unreleased"]
+    tc.assertTrue(released, "CHANGELOG has no released heading")
+    tc.assertEqual(released[0], v["VERSION"],
+                   f"CHANGELOG latest release {released[0]} != "
+                   f"VERSION {v['VERSION']} (headings={headings[:4]})")
+    tc.assertTrue(all(h == "Unreleased"
+                      for h in headings[:headings.index(released[0])]),
+                  f"non-Unreleased heading above latest release: "
+                  f"{headings[:4]}")
+    iss = re.search(r'#define AppVersion "([^"]+)"',
+                    _read("packaging/installer.iss"))
+    tc.assertIsNotNone(iss, "packaging/installer.iss AppVersion missing")
+    tc.assertEqual(iss.group(1), v["VERSION"],
+                   "packaging/installer.iss AppVersion drift")
+    vi = _read("packaging/version_info.txt")
+    strings = re.findall(
+        r"StringStruct\('(?:File|Product)Version', '([^']+)'\)", vi)
+    tc.assertTrue(strings, "version_info.txt version strings missing")
+    tc.assertEqual(set(strings), {v["VERSION"]},
+                   "packaging/version_info.txt string version drift")
+    tuples = re.findall(r"(?:filevers|prodvers)=\((\d+), (\d+), "
+                        r"(\d+), (\d+)\)", vi)
+    tc.assertEqual(len(tuples), 2,
+                   "version_info.txt FixedFileInfo tuples missing")
+    tc.assertEqual({".".join(t[:3]) for t in tuples}, {v["VERSION"]},
+                   "packaging/version_info.txt FixedFileInfo drift")
 
 
 class TestFootageDefectUIFixes(unittest.TestCase):
@@ -82,10 +127,7 @@ class TestFootageDefectUIFixes(unittest.TestCase):
 class TestBeta29PackagingPrep(unittest.TestCase):
     def test_all_four_version_sources_agree(self):
         v = _manifest_mod().versions()
-        core = [v["VERSION"], v["native_ui/VERSION"],
-                v["installer.nsi APP_VERSION"], v["CHANGELOG top"]]
-        self.assertEqual(len(set(core)), 1,
-                         f"version drift reopened: {v}")
+        _assert_version_sources_agree(self, v)
         self.assertFalse(v["spec version literal (non-comment)"])
         self.assertTrue(v["spec datas VERSION"])
         self.assertEqual(sorted(v["spec quarantined"]),

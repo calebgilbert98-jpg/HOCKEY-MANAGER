@@ -16,6 +16,14 @@ exact: ctk_theme (6), modern_ui {game_manager} (was +settings_window),
 modern_widgets/pbp_visual_sim {game_manager}, coordinate_simulation
 {quick_sim} live.
 
+Update 2026-12-29 (Item 10 delete-debt, fd7a4bc): quarantined
+legacy Tk modules (incl. main.py, settings_window) moved from
+the repo root to archive/legacy_tk_2026-12-29/; the legacy-host
+check and differential below read/load the frozen originals
+from there. Closure census: 312 at pass6 -> 331 at the Item 10
+spec-allowlist sync -> 340 after the 2026-12-29 screens/
+updater additions; the spec allowlist must match exactly.
+
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
 lanes); package owed, not claimed -- see qa_struct6_laneD/REPORT.md.
@@ -25,6 +33,7 @@ Run: python -m unittest tests.test_struct6_laneD_architecture
 """
 import ast
 import glob
+import importlib.util
 import os
 import sys
 import types
@@ -66,6 +75,43 @@ RED_LIST_IMPORTERS = {
 }
 
 _CENSUS = None
+
+# Item 10 (2026-12-29, fd7a4bc) moved the quarantined legacy Tk
+# modules from the repo root to archive/legacy_tk_2026-12-29/;
+# native Qt is the sole UI and nothing shipped imports them.
+# Differential tests load the frozen originals from the quarantine
+# by path so the verbatim-extract identity checks keep their teeth
+# without resurrecting a root import path.
+LEGACY_TK_DIR = os.path.join(ROOT, "archive", "legacy_tk_2026-12-29")
+
+
+def _load_quarantined(name):
+    """Load a quarantined legacy module from the archive by path.
+
+    Loaded under a quarantined_* name (never the bare name); the
+    archive dir is on sys.path only during exec so sibling legacy
+    imports resolve, and sibling legacy modules pulled in are
+    evicted from sys.modules afterwards.
+    """
+    path = os.path.join(LEGACY_TK_DIR, name + ".py")
+    assert os.path.isfile(path), f"{name} missing from quarantine"
+    assert not os.path.isfile(os.path.join(ROOT, name + ".py")), \
+        f"{name} resurrected at repo root"
+    spec = importlib.util.spec_from_file_location(
+        f"quarantined_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    before = set(sys.modules)
+    sys.path.insert(0, LEGACY_TK_DIR)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(LEGACY_TK_DIR)
+        for key in set(sys.modules) - before:
+            f = getattr(sys.modules[key], "__file__", "") or ""
+            if f and os.path.dirname(os.path.abspath(f)) == LEGACY_TK_DIR:
+                del sys.modules[key]
+    return mod
+
 
 
 def _census():
@@ -117,14 +163,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_312(self):
+    def test_closure_equals_allowlist_340(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 312)
+        self.assertEqual(len(closure), 340)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()
@@ -160,8 +206,11 @@ class TestCallerMigration(unittest.TestCase):
         self.assertNotIn("GAME_VIEWER", names)
         self.assertNotIn("settings_window", names)
         self.assertIn("settings_store", names)
-        # Legacy host passes its own viewer import.
-        with open(os.path.join(ROOT, "main.py"), errors="ignore") as fh:
+        # Legacy host (quarantined main.py, Item 10) passes its
+        # own viewer import; no root main.py may return.
+        self.assertFalse(os.path.isfile(os.path.join(ROOT, "main.py")))
+        with open(os.path.join(LEGACY_TK_DIR, "main.py"),
+                  errors="ignore") as fh:
             self.assertIn(
                 "launch_game_viewer_with_sim(home_team, away_team, "
                 "launch_game_viewer)", fh.read())
@@ -169,7 +218,7 @@ class TestCallerMigration(unittest.TestCase):
     def test_get_settings_differential(self):
         import game_manager
         import settings_store
-        import settings_window as win  # legacy re-export, quarantined
+        win = _load_quarantined("settings_window")  # frozen original
         self.assertIs(win.load_settings, settings_store.load_settings)
         got = game_manager.GameManager.get_settings(SimpleNamespace())
         self.assertEqual(got, settings_store.load_settings())

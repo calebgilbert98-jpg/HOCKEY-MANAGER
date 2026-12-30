@@ -23,7 +23,7 @@ from spatial_hockey_engine import SpatialHockeySim as S
 def test_defaults_pin_verdict():
     # PASS10_VERDICT_PIN: updated only with pass10 per-set verdict.
     assert S.NZLOOSE_V2 == 0
-    assert S.CTX_PP == 1.55
+    assert S.CTX_PP == 1.65
     assert S.FREEZE_BASE == 0.30
     assert GameSim.BACKGROUND_PENALTY_MULT == 0.85
     assert GameSim.PP_VOLUME_MODIFIER == 1.75

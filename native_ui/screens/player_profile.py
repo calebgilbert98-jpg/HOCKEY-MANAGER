@@ -877,11 +877,11 @@ class PlayerProfileScreen(BaseScreen):
         role = arch or tier
         if role:
             tile = self._hero_tile(role, tier.upper() if arch and tier
-                                   else "ROLE", TOKENS["accent_light"])
+                                   else "ROLE", TOKENS["text_strong"])
             tile.setFixedWidth(150)
             # Archetype words are long; shrink the value font to fit.
             num = tile.findChildren(QLabel)[0]
-            style_text(num, TOKENS["accent_light"],
+            style_text(num, TOKENS["text_strong"],
                        20 if len(role) > 9 else 24, 800,
                        extra="background: transparent;")
             num.setWordWrap(True)

@@ -30,8 +30,10 @@ STANDARD = {
     "warn": "#eab308",
     "info": "#3B82F6",
     "neutral": "#8b95ab",
-    "elite": "#4ade80",
-    "strong": "#a3e635",
+    "elite": "#e8b34b",   # gold: great (Caleb 2026-12-29, no light blue)
+    "strong": "#22c55e",
+    "gold": "#e8b34b",
+    "ok": "#f1f5f9",      # white: ok / average
 }
 
 COLOURBLIND = {
@@ -40,8 +42,10 @@ COLOURBLIND = {
     "warn": "#F0E442",    # Okabe-Ito yellow
     "info": "#56B4E9",    # Okabe-Ito sky blue
     "neutral": "#8b95ab",
-    "elite": "#56B4E9",   # sky blue: top tier reads by lightness+hue
+    "elite": "#e8b34b",   # gold in both modes (lightness separates it)
     "strong": "#009E73",
+    "gold": "#e8b34b",
+    "ok": "#f1f5f9",
 }
 
 _cache = {"mtime": None, "mode": "Standard"}
@@ -88,11 +92,22 @@ def semantic(name, mode=None):
     return palette(mode).get(name, STANDARD["neutral"])
 
 
+# The one attribute/rating ramp everywhere (Caleb 2026-12-29):
+# red bad, white ok, green good, gold great. No light blue/teal/
+# yellow tiers -- a 70 is an average NHL attribute (white), 75+ is
+# clearly good, 85+ is great. Staff attributes centre ~66, so an
+# average staffer reads white, a strong one green, elite gold.
+RATING_TIERS = ((85, "gold"), (75, "good"), (60, "ok"), (0, "bad"))
+
+
 def rating_color(value, mode=None):
-    """Attribute-bar colour: bad <60, warn 60-79, good 80+."""
+    """Attribute-bar colour: <60 red, 60-74 white, 75-84 green,
+    85+ gold. Single source for every attribute/rating bar."""
     try:
         v = float(value)
     except (TypeError, ValueError):
         v = 0
-    return semantic("good" if v >= 80 else "warn" if v >= 60 else "bad",
-                    mode)
+    for floor, key in RATING_TIERS:
+        if v >= floor:
+            return semantic(key, mode)
+    return semantic("bad", mode)

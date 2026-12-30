@@ -198,7 +198,13 @@ def test_roster_predicate_equivalence():
         primary_position=PlayerPosition.DEFENSE)) == "D"
     assert rl._pos_group(SimpleNamespace(
         primary_position=PlayerPosition.CENTER)) == "F"
-    assert rl._pos_group(SimpleNamespace(primary_position="G")) == "F"
+    # Plain-string positions (packs/imports) normalize like the
+    # enum: a string "G" goalie must not default to forward, or he
+    # becomes an emergency-skater fill (roster_limits _take_from).
+    assert rl._pos_group(SimpleNamespace(primary_position="G")) == "G"
+    assert rl._pos_group(
+        SimpleNamespace(primary_position="GOALIE")) == "G"
+    assert rl._pos_group(SimpleNamespace(primary_position="LD")) == "D"
     assert rl._pos_group(SimpleNamespace()) == "F"
 
 

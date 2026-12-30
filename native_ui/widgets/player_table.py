@@ -169,11 +169,8 @@ class PlayerTable(QTableWidget):
             elif key == "overall":
                 try:
                     v = int(vals[key])
-                    from native_ui.palette import semantic
-                    item.setForeground(QColor(
-                        semantic("elite") if v >= 85
-                        else semantic("strong") if v >= 78
-                        else TOKENS["text"] if v >= 70 else TOKENS["muted2"]))
+                    from native_ui.palette import rating_color
+                    item.setForeground(QColor(rating_color(v)))
                     f = QFont(); f.setBold(True); item.setFont(f)
                 except (ValueError, TypeError):
                     pass

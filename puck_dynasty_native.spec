@@ -30,6 +30,13 @@ _spec_dir = _os.path.dirname(_os.path.abspath(SPEC))
 # module (guarded optional fallback only).  Regenerate with the r18
 # closure analyzer (tests/test_r18_bundle_hygiene.py asserts completeness
 # and bundle-simulation imports of every dynamic target).
+# 2026-12-29 closure sync: generation_diversity, host_rulings,
+# position_utils, native_ui.app_icon, native_ui.update_dialog,
+# native_ui.updater, native_ui.screens.availability_rows,
+# native_ui.screens.lineup_source, native_ui.screens.spice
+# entered the closure (updater/icon, host rulings, shared
+# position/lineup/availability helpers, screen spice) without
+# an allowlist update; r18 + struct3/4/5/6 laneD guards red.
 _ENGINE_ALLOWLIST = [
     "accolades",
     "adaptive_personalities",
@@ -123,12 +130,14 @@ _ENGINE_ALLOWLIST = [
     "franchise_records_seed",
     "game_classes",
     "game_manager",
+    "generation_diversity",
     "goalie_personality",
     "goalie_pull",
     "grade_ladder",
     "headlines",
     "history_engine",
     "hitting_model",
+    "host_rulings",
     "iconic_games",
     "immortality",
     "impact_system",
@@ -165,6 +174,7 @@ _ENGINE_ALLOWLIST = [
     "narrative_incidents",
     "narrative_ledger",
     "native_ui",
+    "native_ui.app_icon",
     "native_ui.degraded",
     "native_ui.depth_registration",
     "native_ui.dialogs",
@@ -182,6 +192,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.almanac",
     "native_ui.screens.analytics",
     "native_ui.screens.async_mp",
+    "native_ui.screens.availability_rows",
     "native_ui.screens.awards_ceremony",
     "native_ui.screens.base",
     "native_ui.screens.calendar",
@@ -209,6 +220,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.inbox",
     "native_ui.screens.jersey_numbers",
     "native_ui.screens.lines",
+    "native_ui.screens.lineup_source",
     "native_ui.screens.lottery",
     "native_ui.screens.manager",
     "native_ui.screens.media_center",
@@ -242,6 +254,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.setup",
     "native_ui.screens.shortlist",
     "native_ui.screens.shot_chart_viewer",
+    "native_ui.screens.spice",
     "native_ui.screens.staff",
     "native_ui.screens.staff_detail",
     "native_ui.screens.standings",
@@ -263,6 +276,8 @@ _ENGINE_ALLOWLIST = [
     "native_ui.sound_hooks",
     "native_ui.team_colors",
     "native_ui.theme",
+    "native_ui.update_dialog",
+    "native_ui.updater",
     "native_ui.watch_ledger",
     "native_ui.utils",
     "native_ui.widgets",
@@ -300,6 +315,7 @@ _ENGINE_ALLOWLIST = [
     "popup_system",
     "position_specific_attributes",
     "position_training",
+    "position_utils",
     "positional_rules",
     "possession_model",
     "potential_bands",

@@ -180,7 +180,7 @@ class SystemsDeploymentScreen(BaseScreen):
                 bar.setStyleSheet(
                     f"QProgressBar {{ background: {TOKENS['panel_alt']}; border: none; "
                     "height: 14px; }"
-                    f"QProgressBar::chunk {{ background: {TOKENS['accent']}; }}")
+                    "QProgressBar::chunk { background: #f1f5f9; }")
                 rl.addWidget(nl)
                 rl.addWidget(bar)
                 gl.addLayout(rl)

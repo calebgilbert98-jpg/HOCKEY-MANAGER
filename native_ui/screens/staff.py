@@ -93,16 +93,17 @@ def _fmt_money(sal):
 
 
 def _rating_color(v):
-    """Bar badge color thresholds (staff.js barColor parity)."""
-    if v >= 80:
-        return TOKENS["good"]
-    if v >= 65:
-        return TOKENS["good_light"]
-    if v >= 50:
-        return TOKENS["warn"]
-    if v >= 35:
-        return TOKENS["warn2"]
-    return TOKENS["danger"]
+    """Shared attribute ramp (palette.rating_color): red bad,
+    white ok, green good, gold great -- same as the player card."""
+    from native_ui.palette import rating_color
+    return rating_color(v)
+
+
+def _bar_fill(v):
+    """Player-card 40-100 fill % (attribute_bar.rescale), so staff
+    bars and player bars read on the identical scale."""
+    from native_ui.widgets.attribute_bar import rescale
+    return rescale(v)
 
 
 _STAFF_CATEGORIES = [
@@ -874,9 +875,10 @@ class StaffScreen(BaseScreen):
         # width; the number in the header carries the exact value.
         bar = QProgressBar()
         bar.setRange(0, 100)
-        bar.setValue(min(100, max(0, rating)))
+        bar.setValue(_bar_fill(rating))  # 40-100 card scale
         bar.setTextVisible(False)
         bar.setFixedHeight(6)
+        bar.setToolTip(f"Rating {rating} (bar scale 40-100)")
         bar.setStyleSheet(
             f"QProgressBar {{ background-color: {TOKENS['surface']}; border: none;"
             " border-radius: 3px; }"
@@ -910,17 +912,17 @@ class StaffScreen(BaseScreen):
                 cell.setSpacing(1)
                 lab = QLabel(
                     f"<span style='color:{TOKENS['muted2']}'>{short}</span>"
-                    f" <b>{value}</b>")
+                    f" <b style='color:{_rating_color(value)}'>{value}</b>")
                 style_text(lab, "text_soft", 10.5)
                 lab.setToolTip(full)
                 cell.addWidget(lab)
                 mbar = QProgressBar()
                 mbar.setObjectName("staff-attr-mini-bar")
                 mbar.setRange(0, 100)
-                mbar.setValue(min(100, max(0, value)))
+                mbar.setValue(_bar_fill(value))  # 40-100 card scale
                 mbar.setTextVisible(False)
                 mbar.setFixedHeight(5)
-                mbar.setToolTip(f"{full}: {value}")
+                mbar.setToolTip(f"{full}: {value} (bar scale 40-100)")
                 mbar.setStyleSheet(
                     f"QProgressBar {{ background-color: {TOKENS['surface']};"
                     " border: none; border-radius: 2px; }"
@@ -1034,11 +1036,19 @@ class StaffScreen(BaseScreen):
                    or "").lower() == "ahl"
         dim = QLabel(
             f"{_staff_role_value(s)}{' (AHL)' if farm else ''}"
-            f" · {rating} OVR{money}")
+            f" · <b style='color:{_rating_color(rating or 0)}'>"
+            f"{rating} OVR</b>{money}")
         style_text(dim, "muted2", 11)
         box.addWidget(dim)
-        bar = QProgressBar(); bar.setRange(0, 100); bar.setValue(int(rating or 0))
+        bar = QProgressBar(); bar.setRange(0, 100)
+        bar.setValue(_bar_fill(rating or 0))  # 40-100 card scale
         bar.setTextVisible(False); bar.setFixedHeight(5); bar.setMaximumWidth(220)
+        bar.setToolTip(f"Rating {rating} (bar scale 40-100)")
+        bar.setStyleSheet(
+            f"QProgressBar {{ background-color: {TOKENS['surface']};"
+            " border: none; border-radius: 2px; }"
+            f"QProgressBar::chunk {{ background-color: "
+            f"{_rating_color(rating or 0)}; border-radius: 2px; }}")
         box.addWidget(bar)
         expiry = _expiry_badge_text(s)
         if expiry:
@@ -1047,6 +1057,7 @@ class StaffScreen(BaseScreen):
             style_text(exp_lbl, "danger_light", 10, 800)
             box.addWidget(exp_lbl)
         w = QWidget()
+        w.setStyleSheet("background: transparent;")
         w.setLayout(box)
         return w
 

@@ -152,7 +152,8 @@ def _fmt_money(v):
     return f"${v}" if v else "--"
 
 
-_DIFF_COLORS = ("#38bdf8", "#f59e0b", "#a78bfa", "#34d399")
+# Per-player identity colours for diff bars (no light blue).
+_DIFF_COLORS = ("#f1f5f9", "#f59e0b", "#a78bfa", "#34d399")
 
 
 class _DiffBars(QWidget):

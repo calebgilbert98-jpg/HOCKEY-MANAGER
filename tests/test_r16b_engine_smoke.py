@@ -338,9 +338,13 @@ def _i3_team(rng, idx):
 
 def _i3_expected_hit(p):
     """Independent per-player cap hit: salary + signing bonus - retained,
-    floored at 0 (mirrors _contract_aav's data-level rule)."""
+    floored at 0 (mirrors _contract_aav's data-level rule). An expired
+    deal (years_remaining <= 0) is not a cap charge."""
     c = getattr(p, "contract", None)
     if c is None:
+        return 0
+    yrs = getattr(c, "years_remaining", None)
+    if yrs is not None and int(yrs or 0) <= 0:
         return 0
     return max(0, int(c.salary or 0)
                + int(c.signing_bonus or 0)
@@ -373,16 +377,14 @@ def _i3_expected_dead(t):
 
 def _i3_expected_wire(p):
     """Independent expected waiver-wire charge (post-clearing): two-way or
-    contractless -> 0; one-way -> salary - retained - burial (no signing
-    bonus, mirroring _expected_wire_charge)."""
+    contractless -> 0; one-way -> AAV (salary + signing bonus - retained,
+    expired deal -> 0) - burial, mirroring _expected_wire_charge."""
     c = getattr(p, "contract", None)
     if c is None:
         return 0
     if bool(getattr(c, "two_way", False)):
         return 0
-    return max(0, int(c.salary or 0)
-               - int(getattr(p, "retained_amount", 0) or 0)
-               - int(scs.burial_exemption()))
+    return max(0, _i3_expected_hit(p) - int(scs.burial_exemption()))
 
 
 def _i3_expected_compliance(t):

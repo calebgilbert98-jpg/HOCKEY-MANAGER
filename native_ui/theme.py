@@ -480,7 +480,7 @@ QGroupBox {
 }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
 QProgressBar { background: #141e33; border: none; border-radius: 3px; height: 6px; }
-QProgressBar::chunk { background: #3B82F6; border-radius: 3px; }
+QProgressBar::chunk { background: #f1f5f9; border-radius: 3px; } /* white ok-ramp default: unstyled bars never read light blue */
 QCheckBox, QRadioButton { spacing: 6px; color: #c7d0e0; }
 QComboBox::drop-down { border: none; width: 18px; }
 QToolTip { background: #162032; color: #e8edf5;

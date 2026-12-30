@@ -203,17 +203,18 @@ def test_ones_to_watch_variety_goalie_no_triple_ovr():
 
 
 def test_continue_gradient_is_team_colour_based():
-    # Lane B supersedes the gradient: Continue is SOLID club
-    # colour with contrast text (gold -> black text).
+    # Caleb 2026-12-29 supersedes solid club colour too: neutral
+    # hero, club colour as accent only, white text.
     game = _game()
     hub, _main = _hub(game)
     primary, deep, soft, _w, _g = hub._team_colors("Boston Bruins")
     hub._refresh_apply_theming(primary, deep, soft)
     qss = hub.hero.styleSheet()
     assert "qlineargradient" not in qss
-    assert "background: %s" % primary in qss
-    assert hub._hero_fg == "#111111"  # black on Bruins gold
-    assert "#111111" in hub.hero_title.styleSheet()
+    assert "background: %s" % primary not in qss
+    assert "border-left: 5px solid %s" % primary in qss
+    assert hub._hero_fg == "#ffffff"
+    assert "#ffffff" in hub.hero_title.styleSheet()
 
 
 def test_atlantic_rows_abbr_only_no_wrap():

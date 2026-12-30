@@ -136,14 +136,19 @@ def test_inbox_badge_plain_red_number_topbar_inbox_2():
     assert TOKENS["danger"] in main.topbar.inbox_btn.styleSheet()
 
 
-def test_continue_solid_team_colour_contrast_text():
+def test_continue_neutral_hero_team_accent_contrast_text():
+    # Caleb 2026-12-29: solid club colour behind hero text looks
+    # awful, and team colour is now accent-only (top bar, eyebrow,
+    # hero border/arrow) over constant hub pops.
     from native_ui.main_window import HubPage
     assert HubPage._contrast_text("#FFB81C") == "#111111"  # gold
     assert HubPage._contrast_text("#0038A8") == "#ffffff"  # blue
     game = _game()
     hub, _main = _hub(game)
     hub._refresh_apply_theming("#0038A8", "#001", "#335")
-    assert "background: #0038A8" in hub.hero.styleSheet()
+    assert "background: #0038A8" not in hub.hero.styleSheet()
+    assert hub._team_accent_hex in hub.hero.styleSheet()
+    assert hub._team_accent_hex in hub.hero_arrow.styleSheet()
     assert "qlineargradient" not in hub.hero.styleSheet()
     assert hub._hero_fg == "#ffffff"
     assert "#ffffff" in hub.hero_next.styleSheet()

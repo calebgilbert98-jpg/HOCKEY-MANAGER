@@ -17,6 +17,16 @@ Freed + quarantined: windows, staff_management_window,
 trade_deadline_center + exclusive deps player_filters,
 player_view_ui, ui_widgets. Closure 320 -> 315 == allowlist.
 
+Update 2026-12-29 (Item 10 delete-debt, fd7a4bc): quarantined
+legacy Tk modules moved from the repo root to
+archive/legacy_tk_2026-12-29/; differentials below load the
+frozen originals from there by path. Closure census: 312 at
+pass6 -> 331 at the Item 10 spec-allowlist sync -> 340 after
+the 2026-12-29 screens/updater additions (generation_diversity,
+host_rulings, position_utils, native_ui.app_icon/updater/
+update_dialog, native_ui.screens.availability_rows/
+lineup_source/spice); the spec allowlist must match exactly.
+
 Modal truth (beta24 footage: Continue modal stuck at 0% -- the
 single-day worker reports no fraction): SimProgressDialog starts
 indeterminate with a ticking elapsed label and no percent claim;
@@ -27,6 +37,7 @@ Run: python -m unittest tests.test_struct5_laneD_architecture
 """
 import ast
 import glob
+import importlib.util
 import json
 import os
 import sys
@@ -71,6 +82,43 @@ RED_LIST_IMPORTERS = {
 }
 
 _CENSUS = None
+
+# Item 10 (2026-12-29, fd7a4bc) moved the quarantined legacy Tk
+# modules from the repo root to archive/legacy_tk_2026-12-29/;
+# native Qt is the sole UI and nothing shipped imports them.
+# Differential tests load the frozen originals from the quarantine
+# by path so the verbatim-extract identity checks keep their teeth
+# without resurrecting a root import path.
+LEGACY_TK_DIR = os.path.join(ROOT, "archive", "legacy_tk_2026-12-29")
+
+
+def _load_quarantined(name):
+    """Load a quarantined legacy module from the archive by path.
+
+    Loaded under a quarantined_* name (never the bare name); the
+    archive dir is on sys.path only during exec so sibling legacy
+    imports resolve, and sibling legacy modules pulled in are
+    evicted from sys.modules afterwards.
+    """
+    path = os.path.join(LEGACY_TK_DIR, name + ".py")
+    assert os.path.isfile(path), f"{name} missing from quarantine"
+    assert not os.path.isfile(os.path.join(ROOT, name + ".py")), \
+        f"{name} resurrected at repo root"
+    spec = importlib.util.spec_from_file_location(
+        f"quarantined_{name}", path)
+    mod = importlib.util.module_from_spec(spec)
+    before = set(sys.modules)
+    sys.path.insert(0, LEGACY_TK_DIR)
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.path.remove(LEGACY_TK_DIR)
+        for key in set(sys.modules) - before:
+            f = getattr(sys.modules[key], "__file__", "") or ""
+            if f and os.path.dirname(os.path.abspath(f)) == LEGACY_TK_DIR:
+                del sys.modules[key]
+    return mod
+
 
 
 def _census():
@@ -122,14 +170,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_312(self):
+    def test_closure_equals_allowlist_340(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 312)  # pass6: 315->312
+        self.assertEqual(len(closure), 340)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()
@@ -174,10 +222,13 @@ class TestCallerMigration(unittest.TestCase):
         self.assertNotIn("trade_deadline_center",
                          _imported_names(os.path.join(
                              ROOT, "event_day_hubs.py")))
-        self.assertNotIn("windows", _imported_names(os.path.join(
-            ROOT, "trade_deadline_center.py")))
-        self.assertIn("mp_routes", _imported_names(os.path.join(
-            ROOT, "trade_deadline_center.py")))
+        # trade_deadline_center itself is quarantined (Item 10):
+        # read the frozen original, assert no root copy returned.
+        self.assertFalse(os.path.isfile(
+            os.path.join(ROOT, "trade_deadline_center.py")))
+        tdc = os.path.join(LEGACY_TK_DIR, "trade_deadline_center.py")
+        self.assertNotIn("windows", _imported_names(tdc))
+        self.assertIn("mp_routes", _imported_names(tdc))
         settings = _imported_names(os.path.join(
             ROOT, "native_ui/screens/settings.py"))
         self.assertNotIn("settings_window", settings)
@@ -187,7 +238,7 @@ class TestCallerMigration(unittest.TestCase):
 
     def test_settings_store_differential(self):
         import settings_store as store
-        import settings_window as win  # legacy re-export
+        win = _load_quarantined("settings_window")  # frozen original
         for name in ("default_settings", "load_settings",
                      "_merge_settings"):
             self.assertIs(getattr(win, name), getattr(store, name), name)
@@ -209,7 +260,7 @@ class TestCallerMigration(unittest.TestCase):
 
     def test_mp_routes_identity(self):
         import mp_routes
-        import windows  # legacy re-export, quarantined but in tree
+        windows = _load_quarantined("windows")  # frozen original
         self.assertIs(windows._mp_route, mp_routes._mp_route)
         self.assertIs(windows._mp_is_client, mp_routes._mp_is_client)
 

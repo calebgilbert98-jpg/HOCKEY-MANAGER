@@ -1867,19 +1867,18 @@ class TradesScreen(BaseScreen):
         mx = max(gv, pv, 1)
         self._give_bar.setValue(int(1000 * gv / mx) if gv else 0)
         self._get_bar.setValue(int(1000 * pv / mx) if pv else 0)
-        # Colour by balance, tier-bar style: the side getting more
-        # value reads green/gold, the overpaying side amber/red,
-        # an even deal cyan/blue. Plain default bars read as text.
+        # Colour by balance, ramp style: winning side green, the
+        # overpaying side amber/red, neutral/even white (no blue).
         if not gv and not pv:
             give_col = get_col = "#64748b"
         elif pv >= gv * 1.08:
-            give_col, get_col = "#3b82f6", TOKENS["good"]
+            give_col, get_col = "#f1f5f9", TOKENS["good"]
         elif gv >= pv * 1.08:
             give_col = (TOKENS["danger"] if gv >= pv * 1.3
                         else TOKENS["warn2"])
-            get_col = "#06b6d4"
+            get_col = "#f1f5f9"
         else:
-            give_col, get_col = "#06b6d4", "#22c55e"
+            give_col, get_col = "#f1f5f9", "#22c55e"
         for bar, col in ((self._give_bar, give_col),
                          (self._get_bar, get_col)):
             bar.setStyleSheet(
