@@ -13,7 +13,8 @@ import threading
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QScrollArea, QFrame, QGridLayout,
-    QSizePolicy, QComboBox, QToolButton, QMenu,
+    QSizePolicy, QComboBox, QToolButton, QMenu, QDialog,
+    QListWidget, QListWidgetItem,
 )
 from PySide6.QtCore import (
     Qt, QTimer, Signal, Slot, QSettings, QCoreApplication,
@@ -78,38 +79,66 @@ HUB_SURFACE = {
     "panel": "#16181d",
     "panel_alt": "#1c1f26",
     "head": "#20232b",
-    "border": "rgba(255,255,255,0.10)",
+    "border": "rgba(255,255,255,0.34)",
 }
 HUB_POP = {
-    "gold": "#e8b34b", "orange": "#fb923c", "coral": "#f87171",
+    # Caleb 2026-12-29 (hub film): a bit more colourful than all-silver,
+    # but ONE muted family -- brass / sage-teal / slate -- assigned by
+    # widget category, never a different bright hue per widget.
+    "silver": "#c9ced6", "gold": "#e8b34b", "orange": "#fb923c", "coral": "#f87171",
     "red": "#ef4444", "green": "#22c55e", "lime": "#a3e635",
     "teal": "#2dd4bf", "sky": "#38bdf8", "violet": "#a78bfa",
     "pink": "#f472b6",
+    "brass": "#c9a45c", "sage": "#7fae9d", "slate": "#8296b5",
 }
 # One constant hue per nav tile (icon chip + top border).
 HUB_TILE_HUES = {
-    "ROSTER": "teal", "INBOX": "gold", "SCHEDULE": "violet",
-    "TEAM STATS": "coral", "LINES": "green", "TRADES": "orange",
-    "SCOUTING": "sky", "STAFF": "pink", "TACTICS": "violet",
-    "STANDINGS": "gold", "PRACTICE": "coral",
-    "SEASON GOALS": "lime", "OFFSEASON": "orange",
-    "JERSEYS": "pink", "GM RELATIONS": "teal",
-    "GM OPTIONS": "violet",
+    "ROSTER": "brass", "INBOX": "brass", "SCHEDULE": "brass",
+    "TEAM STATS": "brass", "LINES": "brass", "TRADES": "brass",
+    "SCOUTING": "brass", "STAFF": "brass", "TACTICS": "brass",
+    "STANDINGS": "brass", "PRACTICE": "brass",
+    "SEASON GOALS": "brass", "OFFSEASON": "brass",
+    "JERSEYS": "brass", "GM RELATIONS": "brass",
+    "GM OPTIONS": "brass",
 }
 # One constant hue per stat-strip cell (label + top border).
 HUB_STRIP_HUES = {
-    "record": "gold", "points": "green", "gf": "orange",
-    "ga": "coral", "pp": "violet", "pk": "teal",
-    "streak": "pink", "cap": "lime",
+    "record": "slate", "points": "slate", "gf": "slate",
+    "ga": "slate", "pp": "slate", "pk": "slate",
+    "streak": "slate", "cap": "slate",
 }
 # One constant hue per hub panel (head text + underline).
 HUB_PANEL_HUES = {
-    "NEXT GAME": "orange", "DIVISION": "gold",
-    "TEAM LEADERS": "violet", "RECENT FORM": "green",
-    "SCHEDULE": "sky", "INJURIES & MORALE": "coral",
-    "MORALE": "green", "TOP PROSPECTS": "teal",
-    "MILESTONES & ICONIC GAMES": "gold", "ICONIC GAMES": "orange",
-    "INBOX \u2014 RECENT": "pink",
+    "NEXT GAME": "sage", "DIVISION": "sage",
+    "TEAM LEADERS": "sage", "RECENT FORM": "sage",
+    "SCHEDULE": "sage", "INJURIES & MORALE": "sage",
+    "MORALE": "sage", "TOP PROSPECTS": "sage",
+    "MILESTONES & ICONIC GAMES": "sage", "ICONIC GAMES": "sage",
+    "INBOX \u2014 RECENT": "sage",
+}
+
+# Bare-bones hub (Caleb 2026-12-29): Christmas-tree pops gone.
+# Neutral surfaces, distinct silver borders, gold/team accent only
+# in header/hero.  Player adds/removes/rearranges created widgets.
+HUB_WIDGET_GROUPS = {
+    "tiles": (("roster","Roster"),("inbox","Inbox"),("schedule","Schedule"),
+        ("stats","Team Stats"),("lines","Lines"),("trades","Trades"),
+        ("scouting","Scouting"),("staff","Staff"),("tactics","Tactics"),
+        ("standings","Standings"),("practice","Practice"),
+        ("goals","Season Goals"),("offseason","Offseason"),
+        ("jerseys","Jerseys"),("gmrels","GM Relations"),("gmopts","GM Options")),
+    "strip": (("record","Record"),("points","Points"),("gf","Goals / Game"),
+        ("ga","Against / Game"),("pp","Power Play"),("pk","Penalty Kill"),
+        ("streak","Streak"),("cap","Cap Space")),
+    "panels": (("next","Next Game"),("stand","Division"),
+        ("lead","Leaders / Ones to Watch"),("form","Opening Stretch / Recent Form"),
+        ("inj","Injuries & Morale"),("prosp","Top Prospects"),
+        ("mile","Milestones & Iconic Games"),("inbox","Inbox — Recent")),
+}
+HUB_DEFAULT_VISIBLE = {
+    "tiles": ("roster","inbox","schedule","stats"),
+    "strip": ("record","points","streak","cap"),
+    "panels": ("next","stand","lead","inbox"),
 }
 
 
@@ -771,7 +800,10 @@ class HubPage(QWidget):
         self._has_career = False
 
         self._hero_fg = "#ffffff"
-        self._panel_user_hidden = self._load_panel_prefs()
+        self._hub_visible, self._hub_order = self._load_widget_prefs()
+        self._panel_user_hidden = {
+            k for k, _l in HUB_WIDGET_GROUPS["panels"]
+            if k not in self._hub_visible["panels"]}
         self._build_header()
         # Lane J: ACTION NEEDED above the Continue banner -- blockers
         # were buried under it (tester defect 7).
@@ -930,6 +962,7 @@ class HubPage(QWidget):
         """Build primary and secondary navigation tiles."""
         # ---- primary tiles: ROSTER / INBOX / SCHEDULE / TEAM STATS ----
         tile_grid = QGridLayout()
+        self._tile_grid = tile_grid
         tile_grid.setSpacing(8)
         self._nav_tiles = {}
         # Meaningful glyphs (footage: abstract geometric marks read
@@ -959,9 +992,8 @@ class HubPage(QWidget):
         # panel its 8th row when the blockers card is up.
         self._more_label = None
 
-        # ---- secondary tiles ----
-        more_grid = QGridLayout()
-        more_grid.setSpacing(8)
+        # ---- secondary tiles (same grid; customize relayouts) ----
+        more_grid = tile_grid
         secondary = [
             ("lines", "LINES", "\U0001f9e9", "Line combinations", "lines"),
             ("trades", "TRADES", "\u21c4", "Trade center", "trades"),
@@ -973,7 +1005,7 @@ class HubPage(QWidget):
         for i, (key, label, icon, sub, screen) in enumerate(secondary):
             tile = self._make_nav_tile(label, icon, screen, big=False,
                                        sub=sub)
-            more_grid.addWidget(tile, 0, i)
+            more_grid.addWidget(tile, 1, i % 4)
             self._nav_tiles[key] = tile
         # ---- secondary tiles row 2: mainline feature ports ----
         secondary2 = [
@@ -987,19 +1019,16 @@ class HubPage(QWidget):
         for i, (key, label, icon, sub, screen) in enumerate(secondary2):
             tile = self._make_nav_tile(label, icon, screen, big=False,
                                        sub=sub)
-            more_grid.addWidget(tile, 1, i)
+            more_grid.addWidget(tile, 2, i % 4)
             self._nav_tiles[key] = tile
-        # 6 tiles fill the 6-column grid (matches HTML hub layout)
-        for _c in range(6):
-            more_grid.setColumnStretch(_c, 1)
-        self._outer.addLayout(more_grid)
-        self._outer.addSpacing(5)
+        self._relayout_tiles()
 
 
     def _build_strip(self):
         """Build the 8-block stat strip."""
         # ---- stat strip (8 blocks) ----
         strip = QHBoxLayout()
+        self._strip_layout = strip
         strip.setSpacing(6)
         self._strip = {}
         strip_defs = [
@@ -1014,6 +1043,7 @@ class HubPage(QWidget):
             self._strip[key] = cell
         self._outer.addLayout(strip)
         self._outer.addSpacing(5)
+        self._relayout_strip()
 
 
     def _build_panels(self):
@@ -1023,7 +1053,7 @@ class HubPage(QWidget):
         panels.setSpacing(6)
         self._panels_grid = panels
         self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule")
-        self.panel_next.setMinimumHeight(126)
+        self.panel_next.setMinimumHeight(116)
         # No AlignTop here: aligned widgets overflow their grid cell
         # when taller than the row (Atlantic panel overlapped the
         # INJURIES panel and its last rows were cut in footage).
@@ -1031,7 +1061,7 @@ class HubPage(QWidget):
         self.panel_stand = self._make_panel("DIVISION", click_screen="standings")
         # Head + header + 8 rows at 17px + margins; below this the
         # grid compresses rows into each other.
-        self.panel_stand.setMinimumHeight(182)
+        self.panel_stand.setMinimumHeight(170)
         panels.addWidget(self.panel_stand, 0, 1)
         self.panel_lead = self._make_panel("TEAM LEADERS", click_screen="stats")
         panels.addWidget(self.panel_lead, 0, 2, Qt.AlignTop)
@@ -1106,10 +1136,10 @@ class HubPage(QWidget):
         hint2.setTextFormat(Qt.RichText)
         foot.addWidget(hint2)
         foot.addStretch()
-        self.customize_btn = QPushButton("Customize hub \u25be")
+        self.customize_btn = QPushButton("\u2699 Customize Home Screen")
         self.customize_btn.setObjectName("hub-exit-btn")
         self.customize_btn.setToolTip(
-            "Show or hide hub panels (remembered between sessions)")
+            "Choose which widgets appear on your home screen")
         self.customize_btn.setCursor(Qt.PointingHandCursor)
         self.customize_btn.clicked.connect(self._open_customize_menu)
         foot.addWidget(self.customize_btn)
@@ -1233,7 +1263,7 @@ class HubPage(QWidget):
             }}
             #hub-strip-cell {{
                 background: {HUB_SURFACE["panel_alt"]};
-                border: 1px solid {HUB_SURFACE["border"]};
+                border: 2px solid {HUB_SURFACE["border"]};
                 border-radius: 4px; padding: 4px 10px;
             }}
             #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
@@ -1244,7 +1274,7 @@ class HubPage(QWidget):
             #hub-strip-sub {{ font-size: 10px; color: {TOKENS["faint"]}; }}
             #hub-panel {{
                 background: {HUB_SURFACE["panel"]};
-                border: 1px solid {HUB_SURFACE["border"]}; border-radius: 6px;
+                border: 2px solid {HUB_SURFACE["border"]}; border-radius: 6px;
             }}
             #hub-panel-head {{
                 font-size: 13px; font-weight: 700; letter-spacing: 2px;
@@ -1270,10 +1300,10 @@ class HubPage(QWidget):
         # Dense two-row tile: icon+label on one row, live sub below.
         # The old icon-row / stretch / label / sub stack left a tall
         # empty middle on every tile (footage).
-        frame.setMinimumHeight(44 if big else 38)
+        frame.setMinimumHeight(40 if big else 34)
         frame.setToolTip("Open %s" % label.title())
         lay = QVBoxLayout(frame)
-        lay.setContentsMargins(10, 4, 10, 4)
+        lay.setContentsMargins(10, 2, 10, 2)
         lay.setSpacing(1)
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
@@ -1315,10 +1345,9 @@ class HubPage(QWidget):
             _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         frame.setStyleSheet(
             "#hub-nav-tile { background: %s;"
-            " border: 1px solid %s;"
-            " border-top: 3px solid %s;"
+            " border: 2px solid %s;"
             " border-radius: 10px; }"
-            % (HUB_SURFACE["panel"], HUB_SURFACE["border"], hue))
+            % (_hub_rgba(hue, 0.07), _hub_rgba(hue, 0.45)))
         frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         lb.setWordWrap(True)
         frame.mousePressEvent = left_click(
@@ -1355,10 +1384,9 @@ class HubPage(QWidget):
             " color: %s; background: transparent;" % hue)
         cell.setStyleSheet(
             "#hub-strip-cell { background: %s;"
-            " border: 1px solid %s;"
-            " border-top: 3px solid %s;"
+            " border: 2px solid %s;"
             " border-radius: 6px; padding: 4px 10px; }"
-            % (HUB_SURFACE["panel_alt"], HUB_SURFACE["border"], hue))
+            % (_hub_rgba(hue, 0.08), _hub_rgba(hue, 0.42)))
         return cell
 
     def _make_panel(self, title, click_screen=None):
@@ -1376,9 +1404,9 @@ class HubPage(QWidget):
         panel._hue = hue
         head.setStyleSheet(
             "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
-            " color: %s; background: %s; padding: 7px 12px;"
+            " color: %s; background: %s; padding: 6px 12px;"
             " border-bottom: 2px solid %s;"
-            % (hue, HUB_SURFACE["head"], _hub_rgba(hue, 0.55)))
+            % (hue, _hub_rgba(hue, 0.13), _hub_rgba(hue, 0.55)))
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
@@ -1412,41 +1440,334 @@ class HubPage(QWidget):
     )
 
     @staticmethod
-    def _load_panel_prefs():
+    def _load_widget_prefs():
+        visible, order = {}, {}
         try:
-            raw = QSettings("Puck Dynasty", "Hub").value(
-                "hidden_panels", "")
-            return {k for k in str(raw or "").split(",") if k}
+            st = QSettings("Puck Dynasty", "Hub")
+            for group, defs in HUB_WIDGET_GROUPS.items():
+                keys = [k for k, _l in defs]
+                raw_v = st.value("visible_" + group, None)
+                visible[group] = (set(HUB_DEFAULT_VISIBLE[group])
+                    if raw_v is None else
+                    {k for k in str(raw_v).split(",") if k in keys})
+                raw_o = [k for k in str(st.value(
+                    "order_" + group, "") or "").split(",") if k in keys]
+                order[group] = raw_o + [k for k in keys if k not in raw_o]
         except Exception:
-            return set()
+            for group, defs in HUB_WIDGET_GROUPS.items():
+                visible[group] = set(HUB_DEFAULT_VISIBLE[group])
+                order[group] = [k for k, _l in defs]
+        return visible, order
 
-    def _save_panel_prefs(self):
+    def _save_widget_prefs(self):
         try:
-            QSettings("Puck Dynasty", "Hub").setValue(
-                "hidden_panels",
-                ",".join(sorted(self._panel_user_hidden)))
+            st = QSettings("Puck Dynasty", "Hub")
+            for group in HUB_WIDGET_GROUPS:
+                st.setValue("visible_" + group, ",".join(
+                    k for k in self._hub_order[group]
+                    if k in self._hub_visible[group]))
+                st.setValue("order_" + group,
+                            ",".join(self._hub_order[group]))
+            st.sync()
         except Exception:
-            _log.debug("suppressed in _save_panel_prefs",
-                       exc_info=True)
+            _log.debug("suppressed in _save_widget_prefs", exc_info=True)
+        self._panel_user_hidden = {
+            k for k, _l in HUB_WIDGET_GROUPS["panels"]
+            if k not in self._hub_visible["panels"]}
+
+    # Back-compat names used elsewhere/tests.
+    def _save_panel_prefs(self):
+        self._save_widget_prefs()
+
+    def _apply_widget_prefs(self):
+        self._save_widget_prefs()
+        self._relayout_tiles(); self._relayout_strip()
+        self._relayout_panels()
+
+    def _relayout_tiles(self):
+        grid = getattr(self, "_tile_grid", None)
+        if grid is None or not hasattr(self, "_nav_tiles"):
+            return
+        while grid.count():
+            grid.takeAt(0)
+        vis = [k for k in self._hub_order["tiles"]
+               if k in self._hub_visible["tiles"] and k in self._nav_tiles]
+        for k, tile in self._nav_tiles.items():
+            tile.setVisible(k in vis and getattr(self, "_has_career", False)
+                            if hasattr(self, "_has_career") else k in vis)
+        cols = 6 if len(vis) > 8 else 4
+        for i, k in enumerate(vis):
+            grid.addWidget(self._nav_tiles[k], i // cols, i % cols)
+        for c in range(6):
+            grid.setColumnStretch(c, 1 if c < cols else 0)
+        grid.invalidate()
+
+    def _relayout_strip(self):
+        lay = getattr(self, "_strip_layout", None)
+        if lay is None or not hasattr(self, "_strip"):
+            return
+        while lay.count():
+            lay.takeAt(0)
+        vis = [k for k in self._hub_order["strip"]
+               if k in self._hub_visible["strip"] and k in self._strip]
+        for k, cell in self._strip.items():
+            cell.setVisible(k in vis)
+        for k in vis:
+            lay.addWidget(self._strip[k], 1)
+        lay.invalidate()
+
+    # Widget catalogue for Customize Home Screen: category, glyph,
+    # one-line description and size tag per widget.
+    _WIDGET_META = {
+        "tiles": ("Navigation", "brass", {
+            "roster": ("👥", "Your squad, contracts and depth", "Tile"),
+            "inbox": ("✉", "Messages and decisions waiting", "Tile"),
+            "schedule": ("📅", "Fixtures and results", "Tile"),
+            "stats": ("📊", "Team and player statistics", "Tile"),
+            "lines": ("🧩", "Line combinations", "Tile"),
+            "trades": ("⇄", "Trade centre and deadline watch", "Tile"),
+            "scouting": ("🔍", "Scouts and assignments", "Tile"),
+            "staff": ("📋", "Coaches and management", "Tile"),
+            "tactics": ("♟", "Systems and practice", "Tile"),
+            "standings": ("🏆", "League table", "Tile"),
+            "practice": ("🏒", "Drills and coach runs", "Tile"),
+            "goals": ("🎯", "Player targets", "Tile"),
+            "offseason": ("☀", "Summer programs", "Tile"),
+            "jerseys": ("👕", "Jersey numbers and captains", "Tile"),
+            "gmrels": ("🤝", "GM relationships and trust", "Tile"),
+            "gmopts": ("⚙", "Front-office tools", "Tile"),
+        }),
+        "strip": ("Team Snapshot", "slate", {
+            "record": ("▦", "Wins, losses and overtime", "Stat"),
+            "points": ("▦", "Standings points", "Stat"),
+            "gf": ("▦", "Goals scored per game", "Stat"),
+            "ga": ("▦", "Goals conceded per game", "Stat"),
+            "pp": ("▦", "Power-play percentage", "Stat"),
+            "pk": ("▦", "Penalty-kill percentage", "Stat"),
+            "streak": ("▦", "Current winning/losing run", "Stat"),
+            "cap": ("▦", "Salary-cap space remaining", "Stat"),
+        }),
+        "panels": ("Panels", "sage", {
+            "next": ("▤", "Next fixture, venue and form", "Panel"),
+            "stand": ("▤", "Your division table", "Panel"),
+            "lead": ("▤", "Team leaders / ones to watch", "Panel"),
+            "form": ("▤", "Opening stretch and recent form", "Panel"),
+            "inj": ("▤", "Injuries and dressing-room morale", "Panel"),
+            "prosp": ("▤", "Top prospects coming through", "Panel"),
+            "mile": ("▤", "Milestones and iconic games", "Panel"),
+            "inbox": ("▤", "Latest inbox items", "Panel"),
+        }),
+    }
+
+    def _build_customize_dialog(self):
+        """Professional Customize Home Screen screen (Caleb
+        2026-12-29): header, category rail, widget cards with
+        preview/description/size, Add/Added toggle, and an
+        'On your home screen' column to drag-reorder. Applies
+        live and persists; Bare bones / Essentials / Show all."""
+        dlg = QDialog(self)
+        dlg.setObjectName("customize-home")
+        dlg.setWindowTitle("Customize Home Screen")
+        dlg.setMinimumSize(1040, 640)
+        hue = HUB_POP["brass"]
+        dlg.setStyleSheet(
+            "#customize-home { background: %s; }"
+            "QLabel { color: %s; background: transparent; }"
+            "#cust-title { font-size: 22px; font-weight: 900; }"
+            "#cust-sub { font-size: 13px; color: rgba(255,255,255,0.62); }"
+            "#cust-cat { text-align: left; padding: 10px 14px;"
+            " border: 1px solid rgba(255,255,255,0.16);"
+            " border-radius: 8px; background: %s;"
+            " color: %s; font-size: 14px; font-weight: 700; }"
+            "#cust-cat:checked { border-color: %s; background: %s; }"
+            "#cust-card { background: %s;"
+            " border: 1px solid rgba(255,255,255,0.18);"
+            " border-radius: 10px; }"
+            "#cust-card-name { font-size: 15px; font-weight: 800; }"
+            "#cust-card-desc { font-size: 12px;"
+            " color: rgba(255,255,255,0.60); }"
+            "#cust-size { font-size: 10px; font-weight: 800;"
+            " letter-spacing: 1px; color: %s; }"
+            "#cust-toggle { padding: 6px 16px; border-radius: 14px;"
+            " border: 1px solid %s; background: transparent;"
+            " color: %s; font-weight: 800; }"
+            "#cust-toggle:checked { background: %s; color: #16181d; }"
+            "#cust-preset { padding: 8px 18px; border-radius: 8px;"
+            " border: 1px solid rgba(255,255,255,0.22);"
+            " background: %s; color: %s; font-weight: 700; }"
+            "#cust-done { padding: 8px 26px; border-radius: 8px;"
+            " border: none; background: %s; color: #16181d;"
+            " font-weight: 900; }"
+            "QListWidget { background: %s; color: %s;"
+            " border: 1px solid rgba(255,255,255,0.18);"
+            " border-radius: 10px; padding: 6px; font-size: 13px; }"
+            % (HUB_SURFACE["bg"], TOKENS["text"], HUB_SURFACE["panel"],
+               TOKENS["text"], hue, _hub_rgba(hue, 0.16),
+               HUB_SURFACE["panel"], hue, hue, hue, hue,
+               HUB_SURFACE["panel_alt"], TOKENS["text"], hue,
+               HUB_SURFACE["panel"], TOKENS["text"]))
+        root = QVBoxLayout(dlg)
+        root.setContentsMargins(24, 18, 24, 18)
+        root.setSpacing(12)
+        title = QLabel("Customize Home Screen")
+        title.setObjectName("cust-title"); root.addWidget(title)
+        sub = QLabel("Choose what appears on your home screen. "
+                     "Changes apply straight away and are remembered.")
+        sub.setObjectName("cust-sub"); root.addWidget(sub)
+
+        body = QHBoxLayout(); body.setSpacing(16); root.addLayout(body, 1)
+        # Category rail
+        rail = QVBoxLayout(); rail.setSpacing(8)
+        cat_btns = {}
+        for group in ("tiles", "strip", "panels"):
+            name, _h, _m = self._WIDGET_META[group]
+            b = QPushButton(name); b.setObjectName("cust-cat")
+            b.setCheckable(True); b.setCursor(Qt.PointingHandCursor)
+            rail.addWidget(b); cat_btns[group] = b
+        rail.addStretch(); body.addLayout(rail)
+        # Widget cards (scrollable)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        cards_host = QWidget(); cards_lay = QVBoxLayout(cards_host)
+        cards_lay.setSpacing(10); cards_lay.addStretch()
+        scroll.setWidget(cards_host); body.addWidget(scroll, 3)
+        # On your home screen (reorder)
+        side = QVBoxLayout(); side.setSpacing(8)
+        side_head = QLabel("ON YOUR HOME SCREEN")
+        side_head.setObjectName("cust-size"); side.addWidget(side_head)
+        side_note = QLabel("Drag to reorder within each section.")
+        side_note.setObjectName("cust-card-desc"); side.addWidget(side_note)
+        order_lists = {}
+        for group in ("tiles", "strip", "panels"):
+            lab = QLabel(self._WIDGET_META[group][0])
+            lab.setObjectName("cust-card-name"); side.addWidget(lab)
+            lw = QListWidget()
+            lw.setDragDropMode(QListWidget.InternalMove)
+            lw.setDefaultDropAction(Qt.MoveAction)
+            side.addWidget(lw, 1); order_lists[group] = lw
+        body.addLayout(side, 2)
+
+        toggles = {}
+
+        def refresh_side():
+            for group, lw in order_lists.items():
+                lw.blockSignals(True); lw.clear()
+                labels = dict(HUB_WIDGET_GROUPS[group])
+                for k in self._hub_order[group]:
+                    if k in self._hub_visible[group]:
+                        it = QListWidgetItem(labels[k])
+                        it.setData(Qt.UserRole, k); lw.addItem(it)
+                lw.blockSignals(False)
+
+        def refresh_toggles():
+            for (group, key), btn in toggles.items():
+                on = key in self._hub_visible[group]
+                btn.blockSignals(True); btn.setChecked(on)
+                btn.setText("✓ Added" if on else "+ Add")
+                btn.blockSignals(False)
+
+        def show_category(group):
+            for g, b in cat_btns.items():
+                b.setChecked(g == group)
+            while cards_lay.count() > 1:
+                item = cards_lay.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+            toggles.clear()
+            _name, hue_key, meta = self._WIDGET_META[group]
+            card_hue = HUB_POP[hue_key]
+            for key, label in HUB_WIDGET_GROUPS[group]:
+                glyph, desc, size = meta.get(
+                    key, ("▤", "", "Widget"))
+                card = QFrame(); card.setObjectName("cust-card")
+                cl = QHBoxLayout(card)
+                cl.setContentsMargins(14, 10, 14, 10); cl.setSpacing(12)
+                # Mini preview: glyph chip + skeleton lines
+                prev = QFrame(); prev.setFixedSize(74, 52)
+                prev.setStyleSheet(
+                    "background: %s; border: 1px solid %s;"
+                    " border-radius: 8px;"
+                    % (_hub_rgba(card_hue, 0.12),
+                       _hub_rgba(card_hue, 0.55)))
+                pl = QVBoxLayout(prev)
+                pl.setContentsMargins(8, 6, 8, 6); pl.setSpacing(4)
+                g = QLabel(glyph); g.setAlignment(Qt.AlignCenter)
+                g.setStyleSheet("font-size: 18px; color: %s;" % card_hue)
+                pl.addWidget(g)
+                for wpx in (52, 36):
+                    bar = QFrame(); bar.setFixedSize(wpx, 5)
+                    bar.setStyleSheet(
+                        "background: rgba(255,255,255,0.28);"
+                        " border-radius: 2px; border: none;")
+                    pl.addWidget(bar)
+                cl.addWidget(prev)
+                texts = QVBoxLayout(); texts.setSpacing(2)
+                nm = QLabel(label); nm.setObjectName("cust-card-name")
+                ds = QLabel(desc); ds.setObjectName("cust-card-desc")
+                ds.setWordWrap(True)
+                sz = QLabel(size.upper()); sz.setObjectName("cust-size")
+                texts.addWidget(nm); texts.addWidget(ds)
+                texts.addWidget(sz); cl.addLayout(texts, 1)
+                btn = QPushButton("+ Add"); btn.setObjectName("cust-toggle")
+                btn.setCheckable(True); btn.setCursor(Qt.PointingHandCursor)
+                def _toggle(on, g=group, k=key):
+                    (self._hub_visible[g].add if on
+                     else self._hub_visible[g].discard)(k)
+                    self._apply_widget_prefs()
+                    refresh_side(); refresh_toggles()
+                btn.toggled.connect(_toggle)
+                toggles[(group, key)] = btn
+                cl.addWidget(btn)
+                cards_lay.insertWidget(cards_lay.count() - 1, card)
+            refresh_toggles()
+
+        for group, b in cat_btns.items():
+            b.clicked.connect(lambda _c=False, g=group: show_category(g))
+        for group, lw in order_lists.items():
+            def _moved(*_a, g=group, w=lw):
+                shown = [w.item(i).data(Qt.UserRole)
+                         for i in range(w.count())]
+                rest = [k for k in self._hub_order[g] if k not in shown]
+                self._hub_order[g] = shown + rest
+                self._apply_widget_prefs()
+            lw.model().rowsMoved.connect(_moved)
+
+        foot = QHBoxLayout(); root.addLayout(foot)
+        def preset(visible_map):
+            for g in HUB_WIDGET_GROUPS:
+                self._hub_visible[g] = set(visible_map[g])
+            self._apply_widget_prefs(); refresh_side(); refresh_toggles()
+        bare = QPushButton("Bare bones"); bare.setObjectName("cust-preset")
+        bare.clicked.connect(lambda: preset(HUB_DEFAULT_VISIBLE))
+        essentials = QPushButton("Essentials")
+        essentials.setObjectName("cust-preset")
+        essentials.clicked.connect(lambda: preset({
+            "tiles": ("roster", "inbox", "schedule", "stats",
+                      "lines", "standings"),
+            "strip": ("record", "points", "streak", "cap"),
+            "panels": ("next", "stand", "lead", "form", "inj", "inbox")}))
+        show_all = QPushButton("Show all"); show_all.setObjectName("cust-preset")
+        show_all.clicked.connect(lambda: preset({
+            g: [k for k, _l in d]
+            for g, d in HUB_WIDGET_GROUPS.items()}))
+        done = QPushButton("Done"); done.setObjectName("cust-done")
+        done.clicked.connect(dlg.accept)
+        for b in (bare, essentials, show_all):
+            b.setCursor(Qt.PointingHandCursor); foot.addWidget(b)
+        foot.addStretch(); foot.addWidget(done)
+        dlg._cat_btns = cat_btns
+        dlg._order_lists = order_lists
+        dlg._toggles = toggles
+        show_category("tiles"); refresh_side()
+        return dlg
 
     def _open_customize_menu(self):
-        menu = QMenu(self)
-        for key, label, _attr in self._PANEL_DEFS:
-            act = menu.addAction(label)
-            act.setCheckable(True)
-            act.setChecked(key not in self._panel_user_hidden)
-            act.toggled.connect(
-                lambda on, k=key: self._toggle_panel(k, on))
-        menu.exec(self.customize_btn.mapToGlobal(
-            self.customize_btn.rect().bottomLeft()))
+        self._build_customize_dialog().exec()
 
     def _toggle_panel(self, key, visible):
-        if visible:
-            self._panel_user_hidden.discard(key)
-        else:
-            self._panel_user_hidden.add(key)
-        self._save_panel_prefs()
-        self._relayout_panels()
+        (self._hub_visible["panels"].add if visible else
+         self._hub_visible["panels"].discard)(key)
+        self._apply_widget_prefs()
 
     def _relayout_panels(self):
         """Re-grid visible panels 4-wide in priority order.
@@ -1469,11 +1790,13 @@ class HubPage(QWidget):
         except Exception:
             pass
         visible = []
-        for key, _label, attr in self._PANEL_DEFS:
+        _defs = {k: (l, a) for k, l, a in self._PANEL_DEFS}
+        for key in self._hub_order["panels"]:
+            _label, attr = _defs[key]
             panel = getattr(self, attr, None)
             if panel is None:
                 continue
-            show = (key not in self._panel_user_hidden
+            show = (key in self._hub_visible["panels"]
                     and not getattr(panel, "_hub_auto_hidden", False))
             panel.setVisible(show and self._has_career)
             if show:
@@ -2164,14 +2487,15 @@ class HubPage(QWidget):
         self.new_career_btn.setVisible(not visible)
         self.load_btn.setVisible(not visible)
         self.auto_btn.setVisible(visible)
-        for tile in getattr(self, "_nav_tiles", {}).values():
-            tile.setVisible(visible)
+        for _k, tile in getattr(self, "_nav_tiles", {}).items():
+            tile.setVisible(visible and _k in self._hub_visible["tiles"])
         if getattr(self, "_more_label", None) is not None:
             self._more_label.setVisible(visible)
-        for cell in getattr(self, "_strip", {}).values():
-            cell.setVisible(visible)
+        for _k, cell in getattr(self, "_strip", {}).items():
+            cell.setVisible(visible and _k in self._hub_visible["strip"])
         for _key, _label, attr in self._PANEL_DEFS:
-            getattr(self, attr).setVisible(visible)
+            getattr(self, attr).setVisible(
+                visible and _key in self._hub_visible["panels"])
         for panel in (self.panel_sched, self.panel_morale,
                       self.panel_iconic):
             panel.hide()
@@ -3081,7 +3405,7 @@ class HubPage(QWidget):
         _hue = getattr(panel, "_hue", HUB_POP["gold"])
         panel._head.setStyleSheet(
             "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
-            " color: %s; background: %s; padding: 7px 12px;"
+            " color: %s; background: %s; padding: 6px 12px;"
             " border-bottom: 2px solid %s;"
             % (_hue, HUB_SURFACE["head"], _hub_rgba(_hue, 0.55)))
         self._clear_panel(panel)

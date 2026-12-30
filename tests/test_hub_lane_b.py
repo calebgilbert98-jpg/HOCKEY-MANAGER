@@ -115,7 +115,13 @@ def _hub(game):
     main.on_continue = lambda: shown.append("continue")
     main.topbar = NS(inbox_btn=QPushButton("INBOX"))
     hub = HubPage(main)
+    from native_ui.main_window import HUB_WIDGET_GROUPS
+    hub._hub_visible = {g: {k for k, _l in d}
+                        for g, d in HUB_WIDGET_GROUPS.items()}
+    hub._hub_order = {g: [k for k, _l in d]
+                      for g, d in HUB_WIDGET_GROUPS.items()}
     hub._panel_user_hidden = set()  # ignore dev-machine prefs
+    hub._relayout_tiles(); hub._relayout_strip()
     return hub, main
 
 

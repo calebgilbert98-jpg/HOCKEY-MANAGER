@@ -32,9 +32,13 @@ def test_constant_pops_identical_for_blue_and_gold_clubs():
             bos._strip[key].styleSheet(), key
         assert tbl._strip[key]._lab.styleSheet() == \
             bos._strip[key]._lab.styleSheet(), key
-    # Pops are actually varied, not one accent repeated.
-    assert len({t._hue for t in tbl._nav_tiles.values()}) >= 6
-    assert len({c._hue for c in tbl._strip.values()}) == 8
+    # Muted family by category only: brass tiles, slate strip,
+    # sage panels -- colourful, not a Christmas tree.
+    assert {t._hue for t in tbl._nav_tiles.values()} == {"#c9a45c"}
+    assert {c._hue for c in tbl._strip.values()} == {"#8296b5"}
+    assert tbl.panel_next._hue == "#7fae9d"
+    assert "2px solid rgba(201,164,92,0.45)" in \
+        tbl._nav_tiles["roster"].styleSheet()
     for panel in (tbl.panel_next, tbl.panel_stand, tbl.panel_lead,
                   tbl.panel_form, tbl.panel_inj, tbl.panel_prosp,
                   tbl.panel_mile, tbl.panel_inbox):
