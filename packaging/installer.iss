@@ -16,7 +16,7 @@
 #define SourceDir "..\dist\PuckDynasty"
 
 [Setup]
-AppId={{8F3A2C41-6D7B-4E9A-B51C-PUCKDYNASTY01}
+AppId={{8F3A2C41-6D7B-4E9A-B51C-9D2E7A4C6F01}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Puck Dynasty
