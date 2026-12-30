@@ -471,7 +471,7 @@ class SaveScreen(BaseScreen):
             badge.setAlignment(Qt.AlignCenter)
             badge.setStyleSheet(
                 "font-size: 11px; font-weight: 800; padding: 3px 8px; "
-                f"border-radius: 4px; background-color: %s; color: {TOKENS["bg"]};"
+                f"border-radius: 4px; background-color: %s; color: {TOKENS['bg']};"
                 % (TOKENS["gold"] if s["is_autosave"] else TOKENS["accent"]))
             t.setCellWidget(i, 5, badge)
             t.setCellWidget(i, 6, self._action_buttons(i))

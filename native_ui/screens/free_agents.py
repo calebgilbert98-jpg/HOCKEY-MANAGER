@@ -1034,7 +1034,7 @@ class OfferDialog(QDialog):
             f"Cap space: {_fmt_money(c['current_space'])} → "
             f"<b style='color:{fit_color}'>{_fmt_money(c['space_after'])} "
             f"after</b> "
-            f"<span style='color:{TOKENS["muted2"]}'>(charge "
+            f"<span style='color:{TOKENS['muted2']}'>(charge "
             f"{_fmt_money(c['projected_charge'])} / "
             f"{_fmt_money(c['live_cap'])})</span>")
         reason = d["valid_reason"] or ""

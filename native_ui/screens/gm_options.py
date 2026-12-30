@@ -126,14 +126,14 @@ class GMOptionsScreen(BaseScreen):
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
                 "QPushButton#action-btn {"
-                f" background-color: {TOKENS["surface"]}; color: {TOKENS["text"]};"
-                f" border: 1px solid {TOKENS["border_strong"]}; border-radius: 6px;"
+                f" background-color: {TOKENS['surface']}; color: {TOKENS['text']};"
+                f" border: 1px solid {TOKENS['border_strong']}; border-radius: 6px;"
                 " font-size: 14px; font-weight: 700;"
                 " padding: 10px 16px; text-align: left; }"
                 "QPushButton#action-btn:hover {"
-                f" background-color: {TOKENS["surface"]}; border-color: {TOKENS["accent"]}; }}"
+                f" background-color: {TOKENS['surface']}; border-color: {TOKENS['accent']}; }}"
                 "QPushButton#action-btn:pressed {"
-                f" background-color: {TOKENS["surface"]}; }}")
+                f" background-color: {TOKENS['surface']}; }}")
             btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             btn.clicked.connect(command)
             layout.addWidget(btn)

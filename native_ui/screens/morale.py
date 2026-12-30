@@ -560,7 +560,7 @@ class MoraleScreen(BaseScreen):
         self._crisis_frame = QFrame()
         self._crisis_frame.setObjectName("tile")
         self._crisis_frame.setStyleSheet(
-            f"#tile {{ border: 2px solid {TOKENS["danger"]}; }}")
+            f"#tile {{ border: 2px solid {TOKENS['danger']}; }}")
         self._crisis_frame.hide()
         crisis_layout = QVBoxLayout(self._crisis_frame)
         self._crisis_head = QLabel("")
@@ -940,7 +940,7 @@ class MoraleScreen(BaseScreen):
                 self._coach_body.setText(
                     f"<b style='font-size:15px'>{name}</b><br>"
                     f"{safe_call(lambda: style.get('label', ''), '')}<br>"
-                    f"<span style='color:{TOKENS["muted"]}'>{desc}</span><br>"
+                    f"<span style='color:{TOKENS['muted']}'>{desc}</span><br>"
                     f"GM trust: {trust}/100")
             except Exception:
                 self._coach_body.setText("No head coach on staff.")
@@ -989,19 +989,19 @@ class MoraleScreen(BaseScreen):
             lines = []
             for r in receipts:
                 head = (f"<b>{r.get('title', '')}</b> "
-                        f"<span style='color:{TOKENS["muted"]}'>{r.get('date', '')} · "
+                        f"<span style='color:{TOKENS['muted']}'>{r.get('date', '')} · "
                         f"choice: {r.get('choice', '')}</span>")
                 gained = r.get("gained") or []
                 paid = r.get("paid") or []
                 body = ""
                 if gained:
-                    body += f"<br><span style='color:{TOKENS["good"]}'>Gained: " + ", ".join(
+                    body += f"<br><span style='color:{TOKENS['good']}'>Gained: " + ", ".join(
                         f"{g[0]} {'+' if g[1] > 0 else ''}{g[1]}" for g in gained) + "</span>"
                 if paid:
-                    body += f"<br><span style='color:{TOKENS["danger"]}'>Paid: " + ", ".join(
+                    body += f"<br><span style='color:{TOKENS['danger']}'>Paid: " + ", ".join(
                         f"{g[0]} {g[1]}" for g in paid) + "</span>"
                 for x in (r.get("relationships") or []):
-                    body += f"<br><span style='color:{TOKENS["muted"]}'>• {x}</span>"
+                    body += f"<br><span style='color:{TOKENS['muted']}'>• {x}</span>"
                 lines.append(head + body)
             self._receipts_body.setText("<br><br>".join(lines))
         else:
@@ -1306,7 +1306,7 @@ class MoraleScreen(BaseScreen):
                 f"<b style='color:{color}'>{atmo.get('score', '?')}/100</b><br>"
                 f"Mood: {atmo.get('mood', '?')} · "
                 f"Cohesion: {atmo.get('cohesion', '?')}<br>"
-                f"<span style='color:{TOKENS["muted"]}'>Mood is the room's mean morale; "
+                f"<span style='color:{TOKENS['muted']}'>Mood is the room's mean morale; "
                 f"cohesion is how much of the roster sits inside bonded groups.</span>")
         else:
             self._atmosphere_body.setText("No dressing-room data yet.")
@@ -1345,7 +1345,7 @@ class MoraleScreen(BaseScreen):
                 card_layout = QVBoxLayout(card)
                 head = QLabel(
                     f"<b style='font-size:14px'>{c.get('name', '')}</b> "
-                    f"<span style='color:{TOKENS["muted"]}'>{c.get('kind', '')}</span>")
+                    f"<span style='color:{TOKENS['muted']}'>{c.get('kind', '')}</span>")
                 head.setWordWrap(True)
                 card_layout.addWidget(head)
                 meta = (f"{c.get('size', len(members))} members · "
@@ -1847,17 +1847,17 @@ class MoraleScreen(BaseScreen):
             html = (
                 f"Tone fit: <b style='color:{_bar_color(int(fit))}'>"
                 f"{int(fit)}/100</b> "
-                f"<span style='color:{TOKENS["muted"]}'>({speaker_name}, influence "
+                f"<span style='color:{TOKENS['muted']}'>({speaker_name}, influence "
                 f"{int(speaker_inf)})</span><br>"
                 f"Effectiveness range: {round(lo, 1)}\u2013{round(hi, 1)}<br>"
                 f"Likely outcome: {chips}")
             if repeat:
-                html += (f"<br><span style='color:{TOKENS["warn"]}'>\u26a0 The room has "
+                html += (f"<br><span style='color:{TOKENS['warn']}'>\u26a0 The room has "
                          "already heard today's words for this situation — "
                          "delivering again replaces the pending talk but grants "
                          "no further lift.</span>")
             if inp["situation"] == "intermission" and inp["score_state"] is None:
-                html += (f"<br><span style='color:{TOKENS["danger_light"]}'>\u26a0 No live game "
+                html += (f"<br><span style='color:{TOKENS['danger_light']}'>\u26a0 No live game "
                          "in progress — score unavailable. Start watching "
                          "a game for an intermission talk, or switch to "
                          "Pregame.</span>")
@@ -1888,7 +1888,7 @@ class MoraleScreen(BaseScreen):
                         f"<b>{label}:</b> {rec.get('speaker', '')} gave a "
                         f"<b>{rec.get('tone', '')}</b> talk — "
                         f"{rec.get('outcome', '')}. "
-                        f"<span style='color:{TOKENS["muted"]}'>{rec.get('note', '')}</span>")
+                        f"<span style='color:{TOKENS['muted']}'>{rec.get('note', '')}</span>")
             self._talk_pending.setText(
                 "<br>".join(pend_lines) if pend_lines
                 else "No talk pending — the room is waiting to hear something.")
@@ -1932,8 +1932,8 @@ class MoraleScreen(BaseScreen):
                 outcome = ("<br>".join(lines) + "<br>" + outcome
                            if outcome else "<br>".join(lines))
         self._talk_pending.setText(
-            f"<b style='color:{TOKENS["good"]}'>Delivered.</b> {outcome}"
-            if outcome else f"<b style='color:{TOKENS["good"]}'>Delivered.</b>")
+            f"<b style='color:{TOKENS['good']}'>Delivered.</b> {outcome}"
+            if outcome else f"<b style='color:{TOKENS['good']}'>Delivered.</b>")
         self.refresh()
 
     # ------------------------------------------------------------------
@@ -2127,7 +2127,7 @@ class MoraleScreen(BaseScreen):
                 f"{icons.get(x['category'], '•')} "
                 f"{'🔒 ' if x['solidified'] else ''}"
                 f"<b>{x['label']}</b> "
-                f"<span style='color:{TOKENS["muted"]}'>— heat {x['intensity']} "
+                f"<span style='color:{TOKENS['muted']}'>— heat {x['intensity']} "
                 f"({x['origin'] or 'bad blood'})</span>"
                 for x in entries))
         else:
@@ -2140,7 +2140,7 @@ class MoraleScreen(BaseScreen):
                 row = QHBoxLayout()
                 lbl = QLabel(
                     f"\U0001F4E2 Declared rival: <b>{x['label']}</b> "
-                    f"<span style='color:{TOKENS["muted"]}'>({x['intensity']})</span>")
+                    f"<span style='color:{TOKENS['muted']}'>({x['intensity']})</span>")
                 lbl.setWordWrap(True)
                 row.addWidget(lbl, 1)
                 rb = QPushButton("Renounce")
@@ -2180,14 +2180,14 @@ class MoraleScreen(BaseScreen):
             rec, label = _rs.declare_rivalry_for_gm(
                 league, team, target_team, target_kind=kind)
             self._declared_body.setText(
-                f"<b style='color:{TOKENS["good"]}'>Rivalry declared with {label}.</b> "
+                f"<b style='color:{TOKENS['good']}'>Rivalry declared with {label}.</b> "
                 f"The heat is at 70, those games turn hostile, and it never "
                 f"fades until renounced. The league heard about it.")
         except ValueError as e:
-            self._declared_body.setText(f"<b style='color:{TOKENS["danger"]}'>{e}</b>")
+            self._declared_body.setText(f"<b style='color:{TOKENS['danger']}'>{e}</b>")
         except Exception as e:
             self._declared_body.setText(
-                f"<b style='color:{TOKENS["danger"]}'>Could not declare: {e}</b>")
+                f"<b style='color:{TOKENS['danger']}'>Could not declare: {e}</b>")
         QTimer.singleShot(1500, self._load_rivalries)
 
     def _renounce_rivalry(self, kind, target):
@@ -2219,7 +2219,7 @@ class MoraleScreen(BaseScreen):
                 if ok else f"No live declared rivalry with {target} to renounce.")
         except Exception as e:
             self._declared_body.setText(
-                f"<b style='color:{TOKENS["danger"]}'>Could not renounce: {e}</b>")
+                f"<b style='color:{TOKENS['danger']}'>Could not renounce: {e}</b>")
         QTimer.singleShot(1500, self._load_rivalries)
 
     # ------------------------------------------------------------------
@@ -2327,7 +2327,7 @@ class MoraleScreen(BaseScreen):
                 f"<b style='font-size:15px'>{name}</b><br>"
                 f"{safe_call(lambda: style.get('label', ''), '')}"
                 f"{f' ({ax})' if ax else ''}<br>"
-                f"<span style='color:{TOKENS["muted"]}'>GM trust: {gm_trust}/100"
+                f"<span style='color:{TOKENS['muted']}'>GM trust: {gm_trust}/100"
                 f"{f' · message age {shelf} wks' if shelf else ''}</span>")
         else:
             self._carousel_current.setText(
@@ -2352,7 +2352,7 @@ class MoraleScreen(BaseScreen):
                 except Exception:
                     _logger.debug("suppressed exception", exc_info=True)
             if hot.get("pitch"):
-                html += (f"<br><span style='color:{TOKENS["muted"]}'>His pitch: "
+                html += (f"<br><span style='color:{TOKENS['muted']}'>His pitch: "
                          f"\"{hot.get('pitch')}\"</span>")
             self._hotseat_body.setText(html)
         else:
@@ -2378,7 +2378,7 @@ class MoraleScreen(BaseScreen):
                 head = QLabel(
                     f"{arch_icon.get(c.get('archetype'), '•')} "
                     f"<b>{c.get('name', '?')}</b> "
-                    f"<span style='color:{TOKENS["muted"]}'>{c.get('archetype', '')}"
+                    f"<span style='color:{TOKENS['muted']}'>{c.get('archetype', '')}"
                     f"{src}{style_suffix}</span>")
                 head.setWordWrap(True)
                 card_layout.addWidget(head)
@@ -2437,11 +2437,11 @@ class MoraleScreen(BaseScreen):
                 league=league)
         except Exception as e:
             self._carousel_current.setText(
-                f"<b style='color:{TOKENS["danger"]}'>Could not fire coach: {e}</b>")
+                f"<b style='color:{TOKENS['danger']}'>Could not fire coach: {e}</b>")
             return
         if entry is None:
             self._carousel_current.setText(
-                f"<b style='color:{TOKENS["danger"]}'>No head coach to fire.</b>")
+                f"<b style='color:{TOKENS['danger']}'>No head coach to fire.</b>")
         else:
             self._carousel_current.setText(
                 f"<b>{entry.get('name', 'The coach')} is out.</b> "
@@ -2464,11 +2464,11 @@ class MoraleScreen(BaseScreen):
             lines = _dr.hire_coach(team, cand, date_str=self._date_str())
         except Exception as e:
             self._carousel_current.setText(
-                f"<b style='color:{TOKENS["danger"]}'>Hire failed: {e}</b>")
+                f"<b style='color:{TOKENS['danger']}'>Hire failed: {e}</b>")
             return
         text = " ".join(lines) if lines else f"{cand.get('name', '')} hired."
         self._carousel_current.setText(
-            f"<b style='color:{TOKENS["good"]}'>{text}</b>")
+            f"<b style='color:{TOKENS['good']}'>{text}</b>")
         QTimer.singleShot(1500, self.refresh)
 
     # ------------------------------------------------------------------
@@ -2647,7 +2647,7 @@ class MoraleScreen(BaseScreen):
                                           user_triggered=True)
                 except Exception as e:
                     self._coach_body.setText(
-                        f"<b style='color:{TOKENS["danger"]}'>Back-room move failed: {e}</b>")
+                        f"<b style='color:{TOKENS['danger']}'>Back-room move failed: {e}</b>")
                     return
             self.refresh()
             return
@@ -2681,7 +2681,7 @@ class MoraleScreen(BaseScreen):
                 return
         except Exception as e:
             self._coach_body.setText(
-                f"<b style='color:{TOKENS["danger"]}'>Action failed: {e}</b>")
+                f"<b style='color:{TOKENS['danger']}'>Action failed: {e}</b>")
             return
         self.refresh()
 

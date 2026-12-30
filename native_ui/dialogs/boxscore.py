@@ -720,8 +720,8 @@ class BoxscoreDialog(QDialog):
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet(
             "QPushButton { font-size: 20px; font-weight: 800; "
-            f"color: {TOKENS["text_strong"]}; background: transparent; border: none; }} "
-            f"QPushButton:hover {{ color: {TOKENS["accent"]}; "
+            f"color: {TOKENS['text_strong']}; background: transparent; border: none; }} "
+            f"QPushButton:hover {{ color: {TOKENS['accent']}; "
             "text-decoration: underline; }")
         btn.clicked.connect(
             lambda _c=False, t=team_name: self._open_team(t))

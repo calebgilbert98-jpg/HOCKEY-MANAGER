@@ -153,9 +153,9 @@ class _DayDetailDialog(QDialog):
                 btn.setCursor(Qt.PointingHandCursor)
                 btn.setStyleSheet(
                     "QPushButton { font-size: 13px; font-weight: 700; "
-                    f"color: {TOKENS["gold"]}; background: transparent; border: none; "
+                    f"color: {TOKENS['gold']}; background: transparent; border: none; "
                     "text-align: left; padding: 2px; } "
-                    f"QPushButton:hover {{ color: {TOKENS["gold"]}; "
+                    f"QPushButton:hover {{ color: {TOKENS['gold']}; "
                     "text-decoration: underline; }")
                 btn.clicked.connect(
                     lambda _c=False, t=target: self._goto(t))
@@ -241,9 +241,9 @@ class _DayDetailDialog(QDialog):
         btn.setCursor(Qt.PointingHandCursor)
         btn.setStyleSheet(
             "QPushButton { font-size: 15px; font-weight: 700; "
-            f"color: {TOKENS["text_strong"]}; background: transparent; border: none; "
+            f"color: {TOKENS['text_strong']}; background: transparent; border: none; "
             "padding: 0px; } "
-            f"QPushButton:hover {{ color: {TOKENS["accent"]}; "
+            f"QPushButton:hover {{ color: {TOKENS['accent']}; "
             "text-decoration: underline; }")
         btn.clicked.connect(
             lambda _c=False, t=str(team_name or ""): self._open_team(t))
@@ -404,7 +404,7 @@ class _DayDetailDialog(QDialog):
             for b in (away_btn, home_btn):
                 b.setStyleSheet(
                     "QPushButton { font-size: 15px; font-weight: 700; "
-                    f"color: {TOKENS["accent"]}; background: transparent; border: none; "
+                    f"color: {TOKENS['accent']}; background: transparent; border: none; "
                     "padding: 0px; } "
                     "QPushButton:hover { text-decoration: underline; }")
         matchup_row.addWidget(away_btn)
@@ -1029,15 +1029,15 @@ class CalendarScreen(BaseScreen):
         cl.setContentsMargins(6, 6, 6, 6)
         cl.setSpacing(2)
         dl = QLabel(str(day_num))
-        style = f"font-size: 13px; font-weight: 700; color: {TOKENS["text_soft"]};"
+        style = f"font-size: 13px; font-weight: 700; color: {TOKENS['text_soft']};"
         if iso == self._today_iso:
-            style = (f"font-size: 13px; font-weight: 800; color: {TOKENS["surface_alt"]}; "
-                     f"background: {TOKENS["gold"]}; border-radius: 10px; "
+            style = (f"font-size: 13px; font-weight: 800; color: {TOKENS['surface_alt']}; "
+                     f"background: {TOKENS['gold']}; border-radius: 10px; "
                      "padding: 1px 6px;")
             dl.setAlignment(Qt.AlignLeft)
         if iso == self._selected_iso:
-            style = (f"font-size: 13px; font-weight: 800; color: {TOKENS["surface_alt"]}; "
-                     f"background: {TOKENS["accent"]}; border-radius: 10px; "
+            style = (f"font-size: 13px; font-weight: 800; color: {TOKENS['surface_alt']}; "
+                     f"background: {TOKENS['accent']}; border-radius: 10px; "
                      "padding: 1px 6px;")
             dl.setAlignment(Qt.AlignLeft)
         dl.setStyleSheet(style)
@@ -1066,10 +1066,10 @@ class CalendarScreen(BaseScreen):
                     ob.setMinimumWidth(0)
                     ob.setCursor(Qt.PointingHandCursor)
                     ob.setStyleSheet(
-                        f"QPushButton {{ font-size: 10px; color: {TOKENS["muted"]}; "
+                        f"QPushButton {{ font-size: 10px; color: {TOKENS['muted']}; "
                         "background: transparent; border: none; padding: 0px; "
                         "text-align: left; } "
-                        f"QPushButton:hover {{ color: {TOKENS["accent"]}; "
+                        f"QPushButton:hover {{ color: {TOKENS['accent']}; "
                         "text-decoration: underline; }")
                     ob.clicked.connect(
                         lambda _c=False, t=opp: self._open_team_page(t))
@@ -1120,9 +1120,9 @@ class CalendarScreen(BaseScreen):
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
                 "QPushButton { font-size: 10px; font-weight: 700; "
-                f"color: {TOKENS["gold"]}; background: transparent; border: none; "
+                f"color: {TOKENS['gold']}; background: transparent; border: none; "
                 "padding: 0px; text-align: left; } "
-                f"QPushButton:hover {{ color: {TOKENS["gold"]}; "
+                f"QPushButton:hover {{ color: {TOKENS['gold']}; "
                 "text-decoration: underline; }")
             if target:
                 btn.setToolTip(f"Open {full}")

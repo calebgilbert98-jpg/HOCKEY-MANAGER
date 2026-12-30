@@ -485,11 +485,11 @@ class SettingsScreen(BaseScreen):
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
                 "QPushButton { padding: 10px 22px; border: none; "
-                f"background-color: {TOKENS["surface"]}; color: {TOKENS["muted"]}; "
+                f"background-color: {TOKENS['surface']}; color: {TOKENS['muted']}; "
                 "font-weight: 800; font-size: 13px; }"
-                f"QPushButton:checked {{ background-color: {TOKENS["accent"]}; "
-                f"color: {TOKENS["text_strong"]}; }}"
-                f"QPushButton:hover {{ color: {TOKENS["text_strong"]}; }}")
+                f"QPushButton:checked {{ background-color: {TOKENS['accent']}; "
+                f"color: {TOKENS['text_strong']}; }}"
+                f"QPushButton:hover {{ color: {TOKENS['text_strong']}; }}")
             self._watch_group.addButton(btn, i)
             seg.addWidget(btn)
         self._watch_btn.toggled.connect(
@@ -526,10 +526,10 @@ class SettingsScreen(BaseScreen):
         self._reset_btn = QPushButton("Reset to Defaults")
         self._reset_btn.setCursor(Qt.PointingHandCursor)
         self._reset_btn.setStyleSheet(
-            f"QPushButton {{ padding: 10px 18px; border: 1px solid {TOKENS["border_strong"]}; "
-            f"border-radius: 6px; background-color: {TOKENS["surface"]}; color: {TOKENS["text_soft"]}; "
+            f"QPushButton {{ padding: 10px 18px; border: 1px solid {TOKENS['border_strong']}; "
+            f"border-radius: 6px; background-color: {TOKENS['surface']}; color: {TOKENS['text_soft']}; "
             "font-weight: 800; font-size: 13px; }"
-            f"QPushButton:hover {{ border-color: {TOKENS["accent"]}; color: {TOKENS["text_strong"]}; }}")
+            f"QPushButton:hover {{ border-color: {TOKENS['accent']}; color: {TOKENS['text_strong']}; }}")
         self._reset_btn.clicked.connect(self._on_reset_clicked)
         footer.addWidget(self._reset_btn)
         footer.addStretch(1)
@@ -887,10 +887,10 @@ class SettingsScreen(BaseScreen):
         btn.setStyleSheet(
             "QPushButton#set-toggle { min-width: 84px; padding: 8px 0; "
             "border-radius: 6px; font-weight: 800; "
-            f"background-color: {TOKENS["surface"]}; color: {TOKENS["muted"]}; border: none; }}"
-            f"QPushButton#set-toggle:checked {{ background-color: {TOKENS["accent"]}; "
-            f"color: {TOKENS["text_strong"]}; }}"
-            f"QPushButton#set-toggle:hover {{ color: {TOKENS["text_strong"]}; }}")
+            f"background-color: {TOKENS['surface']}; color: {TOKENS['muted']}; border: none; }}"
+            f"QPushButton#set-toggle:checked {{ background-color: {TOKENS['accent']}; "
+            f"color: {TOKENS['text_strong']}; }}"
+            f"QPushButton#set-toggle:hover {{ color: {TOKENS['text_strong']}; }}")
 
     def _set_watch(self, mode):
         set_watch_mode(mode)

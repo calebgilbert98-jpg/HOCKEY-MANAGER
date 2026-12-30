@@ -452,8 +452,8 @@ class PlayerProfileScreen(BaseScreen):
     def _kv(self, k, v):
         lab = QLabel()
         style_text(lab, None, 13, None, extra="background: transparent;")
-        lab.setText(f"<span style='color:{TOKENS["muted"]}'>{k}:</span> "
-                    f"<b style='color:{TOKENS["text_strong"]}'>{v}</b>")
+        lab.setText(f"<span style='color:{TOKENS['muted']}'>{k}:</span> "
+                    f"<b style='color:{TOKENS['text_strong']}'>{v}</b>")
         lab.setWordWrap(True)
         return lab
 

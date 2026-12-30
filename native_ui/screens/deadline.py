@@ -1008,13 +1008,13 @@ class _MarketAnalyticsDialog(QDialog):
         """Per-section label for numbers backed by real league state."""
         text = ("Live league data — drawn from your league's current "
                 "state." + (f" {extra}" if extra else ""))
-        return f"<br><i style='color:{TOKENS["muted"]}'>{text}</i>"
+        return f"<br><i style='color:{TOKENS['muted']}'>{text}</i>"
 
     @staticmethod
     def _estimate_note():
         """Per-section label for the one genuinely speculative section
         (trade predictions)."""
-        return (f"<br><i style='color:{TOKENS["muted"]}'>Projections — speculative "
+        return (f"<br><i style='color:{TOKENS['muted']}'>Projections — speculative "
                 "estimates from live league state, not reported "
                 "deals.</i>")
 
@@ -1056,7 +1056,7 @@ class _MarketAnalyticsDialog(QDialog):
     def _buyers_sellers_tab(self, intel):
         buyers = (intel.get("buyer_teams", []) or [])[:6] if intel else []
         sellers = (intel.get("seller_teams", []) or [])[:6] if intel else []
-        lines = [f"<h3 style='color:{TOKENS["good"]}'>ACTIVE BUYERS</h3>",
+        lines = [f"<h3 style='color:{TOKENS['good']}'>ACTIVE BUYERS</h3>",
                  self._live_note("Buyers/sellers classified from current "
                                  "standings by points.")]
         if buyers:
@@ -1068,7 +1068,7 @@ class _MarketAnalyticsDialog(QDialog):
                     f"{b.get('assets', '')}")
         else:
             lines.append("No active buyers identified.")
-        lines.append(f"<br><h3 style='color:{TOKENS["danger"]}'>ACTIVE SELLERS</h3>")
+        lines.append(f"<br><h3 style='color:{TOKENS['danger']}'>ACTIVE SELLERS</h3>")
         lines.append(self._live_note())
         if sellers:
             for s in sellers:

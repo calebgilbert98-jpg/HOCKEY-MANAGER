@@ -792,7 +792,7 @@ class NewsScreen(BaseScreen):
             style_text(dot, color, 14)
             h.addWidget(dot)
             txt = QLabel(
-                f"{_esc(head)}<br><span style='color:{TOKENS["muted2"]}; "
+                f"{_esc(head)}<br><span style='color:{TOKENS['muted2']}; "
                 f"font-size:11px'>{_esc(cat)} · "
                 f"{_esc(it.get('date_label', ''))}</span>")
             txt.setWordWrap(True)
@@ -823,7 +823,7 @@ class NewsScreen(BaseScreen):
         html = (f"<h3 style='color:{color}'>{_esc(cat)}</h3>"
                 f"<p>{story}</p>"
                 f"{team_html}"
-                f"<p><span style='color:{TOKENS["muted2"]}'>Filed: {date_label}</span>"
+                f"<p><span style='color:{TOKENS['muted2']}'>Filed: {date_label}</span>"
                 f"</p>")
         self._wire_reader.setHtml(html)
 
@@ -1420,7 +1420,7 @@ class NewsScreen(BaseScreen):
                         f"<span style='color:{dcol}; font-weight:bold'>"
                         f"{sign}{dr.get('delta')}</span>  "
                         f"{dr.get('reason') or '—'}"
-                        f"<span style='color:{TOKENS["muted2"]}'>"
+                        f"<span style='color:{TOKENS['muted2']}'>"
                         f"{(' · ' + dr['date']) if dr.get('date') else ''}"
                         f"</span>")
                     row.setWordWrap(True)

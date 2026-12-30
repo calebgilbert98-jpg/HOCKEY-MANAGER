@@ -1108,7 +1108,7 @@ class EntityContextMenu(QMenu):
                 df.setBold(True)
                 dl.setFont(df)
                 dl.setStyleSheet(
-                    f"color: {TOKENS["good_light"]};" if _d >= 0 else f"color: {TOKENS["danger"]};")
+                    f"color: {TOKENS['good_light']};" if _d >= 0 else f"color: {TOKENS['danger']};")
                 row.addWidget(dl)
                 try:
                     bl = QLabel(c.get("label", ""))

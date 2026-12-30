@@ -587,7 +587,7 @@ class StaffDetailScreen(BaseScreen):
                     row = QLabel(
                         f"<span style='color:{color}; font-weight:800; "
                         f"font-size:16px;'>{mark}</span>  {hst['player']} — "
-                        f"<span style='color:{TOKENS["muted2"]}'>{hst['kind']} read, "
+                        f"<span style='color:{TOKENS['muted2']}'>{hst['kind']} read, "
                         f"{hst['date']}</span>")
                     cl2.addWidget(row)
                 lay.addWidget(card2)
@@ -867,18 +867,18 @@ class NegotiateDialog(QDialog):
                 except Exception:
                     pass
                 self._result_lbl.setText(
-                    f"<span style='color:{TOKENS["good"]}; font-weight:700;'>"
+                    f"<span style='color:{TOKENS['good']}; font-weight:700;'>"
                     f"{name} signed: ${offer:,}/yr x {self.years} "
                     f"year{'s' if self.years != 1 else ''}.</span>"
-                    f"<br><span style='color:{TOKENS["muted2"]}'>Confirmed in your "
+                    f"<br><span style='color:{TOKENS['muted2']}'>Confirmed in your "
                     f"inbox.</span>")
             else:
                 self._result_lbl.setText(
-                    f"<span style='color:{TOKENS["danger_light"]}; font-weight:700;'>"
+                    f"<span style='color:{TOKENS['danger_light']}; font-weight:700;'>"
                     f"{name} turned the offer down. He wants more -- or "
                     f"is testing you.</span>")
         except Exception as e:
             self._result_lbl.setText(
-                f"<span style='color:{TOKENS["danger_light"]};'>Offer failed: {e}</span>")
+                f"<span style='color:{TOKENS['danger_light']};'>Offer failed: {e}</span>")
         finally:
             self._offer_btn.setEnabled(True)

@@ -1188,7 +1188,7 @@ class StaffScreen(BaseScreen):
                 years = _contract_years(s) or 0
                 row = QLabel(
                     f"• <b>{_humanize(_staff_name(s))}</b> "
-                    f"<span style='color:{TOKENS["muted2"]}'>{_staff_role_value(s)} — "
+                    f"<span style='color:{TOKENS['muted2']}'>{_staff_role_value(s)} — "
                     f"{years} year{'s' if years != 1 else ''} remaining</span>")
                 lay.addWidget(row)
         lay.addStretch()

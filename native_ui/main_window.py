@@ -1125,7 +1125,7 @@ class HubPage(QWidget):
         top.addWidget(ic)
         lb = QLabel(label)
         lb.setStyleSheet(
-            f"font-size: %dpx; font-weight: 900; color: {TOKENS["text_strong"]}; background: transparent;"
+            f"font-size: %dpx; font-weight: 900; color: {TOKENS['text_strong']}; background: transparent;"
             % (16 if big else 12.5))
         lb.setMinimumWidth(0)
         top.addWidget(lb, 1)
@@ -1144,7 +1144,7 @@ class HubPage(QWidget):
         for _lab in (ic, lb, sb):
             _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         frame.setStyleSheet(
-            f"#hub-nav-tile {{ background: {TOKENS["panel"]};"
+            f"#hub-nav-tile {{ background: {TOKENS['panel']};"
             " border: 1px solid rgba(255,255,255,0.09);"
             " border-radius: 10px; }")
         frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -2204,13 +2204,13 @@ class HubPage(QWidget):
                 " background: transparent;" % fg)
         for _key, tile in self._nav_tiles.items():
             tile.setStyleSheet(
-                f"#hub-nav-tile {{ background: {TOKENS["panel"]};"
+                f"#hub-nav-tile {{ background: {TOKENS['panel']};"
                 " border: 1px solid rgba(255,255,255,0.09);"
                 " border-top: 3px solid %s;"
                 " border-radius: 10px; }" % soft)
         for _key, cell in self._strip.items():
             cell.setStyleSheet(
-                f"#hub-strip-cell {{ background: {TOKENS["panel_alt"]};"
+                f"#hub-strip-cell {{ background: {TOKENS['panel_alt']};"
                 " border: 1px solid rgba(255,255,255,0.07);"
                 " border-top: 2px solid %s;"
                 " border-radius: 4px; padding: 4px 10px; }" % soft)
@@ -2862,7 +2862,7 @@ class HubPage(QWidget):
             ("%s DIVISION" % division.upper()) if division else "DIVISION STANDINGS")
         panel._head.setStyleSheet(
             "font-size: 13px; font-weight: 700; letter-spacing: 2px;"
-            f" color: {TOKENS["text_strong"]}; background: {TOKENS["panel"]}; padding: 8px 12px;"
+            f" color: {TOKENS['text_strong']}; background: {TOKENS['panel']}; padding: 8px 12px;"
             " border-bottom: 2px solid %s;" % primary)
         self._clear_panel(panel)
         if not div_rows:
@@ -2953,10 +2953,10 @@ class HubPage(QWidget):
                 lab.setMinimumHeight(15)
                 if j == 1:
                     lab.setToolTip(tn)
-                st = f"font-size: 12px; color: {TOKENS["text"]}; padding: 1px 4px;" \
+                st = f"font-size: 12px; color: {TOKENS['text']}; padding: 1px 4px;" \
                      " background: transparent;"
                 if me:
-                    st = f"font-size: 12px; color: {TOKENS["text_strong"]}; padding: 1px 4px;" \
+                    st = f"font-size: 12px; color: {TOKENS['text_strong']}; padding: 1px 4px;" \
                          " background: %s; font-weight: 700;" % (
                              wash if j == 1 else "transparent")
                 if j in (1, 6):
@@ -3235,7 +3235,7 @@ class HubPage(QWidget):
                 cell = QLabel(res)
                 cell.setAlignment(Qt.AlignCenter)
                 cell.setStyleSheet(
-                    f"font-size: 13px; font-weight: 800; color: {TOKENS["text_strong"]};"
+                    f"font-size: 13px; font-weight: 800; color: {TOKENS['text_strong']};"
                     " background: %s; border-radius: 3px; padding: 6px 4px;" % bg)
                 row.addWidget(cell, 1)
             panel._body.addLayout(row)
@@ -3255,7 +3255,7 @@ class HubPage(QWidget):
         row.setSpacing(6)
         nm = QLabel(left_text)
         nm.setStyleSheet(
-            f"font-size: 12.5px; %s color: {TOKENS["text"]}; background: transparent;"
+            f"font-size: 12.5px; %s color: {TOKENS['text']}; background: transparent;"
             % ("font-weight: 700;" if left_bold else ""))
         vl = QLabel(right_text)
         style_text(vl, "muted", 12, None, extra="background: transparent;")

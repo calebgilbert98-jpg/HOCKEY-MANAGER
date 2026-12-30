@@ -178,9 +178,9 @@ class SystemsDeploymentScreen(BaseScreen):
                 bar.setTextVisible(True)
                 bar.setFormat(f"{s * 100:.1f}%")
                 bar.setStyleSheet(
-                    f"QProgressBar {{ background: {TOKENS["panel_alt"]}; border: none; "
+                    f"QProgressBar {{ background: {TOKENS['panel_alt']}; border: none; "
                     "height: 14px; }"
-                    f"QProgressBar::chunk {{ background: {TOKENS["accent"]}; }}")
+                    f"QProgressBar::chunk {{ background: {TOKENS['accent']}; }}")
                 rl.addWidget(nl)
                 rl.addWidget(bar)
                 gl.addLayout(rl)

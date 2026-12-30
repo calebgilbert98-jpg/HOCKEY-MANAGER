@@ -552,7 +552,7 @@ class TacticsScreen(BaseScreen):
         fam_bar.setTextVisible(False)
         fam_bar.setFixedWidth(90)
         fam_bar.setStyleSheet(
-            f"QProgressBar {{ background: {TOKENS["panel_alt"]}; border-radius: 4px; "
+            f"QProgressBar {{ background: {TOKENS['panel_alt']}; border-radius: 4px; "
             f"height: 8px; }} "
             f"QProgressBar::chunk {{ background: {fam_col}; "
             f"border-radius: 4px; }}")

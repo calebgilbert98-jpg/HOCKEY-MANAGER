@@ -557,8 +557,8 @@ class _ConsentDialog(QDialog):
                       + (": " + f["waive_note"] if f.get("waive_note") else ""))
                 w = QLabel(wt)
                 w.setStyleSheet(
-                    f"color: {TOKENS["good"]};" if f.get("waive_likely")
-                    else f"color: {TOKENS["warn2"]};")
+                    f"color: {TOKENS['good']};" if f.get("waive_likely")
+                    else f"color: {TOKENS['warn2']};")
             w.setWordWrap(True)
             cl.addWidget(w)
             if ours and not f.get("hard_block"):

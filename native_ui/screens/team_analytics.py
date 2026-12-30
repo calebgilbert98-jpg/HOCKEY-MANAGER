@@ -389,8 +389,8 @@ def _sub(lay, text):
 
 def _line(lay, text, dim=False):
     w = QLabel(text)
-    w.setStyleSheet(f"color: {TOKENS["faint"]}; font-size: 12px;" if dim
-                    else f"color: {TOKENS["text"]}; font-size: 12px;")
+    w.setStyleSheet(f"color: {TOKENS['faint']}; font-size: 12px;" if dim
+                    else f"color: {TOKENS['text']}; font-size: 12px;")
     w.setWordWrap(True)
     lay.addWidget(w)
     return w

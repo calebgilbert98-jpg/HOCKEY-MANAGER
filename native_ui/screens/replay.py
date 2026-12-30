@@ -290,7 +290,7 @@ def _event_text(e, by_id):
         return pre + "🚨 <b>Shootout winner</b>."
     if "GOAL" in t:
         a = d.get("assist_ids") or []
-        al = (f" <span style=\"color:{TOKENS["muted2"]}\">(assists: "
+        al = (f" <span style=\"color:{TOKENS['muted2']}\">(assists: "
               f"{', '.join(_nm(by_id, x) for x in a)})</span>") if a else ""
         who = _nm(by_id, d.get("scorer_id"))
         return pre + f"🚨 <b>GOAL — {who}</b>{al}"
@@ -786,14 +786,14 @@ class ReplayScreen(BaseScreen):
         text = _event_text(e, self._by_id)
         if compact:
             style = ("font-size:13px;padding:1px 0;"
-                     f"border-bottom:1px solid {TOKENS["panel_alt"]};")
+                     f"border-bottom:1px solid {TOKENS['panel_alt']};")
         elif big:
             style = ("font-size:14px;font-weight:700;padding:6px 8px;"
-                     f"background:{TOKENS["surface"]};border-left:3px solid {TOKENS["gold"]};"
+                     f"background:{TOKENS['surface']};border-left:3px solid {TOKENS['gold']};"
                      "margin:2px 0;")
         else:
             style = ("font-size:13px;padding:2px 0;"
-                     f"border-bottom:1px solid {TOKENS["panel_alt"]};")
+                     f"border-bottom:1px solid {TOKENS['panel_alt']};")
         html = f'<div style="{style}">{text}</div>'
         if len(self._row_html_cache) > 4096:
             self._row_html_cache.clear()

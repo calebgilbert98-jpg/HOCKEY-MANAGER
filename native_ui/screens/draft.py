@@ -3652,9 +3652,9 @@ class DraftScreen(BaseScreen):
             top = QHBoxLayout()
             kind = QLabel("Rumor" if d["kind"] == "rumor" else "Deal")
             kind.setStyleSheet(
-                f"color: {TOKENS["gold"]}; font-weight: bold;"
+                f"color: {TOKENS['gold']}; font-weight: bold;"
                 if d["kind"] == "rumor"
-                else f"color: {TOKENS["good"]}; font-weight: bold;")
+                else f"color: {TOKENS['good']}; font-weight: bold;")
             top.addWidget(kind)
             if d.get("year"):
                 top.addWidget(QLabel(str(d["year"])))

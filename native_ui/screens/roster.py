@@ -1064,10 +1064,10 @@ class RosterScreen(BaseScreen):
         self._crisis_banner = QPushButton("")
         self._crisis_banner.setCursor(Qt.PointingHandCursor)
         self._crisis_banner.setStyleSheet(
-            f"QPushButton {{ background: {TOKENS["danger_bg"]}; color: {TOKENS["danger_light"]}; "
-            f"font-size: 13px; font-weight: 700; border: 1px solid {TOKENS["danger_bg"]}; "
+            f"QPushButton {{ background: {TOKENS['danger_bg']}; color: {TOKENS['danger_light']}; "
+            f"font-size: 13px; font-weight: 700; border: 1px solid {TOKENS['danger_bg']}; "
             "border-radius: 6px; padding: 8px; text-align: left; } "
-            f"QPushButton:hover {{ background: {TOKENS["danger_bg"]}; }}")
+            f"QPushButton:hover {{ background: {TOKENS['danger_bg']}; }}")
         # NOTE: QPushButton has no setWordWrap() in Qt -- calling it raises
         # AttributeError and kills _build_body(). Banner text stays single-line.
         self._crisis_banner.clicked.connect(

@@ -505,7 +505,7 @@ class SeriesDetailDialog(QDialog):
             seed = f" #{t['seed']}" if t["seed"] else ""
             card = QLabel(
                 f"<b>{t['abbr']}</b>{seed}<br>{t['name']}<br>"
-                f"<span style='color:{TOKENS["muted2"]}'>{t['record']['w']}-"
+                f"<span style='color:{TOKENS['muted2']}'>{t['record']['w']}-"
                 f"{t['record']['l']}-{t['record']['otl']} · "
                 f"{t['gf']} GF / {t['ga']} GA</span>")
             style_text(card, "text_strong", 13)

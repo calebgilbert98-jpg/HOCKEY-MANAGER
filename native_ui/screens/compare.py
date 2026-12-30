@@ -122,9 +122,9 @@ _STAT_DEFS_GOALIE = [
 STAT_ORDER = ["GP", "G", "A", "PTS", "+/-", "PIM", "HIT", "BLK", "SOG",
               "W", "SV%", "GAA", "SO", "SA"]
 
-WIN_STYLE = (f"QFrame {{ border: 2px solid {TOKENS["good"]}; border-radius: 6px; "
+WIN_STYLE = (f"QFrame {{ border: 2px solid {TOKENS['good']}; border-radius: 6px; "
              "background-color: rgba(76, 175, 80, 0.10); }")
-LOSE_STYLE = (f"QFrame {{ border: 2px solid {TOKENS["danger"]}; border-radius: 6px; "
+LOSE_STYLE = (f"QFrame {{ border: 2px solid {TOKENS['danger']}; border-radius: 6px; "
               "background-color: rgba(244, 67, 54, 0.08); }")
 NEUTRAL_STYLE = "QFrame { border: 2px solid transparent; border-radius: 6px; }"
 
@@ -524,8 +524,8 @@ class CompareScreen(BaseScreen):
                 lay.addWidget(btn)
                 if i == self._active_slot:
                     frame.setStyleSheet(
-                        f"QFrame#tile {{ border: 2px solid {TOKENS["accent"]}; "
-                        f"border-radius: 8px; background: {TOKENS["panel_alt"]}; }}")
+                        f"QFrame#tile {{ border: 2px solid {TOKENS['accent']}; "
+                        f"border-radius: 8px; background: {TOKENS['panel_alt']}; }}")
                 else:
                     frame.setStyleSheet(
                         f"QFrame#tile {{ border: 1px dashed {TOKENS['border_strong']}; "
@@ -924,14 +924,14 @@ class CompareScreen(BaseScreen):
             _bg, _fg = ovr_pill(d["overall"])
             head = QLabel(
                 f"<b style='font-size:14px'>{d['name']}</b><br>"
-                f"<span style='color:{TOKENS["muted"]}'>{d['team']} · {d['position']} "
+                f"<span style='color:{TOKENS['muted']}'>{d['team']} · {d['position']} "
                 f"· Age {d['age']}</span><br>"
                 f"<span style='background:{_bg}; color:{_fg}; "
                 f"font-weight:800'>&nbsp;{d['overall']} OVR&nbsp;</span><br>"
-                f"<span style='color:{TOKENS["muted"]}'>"
+                f"<span style='color:{TOKENS['muted']}'>"
                 f"{' · '.join(x for x in (d.get('archetype'), d.get('personality'), ('ambition: ' + d['ambition']) if d.get('ambition') else '') if x and x != '—')}"
                 f"</span><br>"
-                f"<span style='color:{TOKENS["muted"]}'>"
+                f"<span style='color:{TOKENS['muted']}'>"
                 f"{d.get('contract_summary') or ''}</span>")
             head.setAlignment(Qt.AlignCenter)
             head.setWordWrap(True)

@@ -108,10 +108,10 @@ class SimProgressDialog(QDialog):
         self._bar.setRange(0, 0)
         self._bar.setTextVisible(False)
         self._bar.setStyleSheet(
-            f"QProgressBar {{ border: 1px solid {TOKENS["border_strong"]}; border-radius: 4px;"
-            f" background: {TOKENS["panel"]}; height: 22px; text-align: center;"
-            f" color: {TOKENS["text"]}; font-size: 12px; }}"
-            f"QProgressBar::chunk {{ background: {TOKENS["accent"]}; border-radius: 3px; }}"
+            f"QProgressBar {{ border: 1px solid {TOKENS['border_strong']}; border-radius: 4px;"
+            f" background: {TOKENS['panel']}; height: 22px; text-align: center;"
+            f" color: {TOKENS['text']}; font-size: 12px; }}"
+            f"QProgressBar::chunk {{ background: {TOKENS['accent']}; border-radius: 3px; }}"
         )
         layout.addWidget(self._bar)
 
@@ -428,9 +428,9 @@ class DaySimLoadingOverlay(QWidget):
         self._bar.setTextVisible(False)
         self._bar.setFixedHeight(10)
         self._bar.setStyleSheet(
-            f"QProgressBar {{ border: none; background: {TOKENS["border_strong"]};"
+            f"QProgressBar {{ border: none; background: {TOKENS['border_strong']};"
             " border-radius: 5px; }"
-            f"QProgressBar::chunk {{ background: {TOKENS["accent"]}; border-radius: 5px; }}"
+            f"QProgressBar::chunk {{ background: {TOKENS['accent']}; border-radius: 5px; }}"
         )
         layout.addWidget(self._bar)
 

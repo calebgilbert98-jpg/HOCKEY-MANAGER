@@ -707,20 +707,20 @@ class CoachCheckinScreen(BaseScreen):
     def _append_gm(self, text):
         self._transcript.append(
             f"<div style='margin:8px 0 2px 0'>"
-            f"<b style='color:{TOKENS["accent_light"]}'>You:</b> "
-            f"<span style='color:{TOKENS["text"]}'>{html.escape(text or '')}</span>"
+            f"<b style='color:{TOKENS['accent_light']}'>You:</b> "
+            f"<span style='color:{TOKENS['text']}'>{html.escape(text or '')}</span>"
             f"</div>")
 
     def _append_coach(self, name, text):
         self._transcript.append(
             f"<div style='margin:2px 0 8px 0'>"
-            f"<b style='color:{TOKENS["gold"]}'>{html.escape(name)}:</b> "
-            f"<span style='color:{TOKENS["text"]}'>{html.escape(text or '')}</span>"
+            f"<b style='color:{TOKENS['gold']}'>{html.escape(name)}:</b> "
+            f"<span style='color:{TOKENS['text']}'>{html.escape(text or '')}</span>"
             f"</div>")
 
     def _append_note(self, text):
         self._transcript.append(
-            f"<div style='color:{TOKENS["muted"]};font-size:12px;margin:0 0 8px 0'>"
+            f"<div style='color:{TOKENS['muted']};font-size:12px;margin:0 0 8px 0'>"
             f"{html.escape(text)}</div>")
 
     def _show_result(self, ok, text):

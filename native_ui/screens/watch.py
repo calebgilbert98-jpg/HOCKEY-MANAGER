@@ -1250,7 +1250,7 @@ def _event_text(ev):
                 f"{_shot_detail(ev)}{by}.", False)
     if t == "goal":
         a = ev.get("assists") or []
-        al = (f" <span style=\"color:{TOKENS["muted2"]}\">(assists: "
+        al = (f" <span style=\"color:{TOKENS['muted2']}\">(assists: "
               f"{', '.join(_player_name(x) for x in a)})</span>") if a else ""
         score = (f" <b>{ev.get('away_score', 0)}–"
                  f"{ev.get('home_score', 0)}</b> (away–home)")
@@ -3148,10 +3148,10 @@ class WatchScreen(BaseScreen):
         w = getattr(team, "wins", 0) or 0
         l = getattr(team, "losses", 0) or 0
         otl = getattr(team, "ot_losses", 0) or 0
-        rec = f"<b style='color:{TOKENS["text_strong"]}'>{w}-{l}-{otl}</b>"
+        rec = f"<b style='color:{TOKENS['text_strong']}'>{w}-{l}-{otl}</b>"
         div = getattr(team, "division", "") or ""
         if div:
-            rec += f" <span style='color:{TOKENS["muted2"]}'>{div}</span>"
+            rec += f" <span style='color:{TOKENS['muted2']}'>{div}</span>"
         on_ice = self._on_ice_rows(side) if side is not None else None
         body = rec + live_stats + "<br><br>" + \
             (on_ice or self._lineup_rows(team))
@@ -3184,9 +3184,9 @@ class WatchScreen(BaseScreen):
             def stats(side):
                 if not live:
                     return ""
-                return (f"<br>Goals <b style='color:{TOKENS["text_strong"]}'>"
+                return (f"<br>Goals <b style='color:{TOKENS['text_strong']}'>"
                         f"{self._score[side]}</b> · Shots "
-                        f"<b style='color:{TOKENS["text_strong"]}'>{sh[side]}</b>")
+                        f"<b style='color:{TOKENS['text_strong']}'>{sh[side]}</b>")
             self._fill_side_panel(self._side_home, home, hn,
                                   stats("home"), side=0 if live else None)
             self._fill_side_panel(self._side_away, away, an,
@@ -3195,7 +3195,7 @@ class WatchScreen(BaseScreen):
                 from native_ui.team_colors import chip_text
                 self._scorebug.setText(
                     f"{chip_text(an)} &nbsp;@&nbsp; {chip_text(hn)}"
-                    f" &nbsp;<span style='color:{TOKENS["muted2"]};font-size:13px'>"
+                    f" &nbsp;<span style='color:{TOKENS['muted2']};font-size:13px'>"
                     f"next game</span>")
                 self._pbp_strip.setText(
                     "Lineups by overall. Press Watch Next Game — live "
@@ -3247,7 +3247,7 @@ class WatchScreen(BaseScreen):
                 texts = list(getattr(self, "_released_texts", []))[-3:]
                 if texts:
                     self._pbp_strip.setText(
-                        f"<b style='color:{TOKENS["text_strong"]}'>LATEST</b> &nbsp;" +
+                        f"<b style='color:{TOKENS['text_strong']}'>LATEST</b> &nbsp;" +
                         " &nbsp;·&nbsp; ".join(texts[-3:]))
             except Exception as e:
                 print(f"[watch] pbp strip failed: {e}")
