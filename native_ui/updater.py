@@ -8,6 +8,12 @@ as helper -> helper waits for app exit, backs up current install to
 logs), relaunches. `--rollback` restores the backup the same way.
 User data lives outside the install dir when frozen
 (%LOCALAPPDATA%\\PuckDynasty) so updates never touch careers.
+
+The helper has no UI, so it leaves a small marker file in the install
+dir saying how it went; the relaunched game reads (and deletes) it
+and tells the player, in plain words, "done" or "didn't finish".
+Nothing technical (hashes, paths, URLs) is ever shown to the player:
+verification still happens here, error text stays plain.
 """
 import hashlib, json, os, re, shutil, subprocess, sys, tempfile
 import time, urllib.request, zipfile
@@ -16,6 +22,7 @@ REPO = "calebgilbert98-jpg/HOCKEY-MANAGER"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 PRESERVE = {"saves", "settings.json", "logs", ".rollback", "user_data"}
 MANIFEST = "update.json"
+MARKER = ".update-result.json"  # helper -> relaunched game: done/failed
 
 
 def parse_version(text):
@@ -101,14 +108,17 @@ def sha256(path):
 
 
 def stage_payload(zip_path, expected_sha=None):
+    # SHA-256 is verified here, internally; the player only ever sees
+    # the plain sentence, never the hash itself.
     if expected_sha and sha256(zip_path) != expected_sha.lower():
-        raise ValueError("Update download failed SHA-256 verification; "
+        raise ValueError("The update didn't download correctly, so "
                          "nothing was changed.")
     stage = tempfile.mkdtemp(prefix="puckdynasty-update-")
     with zipfile.ZipFile(zip_path) as z:
         for name in z.namelist():  # zip-slip guard
             if os.path.isabs(name) or ".." in name.split("/"):
-                raise ValueError(f"Unsafe path in update payload: {name}")
+                raise ValueError("That update file wasn't safe to "
+                                 "install, so nothing was changed.")
         z.extractall(stage)
     # Payload may wrap everything in one top folder (dist/PuckDynasty).
     entries = [e for e in os.listdir(stage) if e not in PRESERVE]
@@ -154,6 +164,41 @@ def _restore_rollback(target):
     shutil.rmtree(rollback, ignore_errors=True)
 
 
+def write_update_marker(target, status, version=None):
+    """Best-effort note for the relaunched game: how the update went.
+    Never raises -- a missing note must not break the update itself."""
+    try:
+        with open(os.path.join(target, MARKER), "w") as f:
+            json.dump({"status": status, "version": version}, f)
+    except OSError:
+        pass
+
+
+def take_update_marker(target=None):
+    """Read and delete the helper's note. Returns {"status", "version"}
+    or None when there is nothing to report."""
+    path = os.path.join(target or install_dir(), MARKER)
+    try:
+        with open(path) as f:
+            marker = json.load(f)
+    except (OSError, ValueError):
+        return None
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return marker if isinstance(marker, dict) else None
+
+
+def _relaunch(target):
+    exe = os.path.join(target, "PuckDynasty.exe")
+    if os.path.exists(exe):
+        try:
+            subprocess.Popen([exe], cwd=target, close_fds=True)
+        except OSError:
+            pass  # marker already written; player can reopen manually
+
+
 def apply_update(stage, target, wait_pid=None, relaunch=True):
     if wait_pid:
         for _ in range(300):  # up to ~60s for the app to exit
@@ -163,10 +208,9 @@ def apply_update(stage, target, wait_pid=None, relaunch=True):
                 break
             time.sleep(0.2)
     _swap(stage, target)
+    write_update_marker(target, "done", current_version(target))
     if relaunch:
-        exe = os.path.join(target, "PuckDynasty.exe")
-        if os.path.exists(exe):
-            subprocess.Popen([exe], cwd=target, close_fds=True)
+        _relaunch(target)
 
 
 def launch_helper(stage, target):
@@ -184,8 +228,18 @@ def launch_helper(stage, target):
 
 def cli(argv):
     if len(argv) >= 4 and argv[1] == "--apply-update":
-        apply_update(argv[2], argv[3],
-                     wait_pid=int(argv[4]) if len(argv) > 4 else None)
+        stage, target = argv[2], argv[3]
+        try:
+            apply_update(stage, target,
+                         wait_pid=int(argv[4]) if len(argv) > 4 else None)
+        except Exception:
+            # Never leave the player staring at a closed game: the old
+            # version is still in place (_swap restores it), so note
+            # the failure for the relaunched game to explain plainly
+            # and offer a retry, then start the game back up.
+            write_update_marker(target, "failed", current_version(target))
+            _relaunch(target)
+            return 1
         return 0
     if len(argv) >= 2 and argv[1] == "--rollback":
         _restore_rollback(argv[2] if len(argv) > 2 else install_dir())
