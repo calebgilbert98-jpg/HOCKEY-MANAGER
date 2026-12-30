@@ -633,6 +633,19 @@ def roster_limit_blockers(app):
                 _rep = ensure_legal_lineup(
                     team, league=getattr(app, "league", None), app=app)
                 _notify_emergency_cover(app, team, _rep)
+        def _auto_cascade_retry(_t=team, _app=app):
+            """Delegate: re-run the emergency cascade; report honestly."""
+            try:
+                _rep = ensure_legal_lineup(
+                    _t, league=getattr(_app, "league", None), app=_app)
+                _notify_emergency_cover(_app, _t, _rep)
+                return can_dress_lineup(_t)
+            except Exception as e:
+                try:
+                    _app.add_news(f"Emergency cascade failed: {e}")
+                except Exception:
+                    pass
+                return False
         if not can_dress_lineup(team) and not _recall_blocker_added:
             sk, go = lineup_shortfall(team)
             need = []
@@ -653,6 +666,13 @@ def roster_limit_blockers(app):
                 # so route to Free Agents (native maps free_agency).
                 'action_id': 'free_agency',
                 'action_label': 'Sign free agents',
+                # Delegate lane: this variant had no auto_action, so no
+                # Delegate option. Re-running the emergency cascade is
+                # safe (it re-checks every step and reports); if the
+                # club is still short the delegate report says so
+                # plainly instead of pretending.
+                'auto_action': ('Emergency cascade (recalls/signings)',
+                                _auto_cascade_retry),
             })
     except Exception:
         pass

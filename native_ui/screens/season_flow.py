@@ -530,6 +530,30 @@ class SeasonFlowScreen(BaseScreen):
             quick_row.addWidget(btn)
         self._layout.addWidget(quick_box)
 
+        # ---- sim to date (calendar pick + decision mode) ----
+        sim_box = QGroupBox("Sim to Date")
+        sim_layout = QVBoxLayout(sim_box)
+        sim_note = QLabel(
+            "Pick a date on the calendar, then choose: pause and ask "
+            "you when a decision comes up, or hand the club to your "
+            "Assistant GM (no prompts, no pauses — every call he "
+            "makes is listed in the summary at the end).")
+        sim_note.setWordWrap(True)
+        style_text(sim_note, "muted", 12)
+        sim_layout.addWidget(sim_note)
+        sim_row = QHBoxLayout()
+        self._sim_to_date_btn = QPushButton("Sim to Date…")
+        self._sim_to_date_btn.setObjectName("primary-btn")
+        self._sim_to_date_btn.clicked.connect(self._open_sim_to_date)
+        sim_row.addWidget(self._sim_to_date_btn)
+        self._resume_sim_btn = QPushButton("Resume Sim →")
+        self._resume_sim_btn.setVisible(False)
+        self._resume_sim_btn.clicked.connect(self._resume_sim_to_date)
+        sim_row.addWidget(self._resume_sim_btn)
+        sim_row.addStretch()
+        sim_layout.addLayout(sim_row)
+        self._layout.addWidget(sim_box)
+
         # ---- automation timer (schedules days; the sim itself runs on a
         # worker thread -- see _automation_tick) ----
         self._timer = QTimer(self)
@@ -589,7 +613,9 @@ class SeasonFlowScreen(BaseScreen):
             # _stop_automation() even with a mid-day worker still in flight.
             busy = (bool(self._running)
                     or bool(getattr(self, "_sim_in_progress", False))
-                    or bool(getattr(self, "_day_worker_in_flight", False)))
+                    or bool(getattr(self, "_day_worker_in_flight", False))
+                    or bool(getattr(self.main_window,
+                                    "_sim_to_date_running", False)))
             self._start_btn.setEnabled(not busy)
             self._stop_btn.setEnabled(bool(self._running))
             self._stop_btn.setToolTip(
@@ -612,6 +638,21 @@ class SeasonFlowScreen(BaseScreen):
             self._settings_btn.setEnabled(not busy)
             for btn in getattr(self, "_quick_btns", []):
                 btn.setEnabled(not busy)
+            sim_btn = getattr(self, "_sim_to_date_btn", None)
+            if sim_btn is not None:
+                sim_btn.setEnabled(not busy)
+            resume_btn = getattr(self, "_resume_sim_btn", None)
+            if resume_btn is not None:
+                pending = getattr(self.main_window,
+                                  "_sim_to_date_pending", None)
+                if pending:
+                    resume_btn.setText(
+                        "Resume Sim to "
+                        f"{pending[0].strftime('%b %d, %Y')} →")
+                    resume_btn.setVisible(True)
+                    resume_btn.setEnabled(not busy)
+                else:
+                    resume_btn.setVisible(False)
         except Exception as e:
             print(f"[season_flow] refresh failed: {e}")
 
@@ -629,6 +670,7 @@ class SeasonFlowScreen(BaseScreen):
             or getattr(self, "_sim_in_progress", False)
             or getattr(self, "_running", False)
             or getattr(self, "_day_worker_in_flight", False)
+            or getattr(self.main_window, "_sim_to_date_running", False)
         )
 
     # ------------------------------------------------------------------
@@ -1321,6 +1363,30 @@ class SeasonFlowScreen(BaseScreen):
             pass
         self._quick_result_q = None
         self._finish_quick_advance(update_ui=True)
+
+    def _open_sim_to_date(self):
+        try:
+            from native_ui.sim_to_date import open_sim_to_date
+            open_sim_to_date(self, self.game, self.main_window,
+                             on_finished=lambda _r: self.refresh())
+        except Exception as e:
+            print(f"[season_flow] sim-to-date failed: {e}")
+            modal.critical(self, "Sim to Date",
+                           f"Could not start the sim: {e}")
+        self.refresh()
+
+    def _resume_sim_to_date(self):
+        try:
+            from native_ui.sim_to_date import resume_sim_to_date
+            if not resume_sim_to_date(
+                    self, self.game, self.main_window,
+                    on_finished=lambda _r: self.refresh()):
+                modal.information(
+                    self, "Resume Sim",
+                    "No paused sim-to-date run to resume.")
+        except Exception as e:
+            print(f"[season_flow] resume sim failed: {e}")
+        self.refresh()
 
     def _advance_to_next_game(self):
         try:

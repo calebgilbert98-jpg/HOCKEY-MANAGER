@@ -117,11 +117,13 @@ class _DayDetailDialog(QDialog):
     """
 
     def __init__(self, iso_date, games, events, my_name, today_iso,
-                 parent=None, main_window=None, games_by_date=None):
+                 parent=None, main_window=None, games_by_date=None,
+                 on_sim_to_date=None):
         super().__init__(parent)
         self._iso = str(iso_date or "")
         self._today_iso = today_iso or ""
         self._main_window = main_window
+        self._on_sim_to_date = on_sim_to_date
         self._games_by_date = games_by_date or {}
         self._cards = []
         self._event_labels = []
@@ -201,6 +203,17 @@ class _DayDetailDialog(QDialog):
             games_layout.addWidget(self._make_enrichment(opp))
 
         btn_row = QHBoxLayout()
+        # Future day: sim straight to this date (mode choice next).
+        if (self._on_sim_to_date is not None and self._iso
+                and self._today_iso and self._iso > self._today_iso):
+            sim_btn = QPushButton("Sim to this date…")
+            sim_btn.setObjectName("primary-btn")
+            sim_btn.setCursor(Qt.PointingHandCursor)
+            sim_btn.setToolTip(
+                "Sim to this date — pause for your decisions, or "
+                "let the Assistant GM take over")
+            sim_btn.clicked.connect(self._sim_to_this_date)
+            btn_row.addWidget(sim_btn)
         btn_row.addStretch()
         close_btn = QPushButton("Close")
         close_btn.setObjectName("primary-btn")
@@ -216,6 +229,15 @@ class _DayDetailDialog(QDialog):
                 "%A, %B %d, %Y")
         except Exception:
             return str(iso or "Unknown date")
+
+    def _sim_to_this_date(self):
+        try:
+            target = date.fromisoformat(self._iso[:10])
+        except Exception:
+            return
+        self.accept()
+        if self._on_sim_to_date is not None:
+            self._on_sim_to_date(target)
 
     def _goto(self, screen_name):
         """Navigate to a screen and close this dialog."""
@@ -475,6 +497,19 @@ class CalendarScreen(BaseScreen):
         head.addWidget(self._prev_btn)
         head.addLayout(titlebox, 1)
         head.addWidget(self._next_btn)
+        # Sim-to-date: pick a date, then Ask-me (pause on decisions)
+        # or Assistant GM takeover (no prompts). See sim_to_date.py.
+        self._sim_to_date_btn = QPushButton("Sim to Date…")
+        self._sim_to_date_btn.setObjectName("primary-btn")
+        self._sim_to_date_btn.setToolTip(
+            "Sim to a date you pick — pause for your decisions, or "
+            "let the Assistant GM take over with no prompts")
+        self._sim_to_date_btn.clicked.connect(self._open_sim_to_date)
+        head.addWidget(self._sim_to_date_btn)
+        self._resume_sim_btn = QPushButton("Resume Sim →")
+        self._resume_sim_btn.setVisible(False)
+        self._resume_sim_btn.clicked.connect(self._resume_sim_to_date)
+        head.addWidget(self._resume_sim_btn)
         self._layout.addLayout(head)
 
         self._sub_lbl = QLabel("")
@@ -493,7 +528,8 @@ class CalendarScreen(BaseScreen):
         pre = QLabel(f'<span style="color:{TOKENS["muted"]}">PRE</span> Preseason')
         style_text(pre, "muted", 12)
         legend.addWidget(pre)
-        hint = QLabel("Click a day for details")
+        hint = QLabel("Click a day for details · future days can sim "
+                      "straight to that date")
         style_text(hint, TOKENS['faint'], 12, None, italic=True)
         legend.addWidget(hint)
         legend.addStretch()
@@ -952,10 +988,12 @@ class CalendarScreen(BaseScreen):
             events = list(self._events_by_date.get(iso, []) or [])
             self._selected_iso = iso
             self._render_grid()
-            dlg = _DayDetailDialog(iso, games, events, self._my_name,
-                                   self._today_iso, parent=self,
-                                   main_window=self.main_window,
-                                   games_by_date=self._games_by_date)
+            dlg = _DayDetailDialog(
+                iso, games, events, self._my_name,
+                self._today_iso, parent=self,
+                main_window=self.main_window,
+                games_by_date=self._games_by_date,
+                on_sim_to_date=lambda d: self._open_sim_to_date(d))
             modal.exec_dialog(dlg)
         except Exception as e:
             print(f"[calendar] day detail failed: {e}")
@@ -965,6 +1003,47 @@ class CalendarScreen(BaseScreen):
                     f"Could not open the day details: {e}")
             except Exception:
                 pass
+
+    # ------------------------------------------------------------------
+    # sim-to-date entry points
+    # ------------------------------------------------------------------
+    def _open_sim_to_date(self, initial=None):
+        try:
+            from native_ui.sim_to_date import open_sim_to_date
+            open_sim_to_date(self, self.game, self.main_window,
+                             initial_date=initial,
+                             on_finished=lambda _r: self.refresh())
+        except Exception as e:
+            print(f"[calendar] sim-to-date failed: {e}")
+            modal.warning(self, "Sim to Date",
+                          f"Could not start the sim: {e}")
+        self._refresh_resume_btn()
+
+    def _resume_sim_to_date(self):
+        try:
+            from native_ui.sim_to_date import resume_sim_to_date
+            if not resume_sim_to_date(
+                    self, self.game, self.main_window,
+                    on_finished=lambda _r: self.refresh()):
+                modal.information(
+                    self, "Resume Sim",
+                    "No paused sim-to-date run to resume.")
+        except Exception as e:
+            print(f"[calendar] resume sim failed: {e}")
+        self._refresh_resume_btn()
+
+    def _refresh_resume_btn(self):
+        btn = getattr(self, "_resume_sim_btn", None)
+        if btn is None:
+            return
+        pending = getattr(self.main_window, "_sim_to_date_pending",
+                          None)
+        if pending:
+            btn.setText(
+                f"Resume Sim to {pending[0].strftime('%b %d')} →")
+            btn.setVisible(True)
+        else:
+            btn.setVisible(False)
 
     def _goto_screen(self, screen_name):
         """Navigate to another screen from a calendar event marker."""
@@ -1149,3 +1228,4 @@ class CalendarScreen(BaseScreen):
                 self._view_year, self._view_month = t.year, t.month - 1
         self._render_banner()
         self._render_grid()
+        self._refresh_resume_btn()

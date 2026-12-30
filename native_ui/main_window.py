@@ -209,6 +209,26 @@ def _inbox_unread_count(game, gm, team=None):
     return sum(1 for m in msgs if not _msg_is_read(m))
 
 
+def _delegate_auto_lines(team):
+    """Set-lines delegate: Auto Best all lines/units, saved to
+    team.lineup (same builder the Lines screen uses)."""
+    from native_ui.screens.lines import build_auto_lineup
+    players = list(getattr(team, "roster", None) or [])
+    fresh = build_auto_lineup(players)
+    if not fresh:
+        return False
+    lineup = getattr(team, "lineup", None)
+    if not isinstance(lineup, dict):
+        team.lineup = {}
+        lineup = team.lineup
+    lineup.update(fresh)
+    try:
+        team._lines_cleared_by_gm = False
+    except Exception:
+        pass
+    return True
+
+
 def _external_blockers(game):
     """Non-mail Continue blockers (captains, coach meeting, ...).
 
@@ -2207,7 +2227,7 @@ class HubPage(QWidget):
                 target = target or dest_screen
             except Exception:
                 label = str(b.get("action_label") or "Open")
-            rows.append((text, label, target))
+            rows.append((text, label, target, b))
         # Lines completeness (native slot keys only; merged dict also
         # carries sim keys for the same players).
         try:
@@ -2221,7 +2241,11 @@ class HubPage(QWidget):
             rows.append((
                 "Set your lines — Auto Best dresses your best "
                 "lineup in one click, then Save Lines.",
-                "Open Lines", "lines"))
+                "Open Lines", "lines",
+                {"id": "set_lines", "title": "Set your lines",
+                 "detail": "Dress the best lineup (Auto Best).",
+                 "auto_action": ("Auto Best lines",
+                                 lambda _t=team: _delegate_auto_lines(_t))}))
         if gp == 0:
             # Lane J: career auto-saves at creation + on close, so the
             # old "save so this start is never lost" task is obsolete.
@@ -2229,7 +2253,7 @@ class HubPage(QWidget):
                 rows.append((
                     "Play your first game — Continue advances to "
                     "opening night.",
-                    "Continue", None))
+                    "Continue", None, None))
         clear_layout(self._first_tasks_rows)
         if not rows:
             self.first_tasks.hide()
@@ -2249,7 +2273,7 @@ class HubPage(QWidget):
             self.first_tasks_head.setText(
                 "FIRST TASKS \u2014 START HERE" if gp == 0
                 else "NEEDS ATTENTION")
-        for text, label, target in rows[:5]:
+        for text, label, target, blocker in rows[:5]:
             row = QHBoxLayout()
             row.setSpacing(10)
             lab = QLabel("\u2022  " + text)
@@ -2267,6 +2291,27 @@ class HubPage(QWidget):
                 btn.clicked.connect(
                     lambda _c=False: self._main.on_continue())
             row.addWidget(btn)
+            # Delegate to Assistant GM on every hub blocker/item row --
+            # same engine/report/undo as the blocker dialog. Disabled
+            # with the reason when no safe delegate exists.
+            if blocker is not None:
+                try:
+                    import assistant_gm_delegate as _agd
+                    _plan = _agd.plan_for(self._main.game, blocker)
+                except Exception:
+                    _plan = None
+                if _plan is not None:
+                    dbtn = QPushButton("Delegate to Assistant GM")
+                    dbtn.setObjectName("hub-task-btn")
+                    dbtn.setCursor(Qt.PointingHandCursor)
+                    dbtn.setToolTip(_plan["plan"])
+                    if _plan["available"]:
+                        dbtn.clicked.connect(
+                            lambda _c=False, bb=blocker:
+                            self._main.delegate_blocker(bb))
+                    else:
+                        dbtn.setEnabled(False)
+                    row.addWidget(dbtn)
             self._first_tasks_rows.addLayout(row)
         self.first_tasks.show()
 
@@ -5502,6 +5547,26 @@ class MainWindow(QMainWindow):
         dlg, layout = self._blocker_make_dialog(blockers)
         for b in blockers:
             self._blocker_render_card(b, dlg, layout)
+        # Delegate All: one click hands every delegatable blocker to
+        # the Assistant GM, with one combined report (and Undo All).
+        try:
+            import assistant_gm_delegate as _agd
+            _delegatable = [b for b in blockers
+                            if _agd.plan_for(self.game, b)["available"]]
+        except Exception:
+            _delegatable = []
+        if len(_delegatable) > 1:
+            all_btn = QPushButton(
+                f"Delegate all {len(_delegatable)} to Assistant GM")
+            all_btn.setObjectName("primary-btn")
+            all_btn.setToolTip(
+                "The Assistant GM resolves each blocker with its "
+                "sensible default, then reports exactly what was done. "
+                "Undo is offered where feasible.")
+            all_btn.clicked.connect(
+                lambda _=False: (dlg.accept(),
+                                 self.delegate_all_blockers()))
+            layout.addWidget(all_btn)
         close = QPushButton("Close")
         close.clicked.connect(dlg.accept)
         layout.addWidget(close)
@@ -5678,34 +5743,211 @@ class MainWindow(QMainWindow):
                 _log.debug("suppressed in _blocker_render_secondary_action", exc_info=True)
 
     def _blocker_render_auto_action(self, b, cl, dlg):
-        """Auto-action button (e.g. Auto-pick Captains, Auto-shed
-        salary). These callbacks are UI-agnostic game logic
-        (roster_limits._auto_demote / _auto_recall, game_manager
-        _auto_captains / _auto_fix_cap, coach_season_meeting._auto) --
-        fire them directly via _blocker_fire_action so the button
-        actually does what its label promises. The old captaincy
-        special-case that only navigated to the captains screen is
-        gone: the captaincy callback IS the real auto-pick (same code
-        path the headless auto-resolve uses), so "Auto-pick Captains"
-        picks.
+        """Delegate to Assistant GM button -- on EVERY blocker card.
+
+        Runs the blocker's auto_action (or the safe synthesized one
+        from assistant_gm_delegate) through run_delegate, which
+        reports exactly what was done and offers Undo where feasible.
+        Blockers with no safe delegate render the button DISABLED with
+        the reason on the card -- never hidden, never faked.
         """
-        auto_action = b.get("auto_action")
-        if auto_action:
+        try:
+            import assistant_gm_delegate as _agd
+            plan = _agd.plan_for(self.game, b)
+        except Exception:
+            _log.debug("suppressed in _blocker_render_auto_action",
+                       exc_info=True)
+            return
+        btn = QPushButton(plan["label"])
+        btn.setObjectName("secondary-btn")
+        btn.setToolTip(plan["plan"])
+        if plan["available"]:
+            btn.clicked.connect(
+                lambda _=False, bb=b: (
+                    dlg.accept(), self.delegate_blocker(bb)))
+        else:
+            btn.setEnabled(False)
+            reason = QLabel(plan["reason"])
+            reason.setObjectName("blocker-detail")
+            reason.setWordWrap(True)
+            cl.addWidget(btn)
+            cl.addWidget(reason)
+            return
+        cl.addWidget(btn)
+
+    # -- Delegate to Assistant GM (shared by dialog, hub, inbox) -----
+    def delegate_blocker(self, b, parent=None):
+        """Confirm (when irreversible), run, report, offer Undo."""
+        import assistant_gm_delegate as _agd
+        plan = _agd.plan_for(self.game, b)
+        if not plan["available"]:
+            self._delegate_report_dialog(
+                str(b.get("title") or "Blocker"), [plan["reason"]],
+                None, "Nothing ran, so there is nothing to undo.",
+                parent=parent)
+            return None
+        if plan["confirm"] and not self._delegate_confirm(b, plan, parent):
+            return None
+        result = _agd.run_delegate(self.game, b)
+        self._after_delegate()
+        self._delegate_report_dialog(
+            f"Assistant GM: {result['title']}", result["lines"],
+            result["undo"], result["undo_note"], parent=parent)
+        return result
+
+    def delegate_all_blockers(self, parent=None):
+        """Delegate every delegatable blocker, fresh state each round
+        (one resolution can clear or reveal another), bounded, with a
+        single combined report and Undo All."""
+        import assistant_gm_delegate as _agd
+        # Confirm once up front if anything irreversible is in the set.
+        try:
+            _lbl, fresh = self.game.get_continue_state()
+        except Exception:
+            fresh = []
+        plans = [(b, _agd.plan_for(self.game, b)) for b in (fresh or [])]
+        confirm_plans = [pl for _b, pl in plans
+                         if pl["available"] and pl["confirm"]]
+        if confirm_plans:
+            fake = {"title": "Delegate all to Assistant GM"}
+            plan = {"plan": "\n".join(
+                f"- {pl['plan']}" for pl in confirm_plans)}
+            if not self._delegate_confirm(fake, plan, parent):
+                return None
+        attempted, reports, undos = set(), [], []
+        for _round in range(12):
             try:
-                auto_label, auto_cb = auto_action
-                auto_btn = QPushButton(auto_label)
-                auto_btn.setObjectName("primary-btn")
-                # NOTE: clicked(bool) passes a `checked` positional, so
-                # the slot must swallow it first. Connecting
-                # `def f(cb=auto_cb)` directly made `cb` receive False,
-                # and False() raised TypeError inside a swallowed
-                # except -- dead buttons that only closed the dialog.
-                auto_btn.clicked.connect(
-                    lambda _=False, cb=auto_cb: (
-                        dlg.accept(), self._blocker_fire_action(cb)))
-                cl.addWidget(auto_btn)
+                _lbl, fresh = self.game.get_continue_state()
             except Exception:
-                _log.debug("suppressed in _blocker_render_auto_action", exc_info=True)
+                break
+            nxt = None
+            for b in self._dedupe_blockers(fresh or []):
+                bid = str(b.get("id") or "")
+                if bid in attempted:
+                    continue
+                if _agd.plan_for(self.game, b)["available"]:
+                    nxt = b
+                    break
+            if nxt is None:
+                break
+            attempted.add(str(nxt.get("id") or ""))
+            result = _agd.run_delegate(self.game, nxt)
+            reports.append(result)
+            if result["undo"] is not None:
+                undos.append(result["undo"])
+        self._after_delegate()
+        if not reports:
+            self._delegate_report_dialog(
+                "Assistant GM", ["Nothing delegatable is standing."],
+                None, "", parent=parent)
+            return reports
+        lines = []
+        for r in reports:
+            lines.append(f"== {r['title']} ==")
+            lines.extend(r["lines"])
+        try:
+            _lbl, fresh = self.game.get_continue_state()
+            standing = [str((b or {}).get("title") or "?")
+                        for b in (fresh or [])]
+        except Exception:
+            standing = []
+        lines.append("Still standing: "
+                     + ("; ".join(standing) if standing
+                        else "nothing -- Continue can advance."))
+        def _undo_all(_undos=list(reversed(undos))):
+            notes = []
+            for u in _undos:
+                try:
+                    _ok, ns = u()
+                    notes.extend(ns)
+                except Exception as e:
+                    notes.append(f"Undo failed: {e}")
+            return True, notes
+        self._delegate_report_dialog(
+            "Assistant GM: delegate all", lines,
+            _undo_all if undos else None,
+            ("Undo All restores the club to before the delegate ran "
+             "(blockers will show again). Drafts/inbox decisions in "
+             "the batch cannot be undone." if undos else
+             "Nothing in this batch can be undone."),
+            parent=parent, undo_label="Undo All")
+        return reports
+
+    def _delegate_confirm(self, b, plan, parent=None):
+        from PySide6.QtWidgets import QMessageBox
+        box = QMessageBox(parent or self)
+        box.setWindowTitle("Delegate to Assistant GM")
+        box.setText(str(b.get("title") or "Blocker"))
+        box.setInformativeText(
+            plan["plan"] + "\n\nThe Assistant GM will report exactly "
+            "what was done. Continue?")
+        box.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        box.setDefaultButton(QMessageBox.No)
+        return _modal.exec_dialog(box, "delegate_confirm") == QMessageBox.Yes
+
+    def _delegate_report_dialog(self, title, lines, undo, undo_note,
+                                parent=None, undo_label="Undo"):
+        """The report is the point: what was done, in plain language,
+        with Undo right there when feasible. Never a silent close."""
+        from PySide6.QtWidgets import QDialog, QScrollArea, QWidget
+        dlg = QDialog(parent or self)
+        dlg.setWindowTitle(title)
+        dlg.setMinimumWidth(560)
+        layout = QVBoxLayout(dlg)
+        head = QLabel(title)
+        head.setObjectName("dialog-title")
+        layout.addWidget(head)
+        body = QLabel("\n".join(f"• {ln}" if not ln.startswith("==")
+                                 else ln for ln in (lines or []))
+                      or "Nothing was done.")
+        body.setObjectName("blocker-detail")
+        body.setWordWrap(True)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        holder = QWidget()
+        hl = QVBoxLayout(holder)
+        hl.addWidget(body)
+        hl.addStretch()
+        scroll.setWidget(holder)
+        layout.addWidget(scroll, 1)
+        if undo_note:
+            note = QLabel(undo_note)
+            note.setObjectName("blocker-detail")
+            note.setWordWrap(True)
+            layout.addWidget(note)
+        row = QHBoxLayout()
+        if undo is not None:
+            undo_btn = QPushButton(undo_label)
+            undo_btn.setObjectName("secondary-btn")
+            def _do_undo(_=False, u=undo, d=dlg):
+                try:
+                    _ok, notes = u()
+                except Exception as e:
+                    _ok, notes = False, [f"Undo failed: {e}"]
+                d.accept()
+                self._after_delegate()
+                self._delegate_report_dialog(
+                    "Assistant GM: undone", notes, None, "",
+                    parent=parent)
+            undo_btn.clicked.connect(_do_undo)
+            row.addWidget(undo_btn)
+        close = QPushButton("Close")
+        close.setObjectName("primary-btn")
+        close.clicked.connect(dlg.accept)
+        row.addWidget(close)
+        layout.addLayout(row)
+        _modal.exec_dialog(dlg, "delegate_report")
+        return dlg
+
+    def _after_delegate(self):
+        try:
+            self._refresh_memo = {"sched": {}}
+        except Exception:
+            pass
+        try:
+            self.refresh()
+        except Exception:
+            _log.debug("suppressed in _after_delegate", exc_info=True)
 
     def _blocker_maybe_open_recall_picker(self):
         """Offer the AHL recall picker when the club can't dress 18+2."""

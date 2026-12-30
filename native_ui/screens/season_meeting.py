@@ -15,7 +15,7 @@ import random
 
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QScrollArea, QFrame,
+    QScrollArea, QFrame, QSizePolicy,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt
@@ -60,73 +60,227 @@ class SeasonMeetingScreen(BaseScreen):
     # ------------------------------------------------------------------
     # layout
     # ------------------------------------------------------------------
+    # Below this screen width the context rail folds away on its own
+    # so the meeting (and its input) keeps the whole width.
+    _RAIL_AUTO_COLLAPSE_W = 1050
+    _STAGE_LABELS = {
+        "opening": "Opening", "expectations": "Expectations",
+        "rookies": "Rookies", "tactics": "Tactical identity",
+        "lines": "Lineup card", "tactics_own": "Systems",
+        "deployer": "Roles", "closing": "The agreement",
+        "done": "Sealed",
+    }
+
     def _build_body(self):
         self.team = self._user_team()
         self._load_draft()
+        self._rail_user_set = False
+        self._rail_collapsed = False
 
-        # Header
+        # Meeting-first layout (Caleb 2026-12-29: the old stack put
+        # the watch-list / room-state / division-rivals tables
+        # full-width above the conversation, ~410px of tables, and
+        # the prompt + option buttons fell off the bottom of a
+        # laptop screen). Now: the meeting is the large centre
+        # column; club context is a narrow, collapsible side rail
+        # with compact one-line rows in its own scroll area. The
+        # transcript is the only flexible-height element, so the
+        # prompt and every option button are always fully on
+        # screen -- input is never the thing that gets clipped.
+        body = QHBoxLayout()
+        body.setSpacing(10)
+        self._layout.addLayout(body, 1)
+
+        centre = QFrame()
+        centre.setObjectName("panel")
+        try:
+            from .base import team_accent
+            accent = team_accent(self.game)
+        except Exception:
+            accent = TOKENS["accent"]
+        centre.setStyleSheet(
+            f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
+        centre.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        col = QVBoxLayout(centre)
+        col.setContentsMargins(16, 12, 16, 14)
+        col.setSpacing(8)
+        body.addWidget(centre, 1)
+        self._centre = centre
+
+        # Header row: title + stage step + context-rail toggle.
+        head_row = QHBoxLayout()
+        head_row.setSpacing(10)
         header = QLabel("SEASON MEETING")
         style_text(header, "gold", 20, 800, extra="letter-spacing: 2px;")
-        self._layout.addWidget(header)
+        head_row.addWidget(header)
+        self._step_lbl = QLabel("")
+        style_text(self._step_lbl, "muted", 12, 700)
+        head_row.addWidget(self._step_lbl, 0, Qt.AlignVCenter)
+        head_row.addStretch()
+        self._context_toggle = QPushButton("Club context ▸")
+        self._context_toggle.setObjectName("chip-btn")
+        self._context_toggle.setToolTip(
+            "Show or hide the watch list, room state and division "
+            "rivals beside the meeting.")
+        self._context_toggle.clicked.connect(
+            lambda: self._set_rail_collapsed(
+                not self._rail_collapsed, user=True))
+        head_row.addWidget(self._context_toggle, 0, Qt.AlignVCenter)
+        col.addLayout(head_row)
 
         sub = QLabel("Sit down with your head coach and agree on the season.")
         style_text(sub, "muted", 13)
         sub.setWordWrap(True)
-        self._layout.addWidget(sub)
+        col.addWidget(sub)
         # Coach ambition / style / tendency / youth / mood chips
         # (Tk header parity; _personality_chips had no native
         # consumer, so the meeting hid who you were negotiating with).
         self._chips_lbl = QLabel("")
         self._chips_lbl.setWordWrap(True)
         style_text(self._chips_lbl, "accent_light", 12, 700)
-        self._layout.addWidget(self._chips_lbl)
+        col.addWidget(self._chips_lbl)
         self._render_chips()
+        # Agreement-so-far strip: fills the early meeting (few
+        # transcript lines) with the decisions already made instead
+        # of void, and keeps them visible at every later beat.
+        self._summary_lbl = QLabel("")
+        self._summary_lbl.setWordWrap(True)
+        self._summary_lbl.setMaximumWidth(1024)
+        style_text(self._summary_lbl, "muted", 12, 600,
+                   extra="padding: 2px 0;")
+        col.addWidget(self._summary_lbl)
 
-        # Lane E density: club context for the decisions ahead
-        # (snapshot / top players / division), real data via base.
-        try:
-            from .base import empty_state_panels
-            self._layout.addWidget(empty_state_panels(
-                self.game, "The club you're setting expectations for:"))
-        except Exception:
-            pass
-
-        # Transcript (scrollable)
+        # Transcript (scrollable, flexible): grows with the window
+        # and shrinks first when height is tight.
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
-        # Cap the transcript: uncapped, the opening screen was a
-        # coach line, 450px of void, then the prompt/button pinned
-        # to the bottom (footage). Options sit near the content;
-        # the transcript scrolls as the meeting grows.
-        scroll.setMinimumHeight(170)
-        scroll.setMaximumHeight(380)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setMinimumHeight(110)
+        self._transcript_scroll = scroll
         self._transcript_inner = QWidget()
         self._transcript_layout = QVBoxLayout(self._transcript_inner)
+        self._transcript_layout.setContentsMargins(2, 4, 8, 4)
         self._transcript_layout.setSpacing(8)
+        # Stretch FIRST: conversation anchors to the bottom of its
+        # area, just above the prompt (chat-style), instead of a
+        # few lines at the top and a void under them.
         self._transcript_layout.addStretch()
         scroll.setWidget(self._transcript_inner)
-        self._layout.addWidget(scroll, 1)
+        col.addWidget(scroll, 1)
 
-        # Prompt
+        # Prompt + options: plain layout, no height cap and no
+        # scroll area -- at most four options, always fully shown.
         self._prompt_label = QLabel("")
         self._prompt_label.setWordWrap(True)
-        style_text(self._prompt_label, "text", 14, 700, extra="padding: 8px 0;")
-        self._layout.addWidget(self._prompt_label)
+        self._prompt_label.setMaximumWidth(1024)
+        style_text(self._prompt_label, "text", 14, 700,
+                   extra="padding: 6px 0 2px 0;")
+        col.addWidget(self._prompt_label)
 
-        # Options
-        opt_scroll = QScrollArea()
-        opt_scroll.setWidgetResizable(True)
-        opt_scroll.setFrameShape(QFrame.NoFrame)
-        opt_scroll.setMaximumHeight(220)
         self._options_inner = QWidget()
         self._options_layout = QVBoxLayout(self._options_inner)
+        self._options_layout.setContentsMargins(0, 0, 0, 0)
         self._options_layout.setSpacing(6)
-        opt_scroll.setWidget(self._options_inner)
-        self._layout.addWidget(opt_scroll)
+        # Input stays a readable measure, not a 1,240px blue bar.
+        self._options_inner.setMaximumWidth(1024)
+        self._options_inner.setSizePolicy(
+            QSizePolicy.Expanding, QSizePolicy.Preferred)
+        col.addWidget(self._options_inner)
+
+        # Side rail: watch list / room state / division rivals,
+        # smaller and secondary. Its own scroll area means a long
+        # watch list can never push the meeting's input off screen.
+        self._rail = self._build_context_rail(accent)
+        body.addWidget(self._rail, 0)
+        self._set_rail_collapsed(False)
 
         # Initialize
         self._init_meeting()
+
+    def _build_context_rail(self, accent):
+        """Compact club-context rail from the same real data the
+        old full-width tables used (base.context_panels), rendered
+        as one-line rows instead of 58px people-rows."""
+        rail = QFrame()
+        rail.setObjectName("panel")
+        rail.setFixedWidth(300)
+        outer = QVBoxLayout(rail)
+        outer.setContentsMargins(12, 10, 8, 10)
+        outer.setSpacing(6)
+        title = QLabel("CLUB CONTEXT")
+        title.setObjectName("panel-title")
+        outer.addWidget(title)
+        note = QLabel("The club you're setting expectations for.")
+        note.setWordWrap(True)
+        style_text(note, "muted", 12)
+        outer.addWidget(note)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        lay = QVBoxLayout(inner)
+        lay.setContentsMargins(0, 2, 6, 2)
+        lay.setSpacing(14)
+        try:
+            from .base import context_panels
+            spec = context_panels(self.game)
+        except Exception:
+            spec = []
+        for panel_title, rows in spec:
+            head = QLabel(str(panel_title).upper())
+            head.setObjectName("panel-title")
+            style_text(head, accent, 11, 800,
+                       extra="letter-spacing: 1.5px;")
+            lay.addWidget(head)
+            for row in rows or [("—", "")]:
+                if isinstance(row, (tuple, list)):
+                    left, right = (list(row) + [""])[:2]
+                else:
+                    left, right = row, ""
+                if hasattr(left, "full_name"):
+                    left = left.full_name
+                h = QHBoxLayout()
+                h.setSpacing(8)
+                ll = QLabel(str(left))
+                ll.setObjectName("panel-row")
+                ll.setWordWrap(True)
+                ll.setMinimumWidth(0)
+                h.addWidget(ll, 1)
+                if str(right) != "":
+                    rl = QLabel(str(right))
+                    rl.setObjectName("panel-row-b")
+                    rl.setWordWrap(True)
+                    rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    h.addWidget(rl)
+                lay.addLayout(h)
+        lay.addStretch()
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+        return rail
+
+    def _set_rail_collapsed(self, collapsed, user=False):
+        if user:
+            self._rail_user_set = True
+        self._rail_collapsed = bool(collapsed)
+        rail = getattr(self, "_rail", None)
+        if rail is not None:
+            rail.setVisible(not self._rail_collapsed)
+        toggle = getattr(self, "_context_toggle", None)
+        if toggle is not None:
+            toggle.setText("Club context ▸" if self._rail_collapsed
+                           else "Club context ▾")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Narrow window: fold the rail away (unless the GM has
+        # explicitly toggled it) so the meeting keeps full width.
+        if not getattr(self, "_rail_user_set", False):
+            want = event.size().width() < self._RAIL_AUTO_COLLAPSE_W
+            if want != getattr(self, "_rail_collapsed", False):
+                self._set_rail_collapsed(want)
 
     def _init_meeting(self):
         """Set up team/coach and start or resume the conversation."""
@@ -234,8 +388,9 @@ class SeasonMeetingScreen(BaseScreen):
     def _render_transcript(self):
         if not self._transcript_layout:
             return
-        # Clear (keep stretch at end)
-        clear_layout(self._transcript_layout, keep_stretch=True)
+        # Clear, then re-add the top stretch (bottom-anchored).
+        clear_layout(self._transcript_layout)
+        self._transcript_layout.addStretch()
 
         coach_name = safe_call(lambda: self._coach_name(), "Coach", context="season_meeting/_render_transcript")
         for entry in self.draft.get("log", []):
@@ -255,10 +410,15 @@ class SeasonMeetingScreen(BaseScreen):
                 lbl.setText(f'<i style="color:{color};">{text}</i>')
             lbl.setTextFormat(Qt.RichText)
             lbl.setWordWrap(True)
-            style_text(lbl, "text", 13, None, extra="padding: 4px 0;")
-            # Insert before stretch
-            self._transcript_layout.insertWidget(
-                self._transcript_layout.count() - 1, lbl)
+            lbl.setMaximumWidth(1024)
+            style_text(lbl, "text", 14, None, extra="padding: 4px 0;")
+            self._transcript_layout.addWidget(lbl)
+        # Latest line in view as the meeting grows.
+        scroll = getattr(self, "_transcript_scroll", None)
+        if scroll is not None:
+            from PySide6.QtCore import QTimer
+            bar = scroll.verticalScrollBar()
+            QTimer.singleShot(0, lambda: bar.setValue(bar.maximum()))
 
     def _coach_name(self):
         try:
@@ -271,6 +431,16 @@ class SeasonMeetingScreen(BaseScreen):
 
     def _render_stage(self):
         stage = self.draft.get("stage", "opening")
+        step = getattr(self, "_step_lbl", None)
+        if step is not None:
+            beats = [s for s in self.STAGES if s != "done"]
+            if stage in beats:
+                step.setText(
+                    f"Step {beats.index(stage) + 1} of {len(beats)}"
+                    f" · {self._STAGE_LABELS.get(stage, stage)}")
+            else:
+                step.setText(self._STAGE_LABELS.get(stage, ""))
+        self._render_summary()
         if stage == "done":
             self._render_done()
             return
@@ -281,6 +451,28 @@ class SeasonMeetingScreen(BaseScreen):
             # Unknown stage: fail forward to closing
             self._advance_to("closing")
 
+    def _render_summary(self):
+        lbl = getattr(self, "_summary_lbl", None)
+        if lbl is None:
+            return
+        ch = self.draft.get("choices", {}) or {}
+        names = {
+            "expectation": "Expectation", "rookie_stance": "Rookies",
+            "tactical_approach": "Identity",
+            "lines_owner": "Lineup card",
+            "tactics_owner": "Systems",
+        }
+        bits = []
+        assessed = self.draft.get("coach_assessment")
+        if assessed:
+            bits.append(f"Coach's read: {str(assessed).replace('_', ' ')}")
+        for key, label in names.items():
+            if ch.get(key):
+                bits.append(
+                    f"{label}: {str(ch[key]).replace('_', ' ')}")
+        lbl.setText("   ·   ".join(bits))
+        lbl.setVisible(bool(bits))
+
     def _clear_options(self):
         if not self._options_layout:
             return
@@ -289,9 +481,17 @@ class SeasonMeetingScreen(BaseScreen):
     def _option_button(self, label, callback):
         btn = QPushButton(label)
         btn.setObjectName("primary-btn")
+        btn.setMinimumHeight(42)
         style_text(btn, None, None, None, extra="text-align: left; padding: 10px 14px;")
-        btn.clicked.connect(callback)
+        # clicked(checked) must not reach the callback: stage
+        # lambdas capture their key as a default arg
+        # (lambda r=rung: ...), and the signal's False overwrote
+        # it -- every meeting choice recorded False ("Season
+        # expectation: False" on the closing screen, filmed
+        # 2026-12-29).
+        btn.clicked.connect(lambda _checked=False, cb=callback: cb())
         self._options_layout.addWidget(btn)
+        return btn
 
     def _set_prompt(self, text):
         if self._prompt_label:

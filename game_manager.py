@@ -4151,26 +4151,23 @@ NHL League Office""",
                                 f"You hold {len(_upicks)} pick"
                                 f"{'s' if len(_upicks) != 1 else ''} in the "
                                 f"{getattr(_sess, 'year', '')} NHL Entry Draft "
-                                f"(first: #{_upicks[0]} overall). Your picks "
-                                f"are never auto-drafted -- make them in the "
-                                f"war room or Sim Pick via your head scout."),
+                                f"(first: #{_upicks[0]} overall). Make them "
+                                f"in the war room, Sim Pick via your head "
+                                f"scout, or delegate the draft to your "
+                                f"Assistant GM (your queue is honoured "
+                                f"first). Picks are never made for you "
+                                f"without that explicit delegate."),
                             'action_id': 'entry_draft',
                             'action_label': 'Open Draft War Room',
                         }
-                        # Headless sims have no user to make picks: auto-draft
-                        # the parked session via each club's head-scout board
-                        # (ai_select_prospect). Real users never get this --
-                        # their picks stay parked for the war room.
-                        if getattr(self, '_headless_sim', False):
-                            _hl_sess = _sess
-                            _hl_self = self
-                            def _auto_draft_headless(_s=_hl_sess, _app=_hl_self):
-                                from draft_night import resume_entry_draft_session
-                                _lg = getattr(_app, 'league', None)
-                                resume_entry_draft_session(
-                                    _lg, _s, app=_app, force_complete=True)
-                            _ed_blocker['auto_action'] = (
-                                'Auto-draft (head scout)', _auto_draft_headless)
+                        # Delegate/headless auto_action is attached by
+                        # assistant_gm_delegate.attach_auto_actions below
+                        # (queue first, then Assistant GM recommendation;
+                        # AI clubs via the war room's sim-pick logic).
+                        # The old headless closure called
+                        # resume_entry_draft_session(force_complete=True),
+                        # a kwarg that function does not accept -- it
+                        # could only ever raise.
                         blockers.append(_ed_blocker)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
@@ -4357,6 +4354,15 @@ NHL League Office""",
             _fail_closed('inbox_decisions', _e)
         if blockers:
             _tlog('done_with_blockers')
+            # Delegate to Assistant GM: every blocker that lacks an
+            # auto_action gets its safe one (fantasy/entry draft, due
+            # inbox decisions); non-delegatable stops stay bare and the
+            # UI shows why. Same option headless sims auto-run.
+            try:
+                import assistant_gm_delegate as _agd
+                _agd.attach_auto_actions(self, blockers)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
             return ("Continue", blockers)
         # SLATE GUARANTEE, Part 2 (2026-10-02): a short season slate is a
         # hard stop -- the season cannot advance into awards/playoffs with
@@ -4425,6 +4431,11 @@ NHL League Office""",
         except Exception as _e:
             _fail_closed('pending_items', _e)
         if blockers:
+            try:
+                import assistant_gm_delegate as _agd
+                _agd.attach_auto_actions(self, blockers)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
             return ("Continue", blockers)
         # Trade deadline day: the day runs on a 30-minute game clock
         # (9:00 AM -> 3:00 PM ET). Each press advances the clock one
@@ -8774,23 +8785,25 @@ NHL League Office""",
             # without an auto_action a sub-floor user club freezes the
             # calendar permanently. Reuse the AI floor-enforcement logic
             # (same signings the AI clubs get via ai_roster_compliance).
-            if getattr(self, '_headless_sim', False):
-                _app = self
-                def _auto_floor(_t=team, _a=_app):
+            # Delegate lane: a real user gets the same option as
+            # "Delegate to Assistant GM" -- it only runs on their click,
+            # with a report and undo (assistant_gm_delegate).
+            _app = self
+            def _auto_floor(_t=team, _a=_app):
+                try:
+                    _aim = _a.ai_manager
                     try:
-                        _aim = _a.ai_manager
-                        try:
-                            _aim._league_ref = getattr(_a, 'league', None)
-                        except Exception:
-                            _log.debug("suppressed exception", exc_info=True)
-                        _n = _aim._enforce_salary_floor(
-                            _t, _a.free_agents,
-                            getattr(_a, 'current_date', None))
-                        _a.add_news(f"Auto-signed {_n} free agent(s) to "
-                                    f"reach the salary floor.")
-                    except Exception as e:
-                        _a.add_news(f"Auto floor-compliance failed: {e}")
-                _blocker['auto_action'] = ('Auto-sign to floor', _auto_floor)
+                        _aim._league_ref = getattr(_a, 'league', None)
+                    except Exception:
+                        _log.debug("suppressed exception", exc_info=True)
+                    _n = _aim._enforce_salary_floor(
+                        _t, _a.free_agents,
+                        getattr(_a, 'current_date', None))
+                    _a.add_news(f"Auto-signed {_n} free agent(s) to "
+                                f"reach the salary floor.")
+                except Exception as e:
+                    _a.add_news(f"Auto floor-compliance failed: {e}")
+            _blocker['auto_action'] = ('Auto-sign to floor', _auto_floor)
             return _blocker
 
     def _generate_weekly_email_summary(self):

@@ -1178,7 +1178,31 @@ class InboxScreen(BaseScreen):
         btn.clicked.connect(
             lambda _c=False, s=screen:
             self.main_window.show_screen(s or "hub"))
-        v.addWidget(btn, 0, Qt.AlignLeft)
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        brow.addWidget(btn)
+        # Delegate to Assistant GM on every pinned blocker row -- same
+        # engine/report/undo as the blocker dialog; disabled with the
+        # reason in the tooltip when no safe delegate exists.
+        try:
+            import assistant_gm_delegate as _agd
+            _plan = _agd.plan_for(self.game, blocker)
+        except Exception:
+            _plan = None
+        if _plan is not None:
+            dbtn = QPushButton("Delegate to Assistant GM")
+            dbtn.setCursor(Qt.PointingHandCursor)
+            dbtn.setToolTip(_plan["plan"])
+            if _plan["available"]:
+                def _delegate(_c=False, bb=blocker):
+                    self.main_window.delegate_blocker(bb, parent=self)
+                    self._reload_list()
+                dbtn.clicked.connect(_delegate)
+            else:
+                dbtn.setEnabled(False)
+            brow.addWidget(dbtn)
+        brow.addStretch()
+        v.addLayout(brow)
         return row
 
     def _reload_list(self):
