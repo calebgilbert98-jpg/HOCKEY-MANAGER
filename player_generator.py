@@ -563,9 +563,19 @@ class PlayerGenerator:
         first_name, last_name = self.get_unique_name(nationality)
         birthplace = get_random_birthplace(nationality)
         
-        # Determine position
+        # Determine position. Established batches (NHL/AHL/international)
+        # deal the org mix -- goalies ~11% (5-6 per 47-man org), not the
+        # 6% draft-class share that left classic orgs with ~3 goalies
+        # total and nobody in the AHL. Junior/college keep draft mix.
         if position is None:
-            position = get_random_position()
+            if skill_tier in ("JUNIOR_ELITE", "JUNIOR_PROSPECT", "COLLEGE"):
+                position = get_random_position()
+            else:
+                position = random.choices(
+                    [PlayerPosition.CENTER, PlayerPosition.LEFT_WING,
+                     PlayerPosition.RIGHT_WING, PlayerPosition.LEFT_DEFENSE,
+                     PlayerPosition.RIGHT_DEFENSE, PlayerPosition.GOALIE],
+                    weights=[21, 18, 18, 16, 16, 11])[0]
         
         # Determine age
         age_info = AGE_DISTRIBUTIONS[age_category]
@@ -632,8 +642,12 @@ class PlayerGenerator:
         for attr, value in base_attributes.items():
             setattr(player, attr, value)
         
-        # Get and apply archetype
-        archetype_name, archetype_data = get_archetype_for_position(position)
+        # Get and apply archetype (grade/tier-correlated: no elite
+        # Enforcer/Grinder -- see draft_generator band table)
+        archetype_name, archetype_data = get_archetype_for_position(
+            position,
+            potential=(potential_grade if age <= 23 else None),
+            elite_tier=(skill_tier == "NHL_ELITE"))
         self.apply_archetype_modifiers(player, archetype_name, archetype_data)
 
         # Apply potential modifiers
@@ -693,13 +707,21 @@ class PlayerGenerator:
         except Exception:
             pass
 
-        # Classify the true archetype from final attributes: a player IS what
-        # his attributes say, so scouting/chemistry/sim all see the real thing
+        # Dealt identity is the archetype (PD-08 residual): the old
+        # classify_player overwrite read absolute thresholds off a
+        # centred attribute card and collapsed this path to Two-Way
+        # 63-75% / Enforcer 6-8% / Grinder ~2% of forwards, whatever
+        # was dealt. Shape attributes around the dealt identity
+        # (signature up, off-signature down, aggressiveness capped
+        # below enforcer territory for non-enforcers) exactly as the
+        # database path does; the classifier stays a diagnostic.
+        player.archetype = archetype_name
+        player.intended_archetype = archetype_name
         try:
-            from player_archetypes import classify_player
-            player.archetype = classify_player(player)
+            from generation_diversity import shape_archetype
+            shape_archetype(player, archetype_name)
         except Exception:
-            player.archetype = archetype_name
+            pass
 
         # Infer traits from final attributes (Big Hitter, Speedster, etc.)
         try:
@@ -750,8 +772,12 @@ class PlayerGenerator:
             player.contract.ahl_salary = ahl_salary
         
         # Set some additional properties
-        player.shooting_tendency = random.randint(30, 70)
-        player.hitting_tendency = random.randint(30, 70)
+        # Archetype tendencies stand (shape_archetype / archetype_data
+        # dealt them); the old flat 30-70 roll wiped the identity the
+        # sim reads. Goalies carry no skater tendencies.
+        if position == PlayerPosition.GOALIE:
+            player.shooting_tendency = random.randint(5, 25)
+            player.hitting_tendency = random.randint(5, 25)
         # Career NHL games: age-plausible service time, not a dice roll.
         # A 20-year-old cannot have 800 NHL games. Young players start
         # near zero and accrue real games (see _credit_nhl_games_played);

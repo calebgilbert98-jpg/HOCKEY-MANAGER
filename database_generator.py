@@ -2212,6 +2212,13 @@ class DatabaseGenerator:
             # pool a player was generated for -- the old index split
             # leaked AHL-age veterans into the prospects bucket.
             random.shuffle(_prosp_pool)
+            # Goalie pipeline guard (PD-08 residual): the shuffle-trim
+            # cut the pool's lone prospect goalie a third of the time,
+            # leaving orgs at 4 goalies (2 NHL + 2 AHL, nobody coming).
+            # A real org carries 5-6; the prospect goalie survives the
+            # trim, skaters absorb it.
+            _prosp_pool.sort(
+                key=lambda p: p.primary_position != PlayerPosition.GOALIE)
             _prosp_want = max(0, 24 - len(_ahl_pool)) \
                 if ahl_prospects_size <= 27 else len(_prosp_pool)
             ahl_prospects = ([(p, "ahl") for p in _ahl_pool]

@@ -65,3 +65,101 @@ def test_seed_pass_single_source_no_redeal():
     seed_identity_fields(fresh)
     assert locked == [(p.base_controversy, p.ambition,
                        p.personality_blend) for p in fresh]
+
+
+def test_player_generator_dealt_identity_not_classifier():
+    """PD-08 residual: create_player overwrote the dealt archetype
+    with classify_player (Two-Way 63-75%, Enforcer 6-8%, Grinder ~2%
+    of forwards). Dealt identity must survive at modern proportions."""
+    from player_generator import PlayerGenerator
+    random.seed(42)
+    pg = PlayerGenerator()
+    fwd = [pg.create_player(
+        skill_tier="NHL_STARTER", age_category="PRIME",
+        position=random.choice([PlayerPosition.CENTER,
+                                PlayerPosition.LEFT_WING,
+                                PlayerPosition.RIGHT_WING]),
+        team_name="Free Agent") for _ in range(600)]
+    arch = Counter(p.archetype for p in fwd)
+    assert all(p.intended_archetype == p.archetype for p in fwd)
+    assert arch["Two-Way Forward"] < len(fwd) * 0.40
+    assert arch["Enforcer"] < len(fwd) * 0.04
+    assert arch["Grinder"] > len(fwd) * 0.08
+    assert arch["Sniper"] + arch["Playmaker"] > len(fwd) * 0.20
+    # Tendencies carry the identity (was a flat 30-70 wipe).
+    enf = [p for p in fwd if p.archetype == "Enforcer"]
+    if enf:
+        assert sum(p.hitting_tendency for p in enf) / len(enf) > 70
+
+
+def test_entry_archetype_grade_correlated_no_elite_enforcer():
+    """An A-grade Enforcer/Grinder must never be dealt (the #1-entry
+    Enforcer), while the low grades still carry the physical tail."""
+    from draft_generator import get_archetype_for_position
+    random.seed(9)
+    elite = Counter(get_archetype_for_position(
+        PlayerPosition.CENTER, potential=g)[0]
+        for g in ("A+", "A", "A-") for _ in range(400))
+    assert elite["Enforcer"] == 0 and elite["Grinder"] == 0
+    low = Counter(get_archetype_for_position(
+        PlayerPosition.CENTER, potential="C")[0] for _ in range(2000))
+    assert low["Enforcer"] > 0 and low["Grinder"] > low["Sniper"]
+
+
+def test_entry_board_top_is_skill_not_enforcer_or_goalie_sweep():
+    from draft_generator import generate_draft_class
+    random.seed(1000)
+    cls = generate_draft_class(336)
+    top32 = [p.archetype for p in cls[:32]]
+    assert "Enforcer" not in top32 and "Grinder" not in top32
+    assert cls[0].archetype not in ("Enforcer", "Grinder")
+    assert sum(1 for p in cls[:10]
+               if p.primary_position == PlayerPosition.GOALIE) <= 2
+
+
+def test_established_batch_goalie_depth_org_mix():
+    """Established batches deal ~11% goalies (org depth), not the 6%
+    draft share that left classic orgs with ~3 goalies total."""
+    from player_generator import PlayerGenerator
+    random.seed(5)
+    pg = PlayerGenerator()
+    pool = [pg.create_player(skill_tier="NHL_DEPTH",
+                             age_category="PRIME",
+                             team_name="Free Agent")
+            for _ in range(800)]
+    goalies = sum(1 for p in pool
+                  if p.primary_position == PlayerPosition.GOALIE)
+    assert goalies > len(pool) * 0.08
+
+
+def test_skilled_finesse_is_a_real_archetype():
+    """Draft/player generation dealt Skilled Finesse but the taxonomy
+    did not know it, so get_archetype silently reclassified it away."""
+    from player_archetypes import get_archetype, signature_composites
+    p = Player(first_name="Skill", last_name="Finesse", age=24,
+               primary_position=PlayerPosition.LEFT_WING)
+    p.archetype = "Skilled Finesse"
+    assert get_archetype(p) == "Skilled Finesse"
+    assert signature_composites(p)
+
+
+def test_classic_org_goalie_depth_and_prospects_assigned():
+    """Classic population left orgs at ~3 goalies with an empty
+    prospects bucket (the Free-Agent filter never matched rookie
+    team names). Every org now carries 5+ goalies and prospects."""
+    from database_manager import DatabaseManager
+    from game_classes import Team
+    random.seed(20261229)
+    dm = DatabaseManager()
+    database = dm.initialize_database()
+    teams = [Team(f"Team {i}", f"City {i}", "Atlantic", "Eastern")
+             for i in range(32)]
+    for t in teams:
+        t.league_name = "National Hockey League"
+    dm.populate_nhl_teams(teams, database["nhl_players"])
+    for t in teams:
+        goalies = [p for b in ("roster", "ahl_roster", "prospects")
+                   for p in (getattr(t, b, []) or [])
+                   if p.primary_position == PlayerPosition.GOALIE]
+        assert len(goalies) >= 5, (t.team_name, len(goalies))
+        assert len(t.prospects) >= 5

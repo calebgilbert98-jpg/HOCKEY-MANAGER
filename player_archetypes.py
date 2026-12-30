@@ -55,6 +55,11 @@ ARCHETYPE_FIT: Dict[str, dict] = {
         "attributes": {"determination": 84, "checking": 80, "stamina": 82, "strength": 76, "aggressiveness": 76},
         "positions": ["C", "LW", "RW"],
     },
+    "Skilled Finesse": {
+        "description": "Pure skill. Beats defenders one-on-one, lives on the highlight reel.",
+        "attributes": {"deking": 84, "puck_control": 82, "flair": 80, "skating": 80},
+        "positions": ["C", "LW", "RW"],
+    },
     "Enforcer": {
         "description": "The toughest player on the ice. Protects teammates, punishes opponents.",
         "attributes": {"toughness": 80, "strength": 78, "aggressiveness": 82, "checking": 76, "durability": 78},
@@ -132,6 +137,7 @@ ARCHETYPE_TO_ROLE_NAME = {
     "Two-Way Forward": "DEFENSIVE_FORWARD",
     "Grinder": "GRINDER",
     "Enforcer": "ENFORCER",
+    "Skilled Finesse": "PRIMARY_SCORER",
     "Offensive Defenseman": "OFFENSIVE_DEFENDER",
     "Defensive Defenseman": "SHUTDOWN_DEFENDER",
     "Two-Way Defenseman": "TWO_WAY_DEFENDER",
@@ -255,6 +261,12 @@ COMPLEMENTARITY = _sym({
     ("Enforcer", "Sniper"): 4,
     ("Enforcer", "Playmaker"): 4,
     ("Enforcer", "Grinder"): 2,
+    ("Skilled Finesse", "Playmaker"): 8,
+    ("Skilled Finesse", "Power Forward"): 6,
+    ("Skilled Finesse", "Two-Way Forward"): 4,
+    ("Skilled Finesse", "Sniper"): -2,
+    ("Skilled Finesse", "Skilled Finesse"): -4,
+    ("Skilled Finesse", "Grinder"): -2,
     # redundancy / clashes
     ("Sniper", "Sniper"): -6,
     ("Playmaker", "Playmaker"): -4,
@@ -315,6 +327,9 @@ MATCHUPS = {
     # Net-front presence beats puck-movers
     ("Power Forward", "Puck-Moving Defenseman"): 1.04,
     ("Grinder", "Offensive Defenseman"): 1.03,
+    ("Skilled Finesse", "Defensive Defenseman"): 0.92,
+    ("Skilled Finesse", "Physical Defenseman"): 0.97,
+    ("Skilled Finesse", "Offensive Defenseman"): 1.06,
 }
 
 
@@ -372,6 +387,7 @@ ARCHETYPE_TENDENCIES: Dict[str, Dict[str, float]] = {
     "Two-Way Forward":   _tend(1.0, 1.0, 1.0, 1.3, 1.0, 1.05, 0.90, 1.05, 1.00, 0.90, 0.85, 0.85, 1.05, 1.05),
     "Grinder":           _tend(0.8, 1.6, 0.9, 1.4, 0.8, 0.85, 0.70, 1.35, 1.30, 1.25, 0.90, 0.90, 0.80, 1.50),
     "Enforcer":          _tend(0.5, 2.2, 0.7, 1.0, 0.7, 0.70, 0.55, 1.30, 1.10, 1.35, 0.80, 0.95, 0.70, 1.30),
+    "Skilled Finesse":   _tend(1.3, 0.5, 1.1, 0.5, 1.5, 1.10, 1.60, 0.60, 0.90, 0.70, 0.70, 1.15, 1.05, 0.70),
     # Defense
     "Offensive Defenseman":    _tend(1.4, 0.7, 1.2, 0.8, 1.2, 1.25, 1.15, 0.70, 1.05, 0.50, 1.60, 1.12, 1.35, 0.80),
     "Defensive Defenseman":    _tend(0.6, 1.4, 0.8, 1.8, 0.7, 0.85, 0.60, 1.30, 0.85, 0.70, 0.55, 0.80, 0.80, 0.90),
@@ -447,6 +463,9 @@ SHOT_LOCATION_TILT: Dict[str, Dict[str, float]] = {
     "Grinder":           {"crease": 1.60, "low_slot": 1.25,
                           "left_wing": 1.25, "right_wing": 1.25,
                           "high_slot": 0.80, "point": 0.70},
+    "Skilled Finesse":   {"left_circle": 1.30, "right_circle": 1.30,
+                          "low_slot": 1.25, "high_slot": 1.10,
+                          "point": 0.45, "crease": 0.75},
     "Enforcer":          {"crease": 1.80, "low_slot": 1.20,
                           "high_slot": 0.70, "point": 0.60},
     "Offensive Defenseman":   {"point": 1.50, "high_slot": 1.35,
@@ -519,6 +538,7 @@ ARCHETYPE_STRENGTHS = {
     "Two-Way Forward": "Positioning, stick detail, matchup reliability.",
     "Grinder": "Forechecking, board battles, wearing opponents down.",
     "Enforcer": "Intimidation, protection, momentum-shifting physicality.",
+    "Skilled Finesse": "One-on-one skill, puck control, highlight-reel creativity.",
     "Offensive Defenseman": "Point shots, power-play QB, joining the rush.",
     "Defensive Defenseman": "Gap control, shot blocking, clearing the crease.",
     "Two-Way Defenseman": "Balanced minutes, smart pinches, reliability.",
@@ -543,6 +563,7 @@ ARCHETYPE_SIGNATURE_COMPOSITES = {
     "Two-Way Forward": ["defensive_play"],
     "Grinder": ["puck_retrieval", "physicality"],
     "Enforcer": ["physicality"],
+    "Skilled Finesse": ["chance_creation"],
     "Depth Forward": ["physicality"],
     # Defense
     "Offensive Defenseman": ["chance_creation"],

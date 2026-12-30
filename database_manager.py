@@ -197,16 +197,32 @@ class DatabaseManager:
                     target_team.remove_player(lowest_player)
                     target_team.add_player(lowest_player, "ahl")
         
-        # Add prospects to teams
-        for team in teams:
-            # Each team gets 8-12 prospects
-            prospect_count = random.randint(8, 12)
-            available_prospects = [p for p in self.prospects if p.team_name == "Free Agent"]
-            
-            for _ in range(min(prospect_count, len(available_prospects))):
-                prospect = available_prospects.pop(0)
-                prospect.team_name = team.team_name
-                team.add_player(prospect, "prospects")
+        # Add prospects to teams. PD-08 residual: this filtered on
+        # team_name == "Free Agent", but rookie generation stamps a
+        # junior/college team name -- so NO prospect was ever assigned
+        # and every classic-path org had an empty prospects bucket
+        # (part of the ~3-goalies/org depth hole). Deal the pool out
+        # snake-style, goalie prospects first so every org carries a
+        # goalie in the pipeline, then skaters by overall.
+        _team_names = {t.team_name for t in teams}
+        _pool = [p for p in self.prospects
+                 if p.team_name not in _team_names]
+        _goalie_prospects = sorted(
+            (p for p in _pool
+             if p.primary_position == PlayerPosition.GOALIE),
+            key=lambda p: p.overall_rating(), reverse=True)
+        _skater_prospects = sorted(
+            (p for p in _pool
+             if p.primary_position != PlayerPosition.GOALIE),
+            key=lambda p: p.overall_rating(), reverse=True)
+        for _i, _p in enumerate(_goalie_prospects):
+            teams[_i % len(teams)].add_player(_p, "prospects")
+        for _i, _p in enumerate(_skater_prospects):
+            _round = _i // len(teams)
+            _idx = _i % len(teams)
+            if _round % 2:
+                _idx = len(teams) - 1 - _idx
+            teams[_idx].add_player(_p, "prospects")
         
         # AHL assignments get minor-league deals: regenerate them as
         # AHL_VETERAN contracts (they held placeholder NHL deals from the
@@ -318,6 +334,28 @@ class DatabaseManager:
                         if not hasattr(team, 'ahl_roster') or team.ahl_roster is None:
                             team.ahl_roster = []
                         team.ahl_roster.append(worst)
+        # Goalie depth guarantee (PD-08 residual): classic orgs carried
+        # ~3 goalies total (2 NHL + ~1 other, nobody in the AHL), so
+        # one injury meant dressing a skater. A real org carries 5-6
+        # under contract (2 NHL, 2 AHL, 1-2 pipeline). Top every org
+        # up to 5 with AHL-tier goalies on minor-league deals.
+        for team in teams:
+            def _org_goalies(t=team):
+                return [p for b in ("roster", "ahl_roster", "prospects")
+                        for p in (getattr(t, b, []) or []) if _is_g(p)]
+            _guard = 0
+            while len(_org_goalies()) < 5 and _guard < 5:
+                _guard += 1
+                try:
+                    _depth_g = _gen.create_player(
+                        skill_tier="AHL_VETERAN",
+                        age_category=random.choice(["YOUNG", "PRIME"]),
+                        position=PlayerPosition.GOALIE,
+                        team_name=team.team_name)
+                except Exception:
+                    break
+                team.add_player(_depth_g, "ahl")
+                self.all_players[_depth_g.id] = _depth_g
         self._print_roster_summary(teams)
     
     def populate_ahl_teams(self, ahl_teams: List[Team]) -> None:

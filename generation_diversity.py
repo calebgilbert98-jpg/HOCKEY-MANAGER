@@ -9,6 +9,16 @@ proportions (skill present, enforcers rare) -- shapes attributes
 around it zero-sum-ish (signature up, off-signature down, overall
 centre preserved), then deals the existing personality blend and
 ambition. Identity is dealt once; old saves keep theirs.
+
+Residual pass (2026-12-29): player_generator still overwrote the
+dealt identity with classify_player's absolute thresholds (Two-Way
+63-75% of forwards, Enforcer 6-8% vs 1% dealt, Grinder ~2%), the
+entry board dealt archetype independent of potential grade (an A-
+Enforcer/Grinder could rank #1-4, goalies swept the top 3), and
+established-pool batches dealt goalies at the 6% draft share
+(~3/org classic path). Dealt identity now wins on every path,
+entry archetype is grade-correlated, and the consensus ranking
+carries a position/archetype prior.
 """
 from __future__ import annotations
 import random
@@ -16,9 +26,9 @@ import random
 # Modern NHL proportions, not uniform dice. A 23-man roster carries
 # maybe one true enforcer-type; skill archetypes are the top six.
 ARCHETYPE_WEIGHTS = {
-    "F": {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
-          "Two-Way Forward": 26, "Grinder": 22, "Enforcer": 3,
-          "Depth Forward": 3},
+    "F": {"Sniper": 16, "Playmaker": 16, "Power Forward": 12,
+          "Two-Way Forward": 24, "Grinder": 20, "Skilled Finesse": 6,
+          "Enforcer": 2, "Depth Forward": 4},
     "D": {"Offensive Defenseman": 17, "Defensive Defenseman": 20,
           "Two-Way Defenseman": 28, "Physical Defenseman": 12,
           "Puck-Moving Defenseman": 23},
@@ -51,6 +61,10 @@ _PROFILES = {
                   "offensive_awareness", "hockey_iq"]),
     "Depth Forward": (["teamwork", "work_rate", "stamina"],
                       ["flair", "deking", "shooting"]),
+    "Skilled Finesse": (["deking", "puck_control", "flair", "skating",
+                         "vision", "stickhandling"],
+                        ["checking", "bodycheck", "strength",
+                         "shot_blocking"]),
     "Offensive Defenseman": (["skating", "passing", "offensive_awareness",
                               "shooting", "vision", "puck_control", "deking"],
                              ["shot_blocking", "bodycheck", "strength"]),
@@ -83,7 +97,7 @@ _PROFILES = {
 _TENDENCIES = {
     "Sniper": (72, 38), "Playmaker": (38, 34), "Power Forward": (58, 74),
     "Two-Way Forward": (48, 52), "Grinder": (42, 78), "Enforcer": (34, 92),
-    "Depth Forward": (44, 55),
+    "Depth Forward": (44, 55), "Skilled Finesse": (52, 30),
 }
 
 

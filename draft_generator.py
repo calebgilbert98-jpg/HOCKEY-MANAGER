@@ -763,24 +763,80 @@ def get_random_potential(distribution=None) -> str:
     probabilities = list(dist.values())
     return random.choices(potentials, weights=probabilities, k=1)[0]
 
-def get_archetype_for_position(position: PlayerPosition) -> Tuple[str, dict]:
-    """Returns a random archetype appropriate for the given position."""
+def get_archetype_for_position(position: PlayerPosition,
+                               potential: Optional[str] = None,
+                               elite_tier: bool = False) -> Tuple[str, dict]:
+    """Returns a random archetype appropriate for the given position.
+
+    Grade-correlated (PD-08 residual): archetype was dealt independent
+    of potential, so an A- Enforcer/Grinder or B+ shutdown D could sit
+    at #1-4 on the entry board and skill was only ~18% of the top 32.
+    Real top picks are skill/two-way/power types; enforcer and pure
+    grinder/shutdown identities are late-round projections. Elite
+    grades therefore deal no Enforcer/Grinder at all, high grades
+    almost none, and the low grades carry the physical tail so the
+    whole-class mix stays modern. elite_tier is the established-pool
+    equivalent (an NHL_ELITE enforcer is a contradiction)."""
     if position in [PlayerPosition.CENTER, PlayerPosition.LEFT_WING, PlayerPosition.RIGHT_WING]:
         category = "FORWARDS"
     elif position in [PlayerPosition.LEFT_DEFENSE, PlayerPosition.RIGHT_DEFENSE, PlayerPosition.DEFENSE]:
         category = "DEFENSEMEN"
     else:  # Goalie
         category = "GOALIES"
-        
-    # Modern proportions (PD-08): uniform dice dealt Enforcer to 1/7
-    # of forward prospects; real drafts take a handful league-wide.
-    _W = {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
-          "Two-Way Forward": 24, "Grinder": 20, "Skilled Finesse": 9,
-          "Enforcer": 1, "Offensive Defenseman": 17,
-          "Defensive Defenseman": 20, "Two-Way Defenseman": 28,
-          "Physical Defenseman": 12, "Puck-Moving Defenseman": 23,
-          "Butterfly Goalie": 44, "Hybrid Goalie": 30,
-          "Athletic Goalie": 15, "Puck-Handling Goalie": 11}
+
+    grade = str(potential or "").strip().upper()
+    if elite_tier or grade in ("A+", "A", "A-"):
+        band = "elite"
+    elif grade in ("B+", "B"):
+        band = "high"
+    elif grade in ("B-", "C+"):
+        band = "mid"
+    elif grade:
+        band = "low"
+    else:
+        band = "base"
+    _BANDS = {
+        "FORWARDS": {
+            "elite": {"Sniper": 26, "Playmaker": 26, "Power Forward": 16,
+                      "Two-Way Forward": 20, "Skilled Finesse": 12,
+                      "Grinder": 0, "Enforcer": 0},
+            "high": {"Sniper": 20, "Playmaker": 20, "Power Forward": 14,
+                     "Two-Way Forward": 25, "Skilled Finesse": 9,
+                     "Grinder": 12, "Enforcer": 0},
+            "mid": {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
+                    "Two-Way Forward": 24, "Skilled Finesse": 8,
+                    "Grinder": 21, "Enforcer": 1},
+            "low": {"Sniper": 13, "Playmaker": 13, "Power Forward": 11,
+                    "Two-Way Forward": 24, "Skilled Finesse": 7,
+                    "Grinder": 30, "Enforcer": 2},
+            "base": {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
+                     "Two-Way Forward": 24, "Skilled Finesse": 9,
+                     "Grinder": 20, "Enforcer": 1},
+        },
+        "DEFENSEMEN": {
+            "elite": {"Offensive Defenseman": 24, "Defensive Defenseman": 8,
+                      "Two-Way Defenseman": 30, "Physical Defenseman": 2,
+                      "Puck-Moving Defenseman": 36},
+            "high": {"Offensive Defenseman": 20, "Defensive Defenseman": 14,
+                     "Two-Way Defenseman": 28, "Physical Defenseman": 6,
+                     "Puck-Moving Defenseman": 32},
+            "mid": {"Offensive Defenseman": 17, "Defensive Defenseman": 20,
+                    "Two-Way Defenseman": 28, "Physical Defenseman": 12,
+                    "Puck-Moving Defenseman": 23},
+            "low": {"Offensive Defenseman": 12, "Defensive Defenseman": 26,
+                    "Two-Way Defenseman": 26, "Physical Defenseman": 16,
+                    "Puck-Moving Defenseman": 20},
+            "base": {"Offensive Defenseman": 17, "Defensive Defenseman": 20,
+                     "Two-Way Defenseman": 28, "Physical Defenseman": 12,
+                     "Puck-Moving Defenseman": 23},
+        },
+        "GOALIES": {
+            band: {"Butterfly Goalie": 44, "Hybrid Goalie": 30,
+                   "Athletic Goalie": 15, "Puck-Handling Goalie": 11}
+            for band in ("elite", "high", "mid", "low", "base")
+        },
+    }
+    _W = _BANDS[category][band]
     _names = list(ARCHETYPES[category].keys())
     archetype_name = random.choices(
         _names, weights=[_W.get(n, 5) for n in _names])[0]
@@ -818,7 +874,25 @@ def calculate_draft_ranking(player: Player) -> float:
 
     # Calculate ranking score with some randomness
     ranking_score = (current_rating * 0.7) + (potential_value * 0.3)
-    
+
+    # Consensus prior (PD-08 residual): the board was position- and
+    # archetype-blind, so goalies (whose overall gauge runs hot at
+    # prospect age) swept a fresh board's top 3 and an Enforcer sat
+    # in the top 32. Real consensus discounts goalies and pure
+    # physical/shutdown projections at the top and pays a premium
+    # for skill -- the same player, ranked where scouts rank him.
+    _arch = str(getattr(player, "archetype", "") or "")
+    _pos = getattr(getattr(player, "primary_position", None), "value", "")
+    if _pos == "G":
+        ranking_score -= 4.0
+    ranking_score += {
+        "Sniper": 1.5, "Playmaker": 1.5, "Skilled Finesse": 1.0,
+        "Power Forward": 0.5, "Offensive Defenseman": 0.5,
+        "Puck-Moving Defenseman": 0.5,
+        "Grinder": -3.5, "Enforcer": -7.0,
+        "Defensive Defenseman": -2.5, "Physical Defenseman": -3.5,
+    }.get(_arch, 0.0)
+
     # Add some randomness to simulate scouting variance
     ranking_score += random.uniform(-5, 5)
     
@@ -1073,7 +1147,8 @@ def create_prospect(age: int = 18,
         potential = get_random_potential(potential_distribution)
     
     # Get an appropriate archetype for the position
-    archetype_name, archetype_data = get_archetype_for_position(position)
+    archetype_name, archetype_data = get_archetype_for_position(
+        position, potential=potential)
     
     # Create the player with basic info
     player = Player(
@@ -1249,6 +1324,7 @@ def create_prospect(age: int = 18,
     # tilt (if any) gives this draft class its own character.
     try:
         player.archetype = archetype_name
+        player.intended_archetype = archetype_name
     except Exception:
         pass
     try:
