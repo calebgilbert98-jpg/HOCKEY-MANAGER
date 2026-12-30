@@ -104,6 +104,17 @@ jobs:
           cd dist
           Compress-Archive -Path PuckDynasty -DestinationPath "PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip"
 
+      - name: Build update payload + manifest
+        run: python packaging/make_update_manifest.py ${{ steps.version.outputs.APP_VERSION }}
+
+      - name: Build polished installer (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          python packaging/make_wizard_images.py
+          ISCC /DAppVersion=${{ steps.version.outputs.APP_VERSION }} packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Validate bundle
         # Catches the v0.26.25-28 missing-modules bug BEFORE any release is cut.
         # If this step fails, the workflow stops: no upload, no release, no Discord post.
@@ -255,7 +266,11 @@ jobs:
           body: |
             Native Qt build (Steam target). No browser, no extensions.
             Direct Python calls -- no HTTP overhead.
-          files: dist/PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip
+          files: |
+            dist/Puck-Dynasty-Setup-v${{ steps.version.outputs.APP_VERSION }}.exe
+            dist/PuckDynasty-v${{ steps.version.outputs.APP_VERSION }}-update.zip
+            dist/update.json
+            dist/PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip
           draft: false
           prerelease: false
 
