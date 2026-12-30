@@ -18,8 +18,29 @@ import logging.handlers
 # elsewhere must not scatter them).
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, _APP_DIR)
+# Self-update helper mode: temp copy of the exe swaps the install
+# after this process exits (see native_ui/updater.py). No UI/engine.
+if len(sys.argv) > 1 and sys.argv[1] in ("--apply-update", "--rollback"):
+    from native_ui.updater import cli as _updater_cli
+    sys.exit(_updater_cli(sys.argv) or 0)
 try:
-    os.chdir(_APP_DIR)
+    if getattr(sys, "frozen", False):
+        # Installed build: careers/settings live in
+        # %LOCALAPPDATA%\PuckDynasty, outside the install dir, so
+        # in-app updates/reinstalls never touch them (Steam-style).
+        from native_ui.updater import user_data_dir as _udd
+        _data = _udd()
+        os.makedirs(_data, exist_ok=True)
+        # One-time migration of pre-installer saves/settings.
+        import shutil as _sh
+        for _name in ("saves", "settings.json"):
+            _src = os.path.join(os.path.dirname(sys.executable), _name)
+            _dst = os.path.join(_data, _name)
+            if os.path.exists(_src) and not os.path.exists(_dst):
+                (_sh.copytree if os.path.isdir(_src) else _sh.copy2)(_src, _dst)
+        os.chdir(_data)
+    else:
+        os.chdir(_APP_DIR)
 except Exception:
     pass
 
@@ -263,6 +284,11 @@ def main():
         print(f"(ImportError: {e})")
         print("=" * 70)
         sys.exit(1)
+    try:  # background update check; never blocks launch
+        from native_ui.update_dialog import schedule_update_check
+        schedule_update_check(app)
+    except Exception:
+        pass
     sys.exit(run_fn(game=game, app=app, splash=splash))
 
 
