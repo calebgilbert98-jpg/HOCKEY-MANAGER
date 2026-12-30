@@ -286,7 +286,24 @@ class SeasonMeetingScreen(BaseScreen):
                         f" color: {hue}; text-decoration: underline; }}")
                     btn.clicked.connect(
                         lambda _c=False, p=player: self._open_player(p))
-                    h.addWidget(btn, 1)
+                    name_col = QVBoxLayout()
+                    name_col.setContentsMargins(0, 0, 0, 0)
+                    name_col.setSpacing(2)
+                    name_col.addWidget(btn)
+                    if ovr:
+                        ramp_bar = (TOKENS["gold"] if ovr >= 85 else
+                                    TOKENS["good"] if ovr >= 75 else
+                                    TOKENS["text_strong"] if ovr >= 60
+                                    else TOKENS["danger"])
+                        bar = QFrame()
+                        bar.setObjectName("watch-ovr-bar")
+                        bar.setFixedHeight(4)
+                        bar.setFixedWidth(max(24, min(120, ovr)))
+                        bar.setStyleSheet(
+                            f"background: {ramp_bar};"
+                            " border-radius: 2px;")
+                        name_col.addWidget(bar)
+                    h.addLayout(name_col, 1)
                     if ovr:
                         # Caleb bar ramp: red bad, white ok,
                         # green good, gold great.

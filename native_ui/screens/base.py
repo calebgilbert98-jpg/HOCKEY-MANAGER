@@ -1580,17 +1580,20 @@ def _room_rows(game):
     captains = [f"{getattr(p, 'full_name', '?')} ({p.captaincy})"
                 for p in roster
                 if str(getattr(p, "captaincy", "") or "") in ("C", "A")]
-    rows = [("Room morale", morale_text(roster[0])[0] if False else
+    rows = [("Room morale",
              ("Elated" if sum(morale) / len(morale) >= 80 else
               "Happy" if sum(morale) / len(morale) >= 60 else
-              "Content" if sum(morale) / len(morale) >= 40 else "Unhappy")),
-            ("Leadership", ", ".join(captains) or "no letters yet"),
-            ("Unavailable", ", ".join(
-                getattr(p, "full_name", "?") for p in hurt[:4])
-             or "everyone healthy")]
+              "Content" if sum(morale) / len(morale) >= 40 else "Unhappy"))]
+    # Player objects (not name strings) so every name renders as a
+    # clickable button to the player card (Caleb 2026-12-29).
+    letters = [p for p in roster
+               if str(getattr(p, "captaincy", "") or "") in ("C", "A")]
+    rows += [(p, f"letter {p.captaincy}") for p in letters] or \
+        [("Leadership", "no letters yet")]
+    rows += [(p, "unavailable") for p in hurt[:4]] or \
+        [("Unavailable", "everyone healthy")]
     low = min(roster, key=lambda p: float(getattr(p, "morale", 70) or 70))
-    rows.append(("Watch", f"{getattr(low, 'full_name', '?')} · "
-                          f"{morale_text(low)[0]}"))
+    rows.append((low, f"watch · {morale_text(low)[0]}"))
     return rows
 
 
