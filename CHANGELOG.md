@@ -24,6 +24,53 @@ PD-06 fantasy AI pace pause remainder anchored at resume instant (fake-clock pac
 ## [0.26.81] - 2026-12-29 (native beta36)
 Sim-to-date refinements: Assistant GM delegate reuse, summary wrap.
 
+## [0.26.89] - 2026-12-29 (native, version sync)
+Version-file sync: root VERSION, native_ui/VERSION, installer.nsi,
+packaging/installer.iss and packaging/version_info.txt (incl. the
+filevers/prodvers tuple, stale at 0.26.78) all aligned at 0.26.89;
+changelog backfilled for 0.26.81-0.26.88. Verified native-v0.26.86,
+native-v0.26.87 and native-v0.26.88 are full GitHub releases with
+installer, Windows zip, update payload and update.json manifest
+(version/payload/size/sha256 matching), so the in-app updater
+(releases/latest) offers the newest build.
+
+## [0.26.88] - 2026-12-29 (native)
+Readable team-chip text on dark (readable_on_dark); lines PP1
+tab-title + menu-gating test truth.
+
+## [0.26.87] - 2026-12-29 (native)
+P7 twin merge, P8 clipping fixes, P9 day-one variance, #39 MP lobby life.
+
+## [0.26.86] - 2026-12-29 (native)
+P3/P4/P5 residuals: Team/Jersey/Offseason right voids, Media/News/
+Offer Sheets voids, Shortlist bars.
+
+## [0.26.85] - 2026-12-29 (native)
+Hub edit mode drag-drop resize persist. Chris proof gate: HOME
+pre-career hidden (duplicate chrome-visibility shadow), hub
+fantasy-pending truth + strength bars, Art Ross/injured-dressed
+test truth.
+
+## [0.26.84] - 2026-12-29 (native)
+Hub widget headers deep navy matching nav tiles. P3/P4/P5 sweep at
+beta37: preseason projected standings, filler snapshot removal,
+empty-screen fill (history/lottery/journal/discipline/offer/gm/
+inbox/news/playoffs/team-analytics).
+
+## [0.26.83] - 2026-12-29 (native beta38)
+Hub navy tiles, slate headers bright text, Customize Home Screen final.
+
+## [0.26.82] - 2026-12-29 (native beta37)
+PD-06/08/09/10/11 + hub: PD-08 residual (goalie depth, archetype
+skew, entry board), PD-09/10/11 final-proof fixes (universe
+cap/identity, composites OFF, meeting dialogue), PD-06 pause
+remainder anchored at resume instant with fake-clock pace tests,
+hub bare-bones default + muted colour family with professional
+Customize Home Screen.
+
+## [0.26.81] - 2026-12-29 (native beta36)
+Sim-to-date refinements: delegate reuse, summary wrap.
+
 ## [0.26.80] - 2026-12-29 (native beta35)
 Bundle allowlist fix (Assistant GM delegate + sim-to-date modules); meeting rail all player names clickable with OVR colour bars.
 
