@@ -110,18 +110,36 @@ class SystemsClutchScreen(BaseScreen):
             total = float(breakdown.get("total", 1.0))
         except (TypeError, ValueError):
             total = 1.0
+        # P9: before a game is played the verdict is a projection
+        # from the room's makeup, not a record -- "close games have
+        # been slipping" on day one was lying UI.
+        try:
+            _gp = int(getattr(team, "wins", 0) or 0) + int(
+                getattr(team, "losses", 0) or 0) + int(
+                getattr(team, "ot_losses", 0) or 0)
+        except Exception:
+            _gp = 0
+        _pre = _gp == 0
         # Verdict bands mirror the desktop view; the raw total never leaves.
         if total >= 1.02:
             label, tone = "Clutch edge", "green"
-            blurb = ("This room tilts tight games its way more often "
+            blurb = ("Projected from the room's makeup -- no games "
+                     "played yet." if _pre else
+                     "This room tilts tight games its way more often "
                      "than not.")
         elif total <= 0.98:
             label, tone = "Shaky late", "red"
-            blurb = ("Close games have been slipping \u2014 the room doesn't "
-                     "hold its nerve yet.")
+            blurb = ("Projected from the room's makeup -- no games "
+                     "played yet, so this is a prior, not a verdict."
+                     if _pre else
+                     "Close games have been slipping \u2014 the room "
+                     "doesn't hold its nerve yet.")
         else:
             label, tone = "Neutral", "blue"
-            blurb = "No strong lean either way; close games are coin flips."
+            blurb = ("No strong lean either way yet -- projected "
+                     "from the room's makeup." if _pre else
+                     "No strong lean either way; close games are coin "
+                     "flips.")
 
         content.addWidget(explainer_label("Your room in close games."))
 

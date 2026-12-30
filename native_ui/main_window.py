@@ -4992,6 +4992,15 @@ class MainWindow(QMainWindow):
             self.show_screen("stats", _context=("records", None))
             self._focus_records_tab()
             return
+        # Twin-screen merge (P7): Team Analytics is the Team tab of
+        # the one Analytics screen now. Same one-history-entry
+        # discipline as Records above -- Back must not land on a
+        # redirector.
+        if name == "team_analytics":
+            self.show_screen("analytics",
+                             _context=("team_analytics", None))
+            self._focus_team_analytics_tab()
+            return
         # Pre-career guard (beta11 lane F): menus grey these out, but
         # topbar sections, number-key shortcuts and hub tiles reached
         # empty/broken screens with no club loaded. One guard at the
@@ -5151,6 +5160,14 @@ class MainWindow(QMainWindow):
             if hasattr(inner, "set_team"):
                 inner.set_team(team_name)
                 self._post_refresh(inner)
+
+    def _focus_team_analytics_tab(self):
+        scroll = self._screens.get("analytics")
+        inner = scroll.widget() if scroll is not None \
+            and hasattr(scroll, "widget") else None
+        show = getattr(inner, "show_team_page", None)
+        if callable(show):
+            show()
 
     def _focus_records_tab(self):
         scroll = self._screens.get("stats")
@@ -6680,10 +6697,8 @@ class MainWindow(QMainWindow):
 
         fin = _menu_for("FINANCES")
         mi(fin, "Finances", lambda _c=False: self.show_screen("finances"))
-        mi(fin, "Analytics Hub",
+        mi(fin, "Analytics (Player + Team)",
            lambda _c=False: self.show_screen("analytics"))
-        mi(fin, "Team Analytics",
-           lambda _c=False: self.show_screen("team_analytics"))
         mi(fin, "GM Options Hub",
            lambda _c=False: self.show_screen("gm_options"))
         mi(fin, "Manager Dashboard",

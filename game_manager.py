@@ -1271,6 +1271,19 @@ NHL League Office""",
                 print(f"Seeded {n} regional rivalries.")
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        # P9 day-one variance: condition seeds with the rivalries, on
+        # the same brand-new-league guard (empty ledger), so a loaded
+        # save's lived-in bodies are never re-seeded.
+        try:
+            from condition_system import seed_day_one_condition
+            players = []
+            for t in teams:
+                players.extend(getattr(t, "roster", []) or [])
+            m = seed_day_one_condition(players)
+            if m:
+                print(f"Seeded day-one condition for {m} players.")
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
 
     def setup_new_game(self):
         """Initializes a new game world with teams, players, and staff using the comprehensive database system."""

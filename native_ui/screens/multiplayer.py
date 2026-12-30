@@ -190,6 +190,10 @@ class MultiplayerScreen(BaseScreen):
         self._client = None
         self._role = None
         self._welcome = None
+        self._pairing_code = ""
+        self._lobby_rows = None
+        if hasattr(self, "_pair_host"):
+            self._pair_host.setVisible(False)
         self._orig_notify = None
         self._mp_hook_fn = None
         self._mp_hook_active = False
@@ -218,6 +222,23 @@ class MultiplayerScreen(BaseScreen):
         style_text(self._status, TOKENS['muted2'], 14)
         self._status.setWordWrap(True)
         self._layout.addWidget(self._status)
+        # #39 pairing strip: the code/port a friend needs must stay
+        # on screen (the status line above is overwritten by every
+        # notify) with a copy button, not live in one transient line.
+        self._pair_row = QHBoxLayout()
+        self._pair_label = QLabel("")
+        style_text(self._pair_label, TOKENS['muted2'], 13)
+        self._pair_label.setWordWrap(True)
+        self._pair_row.addWidget(self._pair_label, 1)
+        self._pair_copy_btn = QPushButton("Copy pairing code")
+        self._pair_copy_btn.setCursor(Qt.PointingHandCursor)
+        self._pair_copy_btn.clicked.connect(self._on_copy_pairing)
+        self._pair_row.addWidget(self._pair_copy_btn)
+        self._pair_host = QWidget()
+        self._pair_host.setLayout(self._pair_row)
+        self._pair_host.setVisible(False)
+        self._layout.addWidget(self._pair_host)
+        self._pairing_code = ""
         # Lobby left, league/context rail right (was: one empty list
         # stretched over the whole screen).
         cols = QHBoxLayout(); cols.setSpacing(10)
@@ -225,13 +246,13 @@ class MultiplayerScreen(BaseScreen):
         left = QWidget()
         llay = QVBoxLayout(left)
         llay.setContentsMargins(0, 0, 0, 0); llay.setSpacing(8)
-        cols.addWidget(left, 3)
+        cols.addWidget(left, 2)
         self._rail_host = QWidget()
         self._rail_lay = QVBoxLayout(self._rail_host)
         self._rail_lay.setContentsMargins(0, 0, 0, 0)
         self._rail_lay.setSpacing(8)
         self._rail_host.setMinimumWidth(420)
-        cols.addWidget(self._rail_host, 2)
+        cols.addWidget(self._rail_host, 3)
         lobby_box = QGroupBox("Lobby")
         lobby_layout = QVBoxLayout(lobby_box)
         self._player_list = QListWidget()
@@ -333,7 +354,10 @@ class MultiplayerScreen(BaseScreen):
         gm = getattr(game, "game_manager", None) or game
         league = getattr(gm, "league", None) or getattr(
             game, "league", None)
-        teams = list(getattr(league, "teams", []) or [])
+        teams = [t for t in (getattr(league, "teams", []) or [])
+                 if getattr(t, "league_name",
+                            "National Hockey League")
+                 == "National Hockey League"]
         team = getattr(gm, "user_team", None)
         self._player_list.clear()
         self._player_list.addItem(
@@ -381,15 +405,27 @@ class MultiplayerScreen(BaseScreen):
         league = getattr(gm, "league", None) or getattr(
             game, "league", None)
         teams = list(getattr(league, "teams", []) or [])
-        role = self._role or "not connected"
+        # P8 clipping film: hero tiles clipped "not connected" /
+        # "Boston Bruins" at rail width, and "64 clubs" counted AHL
+        # affiliates. Short tile values + NHL-only count.
+        role = self._role or "offline"
+        nhl = [t for t in teams
+               if getattr(t, "league_name", "National Hockey League")
+               == "National Hockey League"] or teams
+        try:
+            from native_ui.team_colors import abbr as _abbr
+            _tn = getattr(team, "team_name", "") or ""
+            club_tile = _abbr(_tn) if _tn else "—"
+        except Exception:
+            club_tile = getattr(team, "team_name", "—") or "—"
         self._rail_lay.addWidget(soul_hero(
             "Multiplayer league",
             "Host a game or join one above. Everyone claims a club, "
             "readies up, and the host starts the season — days advance "
             "when every human GM is ready.",
             [("Status", role),
-             ("Clubs in league", str(len(teams)) if teams else "—"),
-             ("Your club", getattr(team, "team_name", "—") or "—"),
+             ("NHL clubs", str(len(nhl)) if nhl else "—"),
+             ("Your club", club_tile),
              ("Default port", str(DEFAULT_MP_PORT))], accent))
         ctx = context_panels(self.game, context="multiplayer")
         team_rows = []
@@ -617,6 +653,13 @@ class MultiplayerScreen(BaseScreen):
         self._status.setText(
             f"Hosting on port {cfg['port']} as {cfg['name']}"
             + (f" -- pairing code: {code}" if code else ""))
+        self._pairing_code = code or ""
+        self._pair_label.setText(
+            f"Friends join at your address, port {cfg['port']}"
+            + (f"  ·  pairing code: {code}" if code else
+               "  ·  no pairing code on this host"))
+        self._pair_copy_btn.setVisible(bool(code))
+        self._pair_host.setVisible(True)
         self._start_btn.setVisible(True)
         self._ready_box.setVisible(True)
         self._host_btn.setEnabled(False)
@@ -669,18 +712,45 @@ class MultiplayerScreen(BaseScreen):
         self._log_msg(f"Connected to {cfg['host']}:{cfg['port']}")
 
     def _refresh_team_combo(self):
-        self._team_combo.clear()
+        """Claimable clubs, live: taken state comes from the current
+        lobby roster, not the join-time WELCOME snapshot -- a club
+        claimed after you connected used to stay claimable here and
+        fail at the host. Selection is preserved across polls."""
         if not self._welcome:
             return
         teams = self._welcome.get("teams") or []
-        taken = self._welcome.get("teams_taken") or {}
+        taken = dict(self._welcome.get("teams_taken") or {})
+        for m in (getattr(self._client, "managers", []) or []):
+            if m.get("team_id"):
+                taken[m["team_id"]] = m.get("name", "?")
+        mine = getattr(self._client, "team_id", None)
+        keep = self._team_combo.currentData()
+        self._team_combo.blockSignals(True)
+        self._team_combo.clear()
         for t in teams:
             tid = t.get("id", "")
             name = t.get("name", tid)
-            if tid and tid not in taken:
+            if not tid:
+                continue
+            if tid == mine:
+                self._team_combo.addItem(f"{name}  ✓ your club", tid)
+            elif tid in taken:
+                self._team_combo.addItem(
+                    f"{name}  — claimed by {taken[tid]}", "")
+            else:
                 self._team_combo.addItem(name, tid)
         if self._team_combo.count() == 0:
             self._team_combo.addItem("(no teams available)", "")
+        for i in range(self._team_combo.count()):
+            if self._team_combo.itemData(i) == (mine or keep):
+                self._team_combo.setCurrentIndex(i)
+                break
+        self._team_combo.blockSignals(False)
+        # Once claimed, the button says so instead of inviting a
+        # silent re-claim the host will reject.
+        self._claim_btn.setEnabled(not mine)
+        self._claim_btn.setText(
+            f"Claimed: {mine}" if mine else "Claim Team")
 
     def _on_claim_team(self):
         if not self._client:
@@ -840,24 +910,81 @@ class MultiplayerScreen(BaseScreen):
             except Exception:
                 pass
 
+    def _on_copy_pairing(self):
+        if not self._pairing_code:
+            return
+        try:
+            from PySide6.QtWidgets import QApplication
+            QApplication.clipboard().setText(self._pairing_code)
+            self._log_msg("Pairing code copied")
+        except Exception as e:
+            self._log_msg(f"Copy failed: {e}")
+
+    def _render_lobby(self, managers, host_ready=False):
+        """Connected lobby with life (#39): who is here, what they
+        claimed, who is ready, who is spectating -- and an honest
+        empty state instead of a blank list while waiting."""
+        rows = []
+        claimed = [m for m in managers if m.get("team_id")]
+        spectators = [m for m in managers if not m.get("team_id")]
+        ready_n = sum(1 for m in claimed if m.get("ready")) + \
+            (1 if host_ready else 0)
+        total_humans = len(claimed) + (1 if self._role == "host" else 0)
+        rows.append(
+            f"{len(managers)} connected  ·  {len(claimed)} club(s) "
+            f"claimed  ·  {ready_n}/{max(total_humans, 1)} ready")
+        if self._role == "host":
+            game = self._game()
+            team = getattr(game, "user_team", None)
+            rows.append(
+                f"★ You (host) — "
+                f"{getattr(team, 'team_name', 'your club')}"
+                f"{'  ✓ ready' if host_ready else '  · not ready'}")
+        for m in claimed:
+            rows.append(
+                f"{m.get('name', '?')} — {m.get('team_id')}"
+                f"{'  ✓ ready' if m.get('ready') else '  · not ready'}")
+        for m in spectators:
+            rows.append(f"{m.get('name', '?')} — spectating "
+                        f"(no club claimed yet)")
+        if not managers:
+            rows.append("Nobody has joined yet — share the address, "
+                        "port and pairing code above.")
+            rows.append("Unclaimed clubs are AI-managed once the "
+                        "season starts.")
+        # Only repaint on change: a 1s clear+refill flickered and
+        # dropped the user's scroll/selection every poll.
+        if rows == getattr(self, "_lobby_rows", None):
+            return
+        self._lobby_rows = rows
+        self._player_list.clear()
+        for r in rows:
+            self._player_list.addItem(QListWidgetItem(r))
+
     def _poll(self):
         self._pump_mp_events()
         try:
             host = self._host
             if self._role == "host" and host:
-                managers = host.active_managers()
-                self._player_list.clear()
-                for m in managers:
-                    item = QListWidgetItem(
-                        f"{m.get('name', '?')} -- {m.get('team_id', 'no team')}")
-                    self._player_list.addItem(item)
+                game = self._game()
+                self._render_lobby(
+                    host.get_lobby(),
+                    host_ready=bool(getattr(game, "_mp_host_ready",
+                                            False)))
+                self._ready_status.setText(
+                    "Days advance when every human GM is ready.")
             elif self._role == "client" and self._client:
-                managers = getattr(self._client, "managers", []) or []
-                self._player_list.clear()
-                for m in managers:
-                    item = QListWidgetItem(
-                        f"{m.get('name', '?')} -- {m.get('team_id', 'no team')}")
-                    self._player_list.addItem(item)
+                self._render_lobby(
+                    getattr(self._client, "managers", []) or [])
+                adv = getattr(self._client, "advance_status", {}) or {}
+                if adv:
+                    waiting = ", ".join(adv.get("waiting") or [])
+                    self._ready_status.setText(
+                        f"{adv.get('ready_count', 0)}/"
+                        f"{adv.get('needed_count', 0)} ready"
+                        + (f" — waiting on {waiting}" if waiting
+                           else " — everyone ready"))
+                self._refresh_team_combo()
         except Exception:
             pass
 

@@ -121,6 +121,43 @@ def _set_condition(player, value):
     return get_condition(player)
 
 
+def seed_day_one_condition(players) -> int:
+    """Day-one variance (P9): nobody arrives at camp at a flat 100.
+
+    Every untouched player (condition still at the 100 default, no
+    games played) seeds to 90..100 from a deterministic name hash,
+    shaded down for veterans -- a 34-year-old's summer is not a
+    20-year-old's. The floor stays inside the FRESH band (>=90), so
+    this differentiates the Condition screen and early wear curves
+    without gassing anyone before opening night. Idempotent: a
+    player already below 100 (seeded, worn, or from a lived save)
+    is never touched. Returns how many were seeded."""
+    import hashlib
+    n = 0
+    for player in players or []:
+        try:
+            if get_condition(player) < 100.0:
+                continue
+            if int(getattr(player, "games_played", 0) or 0) > 0:
+                continue
+            name = str(getattr(player, "full_name", "") or
+                       getattr(player, "name", "") or id(player))
+            seed = int(hashlib.md5(
+                ("condition|" + name).encode("utf-8")).hexdigest()[:8],
+                16) % 1000
+            value = 93.0 + (seed % 71) / 10.0        # 93.0..100.0
+            age = float(getattr(player, "age", 25) or 25)
+            if age >= 33:
+                value -= 2.5
+            elif age >= 30:
+                value -= 1.2
+            _set_condition(player, max(90.0, min(100.0, value)))
+            n += 1
+        except Exception:
+            continue
+    return n
+
+
 def get_game_energy(player):
     """Transient per-game energy pool 0-100 (what GameSim drains each tick).
     Additive attr ``game_energy``; defaults to 100. Never raises."""

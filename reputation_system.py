@@ -3724,16 +3724,43 @@ def declared_rivalries_for(rivalries: list, team: Any) -> List[Dict[str, Any]]:
         key=lambda r: -r.get("intensity", 0))
 
 
+
+def _pair_seed(*parts) -> int:
+    """Stable 0..9999 seed for a pair of names (day-one variance).
+
+    Deterministic on purpose: regional seeding is guarded to an empty
+    ledger and merges by max, so a random draw per call would inflate
+    toward the ceiling on re-seed. A pair hash gives every feud/GM
+    pairing its own prior while staying idempotent across saves."""
+    import hashlib
+    key = "|".join(sorted(str(x) for x in parts))
+    return int(hashlib.md5(key.encode("utf-8")).hexdigest()[:8], 16) % 10000
+
+
 def seed_regional_rivalries(rivalries: list, teams: List[Any]) -> int:
-    """Battle of Alberta etc. Intensity 55, high grudge: regional hate endures."""
+    """Battle of Alberta etc. Day-one variance (P9): each classic feud
+    seeds at its own intensity/grudge -- a flat 55/75 for all fourteen
+    read as a spreadsheet, not history. Ranges keep every regional
+    feud simmering-or-hotter (42-72) with a grudge that endures
+    (58-88); the pair seed is deterministic so re-seeding a save can
+    never inflate or reshuffle a lived-in ledger."""
     names = {getattr(t, "team_name", ""): t for t in (teams or [])}
     n = 0
     for n1, n2 in REGIONAL_RIVALRIES:
         if n1 in names and n2 in names:
-            add_rivalry(rivalries, names[n1], names[n2], "team_team", 55,
-                        "regional",
-                        f"{n1} vs {n2}: regional hate. The building shakes for these games.",
-                        grudge=75)
+            seed = _pair_seed(n1, n2)
+            intensity = 42 + seed % 31          # 42..72
+            grudge = 58 + (seed // 31) % 31     # 58..88
+            if intensity >= 65:
+                flavour = "genuine bad blood, generations deep"
+            elif intensity >= 52:
+                flavour = "regional hate. The building shakes for these games"
+            else:
+                flavour = "a regional edge that flares up every meeting"
+            add_rivalry(rivalries, names[n1], names[n2], "team_team",
+                        intensity, "regional",
+                        f"{n1} vs {n2}: {flavour}.",
+                        grudge=grudge)
             n += 1
     return n
 
@@ -6517,18 +6544,40 @@ def _respect_store(league_or_list: Any) -> list:
         return []
 
 
+def gm_respect_seed(team_a: Any, team_b: Any) -> int:
+    """Day-one prior regard between two GMs, 38..62 (P9).
+
+    GMs arrive with history -- shared staff trees, old negotiations,
+    a reputation that precedes them -- so a flat +50 Cordial for all
+    31 peers read as unseeded. Derived deterministically from the
+    pair (no ledger records until real dealings happen, so the store
+    stays lean and existing saves gain variance without migration).
+    Centred on neutral: the league-wide mean stays ~50, only the
+    spread is new. Fair dealing still builds from here."""
+    try:
+        na = getattr(team_a, "team_name", "") or ""
+        nb = getattr(team_b, "team_name", "") or ""
+        if not na or not nb or na == nb:
+            return GM_RESPECT_NEUTRAL
+        return 38 + _pair_seed("gm_respect", na, nb) % 25
+    except Exception:
+        return GM_RESPECT_NEUTRAL
+
+
 def gm_gm_respect(league: Any, team_a: Any, team_b: Any) -> int:
     """Mutual professional respect (0-100) between two GMs. Never raises.
 
     The third axis next to league-wide stature and personal heat: every pair
-    of GMs carries its own level of regard. Seeds neutral 50 -- unknown, not
-    disrespected. Fair dealing builds it; fleeces and offer sheets erode it.
+    of GMs carries its own level of regard. Seeds from the pair's day-one
+    prior (gm_respect_seed, 38..62) until real dealings write a record.
+    Fair dealing builds it; fleeces and offer sheets erode it.
     """
     try:
         store = _respect_store(league)
         r = rivalry_between(store, gm_persona(team_a), gm_persona(team_b),
                             kind="gm_respect")
-        return int(r.get("intensity", GM_RESPECT_NEUTRAL)) if r else GM_RESPECT_NEUTRAL
+        return int(r.get("intensity", GM_RESPECT_NEUTRAL)) if r \
+            else gm_respect_seed(team_a, team_b)
     except Exception:
         return GM_RESPECT_NEUTRAL
 
@@ -6546,7 +6595,9 @@ def _bump_gm_respect(league: Any, team_a: Any, team_b: Any, delta: int) -> int:
     """Nudge mutual respect between two GMs, clamped 0-100. Creates the
     record at neutral 50 on first touch. Returns the new value. Never
     raises. (add_rivalry max-merges, which is wrong for respect -- this
-    accumulates instead.)"""
+    accumulates instead.) First touch starts from the pair's
+    day-one prior (gm_respect_seed), so a first dealing never jumps
+    the reading back through flat neutral."""
     try:
         store = _respect_store(league)
         if league is None:
@@ -6562,7 +6613,8 @@ def _bump_gm_respect(league: Any, team_a: Any, team_b: Any, delta: int) -> int:
                 pa, pb = pb, pa
             r = {"a": ka, "b": kb, "a_name": _ename(pa), "b_name": _ename(pb),
                  "kind": "gm_respect",
-                 "intensity": max(0, min(100, GM_RESPECT_NEUTRAL + int(delta))),
+                 "intensity": max(0, min(100, gm_respect_seed(team_a, team_b)
+                                         + int(delta))),
                  "origin": "dealings",
                  "story": "Professional regard between two GMs.",
                  "date": _now().isoformat(), "grudge": 0, "career_cost": 0}

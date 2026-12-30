@@ -1505,6 +1505,13 @@ def _team_strength(team):
     return round(sum(top) / max(1, len(top)), 1) if top else 0
 
 
+def _proj_label(team):
+    """Projected-strength label; a club with no roster data reads
+    honest, never a fake "proj 0.0 OVR"."""
+    v = _team_strength(team)
+    return f"proj {v:.1f} OVR" if v > 0 else "no roster data"
+
+
 def _projected_rows(game, division_only=False, n=8):
     """Projected order by roster strength (labelled projected, never
     presented as standings). Own club marked."""
@@ -1521,7 +1528,7 @@ def _projected_rows(game, division_only=False, n=8):
         nm = getattr(t, "team_name", "?")
         mark = " ◀ you" if team is not None and t is team else ""
         rows.append((f"{i}. {abbr(nm)} {nm}{mark}",
-                     f"proj {_team_strength(t):.1f} OVR"))
+                     _proj_label(t)))
     return rows or [("No league loaded", "")]
 
 
@@ -1547,7 +1554,7 @@ def _position_rows(game):
         vals = groups.get(pos)
         if vals:
             rows.append((pos, f"{len(vals)} · avg "
-                              f"{sum(vals) / len(vals):.1f} OVR · "
+                              f"{sum(vals) / len(vals):.1f}".rstrip("0").rstrip(".") + " OVR · "
                               f"best {max(vals)}"))
     return rows or [("No roster loaded", "")]
 
@@ -1627,7 +1634,7 @@ def _rival_rows(game, n=7):
     from native_ui.team_colors import abbr
     return [(f"{abbr(getattr(t, 'team_name', '?'))} "
              f"{getattr(t, 'team_name', '?')}",
-             f"proj {_team_strength(t):.1f} OVR") for t in rivals[:n]] \
+             _proj_label(t)) for t in rivals[:n]] \
         or [("No division rivals loaded", "")]
 
 
@@ -1649,7 +1656,7 @@ def _lottery_rows(game, n=16):
         nm = getattr(t, "team_name", "?")
         mark = " \u25c0 you" if team is not None and t is team else ""
         rows.append((f"{i}. {abbr(nm)} {nm}{mark}",
-                     f"proj {_team_strength(t):.1f} OVR"))
+                     _proj_label(t)))
     return rows or [("No league loaded", "")]
 
 

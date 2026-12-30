@@ -677,9 +677,16 @@ class MultiplayerHost:
         return None
 
     def get_lobby(self) -> List[Dict[str, str]]:
+        # ready is additive (#39 lobby life): the lobby screen shows
+        # claim + ready state per GM instead of name--team only.
+        # Older clients ignore unknown keys.
+        with self._ready_lock:
+            ready_ids = set(self._ready)
         with self._peers_lock:
             return [{"session_id": p.session_id, "name": p.name,
-                     "team_id": p.team_id or ""}
+                     "team_id": p.team_id or "",
+                     "ready": bool(p.session_id in ready_ids
+                                   and p.team_id)}
                     for p in self._peers.values() if p.handshake_done]
 
     def poll_events(self) -> List[Tuple[str, Dict]]:
