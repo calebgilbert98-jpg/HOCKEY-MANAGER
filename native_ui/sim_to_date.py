@@ -52,15 +52,16 @@ MODE_LABELS = {
 # Assistant GM inbox defaults, stated up front in the picker so the
 # takeover is never a surprise. Status-quo-preserving: keep the
 # player/staff/rights, decline incoming offers, accept fines/awards.
+# Mirrors assistant_gm_delegate's published defaults -- keep in sync.
 ASSISTANT_POLICY = (
     "Your Assistant GM will: decline trade offers and contract "
     "counters, extend qualifying offers (keep RFA rights), keep "
-    "players instead of buying them out, re-sign staff for 1 year, "
-    "match offer sheets (keep the player), take pick compensation "
-    "over sign-and-trade packages, accept arbitration awards and "
-    "league fines, and use the game's auto-fix for roster/cap/"
-    "captaincy/meeting blockers. Every call is listed in the "
-    "summary when the sim ends."
+    "players instead of buying them out, re-sign staff for 2 years, "
+    "match offer sheets only when the AAV fits your cap space "
+    "(otherwise take the picks), accept arbitration awards and "
+    "league fines, run drafts to completion (your queue first), and "
+    "use the game's auto-fix for roster/cap/captaincy/meeting "
+    "blockers. Every call is listed in the summary when the sim ends."
 )
 
 
@@ -224,18 +225,44 @@ def resolve_blockers_as_assistant(game, blockers, decisions,
                                   max_rounds=5):
     """Assistant GM clears ``blockers``; returns the ones still standing.
 
-    Mirrors GameManager._headless_auto_resolve_blockers (fire each
-    auto_action, re-check, bounded rounds, False = no safe move) and
-    adds: due inbox decisions via _assistant_inbox_decision, the
-    secondary quick-fix when a blocker has no auto_action, and a
-    decision record for everything actually done.
+    Primary path is the delegate lane's assistant_gm_delegate:
+    plan_for says whether a safe delegate exists (and why not), and
+    run_delegate executes it -- auto_actions, synthesized inbox/draft
+    delegates -- returning report lines that become the summary's
+    decision records. Bounded rounds with a re-check each round,
+    mirroring GameManager._headless_auto_resolve_blockers. The
+    hand-rolled fallback below only runs if the delegate module is
+    unavailable.
     """
+    try:
+        import assistant_gm_delegate as _delegate
+    except Exception:
+        _delegate = None
     remaining = list(blockers or [])
     for _round in range(max_rounds):
         if not remaining:
             return []
         progressed = False
         for b in remaining:
+            if _delegate is not None:
+                title = b.get("title") or b.get("id") or "Decision"
+                try:
+                    plan = _delegate.plan_for(game, b)
+                    if not plan.get("available"):
+                        continue
+                    report = _delegate.run_delegate(game, b)
+                except Exception as e:
+                    print(f"[sim_to_date] delegate failed "
+                          f"({title}): {e}")
+                    continue
+                if report.get("cleared") or report.get("ok"):
+                    progressed = True
+                    lines = [str(x) for x in report.get("lines") or []
+                             if x and not str(x).startswith(
+                                 "Blocker cleared")]
+                    _record(decisions, game, title,
+                            "; ".join(lines[:3]) or plan.get("label"))
+                continue
             title = b.get("title") or b.get("id") or "Decision"
             auto = b.get("auto_action")
             if auto:
@@ -403,7 +430,7 @@ def summary_lines(result, decisions):
 from PySide6.QtCore import QDate, Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QCalendarWidget, QDialog, QGroupBox, QHBoxLayout, QLabel,
-    QListWidget, QPushButton, QRadioButton, QVBoxLayout,
+    QPushButton, QRadioButton, QVBoxLayout,
 )
 
 from native_ui.dialogs import modal  # noqa: E402
@@ -511,7 +538,7 @@ class SimToDateSummaryDialog(QDialog):
     def __init__(self, parent, result, decisions, can_resume=False):
         super().__init__(parent)
         self.setWindowTitle("Sim to Date — Summary")
-        self.setMinimumSize(620, 440)
+        self.setMinimumSize(620, 340)
         self.resume_requested = False
 
         head, lines = summary_lines(result, decisions)
@@ -531,9 +558,10 @@ class SimToDateSummaryDialog(QDialog):
         style_text(dec_title, "muted", 13, 700)
         layout.addWidget(dec_title)
         if lines:
-            lst = QListWidget()
-            lst.addItems(lines)
-            lst.setWordWrap(True)
+            from PySide6.QtWidgets import QPlainTextEdit
+            lst = QPlainTextEdit("\n\n".join("• " + x for x in lines))
+            lst.setReadOnly(True)
+            lst.setMinimumHeight(160)
             layout.addWidget(lst, 1)
         if result.stopped_on_decision:
             blockers = result.paused_blockers or result.unresolvable
@@ -718,11 +746,11 @@ def run_sim_to_date_flow(parent, game, main_window, target, mode,
                 result.cancelled = True
             _after_segment(result)
 
-        mode_txt = ("Assistant GM driving" if mode == MODE_ASSISTANT
-                    else "pauses for your decisions")
+        mode_txt = ("Assistant GM" if mode == MODE_ASSISTANT
+                    else "Ask me")
         dlg = run_threaded(
             parent,
-            f"Simming to {target.strftime('%b %d, %Y')} ({mode_txt})…",
+            f"Sim to {target.strftime('%b %d, %Y')} — {mode_txt}",
             _worker, on_done=_on_done, status="Starting…")
         if done_fired[0]:
             return  # automation bypass: completed synchronously

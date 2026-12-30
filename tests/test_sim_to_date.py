@@ -122,7 +122,8 @@ def test_assistant_mode_auto_action_no_pause_decision_recorded():
                         mode=MODE_ASSISTANT, decisions=decisions)
     assert r.reached and game.current_date == START + timedelta(days=10)
     assert len(decisions) == 1
-    assert decisions[0]["action"] == "Auto-pick Captains"
+    assert "Auto-pick Captains" in decisions[0]["action"] or \
+        "Letters" in decisions[0]["action"]
     assert decisions[0]["by"] == "Assistant GM"
     assert decisions[0]["date"] == START + timedelta(days=3)
     head, lines = summary_lines(r, decisions)
@@ -165,10 +166,10 @@ def test_assistant_inbox_defaults_use_real_routes():
     assert r.reached, summary_lines(r, decisions)
     assert trade.action_done and rfa.action_done and staff.action_done
     assert ("rfa", 7, True) in game.applied       # kept his rights
-    assert ("staff", 3, 1) in game.applied        # 1-year renewal
+    assert ("staff", 3, 2) in game.applied        # delegate: 2-yr renewal
     actions = " | ".join(d["action"] for d in decisions)
-    assert "Declined the trade offer" in actions
-    assert "qualifying offer" in actions
+    assert "Declined" in actions
+    assert "Qualified" in actions
     assert "Re-signed Coach A" in actions
 
 
