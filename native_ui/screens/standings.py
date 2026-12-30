@@ -172,8 +172,21 @@ def _rich_team_rows(game):
             gf = safe_call(lambda: int(getattr(t, "goals_for", 0) or 0), 0, context="standings/get_goals_for")
             ga = safe_call(lambda: int(getattr(t, "goals_against", 0) or 0), 0, context="standings/get_goals_against")
             gp = w + l + otl
+            _roster = safe_call(lambda: list(getattr(t, "roster", None) or []),
+                                [], context="standings/load_roster") or []
+            _ovrs = []
+            for _p in _roster:
+                try:
+                    _fn = getattr(_p, "overall_rating", None)
+                    _ovrs.append(int(_fn()) if callable(_fn) and _fn()
+                                 else int(getattr(_p, "overall", 0) or 0))
+                except Exception:
+                    pass
+            _ovrs.sort(reverse=True)
+            _proj = round(sum(_ovrs[:18]) / max(1, len(_ovrs[:18])), 1) \
+                if _ovrs else 0.0
             rows.append({
-                "name": name,
+                "name": name, "proj": _proj,
                 # Real division/conference: team attrs first, canonical
                 # alignment as fallback (never DIV=UNKN for an NHL club).
                 "division": (safe_call(lambda: t.division, "", context="standings/load_division")
@@ -248,7 +261,15 @@ def _nhl_key(r):
 
 
 def _standings_view_teams(rows, view, playoff_total=16):
-    by_points = sorted(rows, key=_nhl_key)
+    # Preseason: no points exist yet, so every view (overview,
+    # conference, wild card, playoff picture) is the projected
+    # order by roster strength -- labelled as such on screen,
+    # never an alphabetical 0-0-0 table dressed as a race.
+    if rows and all(r.get("gp", 0) == 0 for r in rows):
+        by_points = sorted(rows, key=lambda r: (-r.get("proj", 0),
+                                                r["name"]))
+    else:
+        by_points = sorted(rows, key=_nhl_key)
     confs = _conferences(rows)
     per_conf = max(1, playoff_total // max(1, len(confs)))
     if view.endswith(" Conference"):
@@ -279,6 +300,8 @@ def _standings_view_teams(rows, view, playoff_total=16):
 
 
 def _apply_standings_sort(rows, sort):
+    if rows and all(r.get("gp", 0) == 0 for r in rows):
+        return sorted(rows, key=lambda r: (-r.get("proj", 0), r["name"]))
     if sort == "Wins":
         return sorted(rows, key=lambda r: (-r["w"], -r["pts"], r["name"]))
     if sort == "Goal Differential":
@@ -620,19 +643,24 @@ class StandingsScreen(BaseScreen):
         # Preseason truth: exhibitions never book standings, so an
         # all-zero table in September is correct -- say so instead of
         # presenting an alphabetical table as a race.
+        preseason = bool(all_rows) and all(r["gp"] == 0 for r in all_rows)
         try:
             self._pre_note.setText(
-                "Preseason — exhibitions don't count in the standings; "
-                "every club starts 0-0-0 on opening night."
-                if all_rows and all(r["gp"] == 0 for r in all_rows)
-                else "")
+                "Preseason — projected order by roster strength "
+                "(top-18 OVR). Exhibitions don't count; the real "
+                "standings start 0-0-0 on opening night."
+                if preseason else "")
         except Exception:
             pass
-        headers = ["#", "Team", "GP", "W", "L", "OTL"]
-        if self.advanced:
-            headers += ["RW", "ROW", "GF", "GA", "DIFF", "PT%", "DIV",
-                        "STREAK"]
-        headers += ["PTS"]
+        if preseason:
+            headers = ["#", "Team", "PROJ OVR", "DIV", "CONF",
+                       "GP", "W", "L", "OTL", "PTS"]
+        else:
+            headers = ["#", "Team", "GP", "W", "L", "OTL"]
+            if self.advanced:
+                headers += ["RW", "ROW", "GF", "GA", "DIFF", "PT%",
+                            "DIV", "STREAK"]
+            headers += ["PTS"]
         t = self._overview_table
         t.clear()
         t.setColumnCount(len(headers))
@@ -647,9 +675,16 @@ class StandingsScreen(BaseScreen):
                 t.setItem(ridx, 0, item)
                 t.setSpan(ridx, 0, 1, len(headers))
                 ridx += 1
-            cells = [str(i + 1), r["name"], str(r["gp"]), str(r["w"]),
-                     str(r["l"]), str(r["otl"])]
-            if self.advanced:
+            if preseason:
+                cells = [str(i + 1), r["name"],
+                         f"{r.get('proj', 0):.1f}",
+                         _division_code(r.get("division") or ""),
+                         str(r.get("conf") or "—"),
+                         "—", "—", "—", "—", "—"]
+            else:
+                cells = [str(i + 1), r["name"], str(r["gp"]),
+                         str(r["w"]), str(r["l"]), str(r["otl"])]
+            if self.advanced and not preseason:
                 diff = r["diff"]
                 cells += [str(r.get("rw", 0)), str(r.get("row", 0)),
                           str(r["gf"]), str(r["ga"]),
@@ -657,7 +692,8 @@ class StandingsScreen(BaseScreen):
                           f"{r['pt_pct'] * 100:.1f}",
                           _division_code(r.get("division") or ""),
                           str(r.get("streak") or "—")]
-            cells.append(str(r["pts"]))
+            if not preseason:
+                cells.append(str(r["pts"]))
             for c, val in enumerate(cells):
                 if c == 1:
                     item = _team_cell(r["name"], r.get("is_user"))

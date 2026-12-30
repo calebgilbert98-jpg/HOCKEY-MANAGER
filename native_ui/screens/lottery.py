@@ -151,6 +151,7 @@ class LotteryScreen(BaseScreen):
         self._stage_detail.setWordWrap(True)
         stage.addWidget(self._stage_detail)
         stage_wrap = QWidget()
+        self._stage_wrap = stage_wrap
         stage_wrap.setLayout(stage)
         style_text(stage_wrap, None, None, None, extra=f"background: {TOKENS['panel_alt']}; border: 1px solid {TOKENS['border_strong']}; border-radius: 12px; padding: 24px;")
         self._layout.addWidget(stage_wrap)
@@ -224,9 +225,18 @@ class LotteryScreen(BaseScreen):
         clear_layout(self._board_layout)
         self._finale.setVisible(False)
         if not self._data.get("active"):
-            self._stage_pick.setText("...")
-            self._stage_team.setText("No lottery results available.")
-            self._stage_detail.setText("")
+            # No reveal to stage: collapse the televised stage to
+            # one honest line instead of three empty boxes eating
+            # the top third of the screen.
+            self._stage_pick.setText("")
+            self._stage_pick.hide()
+            self._stage_team.setText(
+                "No lottery yet — it runs after the season, "
+                "before the entry draft.")
+            self._stage_detail.setText(
+                "Projected odds order below is by roster strength; "
+                "the real order is set by the final standings.")
+            self._stage_detail.show()
             self._btn_next.setEnabled(False)
             self._btn_skip.setEnabled(False)
             why = ("No lottery yet — it runs after the season, "
@@ -236,10 +246,11 @@ class LotteryScreen(BaseScreen):
             from .base import empty_state_panels
             self._board_layout.addWidget(empty_state_panels(
                 self.game, why + ". Projected order until then:",
-                context="lottery"))
+                context="lottery"), 1)
             return
         self._btn_next.setEnabled(True)
         self._btn_skip.setEnabled(True)
+        self._stage_pick.show()
         self._stage_pick.setText("...")
         self._stage_team.setText("The balls are in the machine...")
         self._stage_detail.setText("")

@@ -483,8 +483,11 @@ class TeamAnalyticsScreen(BaseScreen):
         self._clear(page)
         grid = QGridLayout()
         grid.setSpacing(10)
-        page.layout().addLayout(grid)
-        page.layout().addStretch()
+        page.layout().addLayout(grid, 1)
+        for _r in range(3):
+            grid.setRowStretch(_r, 1)
+        for _c in range(3):
+            grid.setColumnStretch(_c, 1)
 
         sk = _skater_totals(team)
         gt = _team_goalie_totals(team)
@@ -563,10 +566,14 @@ class TeamAnalyticsScreen(BaseScreen):
                 gsa = safe_call(lambda: int(g.stats.shots_against or 0), 0, context="team_analytics/get_shots_against")
                 gsv = safe_call(lambda: int(g.stats.saves or 0), 0, context="team_analytics/get_saves")
                 gga = gsa - gsv
-                svp = f"{gsv / gsa * 100:.1f}%" if gsa else "—"
-                gag = f"{gga / gp:.2f}" if gp else "—"
                 fname = safe_call(lambda: g.full_name, "?", context="team_analytics/get_player_name") or "?"
-                _line(lay, f"{fname}: {gp} GP, {svp} SV%, {gag} GA/G")
+                if gp:
+                    svp = f"{gsv / gsa * 100:.1f}%" if gsa else "—"
+                    _line(lay, f"{fname}: {gp} GP, {svp} SV%, "
+                               f"{gga / gp:.2f} GA/G")
+                else:
+                    _line(lay, f"{fname}: no games yet this season",
+                          dim=True)
         else:
             _line(lay, "No goaltenders on roster", dim=True)
 
@@ -629,6 +636,16 @@ class TeamAnalyticsScreen(BaseScreen):
                            f"({pts} pts in {p_ls['gp']} GP)")
         elif not shown:
             _line(lay, "No points recorded yet", dim=True)
+        if not played:
+            # Preseason: the tiles above are honest dashes + LS;
+            # fill the rest of the screen with projected strength
+            # and last season, labelled -- not a 60% void.
+            try:
+                from .base import empty_state_panels
+                page.layout().addWidget(empty_state_panels(
+                    self.game, "", context="analytics"), 1)
+            except Exception:
+                pass
 
     # -- league comparison ----------------------------------------------
     def _fill_league(self, team, gm, game):

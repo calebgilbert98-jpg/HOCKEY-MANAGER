@@ -133,6 +133,7 @@ class DecisionJournalScreen(BaseScreen):
         split.addWidget(detail_host)
         split.setSizes([760, 520])
         lay.addWidget(split, 1)
+        setattr(self, f"_{key}_split", split)
         setattr(self, f"_{key}_scope", scope)
         setattr(self, f"_{key}_kind", kind)
         setattr(self, f"_{key}_search", search)
@@ -212,6 +213,11 @@ class DecisionJournalScreen(BaseScreen):
                         1 for e in self._entries
                         if e.get("kind") == "draft"))),
                 ]))
+            # Empty journal: the table is a void at full width --
+            # collapse it and give the on-deck panels the screen.
+            split = getattr(self, f"_{key}_split", None)
+            if split is not None:
+                split.setSizes([460, 820])
             self._show_detail(key, None)
             table.setSortingEnabled(True)
             return
@@ -272,6 +278,9 @@ class DecisionJournalScreen(BaseScreen):
                 ("Behind / refused", str(bad)),
                 ("Too early to judge", str(early)),
             ]))
+        split = getattr(self, f"_{key}_split", None)
+        if split is not None:
+            split.setSizes([760, 520])
         table.setSortingEnabled(True)
         # Journal newest-first, audit oldest-first -- and the sort
         # indicator must say so (footage cycle 1: arrow lied and the
@@ -431,15 +440,15 @@ class DecisionJournalScreen(BaseScreen):
         expiring.sort(key=lambda x: -x[0])
         deal_rows = [(getattr(p, "full_name", "?"),
                       f"${hit / 1e6:.2f}M · final year")
-                     for hit, p in expiring[:6]] or \
+                     for hit, p in expiring[:12]] or \
             [("No final-year deals", "nothing expiring")]
-        desk = [("Captaincy", ", ".join(
-                    f"{getattr(p, 'full_name', '?')} ({p.captaincy})"
-                    for p in letters) or "no letters named yet"),
-                ("Unavailable", ", ".join(
-                    getattr(p, "full_name", "?") for p in hurt[:4])
-                 or "everyone healthy"),
-                ("Roster", f"{len(roster)} NHL players")]
+        desk = [(getattr(p, "full_name", "?"), f"letter {p.captaincy}")
+                for p in letters] or \
+            [("Leadership", "no letters named yet")]
+        desk += [(getattr(p, "full_name", "?"), "unavailable")
+                 for p in hurt] or \
+            [("Unavailable", "everyone healthy")]
+        desk.append(("Roster", f"{len(roster)} NHL players"))
         return [("Final-year deals to decide", deal_rows),
                 ("Also on the desk", desk)]
 

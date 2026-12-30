@@ -661,7 +661,13 @@ class PlayoffsScreen(BaseScreen):
         self._empty_lay.setContentsMargins(0, 0, 0, 0)
         self._empty_wrap.hide()
         self._layout.addWidget(self._empty_wrap)
-        self._layout.addStretch()
+        # Bottom context row (projected seeds / rivals) so a
+        # projection bracket never floats over a void.
+        self._bottom_wrap = QWidget()
+        self._bottom_lay = QVBoxLayout(self._bottom_wrap)
+        self._bottom_lay.setContentsMargins(0, 0, 0, 0)
+        self._bottom_wrap.hide()
+        self._layout.addWidget(self._bottom_wrap)
 
     def _league_teams(self):
         gm = _resolve_gm(self.game)
@@ -710,7 +716,7 @@ class PlayoffsScreen(BaseScreen):
              ("Series live", live), ("Series decided", done),
              ("Your record", f"{w}-{l}-{otl}"),
              ("Cup pick" if cup_pick else "Your strength",
-              cup_pick or (f"{_team_strength(team):.0f}"
+              cup_pick or (f"{_team_strength(team):.1f}"
                            if team else "—"))], accent))
 
     def _render_empty(self, data):
@@ -739,7 +745,7 @@ class PlayoffsScreen(BaseScreen):
                 [(getattr(t, "team_name", "?")
                   + (" ◀ you" if t is team else ""),
                   _team_strength(t), top,
-                  f"{_team_strength(t):.0f}") for t in ranked],
+                  f"{_team_strength(t):.1f}") for t in ranked],
                 accent), 1)
         self._empty_lay.addLayout(row)
         self._refresh_hero(data, [])
@@ -786,6 +792,7 @@ class PlayoffsScreen(BaseScreen):
 
         if not started and not is_projection:
             self._scroll.hide()
+            self._bottom_wrap.hide()
             self._empty_wrap.show()
             self._proj_banner.hide()
             self._status.setText("Not yet started")
@@ -811,6 +818,17 @@ class PlayoffsScreen(BaseScreen):
 
         self._empty_wrap.hide()
         self._scroll.show()
+        try:
+            from .base import clear_layout as _cl, empty_state_panels
+            _cl(self._bottom_lay)
+            if is_projection:
+                self._bottom_lay.addWidget(empty_state_panels(
+                    self.game, "", context="playoffs"))
+                self._bottom_wrap.show()
+            else:
+                self._bottom_wrap.hide()
+        except Exception:
+            pass
         for rnd in rounds:
             if not rnd["series"]:
                 continue

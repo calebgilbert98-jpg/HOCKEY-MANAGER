@@ -452,7 +452,14 @@ class OfferSheetsScreen(BaseScreen):
         lg.addWidget(self._count_lbl)
         self._target_list = QListWidget()
         self._target_list.currentRowChanged.connect(self._on_select)
-        lg.addWidget(self._target_list)
+        lg.addWidget(self._target_list, 1)
+        # Under the (often empty) target list: your own expiring
+        # RFAs to protect + needs a sheet could fill -- own
+        # content, rebuilt in refresh, never a void.
+        self._left_panels_host = QWidget()
+        self._left_panels_lay = QVBoxLayout(self._left_panels_host)
+        self._left_panels_lay.setContentsMargins(0, 0, 0, 0)
+        lg.addWidget(self._left_panels_host, 1)
         left_layout.addWidget(left_group)
         splitter.addWidget(left)
 
@@ -677,6 +684,13 @@ class OfferSheetsScreen(BaseScreen):
     # -- data ----------------------------------------------------------
 
     def refresh(self):
+        try:
+            from .base import clear_layout, empty_state_panels
+            clear_layout(self._left_panels_lay)
+            self._left_panels_lay.addWidget(empty_state_panels(
+                self.game, "", context="offer_sheets"), 1)
+        except Exception:
+            pass
         try:
             self._load_targets()
         except Exception:

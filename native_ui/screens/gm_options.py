@@ -20,8 +20,8 @@ Sections (unchanged from mainline):
 from datetime import date
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QLabel, QPushButton, QComboBox,
-    QFrame, QMessageBox, QSizePolicy, QInputDialog,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
+    QFrame, QMessageBox, QSizePolicy, QInputDialog, QWidget,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -83,6 +83,16 @@ class GMOptionsScreen(BaseScreen):
             ("Manager dashboard", "manager"),
             ("GM Relationships", "gm_relationships")]))
 
+        # Sections in two columns: a single left column of buttons
+        # over a bottom void read as an unfinished screen.
+        self._section_grid = QHBoxLayout()
+        self._section_grid.setSpacing(10)
+        self._section_cols = [QVBoxLayout(), QVBoxLayout()]
+        for _col in self._section_cols:
+            _col.setSpacing(10)
+            self._section_grid.addLayout(_col, 1)
+        self._layout.addLayout(self._section_grid)
+        self._section_idx = 0
         self._build_section("Player Management", [
             ("Player Shortlist", lambda: self._navigate_first(
                 ["shortlist"], fallback=self._shortlist_unavailable)),
@@ -105,15 +115,20 @@ class GMOptionsScreen(BaseScreen):
             ("Cap Era\u2026", self.league_office_cap_era),
         ])
         self._build_presentation_section()
-
-        self._layout.addStretch()
+        # Own front-office content filling the rest: expiring
+        # deals to protect + room state (context panels, rebuilt
+        # in refresh so they never go stale).
+        self._panels_host = QWidget()
+        self._panels_lay = QVBoxLayout(self._panels_host)
+        self._panels_lay.setContentsMargins(0, 0, 0, 0)
+        self._layout.addWidget(self._panels_host, 1)
 
     def _build_section(self, title, buttons):
         """Tile card with a heading and full-width action buttons."""
         card = QFrame()
         card.setObjectName("tile")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(6)
 
         head = QLabel(title.upper())
@@ -129,7 +144,7 @@ class GMOptionsScreen(BaseScreen):
                 f" background-color: {TOKENS['surface']}; color: {TOKENS['text']};"
                 f" border: 1px solid {TOKENS['border_strong']}; border-radius: 6px;"
                 " font-size: 14px; font-weight: 700;"
-                " padding: 10px 16px; text-align: left; }"
+                " padding: 6px 14px; text-align: left; }"
                 "QPushButton#action-btn:hover {"
                 f" background-color: {TOKENS['surface']}; border-color: {TOKENS['accent']}; }}"
                 "QPushButton#action-btn:pressed {"
@@ -140,7 +155,9 @@ class GMOptionsScreen(BaseScreen):
             # Keep a handle for adversarial / unit testing.
             self._nav_log.append((text, command))
 
-        self._layout.addWidget(card)
+        col = self._section_cols[self._section_idx % 2]
+        self._section_idx += 1
+        col.addWidget(card)
 
     def _build_presentation_section(self):
         """Game-presentation mode picker (Quick Sim / Ask Each Game / Watch)."""
@@ -177,7 +194,9 @@ class GMOptionsScreen(BaseScreen):
         note.setWordWrap(True)
         layout.addWidget(note)
 
-        self._layout.addWidget(card)
+        self._section_cols[0].addWidget(card)
+        for _col in self._section_cols:
+            _col.addStretch()
 
     def refresh(self):
         """Front-office brief: the live state behind the buttons --
@@ -187,6 +206,19 @@ class GMOptionsScreen(BaseScreen):
         if host is None:
             return
         clear_layout(host)
+        try:
+            from .base import (context_panels, empty_state_panels)
+            clear_layout(self._panels_lay)
+            # Text rows: people-rows carry a wide min-width that
+            # pushed this screen past the window edge.
+            panels = [(title, [(getattr(left, "full_name", left), right)
+                                for left, right in rows])
+                      for title, rows in context_panels(
+                          self.game, context="gm_options")]
+            self._panels_lay.addWidget(empty_state_panels(
+                self.game, "", panels=panels), 1)
+        except Exception:
+            pass
         team = self._user_team()
         if team is None:
             host.addWidget(soul_hero(

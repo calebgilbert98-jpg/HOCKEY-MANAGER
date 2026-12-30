@@ -92,36 +92,12 @@ class HistoryScreen(BaseScreen):
         return scroll, inner, layout
 
     def _empty_label(self, text):
-        from .base import (empty_state_panels, last_season_line,
-                           user_team)
-        team = user_team(self.game)
-        roster = list(getattr(team, "roster", None) or []) if team else []
-        ls_rows = []
-        for p in roster:
-            ls = last_season_line(p)
-            pos = str(getattr(getattr(p, "primary_position", None),
-                              "value", "") or "")
-            if ls and pos != "G":
-                ls_rows.append((ls["pts"], p, ls, pos))
-        ls_rows.sort(key=lambda x: -x[0])
-        prod = [(f"{getattr(p, 'full_name', '?')} ({pos})",
-                 f"{ls['gp']} GP · {ls['g']}G {ls['a']}A · {pts} PTS")
-                for pts, p, ls, pos in ls_rows[:6]] or \
-            [("No prior season on file", "history starts now")]
-        div = getattr(team, "division", "") or ""
-        league = _league(self.game)
-        rivals = [getattr(t, "team_name", "?")
-                  for t in (getattr(league, "teams", None) or [])
-                  if div and getattr(t, "division", "") == div
-                  and t is not team]
-        panels = [("Last season's leaders (LS)", prod),
-                  (f"{div} Division" if div else "Division",
-                   [(r, "0-0-0" if not any(
-                       getattr(t, "wins", 0) or getattr(t, "losses", 0)
-                       for t in (getattr(league, "teams", None) or []))
-                     else "") for r in rivals[:7]]
-                   or [("No division on file", "")])]
-        return empty_state_panels(self.game, text, panels=panels)
+        # Own content for a fresh league: cornerstones, projected
+        # division order (user club included, labelled projected)
+        # and last season's leaders -- never a 0-0-0 rivals list
+        # with your own club missing from its division.
+        from .base import empty_state_panels
+        return empty_state_panels(self.game, text, context="history")
 
     # --- champions ------------------------------------------------------
     def _make_champions_page(self):

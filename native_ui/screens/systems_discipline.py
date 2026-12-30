@@ -106,7 +106,7 @@ class SystemsDisciplineScreen(BaseScreen):
                 from .base import empty_state_panels
                 content.addWidget(empty_state_panels(
                     self.game, "Clean sheet league-wide.",
-                    context="discipline"))
+                    context="discipline"), 1)
         for h in hist:
             from native_ui.team_colors import colors as _tc
             tc = _tc(h["team"])

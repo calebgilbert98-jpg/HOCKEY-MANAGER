@@ -696,6 +696,8 @@ class NewsScreen(BaseScreen):
         splitter.addWidget(self._wire_reader)
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 1)
+        self._wire_splitter = splitter
+        self._wire_layout = layout
         layout.addWidget(splitter, 1)
 
         self._wire_empty_host = QWidget()
@@ -772,10 +774,15 @@ class NewsScreen(BaseScreen):
             bars = self._sentiment_bars()
             if bars is not None:
                 row.addWidget(bars, 1)
-            self._wire_empty_lay.addLayout(row)
+            self._wire_empty_lay.addLayout(row, 1)
             self._wire_empty_host.show()
+            # Sparse wire: reader/list shrink, own panels fill.
+            self._wire_layout.setStretchFactor(self._wire_splitter, 1)
+            self._wire_layout.setStretchFactor(self._wire_empty_host, 2)
         else:
             self._wire_empty_host.hide()
+            self._wire_layout.setStretchFactor(self._wire_splitter, 1)
+            self._wire_layout.setStretchFactor(self._wire_empty_host, 0)
         for it in items:
             cat = it.get("category", "League")
             color = _cat_color(cat)
