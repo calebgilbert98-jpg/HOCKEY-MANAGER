@@ -9,7 +9,7 @@
 ; Azure Trusted Signing) is wired -- see packaging/README.md.
 
 #ifndef AppVersion
-  #define AppVersion "0.26.77"
+  #define AppVersion "0.26.78"
 #endif
 #define AppName "Puck Dynasty"
 #define AppExe "PuckDynasty.exe"
