@@ -189,6 +189,17 @@ def _player_cap_hit(p):
     return safe_call(lambda: int(getattr(p, "salary", 0) or 0), 0, context="finances/get_salary")
 
 
+def _floor_for(team):
+    """This club's floor: explicit pack floor, else cap-derived.
+    The old fixed $78M fallback showed a universe club (cap $60M)
+    a floor above its ceiling (PD-11, 2026-12-30)."""
+    try:
+        from salary_cap_system import salary_floor_for_team
+        return int(salary_floor_for_team(team) or 0)
+    except Exception:
+        return int(getattr(team, "salary_floor", 0) or 78_000_000)
+
+
 def _cap_breakdown(team, current_date=None):
     """Cap breakdown dict. Real salary_cap_system.cap_breakdown first,
     sum-of-salaries fallback (same chain as the web endpoint)."""
@@ -199,8 +210,7 @@ def _cap_breakdown(team, current_date=None):
         bd = None
     cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
                             or 104_000_000), 104_000_000, context="finances/get_salary_cap")
-    floor = safe_call(lambda: int(getattr(team, "salary_floor", 78_000_000)
-                              or 78_000_000), 78_000_000, context="finances/get_salary_floor")
+    floor = _floor_for(team)
     roster = safe_call(lambda: list(getattr(team, "roster", None) or []), [], context="finances/load_roster") or []
     sum_hits = safe_call(lambda: sum(_player_cap_hit(p) for p in roster), 0, context="finances/calc_player_cap_hit_p_for_p_in_roster")
     if (not isinstance(bd, dict)
@@ -882,8 +892,7 @@ class FinancesScreen(BaseScreen):
         payroll = sum(d["total"] for d in posd.values())
         cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
                                 or 104_000_000), 104_000_000, context="finances/get_salary_cap")
-        floor = safe_call(lambda: int(getattr(team, "salary_floor", 78_000_000)
-                                  or 78_000_000), 78_000_000, context="finances/get_salary_floor")
+        floor = _floor_for(team)
         self._cap_pos_l.addWidget(kpi_card_grid([
             ("Salary cap", _fmt_money(cap), "league ceiling", "info"),
             ("Cap floor", _fmt_money(floor), "minimum spend",

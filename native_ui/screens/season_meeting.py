@@ -778,16 +778,31 @@ class SeasonMeetingScreen(BaseScreen):
         self._render_all()
 
     def _gm_line(self, stage, key):
+        # Human dialogue, never raw choice keys: the transcript read
+        # "Here's what I expect: win_cup." / "We'll play:
+        # chaos_pressure." (PD-10 meeting dialogue film proof).
+        try:
+            helpers = importlib.import_module(
+                "native_ui.screens.season_meeting_helpers")
+            exp = helpers._EXPECT_LABELS.get(key, (key, ""))[0]
+            rook = helpers._ROOKIE_LABELS.get(key, (key, ""))[0]
+            preset = helpers._identity_presets().get(key) or {}
+            ident = preset.get("name", key)
+            deployer = {k: full for k, _label, full
+                        in helpers._DEPLOYER_OPTIONS}.get(key, "")
+        except Exception:
+            exp = rook = ident = str(key)
+            deployer = ""
         lines = {
             "opening": "Let's talk about the season.",
-            "expectations": f"Here's what I expect: {key}.",
-            "rookies": f"On rookies: {key}.",
-            "tactics": f"We'll play: {key}.",
-            "lines": "I'll set the lines." if key == "gm"
-                     else "The bench is yours.",
-            "tactics_own": "I'll set the direction." if key == "gm"
-                           else "Your systems.",
-            "deployer": "Let's be clear about roles.",
+            "expectations": f"Here's what I expect: {exp.lower()}.",
+            "rookies": f"On rookies: {rook.lower()}.",
+            "tactics": f"We'll play {ident}.",
+            "lines": "I'll set the lines -- you deploy them."
+                     if key == "gm" else "The bench is yours.",
+            "tactics_own": "I'll set the tactical direction."
+                           if key == "gm" else "Your systems, your call.",
+            "deployer": deployer or "Let's be clear about roles.",
         }
         return lines.get(stage, "")
 

@@ -710,8 +710,11 @@ def create_fictional_pack(name="Northern Lights League",
             "games_per_team": int(games_per_team),
             "salary_cap": int(salary_cap),
             "salary_floor": int(salary_cap * 0.62),
-            "playoff_teams": max(2, min(team_count, 8 if team_count >= 8
-                                        else team_count - team_count % 2)),
+            # Largest power of two that fits: 6/10/14-club universes
+            # generated playoff_teams=6 and failed their own
+            # validation, so Generate dead-ended in the wizard.
+            "playoff_teams": max(
+                2, 1 << (min(team_count, 16).bit_length() - 1)),
             "playoff_format": "divisional",
             "scoring_rate": float(scoring_rate),
             "roster_limit": 23,
@@ -776,6 +779,40 @@ def _build_player(spec, team_name):
     player.team_name = team_name
     player.nationality = spec.get("nationality") or "Canada"
     player.universe_pack_id = spec["id"]
+    # PD-09: universe players were built with no dealt identity --
+    # ambition missing on 276/276, personality collapsed to
+    # Even-keeled (84%), archetype whatever the classifier guessed
+    # from centred attributes. Deal the same identity every other
+    # generation path deals, seeded per player so a pack builds the
+    # same universe every time. A pack that states its own
+    # archetype/ambition keeps it.
+    try:
+        import random as _random
+        from generation_diversity import deal_generation_identity
+        _state = _random.getstate()
+        try:
+            _random.seed(f"universe-identity:{spec['id']}:"
+                         f"{spec['first_name']}:{spec['last_name']}")
+            deal_generation_identity(
+                player, intended=str(spec.get("archetype") or ""))
+        finally:
+            _random.setstate(_state)
+        if spec.get("ambition"):
+            player.ambition = str(spec["ambition"])
+        # Shaping is zero-sum-ish, not exact: re-centre so overall
+        # still lands on the rating the pack promises (shape kept,
+        # centre restored -- drift was up to 7 OVR uncentred).
+        for _ in range(3):
+            drift = rating - float(player.overall_rating())
+            if abs(drift) <= 1.0:
+                break
+            for attr in ATTRIBUTE_KEYS:
+                value = getattr(player, attr, None)
+                if isinstance(value, (int, float)):
+                    setattr(player, attr, int(round(max(
+                        30, min(99, value + drift)))))
+    except Exception:
+        pass
     return player
 
 
@@ -970,7 +1007,7 @@ def test_sim_pack(pack, seed=1234):
 # ---------------------------------------------------------------------------
 
 def apply_pack_to_game(game, pack, user_team_name, gm_name="General Manager",
-                       fog_of_war=True):
+                       fog_of_war=True, show_composite_ratings=True):
     """Start a career in ``pack`` on an existing GameManager.
 
     Mirrors the normal new-career flow (schedule, camp, captaincy,
@@ -998,12 +1035,18 @@ def apply_pack_to_game(game, pack, user_team_name, gm_name="General Manager",
     except Exception:
         pass
     game.current_date = date(int(pack["era"]["start_year"]), 9, 1)
+    # PD-10: the Advanced Setup composite toggle must survive a
+    # universe start -- it was dropped here, so composites OFF in
+    # setup still showed Composite Ratings in a universe career.
+    game.show_composite_ratings = bool(show_composite_ratings)
     game.startup_settings = {
         "universe_pack": pack["manifest"]["id"],
         "user_team": user_team_name, "gm_name": game.gm_name,
         "fog_of_war": game.fog_of_war,
         "playoff_format": league.playoff_format,
         "scoring_rate": game.scoring_rate,
+        "show_composite_ratings": bool(show_composite_ratings),
+        "fantasy_draft": False,
     }
     # User team first so setup leaves its captaincy to the human.
     game.set_user_team(user_team_name)

@@ -2112,10 +2112,13 @@ def cap_breakdown(team, season_year=None, current_date=None) -> Dict:
         "over_applicable_ceiling":
             (summer_ceiling(team, current_date) - total) < 0,
         # D46: salary-floor keys. under_floor mirrors over_cap so the
-        # day-advance floor gate reads one dict.
-        "floor": salary_floor_for_cap(cap),
-        "floor_space": total - salary_floor_for_cap(cap),
-        "under_floor": total < salary_floor_for_cap(cap),
+        # day-advance floor gate reads one dict. Team floor, not
+        # cap-derived: a universe pack's explicit floor ($37.2M on a
+        # $60M cap) is the law its clubs were built under; the derived
+        # $45M disagreed with the gate/AI compliance (PD-11).
+        "floor": salary_floor_for_team(team),
+        "floor_space": total - salary_floor_for_team(team),
+        "under_floor": total < salary_floor_for_team(team),
     }
 
 

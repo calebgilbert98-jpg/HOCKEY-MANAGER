@@ -1549,10 +1549,20 @@ class DatabaseGenerator:
             # floor clubs overpay their non-ELC depth to get legal --
             # scale those deals up (ELC scale is CBA-capped, untouched)
             # to floor + cushion. No club starts in violation either way.
+            # The floor is THIS club's floor (explicit pack floor, else
+            # cap-derived): the fixed $78M NHL floor lifted every
+            # universe-pack club (cap $60M, floor $37.2M) to $79.5M
+            # payroll -- $19M over its own cap, advance blocked day one
+            # (PD-11 film proof, 2026-12-30).
             try:
-                from salary_cap_system import SALARY_CAP_FLOOR as _FLOOR
+                from salary_cap_system import (
+                    salary_floor_for_team as _floor_for)
+                _FLOOR = int(_floor_for(team) or 0)
             except Exception:
                 _FLOOR = 78_000_000
+            # Never lift payroll past the ceiling target: a floor at
+            # or above the cap has no legal payroll to lift toward.
+            _FLOOR = min(_FLOOR, max(0, cap_target - 1_500_000))
             for _ in range(10):
                 # Both the true cap charge and the visible roster
                 # payroll must clear the floor (dead money alone

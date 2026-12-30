@@ -2026,8 +2026,10 @@ class SetupScreen(BaseScreen):
                 None, "Loading universe pack",
                 f"{manifest.get('name', '')} · {team_name}")
             QApplication.processEvents()
-            _up.apply_pack_to_game(self.game, pack, team_name, gm_name,
-                                   fog_of_war=self._opt_fog.isChecked())
+            _up.apply_pack_to_game(
+                self.game, pack, team_name, gm_name,
+                fog_of_war=self._opt_fog.isChecked(),
+                show_composite_ratings=self._opt_composite.isChecked())
             try:
                 from roster_limits import ensure_all_teams_lines
                 ensure_all_teams_lines(
