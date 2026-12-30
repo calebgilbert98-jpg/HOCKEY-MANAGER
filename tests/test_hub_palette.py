@@ -49,15 +49,13 @@ def test_constant_pops_identical_for_blue_and_gold_clubs():
                   tbl.panel_form, tbl.panel_inj, tbl.panel_prosp,
                   tbl.panel_mile, tbl.panel_inbox):
         assert panel._hue == "#3d7bff"  # blue panel body kept
-        # Header boxes: exact Points / Goals-per-game strip colour.
-        assert panel._head_hue == "#648fd1"
-        assert panel._head_hue == tbl._strip["points"]._hue
-        assert panel._head_hue == tbl._strip["gf"]._hue
-        assert panel._head_hue in panel._head.styleSheet() or \
-            "rgba(100,143,209" in panel._head.styleSheet()
-        # Header text bright slate tint, not muted slate-on-slate.
+        # Header boxes: same deep navy as Roster/Inbox/etc tiles.
+        assert panel._head_hue == "#1d3f7d"
+        assert panel._head_hue == tbl._nav_tiles["roster"]._hue
+        assert panel._head_hue == tbl._nav_tiles["standings"]._hue
+        assert "rgba(29,63,125,0.88)" in panel._head.styleSheet()
+        # Header text bright, not muted on navy.
         assert "color: #b9d4fa" in panel._head.styleSheet()
-        assert "color: #648fd1" not in panel._head.styleSheet()
 
 
 def test_team_colour_confined_to_eyebrow_rule_hero_topbar():

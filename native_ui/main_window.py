@@ -111,14 +111,12 @@ HUB_STRIP_HUES = {
     "ga": "slate", "pp": "slate", "pk": "slate",
     "streak": "slate", "cap": "slate",
 }
-# Widget header boxes use the exact strip colour Caleb picked out
-# on the Points / Goals-per-game cells (slate #648fd1); panel bodies
-# stay royal blue and nav tiles stay deep navy.
-HUB_HEADER_HUE = "slate"
-# Header TEXT is a bright tint of that same slate: slate-on-slate
-# (#648fd1 on its own 30% wash) read muted (Caleb: NEXT GAME /
-# ATLANTIC DIVISION etc).  #b9d4fa keeps the slate family at
-# ~8.3:1 contrast on the header wash; box bg/border stay slate.
+# Widget header boxes use the same deep navy blue as the
+# Roster/Inbox/Schedule/Standings nav tiles (Caleb 2026-12-29);
+# panel bodies stay royal blue.
+HUB_HEADER_HUE = "navy"
+# Header TEXT stays bright #b9d4fa so NEXT GAME / ATLANTIC
+# DIVISION etc read clearly on the deep navy header box.
 HUB_HEADER_TEXT = "#b9d4fa"
 # One constant hue per hub panel body/border.
 HUB_PANEL_HUES = {
@@ -1425,8 +1423,8 @@ class HubPage(QWidget):
             "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
             " color: %s; background: %s; padding: 6px 12px;"
             " border-bottom: 2px solid %s;"
-            % (HUB_HEADER_TEXT, _hub_rgba(head_hue, 0.30),
-               _hub_rgba(head_hue, 0.88)))
+            % (HUB_HEADER_TEXT, _hub_rgba(head_hue, 0.88),
+               _hub_rgba(head_hue, 0.95)))
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
@@ -3433,8 +3431,8 @@ class HubPage(QWidget):
             "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
             " color: %s; background: %s; padding: 6px 12px;"
             " border-bottom: 2px solid %s;"
-            % (HUB_HEADER_TEXT, _hub_rgba(_hue, 0.30),
-               _hub_rgba(_hue, 0.88)))
+            % (HUB_HEADER_TEXT, _hub_rgba(_hue, 0.88),
+               _hub_rgba(_hue, 0.95)))
         self._clear_panel(panel)
         if not div_rows:
             panel.setMinimumHeight(0)
