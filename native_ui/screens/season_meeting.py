@@ -223,16 +223,23 @@ class SeasonMeetingScreen(BaseScreen):
         inner = QWidget()
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(0, 2, 6, 2)
-        lay.setSpacing(14)
+        lay.setSpacing(6)
         try:
             from .base import context_panels
             spec = context_panels(self.game)
         except Exception:
             spec = []
-        for panel_title, rows in spec:
+        # Constant pops of colour per panel (Caleb 2026-12-29:
+        # team-colour rail read lifeless for blue clubs; watch-list
+        # names must stay clickable). Gold/teal/violet regardless
+        # of club; player rows are real buttons to the player card.
+        hues = [TOKENS["gold"], TOKENS["teal"], TOKENS["violet"],
+                TOKENS["orange"]]
+        for i, (panel_title, rows) in enumerate(spec):
+            hue = hues[i % len(hues)]
             head = QLabel(str(panel_title).upper())
             head.setObjectName("panel-title")
-            style_text(head, accent, 11, 800,
+            style_text(head, hue, 11, 800,
                        extra="letter-spacing: 1.5px;")
             lay.addWidget(head)
             for row in rows or [("—", "")]:
@@ -240,26 +247,81 @@ class SeasonMeetingScreen(BaseScreen):
                     left, right = (list(row) + [""])[:2]
                 else:
                     left, right = row, ""
-                if hasattr(left, "full_name"):
-                    left = left.full_name
-                h = QHBoxLayout()
+                player = left if hasattr(left, "full_name") else None
+                frame = QFrame()
+                frame.setObjectName("rail-row")
+                frame.setStyleSheet(
+                    f"QFrame#rail-row {{ background: {TOKENS['panel_alt']};"
+                    f" border-left: 3px solid {hue};"
+                    f" border-radius: 4px; }}")
+                h = QHBoxLayout(frame)
+                h.setContentsMargins(8, 4, 8, 4)
                 h.setSpacing(8)
-                ll = QLabel(str(left))
-                ll.setObjectName("panel-row")
-                ll.setWordWrap(True)
-                ll.setMinimumWidth(0)
-                h.addWidget(ll, 1)
+                if player is not None:
+                    try:
+                        from .base import player_pos, _ovr
+                        pos, ovr = player_pos(player), _ovr(player)
+                    except Exception:
+                        pos, ovr = "", 0
+                    if pos:
+                        chip = QLabel(pos)
+                        chip.setAlignment(Qt.AlignCenter)
+                        chip.setFixedWidth(30)
+                        style_text(chip, "black", 10, 800, extra=(
+                            f"background: {hue}; border-radius: 3px;"
+                            " padding: 1px 0;"))
+                        h.addWidget(chip)
+                    btn = QPushButton(str(player.full_name))
+                    btn.setObjectName("watch-player-btn")
+                    btn.setFlat(True)
+                    btn.setCursor(Qt.PointingHandCursor)
+                    btn.setToolTip(f"Open {player.full_name}'s card")
+                    btn.setStyleSheet(
+                        "QPushButton#watch-player-btn { background:"
+                        " transparent; border: none; text-align: left;"
+                        f" color: {TOKENS['text_strong']};"
+                        " font-size: 13px; font-weight: 700;"
+                        " padding: 2px 0; }"
+                        "QPushButton#watch-player-btn:hover {"
+                        f" color: {hue}; text-decoration: underline; }}")
+                    btn.clicked.connect(
+                        lambda _c=False, p=player: self._open_player(p))
+                    h.addWidget(btn, 1)
+                    if ovr:
+                        # Caleb bar ramp: red bad, white ok,
+                        # green good, gold great.
+                        ramp = (TOKENS["gold"] if ovr >= 85 else
+                                TOKENS["good"] if ovr >= 75 else
+                                TOKENS["text_strong"] if ovr >= 60 else
+                                TOKENS["danger"])
+                        ol = QLabel(str(ovr))
+                        style_text(ol, ramp, 13, 800)
+                        h.addWidget(ol)
+                else:
+                    ll = QLabel(str(left))
+                    ll.setObjectName("panel-row")
+                    ll.setWordWrap(True)
+                    ll.setMinimumWidth(0)
+                    h.addWidget(ll, 1)
                 if str(right) != "":
                     rl = QLabel(str(right))
                     rl.setObjectName("panel-row-b")
                     rl.setWordWrap(True)
                     rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    style_text(rl, hue, 12, 700)
                     h.addWidget(rl)
-                lay.addLayout(h)
+                lay.addWidget(frame)
         lay.addStretch()
         scroll.setWidget(inner)
         outer.addWidget(scroll, 1)
         return rail
+
+    def _open_player(self, player):
+        for name in ("show_player", "open_player"):
+            fn = getattr(self.main_window, name, None)
+            if callable(fn):
+                fn(player)
+                return
 
     def _set_rail_collapsed(self, collapsed, user=False):
         if user:

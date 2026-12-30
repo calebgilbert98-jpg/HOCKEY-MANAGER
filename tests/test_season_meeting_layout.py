@@ -152,6 +152,28 @@ def test_option_click_records_real_choice_not_false():
     assert screen.draft["stage"] == "rookies"
 
 
+def test_watch_list_names_clickable_colour_pop():
+    screen = _screen()
+    _assert_input_fits(screen, 1600, 1000)
+    from PySide6.QtWidgets import QPushButton
+    btns = [b for b in screen._rail.findChildren(QPushButton)
+            if b.objectName() == "watch-player-btn"]
+    assert btns, "watch-list player names are not clickable buttons"
+    assert all(b.text().startswith("Player") for b in btns)
+    opened = []
+    screen.main_window.show_player = opened.append
+    btns[0].click()
+    _app().processEvents()
+    assert opened and opened[0].full_name == btns[0].text(), opened
+    # constant colour pops, not team blue wash
+    qss = " ".join(b.styleSheet() for b in btns)
+    assert "#e8b34b" in qss  # gold hover
+    frames = [f.styleSheet() for f in screen._rail.findChildren(
+        type(screen._rail)) if f.objectName() == "rail-row"]
+    assert any("#0ea5b7" in s for s in frames)  # teal panel stripe
+    assert any("#a78bfa" in s for s in frames)  # violet panel stripe
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
