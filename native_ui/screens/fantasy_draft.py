@@ -1877,6 +1877,15 @@ class FantasyDraftScreen(BaseScreen):
             self._pace_sched.pause(self._pace_clock())
             self._pace_timer.stop()
         else:
+            # Anchor the frozen remainder at the resume instant,
+            # BEFORE refresh renders: refresh re-arms the same
+            # deadline, so its render time counts inside the
+            # remainder instead of being added on top of it (the
+            # old resume consumed the remainder only at the end of
+            # refresh, so the pick landed remainder + render late).
+            pace = float(self._pace.currentData() or 0)
+            if pace and self._pace_sched.remaining is not None:
+                self._arm_pace(pace)
             self.refresh()
 
     def _pace_tick(self):

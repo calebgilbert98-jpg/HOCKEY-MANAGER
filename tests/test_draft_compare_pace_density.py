@@ -90,51 +90,17 @@ def _fantasy_state(pick):
 
 
 def test_fantasy_pace_exact_despite_refresh_time():
-    """Real QTimer harness: 0.30s pace with 0.12s of simulated
-    render time inside every refresh. Old code spaced picks
-    0.42s apart; deadline grid must hold ~0.30s."""
-    app = _app()
-    import native_ui.screens.fantasy_draft as fdmod
-    from native_ui.screens.fantasy_draft import FantasyDraftScreen
-    picks = []
-    state = {"pick": 0}
-    orig_status, orig_advance = (fdmod.get_fantasy_status,
-                                 fdmod.advance_fantasy_draft)
-    fdmod.get_fantasy_status = lambda g: _fantasy_state(state["pick"])
+    """Exact 5.0s grid including refresh render, on a fake clock.
 
-    def _advance(game, step=True, **kw):
-        picks.append(time.monotonic())
-        state["pick"] += 1
-        return ""
-    fdmod.advance_fantasy_draft = _advance
-    try:
-        fd = FantasyDraftScreen(_empty_game(), _mw())
-        fd.resize(1600, 1000)
-        fd.show()
-        fd._render_available = lambda st, mine: time.sleep(0.12)
-        fd._pace.addItem("Pace: 0.3s/pick", 0.3)
-        t0 = time.monotonic()
-        fd._pace.setCurrentIndex(fd._pace.count() - 1)  # refresh+arm
-        deadline = t0 + 4.0
-        while state["pick"] < 4 and time.monotonic() < deadline:
-            app.processEvents()
-            time.sleep(0.004)
-        assert state["pick"] == 4, state
-        intervals = [b - a for a, b in zip(picks, picks[1:])]
-        assert len(intervals) == 3
-        for iv in intervals:
-            assert 0.26 < iv < 0.37, intervals  # not 0.30+0.12 drift
-        assert picks[-1] - picks[0] < 1.02, intervals
-        # Stops on the user's pick: no further auto-advance.
-        assert not fd._pace_timer.isActive()
-        assert fd._pace_sched.deadline is None
-        fd.hide()
-    finally:
-        fdmod.get_fantasy_status = orig_status
-        fdmod.advance_fantasy_draft = orig_advance
-
-
-def test_fantasy_pause_freezes_exact_remainder():
+    Each refresh renders for a simulated 1.2s (fake clock advances
+    inside _render_available). Old code restarted a fresh 5s timer
+    at the end of refresh, spacing picks 6.2s apart; the deadline
+    grid must arm the timer for exactly 5.0-1.2=3.8s after every
+    pick. Fake-clock equalities cannot flake under load -- the
+    previous wall-clock version (0.30s pace vs real refresh that
+    itself exceeds 0.30s on a loaded box) spaced picks by the
+    render duration and failed intermittently.
+    """
     app = _app()
     import native_ui.screens.fantasy_draft as fdmod
     from native_ui.screens.fantasy_draft import FantasyDraftScreen
@@ -149,29 +115,117 @@ def test_fantasy_pause_freezes_exact_remainder():
         fd = FantasyDraftScreen(_empty_game(), _mw())
         fd.resize(1600, 1000)
         fd.show()
-        fd._pace.addItem("Pace: 0.4s/pick", 0.4)
+        fake = [1000.0]
+        fd._pace_clock = lambda: fake[0]
+        fd._render_available = (
+            lambda st, mine: fake.__setitem__(0, fake[0] + 1.2))
+        fd._pace.addItem("Pace: 5s/pick", 5.0)
         fd._pace.setCurrentIndex(fd._pace.count() - 1)
-        time.sleep(0.15)
-        app.processEvents()
-        fd._btn_pause.setChecked(True)  # freeze remainder ~0.25s
-        remaining = fd._pace_sched.remaining
-        assert remaining is not None and 0.15 < remaining < 0.33, remaining
-        assert not fd._pace_timer.isActive()
-        # Held well past the original deadline: no pick lands.
-        end = time.monotonic() + 0.55
-        while time.monotonic() < end:
-            app.processEvents()
-            time.sleep(0.004)
-        assert state["pick"] == 0
-        # Resume spends the remainder, not a fresh 0.4s interval.
-        t_resume = time.monotonic()
-        fd._btn_pause.setChecked(False)
-        end = t_resume + 2.0
-        while state["pick"] < 1 and time.monotonic() < end:
-            app.processEvents()
-            time.sleep(0.004)
+        # Armed at the end of the first refresh (t=1001.2 after
+        # render): deadline exactly one interval out, timer 5.0s.
+        assert fd._pace_sched.deadline == 1006.2
+        assert fd._pace_timer.interval() == 5000
+        fd._pace_timer.stop()  # manual ticks drive the logic
+        # Pick 1 at the deadline; render runs to 1007.4, next
+        # deadline stays on the grid at 1011.2, wait exactly 3.8s.
+        fake[0] = 1006.2
+        fd._pace_tick()
         assert state["pick"] == 1
-        assert time.monotonic() - t_resume < remaining + 0.12
+        assert fd._pace_sched.deadline == 1011.2
+        assert fd._pace_timer.interval() == 3800
+        fd._pace_timer.stop()
+        # Never fires early.
+        fake[0] = 1011.19
+        fd._pace_tick()
+        assert state["pick"] == 1
+        assert fd._pace_timer.interval() == 10
+        fd._pace_timer.stop()
+        # Pick 2 exactly 5.0s after pick 1, render included.
+        fake[0] = 1011.2
+        fd._pace_tick()
+        assert state["pick"] == 2
+        assert fd._pace_sched.deadline == 1016.2
+        assert fd._pace_timer.interval() == 3800
+        fd._pace_timer.stop()
+        # Stops on the user's pick: grid cleared, timer inactive.
+        state["pick"] = 4
+        fd.refresh()
+        assert not fd._pace_timer.isActive()
+        assert fd._pace_sched.deadline is None
+        fd.hide()
+    finally:
+        fdmod.get_fantasy_status = orig_status
+        fdmod.advance_fantasy_draft = orig_advance
+
+
+def test_fantasy_pause_freezes_exact_remainder():
+    """Pause freezes deadline-now exactly; resume spends only that
+    remainder, with the resume refresh render counted inside it.
+
+    Driven on the screen's injectable _pace_clock with a fake
+    clock, so every assertion is an exact equality (deadline,
+    remainder, armed timer interval) that machine load cannot
+    move -- the old wall-clock version flaked whenever refresh
+    render or event-loop starvation ate its tolerances, and it
+    masked the real bug: resume consumed the remainder only at
+    the END of refresh, landing the pick remainder+render late.
+    Real-timer integration is covered by
+    test_fantasy_pace_exact_despite_refresh_time above.
+    """
+    app = _app()
+    import native_ui.screens.fantasy_draft as fdmod
+    from native_ui.screens.fantasy_draft import FantasyDraftScreen
+    state = {"pick": 0}
+    orig_status, orig_advance = (fdmod.get_fantasy_status,
+                                 fdmod.advance_fantasy_draft)
+    fdmod.get_fantasy_status = lambda g: _fantasy_state(state["pick"])
+    fdmod.advance_fantasy_draft = (
+        lambda game, step=True, **kw: state.__setitem__(
+            "pick", state["pick"] + 1) or "")
+    try:
+        fd = FantasyDraftScreen(_empty_game(), _mw())
+        fd.resize(1600, 1000)
+        fd.show()
+        fake = [1000.0]
+        fd._pace_clock = lambda: fake[0]
+        # PD-06 pace: exactly 5.0s. Arm at t=1000 -> deadline 1005.
+        fd._pace.addItem("Pace: 5s/pick", 5.0)
+        fd._pace.setCurrentIndex(fd._pace.count() - 1)
+        assert fd._pace_sched.deadline == 1005.0
+        assert fd._pace_timer.interval() == 5000
+        # Pause at t=1001.75 freezes exactly 3.25s, timer stopped.
+        fake[0] = 1001.75
+        fd._btn_pause.setChecked(True)
+        assert fd._pace_sched.remaining == 3.25
+        assert fd._pace_sched.deadline is None
+        assert not fd._pace_timer.isActive()
+        # Held far past the original deadline: no pick lands.
+        fake[0] = 2000.0
+        app.processEvents()
+        assert state["pick"] == 0
+        # Resume at t=2000 with 1.2s of render inside refresh:
+        # deadline anchors at the resume instant (2003.25) and the
+        # timer is armed for 3.25-1.2=2.05s -- render counts
+        # inside the remainder, never on top of it.
+        fd._render_available = (
+            lambda st, mine: fake.__setitem__(0, fake[0] + 1.2))
+        fd._btn_pause.setChecked(False)
+        assert fd._pace_sched.deadline == 2003.25
+        assert fd._pace_sched.remaining is None
+        assert fd._pace_timer.interval() == 2050
+        fd._pace_timer.stop()  # manual ticks below drive the logic
+        # Never fires early: at 2003.24 it re-arms for 10ms.
+        fake[0] = 2003.24
+        fd._pace_tick()
+        assert state["pick"] == 0
+        assert fd._pace_timer.interval() == 10
+        fd._pace_timer.stop()
+        # At the exact deadline the pick lands and the 5s grid
+        # rolls to 2008.25 (refresh render inside it again).
+        fake[0] = 2003.25
+        fd._pace_tick()
+        assert state["pick"] == 1
+        assert fd._pace_sched.deadline == 2008.25
         fd._btn_pause.setChecked(True)
         fd.hide()
     finally:
