@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import (
     Qt, QTimer, Signal, Slot, QSettings, QCoreApplication,
-    QEventLoop)
+    QEventLoop, QEvent)
 from PySide6.QtGui import QAction, QFont, QShortcut, QKeySequence
 
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
@@ -612,6 +612,28 @@ class TopBar(QWidget):
         # (?) stay always reachable.
         self.home_btn.setVisible(self._has_career and not self._loading)
 
+    def set_breadcrumb(self, section, screen_label):
+        """Record location; do NOT overwrite the HOCKEY MANAGER
+        sub-brand (redundant HUB breadcrumb in footage). Screen
+        identity bands already name the current screen."""
+        parts = [p for p in (section, screen_label) if p]
+        self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
+        self.breadcrumb.setToolTip(self._breadcrumb_text)
+
+    def _apply_chrome_visibility(self):
+        """INBOX/SAVE/GAME + section row: career-loaded only, off
+        the main menu, and never over the loading screen. Every
+        state change funnels here so refresh_gating (career just
+        set mid-generation) cannot resurrect chrome over the
+        loading overlay, and leaving the menu cannot resurrect it
+        before a career exists (setup/settings/load screens)."""
+        show = (self._has_career and not self._on_main_menu
+                and not self._loading)
+        for btn in list(self._nav_buttons.values()) + [
+                self.inbox_btn, self.save_btn, self.game_btn,
+                self.back_btn, self.fwd_btn]:
+            btn.setVisible(show)
+
     def set_main_menu_mode(self, on_main_menu):
         """Main menu only: SAVE/GAME/INBOX duplicate the menu's own
         buttons, so hide them there; elsewhere they still wait for
@@ -790,6 +812,9 @@ class HubPage(QWidget):
 
         self._hero_fg = "#ffffff"
         self._hub_visible, self._hub_order = self._load_widget_prefs()
+        self._hub_sizes = self._load_widget_sizes()
+        self._hub_edit = False
+        self._hub_drag = None
         self._panel_user_hidden = {
             k for k, _l in HUB_WIDGET_GROUPS["panels"]
             if k not in self._hub_visible["panels"]}
@@ -1125,6 +1150,14 @@ class HubPage(QWidget):
         hint2.setTextFormat(Qt.RichText)
         foot.addWidget(hint2)
         foot.addStretch()
+        self.edit_layout_btn = QPushButton("\u2725 Edit Layout")
+        self.edit_layout_btn.setObjectName("hub-exit-btn")
+        self.edit_layout_btn.setCheckable(True)
+        self.edit_layout_btn.setToolTip(
+            "Drag widgets to move them; drag a corner to expand")
+        self.edit_layout_btn.setCursor(Qt.PointingHandCursor)
+        self.edit_layout_btn.toggled.connect(self._set_hub_edit)
+        foot.addWidget(self.edit_layout_btn)
         self.customize_btn = QPushButton("\u2699 Customize Home Screen")
         self.customize_btn.setObjectName("hub-exit-btn")
         self.customize_btn.setToolTip(
@@ -1461,6 +1494,121 @@ class HubPage(QWidget):
                 order[group] = [k for k, _l in defs]
         return visible, order
 
+    @staticmethod
+    def _load_widget_sizes():
+        sizes = {g: {} for g in HUB_WIDGET_GROUPS}
+        try:
+            st = QSettings("Puck Dynasty", "Hub")
+            for group, defs in HUB_WIDGET_GROUPS.items():
+                for k, _l in defs:
+                    v = int(st.value("size_%s_%s" % (group, k), 1) or 1)
+                    if v > 1:
+                        sizes[group][k] = max(1, min(3, v))
+        except Exception:
+            pass
+        return sizes
+
+    def _hub_size(self, group, key):
+        return max(1, min(3, int(getattr(self, "_hub_sizes", {})
+                                 .get(group, {}).get(key, 1))))
+
+    def _hub_widgets(self):
+        out = []
+        for k, w in getattr(self, "_nav_tiles", {}).items():
+            out.append(("tiles", k, w))
+        for k, w in getattr(self, "_strip", {}).items():
+            out.append(("strip", k, w))
+        for k, _l, attr in self._PANEL_DEFS:
+            w = getattr(self, attr, None)
+            if w is not None:
+                out.append(("panels", k, w))
+        return out
+
+    def _set_hub_edit(self, on):
+        self._hub_edit = bool(on)
+        for group, key, w in self._hub_widgets():
+            w.setProperty("hub_group", group)
+            w.setProperty("hub_key", key)
+            w.removeEventFilter(self)
+            if on:
+                w.installEventFilter(self)
+                w.setCursor(Qt.OpenHandCursor)
+                w.setToolTip("Drag to move \u00b7 drag corner to expand")
+            else:
+                w.setCursor(Qt.PointingHandCursor)
+        if hasattr(self, "edit_layout_btn"):
+            self.edit_layout_btn.setText(
+                "\u2713 Done Editing" if on else "\u2725 Edit Layout")
+
+    def _hub_move_widget(self, group, key, target_key):
+        order = self._hub_order[group]
+        if key not in order or target_key not in order or key == target_key:
+            return False
+        order.remove(key)
+        order.insert(order.index(target_key), key)
+        self._apply_widget_prefs()
+        return True
+
+    def _hub_resize_widget(self, group, key, size):
+        size = max(1, min(3, int(size)))
+        if size == 1:
+            self._hub_sizes[group].pop(key, None)
+        else:
+            self._hub_sizes[group][key] = size
+        self._apply_widget_prefs()
+        return size
+
+    def _hub_reset_layout(self):
+        for g in HUB_WIDGET_GROUPS:
+            self._hub_visible[g] = set(HUB_DEFAULT_VISIBLE[g])
+            self._hub_order[g] = [k for k, _l in HUB_WIDGET_GROUPS[g]]
+            self._hub_sizes[g] = {}
+        self._apply_widget_prefs()
+
+    def eventFilter(self, obj, event):
+        if not getattr(self, "_hub_edit", False):
+            return super().eventFilter(obj, event)
+        group = obj.property("hub_group"); key = obj.property("hub_key")
+        if not group or not key:
+            return super().eventFilter(obj, event)
+        t = event.type()
+        if t == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            pos = event.position().toPoint()
+            corner = (pos.x() >= obj.width() - 22
+                      and pos.y() >= obj.height() - 22)
+            self._hub_drag = {"group": group, "key": key,
+                              "resize": corner, "start": pos,
+                              "size": self._hub_size(group, key),
+                              "widget": obj}
+            obj.setCursor(Qt.SizeFDiagCursor if corner
+                          else Qt.ClosedHandCursor)
+            return True
+        if t == QEvent.MouseMove and self._hub_drag:
+            d = self._hub_drag
+            if d["resize"]:
+                dx = event.position().toPoint().x() - d["start"].x()
+                step = 1 if dx > 70 else (-1 if dx < -70 else 0)
+                if step:
+                    self._hub_resize_widget(
+                        d["group"], d["key"], d["size"] + step)
+                    d["size"] = self._hub_size(d["group"], d["key"])
+                    d["start"] = event.position().toPoint()
+            return True
+        if t == QEvent.MouseButtonRelease and self._hub_drag:
+            d = self._hub_drag; self._hub_drag = None
+            obj.setCursor(Qt.OpenHandCursor)
+            if not d["resize"]:
+                gp = event.globalPosition().toPoint()
+                for g2, k2, w2 in self._hub_widgets():
+                    if g2 == d["group"] and k2 != d["key"] and w2.isVisible():
+                        tl = w2.mapToGlobal(w2.rect().topLeft())
+                        br = w2.mapToGlobal(w2.rect().bottomRight())
+                        if tl.x() <= gp.x() <= br.x() and tl.y() <= gp.y() <= br.y():
+                            self._hub_move_widget(g2, d["key"], k2)
+                            break
+            return True
+        return super().eventFilter(obj, event)
+
     def _save_widget_prefs(self):
         try:
             st = QSettings("Puck Dynasty", "Hub")
@@ -1470,6 +1618,9 @@ class HubPage(QWidget):
                     if k in self._hub_visible[group]))
                 st.setValue("order_" + group,
                             ",".join(self._hub_order[group]))
+                for k, _l in HUB_WIDGET_GROUPS[group]:
+                    st.setValue("size_%s_%s" % (group, k),
+                                self._hub_size(group, k))
             st.sync()
         except Exception:
             _log.debug("suppressed in _save_widget_prefs", exc_info=True)
@@ -1498,8 +1649,15 @@ class HubPage(QWidget):
             tile.setVisible(k in vis and getattr(self, "_has_career", False)
                             if hasattr(self, "_has_career") else k in vis)
         cols = 6 if len(vis) > 8 else 4
-        for i, k in enumerate(vis):
-            grid.addWidget(self._nav_tiles[k], i // cols, i % cols)
+        row = col = 0
+        for k in vis:
+            span = min(self._hub_size("tiles", k), cols)
+            if col + span > cols:
+                row += 1; col = 0
+            grid.addWidget(self._nav_tiles[k], row, col, 1, span)
+            col += span
+            if col >= cols:
+                row += 1; col = 0
         for c in range(6):
             grid.setColumnStretch(c, 1 if c < cols else 0)
         grid.invalidate()
@@ -1515,7 +1673,7 @@ class HubPage(QWidget):
         for k, cell in self._strip.items():
             cell.setVisible(k in vis)
         for k in vis:
-            lay.addWidget(self._strip[k], 1)
+            lay.addWidget(self._strip[k], self._hub_size("strip", k))
         lay.invalidate()
 
     # Widget catalogue for Customize Home Screen: category, glyph,
@@ -1752,6 +1910,11 @@ class HubPage(QWidget):
         show_all.clicked.connect(lambda: preset({
             g: [k for k, _l in d]
             for g, d in HUB_WIDGET_GROUPS.items()}))
+        reset = QPushButton("Reset layout")
+        reset.setObjectName("cust-preset")
+        reset.clicked.connect(lambda: (self._hub_reset_layout(),
+                                       refresh_side(), refresh_toggles()))
+        foot.addWidget(reset)
         done = QPushButton("Done"); done.setObjectName("cust-done")
         done.clicked.connect(dlg.accept)
         for b in (bare, essentials, show_all):
@@ -1802,6 +1965,7 @@ class HubPage(QWidget):
                     and not getattr(panel, "_hub_auto_hidden", False))
             panel.setVisible(show and self._has_career)
             if show:
+                panel.setProperty("hub_key", key)
                 visible.append(panel)
         for panel in (self.panel_sched, self.panel_morale,
                       self.panel_iconic):
@@ -1810,13 +1974,18 @@ class HubPage(QWidget):
         # stale row heights for removed widgets otherwise).
         while grid.count():
             grid.takeAt(0)
+        row = col = 0
         for i, panel in enumerate(visible):
-            # Last panel spans the empty cell(s) beside it (max 2)
-            # instead of leaving a dead hole in the grid.
-            span = 1
-            if i == len(visible) - 1 and i % 4 in (2, 3):
-                span = 2 if i % 4 == 2 else 1
-            grid.addWidget(panel, i // 4, i % 4, 1, span)
+            span = min(self._hub_size(
+                "panels", panel.property("hub_key")), 4)
+            if span == 1 and i == len(visible) - 1 and col == 2:
+                span = 2
+            if col + span > 4:
+                row += 1; col = 0
+            grid.addWidget(panel, row, col, 1, span)
+            col += span
+            if col >= 4:
+                row += 1; col = 0
         for pn in visible:
             try:
                 # Freshly-filled labels report head-only minimums
@@ -1831,7 +2000,7 @@ class HubPage(QWidget):
                 pn.layout().activate()
             except Exception:
                 pass
-        for r in range(3):
+        for r in range(6):
             row = visible[r * 4:(r + 1) * 4]
             # Rows stretch to fill a tall hub (no dead gap above
             # the ticker when everything fits one screen).
@@ -2470,12 +2639,6 @@ class HubPage(QWidget):
         return blockers
 
     def _tile_click(self, screen):
-        if (getattr(self, "_pending_fantasy", False)
-                and screen in ("lines", "practice_center")):
-            # Pre-draft those screens describe a roster that is
-            # about to be redistributed; the draft is the truth.
-            self._main.show_screen("fantasy_draft")
-            return
         if self._has_career or screen in ("setup", "save", "settings"):
             self._main.show_screen(screen)
             return
@@ -2981,23 +3144,6 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
-    @staticmethod
-    def _strength_bar(value):
-        """10-cell text bar + tier colour for a 0-100 strength.
-
-        Scale anchors: 68 -> 3 filled (danger), 81 -> 6 (accent),
-        92 -> 9 (good); empty cells are light shade so the bar
-        length is constant and comparable across strip cells."""
-        try:
-            v = float(value or 0)
-        except Exception:
-            v = 0.0
-        filled = max(0, min(10, int(round((v - 55.0) / 4.2))))
-        bar = "\u2588" * filled + "\u2591" * (10 - filled)
-        colour = (TOKENS["danger"] if v < 75 else
-                  TOKENS["accent"] if v < 88 else TOKENS["good"])
-        return bar, colour
-
     def _refresh_strip_preseason(self, game, gm, team, team_name):
         """0 GP strip: roster strength, unit ratings, prospects,
         young core, preseason opener and cap -- real numbers a GM
@@ -3009,95 +3155,57 @@ class HubPage(QWidget):
             vals = sorted((_ovr(p) for p in players), reverse=True)[:n]
             return (sum(vals) / len(vals)) if vals else 0.0
 
-        def set_cell(key, label, val, sub, strength=None):
+        def set_cell(key, label, val, sub):
             cell = self._strip[key]
             cell._lab.setText(label)
             cell._val.setText(val)
-            if strength is not None:
-                bar, colour = self._strength_bar(strength)
-                sub = "%s %s" % (bar, sub) if sub else bar
-                cell._sub.setStyleSheet("color: %s;" % colour)
-            else:
-                cell._sub.setStyleSheet("")
             cell._sub.setText(sub)
 
-        # Fantasy-pending gate: the roster is about to be
-        # redistributed, so roster-derived strip numbers would lie.
-        # Dash them, route clicks to the draft, keep NEXT GAME live.
-        pending = bool(getattr(gm, "pending_fantasy_draft", False)
-                       or getattr(game, "pending_fantasy_draft",
-                                  False))
-        self._pending_fantasy = pending
-        for _k, _cell in self._strip.items():
-            if pending and _k != "streak":
-                _cell.setCursor(Qt.PointingHandCursor)
-                _cell.setToolTip("Open the fantasy draft")
-                _cell.mousePressEvent = left_click(
-                    lambda: self._main.show_screen("fantasy_draft"))
-            else:
-                _cell.setCursor(Qt.ArrowCursor)
-                _cell.setToolTip("")
-                _cell.mousePressEvent = lambda event: None
-        if pending:
-            for _k, _lab in (("record", "ROSTER STRENGTH"),
-                             ("points", "FORWARDS"),
-                             ("gf", "DEFENSE"), ("ga", "GOALTENDING"),
-                             ("pp", "PROSPECTS"), ("pk", "YOUNG CORE"),
-                             ("cap", "CAP SPACE")):
-                set_cell(_k, _lab, "\u2014",
-                         "Fantasy draft pending \u2014 "
-                         "roster not drafted yet")
-        else:
-            fwd = [p for p in roster if self._pos_group(p) == "F"]
-            dfn = [p for p in roster if self._pos_group(p) == "D"]
-            gol = [p for p in roster if self._pos_group(p) == "G"]
-            best = max(roster, key=_ovr, default=None)
-            set_cell("record", "ROSTER STRENGTH",
-                     "%.1f" % avg_top(roster, 20) if roster else "\u2014",
-                     "Top-20 avg OVR" + (
-                         " \u00b7 best %s %d" % (
-                             (getattr(best, "full_name", "") or "")
-                             .split()[-1], _ovr(best)) if best else ""),
-                     strength=avg_top(roster, 20) if roster else None)
-            set_cell("points", "FORWARDS",
-                     "%.1f" % avg_top(fwd, 12) if fwd else "\u2014",
-                     "Top-12 avg \u00b7 %d rostered" % len(fwd),
-                 strength=avg_top(fwd, 12) if fwd else None)
-            set_cell("gf", "DEFENSE",
-                     "%.1f" % avg_top(dfn, 6) if dfn else "\u2014",
-                     "Top-6 avg \u00b7 %d rostered" % len(dfn),
-                 strength=avg_top(dfn, 6) if dfn else None)
-            set_cell("ga", "GOALTENDING",
-                     str(_ovr(max(gol, key=_ovr))) if gol else "\u2014",
-                     "Starter OVR \u00b7 %d rostered" % len(gol),
-                 strength=(_ovr(max(gol, key=_ovr))
-                           if gol else None))
-            pool = (list(getattr(team, "prospects", None) or [])
-                    + list(getattr(team, "ahl_roster", None) or []))
-            top_prosp = ""
-            if pool:
-                try:
-                    from grade_ladder import grade_rank
-                    tp = max(pool, key=lambda p: (
-                        grade_rank(getattr(p, "potential_grade", "")),
-                        _ovr(p)))
-                    top_prosp = "Top: %s %s" % (
-                        (getattr(tp, "full_name", "") or "").split()[-1],
-                        getattr(tp, "potential_grade", "") or "")
-                except Exception:
-                    top_prosp = ""
-            set_cell("pp", "PROSPECTS", str(len(pool)),
-                     top_prosp or "In the system")
-            young = [p for p in roster
-                     if (getattr(p, "age", 99) or 99) <= 24]
-            set_cell("pk", "YOUNG CORE", str(len(young)),
-                     "Age 24 & under" + (
-                         " \u00b7 " + ", ".join(
-                             (getattr(p, "full_name", "") or "")
-                             .split()[-1]
-                             for p in sorted(young, key=_ovr,
-                                             reverse=True)[:2])
-                         if young else ""))
+        fwd = [p for p in roster if self._pos_group(p) == "F"]
+        dfn = [p for p in roster if self._pos_group(p) == "D"]
+        gol = [p for p in roster if self._pos_group(p) == "G"]
+        best = max(roster, key=_ovr, default=None)
+        set_cell("record", "ROSTER STRENGTH",
+                 "%.1f" % avg_top(roster, 20) if roster else "\u2014",
+                 "Top-20 avg OVR" + (
+                     " \u00b7 best %s %d" % (
+                         (getattr(best, "full_name", "") or "")
+                         .split()[-1], _ovr(best)) if best else ""))
+        set_cell("points", "FORWARDS",
+                 "%.1f" % avg_top(fwd, 12) if fwd else "\u2014",
+                 "Top-12 avg \u00b7 %d rostered" % len(fwd))
+        set_cell("gf", "DEFENSE",
+                 "%.1f" % avg_top(dfn, 6) if dfn else "\u2014",
+                 "Top-6 avg \u00b7 %d rostered" % len(dfn))
+        set_cell("ga", "GOALTENDING",
+                 str(_ovr(max(gol, key=_ovr))) if gol else "\u2014",
+                 "Starter OVR \u00b7 %d rostered" % len(gol))
+        pool = (list(getattr(team, "prospects", None) or [])
+                + list(getattr(team, "ahl_roster", None) or []))
+        top_prosp = ""
+        if pool:
+            try:
+                from grade_ladder import grade_rank
+                tp = max(pool, key=lambda p: (
+                    grade_rank(getattr(p, "potential_grade", "")),
+                    _ovr(p)))
+                top_prosp = "Top: %s %s" % (
+                    (getattr(tp, "full_name", "") or "").split()[-1],
+                    getattr(tp, "potential_grade", "") or "")
+            except Exception:
+                top_prosp = ""
+        set_cell("pp", "PROSPECTS", str(len(pool)),
+                 top_prosp or "In the system")
+        young = [p for p in roster
+                 if (getattr(p, "age", 99) or 99) <= 24]
+        set_cell("pk", "YOUNG CORE", str(len(young)),
+                 "Age 24 & under" + (
+                     " \u00b7 " + ", ".join(
+                         (getattr(p, "full_name", "") or "")
+                         .split()[-1]
+                         for p in sorted(young, key=_ovr,
+                                         reverse=True)[:2])
+                     if young else ""))
         # Preseason opener: actual next exhibition if scheduled.
         opener_val, opener_sub = "Sep 22", "Preseason opener"
         try:
@@ -3132,8 +3240,6 @@ class HubPage(QWidget):
             _log.debug("suppressed in strip preseason opener",
                        exc_info=True)
         set_cell("streak", "NEXT GAME", opener_val, opener_sub)
-        if pending:
-            return
         try:
             from salary_cap_system import cap_breakdown
             space = cap_breakdown(team).get("space", 0)
@@ -3322,25 +3428,12 @@ class HubPage(QWidget):
         # Secondary tiles: live subs where the data is already here,
         # so no tile is a label over static filler.
         try:
-            pending = bool(
-                getattr(gm, "pending_fantasy_draft", False)
-                or getattr(game, "pending_fantasy_draft", False))
-            self._pending_fantasy = pending
             lineup = getattr(team, "lineup", None) or {}
             dressed = len({id(v) for v in lineup.values()
                            if v is not None})
-            if pending:
-                self._nav_tiles["lines"]._sub.setText(
-                    "Fantasy draft pending — "
-                    "roster not drafted yet")
-                self._nav_tiles["lines"].setToolTip(
-                    "Open the fantasy draft")
-            else:
-                self._nav_tiles["lines"]._sub.setText(
-                    "%d dressed · line combinations" % dressed
-                    if dressed else
-                    "Line combinations — set your lines")
-                self._nav_tiles["lines"].setToolTip("Open Lines")
+            self._nav_tiles["lines"]._sub.setText(
+                "%d dressed · line combinations" % dressed
+                if dressed else "Line combinations — set your lines")
             division = getattr(team, "division", "") or ""
             self._nav_tiles["standings"]._sub.setText(
                 "%s Division · league table" % division
@@ -3349,18 +3442,9 @@ class HubPage(QWidget):
                                       or [])
                           if getattr(p, "injury", None)
                           or getattr(p, "is_injured", False))
-            if pending:
-                self._nav_tiles["practice"]._sub.setText(
-                    "Fantasy draft pending — "
-                    "roster not drafted yet")
-                self._nav_tiles["practice"].setToolTip(
-                    "Open the fantasy draft")
-            else:
-                self._nav_tiles["practice"]._sub.setText(
-                    "%d injured · drills & coach runs" % injured
-                    if injured else "Full squad available · drills")
-                self._nav_tiles["practice"].setToolTip(
-                    "Open Practice")
+            self._nav_tiles["practice"]._sub.setText(
+                "%d injured · drills & coach runs" % injured
+                if injured else "Full squad available · drills")
             prospects = len(getattr(team, "prospects", None) or [])
             if prospects:
                 self._nav_tiles["scouting"]._sub.setText(
