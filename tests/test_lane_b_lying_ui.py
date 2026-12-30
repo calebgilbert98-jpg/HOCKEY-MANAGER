@@ -150,10 +150,11 @@ def test_injured_dressed_flag_and_warning(app):
         getattr(slot, "_inj", None), "text", lambda: "")()
     assert "INJ" not in slot_text or not slot._inj.isVisible()
 
+    players.append(make_player("p20", "C", ovr=75))  # healthy cover
     team = make_team(players)
     game = SimpleNamespace(user_team=team, game_manager=None)
     scr = LinesScreen(game, SimpleNamespace(game=game))
-    scr.refresh()  # auto-populates; hurt C is hard-ineligible (lane A)
+    scr.refresh()  # auto-populates; healthy cover dresses, hurt sits
     assert hurt not in (team.lineup or {}).values()
     assert injured_dressed(team.lineup) == []
 

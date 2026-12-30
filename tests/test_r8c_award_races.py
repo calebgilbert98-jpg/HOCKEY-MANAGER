@@ -386,10 +386,10 @@ def test_duplicate_names_each_get_a_story():
 # ------------------------------------------------------- full bucket -------
 
 def test_art_ross_star_boost_never_claims_false_maximality():
-    # art_ross_race sorts by points + 3-star bonus: a star-boosted player
-    # can lead the race with FEWER points. Template 3 ("Nobody has more
-    # points than X") must never fire then; the other templates assert
-    # race leadership, which holds by construction.
+    # art_ross_race is pure points (2026-12-23 integrity fix): the
+    # 3-star bonus must NOT flip the order, so the race leader is
+    # always the true points leader and template 3's maximality
+    # claim ("Nobody has more points than X") is true when it fires.
     boosted = mkplayer("Star", "Boosted", "C", skater_stats(25, 28, 50),
                        team="Aces", stars={"first": 20, "second": 0,
                                            "third": 0})   # 53 pts
@@ -400,26 +400,27 @@ def test_art_ross_star_boost_never_claims_false_maximality():
     rm = ar.roster_team_map(app.league.teams)
     race = ar.art_ross_race([p for p in players
                              if dn._td_pos_group(p) == "Forward"])
-    assert race[0]["player"].first_name == "Star"  # bonus flips the order
-    assert race[0]["points"] < race[1]["points"]
+    assert race[0]["player"].first_name == "Plain"  # bonus cannot flip
+    assert race[0]["points"] > race[1]["points"]
     seen = set()
     for seed in range(60):
         item = dn._ar_art_ross_pending(race, rm, 2026, app, d,
                                        random.Random(seed))
         assert item is not None
-        s = item[0]
-        assert "Nobody has more points" not in s, s
-        seen.add(s)
-    # Both eligible templates still render true race-leadership claims.
+        seen.add(item[0])
+    # Every template names the true points leader; template 3's
+    # maximality claim is true of him.
     assert any("paces the Art Ross race" in s for s in seen), seen
     assert any("leads the scoring-title chase" in s for s in seen), seen
-    assert all("Star Boosted" in s and "53 points" in s for s in seen)
+    assert all("Plain Scorer" in s and "54 points" in s
+               or "Nobody has more points than Plain Scorer" in s
+               for s in seen), seen
 
 
 def test_art_ross_third_player_points_lead_suppresses_template3():
-    # The maximality gate must hold over the WHOLE field, not just the
-    # runner-up: star bonus can order A(101) > B(100) > C(105) by score
-    # while C holds the points lead. Template 3 must never fire then.
+    # Pure-points order over the WHOLE field: C(105) leads despite
+    # A/B carrying heavy 3-star counts, and template 3 may only
+    # ever name C.
     a = mkplayer("Star", "Lead", "C", skater_stats(50, 51, 55),
                  team="Aces", stars={"first": 18, "second": 0,
                                      "third": 0})      # 101 pts
@@ -434,12 +435,13 @@ def test_art_ross_third_player_points_lead_suppresses_template3():
     race = ar.art_ross_race([p for p in players
                              if dn._td_pos_group(p) == "Forward"])
     order = [(r["player"].first_name, r["points"]) for r in race]
-    assert order == [("Star", 101), ("Run", 100), ("Quiet", 105)], order
+    assert order == [("Quiet", 105), ("Star", 101), ("Run", 100)], order
     for seed in range(120):
         item = dn._ar_art_ross_pending(race, rm, 2026, app, d,
                                        random.Random(seed))
         assert item is not None
-        assert "Nobody has more points" not in item[0], item[0]
+        if "Nobody has more points" in item[0]:
+            assert "Quiet Storm" in item[0], item[0]
 
 
 def test_art_ross_strict_points_lead_template3_fires_true():    # With a genuine strict points lead, template 3 is eligible and its

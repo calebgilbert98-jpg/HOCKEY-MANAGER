@@ -612,28 +612,6 @@ class TopBar(QWidget):
         # (?) stay always reachable.
         self.home_btn.setVisible(self._has_career and not self._loading)
 
-    def set_breadcrumb(self, section, screen_label):
-        """Record location; do NOT overwrite the HOCKEY MANAGER
-        sub-brand (redundant HUB breadcrumb in footage). Screen
-        identity bands already name the current screen."""
-        parts = [p for p in (section, screen_label) if p]
-        self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
-        self.breadcrumb.setToolTip(self._breadcrumb_text)
-
-    def _apply_chrome_visibility(self):
-        """INBOX/SAVE/GAME + section row: career-loaded only, off
-        the main menu, and never over the loading screen. Every
-        state change funnels here so refresh_gating (career just
-        set mid-generation) cannot resurrect chrome over the
-        loading overlay, and leaving the menu cannot resurrect it
-        before a career exists (setup/settings/load screens)."""
-        show = (self._has_career and not self._on_main_menu
-                and not self._loading)
-        for btn in list(self._nav_buttons.values()) + [
-                self.inbox_btn, self.save_btn, self.game_btn,
-                self.back_btn, self.fwd_btn]:
-            btn.setVisible(show)
-
     def set_main_menu_mode(self, on_main_menu):
         """Main menu only: SAVE/GAME/INBOX duplicate the menu's own
         buttons, so hide them there; elsewhere they still wait for
@@ -2492,6 +2470,12 @@ class HubPage(QWidget):
         return blockers
 
     def _tile_click(self, screen):
+        if (getattr(self, "_pending_fantasy", False)
+                and screen in ("lines", "practice_center")):
+            # Pre-draft those screens describe a roster that is
+            # about to be redistributed; the draft is the truth.
+            self._main.show_screen("fantasy_draft")
+            return
         if self._has_career or screen in ("setup", "save", "settings"):
             self._main.show_screen(screen)
             return
@@ -2997,6 +2981,23 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in _refresh_strip_special_teams", exc_info=True)
 
+    @staticmethod
+    def _strength_bar(value):
+        """10-cell text bar + tier colour for a 0-100 strength.
+
+        Scale anchors: 68 -> 3 filled (danger), 81 -> 6 (accent),
+        92 -> 9 (good); empty cells are light shade so the bar
+        length is constant and comparable across strip cells."""
+        try:
+            v = float(value or 0)
+        except Exception:
+            v = 0.0
+        filled = max(0, min(10, int(round((v - 55.0) / 4.2))))
+        bar = "\u2588" * filled + "\u2591" * (10 - filled)
+        colour = (TOKENS["danger"] if v < 75 else
+                  TOKENS["accent"] if v < 88 else TOKENS["good"])
+        return bar, colour
+
     def _refresh_strip_preseason(self, game, gm, team, team_name):
         """0 GP strip: roster strength, unit ratings, prospects,
         young core, preseason opener and cap -- real numbers a GM
@@ -3008,57 +3009,95 @@ class HubPage(QWidget):
             vals = sorted((_ovr(p) for p in players), reverse=True)[:n]
             return (sum(vals) / len(vals)) if vals else 0.0
 
-        def set_cell(key, label, val, sub):
+        def set_cell(key, label, val, sub, strength=None):
             cell = self._strip[key]
             cell._lab.setText(label)
             cell._val.setText(val)
+            if strength is not None:
+                bar, colour = self._strength_bar(strength)
+                sub = "%s %s" % (bar, sub) if sub else bar
+                cell._sub.setStyleSheet("color: %s;" % colour)
+            else:
+                cell._sub.setStyleSheet("")
             cell._sub.setText(sub)
 
-        fwd = [p for p in roster if self._pos_group(p) == "F"]
-        dfn = [p for p in roster if self._pos_group(p) == "D"]
-        gol = [p for p in roster if self._pos_group(p) == "G"]
-        best = max(roster, key=_ovr, default=None)
-        set_cell("record", "ROSTER STRENGTH",
-                 "%.1f" % avg_top(roster, 20) if roster else "\u2014",
-                 "Top-20 avg OVR" + (
-                     " \u00b7 best %s %d" % (
-                         (getattr(best, "full_name", "") or "")
-                         .split()[-1], _ovr(best)) if best else ""))
-        set_cell("points", "FORWARDS",
-                 "%.1f" % avg_top(fwd, 12) if fwd else "\u2014",
-                 "Top-12 avg \u00b7 %d rostered" % len(fwd))
-        set_cell("gf", "DEFENSE",
-                 "%.1f" % avg_top(dfn, 6) if dfn else "\u2014",
-                 "Top-6 avg \u00b7 %d rostered" % len(dfn))
-        set_cell("ga", "GOALTENDING",
-                 str(_ovr(max(gol, key=_ovr))) if gol else "\u2014",
-                 "Starter OVR \u00b7 %d rostered" % len(gol))
-        pool = (list(getattr(team, "prospects", None) or [])
-                + list(getattr(team, "ahl_roster", None) or []))
-        top_prosp = ""
-        if pool:
-            try:
-                from grade_ladder import grade_rank
-                tp = max(pool, key=lambda p: (
-                    grade_rank(getattr(p, "potential_grade", "")),
-                    _ovr(p)))
-                top_prosp = "Top: %s %s" % (
-                    (getattr(tp, "full_name", "") or "").split()[-1],
-                    getattr(tp, "potential_grade", "") or "")
-            except Exception:
-                top_prosp = ""
-        set_cell("pp", "PROSPECTS", str(len(pool)),
-                 top_prosp or "In the system")
-        young = [p for p in roster
-                 if (getattr(p, "age", 99) or 99) <= 24]
-        set_cell("pk", "YOUNG CORE", str(len(young)),
-                 "Age 24 & under" + (
-                     " \u00b7 " + ", ".join(
-                         (getattr(p, "full_name", "") or "")
-                         .split()[-1]
-                         for p in sorted(young, key=_ovr,
-                                         reverse=True)[:2])
-                     if young else ""))
+        # Fantasy-pending gate: the roster is about to be
+        # redistributed, so roster-derived strip numbers would lie.
+        # Dash them, route clicks to the draft, keep NEXT GAME live.
+        pending = bool(getattr(gm, "pending_fantasy_draft", False)
+                       or getattr(game, "pending_fantasy_draft",
+                                  False))
+        self._pending_fantasy = pending
+        for _k, _cell in self._strip.items():
+            if pending and _k != "streak":
+                _cell.setCursor(Qt.PointingHandCursor)
+                _cell.setToolTip("Open the fantasy draft")
+                _cell.mousePressEvent = left_click(
+                    lambda: self._main.show_screen("fantasy_draft"))
+            else:
+                _cell.setCursor(Qt.ArrowCursor)
+                _cell.setToolTip("")
+                _cell.mousePressEvent = lambda event: None
+        if pending:
+            for _k, _lab in (("record", "ROSTER STRENGTH"),
+                             ("points", "FORWARDS"),
+                             ("gf", "DEFENSE"), ("ga", "GOALTENDING"),
+                             ("pp", "PROSPECTS"), ("pk", "YOUNG CORE"),
+                             ("cap", "CAP SPACE")):
+                set_cell(_k, _lab, "\u2014",
+                         "Fantasy draft pending \u2014 "
+                         "roster not drafted yet")
+        else:
+            fwd = [p for p in roster if self._pos_group(p) == "F"]
+            dfn = [p for p in roster if self._pos_group(p) == "D"]
+            gol = [p for p in roster if self._pos_group(p) == "G"]
+            best = max(roster, key=_ovr, default=None)
+            set_cell("record", "ROSTER STRENGTH",
+                     "%.1f" % avg_top(roster, 20) if roster else "\u2014",
+                     "Top-20 avg OVR" + (
+                         " \u00b7 best %s %d" % (
+                             (getattr(best, "full_name", "") or "")
+                             .split()[-1], _ovr(best)) if best else ""),
+                     strength=avg_top(roster, 20) if roster else None)
+            set_cell("points", "FORWARDS",
+                     "%.1f" % avg_top(fwd, 12) if fwd else "\u2014",
+                     "Top-12 avg \u00b7 %d rostered" % len(fwd),
+                 strength=avg_top(fwd, 12) if fwd else None)
+            set_cell("gf", "DEFENSE",
+                     "%.1f" % avg_top(dfn, 6) if dfn else "\u2014",
+                     "Top-6 avg \u00b7 %d rostered" % len(dfn),
+                 strength=avg_top(dfn, 6) if dfn else None)
+            set_cell("ga", "GOALTENDING",
+                     str(_ovr(max(gol, key=_ovr))) if gol else "\u2014",
+                     "Starter OVR \u00b7 %d rostered" % len(gol),
+                 strength=(_ovr(max(gol, key=_ovr))
+                           if gol else None))
+            pool = (list(getattr(team, "prospects", None) or [])
+                    + list(getattr(team, "ahl_roster", None) or []))
+            top_prosp = ""
+            if pool:
+                try:
+                    from grade_ladder import grade_rank
+                    tp = max(pool, key=lambda p: (
+                        grade_rank(getattr(p, "potential_grade", "")),
+                        _ovr(p)))
+                    top_prosp = "Top: %s %s" % (
+                        (getattr(tp, "full_name", "") or "").split()[-1],
+                        getattr(tp, "potential_grade", "") or "")
+                except Exception:
+                    top_prosp = ""
+            set_cell("pp", "PROSPECTS", str(len(pool)),
+                     top_prosp or "In the system")
+            young = [p for p in roster
+                     if (getattr(p, "age", 99) or 99) <= 24]
+            set_cell("pk", "YOUNG CORE", str(len(young)),
+                     "Age 24 & under" + (
+                         " \u00b7 " + ", ".join(
+                             (getattr(p, "full_name", "") or "")
+                             .split()[-1]
+                             for p in sorted(young, key=_ovr,
+                                             reverse=True)[:2])
+                         if young else ""))
         # Preseason opener: actual next exhibition if scheduled.
         opener_val, opener_sub = "Sep 22", "Preseason opener"
         try:
@@ -3093,6 +3132,8 @@ class HubPage(QWidget):
             _log.debug("suppressed in strip preseason opener",
                        exc_info=True)
         set_cell("streak", "NEXT GAME", opener_val, opener_sub)
+        if pending:
+            return
         try:
             from salary_cap_system import cap_breakdown
             space = cap_breakdown(team).get("space", 0)
@@ -3281,12 +3322,25 @@ class HubPage(QWidget):
         # Secondary tiles: live subs where the data is already here,
         # so no tile is a label over static filler.
         try:
+            pending = bool(
+                getattr(gm, "pending_fantasy_draft", False)
+                or getattr(game, "pending_fantasy_draft", False))
+            self._pending_fantasy = pending
             lineup = getattr(team, "lineup", None) or {}
             dressed = len({id(v) for v in lineup.values()
                            if v is not None})
-            self._nav_tiles["lines"]._sub.setText(
-                "%d dressed · line combinations" % dressed
-                if dressed else "Line combinations — set your lines")
+            if pending:
+                self._nav_tiles["lines"]._sub.setText(
+                    "Fantasy draft pending — "
+                    "roster not drafted yet")
+                self._nav_tiles["lines"].setToolTip(
+                    "Open the fantasy draft")
+            else:
+                self._nav_tiles["lines"]._sub.setText(
+                    "%d dressed · line combinations" % dressed
+                    if dressed else
+                    "Line combinations — set your lines")
+                self._nav_tiles["lines"].setToolTip("Open Lines")
             division = getattr(team, "division", "") or ""
             self._nav_tiles["standings"]._sub.setText(
                 "%s Division · league table" % division
@@ -3295,9 +3349,18 @@ class HubPage(QWidget):
                                       or [])
                           if getattr(p, "injury", None)
                           or getattr(p, "is_injured", False))
-            self._nav_tiles["practice"]._sub.setText(
-                "%d injured · drills & coach runs" % injured
-                if injured else "Full squad available · drills")
+            if pending:
+                self._nav_tiles["practice"]._sub.setText(
+                    "Fantasy draft pending — "
+                    "roster not drafted yet")
+                self._nav_tiles["practice"].setToolTip(
+                    "Open the fantasy draft")
+            else:
+                self._nav_tiles["practice"]._sub.setText(
+                    "%d injured · drills & coach runs" % injured
+                    if injured else "Full squad available · drills")
+                self._nav_tiles["practice"].setToolTip(
+                    "Open Practice")
             prospects = len(getattr(team, "prospects", None) or [])
             if prospects:
                 self._nav_tiles["scouting"]._sub.setText(
