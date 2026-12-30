@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, make_table, player_pos, cross_link_row, decorate_player_row, pot_text
+from .base import (BaseScreen, make_table, player_pos, cross_link_row,
+                   decorate_player_row, pot_text, health_text)
+from .stats import fit_table_weights
+from .fog_display import archetype_label
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -47,8 +50,12 @@ class OffseasonProgramsScreen(BaseScreen):
         self._layout.addWidget(self._window_lbl)
 
         self._table = make_table(
-            ["Player", "Pos", "Age", "OVR", "POT", "Focus", "Intensity"],
-            [248, 56, 52, 64, 120, 220, 160])
+            ["Player", "Pos", "Age", "OVR", "POT", "Archetype",
+             "Health", "Focus", "Intensity"],
+            [248, 56, 52, 64, 120, 180, 110, 220, 160])
+        # Fill the full width (was squeezed left, right ~25% void).
+        fit_table_weights(self._table,
+                          [3.2, 0.7, 0.6, 0.8, 1.2, 2.2, 1.2, 2.4, 1.4])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.itemSelectionChanged.connect(self._sync_controls)
         self._layout.addWidget(self._table, 1)
@@ -140,6 +147,8 @@ class OffseasonProgramsScreen(BaseScreen):
                 QTableWidgetItem(str(int(p.overall_rating()))
                                  if hasattr(p, "overall_rating") else "?"),
                 QTableWidgetItem(pot_text(p, team=team)[0]),
+                QTableWidgetItem(archetype_label(p)),
+                QTableWidgetItem(health_text(p)[0]),
                 QTableWidgetItem(focus),
                 QTableWidgetItem(intensity),
             ]
@@ -148,6 +157,8 @@ class OffseasonProgramsScreen(BaseScreen):
                 self._table.setItem(row, col, item)
             decorate_player_row(self._table, row, p, 0, 1, 3)
         self._table.setSortingEnabled(True)
+        fit_table_weights(self._table,
+                          [3.2, 0.7, 0.6, 0.8, 1.2, 2.2, 1.2, 2.4, 1.4])
 
     # ------------------------------------------------------------------
     # Actions

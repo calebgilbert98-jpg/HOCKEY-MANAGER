@@ -16,7 +16,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, make_table, player_pos, decorate_player_row
+from .base import (BaseScreen, make_table, player_pos,
+                   decorate_player_row)
+from .stats import fit_table_weights
+from .fog_display import archetype_label
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -58,8 +61,12 @@ class JerseyNumbersScreen(BaseScreen):
         self._layout.addWidget(explainer)
 
         self._table = make_table(
-            ["#", "C", "Player", "Pos", "OVR"],
-            [56, 44, 248, 56, 64])
+            ["#", "C", "Player", "Pos", "OVR", "Age", "Archetype",
+             "Cap Hit"],
+            [56, 44, 248, 56, 64, 52, 180, 96])
+        # Fill the full width (was squeezed into the left ~45%).
+        fit_table_weights(self._table,
+                          [0.7, 0.5, 3.4, 0.7, 0.8, 0.6, 2.4, 1.1])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.itemDoubleClicked.connect(self._on_reassign)
         self._layout.addWidget(self._table, 1)
@@ -119,18 +126,34 @@ class JerseyNumbersScreen(BaseScreen):
         for row, p in enumerate(roster):
             num = int(getattr(p, "jersey_number", 0) or 0)
             cap = getattr(p, "captaincy", "") or ""
+            _contract = getattr(p, "contract", None)
+            _hit = 0.0
+            if _contract is not None:
+                try:
+                    _hit = float(getattr(_contract, "cap_hit",
+                                         getattr(_contract, "salary",
+                                                 0)) or 0)
+                except (TypeError, ValueError):
+                    _hit = 0.0
             items = [
                 _NumericItem(f"#{num}", num),
                 QTableWidgetItem(str(cap)),
                 QTableWidgetItem(getattr(p, "full_name", "?")),
                 QTableWidgetItem(self._pos_str(p)),
                 _NumericItem(str(self._ovr(p)), self._ovr(p)),
+                _NumericItem(str(getattr(p, "age", "?")),
+                             int(getattr(p, "age", 0) or 0)),
+                QTableWidgetItem(archetype_label(p)),
+                _NumericItem(f"${_hit / 1e6:.2f}M" if _hit else "—",
+                             int(_hit)),
             ]
             items[2].setData(Qt.UserRole + 1, p)
             for col, item in enumerate(items):
                 self._table.setItem(row, col, item)
             decorate_player_row(self._table, row, p, 2, 3, 4)
         self._table.setSortingEnabled(True)
+        fit_table_weights(self._table,
+                          [0.7, 0.5, 3.4, 0.7, 0.8, 0.6, 2.4, 1.1])
         # Footer: team's retired numbers, for reference.
         try:
             retired = _im.retired_numbers(team) if _im else []

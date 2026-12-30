@@ -514,7 +514,7 @@ class TeamScreen(BaseScreen):
                     table.setItem(i, col, item)
                 decorate_player_row(table, i, r.get("player"), 0, 1)
             # Fill the card width (tour-2: squeezed into left ~40%).
-            fit_table_weights(table, [3.4, 0.7, 0.6, 0.6, 0.6, 1.8])
+            fit_table_weights(table, [3.6, 0.55, 0.5, 0.5, 0.5, 2.2])
             cl.addWidget(table)
             self._host_layout.addWidget(card)
 
@@ -560,8 +560,10 @@ class TeamScreen(BaseScreen):
             # Fill width with full names (tour-2: roster squeezed
             # into left ~40%, names/POT/MORALE truncated). Weights
             # match PlayerTable.COLUMNS order.
-            fit_table_weights(pt, [3.4, 0.75, 0.6, 0.7, 1.15, 0.95,
-                                   1.25, 1.25, 1.1])
+            # 10 weights for PlayerTable's 10 columns: 9 weights made
+            # fit_table_weights bail, leaving the right ~35% void.
+            fit_table_weights(pt, [3.2, 0.7, 2.0, 0.6, 0.8, 1.1,
+                                   0.9, 1.1, 1.1, 1.0])
             cl.addWidget(pt)
             self._host_layout.addWidget(card)
 

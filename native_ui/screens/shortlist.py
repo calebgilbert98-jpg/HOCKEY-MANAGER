@@ -338,14 +338,16 @@ class ShortlistScreen(BaseScreen):
                     empty="No roster loaded."), 1)
             self._suggest_lay.addLayout(row, 1)
             if not tracked and prospects:
-                self._suggest_lay.addWidget(heatmap_panel(
+                self._suggest_lay.addWidget(spice_bar_panel(
                     "Draft prospects to watch (OVR)",
                     [{"label": getattr(p, "full_name", "?"),
                       "sub": f"Age {getattr(p, 'age', '?')}",
                       "player": p, "pos": player_pos(p),
-                      "value": _ovr(p), "max": 100,
+                      # 40-100 scale: raw /100 made every prospect
+                      # bar ~2/3 grey; tier colour at 65-69 is grey.
+                      "value": max(0, _ovr(p) - 40), "max": 60,
+                      "colour": accent,
                       "right": str(_ovr(p)),
-                      "colour": tier_colour(_ovr(p)),
                       "pill": tier_label(_ovr(p)).upper(),
                       "pill_kind": ("gold" if _ovr(p) >= 85 else
                                     "good" if _ovr(p) >= 75 else

@@ -938,7 +938,7 @@ class NewsScreen(BaseScreen):
     # -- soul panels ---------------------------------------------------
 
     def _core_people(self, title="Faces of your club",
-                     badge="HEADLINER", n=6):
+                     badge="HEADLINER", n=8):
         team = user_team(self.game)
         roster = sorted(list(getattr(team, "roster", []) or []),
                         key=_ovr, reverse=True)
@@ -956,8 +956,9 @@ class NewsScreen(BaseScreen):
             teams = payload[0] or []
         if not teams:
             return None
-        picks = teams[:4] + [t for t in teams[-2:]
-                             if t not in teams[:4]]
+        # Top 8 + bottom 4: 6 rows left the panel half void.
+        picks = teams[:8] + [t for t in teams[-4:]
+                             if t not in teams[:8]]
         return bar_panel(
             title,
             [(t["name"], t["sentiment"], 100,

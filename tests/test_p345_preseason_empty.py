@@ -122,3 +122,35 @@ def test_position_rows_carry_strength():
     from native_ui.screens.base import _position_rows
     rows = _position_rows(_game())
     assert rows and "avg" in rows[0][1] and "OVR" in rows[0][1]
+
+
+def test_team_roster_weights_match_columns():
+    # 9 weights for 10 columns made fit_table_weights bail -> void.
+    import re
+    src = open(os.path.join(REPO, "native_ui/screens/team.py")).read()
+    m = re.search(r"fit_table_weights\(pt, \[([0-9.,\s]+)\]\)", src)
+    assert m and len(m.group(1).split(",")) == 10
+
+
+def test_jersey_offseason_fill_width():
+    for name in ("jersey_numbers.py", "offseason_programs.py"):
+        src = open(os.path.join(
+            REPO, "native_ui/screens", name)).read()
+        assert "fit_table_weights(self._table" in src, name
+
+
+def test_shortlist_prospect_bars_scaled_not_grey_heat():
+    src = open(os.path.join(
+        REPO, "native_ui/screens/shortlist.py")).read()
+    assert '"value": max(0, _ovr(p) - 40), "max": 60' in src
+    assert "heatmap_panel(\n                    \"Draft prospects" not in src
+
+
+def test_offer_empty_list_capped_media_table_capped():
+    offer = open(os.path.join(
+        REPO, "native_ui/screens/offer_sheets.py")).read()
+    assert "setMaximumHeight(185 if not targets" in offer
+    media = open(os.path.join(
+        REPO, "native_ui/screens/media_center.py")).read()
+    assert "_jour_bottom_lay" in media
+    assert "setFixedHeight" in media
