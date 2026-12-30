@@ -48,7 +48,7 @@ def test_lightweight_anchors_at_fresh_means():
                  fatigue=sb.LIGHTWEIGHT_REF_FATIGUE)
     assert abs(sb.lightweight_league_correction(fresh)) < 1e-9
     assert 75.0 < sb.LIGHTWEIGHT_TALENT_CENTER < 77.0
-    assert 2.0 < sb.LIGHTWEIGHT_BASE_GOALS < 2.3
+    assert 2.3 < sb.LIGHTWEIGHT_BASE_GOALS < 2.8  # 2026-12-29 retarget
     # Pre-deflation save ctx recentres DOWN (symmetric clamp), not up.
     old = dict(strength=0.776, top15=80.75, offensive=0.396,
                defensive=0.339, fatigue=1.049)

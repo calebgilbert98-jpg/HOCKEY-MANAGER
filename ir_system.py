@@ -83,6 +83,8 @@ def dress_eligible(player: Any) -> bool:
         return False
     if is_on_any_ir(player):
         return False
+    if bool(getattr(player, "on_waivers", False)):
+        return False  # in transit to the AHL; cannot dress
     return not bool(getattr(player, "is_injured", False))
 
 
@@ -507,6 +509,21 @@ def activate_player(team: Any, player: Any,
         return False, "Could not activate player."
 
 
+def expected_ltir_relief(team: Any, player: Any) -> int:
+    """Relief placing this player on LTIR would create right now:
+    max(0, hit - cap space at placement), space on the day-gate basis
+    place_on_ltir records. 0 when the club already has his hit of
+    room -- LTIR then buys nothing IR doesn't, and only adds a
+    cap-blocked activation later. Never raises."""
+    try:
+        import salary_cap_system as _scs
+        space = max(0, int(_scs.effective_ceiling(team) or 0)
+                    - int(_scs.gate_charge(team) or 0))
+        return max(0, _player_cap_hit(player) - space)
+    except Exception:
+        return 0
+
+
 def ai_manage_ir(team: Any, current_date: Any = None) -> Dict[str, Any]:
     """AI GM IR/LTIR management. Never raises.
 
@@ -539,13 +556,22 @@ def ai_manage_ir(team: Any, current_date: Any = None) -> Dict[str, Any]:
                 except Exception:
                     pass
                 continue
-            if status == "None" and bool(getattr(p, "is_injured", False)):
+            if status in ("None", "IR") and bool(
+                    getattr(p, "is_injured", False)):
                 remaining = int(getattr(p, "games_remaining_injured", 0) or 0)
-                if remaining >= LTIR_MIN_GAMES:
+                # LTIR only when it creates real relief (2026-12-29
+                # cap audit): every 10+ game injury went on LTIR
+                # automatically, even with $10M+ of space where relief
+                # is $0 -- no cap benefit, but a healed activation
+                # that can cap-block and force sheds. IR frees the
+                # same 23-man spot. IR -> LTIR upgrade stays legal
+                # when a setback / cap squeeze makes relief real.
+                if (remaining >= LTIR_MIN_GAMES
+                        and expected_ltir_relief(team, p) > 0):
                     ok, _ = place_on_ltir(team, p, current_date)
                     if ok:
                         done["ltir_placed"] += 1
-                elif remaining >= 3:
+                elif status == "None" and remaining >= 3:
                     ok, _ = place_on_ir(team, p, current_date)
                     if ok:
                         done["ir_placed"] += 1

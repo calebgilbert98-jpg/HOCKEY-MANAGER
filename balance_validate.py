@@ -30,20 +30,19 @@ REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 SMOKE = '--smoke' in sys.argv
 GAME_CAP = 128 if SMOKE else 10**9
 
-# Believability bands. team_goals_per_game is anchored to the ACCEPTED
-# s3 target (2.58 GPG/team, S3_REANCHOR.md), not the NHL's ~3.0-3.2:
-# the old 2.70-3.60 band failed the accepted target by construction.
-# Width (+/-~0.25) covers 128-game smoke sampling noise (sd ~0.10);
-# a full-season run should land much closer to 2.58.
+# Believability bands. team_goals_per_game anchored to modern NHL
+# (2026-12-29 retarget: SCORING_TARGET_GPG 3.02; 2024-25 NHL 3.01
+# GPG/team, OT 20.7%, standings 116-52, Art Ross 121). Width covers
+# 128-game smoke sampling noise; full season should land near 3.02.
 BANDS = {
-    'team_goals_per_game':   ((2.35, 2.85), "s3 target 2.58"),
-    'mean_goalie_sv':        ((0.885, 0.920), "NHL ~.900"),
+    'team_goals_per_game':   ((2.78, 3.28), "modern NHL 3.02"),
+    'mean_goalie_sv':        ((0.888, 0.915), "NHL ~.900"),
     'art_ross_points':       ((90, 160), "NHL ~110-135"),
     'hundred_pt_players':    ((0, 20), "NHL ~5-12"),
-    'first_place_pts':       ((95, 135), "NHL ~108-122"),
-    'last_place_pts':        ((42, 85), "NHL ~55-68"),
+    'first_place_pts':       ((100, 130), "NHL ~108-122"),
+    'last_place_pts':        ((45, 82), "NHL ~52-68"),
     'playoff_cutoff_pts':    ((80, 108), "NHL ~90-98"),
-    'ot_rate':               ((0.12, 0.35), "NHL ~0.22-0.26"),
+    'ot_rate':               ((0.15, 0.30), "NHL ~0.21"),
     'shutout_rate':          ((0.015, 0.14), "NHL ~0.04-0.08"),
 }
 

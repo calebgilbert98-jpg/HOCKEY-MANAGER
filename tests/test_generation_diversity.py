@@ -163,3 +163,69 @@ def test_classic_org_goalie_depth_and_prospects_assigned():
                    if p.primary_position == PlayerPosition.GOALIE]
         assert len(goalies) >= 5, (t.team_name, len(goalies))
         assert len(t.prospects) >= 5
+
+
+def test_goalie_overall_aligned_with_skaters_at_ahl_quality():
+    """PD-08 residual: +9/+14 crease boost made AHL goalies average
+    73.1 vs skaters 62.0 (AHL top-8 and U23 top-20 all goalies)."""
+    import statistics
+    from database_generator import (DATABASE_CONFIGURATIONS,
+                                    DatabaseGenerator)
+    gen = DatabaseGenerator(DATABASE_CONFIGURATIONS["Small"])
+    means = {}
+    for pos in (PlayerPosition.CENTER, PlayerPosition.GOALIE):
+        random.seed(1)
+        means[pos] = statistics.mean(
+            gen._create_enhanced_player(24, pos, 1.02).overall_rating()
+            for _ in range(200))
+    assert abs(means[PlayerPosition.GOALIE]
+               - means[PlayerPosition.CENTER]) < 4.0, means
+
+
+def test_ahl_farm_slate_is_dressable_12f6d2g():
+    """PD-08 AHL slate: farm bucket was 18 (10F/6D/2G)."""
+    from collections import Counter as _C
+    from database_generator import (DATABASE_CONFIGURATIONS,
+                                    DatabaseGenerator)
+    from game_classes import Team
+    random.seed(3)
+    gen = DatabaseGenerator(DATABASE_CONFIGURATIONS["Small"])
+    team = Team("Farm", "City", "Div", "Conf")
+    pool = gen._generate_players_by_position(20, 1.0, team, profile="ahl")
+    counts = _C(p.primary_position for p in pool)
+    assert len(pool) == 20
+    assert counts[PlayerPosition.GOALIE] == 2
+    assert sum(counts[p] for p in (PlayerPosition.CENTER,
+               PlayerPosition.LEFT_WING,
+               PlayerPosition.RIGHT_WING)) == 12
+    assert sum(counts[p] for p in (PlayerPosition.LEFT_DEFENSE,
+               PlayerPosition.RIGHT_DEFENSE)) == 6
+
+
+def test_depth_forward_dealt_to_low_grades_never_elite():
+    from draft_generator import get_archetype_for_position
+    random.seed(9)
+    elite = Counter(get_archetype_for_position(
+        PlayerPosition.CENTER, potential=g)[0]
+        for g in ("A+", "A", "A-") for _ in range(300))
+    assert elite["Depth Forward"] == 0
+    low = Counter(get_archetype_for_position(
+        PlayerPosition.CENTER, potential="C")[0] for _ in range(2000))
+    assert low["Depth Forward"] > 40
+
+
+def test_top_salary_identity_caps():
+    """No $17M goalie / $13M Depth Forward at generation."""
+    from salary_cap_system import generation_band_ceiling
+    g = Player(first_name="G", last_name="T", age=28,
+               primary_position=PlayerPosition.GOALIE)
+    g.archetype = "Butterfly Goalie"
+    assert generation_band_ceiling(95, g) <= 12_500_000
+    d = Player(first_name="D", last_name="T", age=28,
+               primary_position=PlayerPosition.LEFT_WING)
+    d.archetype = "Depth Forward"
+    assert generation_band_ceiling(95, d) <= 6_000_000
+    d.archetype = "Grinder"
+    assert generation_band_ceiling(95, d) <= 9_500_000
+    d.archetype = "Sniper"
+    assert generation_band_ceiling(95, d) == 17_000_000

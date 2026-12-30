@@ -214,10 +214,11 @@ def apply_role_requests(team: Any, lineup: Dict[str, Any]) -> Dict[str, Any]:
         roster = list(getattr(team, "roster", None) or [])
         dressed = {id(q) for u in fw + df for q in u if q is not None}
         for player in reqs:
-            if (getattr(player, "is_injured", False)
+            if (getattr(player, "on_waivers", False)
+                    or getattr(player, "is_injured", False)
                     or str(getattr(player, "ir_status", "None") or "None")
                     in ("IR", "LTIR")):
-                continue
+                continue  # wire/injured/IR: cannot dress, request waits
             role = player.coach_role_request.get("role")
             is_d = _is_d(player)
             es = df if is_d else fw

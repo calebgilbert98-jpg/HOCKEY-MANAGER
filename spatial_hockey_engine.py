@@ -145,6 +145,10 @@ class SpatialHockeySim:
     CONV_CONTEXT_V2 = True     # subadditive context premiums, PP de-doubled
     CONV_REBOUND_V2 = True     # quality/rebound_control freeze, corner spill
     CONV_DEFLECTION_V2 = True  # attacker-tip rescue only, discounted xg
+    # 2026-12-29 retarget: league anchor 2.60 -> 3.02 GPG/team
+    # (modern NHL). Spatial sat ~2.84 at XG base 0.23; 0.25 lifts
+    # conversion ~+9% toward ~3.05 without touching shot decisions.
+    XG_BASE = 0.25
     XG_SCREEN_PER = 0.08       # per attacking screen body
     XG_SCREEN_CAP = 0.12
     XG_PRESSURE_FLOOR = 0.9   # xg scale at 0 ft nearest defender
@@ -259,6 +263,20 @@ class SpatialHockeySim:
         self.preseason = bool(preseason)
         self.record_stats = (not self.preseason) if record_stats is None else bool(record_stats)
         self._season_stats_flushed = False
+        # Parity engine: same shared pregame decision as bulk/
+        # GameSim/AdvGS (spatial was missing it); applied on shot
+        # conversion, recorded once in _flush_season_stats.
+        self._parity_mult = {"home": 1.0, "away": 1.0}
+        if not self.preseason:
+            try:
+                import parity_engine as _pe_sp
+                self._parity_mult = {
+                    "home": _pe_sp.pregame_multiplier(
+                        home_team, away_team, playoffs=is_playoff),
+                    "away": _pe_sp.pregame_multiplier(
+                        away_team, home_team, playoffs=is_playoff)}
+            except Exception:
+                pass
         self.pbp_listeners = []; self.league = kw.get("league")
         self.home_score = self.away_score = 0
         self.period = 1; self.clock = 1200.0; self._period_length = 1200
@@ -1740,7 +1758,8 @@ class SpatialHockeySim:
         """Goal probability for an on-net shot (pass4 laneB bundle).
         Pure in its inputs (no RNG): guard tests pin each lever's
         direction. Flags off reproduce the legacy conversion exactly."""
-        xg = 0.23*math.exp(-dist/34.0)*(1.0-angle*0.50)
+        xg = self.XG_BASE*math.exp(-dist/34.0)*(1.0-angle*0.50)
+        xg *= getattr(self, "_parity_mult", {}).get(shooter.side, 1.0)
         xg *= 0.82 + (_attr(shooter.player,"shooting","overall")-70)*0.008
         if self.CONV_QUALITY_V2:
             # Only attacking bodies screen their own goalie; the legacy
@@ -3386,6 +3405,16 @@ class SpatialHockeySim:
     def _flush_season_stats(self):
         if self._season_stats_flushed: return
         self._season_stats_flushed = True
+        if not self.preseason:
+            try:
+                import parity_engine as _pe_sp2
+                _pe_sp2.record_result(
+                    self.home_team, self.away_team,
+                    self.home_score > self.away_score,
+                    went_ot=self.period > 3
+                    or self._so_winner is not None)
+            except Exception:
+                pass
         dressed = {a.pid for a in self.agents if a.toi > 0}
         # Game-winning goal: winner's (loser_total+1)th goal.
         gwg_pid = None

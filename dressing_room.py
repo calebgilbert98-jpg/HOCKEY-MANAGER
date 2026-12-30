@@ -473,10 +473,13 @@ def _arrival_reaction(team: Any, arriving: Any, how: str = "signing",
     # join bar: any shared nationality still finds familiar faces (the
     # old behavior), and hometown/age/history can qualify too.
     best, best_aff = None, 0.0
+    _roster_now = _roster(team)
     for c in form_cliques(team):
         try:
-            members = [p for p in _roster(team)
-                       if _pid(p) in c["member_ids"]]
+            # Perf: set membership + one roster read per arrival
+            # (was a roster scan with list membership per clique).
+            _ids = set(c["member_ids"])
+            members = [p for p in _roster_now if _pid(p) in _ids]
             v = _mean_affinity_to(arriving, members)
         except Exception:
             v = 0.0
@@ -991,7 +994,18 @@ def _mean_affinity_to(player: Any, members: List[Any]) -> float:
     others = [m for m in members if _pid(m) != _pid(player)]
     if not others:
         return 0.0
-    return sum(affinity(player, m) for m in others) / len(others)
+    # Perf: feature path (proven identical to affinity() pair-wise,
+    # qa_perf_regression) with the arriving player's features built
+    # once instead of per member.
+    try:
+        fa = _affinity_features(player)
+        return sum(
+            _affinity_from_features(
+                fa, _affinity_features(m),
+                _relationship_score(player, m) * 18)
+            for m in others) / len(others)
+    except Exception:
+        return sum(affinity(player, m) for m in others) / len(others)
 
 
 # --------------------------------------------------------------------------

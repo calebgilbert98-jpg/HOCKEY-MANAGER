@@ -62,14 +62,23 @@ def best_lines(team):
     # to full group if empty)
 
     def _healthy(players):
+        # Waiver-wire players never dress (in transit to the AHL;
+        # same rule as roster_limits._lineup_available /
+        # ir_system.dress_eligible). The degenerate fallback below
+        # (everyone hurt/ineligible: dress the injured last) must
+        # not resurrect wire players either.
         eligible = [p for p in players
-                    if not getattr(p, 'is_injured', False)
+                    if not getattr(p, 'on_waivers', False)
+                    and not getattr(p, 'is_injured', False)
                     and not (getattr(p, 'suspension_games_remaining', 0)
                              or 0)
                     and not getattr(p, 'season_ineligible', False)
                     and str(getattr(p, 'ir_status', 'None') or 'None')
                     not in ('IR', 'LTIR')]
-        return eligible if eligible else players
+        if eligible:
+            return eligible
+        return [p for p in players
+                if not getattr(p, 'on_waivers', False)]
     # Select top 13 forwards, 8 defensemen, 2 goalies by position and rating
     forwards = _healthy([p for p in team.roster if p.primary_position in [PlayerPosition.LEFT_WING, PlayerPosition.CENTER, PlayerPosition.RIGHT_WING]])
     defensemen = _healthy([p for p in team.roster if p.primary_position in [PlayerPosition.LEFT_DEFENSE, PlayerPosition.RIGHT_DEFENSE, PlayerPosition.DEFENSE]])
@@ -736,6 +745,8 @@ def apply_play_hurt_management(team, lineup, context=None):
                 try:
                     if _p.id in dressed:
                         continue
+                    if getattr(_p, "on_waivers", False):
+                        continue  # wire: in transit, cannot dress
                     if getattr(_p, "is_injured", False):
                         continue
                     if getattr(_p, "suspension_games_remaining", 0) or 0:

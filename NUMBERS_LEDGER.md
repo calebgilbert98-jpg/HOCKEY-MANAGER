@@ -1641,3 +1641,45 @@ Beta11 package stamp: puck-dynasty-native-beta11-20261226.zip,
 1025 files, 61976713 bytes, SHA-256
 5334170ab6a4a95c3cf25c477fbd730b4e8a3b686615acfdda3d2c320038b14a
 (testzip None, VERSION 0.26.51).
+
+## Scoring retarget 2026-12-29 (modern NHL anchor)
+Trigger: full-year playtest 2.58 GPG/tm, Art Ross 91, Rocket 41,
+standings 136-47, OT 21.1%. 2024-25 NHL: 3.01 GPG, 28.1 SOG,
+SV .900, PP 21.6%, OT 20.7%, 116-52, Ross 121, Rocket 52.
+SCORING_TARGET_GPG 2.60 -> 3.02 on every path. Bulk root causes:
+possession share = full exp ratio double-counted conversion
+(exp 3.4/2.2 realized 4.52/1.93, 87% wins) -> damped 0.18 tilt;
+bulk/spatial lacked parity_engine and bulk lacked shared
+score-state volume -> wired (bulk ^0.38, spatial conversion);
+expectation slope 2.5 -> 2.2, base goals 2.12 -> 2.77; touch
+chain lengthened (A/G 1.49 -> ~1.62), star divisor /14 -> /16.
+Bulk 6 seasons (qa_balance_proof, 1312g ea): GPG 2.977, OT 22.5%,
+PP 21.7%, SV .902, first 119.8 / last 58.0 / spread 61.8,
+pts_sd 14.8, Ross 117.7, Rocket 50.0, 100-pt 3.2/season
+(baseline 4 seasons: 2.476, OT 20.2, PP 18.9, SV .914,
+124/40.3/83.8, pts_sd 20.2, Ross 89.5, Rocket 39).
+GameSim season-form 2x384g: anchor 0.85 final (0.97 -> 3.78 GPG/
+OT 31.8/PP 33; SS exp 1.25 -> 0.35, OZ gate 0.32 -> 0.27,
+PP contest 0.05 -> 0.26): at 0.83 measured GPG 2.845, OT 22.1%,
+PP 29.1% (structural residual), SOG 31.2, SV .912.
+AdvGS anchor sweep n=128/cell: 1.29 interpolates ~3.0 GPG.
+Spatial sweep n=48/cell: XG_BASE 0.25 -> GPG 3.06, OT 16.7%,
+SOG 33.1 (SOG structural residual, all event paths).
+
+## OT 26.8% early sample (2026-12-30): noise, no tune
+Flagged early sample: first-384-games OT 26.8% after the scoring
+retarget. Census: 8 bulk lightweight seasons (qa_balance_proof
+season form, 10,496g) sliced by game index. Pooled OT 22.3%,
+GPG 2.991. Buckets 0-159 / 160-327 / 328-655 / 656-1311:
+OT 22.3 / 23.7 / 22.3 / 21.9% -- no early spike. First-384 OT
+across seasons: mean 23.1%, sd 2.2pp (binomial SE alone is
+2.1pp), min 20.8, max 26.8 (1/8 seasons, the flagged sample);
+rest-of-season 21.9%. First-384 vs rest +1.2pp at SE ~0.9pp --
+not significant, and the 26.8 is the max of the samples, i.e.
+selection on noise. Verdict: do NOT tune score-state volume /
+bulk ^0.38 exponent on this sample; cutting tie manufacture to
+chase it would drop pooled OT below the held ~22% and lift GPG
+off the 3.02 anchor. One real early effect in the same census:
+GPG ramps 2.90 (games 0-159) -> 3.03 (656+), season mean 2.991;
+OT barely moves with it. Revisit only if a pooled early slice
+(n>=3,000) clears ~25%.

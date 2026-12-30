@@ -69,10 +69,8 @@ def test_fresh_ahl_roster_is_callup_viable():
         team.league_level = 1
         with contextlib.redirect_stdout(io.StringIO()):
             gen._generate_team_roster(team, 50)
-        # Beta11 lane C: bucket follows generation pool (18 AHL +
-        # 6 prospects; was 19/5 with AHL-age veterans leaking into
-        # the prospects bucket).
-        assert len(team.ahl_roster) == 18
+        # PD-08: dressable farm slate (20 AHL 12F/6D/2G + 6 prospects).
+        assert len(team.ahl_roster) == 20
         assert len(team.prospects) == 6
         ahl += [p.overall_rating() for p in team.ahl_roster]
     # Pre-fix mean 45; post-fix ~60 (NHL roster mean ~72).

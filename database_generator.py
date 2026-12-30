@@ -742,7 +742,13 @@ class DatabaseGenerator:
         update_progress(10, "Creating league structure...", "Building teams and leagues")
         
         # Generate league structure (custom list wins; else fall back to size presets)
-        league_data = self.config.league_infos or LEAGUE_STRUCTURES[self.config.name.split()[0]]
+        # PD-08 residual: the recommended "Default" preset had no
+        # LEAGUE_STRUCTURES entry and crashed generation outright
+        # (KeyError: 'Default') unless the wizard supplied league_infos.
+        league_data = (self.config.league_infos
+                       or LEAGUE_STRUCTURES.get(
+                           self.config.name.split()[0],
+                           LEAGUE_STRUCTURES["Small"]))
         
         # Generate teams for each league and track NHL/AHL teams
         teams_created = 0
@@ -1263,7 +1269,9 @@ class DatabaseGenerator:
         _counts.update({p: 4 for p in _D})
         _shape = random.choices(
             ["13F8D2G", "14F7D2G", "12F8D3G", "13F7D3G"],
-            weights=[45, 35, 12, 8])[0]
+            # PD-08 residual: 20% three-goalie rosters (6-11 clubs)
+            # vs ~3 real clubs; 3G is now an 8% tail.
+            weights=[52, 40, 5, 3])[0]
         _goalies = 3 if _shape.endswith("3G") else 2
         if "7D" in _shape:
             _counts[random.choice(_D)] = 3
@@ -1591,9 +1599,9 @@ class DatabaseGenerator:
                     # Never lift a deal past its perceived band
                     # (+25%): the $20.5M flat ceiling minted star
                     # money for depth on floor clubs.
-                    ceil = 20_500_000
+                    ceil = 17_500_000
                     if _band is not None and _pricing is not None:
-                        ceil = min(ceil, int(_band(_pricing(p)) * 1.25))
+                        ceil = min(ceil, int(_band(_pricing(p), p) * 1.25))
                     ceil = max(ceil, c.salary)
                     c.salary = min(ceil,
                                    int(c.salary * scale // 25000 * 25000))
@@ -2210,7 +2218,12 @@ class DatabaseGenerator:
             # 15 pts of replacement level. AHL regulars now generate
             # at q~1.02 (mean ~60, p90 ~69: a real farm team a step
             # below the NHL roster), prospects stay raw at q~0.81.
-            _ahl_n = int(ahl_prospects_size * 0.7)
+            # PD-08 residual (AHL slate): 18-man farm bucket
+            # (10F/6D/2G) could not dress a 12F/6D/2G lineup.
+            # Farm slate is now exactly 20 dressable + 6 prospects
+            # (org 49, inside the 50-contract limit).
+            _ahl_n = 20 if ahl_prospects_size >= 26 else int(
+                ahl_prospects_size * 0.7)
             _ahl_pool = self._generate_players_by_position(
                 _ahl_n, quality_modifier * 1.07, team, profile="ahl")
             _prosp_pool = self._generate_players_by_position(
@@ -2229,8 +2242,8 @@ class DatabaseGenerator:
             # trim, skaters absorb it.
             _prosp_pool.sort(
                 key=lambda p: p.primary_position != PlayerPosition.GOALIE)
-            _prosp_want = max(0, 24 - len(_ahl_pool)) \
-                if ahl_prospects_size <= 27 else len(_prosp_pool)
+            _prosp_want = 6 if ahl_prospects_size <= 27 \
+                else len(_prosp_pool)
             ahl_prospects = ([(p, "ahl") for p in _ahl_pool]
                              + [(p, "prospects")
                                 for p in _prosp_pool[:_prosp_want]])
@@ -2301,8 +2314,15 @@ class DatabaseGenerator:
                         c.modified_ntc_approved = False
                         c.ntc_waiver_for = ""
         else:
-            # Non-NHL teams get all players in main roster
-            all_players = self._generate_players_by_position(actual_target, quality_modifier, team)
+            # PD-08 residual (AHL slate): players_per_team dealt
+            # every AHL affiliate an 87-man duplicate roster (the
+            # game slate is the parent club's ahl_roster), bloating
+            # the U23/search pool with ~2,800 phantom players.
+            # Non-NHL clubs carry a dressable slate only.
+            _league = getattr(team, "league_name", "")
+            _cap = 23 if _league == "American Hockey League" else 30
+            all_players = self._generate_players_by_position(
+                min(actual_target, _cap), quality_modifier, team)
             for player in all_players:
                 team.add_player(player, "roster", force=True)
                 players.append(player)
@@ -2327,6 +2347,23 @@ class DatabaseGenerator:
                    (PlayerPosition.RIGHT_DEFENSE, 0.16),
                    (PlayerPosition.GOALIE, 0.08)]
         positions_needed = {p: int(target_size * s) for p, s in _shares}
+        if profile == "ahl" and target_size == 20:
+            # Exact dressable farm slate: 12F/6D/2G, no jitter --
+            # share/jitter dealing left 22/32 farms short a forward
+            # line (PD-08 AHL slate residual).
+            positions_needed = {
+                PlayerPosition.CENTER: 4, PlayerPosition.LEFT_WING: 4,
+                PlayerPosition.RIGHT_WING: 4,
+                PlayerPosition.LEFT_DEFENSE: 3,
+                PlayerPosition.RIGHT_DEFENSE: 3,
+                PlayerPosition.GOALIE: 2}
+            players = []
+            for position, count in positions_needed.items():
+                for _ in range(count):
+                    players.append(self._create_enhanced_player(
+                        self._roll_bucket_age(profile), position,
+                        quality_modifier))
+            return players
         # Largest-remainder fill to the exact size, then jitter:
         # move 1-2 slots between skater positions (goalies stay sane).
         _rem = sorted(_shares,
@@ -2771,11 +2808,13 @@ class DatabaseGenerator:
                 continue
             if is_goalie and attr in _R3_QUALITY_ATTRS["goalie"]:
                 # Goalies roll crease attributes higher (their overall
-                # weights sum to 1.0, skaters' to 1.10-1.20). Boost
-                # +9/+14 (was +8/+12 on the old dial) nets goalies ~-3
-                # overall vs skaters' ~-5: fresh G 85+ was 15-23 of 96,
-                # target a top-starter handful, not zero.
-                lo, hi = min(100, base_min + 9), min(100, base_max + 14)
+                # weights sum to 1.0, skaters' to 1.10-1.20). PD-08
+                # residual: +9/+14 overcorrected -- at AHL quality
+                # goalies averaged 73.1 vs skaters 62.0, so the AHL
+                # top-8 and 10-12 of the U23 top-20 were all goalies
+                # on $850k. +1/+4 aligns the means (elite slots
+                # re-roll/steer quality, so starters still reach 85+).
+                lo, hi = min(100, base_min + 1), min(100, base_max + 4)
             else:
                 lo, hi = base_min, base_max
             setattr(player, attr, _roll(lo, hi))

@@ -293,6 +293,32 @@ def _place_on_wire(league, app, wire, team, player, reason):
     player.waiver_days = WAIVER_DAYS
     if player not in wire:
         wire.append(player)
+    # Assignment in transit (2026-12-29 cap audit): an AI waive is a
+    # demotion -- the day gate already counts him at expected buried
+    # charge and the 23-man count already excludes him, but he stayed
+    # on the NHL roster list counting FULL hit in the raw cap total.
+    # Daily merit/compliance churn kept fresh wire bodies rolling, so
+    # 18-27 clubs sat raw-over-cap all season with median LTIR relief
+    # $0 (the year-playtest "LTIR" warning was wire discount, not
+    # LTIR). Move him to the AHL list now -- where clearance lands
+    # him anyway -- so roster list, active count, gate charge and raw
+    # total all describe the same state. Claim/clearance processing
+    # already sweeps both lists. He cannot dress or be recalled while
+    # on_waivers (roster_limits.is_available / ir_system.dress_eligible).
+    try:
+        _roster = getattr(team, "roster", None)
+        _ahl = getattr(team, "ahl_roster", None)
+        if _roster is not None and player in _roster:
+            _roster.remove(player)
+            if _ahl is not None and player not in _ahl:
+                _ahl.append(player)
+            try:
+                import roster_limits as _rl_wire
+                _rl_wire.scrub_team_lineup(team)
+            except Exception:
+                pass
+    except Exception:
+        pass
     pn = getattr(player, "full_name", getattr(player, "name", "?"))
     tn = getattr(team, "team_name", "?")
     story = f"📋 {tn} place {pn} on waivers ({reason})."

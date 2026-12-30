@@ -475,6 +475,20 @@ ARCHETYPES = {
                 "discipline": (20, 40)
             },
             "tendency": {"shooting_tendency": (20, 40), "hitting_tendency": (80, 100)}
+        },
+        # PD-08 residual: Depth Forward existed in the established
+        # pool but was never dealt to entry prospects, so the U23
+        # board had zero depth identities and Grinder absorbed them.
+        "Depth Forward": {
+            "description": "A reliable bottom-six forward who keeps shifts simple",
+            "attributes": {
+                "teamwork": (48, 68),
+                "work_rate": (48, 68),
+                "stamina": (48, 68),
+                "defensive_awareness": (44, 64),
+                "skating": (44, 64)
+            },
+            "tendency": {"shooting_tendency": (30, 50), "hitting_tendency": (40, 65)}
         }
     },
     "DEFENSEMEN": {
@@ -799,19 +813,19 @@ def get_archetype_for_position(position: PlayerPosition,
         "FORWARDS": {
             "elite": {"Sniper": 26, "Playmaker": 26, "Power Forward": 16,
                       "Two-Way Forward": 20, "Skilled Finesse": 12,
-                      "Grinder": 0, "Enforcer": 0},
+                      "Grinder": 0, "Enforcer": 0, "Depth Forward": 0},
             "high": {"Sniper": 20, "Playmaker": 20, "Power Forward": 14,
                      "Two-Way Forward": 25, "Skilled Finesse": 9,
-                     "Grinder": 12, "Enforcer": 0},
+                     "Grinder": 12, "Enforcer": 0, "Depth Forward": 0},
             "mid": {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
                     "Two-Way Forward": 24, "Skilled Finesse": 8,
-                    "Grinder": 21, "Enforcer": 1},
+                    "Grinder": 17, "Enforcer": 1, "Depth Forward": 4},
             "low": {"Sniper": 13, "Playmaker": 13, "Power Forward": 11,
                     "Two-Way Forward": 24, "Skilled Finesse": 7,
-                    "Grinder": 30, "Enforcer": 2},
+                    "Grinder": 24, "Enforcer": 2, "Depth Forward": 6},
             "base": {"Sniper": 17, "Playmaker": 17, "Power Forward": 12,
                      "Two-Way Forward": 24, "Skilled Finesse": 9,
-                     "Grinder": 20, "Enforcer": 1},
+                     "Grinder": 16, "Enforcer": 1, "Depth Forward": 4},
         },
         "DEFENSEMEN": {
             "elite": {"Offensive Defenseman": 24, "Defensive Defenseman": 8,

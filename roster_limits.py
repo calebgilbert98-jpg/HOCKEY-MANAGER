@@ -118,6 +118,12 @@ def is_available(p) -> bool:
             ir = "None"
         if str(ir or "None") in ("IR", "LTIR"):
             return False
+        # On the waiver wire he is in transit to the AHL (assignment
+        # pending claim/clearance): he cannot dress and must not be
+        # recalled/promoted back the next day, or the wire churn that
+        # inflated raw cap totals (2026-12-29 audit) restarts.
+        if bool(getattr(p, "on_waivers", False)):
+            return False
         return True
     except Exception:
         return False
@@ -1981,11 +1987,39 @@ def _pos_group(p):
     return "F"
 
 
+def _expired_contract(p):
+    """True only for a real expired deal: a contract object carrying an
+    explicit years_remaining <= 0. Contract-less synthetic players (no
+    contract attr, or a stub without years_remaining) are NOT expired --
+    requiring a live deal from them emptied GM lines in synthetic
+    rosters, which is why slot validity used to ignore contracts
+    entirely. That blanket ignore dressed 107 unsigned players at the
+    Jul 1 2027 rollover census (lineup_unavailable): an unsigned RFA
+    cannot dress until he signs, so his slot belongs to a signed body
+    (coach upgrade draws him back in once signed, if he earns it)."""
+    c = getattr(p, "contract", None)
+    if c is None or not hasattr(c, "years_remaining"):
+        return False
+    try:
+        return int(getattr(c, "years_remaining", 0) or 0) <= 0
+    except Exception:
+        return False
+
+
 def _lineup_available(p):
-    # Dressability for lineup slots: contract status is a roster-count
-    # gate (is_available), not a slot-validity gate -- requiring it here
-    # emptied GM lines for contract-less synthetic rosters.
-    return (not bool(getattr(p, "is_injured", False))
+    # Dressability for lineup slots: healthy, eligible, not on an
+    # expired contract (see _expired_contract for the synthetic
+    # carve-out), and not on the waiver wire. The wire exclusion is
+    # the residual after the Jul 1 rollover fix: scrub/line-build
+    # kept 46 waiver-wire players dressed league-wide because this
+    # predicate (unlike is_available / ir_system.dress_eligible)
+    # never checked on_waivers -- a player waived during rollover
+    # compliance/floor demotions stayed in his slot, and the coach
+    # upgrade pool could even promote a wire scratch into the lines.
+    # On the wire he is in transit to the AHL; he cannot dress.
+    return (not _expired_contract(p)
+            and not bool(getattr(p, "on_waivers", False))
+            and not bool(getattr(p, "is_injured", False))
             and not bool(getattr(p, "season_ineligible", False))
             and str(getattr(p, "ir_status", "None") or "None")
             not in ("IR", "LTIR")
@@ -2000,8 +2034,12 @@ def _injured_fillable(p):
     # the real Boston save). IR/LTIR, suspended and season-ineligible
     # players never dress. The sim still skips injured skaters on the
     # ice; the stored slot is filled so the lineup is complete and he
-    # is dressed the day he recovers.
+    # is dressed the day he recovers. Waiver-wire players are hard-
+    # ineligible here too: an injured man on the wire is in transit
+    # to the AHL, not an emergency body -- the slot stays empty.
     return (bool(getattr(p, "is_injured", False))
+            and not bool(getattr(p, "on_waivers", False))
+            and not _expired_contract(p)
             and not bool(getattr(p, "season_ineligible", False))
             and str(getattr(p, "ir_status", "None") or "None")
             not in ("IR", "LTIR")
@@ -2319,7 +2357,12 @@ def ensure_team_lines_populated(team):
             except Exception:
                 populated = False
             if not populated:
-                roster = _unique_players(getattr(team, "roster", None) or [])
+                # Waiver-wire players never dress, even as the last
+                # body for a slot (empty is honest; scrub would null
+                # him anyway, but the builder must not pick him).
+                roster = [p for p in _unique_players(
+                    getattr(team, "roster", None) or [])
+                    if not bool(getattr(p, "on_waivers", False))]
                 # Healthy first, then overall: injured dress last.
                 roster.sort(key=lambda p: (not _lineup_available(p),
                                            -_overall(p)))

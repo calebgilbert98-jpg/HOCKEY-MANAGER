@@ -37,9 +37,10 @@ writes here -- the caller applies the derived aggregates.
 import math
 import random
 
-# Calibration anchors (NHL / GameSim-spatial parity bands):
-#   SOG ~29.5/team, attempts ~52, PPO ~3.0, PP% ~20%, A/G ~1.6,
-#   hits ~20/team, faceoffs ~55/game, GPG = caller expectation.
+# Calibration anchors (modern NHL / GameSim-spatial parity bands):
+#   GPG ~3.02/team (caller expectation), SOG ~28.5/team, attempts
+#   ~52, PPO ~2.8, PP% ~21.5%, A/G ~1.65, hits ~20/team,
+#   faceoffs ~55/game, OT ~21%.
 EPISODE_MEAN_S = 27.0
 ATTEMPT_P_EV = 0.80
 ATTEMPT_P_PP = 0.94
@@ -285,10 +286,18 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
 
     def episode(t, dur, ot=False):
         nonlocal pp_sequence_for
-        # Possession share tilts with expectation + score state
-        # (trailing team pushes, leading team sits -- same direction
-        # as the event engines' score-state volume).
-        share = sides[0].exp / (sides[0].exp + sides[1].exp)
+        # Possession share tilts only mildly with expectation: the
+        # expectation already rides conversion (base_conversion), so
+        # a full exp-ratio share double-counted team quality --
+        # exp 3.4/2.2 realized 4.52/1.93 (ratio 2.34 vs 1.55) and
+        # 87% home wins, the bulk parity-spread amplifier behind
+        # 136-47 standings. 0.18 keeps a real shot-share edge
+        # (~54/46 for that gap, NHL CF% range) while realized goal
+        # ratio tracks the expectation ratio. Score state: trailing
+        # pushes, leading sits (shared table on attempt volume
+        # below carries the main effect).
+        _esum = sides[0].exp + sides[1].exp
+        share = 0.5 + 0.18 * (sides[0].exp - sides[1].exp) / _esum
         diff = sides[0].goals - sides[1].goals
         share += -0.012 * diff if not ot else 0.0
         atk_idx = 0 if rng.random() < max(0.38, min(0.62, share)) else 1
@@ -365,9 +374,26 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                 dfn.team_stats["penalty_kill_opportunities"] += 1
             faceoff(t)
             return None
-        # Shot attempt?
+        # Shot attempt? Score-state volume (shared scoring_balance
+        # table, same decision GameSim/AdvGS apply): leading shells,
+        # trailing pushes, tied-late protects the point. Bulk lacked
+        # it -- margins ran wide and the tie rate had no manufacture
+        # to offset higher scoring (NHL OT ~21% at 3.02 GPG needs
+        # the tied-late cut; pure Poisson ties only ~16.6%).
         p_att = {"ev": ATTEMPT_P_EV, "pp": ATTEMPT_P_PP,
                  "sh": ATTEMPT_P_SH}[a_str] * atk.vol_scale
+        if not ot:
+            try:
+                from scoring_balance import score_state_volume_mult
+                _per = min(3, int(t // 1200) + 1)
+                # Exponent 0.38: full table on bulk's attempt gate
+                # over-manufactured ties (OT 28.5% vs NHL 20.7% in
+                # 4-season proof); GameSim's OZ gate absorbs more.
+                p_att *= score_state_volume_mult(
+                    _per, 1200.0 - (t % 1200.0),
+                    atk.goals - dfn.goals) ** 0.38
+            except Exception:
+                pass
         if pulled:
             p_att = min(0.97, p_att * 1.18)
         if ot:
@@ -379,17 +405,17 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         # Touch chain inside the unit: chemistry + passing lengthen it.
         # Assists = last two distinct non-shooter touches (touch ledger).
         shooter = _pick(rng, a_unit,
-                        [atk.gw[p.id] ** (0.55 if a_str == "pp" else 0.85)
+                        [atk.gw[p.id] ** (0.52 if a_str == "pp" else 0.80)
                          for p in a_unit])
         touches, cur = [], shooter
-        chain_p = 0.84 + 0.14 * chem
+        chain_p = 0.90 + 0.08 * chem  # A/G 1.49 -> NHL ~1.68
         while len(touches) < 4 and rng.random() < chain_p:
             pool = [p for p in a_unit if p is not cur]
             if not pool:
                 break
-            cur = _pick(rng, pool, [atk.aw[p.id] ** 0.7 for p in pool])
+            cur = _pick(rng, pool, [atk.aw[p.id] ** 0.65 for p in pool])
             touches.append(cur)
-            chain_p *= 0.88
+            chain_p *= 0.92
         location, distance = rng.choices(_LOCATIONS, weights=_LOCATION_W)[0]
         grade = ("A" if location in ("crease", "low_slot")
                  and rng.random() < 0.55 else
@@ -558,7 +584,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             t += dur
         if scorer is None:
             shootout = True
-            share = sides[0].exp / (sides[0].exp + sides[1].exp)
+            # Shootouts are near coin-flips: damped quality tilt.
+            share = 0.5 + 0.35 * (sides[0].exp - sides[1].exp) / (
+                sides[0].exp + sides[1].exp)
             share += ot_home_edge
             win = 0 if rng.random() < max(0.35, min(0.65, share)) else 1
             sides[win].goals += 1

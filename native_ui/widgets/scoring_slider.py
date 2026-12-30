@@ -55,7 +55,7 @@ class ScoringSlider(QWidget):
         self.slider.setMinimumWidth(220)
         self.slider.setToolTip(
             "League scoring environment: 100% is the calibrated NHL "
-            "baseline (~2.60 goals/team/game). Applies to every sim "
+            "baseline (~3.02 goals/team/game). Applies to every sim "
             "path exactly once; empty-net goals excluded.")
         self.slider.valueChanged.connect(self._on_slider)
         row.addWidget(self.slider, 1)

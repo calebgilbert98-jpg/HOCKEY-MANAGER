@@ -127,7 +127,7 @@ class _Collector:
         })
 
 
-def _check_team(team, col):
+def _check_team(team, col, on_date=None):
     """All per-club checks; returns the summary dict for soak logging."""
     import roster_limits as rl
 
@@ -360,7 +360,7 @@ def _check_team(team, col):
     # --- cap + floor (day-gate math) ----------------------------------
     try:
         from salary_cap_system import cap_breakdown, compliance_charge
-        bd = cap_breakdown(team)
+        bd = cap_breakdown(team, current_date=on_date)
         filler_charge = int(rl.emergency_filler_charge(team) or 0)
         ltir = 0
         try:
@@ -369,11 +369,23 @@ def _check_team(team, col):
         except Exception:
             pass
         gate_charge = int(compliance_charge(team) or 0) - filler_charge
-        ceiling = int(bd["cap"]) + ltir
+        # Applicable ceiling mirrors the day gate: cap+10% in the
+        # Jul 1-Sep 30 summer window, hard cap after, + LTIR relief
+        # either way. Ignoring summer flagged every September camp
+        # payroll as a cap_over ERROR (2026-12-29 audit).
+        summer = bool(bd.get("summer_window"))
+        ceiling = int(bd.get("summer_ceiling", bd["cap"])) + ltir
+        # Cause split for raw-over: the year playtest blamed LTIR for
+        # 18-27 raw-over clubs while median LTIR relief was $0 -- the
+        # gap was waiver-wire expected-buried discount (raw counts
+        # wire men full, gate counts buried) plus filler exemption.
+        wire_discount = max(0, int(bd["total"]) - filler_charge
+                            - gate_charge)
         summary.update(cap=int(bd["cap"]), cap_total=int(bd["total"]),
                        cap_space=int(bd["space"]),
                        compliance_charge=gate_charge,
                        ltir_relief=ltir, filler_charge=filler_charge,
+                       wire_discount=wire_discount,
                        floor=int(bd.get("floor", 0)),
                        floor_space=int(bd.get("floor_space", 0)))
         if gate_charge > ceiling:
@@ -383,16 +395,21 @@ def _check_team(team, col):
                     f"ceiling ${ceiling:,} (cap ${int(bd['cap']):,} + "
                     f"LTIR relief ${ltir:,}; raw total "
                     f"${int(bd['total']):,}, filler charge excluded "
-                    f"${filler_charge:,})",
+                    f"${filler_charge:,}, wire discount "
+                    f"${wire_discount:,})",
                     gate_charge=gate_charge, ceiling=ceiling,
-                    over_by=gate_charge - ceiling)
-        elif bd.get("over_cap"):
+                    over_by=gate_charge - ceiling,
+                    ltir_relief=ltir, wire_discount=wire_discount)
+        elif bd.get("over_cap") and not summer:
             col.add("cap_over_raw_relief", tname,
                     f"raw cap total ${int(bd['total']):,} is over the "
                     f"${int(bd['cap']):,} cap but day-gate compliant "
                     f"(gate charge ${gate_charge:,}, LTIR relief "
-                    f"${ltir:,}, filler charge ${filler_charge:,})",
-                    cap_total=int(bd["total"]), gate_charge=gate_charge)
+                    f"${ltir:,}, wire discount ${wire_discount:,}, "
+                    f"filler charge ${filler_charge:,})",
+                    cap_total=int(bd["total"]), gate_charge=gate_charge,
+                    ltir_relief=ltir, wire_discount=wire_discount,
+                    filler_charge=filler_charge)
         if bd.get("under_floor"):
             col.add("under_floor", tname,
                     f"payroll ${int(bd['total']):,} is "
@@ -429,7 +446,7 @@ def check_league(league, on_date=None, phase="regular", teams=None,
     summaries = []
     owner = {}  # player id -> (team, bucket), for cross-club duplicates
     for team in clubs:
-        summaries.append(_check_team(team, col))
+        summaries.append(_check_team(team, col, on_date=on_date))
         tname = _team_name(team)
         for bucket in ("roster", "ahl_roster", "prospects"):
             for p in list(getattr(team, bucket, None) or []):
@@ -513,7 +530,7 @@ def check_league(league, on_date=None, phase="regular", teams=None,
 def check_team(team, on_date=None, phase="regular", severities=None):
     """Single-club convenience wrapper around check_league's per-team pass."""
     col = _Collector(phase, severities)
-    summary = _check_team(team, col)
+    summary = _check_team(team, col, on_date=on_date)
     errors = sum(1 for v in col.violations if v["severity"] == ERROR)
     return {"ok": errors == 0,
             "date": str(on_date) if on_date is not None else None,

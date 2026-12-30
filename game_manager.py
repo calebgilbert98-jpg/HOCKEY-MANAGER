@@ -7087,9 +7087,16 @@ NHL League Office""",
                         # High-fidelity (2026-10-04): user's team games sim at
                         # 1-second ticks (visualizer fidelity). Other games use
                         # coarse ticks for speed. Same engine, same outcomes.
+                        # Perf: 1s ticks + position snapshots are
+                        # visualizer fidelity. In bulk/headless sims
+                        # nobody watches, so coarse ticks (same event
+                        # cadence by design) -- spatial stays
+                        # authoritative when watched/interactive.
                         high_fidelity=bool(
-                            getattr(home_team, "is_user_team", False) or
-                            getattr(away_team, "is_user_team", False)),
+                            (getattr(home_team, "is_user_team", False) or
+                             getattr(away_team, "is_user_team", False))
+                            and not getattr(self, "_bulk_simming", False)
+                            and not getattr(self, "_headless_sim", False)),
                         preseason=is_preseason)
                     if talk_boost != 1.0 and self.user_team is not None:
                         sim_engine.set_team_talk_boost(self.user_team.team_name, talk_boost)
@@ -11447,6 +11454,34 @@ NHL League Office""",
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
 
+            # Rollover line rebuild + AI roster fill (year playtest
+            # 2027-07-01: 156 stale lineup slots, 109 unavailable, 19
+            # dress-short, 14 under floor). This flow jumps straight
+            # to Jul 1 and returns, so the day's daily_compliance
+            # never runs and the league landed illegal until Jul 2.
+            # Fill AI clubs to dressable + floor and rebuild every
+            # club's lines from its final signed roster NOW; human
+            # clubs get lines only (signings stay their call).
+            try:
+                _nhl_roll = [t for t in (getattr(self.league, "teams", None)
+                                         or [])
+                             if getattr(t, "league_name",
+                                        "National Hockey League")
+                             == "National Hockey League"]
+                _roll = self.ai_manager.rollover_roster_fill(
+                    _nhl_roll,
+                    getattr(self.league, "free_agents", []),
+                    date(self.league.season_year, 7, 1),
+                    league=self.league, app=self)
+                if _roll.get("signings") or _roll.get("floor_signings"):
+                    self.add_news(
+                        "July 1 roster fill: AI clubs signed "
+                        f"{_roll['signings'] + _roll['floor_signings']} "
+                        "player(s) to dress legal lineups and reach "
+                        "the salary floor; lines rebuilt league-wide.")
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
+
             # Update the current date to offseason
             self._set_current_date(date(self.league.season_year, 7, 1))  # Jump to July 1st (Free Agency)
 
@@ -11868,11 +11903,28 @@ NHL League Office""",
         except Exception:
             teams_by_ranking = list(getattr(self.league, "teams", []) or [])
         
+        # Perf: cap_headroom is a full-roster charge scan and the
+        # merit worst/relief read is a roster scan; both were
+        # recomputed for every (wire player x club) pair. Within one
+        # process_waivers call they only change when a claim executes
+        # (roster mutation), so cache per club and clear on claim.
+        _headroom_cache = {}
+        _merit_cache = {}
+
+        def _headroom(team):
+            _k = id(team)
+            _v = _headroom_cache.get(_k)
+            if _v is None:
+                from salary_cap_system import cap_headroom
+                _v = cap_headroom(team)
+                _headroom_cache[_k] = _v
+            return _v
+
         def _claim_fits(team, player):
             """Gate headroom vs the player's AAV (bonus included)."""
             try:
-                from salary_cap_system import cap_headroom, player_aav
-                return cap_headroom(team) >= player_aav(player)
+                from salary_cap_system import player_aav
+                return _headroom(team) >= player_aav(player)
             except Exception:
                 return False  # fail closed: unpriceable claim
 
@@ -11933,31 +11985,38 @@ NHL League Office""",
                 try:
                     import roster_limits as _rl_w
                     _grp = _rl_w._pos_group(player)
-                    _mates = [q for q in (team.roster or [])
-                              if _rl_w._pos_group(q) == _grp
-                              and _rl_w.has_active_contract(q)
-                              and not _rl_w.is_emergency_filler(q)
-                              and not getattr(q, "on_waivers", False)
-                              and not getattr(q, "is_injured", False)]
-                    _worst = min(_mates, key=_rl_w._overall) \
-                        if _mates else None
+                    _mk = (id(team), _grp)
+                    _mhit = _merit_cache.get(_mk)
+                    if _mhit is None:
+                        _mates = [q for q in (team.roster or [])
+                                  if _rl_w._pos_group(q) == _grp
+                                  and _rl_w.has_active_contract(q)
+                                  and not _rl_w.is_emergency_filler(q)
+                                  and not getattr(q, "on_waivers", False)
+                                  and not getattr(q, "is_injured", False)]
+                        _worst = min(_mates, key=_rl_w._overall) \
+                            if _mates else None
+                        _relief = 0
+                        if _worst is not None:
+                            try:
+                                from waiver_logic import \
+                                    is_waiver_eligible as _iwe
+                                if not _iwe(_worst):
+                                    _relief = (
+                                        _rl_w._player_nhl_salary(_worst)
+                                        - _rl_w._buried_charge(_worst))
+                            except Exception:
+                                _log.debug("suppressed exception",
+                                           exc_info=True)
+                        _mhit = (_worst, _relief)
+                        _merit_cache[_mk] = _mhit
+                    _worst, _relief = _mhit
                     _sal = _rl_w._player_nhl_salary(player)  # AAV
-                    _relief = 0
-                    if _worst is not None:
-                        try:
-                            from waiver_logic import is_waiver_eligible \
-                                as _iwe
-                            if not _iwe(_worst):
-                                _relief = (_rl_w._player_nhl_salary(_worst)
-                                           - _rl_w._buried_charge(_worst))
-                        except Exception:
-                            _log.debug("suppressed exception", exc_info=True)
-                    from salary_cap_system import cap_headroom as _chr
                     _merit_claim = bool(
                         _worst is not None
                         and _rl_w.perceived_overall(player, team)
                         >= _rl_w._overall(_worst) + 3
-                        and _chr(team) + _relief >= _sal)
+                        and _headroom(team) + _relief >= _sal)
                 except Exception:
                     _merit_claim = False
                 if _merit_claim:
@@ -12027,6 +12086,8 @@ NHL League Office""",
             # Process claim if a team is interested
             if claiming_team and self._execute_waiver_claim(
                     player, claiming_team):
+                _headroom_cache.clear()
+                _merit_cache.clear()
                 # Merit claim into a full roster: demote/waive the worst
                 # (never the claimed player) back to 23 active.
                 try:
@@ -12080,6 +12141,8 @@ NHL League Office""",
                 # Player cleared waivers
                 player.waiver_days = 0
                 player.on_waivers = False
+                # on_waivers flip changes merit-mate eligibility.
+                _merit_cache.clear()
                 # A pending user claim that never fired (roster filled or
                 # cap evaporated before processing) lapses quietly.
                 if getattr(player, "user_claim_pending", False):
@@ -16742,8 +16805,12 @@ NHL League Office""",
         # when the harness started deep-copying teams per game -- the old
         # aggregate was injury-depressed; the true healthy reference level
         # is ~3.05, not ~2.9.)
-        home_goal_expectation = base_goals + (home_strength - 0.75) * 2.5
-        away_goal_expectation = base_goals + (away_strength - 0.75) * 2.5
+        # Slope 2.5 -> 2.2 (2026-12-29 parity): strength already
+        # contains top-9F/6D/goalies and offensive_boost re-counts
+        # the top-3F inside it; 2.5 compounded into pts_sd ~20
+        # (NHL ~13.5). Base goals absorbs the mean shift.
+        home_goal_expectation = base_goals + (home_strength - 0.75) * 2.2
+        away_goal_expectation = base_goals + (away_strength - 0.75) * 2.2
         # Skater-talent gradient beyond the strength clamp (scoring_balance
         # LIGHTWEIGHT_TALENT_K; factor parity n=384: light +0.45 vs AdvGS
         # +1.15 for talent+8). Mean-preserving around 82.6 top-15 avg.
@@ -16934,6 +17001,22 @@ NHL League Office""",
                                                     _clutch_diff * 0.10))
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        # Parity engine (shared decision GameSim/AdvGS already
+        # apply): bulk was the one path without it, so most of the
+        # schedule got no form/coach-adjustment/target-on-back
+        # compression -- a direct contributor to 136-47 standings.
+        # Expectation is bulk's shot-quality channel. Preseason
+        # exhibitions neither apply nor record (form/table are
+        # regular-season state).
+        if not preseason:
+            try:
+                import parity_engine as _pe_bulk
+                home_goal_expectation *= _pe_bulk.pregame_multiplier(
+                    home_team, away_team)
+                away_goal_expectation *= _pe_bulk.pregame_multiplier(
+                    away_team, home_team)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
         from bulk_event_model import simulate_bulk_game as _sbg
         _result = _sbg(
             home_team, away_team, home_goal_expectation,
@@ -16946,6 +17029,14 @@ NHL League Office""",
         loser = away_team if winner is home_team else home_team
         self._apply_bulk_event_result(_result, home_team, away_team,
                                       preseason=preseason)
+        if not preseason:
+            try:
+                import parity_engine as _pe_bulk2
+                _pe_bulk2.record_result(
+                    home_team, away_team, home_goals > away_goals,
+                    went_ot=went_to_ot)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
         return winner, loser, (home_goals, away_goals), went_to_ot
 
     def _try_ai_ai_deadline_deal(self, initiator, teams, te, tsl, mgr):

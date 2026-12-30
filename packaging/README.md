@@ -11,7 +11,7 @@ full reinstall, no re-download of the whole game by hand.
   `PuckDynasty.exe --rollback` restores it
 
 ## Release assets (GitHub Releases, built by CI)
-1. `PuckDynasty-Setup-v<version>.exe` — Inno Setup installer
+1. `Puck-Dynasty-Setup-v<version>.exe` — Inno Setup installer
    (`packaging/installer.iss`), first install / repair
 2. `PuckDynasty-v<version>-update.zip` — update payload (app files)
 3. `update.json` — manifest {version, payload_name, sha256, size}

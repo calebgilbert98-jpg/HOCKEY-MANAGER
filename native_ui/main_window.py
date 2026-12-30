@@ -28,6 +28,81 @@ from native_ui.screens.base import clear_layout, left_click
 _log = logging.getLogger(__name__)
 
 
+class _HubOrderList(QListWidget):
+    """Customize side-list with manual drag-reorder.
+
+    Qt's InternalMove QDrag is modal and unreliable under
+    synthetic/offscreen input (verified 2026-12-29: press-move-
+    release left order unchanged), so reorder by tracking the
+    mouse row directly. Works identically on a real PC, gives
+    live feedback as the row moves, and Alt+Up/Down reorders
+    from the keyboard. Emits rowsMoved via the model signal
+    contract the dialog already listens to (``reordered``)."""
+
+    reordered = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._drag_row = None
+        self.setDragDropMode(QListWidget.NoDragDrop)
+        self.setSelectionMode(QListWidget.SingleSelection)
+        self.setCursor(Qt.OpenHandCursor)
+        self.setToolTip("Drag to reorder · Alt+↑/↓ moves selected")
+
+    def _row_at(self, y):
+        if self.count() == 0:
+            return None
+        row = self.row(self.itemAt(max(1, self.viewport().width() // 2), y))
+        if row < 0:
+            row = 0 if y < 0 else self.count() - 1
+        return row
+
+    def _move(self, src, dst):
+        if src is None or dst is None or src == dst:
+            return False
+        item = self.takeItem(src)
+        self.insertItem(dst, item)
+        self.setCurrentRow(dst)
+        self.reordered.emit()
+        return True
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_row = self._row_at(event.position().y())
+            if self._drag_row is not None:
+                self.setCurrentRow(self._drag_row)
+                self.setCursor(Qt.ClosedHandCursor)
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        # _drag_row is only set by a left press and cleared on
+        # release; don't also require buttons() (synthetic drag
+        # drivers don't report held buttons on move).
+        if self._drag_row is not None:
+            dst = self._row_at(event.position().y())
+            if self._move(self._drag_row, dst):
+                self._drag_row = dst
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_row = None
+        self.setCursor(Qt.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.modifiers() & Qt.AltModifier and event.key() in (
+                Qt.Key_Up, Qt.Key_Down):
+            row = self.currentRow()
+            dst = row + (-1 if event.key() == Qt.Key_Up else 1)
+            if 0 <= row < self.count() and 0 <= dst < self.count():
+                self._move(row, dst)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
 # Canonical NHL abbreviations (Team objects don't carry an `abbreviation`
 # attribute). Mirrors web_ui/bridge.py TEAM_ABBR and playoff_system.TEAM_ABBREVIATIONS.
 _TEAM_ABBR = {
@@ -1795,15 +1870,15 @@ class HubPage(QWidget):
         side = QVBoxLayout(); side.setSpacing(8)
         side_head = QLabel("ON YOUR HOME SCREEN")
         side_head.setObjectName("cust-size"); side.addWidget(side_head)
-        side_note = QLabel("Drag to reorder within each section.")
+        side_note = QLabel("Drag ⠿ to reorder within each section "
+                           "(or Alt+↑/↓).")
         side_note.setObjectName("cust-card-desc"); side.addWidget(side_note)
         order_lists = {}
         for group in ("tiles", "strip", "panels"):
             lab = QLabel(self._WIDGET_META[group][0])
             lab.setObjectName("cust-card-name"); side.addWidget(lab)
-            lw = QListWidget()
-            lw.setDragDropMode(QListWidget.InternalMove)
-            lw.setDefaultDropAction(Qt.MoveAction)
+            lw = _HubOrderList()
+            lw.setSpacing(2)
             side.addWidget(lw, 1); order_lists[group] = lw
         body.addLayout(side, 2)
 
@@ -1815,7 +1890,7 @@ class HubPage(QWidget):
                 labels = dict(HUB_WIDGET_GROUPS[group])
                 for k in self._hub_order[group]:
                     if k in self._hub_visible[group]:
-                        it = QListWidgetItem(labels[k])
+                        it = QListWidgetItem("⠿  " + labels[k])
                         it.setData(Qt.UserRole, k); lw.addItem(it)
                 lw.blockSignals(False)
 
@@ -1890,7 +1965,7 @@ class HubPage(QWidget):
                 rest = [k for k in self._hub_order[g] if k not in shown]
                 self._hub_order[g] = shown + rest
                 self._apply_widget_prefs()
-            lw.model().rowsMoved.connect(_moved)
+            lw.reordered.connect(_moved)
 
         foot = QHBoxLayout(); root.addLayout(foot)
         def preset(visible_map):

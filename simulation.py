@@ -465,7 +465,11 @@ _GAMESIM_XG_BASE_MULT = 2.15
 # Beta11 laneB: 1.75 -> 1.25 with the mean-preserving score-state
 # table (scoring_balance): convexity of ^1.75 alone re-inflated pair
 # means by ~4% in P3 and crushed tied-late volume to 0.16x.
-GAMESIM_SS_EXP = 1.25
+# 2026-12-29 retarget: 1.25 -> 0.65. At ~3.0 GPG the ^1.25
+# double-channel (entry + shot) over-manufactured ties:
+# season-form OT 31.8% vs NHL 20.7% (bulk ^0.38 single channel
+# measured 22.5%).
+GAMESIM_SS_EXP = 0.35  # iter2: OT still 30.5% at 0.65
 # Shot-volume/PP lane 2026-12-24 (qa_event_season paired 2x164g):
 # anchor 0.76 baseline GPG 2.708 SOG 33.7 SV .926 PP 17.7. Iter1
 # (OZ gate .60->.525, xG base 1.90->2.15, PP contest .35->.18,
@@ -498,7 +502,7 @@ GAMESIM_SS_EXP = 1.25
 # conversion is personal-ceiling-bound post-deflation; lifting it
 # further is an envelope design call, not a contest knob.
 _GAMESIM_CONTEST_MULT = 0.52
-_GAMESIM_OZ_SHOT_GATE = 0.320  # beta13 laneB: possession-break gates raised baseline SOG ~31.5/team; volume gate trimmed to restore bulk parity  # beta11 laneB: tied-state volume restored (OT 29->23%) + laneC roster pop. raised level to 3.01 GPG/31.5 SOG at 0.40; gate recalibrated to bulk parity  # S1 recal: real Small-DB pop. 2.05 GPG/22.9 SOG at 0.54 (calibration pop. was synthetic, goalies +9.5 ovr in real DB)
+_GAMESIM_OZ_SHOT_GATE = 0.270  # 2026-12-29: season SOG 37.3->34.8 at 0.30 vs NHL 28.1  # beta13 laneB: possession-break gates raised baseline SOG ~31.5/team; volume gate trimmed to restore bulk parity  # beta11 laneB: tied-state volume restored (OT 29->23%) + laneC roster pop. raised level to 3.01 GPG/31.5 SOG at 0.40; gate recalibrated to bulk parity  # S1 recal: real Small-DB pop. 2.05 GPG/22.9 SOG at 0.54 (calibration pop. was synthetic, goalies +9.5 ovr in real DB)
 
 _scoring_multiplier_cache = {"value": 1.0, "mtime": None}
 

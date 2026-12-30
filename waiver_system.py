@@ -60,6 +60,21 @@ def place_on_waivers(team, player, league=None, app=None):
                      for attr in ("roster", "ahl_roster", "prospects"))
         if not in_org:
             team.add_player(player, "ahl_roster")
+        # Assignment in transit (2026-12-29 cap audit, see
+        # waiver_logic._place_on_wire): the no-league fallback must
+        # also move him off the NHL roster list, or the raw cap total
+        # counts his full hit while the gate counts buried charge.
+        _roster = getattr(team, "roster", None)
+        _ahl = getattr(team, "ahl_roster", None)
+        if _roster is not None and player in _roster:
+            _roster.remove(player)
+            if _ahl is not None and player not in _ahl:
+                _ahl.append(player)
+            try:
+                import roster_limits as _rl_wire
+                _rl_wire.scrub_team_lineup(team)
+            except Exception:
+                pass
         player.team_name = getattr(team, "team_name", player.team_name)
         return True
     except Exception as exc:

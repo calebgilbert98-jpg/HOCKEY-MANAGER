@@ -62,10 +62,14 @@ def test_pace_scheduler_exact_grid_and_pause():
     assert s.deadline is None
     assert abs(s.arm(200.0, 5) - 1.75) < 1e-9
     assert s.deadline == 201.75
+    # Pace change while paused discards the stale remainder.
+    assert abs(s.pause(201.0) - 0.75) < 1e-9
+    assert s.arm(300.0, 2) == 2.0
+    assert s.deadline == 302.0
     # Pace change restarts at the new interval; manual clears.
-    assert s.arm(201.0, 2) == 2.0
-    assert s.deadline == 203.0
-    assert s.arm(201.5, 0) is None
+    assert s.arm(301.0, 5) == 5.0
+    assert s.deadline == 306.0
+    assert s.arm(301.5, 0) is None
     assert s.deadline is None and s.remaining is None
 
 

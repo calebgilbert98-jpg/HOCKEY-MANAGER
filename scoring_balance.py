@@ -21,7 +21,7 @@ BASE_SAVE_TUNE is the calibrated default level (see below).
 Scoring Rate slider (2026-12-23, Caleb): one user-facing multiplier,
 stored per save game (league.scoring_rate / game_manager.scoring_rate)
 with settings.json as the new-game default. 100% = calibrated NHL
-target (~2.60 GPG/team). Every engine applies it exactly ONCE, after
+target (~3.02 GPG/team, modern NHL). Every engine applies it exactly ONCE, after
 its final personal grade clamp -- an explicit user override of the
 protected envelope, never part of the calibrated conversion chain and
 never double-applied in the shared decision layer:
@@ -103,8 +103,8 @@ TIED_THIRD_VOLUME_MULT = 0.88   # tied, 3rd, >=10:00: mild caution
 # sqrt of this, so its PP lift is smaller by construction.
 # RE-ANCHOR 2026-12-24: PP% 16.7 pooled 328g post-deflation
 # (finishers -5 vs goalies -3); deepen 0.09->0.05 / 0.08->0.045.
-PP_CONTEST_MULT = 0.05
-PP_CONTEST_MULT_5V3 = 0.045
+PP_CONTEST_MULT = 0.26  # 2026-12-29: season PP% 33 at 0.05, 29.3 at 0.12, 29.1 at 0.20 vs NHL 21.6 (structural residual)
+PP_CONTEST_MULT_5V3 = 0.14
 # PP scenario relief (Slice C): the man advantage is scheme relief
 # in the personal-ceiling sense -- seam passes and a moving goalie
 # lift a mid finisher's ceiling toward (never past) the protected
@@ -180,7 +180,9 @@ def star_scoring_weight(overall, shooting=50, passing=50,
     # without moving team GPG (distribution only).
     # RE-ANCHOR 2026-12-24: centre 72 -> 68 with deflated attributes
     # (share ratios unchanged; keeps weights off the clamps).
-    w = _math.exp((eff - 68.0) / 14.0)
+    # /16 (2026-12-29 retarget): at 3.0 GPG + longer touch chains
+    # /14-15 gave Ross ~135/Rocket ~64 vs NHL 121/52.
+    w = _math.exp((eff - 68.0) / 16.0)
     if is_forward:
         w *= 1.35
     return max(0.02, min(8.0, w))
@@ -237,7 +239,13 @@ SCORING_RATE_MIN = 0.70
 SCORING_RATE_MAX = 1.40
 SCORING_RATE_DEFAULT = 1.00
 # Calibrated league level at 100% (empirical, qa_scoring_slider.py).
-SCORING_TARGET_GPG = 2.60
+# RETARGET 2026-12-29: 2.60 (2010s NHL) -> 3.02 (2024-25 NHL: 3.01
+# GPG/team, 28.1 SOG, SV .900, PP 21.6%, OT 20.7%, standings
+# 116-52, Art Ross 121, Rocket 52). Year playtest at old target:
+# 2.58 GPG, Ross 91, Rocket 41, spread 136-47, OT 21.1% (OT was
+# already NHL-correct; the job is raising scoring WITHOUT losing
+# the tie rate -- score-state volume + parity compression carry it).
+SCORING_TARGET_GPG = 3.02
 
 # Per-engine level anchors (S1 recal 2026-12-23): slider 100% must mean
 # ~2.62 GPG/team on the REAL generated (Small-DB) population. Prior
@@ -286,9 +294,9 @@ SCORING_TARGET_GPG = 2.60
 # quick (0.89) 2.660/22.6/.915/24.2 -- quick PASS, watched still
 # under band and coarse form was the clearer low signal, so
 # GameSim 0.86 -> 0.89 for iter2 (elasticity measured ~0.5).
-GAMESIM_LEVEL_ANCHOR = 0.89
+GAMESIM_LEVEL_ANCHOR = 0.85  # 2026-12-29: isolated sweep 0.95->2.96 but season-form (full batch) 0.97->3.78 GPG/OT31.8/PP33; season form is production, anchor follows it
 # 1.06 -> 1.10 (2026-12-24 OT-parity recal, see quick_sim knobs)
-ADVGS_LEVEL_ANCHOR = 0.89
+ADVGS_LEVEL_ANCHOR = 1.29  # 2026-12-29 sweep n=128/cell: 1.06->2.38, 1.20->2.63, 1.35->3.24 GPG
 
 # Lightweight (quick/batch) goal-expectation anchor. 1.72 measured
 # 2.809 GPG/team over 384 healthy-roster games and 2.71/2.79 in the
@@ -331,7 +339,7 @@ ADVGS_LEVEL_ANCHOR = 0.89
 # PP 22.0 / SV .902 -- the 384g reused-roster harness never ticks
 # injury recovery, so it understates season level. Base 2.12
 # targets season GPG ~2.62.
-LIGHTWEIGHT_BASE_GOALS = 2.12
+LIGHTWEIGHT_BASE_GOALS = 2.77  # 2026-12-29 retarget (slope 2.5->2.2 mean-compensated)
 
 # Lightweight skater-talent gradient (Sprint1 factor parity, n=384/cell
 # 2026-12-24): talent+8 (all home skaters, +8.8 ovr) moved lightweight
@@ -385,8 +393,8 @@ def lightweight_league_correction(ctx):
     if not LIGHTWEIGHT_LEAGUE_RECENTER or not ctx:
         return 0.0
     try:
-        corr = (-(float(ctx["strength"]) - LIGHTWEIGHT_REF_STRENGTH) * 2.5
-                - (float(ctx["offensive"]) - LIGHTWEIGHT_REF_OFFENSIVE) * 2.5
+        corr = (-(float(ctx["strength"]) - LIGHTWEIGHT_REF_STRENGTH) * 2.2
+                - (float(ctx["offensive"]) - LIGHTWEIGHT_REF_OFFENSIVE) * 2.2
                 - LIGHTWEIGHT_TALENT_K
                 * (float(ctx["top15"]) - LIGHTWEIGHT_REF_TOP15)
                 + (float(ctx["defensive"]) - LIGHTWEIGHT_REF_DEFENSIVE))
@@ -425,7 +433,7 @@ LIGHTWEIGHT_PP_OPP_WEIGHTS = [3, 12, 26, 30, 18, 8, 2, 1]
 # PARITY RERUN 2026-12-25: fresh paired PP 23.9% (n=256, PPG/tg .695)
 # vs season-form PPG/tg .610 -- split the forms, 0.25 -> 0.235.
 # Iter1 at 0.235: fresh PP still 23.2 -- 0.235 -> 0.225 iter2.
-LIGHTWEIGHT_PP_BASE_P = 0.225
+LIGHTWEIGHT_PP_BASE_P = 0.235  # 2026-12-29: toward NHL PP 21.6% at bulk PPO
 # Shared special-teams pricing targets (2026-12-28 PP parity lane):
 # ONE definition every generator prices toward. Bulk draws PPG at
 # PP_CONVERSION_TARGET_P per opportunity and allocates SH goals at
@@ -473,7 +481,7 @@ def normalize_scoring_rate(value, default=SCORING_RATE_DEFAULT):
 
 
 def scoring_rate_label(rate):
-    """Plain label: '100% — NHL (~2.60 goals/team/game)'."""
+    """Plain label: '100% — NHL (~3.02 goals/team/game)'."""
     rate = normalize_scoring_rate(rate)
     pct = int(round(rate * 100))
     name = min(SCORING_PRESETS, key=lambda p: abs(p[1] - rate))[0]

@@ -131,7 +131,7 @@ ERA_PRESETS = {
     "modern": {
         "label": "Modern NHL",
         "multiplier": 1.00,
-        "description": "Calibrated baseline (~2.6 GPG/team).",
+        "description": "Calibrated baseline (~3.0 GPG/team, modern NHL).",
     },
     "open_ice": {
         "label": "Open-Ice Era",

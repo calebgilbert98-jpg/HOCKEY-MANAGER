@@ -314,11 +314,15 @@ def team_scout(team):
     # staffer change the sum; identity changes change the id hash).
     # Beta9: no staff list copy, hoisted attrgetter (was rebuilt and
     # re-imported per call). Key formula unchanged.
+    # Perf: O(1) list fingerprint (len + first/mid/last identity)
+    # instead of hash(tuple(map(id, staff))) per call -- the identity
+    # tuple build was the leaf cost at ~250k belief reads/14 days.
+    # Staff hires/fires append/remove (len/endpoints move); JPA edits
+    # move the sum. Old-format cached keys simply miss.
     try:
-        _eye_key = (len(staff), hash(tuple(map(id, staff))),
-                    sum(map(_JPA_GETTER, staff)))
+        _eye_key = (_list_fp(staff), sum(map(_JPA_GETTER, staff)))
     except Exception:
-        _eye_key = (len(staff), hash(tuple(map(id, staff))), None)
+        _eye_key = (_list_fp(staff), None)
     _eye_hit = getattr(team, "_scout_eye_cache", None)
     if _eye_hit is not None and _eye_hit[0] == _eye_key:
         return _eye_hit[1]
@@ -367,24 +371,37 @@ def _report_viewings(player, team):
         return 0
 
 
+def _list_fp(lst):
+    """O(1) membership fingerprint: length + first/mid/last identity.
+
+    Every roster mutation path in the sim appends, removes, pops or
+    slice-reassigns (length and/or an endpoint moves); a same-length
+    swap preserving first, middle and last identity would need a
+    targeted middle index assignment, which no roster path does
+    (audited: only roster[:] = filtered/sorted, which moves an
+    endpoint or the length whenever membership changes)."""
+    n = len(lst)
+    if n == 0:
+        return (0, 0, 0, 0)
+    return (n, id(lst[0]), id(lst[n // 2]), id(lst[-1]))
+
+
 def is_own_player(player, team) -> bool:
     """True when the perceiving organization employs the player."""
     if team is None or player is None:
         return False
     pid = getattr(player, "id", None)
-    # Perf (Dec24): same hot key path as team_scout; cache the org id
-    # set on the team, keyed by the three lists' identity tuples.
-    # Beta9: same validation (length + identity hash per list, so any
-    # membership change misses and rebuilds) without the per-call
-    # list/genexpr construction -- this was ~1.3s cum per 3-day
-    # advance at 127k calls. Old-format cached keys simply miss.
+    # Perf: cache the org id set on the team, validated by O(1)
+    # fingerprints of the three lists (see _list_fp). The previous
+    # hash(tuple(map(id, ...))) validation rebuilt identity tuples
+    # over ~90 org players on EVERY call (316k calls/14 days,
+    # ~23us each) -- the validation cost more than the lookup.
+    # Old-format cached keys simply miss.
     try:
         roster = getattr(team, "roster", None) or _EMPTY
         ahl = getattr(team, "ahl_roster", None) or _EMPTY
         prospects = getattr(team, "prospects", None) or _EMPTY
-        own_key = (len(roster), hash(tuple(map(id, roster))),
-                   len(ahl), hash(tuple(map(id, ahl))),
-                   len(prospects), hash(tuple(map(id, prospects))))
+        own_key = (_list_fp(roster), _list_fp(ahl), _list_fp(prospects))
         own_hit = getattr(team, "_own_ids_cache", None)
         if own_hit is not None and own_hit[0] == own_key:
             return pid in own_hit[1]

@@ -5559,7 +5559,7 @@ class League:
     # -- pickled leagues predating this change have no such attribute.
     playoff_format: str = "divisional"
     # Scoring Rate slider (2026-12-23): league rule, 1.00 = NHL target
-    # ~2.60 GPG/team, range 0.70-1.40 (scoring_balance). Persisted in
+    # ~3.02 GPG/team, range 0.70-1.40 (scoring_balance). Persisted in
     # saves, synced to MP clients inside STATE_SYNC. Old-save safe via
     # getattr(league, 'scoring_rate', 1.0).
     scoring_rate: float = 1.0

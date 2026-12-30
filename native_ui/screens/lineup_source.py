@@ -128,8 +128,9 @@ def dress_eligible(player):
         if player is None:
             return False
         ir = str(getattr(player, "ir_status", "None") or "None")
-        return ir not in ("IR", "LTIR") and not bool(
-            getattr(player, "is_injured", False))
+        return (ir not in ("IR", "LTIR")
+                and not bool(getattr(player, "on_waivers", False))
+                and not bool(getattr(player, "is_injured", False)))
 
 
 def injury_label(player):

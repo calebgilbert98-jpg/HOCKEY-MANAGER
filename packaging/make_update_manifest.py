@@ -17,9 +17,15 @@ with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED) as z:
             if f == "settings.json":
                 continue
             p = os.path.join(root, f)
-            z.write(p, os.path.relpath(p, src))
-    if os.path.exists("VERSION"):  # updater reads install-root VERSION
-        z.write("VERSION", "VERSION")
+            rel = os.path.relpath(p, src)
+            if rel == "VERSION":
+                continue  # written once below, exactly <version>
+            z.write(p, rel)
+    # Updater reads install-root VERSION. Write the manifest version
+    # itself, never the repo VERSION file: a working-tree bump that
+    # does not match <version> would ship a payload whose VERSION
+    # disagrees with update.json (and duplicate a dist-root VERSION).
+    z.writestr("VERSION", version + "\n")
 h = hashlib.sha256(open(payload, "rb").read()).hexdigest()
 manifest = {"version": version, "payload_name": os.path.basename(payload),
             "sha256": h, "size": os.path.getsize(payload)}

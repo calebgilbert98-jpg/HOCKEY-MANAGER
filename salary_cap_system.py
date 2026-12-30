@@ -914,13 +914,25 @@ def generation_pricing_overall(player) -> float:
 
 
 def _gen_position_mult(player) -> float:
+    """Public position/archetype pay shape (PD-08 residual).
+
+    Generation priced a goalie ABOVE an equal skater (+10%), so
+    fresh top-5 salaries were goalie-heavy (89-OVR G at $17.3M over
+    a 92-OVR skater at $15.5M) and archetype-blind pricing paid a
+    90-OVR Depth Forward $13M / 83-OVR Grinder $12.3M. Real top
+    goalie money sits well under top skater money, and depth/
+    grinder identities never carry franchise AAVs. Archetype and
+    position are public identity, so this stays fog-clean."""
     pos = str(getattr(getattr(player, "primary_position", None),
                       "value", "") or "").upper()
     if pos.startswith("G"):
-        return 1.10
+        return 0.82
+    arch = str(getattr(player, "archetype", "") or "")
+    mult = {"Depth Forward": 0.55, "Enforcer": 0.50,
+            "Grinder": 0.78, "Physical Defenseman": 0.90}.get(arch, 1.0)
     if pos.startswith("C"):
-        return 1.05
-    return 1.0
+        mult *= 1.03
+    return mult
 
 
 def _gen_contract_terms(player, skill_tier="NHL_DEPTH"):
@@ -951,7 +963,9 @@ def _assign_gen_contract(player, terms, salary, with_clause=False) -> None:
         floor_sal = int(league_minimum_salary())
     except Exception:
         floor_sal = 850_000
-    ceil_sal = int(DEFAULT_CAP * 0.20)
+    # PD-08: generation top-salary cap (CBA max is 20% of cap,
+    # but no day-one deal should open at the legal max).
+    ceil_sal = 17_500_000
     if age <= 24:
         try:
             ceil_sal = min(ceil_sal, int(elc_max_salary(3 if age <= 21 else 2)))
@@ -1012,7 +1026,7 @@ def _public_payroll_target(team):
         return None
 
 
-def generation_band_ceiling(pricing) -> int:
+def generation_band_ceiling(pricing, player=None) -> int:
     """Max day-one salary a perceived/pricing overall may carry.
 
     Single table for roster repricing AND the salary-floor lift:
@@ -1025,24 +1039,38 @@ def generation_band_ceiling(pricing) -> int:
     except Exception:
         pricing = 75.0
     if pricing >= 97:
-        return int(DEFAULT_CAP * 0.20)
-    if pricing >= 93:
-        return 18_000_000
-    if pricing >= 90:
-        return 15_500_000
-    if pricing >= 87:
-        return 13_000_000
-    if pricing >= 85:
-        return 11_000_000
-    if pricing >= 82:
-        return 9_500_000
-    if pricing >= 80:
-        return 7_500_000
-    if pricing >= 77:
-        return 6_000_000
-    if pricing >= 74:
-        return 4_500_000
-    return 3_000_000
+        ceil = int(DEFAULT_CAP * 0.20)
+    elif pricing >= 93:
+        ceil = 17_000_000
+    elif pricing >= 90:
+        ceil = 15_500_000
+    elif pricing >= 87:
+        ceil = 13_000_000
+    elif pricing >= 85:
+        ceil = 11_000_000
+    elif pricing >= 82:
+        ceil = 9_500_000
+    elif pricing >= 80:
+        ceil = 7_500_000
+    elif pricing >= 77:
+        ceil = 6_000_000
+    elif pricing >= 74:
+        ceil = 4_500_000
+    else:
+        ceil = 3_000_000
+    if player is not None:
+        # PD-08 top-salary shape: public identity caps the band --
+        # no $13M Depth Forward, no $17M goalie over a 92 skater.
+        pos = str(getattr(getattr(player, "primary_position", None),
+                          "value", "") or "").upper()
+        arch = str(getattr(player, "archetype", "") or "")
+        if pos.startswith("G"):
+            ceil = min(ceil, 12_500_000)
+        elif arch in ("Depth Forward", "Enforcer"):
+            ceil = min(ceil, 6_000_000)
+        elif arch == "Grinder":
+            ceil = min(ceil, 9_500_000)
+    return ceil
 
 
 def _reprice_roster(team, fantasy_draft=False) -> None:
@@ -1083,7 +1111,7 @@ def _reprice_roster(team, fantasy_draft=False) -> None:
     # band could plausibly sign; residual redistributes to players
     # still under their band ceiling.
     _band_ceil = generation_band_ceiling
-    ceilings = [_band_ceil(float(t[0])) for _p, t in non]
+    ceilings = [_band_ceil(float(t[0]), _p) for _p, t in non]
     raw = [float(t[1]) for _p, t in non]
 
     def _waterfill(values, caps, goal):
@@ -1129,7 +1157,10 @@ def _reprice_roster(team, fantasy_draft=False) -> None:
     for _mult in (1.25,):
         if sum(scaled) >= non_target - 1:
             break
-        caps = [min(ceil_sal, int(c * _mult)) for c in ceilings]
+        # Identity caps (goalie/depth/grinder) do not relax.
+        caps = [min(ceil_sal, 17_500_000, int(c * _mult),
+                    _band_ceil(99, _p))
+                for c, (_p, _t) in zip(ceilings, non)]
         scaled = _waterfill(scaled, caps, non_target)
         ceilings = caps
     rounded = [max(floor_sal, min(c,

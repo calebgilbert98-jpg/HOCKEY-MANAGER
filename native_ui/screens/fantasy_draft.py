@@ -1366,6 +1366,12 @@ class _PaceScheduler:
             return None
         if self.deadline is not None and interval == self.interval:
             return max(0.0, self.deadline - now)
+        if (self.remaining is not None and self.interval
+                and interval != self.interval):
+            # Pace changed while paused: the frozen remainder was
+            # measured against the old interval, so spend a fresh
+            # wait at the new pace instead of the stale remainder.
+            self.remaining = None
         self.interval = interval
         if self.remaining is not None:
             self.deadline = now + self.remaining

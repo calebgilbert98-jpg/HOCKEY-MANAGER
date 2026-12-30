@@ -822,8 +822,19 @@ def auto_populate_team_lines(team):
             # Hard-ineligible override: a saved/GM lineup dressing an
             # injured/IR player is scrubbed and refilled from healthy
             # roster players, never left dressed with just a label.
-            from .lineup_source import injured_dressed as _bad
-            if not _bad(lineup):
+            # Same for a healthy waiver-wire player (in transit to
+            # the AHL, cannot dress): injured_dressed only labels
+            # injuries, so a wire man in a slot never triggered the
+            # refill -- dress_eligible already excludes him, the
+            # trigger just never asked.
+            from .lineup_source import (injured_dressed as _bad,
+                                        normalize_lineup as _norm,
+                                        dress_eligible as _elig0)
+            _dressed = list(_norm(lineup).values()) + [
+                p for k, p in lineup.items()
+                if p is not None and str(k).startswith(
+                    ("PP1_", "PP2_", "PK1_", "PK2_"))]
+            if not _bad(lineup) and all(_elig0(p) for p in _dressed):
                 return False
             players = list(getattr(team, "roster", None) or [])
             fresh = build_auto_lineup(players)

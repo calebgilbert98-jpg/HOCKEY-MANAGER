@@ -345,7 +345,13 @@ class AITeamManager:
         room on the same gate-charge basis. Roster-salary arithmetic
         overshot by the full buried+dead stack ($10-26M by 2033)."""
         from salary_cap_system import cap_headroom, gate_charge
-        room = int(cap_headroom(team, getattr(self, '_current_date', None)))
+        # Hard ceiling + LTIR relief, never the summer +10% (2026-12-29
+        # cap audit): AI clubs spent September to the summer ceiling,
+        # then sat raw-over-cap all season shedding via wire discount
+        # instead of real money. The summer overage stays available
+        # to the human GM, who must shed by opening night; AI
+        # additions price against the ceiling that binds in October.
+        room = int(cap_headroom(team))
         if strategy is not None:
             room = min(room, self._budget_limit_live(team, strategy)
                        - int(gate_charge(team)))
@@ -589,7 +595,14 @@ class AITeamManager:
                         except Exception:
                             return 0
                     for _guard in range(60):
-                        over = _gc(team) - _ec(team, current_date)
+                        # Hard ceiling + LTIR year-round for AI clubs
+                        # (2026-12-29 cap audit): enforcing only the
+                        # summer +10% ceiling let AI payrolls sit
+                        # $5-10M raw-over from September on, shed on
+                        # paper via wire discount instead of real
+                        # money. The human GM keeps the summer rule
+                        # (day gate); AI compliance targets October.
+                        over = _gc(team) - _ec(team)
                         if over <= 0:
                             return
                         # 1. Dress-safe demotions, worst-first among
@@ -870,7 +883,134 @@ class AITeamManager:
             pass
         return out
 
-    def process_daily_decisions(self, teams: List[Team], free_agents: List[Player], 
+    def rollover_roster_fill(self, teams, free_agents, current_date,
+                             league=None, app=None):
+        """Jul 1 rollover: rebuild lines + fill AI rosters to legal.
+
+        Year playtest (2027-07-01 census): 156 lineup slots held players
+        no longer on the NHL roster, 109 unavailable (107 unsigned),
+        19 AI clubs dress-short uncoverable, 14 under the salary floor.
+        Root: _start_offseason jumps straight to Jul 1 and returns, so
+        that day's daily_compliance never runs; the RFA pass's own
+        compliance sweep only covers the dress minimum (no floor), and
+        scrub kept unsigned players dressed. The user landed on Jul 1
+        facing a league of stale lines and skeleton rosters that only
+        healed on the Jul 2 tick.
+
+        This pass runs inside _start_offseason, after the RFA/UFA
+        release machinery, before the Jul 1 welcome:
+          1. Backstop July releases (fillers + unsigned UFAs) in case
+             the RFA pass died before its own sweep -- idempotent.
+          2. AI clubs: ai_roster_compliance (recalls -> waiver claims
+             -> FA signings -> fillers, guaranteed dressable 18+2),
+             then salary-floor signings, then re-compliance + line
+             rebuild. Deliberately NO depth-to-22 skeleton signings:
+             those stay with the daily July tick so the Jul 1 FA
+             market still has depth for the user to bid on.
+          3. Human clubs: lines rebuild only (scrub invalid slots,
+             populate an empty lineup). Recalls, signings and the
+             floor stay the human GM's decisions. A bulk/auto-run
+             user club is AI-run (is_human_managed False) and gets
+             the full AI fill, same as daily_compliance.
+        Never raises; returns a summary dict for news/tests."""
+        summary = {"teams": 0, "ai_filled": 0, "human_scrubbed": 0,
+                   "signings": 0, "floor_signings": 0, "recalls": 0,
+                   "lineup_fixed": 0, "still_short": [],
+                   "still_under_floor": []}
+        try:
+            import roster_limits as _rl
+            from salary_cap_system import cap_breakdown
+        except Exception:
+            return summary
+        if league is not None:
+            try:
+                self._league_ref = league
+            except Exception:
+                pass
+        self._current_date = current_date
+        clubs = [t for t in (teams or [])
+                 if getattr(t, "league_name", "National Hockey League")
+                 == "National Hockey League"]
+        if not clubs:
+            clubs = list(teams or [])
+        # 1. July release backstops (no-ops when the RFA pass ran).
+        try:
+            for team in clubs:
+                try:
+                    _rl.release_all_fillers(team)
+                except Exception:
+                    continue
+            if league is not None:
+                _rl.july_release_unsigned_ufas(league, app)
+        except Exception:
+            pass
+        for team in clubs:
+            summary["teams"] += 1
+            try:
+                if is_human_managed(team):
+                    _rl.ensure_team_lines_populated(team)
+                    _lu, _fx = _rl.scrub_team_lineup(team)
+                    summary["lineup_fixed"] += int(_fx or 0)
+                    summary["human_scrubbed"] += 1
+                    continue
+                # Host ruling exemption, same as daily_compliance.
+                try:
+                    import host_rulings as _hr_roll
+                    _lg_roll = getattr(self, "_league_ref", None)
+                    if (_hr_roll.ruling_active(_lg_roll, team.team_name,
+                                               "roster", current_date)
+                            and _hr_roll.ruling_active(
+                                _lg_roll, team.team_name, "cap",
+                                current_date)):
+                        _rl.ensure_team_lines_populated(team)
+                        continue
+                except Exception:
+                    pass
+                done = _rl.ai_roster_compliance(
+                    team, getattr(self, "_league_ref", None))
+                summary["signings"] += int(done.get("signings") or 0)
+                summary["recalls"] += int(done.get("recalled") or 0) \
+                    + int(done.get("emergency_recalled") or 0)
+                summary["lineup_fixed"] += int(
+                    done.get("lineup_fixed") or 0)
+                # Salary floor: hard league rule, sign back up now --
+                # not on the Jul 2 tick, not at camp.
+                try:
+                    if cap_breakdown(team).get("under_floor"):
+                        made = self._enforce_salary_floor(
+                            team, free_agents, current_date)
+                        summary["floor_signings"] += int(made or 0)
+                except Exception:
+                    pass
+                # Floor moves (demote-to-upgrade) can break dress or
+                # stale a slot; re-ensure, then rebuild lines from the
+                # final signed roster.
+                try:
+                    if not _rl.can_dress_lineup(team):
+                        done2 = _rl.ai_roster_compliance(
+                            team, getattr(self, "_league_ref", None))
+                        summary["signings"] += int(
+                            done2.get("signings") or 0)
+                        summary["recalls"] += int(
+                            done2.get("recalled") or 0)
+                except Exception:
+                    pass
+                _rl.ensure_team_lines_populated(team)
+                _lu, _fx = _rl.scrub_team_lineup(team)
+                summary["lineup_fixed"] += int(_fx or 0)
+                summary["ai_filled"] += 1
+                if not _rl.can_dress_lineup(team):
+                    summary["still_short"].append(team.team_name)
+                try:
+                    if cap_breakdown(team).get("under_floor"):
+                        summary["still_under_floor"].append(team.team_name)
+                except Exception:
+                    pass
+            except Exception:
+                continue
+        return summary
+
+    def process_daily_decisions(self, teams: List[Team], free_agents: List[Player],
                                current_date: date) -> List[AIDecision]:
         """Process daily AI management decisions for all teams"""
         decisions = []
@@ -1605,6 +1745,14 @@ class AITeamManager:
                         bonus = (bonus // 100_000) * 100_000
                 except Exception:
                     bonus = 0
+                # Budget is spent by each offer in this evaluation
+                # (2026-12-29 cap audit): available_budget was never
+                # decremented, so the top-3 offers each fit the SAME
+                # room and September signings stacked 2-3x the room
+                # the GM actually had. AAV = salary + signing bonus.
+                if offer + bonus > available_budget:
+                    continue
+                available_budget -= offer + bonus
                 decision = AIDecision(
                     team_name=team.team_name,
                     decision_type="free_agent_offer",

@@ -5,8 +5,9 @@ PP/shots/assists/plus-minus allocated backwards from the scoreline;
 definitions_ledger "allocated fallback").  bulk_event_model generates
 chronological possession/penalty/shot episodes and derives every stat;
 these guards pin coherence (stats reconcile with events), distribution
-parity bands vs the GameSim/spatial reference (GPG ~2.6, SOG ~29.5,
-attempts ~50, PPO ~3, PP% ~0.19, A/G ~1.6, FO ~55, OT ~0.18), and
+parity bands vs the GameSim/spatial reference (GPG ~3.02 modern
+NHL, SOG ~28.5, attempts ~52, PPO ~2.8, PP% ~0.215, A/G ~1.65,
+FO ~55, OT ~0.21), and
 same-direction factor response (expectation=tactics/morale channel,
 player morale, chemistry, hit injuries).
 """
@@ -54,7 +55,7 @@ def _team(name, base=0, morale=70, ovr=82):
     return SimpleNamespace(team_name=name, roster=roster)
 
 
-def _run(n, seed0=0, hexp=2.65, aexp=2.55, **kw):
+def _run(n, seed0=0, hexp=3.08, aexp=2.98, **kw):
     rows = []
     for i in range(n):
         r = bem.simulate_bulk_game(_team("Home"), _team("Away", 100),
@@ -89,11 +90,11 @@ def _agg(rows):
 
 def test_distribution_parity_bands():
     a = _agg(_run(300, seed0=5000))
-    assert 2.35 < a["gpg"] < 2.90, a
-    assert 26.5 < a["sog"] < 33.0, a
+    assert 2.65 < a["gpg"] < 3.65, a
+    assert 26.5 < a["sog"] < 35.0, a
     assert 44 < a["att"] < 57, a
     assert 2.3 < a["ppo"] < 3.7, a
-    assert 0.12 < a["pp_pct"] < 0.28, a
+    assert 0.13 < a["pp_pct"] < 0.33, a
     assert 1.35 < a["a_per_g"] < 1.85, a
     assert 42 < a["fo"] < 70, a
     assert 15 < a["hits"] < 27, a

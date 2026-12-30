@@ -3,7 +3,8 @@
 
 Mechanisms measured in qa_beta11_laneB/REPORT.md:
 - Score-state volume pairs ~mean-preserving; tied-late not 0.35.
-- GameSim score-state exponent 1.25 (convexity re-inflation).
+- GameSim score-state exponent 0.35 (2026-12-29 retarget:
+  ^1.25 double-channel over-manufactured ties at 3.0 GPG).
 - Battle damp 0.22/0.26/0.38 (possession monopoly slope).
 - Fatigue: condition-seeded energy is a ceiling, not just a start.
 - Rebound conversion is the shared netfront_finish_chance (it did
@@ -55,7 +56,7 @@ def main():
 
     import simulation
     from simulation import GameSim
-    chk("GameSim SS exponent 1.25", simulation.GAMESIM_SS_EXP == 1.25)
+    chk("GameSim SS exponent 0.35", simulation.GAMESIM_SS_EXP == 0.35)
     src = inspect.getsource(simulation)
     chk("battle margin sites (pairwise, intercept-pivoted)",
         src.count("_battle_margin(") >= 14
