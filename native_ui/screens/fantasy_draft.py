@@ -965,7 +965,18 @@ def pending_status(game):
         "extras": [_pd_dict(p, season_year=_sy) for p in fwds[12:] + defs[6:]],
         "roster": [_pd_dict(p, season_year=_sy) for p in roster],
     }
+    _league = getattr(gm, "league", None)
+    _clubs = [str(getattr(t, "team_name", "") or "")
+              for t in (getattr(_league, "teams", None) or [])
+              if str(getattr(t, "league_name", "") or "") in
+              ("", "National Hockey League")]
     return {"active": False, "pending": True, "started": False,
+            "picks_made": 0, "total_picks": 40 * max(1, len(_clubs)),
+            "clubs": [c for c in _clubs if c],
+            "needs": {"counts": {"F": 0, "D": 0, "G": 0},
+                      "quotas": {"F": 26, "D": 14, "G": 4},
+                      "committed": 0,
+                      "cap": projected["cap"]},
             "available": available, "available_count": len(pool),
             "queue": queue, "assistant": assistant,
             "projected": projected,
@@ -2261,6 +2272,164 @@ class FantasyDraftScreen(BaseScreen):
         lbl.setAlignment(Qt.AlignCenter)
         return lbl
 
+    # -- empty / sparse tab states (lane C) ---------------------------
+    # A tab with nothing in it yet is a state, not a void: say what
+    # will land here, show the live numbers that decide the next
+    # move (quotas, scarcity, top of pool, your next slots), and
+    # offer the tab that does the work. Real status data only.
+    def _goto_tab(self, name):
+        for i in range(self._tabs.count()):
+            if self._tabs.tabText(i).startswith(name):
+                self._tabs.setCurrentIndex(i)
+                return
+
+    @staticmethod
+    def _fmt_m(v):
+        try:
+            v = float(v or 0)
+        except Exception:
+            return "$0"
+        return f"${v / 1e6:.2f}M" if v >= 100_000 else f"${v:,.0f}"
+
+    @staticmethod
+    def _pool_top(st, n=8, positions=None):
+        rows = [p for p in (st.get("available") or [])
+                if positions is None
+                or p.get("position") in positions]
+        rows = sorted(rows, key=lambda p: -(p.get("overall") or 0))[:n]
+        return [(f"{p.get('name')} ({p.get('position')})",
+                 f"{p.get('overall')} OVR · "
+                 f"{FantasyDraftScreen._fmt_m(p.get('salary'))}")
+                for p in rows] or [("Pool is empty", "")]
+
+    @staticmethod
+    def _quota_rows(st):
+        nd = st.get("needs") or {}
+        counts, quotas = nd.get("counts") or {}, nd.get("quotas") or {}
+        rows = []
+        for grp, label in (("F", "Forwards"), ("D", "Defencemen"),
+                           ("G", "Goalies")):
+            have, want = counts.get(grp, 0), quotas.get(grp, "?")
+            left = (want - have) if isinstance(want, int) else "?"
+            rows.append((label, f"{have}/{want} drafted · {left} to go"))
+        rows.append(("Cap committed",
+                     f"{FantasyDraftScreen._fmt_m(nd.get('committed'))} of "
+                     f"{FantasyDraftScreen._fmt_m(nd.get('cap'))}"))
+        rows.append(("Picks made",
+                     f"{st.get('picks_made', 0)} of "
+                     f"{st.get('total_picks', 1280)}"))
+        rows.append(("Still in pool",
+                     str(st.get("available_count")
+                         or len(st.get("available") or []))))
+        return rows
+
+    @staticmethod
+    def _scarcity_rows(st):
+        avail = st.get("available") or []
+        def grp(p):
+            pos = p.get("position") or ""
+            return "G" if pos == "G" else "D" if pos in ("LD", "RD") else "F"
+        rows = []
+        for g, label in (("F", "Forwards left"), ("D", "Defencemen left"),
+                         ("G", "Goalies left")):
+            pool = [p for p in avail if grp(p) == g]
+            best = max(pool, key=lambda p: p.get("overall") or 0,
+                       default=None)
+            rows.append((label, str(len(pool))))
+            rows.append((f"Best {g} remaining",
+                         f"{best.get('name')} {best.get('overall')} OVR"
+                         if best else "—"))
+        return rows
+
+    def _next_slots_rows(self, st, n=8):
+        upcoming = st.get("upcoming") or []
+        mine = [u for u in upcoming if u.get("is_user")][:4]
+        if mine:
+            rows = [(f"Your pick #{u.get('overall')}",
+                     f"Round {u.get('round')}")
+                    for u in mine]
+            cur = st.get("current") or {}
+            if cur:
+                rows.insert(0, ("On the clock",
+                                f"#{cur.get('overall')} "
+                                f"{cur.get('team', '')}"))
+            return rows
+        if st.get("pending"):
+            return [("Draft order", "randomized when you press Begin"),
+                    ("Format", "snake — order reverses every round"),
+                    ("Rounds", "40 · every club picks once per round"),
+                    ("Your slots", "set by the draw at Begin"),
+                    ("Pick trades", "Draft Order tab, once live"),
+                    ("Pre-queue", "carries into the room")]
+        rows = [(f"#{u.get('overall')} R{u.get('round')}",
+                 u.get("team", "") + (" (you)" if u.get("is_user") else ""))
+                for u in upcoming[:n]]
+        return rows or [("No upcoming picks", "")]
+
+    def _assistant_rows(self, st):
+        rows = []
+        for p in (st.get("assistant") or [])[:6]:
+            why = p.get("why") or ""
+            rows.append((f"{p.get('name')} ({p.get('position')})",
+                         f"{p.get('overall')} OVR"
+                         + (f" · {why}" if why else "")))
+        return rows or self._pool_top(st, 6)
+
+    def _empty_state(self, st, title, sub, panels, buttons=()):
+        """Hero + 3-col live panels + tab-jump buttons. Fills the tab."""
+        from .base import make_panel, soul_hero, team_accent
+        accent = team_accent(self.game)
+        wrap = QWidget()
+        lay = QVBoxLayout(wrap)
+        lay.setContentsMargins(2, 2, 2, 2); lay.setSpacing(8)
+        nd = st.get("needs") or {}
+        counts, quotas = nd.get("counts") or {}, nd.get("quotas") or {}
+        lay.addWidget(soul_hero(title, sub, [
+            ("Picks made", f"{st.get('picks_made', 0)}/"
+                           f"{st.get('total_picks', 1280)}"),
+            ("In pool", str(st.get("available_count")
+                            or len(st.get("available") or []))),
+            ("Your roster", " · ".join(
+                f"{g} {counts.get(g, 0)}/{quotas.get(g, '?')}"
+                for g in ("F", "D", "G"))),
+            ("Cap committed", self._fmt_m(nd.get("committed"))),
+        ], accent))
+        grid = QGridLayout(); grid.setSpacing(8)
+        for i, (t, rows) in enumerate(panels):
+            grid.addWidget(make_panel(t, rows, accent), i // 3, i % 3)
+        for c in range(3):
+            grid.setColumnStretch(c, 1)
+        lay.addLayout(grid, 1)
+        if buttons:
+            brow = QHBoxLayout(); brow.setSpacing(8)
+            for label, target in buttons:
+                b = QPushButton(label)
+                if callable(target):
+                    b.clicked.connect(lambda _=False, f=target: f())
+                else:
+                    b.clicked.connect(
+                        lambda _=False, t=target: self._goto_tab(t))
+                brow.addWidget(b)
+            brow.addStretch()
+            lay.addLayout(brow)
+        return wrap
+
+    def _sparse_tail(self, st, layout, count):
+        """Short list (<8 rows): context panels under it, no void."""
+        if count >= 8:
+            return
+        from .base import make_panel, team_accent
+        accent = team_accent(self.game)
+        grid_w = QWidget(); grid = QGridLayout(grid_w)
+        grid.setContentsMargins(0, 4, 0, 0); grid.setSpacing(8)
+        for i, (t, rows) in enumerate((
+                ("Roster quotas", self._quota_rows(st)),
+                ("Top of the pool", self._pool_top(st, 6)),
+                ("Your next slots", self._next_slots_rows(st)))):
+            grid.addWidget(make_panel(t, rows, accent), 0, i)
+            grid.setColumnStretch(i, 1)
+        layout.addWidget(grid_w)
+
     def _people_row(self, p, mine=False, queue_btn=False):
         """Available/assistant/queue people-row + actions (Caleb:
         lifeless text fix)."""
@@ -2313,8 +2482,16 @@ class FantasyDraftScreen(BaseScreen):
                 + (f" — showing first {shown}, refine to narrow"
                    if len(matched) > shown else ""))
         if not shown:
-            self._avail_list.addWidget(self._empty_note(
-                "No players match — Clear filters to see the full pool."))
+            self._avail_list.addWidget(self._empty_state(
+                st, "No players match those filters",
+                "The pool is not empty — your filters are. Clear them "
+                "to see everyone, or widen position / salary / OVR.",
+                [("Pool by position", self._scarcity_rows(st)),
+                 ("Top of the pool", self._pool_top(st, 8)),
+                 ("Roster quotas", self._quota_rows(st))],
+                [("Clear filters", self._clear_filters),
+                 ("Assistant GM →", "Assistant GM"),
+                 ("Queue →", "Queue")]))
         self._avail_inner.setMinimumHeight(
             max(1, shown) * (AVAIL_ROW_H + AVAIL_ROW_SPACING) + 8)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
@@ -2323,7 +2500,29 @@ class FantasyDraftScreen(BaseScreen):
         self._clear(self._mypicks_list)
         mine = st.get("my_picks") or []
         if not mine:
-            self._mypicks_list.addWidget(self._empty_note("No picks yet."))
+            pending = bool(st.get("pending"))
+            self._mypicks_list.addWidget(self._empty_state(
+                st, "No picks yet — your haul lands here",
+                ("Nothing is drafted until you press Begin. Queue "
+                 "targets now and they carry into the room."
+                 if pending else
+                 "Every player you draft appears here with his slot, "
+                 "contract and identity. Your next slot is below."),
+                [("Your next slots", self._next_slots_rows(st)),
+                 ("Roster quotas to fill", self._quota_rows(st)),
+                 ("Top of the pool", self._pool_top(st, 8)),
+                 ("Assistant GM shortlist", self._assistant_rows(st)),
+                 ("Scarcity check", self._scarcity_rows(st)),
+                 ("How this fills", [
+                     ("Draft", "from Available on your pick"),
+                     ("Auto-pick", "takes your top queued player"),
+                     ("Queue", "line targets up in advance"),
+                     ("Projected Lines", "your haul in formation"),
+                     ("Undo Pick", "take back your last selection"),
+                     ("Recap", "graded when the draft ends")])],
+                [("Available →", "Available"),
+                 ("Assistant GM →", "Assistant GM"),
+                 ("Queue →", "Queue")]))
             return
         for p in mine:
             d = dict(p)
@@ -2335,12 +2534,35 @@ class FantasyDraftScreen(BaseScreen):
             frame.layout().insertWidget(
                 0, pill_label(f"#{p.get('overall')}", "#713f12", "#fde68a"))
             self._mypicks_list.addWidget(frame)
+        self._sparse_tail(st, self._mypicks_list, len(mine))
 
     def _render_recent(self, st):
         self._clear(self._recent_list)
         recent = list(reversed(st.get("recent_picks") or []))
         if not recent:
-            self._recent_list.addWidget(self._empty_note("No picks yet."))
+            pending = bool(st.get("pending"))
+            self._recent_list.addWidget(self._empty_state(
+                st, "No picks on the board yet",
+                ("The ticker starts at pick #1. The order is drawn "
+                 "when you press Begin — snake format, reversing "
+                 "every round." if pending else
+                 "Picks land here newest-first as clubs select. "
+                 "Watch the board above for the full round."),
+                [("Next up", self._next_slots_rows(st)),
+                 ("Top of the pool", self._pool_top(st, 8)),
+                 ("Scarcity check", self._scarcity_rows(st)),
+                 ("Assistant GM shortlist", self._assistant_rows(st)),
+                 ("Roster quotas", self._quota_rows(st)),
+                 ("How the ticker works", [
+                     ("Newest first", "latest pick on top"),
+                     ("Board", "full round grid above the tabs"),
+                     ("Next Pick", "watch one AI pick land"),
+                     ("Pace", "5s/pick default, Pause any time"),
+                     ("Sim to My Pick", "jump to your turn"),
+                     ("Draft Order", "trade up for a slot")])],
+                [("Available →", "Available"),
+                 ("Draft Order →", "Draft Order"),
+                 ("Assistant GM →", "Assistant GM")]))
             return
         for p in recent:
             d = dict(p)
@@ -2350,6 +2572,7 @@ class FantasyDraftScreen(BaseScreen):
                                      badge=f"#{p.get('overall')}")
             frame.setMinimumHeight(AVAIL_ROW_H)
             self._recent_list.addWidget(frame)
+        self._sparse_tail(st, self._recent_list, len(recent))
 
     def _render_order(self, st):
         self._clear(self._order_list)
@@ -2363,10 +2586,37 @@ class FantasyDraftScreen(BaseScreen):
                 frame.layout().addWidget(b)
             self._order_list.addWidget(frame)
         if st.get("upcoming"):
+            self._sparse_tail(st, self._order_list,
+                              len(st.get("upcoming") or []))
             return
         order = st.get("draft_order") or []
         if not order:
-            self._order_list.addWidget(self._empty_note("—"))
+            clubs = st.get("clubs") or []
+            club_rows = [(c, "you" if c == st.get("user_team") else "")
+                         for c in clubs[:16]] or [("32 clubs", "")]
+            club_rows2 = [(c, "you" if c == st.get("user_team") else "")
+                          for c in clubs[16:]] or [("—", "")]
+            self._order_list.addWidget(self._empty_state(
+                st, "Draft order is drawn at Begin",
+                "No order exists yet — it is randomized for fairness "
+                "when you press Begin Draft, then snakes: round 2 "
+                "reverses round 1, round 3 reverses back, for 40 "
+                "rounds. Nobody keeps the top slot.",
+                [("Clubs in the draw", club_rows),
+                 ("Clubs in the draw (cont.)", club_rows2),
+                 ("How the snake runs", [
+                     ("Round 1", "drawn order, pick #1 first"),
+                     ("Round 2", "exact reverse of round 1"),
+                     ("Rounds 3-40", "alternating every round"),
+                     ("Total", f"{st.get('total_picks', 1280)} picks"),
+                     ("Pick trades", "swap your next pick, once live"),
+                     ("Your slots", "known the moment Begin is pressed")]),
+                 ("Top of the pool", self._pool_top(st, 8)),
+                 ("Scarcity check", self._scarcity_rows(st)),
+                 ("Roster quotas", self._quota_rows(st))],
+                [("Available →", "Available"),
+                 ("Queue →", "Queue"),
+                 ("Assistant GM →", "Assistant GM")]))
             return
         for i, t in enumerate(order, 1):
             self._order_list.addWidget(self._player_row(f"{i}. {t}", "",
@@ -2378,19 +2628,46 @@ class FantasyDraftScreen(BaseScreen):
         self._clear(self._assistant_list)
         recs = st.get("assistant") or []
         if not recs:
-            self._assistant_list.addWidget(self._empty_note("No recommendations."))
+            self._assistant_list.addWidget(self._empty_state(
+                st, "Assistant GM has no call right now",
+                "Recommendations weigh roster need against best "
+                "available. Until he speaks, the pool leaders and "
+                "scarcity picture below are the honest read.",
+                [("Top of the pool", self._pool_top(st, 8)),
+                 ("Scarcity check", self._scarcity_rows(st)),
+                 ("Roster quotas", self._quota_rows(st))],
+                [("Available →", "Available"),
+                 ("Queue →", "Queue")]))
             return
         for i, p in enumerate(recs, 1):
             d=dict(p); d["name"]=f"{i}. {p.get('name')}"
             if p.get("why"): d["archetype"]=f"{p.get('archetype') or ''} · {p['why']}".strip(" ·")
             self._assistant_list.addWidget(self._people_row(d, mine, queue_btn=True))
+        self._sparse_tail(st, self._assistant_list, len(recs))
 
     def _render_queue(self, st, mine):
         self._clear(self._queue_list)
         q = st.get("queue") or []
         if not q:
-            self._queue_list.addWidget(self._empty_note(
-                "Queue empty — add players from Available. Auto-pick takes your top queued player."))
+            self._queue_list.addWidget(self._empty_state(
+                st, "Queue is empty — line up your targets",
+                "Add players from Available or Assistant GM. "
+                "Auto-pick takes your top queued player, and a "
+                "pre-draft queue carries into the room at Begin.",
+                [("Assistant GM suggests", self._assistant_rows(st)),
+                 ("Top of the pool", self._pool_top(st, 8)),
+                 ("Scarcity check", self._scarcity_rows(st)),
+                 ("Roster quotas", self._quota_rows(st)),
+                 ("Your next slots", self._next_slots_rows(st)),
+                 ("How the queue works", [
+                     ("Add", "Queue button on any player row"),
+                     ("Reorder", "up / down arrows on queued rows"),
+                     ("Auto-pick", "drafts your #1 queued player"),
+                     ("Taken players", "drop off automatically"),
+                     ("Pre-queue", "set it before Begin, it carries in"),
+                     ("Compare", "stage 2-3 targets side by side")])],
+                [("Available →", "Available"),
+                 ("Assistant GM →", "Assistant GM")]))
             return
         for i, p in enumerate(q, 1):
             d=dict(p); d["name"]=f"{i}. {p.get('name')}"
@@ -2402,6 +2679,7 @@ class FantasyDraftScreen(BaseScreen):
                 b.clicked.connect(lambda _=False, a=act, pid=p.get("id"): self._on_queue(a, pid))
                 lay.addWidget(b)
             self._queue_list.addWidget(frame)
+        self._sparse_tail(st, self._queue_list, len(q))
 
     def _board_page(self, delta):
         self._board_follow.setChecked(False)
@@ -2534,7 +2812,17 @@ class FantasyDraftScreen(BaseScreen):
             self._proj_team.setCurrentIndex(idx); self._proj_team.blockSignals(False)
         self._clear(self._proj_list)
         if not rosters:
-            self._proj_list.addWidget(self._empty_note("No drafted players yet.")); return
+            self._proj_list.addWidget(self._empty_state(
+                st, "No drafted roster to project yet",
+                "Once picks land, your club forms here line by line "
+                "— F1-F4, D pairs, goalies, PP and PK — updating "
+                "every pick.",
+                [("Roster quotas", self._quota_rows(st)),
+                 ("Top of the pool", self._pool_top(st, 8)),
+                 ("Scarcity check", self._scarcity_rows(st))],
+                [("Available →", "Available"),
+                 ("My Picks →", "My Picks")]))
+            return
         r=rosters[0]
         def fmt(pl):
             return "—" if not pl else f"{pl.get('name')} <span style='color:#8b95ab;'>({pl.get('position')} {int(pl.get('overall') or 0)})</span>"
@@ -2557,9 +2845,19 @@ class FantasyDraftScreen(BaseScreen):
             tag.setFixedWidth(34); tag.setAlignment(Qt.AlignCenter)
             tag.setStyleSheet("background:#1e2c47;border-radius:4px;padding:2px 0;")
             h.addWidget(tag)
-            if not pls:
-                h.addWidget(QLabel("—"), 1)
+            # Sparse early-draft rosters pad lines with None slots:
+            # render them as honest empty slots, never crash.
+            if not [pl for pl in pls if pl]:
+                _e = QLabel("— empty slot, fills as picks land")
+                style_text(_e, "muted", 12)
+                h.addWidget(_e, 1)
+                return fr
             for pl in pls:
+                if not pl:
+                    _e = QLabel("— open")
+                    style_text(_e, "muted", 12)
+                    h.addWidget(_e, 1)
+                    continue
                 from .base import avatar_icon, pos_pill, ovr_pill, pill_label
                 from types import SimpleNamespace
                 chip = QFrame(); chip.setObjectName("tile")
@@ -2569,14 +2867,24 @@ class FantasyDraftScreen(BaseScreen):
                     full_name=pl.get("name", "?"), id=pl.get("id", pl.get("name")),
                     primary_position=pl.get("position", ""))
                 face = QLabel(); face.setPixmap(
-                    avatar_icon(proxy, size=28).pixmap(28, 28)); ch.addWidget(face)
-                ch.addWidget(pos_pill(pl.get("position") or "?"))
+                    avatar_icon(proxy, size=28).pixmap(28, 28))
+                face.setFixedSize(28, 28); ch.addWidget(face)
+                _pp = pos_pill(pl.get("position") or "?")
+                _pp.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                ch.addWidget(_pp)
                 nm = QLabel(str(pl.get("name", "?")))
-                style_text(nm, "text_strong", 12, 700); ch.addWidget(nm)
+                style_text(nm, "text_strong", 12, 700)
+                nm.setMinimumWidth(0)
+                nm.setSizePolicy(QSizePolicy.Ignored,
+                                 QSizePolicy.Preferred)
+                ch.addWidget(nm, 1)
                 _ov = int(pl.get("overall") or 0)
                 _bg, _fg = ovr_pill(_ov)
-                ch.addWidget(pill_label(str(_ov), _bg, _fg))
+                _op = pill_label(str(_ov), _bg, _fg)
+                _op.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+                ch.addWidget(_op)
                 chip.setToolTip(plain(pl))
+                chip.setMinimumWidth(0)
                 h.addWidget(chip, 1)
             return fr
         # 2-col grid: F lines | D pairs + G, then PP | PK — all of
@@ -2600,7 +2908,7 @@ class FantasyDraftScreen(BaseScreen):
             h.addWidget(tag)
             if not pls:
                 h.addWidget(QLabel("—"), 1)
-            for pl in pls[:12]:
+            for pl in [x for x in pls if x][:12]:
                 d = dict(pl); d["overall"] = pl.get("overall")
                 h.addWidget(draft_people_row(d), 1)
             self._proj_list.addWidget(fr)
@@ -2688,9 +2996,30 @@ class FantasyDraftScreen(BaseScreen):
         self._clear(self._compare_list)
         ids = [i for i in self._compare_ids if i in self._known]
         if len(ids) < 2:
-            self._compare_list.addWidget(self._empty_note(
-                "Pick 2-3 players with the Compare button on Available / "
-                "Assistant GM rows to see them side by side."))
+            staged = (self._known[ids[0]].get("name")
+                      if ids else None)
+            self._compare_list.addWidget(self._empty_state(
+                st,
+                (f"{staged} is staged — add one more"
+                 if staged else "Compare 2-3 players side by side"),
+                "Use the Compare button on Available / Assistant GM "
+                "rows. You get attribute bars, contract, identity "
+                "and a verdict — no auto-jump, stage at your pace.",
+                [("Top of the pool", self._pool_top(st, 8)),
+                 ("Best centres", self._pool_top(st, 6, ("C",))),
+                 ("Best defencemen",
+                  self._pool_top(st, 6, ("LD", "RD"))),
+                 ("Best goalies", self._pool_top(st, 6, ("G",))),
+                 ("Assistant GM shortlist", self._assistant_rows(st)),
+                 ("What compare shows", [
+                     ("Attributes", "bar vs bar, wins counted"),
+                     ("Contract", "AAV, term, clause, expiry"),
+                     ("Identity", "archetype, personality, ambition"),
+                     ("Verdict", "fit and value, honestly labelled"),
+                     ("Draft / Queue", "act without leaving the tab"),
+                     ("Max staged", "3 players")])],
+                [("Available →", "Available"),
+                 ("Assistant GM →", "Assistant GM")]))
             if ids:
                 p = self._known[ids[0]]
                 self._compare_list.addWidget(self._player_row(
@@ -2700,7 +3029,14 @@ class FantasyDraftScreen(BaseScreen):
         cards = [player_card_data(self.game, i) for i in ids]
         cards = [c for c in cards if c]
         if len(cards) < 2:
-            self._compare_list.addWidget(self._empty_note("Players no longer available."))
+            self._compare_list.addWidget(self._empty_state(
+                st, "Staged players are no longer available",
+                "They were drafted or left the pool. Stage fresh "
+                "targets from Available — the leaders are below.",
+                [("Top of the pool", self._pool_top(st, 8)),
+                 ("Assistant GM shortlist", self._assistant_rows(st)),
+                 ("Roster quotas", self._quota_rows(st))],
+                [("Available →", "Available")]))
             return
         mine = bool((st.get("current") or {}).get("is_user_pick"))
         two = len(cards) == 2

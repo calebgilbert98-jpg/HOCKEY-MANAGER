@@ -2747,34 +2747,46 @@ def apply_team_talk(team, option: dict, context: dict) -> Tuple[str, float]:
 # Opposition scout report
 # ---------------------------------------------------------------------------
 
-def _team_avg(players, attr: str) -> float:
-    vals = [getattr(p, attr, 10) or 10 for p in players
-            if getattr(p, "primary_position", None) is not None
-            and str(getattr(p, "primary_position", "")).upper() != "GOALIE"]
-    return sum(vals) / len(vals) if vals else 10.0
+def _team_avg(players, attr) -> float:
+    """Average a real 0-100 attribute (or tuple of them) over the
+    given players. defense/physicality attrs do not exist -- the
+    old code averaged the 10.0 fallback and scouted fiction."""
+    attrs = (attr,) if isinstance(attr, str) else tuple(attr)
+    vals = []
+    for p in players:
+        got = [float(getattr(p, a, 0) or 0) for a in attrs
+               if getattr(p, a, None)]
+        if got:
+            vals.append(sum(got) / len(got))
+    return sum(vals) / len(vals) if vals else 50.0
 
 
 def _player_rating(p) -> float:
-    attrs = ["skating", "shooting", "passing", "defense", "physicality",
-             "goaltending", "offensive_awareness", "defensive_awareness"]
-    vals = [getattr(p, a, 10) or 10 for a in attrs if hasattr(p, a)]
-    return sum(vals) / len(vals) if vals else 10.0
+    attrs = ["skating", "shooting", "passing", "checking", "strength",
+             "offensive_awareness", "defensive_awareness"]
+    vals = [getattr(p, a, 50) or 50 for a in attrs if hasattr(p, a)]
+    return sum(vals) / len(vals) if vals else 50.0
 
 
 def generate_opposition_report(opponent, standings: dict) -> dict:
     """Build a pre-match scout report on the opponent."""
     roster = [p for p in (getattr(opponent, "roster", []) or [])
               if not getattr(p, "is_injured", False)]
-    skaters = [p for p in roster
-               if str(getattr(p, "primary_position", "")).upper() != "GOALIE"]
-    goalies = [p for p in roster
-               if str(getattr(p, "primary_position", "")).upper() == "GOALIE"]
+    def _is_g(p):
+        pos = getattr(p, "primary_position", "")
+        name = str(getattr(pos, "name", "") or "").upper()
+        if name:
+            return name == "GOALIE"
+        return str(pos or "").upper().split(".")[-1] in ("GOALIE", "G")
+    skaters = [p for p in roster if not _is_g(p)]
+    goalies = [p for p in roster if _is_g(p)]
 
     offense = _team_avg(skaters, "shooting")
-    defense = _team_avg(skaters, "defense")
-    physical = _team_avg(skaters, "physicality")
+    defense = _team_avg(skaters, ("defensive_awareness",
+                                  "shot_blocking", "pokecheck"))
+    physical = _team_avg(skaters, ("checking", "strength"))
     skating = _team_avg(skaters, "skating")
-    goaltending = (_team_avg(goalies, "goaltending") if goalies else 10.0)
+    goaltending = (_team_avg(goalies, "goaltending") if goalies else 50.0)
 
     strengths, weaknesses = [], []
     facets = [("Attack", offense, "their forwards finish chances clinically"),
@@ -2795,19 +2807,19 @@ def generate_opposition_report(opponent, standings: dict) -> dict:
     record = f"{rec.get('W', '?')}-{rec.get('L', '?')}-{rec.get('OTL', '?')}" if rec else "unknown"
 
     advice = []
-    if offense >= 14:
+    if offense >= 72:
         advice.append("Contain their top line — double-shift your shutdown pair against them.")
-    if goaltending < 11:
+    if goaltending < 62:
         advice.append("Their goaltending is shaky: shoot early and crash the net for rebounds.")
-    if physical < 11:
+    if physical < 66:
         advice.append("They don't like physical hockey — finish every check.")
-    if skating >= 14:
+    if skating >= 74:
         advice.append("Beware their rush: keep a forward high and protect the blue line.")
     if not advice:
         advice.append("No glaring weakness — win the special-teams battle.")
 
-    danger = "High" if (offense + goaltending) / 2 >= 14 else (
-        "Medium" if (offense + goaltending) / 2 >= 11.5 else "Low")
+    danger = "High" if (offense + goaltending) / 2 >= 72 else (
+        "Medium" if (offense + goaltending) / 2 >= 66 else "Low")
 
     return {
         "team": getattr(opponent, "team_name", None) or "Opponent",

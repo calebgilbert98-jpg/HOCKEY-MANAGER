@@ -12,9 +12,10 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, cross_link_row, team_accent
+from .base import (BaseScreen, apply_table_layout, clear_layout,
+                   cross_link_row, make_panel, team_accent)
 from .spice import (apply_table_spice, identity_header, kpi_card_grid,
-                    spice_bar_panel)
+                    spice_bar_panel, spice_empty)
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -79,6 +80,17 @@ def _section(title):
     head.setObjectName("section-header")
     lay.addWidget(head)
     return box, lay
+
+
+def _is_goalie(p):
+    """primary_position is an enum: str() is 'Position.GOALIE',
+    never 'GOALIE' -- the old equality never matched a goalie."""
+    pos = getattr(p, "primary_position", "")
+    name = str(getattr(pos, "name", "") or "").upper()
+    if name:
+        return name == "GOALIE"
+    s = str(pos or "").upper().split(".")[-1]
+    return s in ("GOALIE", "G")
 
 
 def _pill(text, color):
@@ -221,6 +233,10 @@ class ManagerScreen(BaseScreen):
             elif item.layout() is not None:
                 clear_layout(item.layout())
         self._build_body()
+        # Rebuilt tables miss BaseScreen's show/resize fit and
+        # render squeezed-left with a right void; fit once laid out.
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(0, self._fit_tables)
 
     # ------------------------------------------------------------------
     # Board
@@ -313,8 +329,20 @@ class ManagerScreen(BaseScreen):
     def _build_board(self, lay):
         d = safe_call(self._board_data, context='manager/_build_board')
         if not d:
-            lay.addWidget(QLabel("Board data unavailable — no career "
-                                 "loaded."))
+            lay.addWidget(spice_empty(
+                "No board to answer to yet",
+                "Start a career and the board lands here: "
+                "confidence, job status, season expectation and "
+                "the points pace they demand.",
+                accent=team_accent(self.game),
+                chips=[("NO CAREER", "warn")]))
+            lay.addWidget(make_panel("Expectation ladder", [
+                (v["label"],
+                 f"~{_EXPECTATION_TARGETS[k][0]} pts"
+                 if _EXPECTATION_TARGETS.get(k, (None,))[0]
+                 else "development")
+                for k, v in __import__("manager_career").EXPECTATIONS.items()
+            ], team_accent(self.game)))
             return
 
         # confidence + job status
@@ -405,6 +433,19 @@ class ManagerScreen(BaseScreen):
             cl.setWordWrap(True)
             style_text(cl, "warn2", 12)
             lay.addWidget(cl)
+        # Expectation ladder: every rung + target, current marked --
+        # the tile was half-void next to Profile.
+        ladder = []
+        for e in d["expectations"]:
+            _t, _note = _EXPECTATION_TARGETS.get(e["key"], (None, ""))
+            ladder.append((
+                ("▸ " if e["key"] == d["expectation"] else "  ")
+                + e["label"],
+                (f"~{_t} pts" if _t else "development")
+                + (" · current" if e["key"] == d["expectation"]
+                   else "")))
+        lay.addWidget(make_panel("Expectation ladder", ladder,
+                                 team_accent(self.game)))
 
     def _update_exp_desc(self):
         if self._exp_combo is None:
@@ -473,9 +514,13 @@ class ManagerScreen(BaseScreen):
         import manager_career as mc
         training = self._training()
         if training is None:
-            lbl = QLabel("Start a career to set the weekly training schedule.")
-            lbl.setWordWrap(True)
-            lay.addWidget(lbl)
+            lay.addWidget(spice_empty(
+                "No training schedule yet",
+                "Start a career to set the weekly training "
+                "schedule — presets and per-unit intensity/focus "
+                "drive development, injury risk and morale.",
+                accent=team_accent(self.game),
+                chips=[("NO CAREER", "warn")]))
             return
 
         hint = QLabel("Presets set every unit at once; customise per unit below. "
@@ -485,12 +530,15 @@ class ManagerScreen(BaseScreen):
         hint.setObjectName("muted")
         lay.addWidget(hint)
 
+        # Two columns: controls left, live effects right -- the
+        # full-width tile was controls over a bullet list with the
+        # right half void.
+        cols = QHBoxLayout(); cols.setSpacing(14)
+        left = QVBoxLayout(); left.setSpacing(8)
         prow = QHBoxLayout()
-        plbl = QLabel("Preset:")
-        prow.addWidget(plbl)
+        prow.addWidget(QLabel("Preset:"))
         self._training_preset_combo = QComboBox()
         presets = list(mc.TRAINING_PRESETS.keys())
-        # Show "Custom" when the schedule was hand-tuned.
         if training.preset_name not in presets:
             presets = presets + ["Custom"]
         self._training_preset_combo.addItems(presets)
@@ -498,7 +546,7 @@ class ManagerScreen(BaseScreen):
         self._training_preset_combo.activated.connect(
             self._on_training_preset_changed)
         prow.addWidget(self._training_preset_combo, 1)
-        lay.addLayout(prow)
+        left.addLayout(prow)
 
         grid = QGridLayout()
         grid.setSpacing(6)
@@ -507,6 +555,7 @@ class ManagerScreen(BaseScreen):
             hl.setObjectName("section-header")
             grid.addWidget(hl, 0, c)
         self._training_unit_combos = {}
+        load_rows = []
         for i, unit in enumerate(mc.TRAINING_UNITS, start=1):
             ul = QLabel(unit)
             grid.addWidget(ul, i, 0)
@@ -522,26 +571,44 @@ class ManagerScreen(BaseScreen):
             fcombo.setCurrentText(cur_foc)
             grid.addWidget(fcombo, i, 2)
             self._training_unit_combos[unit] = (icombo, fcombo)
-        lay.addLayout(grid)
-
+            load_rows.append((unit, f"{cur_int} · {cur_foc}"))
+        left.addLayout(grid)
         apply_btn = QPushButton("Apply Custom Schedule")
         apply_btn.clicked.connect(self._on_apply_custom_training)
-        lay.addWidget(apply_btn, alignment=Qt.AlignLeft)
+        left.addWidget(apply_btn, alignment=Qt.AlignLeft)
+        left.addStretch()
+        cols.addLayout(left, 3)
 
-        fx = safe_call(lambda: training.weekly_effects(), None, context='manager/_build_training') or {}
-        lines = []
+        right = QVBoxLayout(); right.setSpacing(8)
+        fx = safe_call(lambda: training.weekly_effects(), None,
+                       context='manager/_build_training') or {}
         dev = fx.get("development_mult", 1.0)
         inj = fx.get("injury_risk_mult", 1.0)
         mor = fx.get("morale_delta", 0)
-        lines.append(f"Development rate: x{dev}")
-        lines.append(f"Injury risk: x{inj}")
-        sign = "+" if mor >= 0 else ""
-        lines.append(f"Squad morale: {sign}{mor}")
-        for note in fx.get("notes", []) or []:
-            lines.append(note)
-        self._training_effects = QLabel("\n".join("\u2022 " + l for l in lines))
-        self._training_effects.setWordWrap(True)
-        lay.addWidget(self._training_effects)
+        right.addWidget(kpi_card_grid([
+            ("Development", f"x{dev}", "weekly rate",
+             "good" if dev >= 1 else "warn"),
+            ("Injury risk", f"x{inj}", "weekly",
+             "good" if inj <= 1 else "danger"),
+            ("Squad morale", f"{mor:+}" if isinstance(mor, (int, float)) else str(mor),
+             "per week", "good" if (mor or 0) >= 0 else "warn"),
+            ("Preset", training.preset_name, "current plan", "info"),
+        ], accent=team_accent(self.game), columns=2))
+        self._training_effects = make_panel(
+            "Weekly load by unit", load_rows, team_accent(self.game))
+        right.addWidget(self._training_effects)
+        notes = [str(n) for n in (fx.get("notes", []) or []) if n]
+        right.addWidget(make_panel(
+            "Coach's notes",
+            [(n, "") for n in notes] or [
+                ("Balanced week", "no warnings from the staff"),
+                ("Development", f"x{dev} — prospects grow at this rate"),
+                ("Injury risk", f"x{inj} — load vs recovery balance"),
+                ("Morale", "heavy weeks cost the room; light weeks lift it"),
+            ], team_accent(self.game)))
+        right.addStretch()
+        cols.addLayout(right, 2)
+        lay.addLayout(cols)
 
     def _on_training_preset_changed(self, index):
         import manager_career as mc
@@ -632,8 +699,26 @@ class ManagerScreen(BaseScreen):
 
         goals = safe_call(self._goals_data, [], context='manager/_build_goals')
         if not goals:
-            lay.addWidget(QLabel("No season goals set yet. Open Season "
-                                 "Goals to set per-player targets."))
+            team = self._user_team()
+            roster = sorted(
+                list(getattr(team, "roster", []) or []),
+                key=lambda pl: -(safe_call(
+                    lambda: pl.overall_rating(), 0,
+                    context='manager/_build_goals') or 0))[:6]
+            rows = [(str(getattr(pl, "full_name", "?")),
+                     f"{safe_call(lambda: pl.overall_rating(), '?', context='manager/_build_goals')} OVR")
+                    for pl in roster] or [("No roster loaded", "")]
+            lay.addWidget(spice_empty(
+                "No season goals set yet",
+                "Per-player targets (goals, points, wins) track "
+                "here with progress bars once set in Season Goals.",
+                accent=team_accent(self.game),
+                team_name=str(getattr(team, "team_name", "") or ""),
+                chips=[("PRESEASON", "neutral"),
+                       ("SET TARGETS →", "info")]))
+            lay.addWidget(make_panel(
+                "Core who would carry goals", rows,
+                team_accent(self.game)))
             return
         for g in goals[:8]:
             row = QVBoxLayout()
@@ -746,7 +831,19 @@ class ManagerScreen(BaseScreen):
     def _build_profile(self, lay):
         d = safe_call(self._profile_data, context='manager/_build_profile')
         if not d:
-            lay.addWidget(QLabel("Profile unavailable — no career loaded."))
+            lay.addWidget(spice_empty(
+                "No GM profile yet",
+                "Your reputation, career record, titles and "
+                "management style build here once a career starts.",
+                accent=team_accent(self.game),
+                chips=[("NO CAREER", "warn")]))
+            lay.addWidget(make_panel("What gets tracked", [
+                ("Reputation", "board + league standing"),
+                ("Career record", "W-L-OTL across seasons"),
+                ("Titles", "championships won"),
+                ("Playoff apps", "postseasons reached"),
+                ("Style", "risk, loyalty, media savvy"),
+            ], team_accent(self.game)))
             return
         p = d["profile"]
         appt = d["appointment"]
@@ -879,7 +976,37 @@ class ManagerScreen(BaseScreen):
         d = safe_call(self._analytics_data,
                   {"available": False, "message": "Unavailable."}, context='manager/_build_analytics')
         if not d.get("available"):
-            _m = QLabel(d.get("message", "Unavailable.")); _m.setWordWrap(True); lay.addWidget(_m)
+            team = self._user_team()
+            lay.addWidget(spice_empty(
+                "No games on the analyst's desk yet",
+                d.get("message", "Unavailable.")
+                + " xG, chance quality, entries and momentum "
+                  "appear here after your first games. Until then, "
+                  "the roster's on-paper facets:",
+                accent=team_accent(self.game),
+                team_name=str(getattr(team, "team_name", "") or ""),
+                chips=[("PRESEASON", "neutral"),
+                       ("LAST 5 GAMES WINDOW", "info")]))
+            facets = self._team_facet_avgs(team) if team else None
+            if facets:
+                lay.addWidget(spice_bar_panel(
+                    "Roster facets (healthy roster average)",
+                    [(k.title(), v, 100, f"{v:.1f}")
+                     for k, v in facets.items()],
+                    accent=team_accent(self.game),
+                    team_name=str(getattr(team, "team_name", "")
+                                  or ""),
+                    note="Attribute averages, not results — the "
+                         "analyst replaces this with xG once "
+                         "games are played."))
+            opp, _gd = self._next_opponent()
+            if opp is not None:
+                lay.addWidget(make_panel("First test", [
+                    ("Next opponent",
+                     str(getattr(opp, "team_name", "?"))),
+                    ("Date", str(_gd)[:10]),
+                    ("Scout report", "Opposition panel below"),
+                ], team_accent(self.game)))
             return
         lay.addWidget(QLabel(f"Last {d['window']} games"))
         grid = QGridLayout()
@@ -1043,7 +1170,7 @@ class ManagerScreen(BaseScreen):
                 else TOKENS["text_soft"]))
             for c in range(len(cols)):
                 t.item(r, c).setData(Qt.UserRole + 1, row)
-        t.resizeColumnsToContents()
+        apply_table_layout(t, [300, 260, 110, 110, 150, 90, 140])
         t.setSortingEnabled(True)   # client-side sortable headers
         t.sortByColumn(3, Qt.DescendingOrder)
         t.setMaximumHeight(240)
@@ -1263,7 +1390,14 @@ class ManagerScreen(BaseScreen):
                                   or []), [], context='manager/_build_press_history') or []
         entries = list(reversed(hist[-20:]))
         if not entries:
-            lay.addWidget(QLabel("No press conferences on record yet."))
+            lay.addWidget(make_panel("What a presser moves", [
+                ("Answers", "morale · board · fan sentiment"),
+                ("Upcoming Game", "form + opponent questions"),
+                ("Player Performance", "star praise / slump heat"),
+                ("Trade Rumors", "rumor mill, deadline stance"),
+                ("History", "every presser logged here"),
+                ("Repeat answers", "lose punch if spammed"),
+            ], team_accent(self.game)))
             return
         for e in entries[:10]:
             date = str(e.get("date", ""))
@@ -1351,8 +1485,7 @@ class ManagerScreen(BaseScreen):
         team = self._user_team()
         roster = [p for p in (safe_call(
             lambda: list(getattr(team, "roster", []) or []), [], context='manager/_presser_player_questions') or [])
-            if str(getattr(p, "primary_position", "") or "").upper()
-            != "GOALIE"]
+            if not _is_goalie(p)]
         if not roster:
             return []
 
@@ -1424,8 +1557,7 @@ class ManagerScreen(BaseScreen):
         team = self._user_team()
         roster = [p for p in (safe_call(
             lambda: list(getattr(team, "roster", []) or []), [], context='manager/_presser_rumor_questions') or [])
-            if str(getattr(p, "primary_position", "") or "").upper()
-            != "GOALIE"]
+            if not _is_goalie(p)]
         if not roster:
             return []
 
@@ -1702,17 +1834,26 @@ class ManagerScreen(BaseScreen):
             return round(sum(vals) / len(vals), 1) if vals else 0.0
 
         skaters = [p for p in roster
-                   if str(getattr(p, "primary_position", "") or "").upper()
-                   != "GOALIE"]
+                   if not _is_goalie(p)]
         goalies = [p for p in roster
-                   if str(getattr(p, "primary_position", "") or "").upper()
-                   == "GOALIE"]
+                   if _is_goalie(p)]
+        # Real 0-100 attributes (defense/physicality attrs do not
+        # exist -- they averaged 0.0 and lied on every bar).
+        def _avg2(players, attrs):
+            vals = []
+            for pl in players:
+                got = [float(getattr(pl, a, 0) or 0) for a in attrs
+                       if getattr(pl, a, None)]
+                if got:
+                    vals.append(sum(got) / len(got))
+            return round(sum(vals) / len(vals), 1) if vals else 0.0
         return {
             "shooting": _avg(skaters, "shooting"),
-            "defense": _avg(skaters, "defense"),
-            "physicality": _avg(skaters, "physicality"),
+            "defense": _avg2(skaters, ("defensive_awareness",
+                                       "shot_blocking", "pokecheck")),
+            "physicality": _avg2(skaters, ("checking", "strength")),
             "skating": _avg(skaters, "skating"),
-            "goaltending": _avg(goalies, "goaltending") if goalies else 10.0,
+            "goaltending": _avg(goalies, "goaltending") if goalies else 50.0,
         }
 
     def _extra_tactical_advice(self, opp):
@@ -1723,30 +1864,30 @@ class ManagerScreen(BaseScreen):
             return []
         out = []
         m, t = mine, theirs
-        if m["shooting"] > t["defense"] + 1.0:
+        if m["shooting"] > t["defense"] + 3.0:
             out.append(f"Our finishing ({m['shooting']:.1f}) outranks their "
                        f"slot defense ({t['defense']:.1f}) — get pucks to "
                        "the net from the slot.")
-        if m["goaltending"] > t["goaltending"] + 1.0:
+        if m["goaltending"] > t["goaltending"] + 3.0:
             out.append(f"Goaltending edge ({m['goaltending']:.1f} vs "
                        f"{t['goaltending']:.1f}) — stay patient; they'll "
                        "have to open up.")
-        if m["defense"] > t["shooting"] + 1.0:
+        if m["defense"] > t["shooting"] + 3.0:
             out.append(f"Our team defense ({m['defense']:.1f}) smothers "
                        f"their attack ({t['shooting']:.1f}) — protect the "
                        "slot and let them shoot from outside.")
-        if m["physicality"] > t["physicality"] + 1.0:
+        if m["physicality"] > t["physicality"] + 3.0:
             out.append(f"We're the heavier side ({m['physicality']:.1f} vs "
                        f"{t['physicality']:.1f}) — finish every check "
                        "early and wear them down.")
-        if m["skating"] > t["skating"] + 1.0:
+        if m["skating"] > t["skating"] + 3.0:
             out.append(f"Skating advantage ({m['skating']:.1f} vs "
                        f"{t['skating']:.1f}) — push the pace in transition.")
-        if t["shooting"] > m["defense"] + 1.0:
+        if t["shooting"] > m["defense"] + 3.0:
             out.append(f"Their attack ({t['shooting']:.1f}) beats our "
                        f"defense ({m['defense']:.1f}) — collapse low and "
                        "block the middle.")
-        if t["goaltending"] > m["goaltending"] + 1.0:
+        if t["goaltending"] > m["goaltending"] + 3.0:
             out.append(f"Their goalie ({t['goaltending']:.1f}) outranks ours "
                        f"({m['goaltending']:.1f}) — traffic and tips are "
                        "the way through.")
@@ -1800,8 +1941,25 @@ class ManagerScreen(BaseScreen):
     def _build_opposition(self, lay):
         data = safe_call(self._opposition_report_data, context='manager/_build_opposition')
         if not data:
-            lay.addWidget(QLabel("No upcoming game on the schedule — "
-                                 "no opposition report."))
+            team = self._user_team()
+            lay.addWidget(spice_empty(
+                "No upcoming game — no opposition report",
+                "The scout report builds itself from your next "
+                "fixture: strengths, weaknesses, key players, "
+                "matchup facets and tactical advice.",
+                accent=team_accent(self.game),
+                team_name=str(getattr(team, "team_name", "") or ""),
+                chips=[("NO FIXTURE", "neutral")]))
+            brow = QHBoxLayout(); brow.setSpacing(8)
+            for label, target in (("Schedule →", "schedule"),
+                                  ("Tactics →", "tactics"),
+                                  ("Scouting →", "scouting")):
+                b = QPushButton(label)
+                b.clicked.connect(
+                    lambda _=False, t=target: self._navigate(t))
+                brow.addWidget(b)
+            brow.addStretch()
+            lay.addLayout(brow)
             return
         head = QLabel(f"{data.get('team', 'Opponent')}  ·  "
                       f"{data.get('game_date_str', '')}")
@@ -1811,31 +1969,67 @@ class ManagerScreen(BaseScreen):
                       f"Record: {data.get('record', '?')}")
         style_text(meta, "muted", 12)
         lay.addWidget(meta)
+        # Two columns: scout read left, matchup facets + advice
+        # right -- full-width text list was sparse on the right.
+        cols = QHBoxLayout(); cols.setSpacing(14)
+        left = QVBoxLayout(); left.setSpacing(8)
         for title, items, color in (
                 ("Strengths", data.get("strengths") or [], TOKENS["danger"]),
                 ("Weaknesses", data.get("weaknesses") or [], TOKENS["good"])):
-            tl = QLabel(title)
-            style_text(tl, color, 13, 700)
-            lay.addWidget(tl)
-            for it in items:
-                bl = QLabel(f"• {it}")
-                bl.setWordWrap(True)
-                style_text(bl, None, 13)
-                lay.addWidget(bl)
+            rows = [(str(it), "") for it in items] or [("None flagged", "")]
+            panel = make_panel(title, rows, color)
+            left.addWidget(panel)
         kp = data.get("key_players") or []
         if kp:
-            kpl = QLabel("Key players to watch: " + ", ".join(kp))
-            kpl.setWordWrap(True)
-            style_text(kpl, None, 13)
-            lay.addWidget(kpl)
-        al = QLabel("Tactical advice")
-        style_text(al, "accent_light", 13, 700)
-        lay.addWidget(al)
-        for i, a in enumerate(data.get("tactical_advice") or [], 1):
-            bl = QLabel(f"{i}. {a}")
-            bl.setWordWrap(True)
-            style_text(bl, None, 13)
-            lay.addWidget(bl)
+            left.addWidget(make_panel(
+                "Key players to watch",
+                [(str(k), "") for k in kp],
+                team_accent(self.game)))
+        left.addStretch()
+        cols.addLayout(left, 1)
+
+        right = QVBoxLayout(); right.setSpacing(8)
+        opp, _gd = self._next_opponent()
+        mine = self._team_facet_avgs(self._user_team())
+        theirs = self._team_facet_avgs(opp) if opp else None
+        if mine and theirs:
+            rows = []
+            for k in ("shooting", "defense", "physicality",
+                      "skating", "goaltending"):
+                m, t = mine[k], theirs[k]
+                rows.append({
+                    "label": k.title(), "value": m, "max": 100,
+                    "right": f"us {m:.1f} · them {t:.1f}",
+                    "kind": "good" if m >= t else "danger",
+                    "pill": ("EDGE US" if m > t + 0.5 else
+                             "EDGE THEM" if t > m + 0.5 else "EVEN"),
+                    "pill_kind": ("good" if m > t + 0.5 else
+                                  "danger" if t > m + 0.5
+                                  else "neutral")})
+            right.addWidget(spice_bar_panel(
+                "Matchup facets (healthy roster average)", rows,
+                accent=team_accent(self.game),
+                team_name=str(getattr(opp, "team_name", "") or ""),
+                note="Bars are your facet; pill calls the edge."))
+        advice = data.get("tactical_advice") or []
+        right.addWidget(make_panel(
+            "Tactical advice",
+            [(f"{i}. {a}", "") for i, a in enumerate(advice, 1)]
+            or [("Play our game.", "")],
+            team_accent(self.game)))
+        brow = QHBoxLayout(); brow.setSpacing(8)
+        for label, target in (("Tactics →", "tactics"),
+                              ("Lines →", "lines"),
+                              ("Schedule →", "schedule")):
+            b = QPushButton(label)
+            b.clicked.connect(
+                lambda _=False, t=target: self._navigate(t))
+            brow.addWidget(b)
+        brow.addStretch()
+        right.addLayout(brow)
+        right.addStretch()
+        cols.addLayout(right, 1)
+        lay.addLayout(cols)
 
     # ------------------------------------------------------------------
     # Squad — private player chats (port of manager_hub_window._build_squad_tab)
@@ -1844,8 +2038,44 @@ class ManagerScreen(BaseScreen):
         """Squad list + private-chat buttons for the selected player."""
         team = self._user_team()
         if team is None:
-            lay.addWidget(QLabel("Start a career to manage your squad."))
+            lay.addWidget(spice_empty(
+                "No squad to manage yet",
+                "Start a career and your roster lands here: "
+                "morale, mood, squad status and private chats "
+                "with every player.",
+                accent=team_accent(self.game),
+                chips=[("NO CAREER", "warn")]))
             return
+        roster = list(getattr(team, "roster", []) or [])
+        if roster:
+            def _avg(attr):
+                vals = [float(getattr(pl, attr, 70) or 70)
+                        for pl in roster]
+                return round(sum(vals) / len(vals)) if vals else 0
+            concerns = [pl for pl in roster
+                        if (getattr(pl, "playing_time_concern", 0)
+                            or 0) >= 40]
+            low = sorted(roster, key=lambda pl: float(
+                getattr(pl, "morale", 70) or 70))[:1]
+            lay.addWidget(kpi_card_grid([
+                ("Squad", len(roster), "players", "info"),
+                ("Avg morale", _avg("morale"), "room temperature",
+                 "good" if _avg("morale") >= 65 else "warn"),
+                ("Avg happiness", _avg("happiness"), "off-ice mood",
+                 "good" if _avg("happiness") >= 65 else "warn"),
+                ("Ice-time concerns", len(concerns),
+                 "at 40%+ concern",
+                 "danger" if concerns else "good"),
+                ("Lowest morale",
+                 str(getattr(low[0], "full_name", "—")) if low else "—",
+                 f"{int(getattr(low[0], 'morale', 70) or 70)} morale"
+                 if low else "", "warn"),
+                ("Captain",
+                 next((str(getattr(pl, "full_name", ""))
+                       for pl in roster
+                       if getattr(pl, "captaincy", "") == "C"),
+                      "not named"), "wears the C", "gold"),
+            ], accent=team_accent(self.game), columns=3))
 
         cols = ["Player", "Pos", "Age", "Morale", "Mood", "Squad Status",
                 "Concern"]
@@ -1857,7 +2087,8 @@ class ManagerScreen(BaseScreen):
         t.setSelectionBehavior(QTableWidget.SelectRows)
         t.setSelectionMode(QTableWidget.SingleSelection)
         t.setSortingEnabled(False)
-        t.setMaximumHeight(280)
+        t.setMaximumHeight(340)
+        apply_table_layout(t, [420, 90, 80, 140, 160, 200, 120])
         lay.addWidget(t)
         self._squad_table = t
 
@@ -1880,6 +2111,29 @@ class ManagerScreen(BaseScreen):
         hint.setWordWrap(True)
         style_text(hint, "muted", 12)
         lay.addWidget(hint)
+        # Needs-attention strip: who to talk to first, from real
+        # concern/morale -- fills the panel under the buttons.
+        roster = list(getattr(team, "roster", []) or [])
+        flagged = sorted(
+            roster,
+            key=lambda pl: -((getattr(pl, "playing_time_concern", 0)
+                               or 0)
+                              + max(0, 65 - float(
+                                  getattr(pl, "morale", 70) or 70))))
+        att_rows = []
+        for pl in flagged[:6]:
+            concern = int(getattr(pl, "playing_time_concern", 0) or 0)
+            morale = int(getattr(pl, "morale", 70) or 70)
+            if concern < 20 and morale >= 60 and att_rows:
+                break
+            att_rows.append((
+                str(getattr(pl, "full_name", "?")),
+                f"concern {concern}% · morale {morale}"))
+        lay.addWidget(make_panel(
+            "Talk to these first",
+            att_rows or [("Room is settled",
+                          "no concerns flagged")],
+            team_accent(self.game)))
 
         self._refresh_squad_table()
 
@@ -1925,7 +2179,6 @@ class ManagerScreen(BaseScreen):
                 t.item(r, c).setData(Qt.UserRole + 1, p)
             from .base import decorate_player_row
             decorate_player_row(t, r, p, 0, 1, None)
-        t.resizeColumnsToContents()
         t.setSortingEnabled(True)
 
     def _selected_squad_player(self):
