@@ -3,13 +3,13 @@
 ; admin prompt, Start Menu + optional desktop shortcut, proper
 ; uninstaller. Careers/settings live in %LOCALAPPDATA%\PuckDynasty
 ; and survive updates, reinstalls and uninstall (opt-in delete).
-; Build (CI, windows): ISCC.exe /DAppVersion=0.26.81 packaging\installer.iss
+; Build (CI, windows): ISCC.exe /DAppVersion=0.26.82 packaging\installer.iss
 ; Code signing: set SIGNTOOL + cert in CI secrets; unsigned builds
 ; trigger SmartScreen "unknown publisher" until an OV/EV cert (or
 ; Azure Trusted Signing) is wired -- see packaging/README.md.
 
 #ifndef AppVersion
-  #define AppVersion "0.26.81"
+  #define AppVersion "0.26.82"
 #endif
 #define AppName "Puck Dynasty"
 #define AppExe "PuckDynasty.exe"
