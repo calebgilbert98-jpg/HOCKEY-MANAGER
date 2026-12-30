@@ -1,0 +1,52 @@
+[
+ {
+  "t": 1.5,
+  "name": "menu",
+  "caption": "PD-09/10/11 proof current head: non-fantasy, composites OFF, Space advance, Esc hub"
+ },
+ {
+  "t": 5.26,
+  "name": "setup",
+  "caption": "Setup: fantasy draft OFF (non-fantasy career)"
+ },
+ {
+  "t": 7.9,
+  "name": "pd10-setup",
+  "caption": "PD-10: Advanced Setup - Composite ratings ON then OFF (ends OFF)"
+ },
+ {
+  "t": 17.18,
+  "name": "start",
+  "caption": "Start Career (non-fantasy)"
+ },
+ {
+  "t": 41.22,
+  "name": "blockers",
+  "caption": "Clear Continue blockers: captains + coach meeting"
+ },
+ {
+  "t": 85.04,
+  "name": "pd11-space",
+  "caption": "PD-11: Space on hub advances day (was 2026-09-15)"
+ },
+ {
+  "t": 120.4,
+  "name": "pd10-profile",
+  "caption": "PD-10: roster player profile - no Composite Ratings panel"
+ },
+ {
+  "t": 141.7,
+  "name": "pd09-distribution",
+  "caption": "PD-09: personality/archetype/ambition populated + diverse league-wide"
+ },
+ {
+  "t": 148.31,
+  "name": "pd11-inbox-analytics",
+  "caption": "PD-11: inbox email + analytics screens"
+ },
+ {
+  "t": 162.5,
+  "name": "pd11-esc",
+  "caption": "PD-11: Esc back to hub"
+ }
+]
