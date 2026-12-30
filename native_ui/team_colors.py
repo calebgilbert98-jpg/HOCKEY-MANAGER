@@ -132,10 +132,27 @@ def colors(name):
     return out
 
 
+def readable_on_dark(hexstr, floor=150):
+    """Primary colours are picked for jerseys, not dark UI: navy/black
+    clubs (VAN, TOR, WPG...) render near-invisible as text on the
+    #111a2c chip.  Lighten toward white until luminance clears the
+    floor; hue family is preserved."""
+    c = _rgb(hexstr)
+    if not c:
+        return hexstr
+    for t in (0.0, 0.25, 0.45, 0.62, 0.78):
+        out = mix(hexstr, "#ffffff", t)
+        r, g, b = _rgb(out)
+        if 0.299 * r + 0.587 * g + 0.114 * b >= floor:
+            return out
+    return mix(hexstr, "#ffffff", 0.78)
+
+
 def chip_text(name):
     """Rich-text team chip for QLabel HTML: coloured abbr block + name."""
     c = colors(name)
-    return (f"<span style='background:#111a2c;color:{c['primary']};"
+    return (f"<span style='background:#111a2c;"
+            f"color:{readable_on_dark(c['primary'])};"
             f"font-weight:800;'>&nbsp;{c['abbr']}&nbsp;</span>&nbsp;{name}")
 
 
@@ -145,7 +162,7 @@ def make_chip(name, parent=None):
     c = colors(name)
     lab = QLabel(f"{c['abbr']}  {name}", parent)
     lab.setStyleSheet(
-        f"background:#111a2c; color:{c['primary']};"
+        f"background:#111a2c; color:{readable_on_dark(c['primary'])};"
         "font-size:12px; font-weight:800; letter-spacing:1px;"
         f"border:1px solid {c['primary']}; border-radius:4px;"
         "padding:3px 10px;")

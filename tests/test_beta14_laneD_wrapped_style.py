@@ -216,7 +216,8 @@ def test_menu_entry_disabled_until_season_ends():
     def gate(game):
         act = QAction("Season Wrapped")
         fake = NS(game=game, topbar=NS(refresh_gating=lambda _h: None),
-                  _menu_actions=[act])
+                  _menu_actions=[act],
+                  _user_team=lambda: game.game_manager.user_team)
         MainWindow._refresh_menu_gating(fake)
         return act
 

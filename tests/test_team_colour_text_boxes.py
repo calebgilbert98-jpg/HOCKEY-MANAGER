@@ -29,3 +29,15 @@ def test_hub_hero_neutral():
 def test_team_chip_outline():
     s = _read("native_ui/team_colors.py")
     assert "background:{c['primary']}" not in s
+
+def test_chip_text_readable_for_every_club():
+    """Dark-primary clubs (VAN navy in watch rail film 2026-12-30)
+    must not render near-invisible abbr text on the dark chip."""
+    import re, sys
+    sys.path.insert(0, str(ROOT))
+    from native_ui.team_colors import _ABBR, chip_text, _rgb
+    for name in _ABBR:
+        m = re.search(r"color:(#[0-9a-f]{6})", chip_text(name))
+        assert m, name
+        r, g, b = _rgb(m.group(1))
+        assert 0.299 * r + 0.587 * g + 0.114 * b >= 150, (name, m.group(1))

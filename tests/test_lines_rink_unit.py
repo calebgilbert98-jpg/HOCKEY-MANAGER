@@ -120,7 +120,9 @@ def test_unit_tab_layout_nav_chem_rail(app):
     assert tab._nav_btns["line1"].isChecked()
     tab._nav_btns["pp1"].click()
     app.processEvents()
-    assert scr.tabs.currentIndex() == 5
+    # Goalies tab (Chris) sits between LINE 4 and PP1; assert by
+    # title, not a brittle index.
+    assert scr.tabs.tabText(scr.tabs.currentIndex()) == "PP1"
     scr.tabs.setCurrentIndex(1)
     app.processEvents()
     # chemistry strip: headline + bar + why, NO duplicated name list
