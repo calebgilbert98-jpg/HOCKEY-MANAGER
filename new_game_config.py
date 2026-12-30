@@ -273,7 +273,8 @@ def fast_forward_to_start_date(game, start_date, progress=None):
                 _ut = getattr(game, "user_team", None)
                 if _ut is not None:
                     _rl.ai_roster_compliance(
-                        _ut, league=getattr(game, "league", None))
+                        _ut, league=getattr(game, "league", None),
+                        allow_human=True)  # wizard caretaker, pre-takeover
             except Exception:
                 pass
             before = game.current_date

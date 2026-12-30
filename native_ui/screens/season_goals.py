@@ -26,6 +26,18 @@ except Exception:
     _sg = None
 
 
+def _career_date(screen):
+    """In-game date (never the real-world calendar)."""
+    for obj in (getattr(screen, "game", None),
+                getattr(screen, "_game", None),
+                getattr(getattr(screen, "game", None),
+                        "game_manager", None)):
+        d = getattr(obj, "current_date", None)
+        if d is not None and hasattr(d, "month"):
+            return d
+    return None
+
+
 class _NumericItem(QTableWidgetItem):
     """Table item that sorts numerically on its stored value."""
 
@@ -215,7 +227,8 @@ class SetGoalDialog(QDialog):
                 return
         try:
             ok, msg = _sg.set_season_goal(
-                self._player, key, target, team=self._team)
+                self._player, key, target,
+                on_date=_career_date(self._screen), team=self._team)
         except Exception as exc:
             ok, msg = False, str(exc)
         if not ok:
@@ -250,6 +263,7 @@ class SeasonGoalsScreen(BaseScreen):
             [248, 56, 48, 64, 96, 128, 112, 150, 150])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.itemDoubleClicked.connect(self._on_set_goal)
+        self._table.cellClicked.connect(self._on_name_click)
         self._table.itemSelectionChanged.connect(self._sync_buttons)
         self._layout.addWidget(self._table, 1)
 
@@ -388,6 +402,14 @@ class SeasonGoalsScreen(BaseScreen):
             return None
         return item.data(Qt.UserRole + 1)
 
+    def _on_name_click(self, row, col):
+        if col != 0:
+            return
+        item = self._table.item(row, 0)
+        p = item.data(Qt.UserRole + 1) if item else None
+        if p is not None and self.main_window is not None:
+            self.main_window.show_player(p)
+
     def _on_set_goal(self, *args):
         p = self._selected_player()
         if p is None:
@@ -416,7 +438,12 @@ class SeasonGoalsScreen(BaseScreen):
                                 f"Could not send to host: {exc}")
             return
         try:
-            _sg.clear_season_goal(p)
+            if not _sg.clear_season_goal(p, on_date=_career_date(self)):
+                modal.warning(
+                    self, "Season Goals",
+                    "Goals are locked outside the preseason window "
+                    "(July-October).")
+                return
         except Exception:
             pass
         self.refresh()

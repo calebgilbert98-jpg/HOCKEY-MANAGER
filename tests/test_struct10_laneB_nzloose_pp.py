@@ -25,7 +25,7 @@ def test_defaults_pin_verdict():
     assert S.NZLOOSE_V2 == 0
     assert S.CTX_PP == 1.65
     assert S.FREEZE_BASE == 0.30
-    assert GameSim.BACKGROUND_PENALTY_MULT == 0.85
+    assert GameSim.BACKGROUND_PENALTY_MULT == 1.12
     assert GameSim.PP_VOLUME_MODIFIER == 1.75
     assert GameSim.ICING_PRESSURE_COEF == 0.0
     assert GameSim.PASS_DEFLECT_OG_P == 0.0

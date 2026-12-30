@@ -50,7 +50,7 @@ def test_defaults_pin_verdict():
     # Shipped under disclosed deviation (deftag, no guardrail
     # breach); PP parity per-set FAIL, rate constants legacy.
     assert GameSim.OVER_GLASS_ENABLED is True
-    assert GameSim.BACKGROUND_PENALTY_MULT == 0.85
+    assert GameSim.BACKGROUND_PENALTY_MULT == 1.12
     assert GameSim.PP_VOLUME_MODIFIER == 1.75
     assert GameSim.TAGUP_P_RUSH == 0.35
     assert GameSim.TAGUP_P_REGROUP == 0.65

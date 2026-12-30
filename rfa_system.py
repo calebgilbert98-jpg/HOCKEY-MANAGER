@@ -638,18 +638,29 @@ def apply_offer_sheet_matched(league, offering_team, original_team, player,
 
 
 def _move_to_free_agents(league, player) -> None:
+    # Identity removal: `player in roster` paid a Player.__eq__ per
+    # element across every club list for every released UFA/RFA at
+    # rollover (millions of eq calls in the _start_offseason profile).
+    try:
+        from roster_limits import (contains_player_identity,
+                                   remove_player_identity)
+    except Exception:
+        contains_player_identity = lambda lst, p: p in lst
+        remove_player_identity = lambda lst, p: (
+            lst.remove(p) or True) if p in lst else False
     for team in getattr(league, "teams", []) or []:
         for _attr in ("roster", "ahl_roster", "prospects"):
             roster = getattr(team, _attr, None)
-            if roster is not None and player in roster:
+            if roster is not None and contains_player_identity(
+                    roster, player):
                 try:
                     player.last_team_name = _team_name(team)
                 except Exception:
                     pass
-                while player in roster:
-                    roster.remove(player)
+                while remove_player_identity(roster, player):
+                    pass
     pool = getattr(league, "free_agents", None)
-    if pool is not None and player not in pool:
+    if pool is not None and not contains_player_identity(pool, player):
         pool.append(player)
 
 
@@ -1084,9 +1095,12 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
                 _move_to_free_agents(league, player)
 
     # --- 4b. AI backfill: released UFAs leave holes; fill from within -----
-    # Promote signed prospects first (the real pipeline), then cheap UFAs
-    # from the pool. Without this, AI rosters would shrink every summer
-    # (previously expired deals just sat "Unsigned" on the roster).
+    # Own prospects ONLY. The old second step signed cheap UFAs out of
+    # the pool to 21 before the human GM ever saw Jul 1 -- one of three
+    # instant-signing passes that drained the market inside
+    # _start_offseason (149 pre-existing FAs signed, best remaining
+    # 81). Market signings now wait for the Jul 2 daily tick, where
+    # floor/depth/emergency paths run with the human in the market.
     for team in ai_teams:
         _ai_backfill_roster(team, league, r)
 
@@ -1231,12 +1245,17 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
     # 23-man max and the dressed minimum. Runs AFTER the July releases so
     # the sweep's fillers survive: no AI club leaves July unable to dress
     # 18+2 -- short clubs get emergency fill-ins via the same backstop
-    # the daily AI tick uses.
+    # the daily AI tick uses. allow_fa_signings=False: this sweep runs
+    # inside _start_offseason, before the human GM's Jul 1 -- its
+    # emergency-FA step signed the best available FA for every short
+    # club. Recalls/waivers/loans/fillers cover dressability here;
+    # market signings heal on the Jul 2 daily tick.
     try:
         import roster_limits as _rl2
         for team in ai_teams:
             try:
-                _rl2.ai_roster_compliance(team, league, r)
+                _rl2.ai_roster_compliance(
+                    team, league, r, allow_fa_signings=False)
             except Exception:
                 continue
     except Exception:
@@ -2076,6 +2095,22 @@ def _queue_offer_sheet_trade_alt(app, league, offering_team, original_team,
         pass
 
 
+def _retire_offer_copies(app, action_type, player_id):
+    """One-shot: mark EVERY copy of a resolved offer-sheet decision
+    done. The finders below only skip done copies, so retiring just
+    the resolved copy would leave a duplicate live to re-execute the
+    signing/compensation (e.g. via the deadline sweep)."""
+    try:
+        inbox = getattr(getattr(app, "user_team", None), "inbox", None)
+        for m in getattr(inbox, "messages", None) or []:
+            if (getattr(m, "action_type", None) == action_type
+                    and str((m.action_data or {}).get("player_id"))
+                    == str(player_id)):
+                m.action_done = True
+    except Exception:
+        pass
+
+
 def _find_trade_alt_message(app, player_id):
     try:
         inbox = getattr(getattr(app, "user_team", None), "inbox", None)
@@ -2153,6 +2188,7 @@ def apply_offer_sheet_trade_alt(app, league, player_id, accept: bool,
         msg.action_done = True
     except Exception:
         pass
+    _retire_offer_copies(app, "offer_sheet_trade_alt", player_id)
     return {"ok": True, "accepted": bool(accept), "story": story}
 
 
@@ -2650,6 +2686,7 @@ def apply_offer_sheet_match(app, league, player_id, match: bool,
         msg.action_done = True
     except Exception:
         pass
+    _retire_offer_copies(app, "offer_sheet_match", player_id)
     return {"ok": True, "matched": match, "expired": expired, "story": story}
 
 
@@ -2767,11 +2804,16 @@ def _ovr(player) -> float:
 
 
 def _ai_backfill_roster(team, league, r, target: int = 21) -> None:
-    """Keep AI rosters whole after the UFA sweep.
+    """Keep AI rosters whole after the UFA sweep -- from within only.
 
-    1. Promote the best signed prospects (2-year ELC-ish deals for the
-       unsigned ones). 2. Sign cheap UFAs from the pool to 1-year deals.
-    Never spends more than the available cap room.
+    Promote the best own prospects (2-year ELC-ish deals for the
+    unsigned ones) toward `target`. The old second step signed cheap
+    UFAs out of the pool to 21 inside _start_offseason, before the
+    human GM's Jul 1: it drained the market (and re-sorted the
+    ~1,200-man pool by _market_value after every signing -- 262k
+    market_value calls in one rollover profile). Market signings
+    belong to the Jul 2 daily tick (floor/depth/emergency), with the
+    human in the market. Never spends more than the cap room.
     """
     roster = getattr(team, "roster", None)
     if roster is None:
@@ -2796,52 +2838,18 @@ def _ai_backfill_roster(team, league, r, target: int = 21) -> None:
         if c is None or int(getattr(c, "years_remaining", 0) or 0) <= 0:
             _sign_player(team, p, 825_000, 2, league=league, source='rfa:backfill')
         try:
-            getattr(team, "prospects").remove(p)
+            if _rl is not None:
+                _rl.remove_player_identity(
+                    getattr(team, "prospects"), p)
+            else:
+                getattr(team, "prospects").remove(p)
         except Exception:
             pass
-        if p not in roster:
+        if _rl is not None:
+            if not _rl.contains_player_identity(roster, p):
+                roster.append(p)
+        elif p not in roster:
             roster.append(p)
-    pool = getattr(league, "free_agents", []) or []
-    guard = 0
-    # The scarcity read depends only on (league, position group): cache it
-    # per position for this backfill so a deep scan doesn't recompute the
-    # whole market per player (perf cliff on big FA pools).
-    _scarc_cache: Dict[str, float] = {}
-    while len(roster) < target and pool and guard < 40:
-        guard += 1
-        # R1: never take a 51st contract.
-        if _rl is not None and not _rl.ai_can_sign_spc(team):
-            break
-        budget = _spending_budget(team, incoming=True)
-        if budget < LEAGUE_MIN_SALARY:
-            break  # nothing in the pool is affordable -- skip the scan
-        best = None
-        for p in sorted(pool, key=_market_value):
-            # Scarcity rides along: filling a hole at a thin position
-            # costs what the market demands (capped at cheap-depth money).
-            try:
-                _g = str(getattr(getattr(p, "primary_position", ""),
-                                 "value", "") or "")
-            except Exception:
-                _g = ""
-            if _g not in _scarc_cache:
-                _scarc_cache[_g] = _scarcity_mult(league, p)
-            ask = min(int(_market_value(p) * _scarc_cache[_g]),
-                      1_500_000)
-            if ask <= budget:
-                best = (p, ask)
-                break
-        if best is None:
-            break
-        p, ask = best
-        _sign_player(team, p, ask, 1, league=league, source='rfa:backfill')
-        try:
-            pool.remove(p)
-        except Exception:
-            pass
-        if p not in roster:
-            roster.append(p)
-
 
 def _is_two_way(player) -> bool:
     c = getattr(player, "contract", None)
@@ -2862,6 +2870,14 @@ def _ai_cap_compliance_sweep(team, league=None, app=None) -> int:
     league wire (claim scan / daily tick), not the team-list fallback;
     league=None keeps the bounded fallback for engine-only callers.
     """
+    if _is_user_team(team):  # PD-12/13: human-managed clubs exempt
+        return 0
+    try:
+        from game_classes import is_human_managed as _ihm
+        if _ihm(team):
+            return 0
+    except Exception:
+        pass
     try:
         from salary_cap_system import (gate_charge, effective_ceiling,
                                        player_aav,

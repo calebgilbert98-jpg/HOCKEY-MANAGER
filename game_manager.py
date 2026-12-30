@@ -1145,10 +1145,10 @@ class GameManager(MultiplayerMixin):
         self.morale_system_enabled = settings.get('morale_system', True)
         self.player_personalities_enabled = settings.get('player_personalities', True)
         self.media_pressure_enabled = settings.get('media_pressure', True)
-        # Display-only toggle (new-save advanced setting): Composite Ratings
-        # visibility on the player card. The sim always uses composites;
-        # this never touches logic.
-        self.show_composite_ratings = settings.get('show_composite_ratings', True)
+        # No composite ratings displayed anywhere (Caleb, 2026-12-30).
+        # The sim still uses composites internally; any legacy/hand-
+        # edited setting asking to show them is ignored.
+        self.show_composite_ratings = False
         
         # Media System Configuration
         media_engagement = settings.get('media_engagement', 'Standard')
@@ -2386,30 +2386,78 @@ NHL League Office""",
                 or self._cap_letter_is_goalie(by_name[a2])):
             return ("NHL Rule 6.1: a goaltender cannot wear a letter \u2014 "
                     "choose skaters for the As.")
+        # Voluntary-swap cooldown (captaincy_change.apply_letter_change
+        # enforces it again on write; surface it here so the picker
+        # shows the reason instead of a generic save failure).
+        try:
+            import captaincy_change as _cc
+            err = _cc.letter_change_error(
+                team, by_name[c], [by_name[a1], by_name[a2]],
+                getattr(self, "current_date", None),
+                season_started=self._captaincy_season_started(team))
+            if err:
+                return err
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
         return None
+
+    def _captaincy_season_started(self, team) -> bool:
+        """True once this club has played a regular-season game.
+
+        Standings are rebuilt 0-0-0 at season init and preseason never
+        touches them (same signal as the mandatory-window check);
+        team.games_played is the fallback. Display-free.
+        """
+        try:
+            if int(getattr(team, "games_played", 0) or 0) > 0:
+                return True
+            standings = getattr(getattr(self, "league", None),
+                                "standings", None) or {}
+            st = standings.get(getattr(team, "team_name", ""), None) or {}
+            gp = (int(st.get("W", 0) or 0) + int(st.get("L", 0) or 0)
+                  + int(st.get("OTL", 0) or 0))
+            return gp > 0
+        except Exception:
+            return False
 
     def _persist_captaincy_pick(self, team, captain_name,
                                 alt1_name, alt2_name):
         """Write a validated 1C+2A pick onto the roster's captaincy field,
-        the same by-name way the manual Set Captains tool does."""
+        the same by-name way the manual Set Captains tool does.
+
+        Goes through captaincy_change.apply_letter_change: a voluntary
+        mid-season swap is no longer free -- deposing a captain takes
+        the deposition fallout, losing a letter loses its tenure, and
+        the next voluntary change is cooldown-blocked (ValueError,
+        letters untouched). Preseason picks stay free.
+        """
         c = (captain_name or "").strip()
         a1 = (alt1_name or "").strip()
         a2 = (alt2_name or "").strip()
-        roster = list(getattr(team, "roster", None) or [])
-        for p in roster:
-            p.captaincy = None
-        for p in roster:
-            name = getattr(p, "full_name", "")
-            if name == c:
-                p.captaincy = "C"
-            elif name == a1 or name == a2:
-                p.captaincy = "A"
+        by_name = {}
+        for p in (getattr(team, "roster", None) or []):
+            by_name.setdefault(getattr(p, "full_name", ""), p)
+        import captaincy_change as _cc
+        report = _cc.apply_letter_change(
+            team, by_name.get(c),
+            [by_name[n] for n in (a1, a2) if n in by_name],
+            today=getattr(self, "current_date", None),
+            league=getattr(self, "league", None),
+            season_started=self._captaincy_season_started(team))
+        for line in (report.get("news") or []):
+            try:
+                self.news_log.append(
+                    {"date": getattr(self, "current_date", None),
+                     "story": line})
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
         # A human just chose these letters: never mistake them for
         # auto-repair later.
         try:
             team._captaincy_auto_assigned = False
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        return report
 
     def _opening_night_captaincy_check(self, team, user_team):
         """One club's captaincy step. Returns the new captain's name when
@@ -2778,8 +2826,8 @@ NHL League Office""",
             # move), the stuck player is REPORTED via a news item -- a
             # healed player may never sit on LTIR silently.
             try:
-                if not (hasattr(self, 'user_team')
-                        and team == self.user_team):
+                import game_classes as _gc_ir
+                if not _gc_ir.is_human_managed(team):
                     import ir_system as _irs
                     _ir_done = _irs.ai_manage_ir(
                         team, getattr(self, 'current_date', None))
@@ -2803,9 +2851,9 @@ NHL League Office""",
             for team in (getattr(self, 'league', None) and
                          getattr(self.league, 'teams', None) or []):
                 try:
+                    import game_classes as _gc_ir2
                     if (getattr(team, 'team_name', None) in _played
-                            or (hasattr(self, 'user_team')
-                                and team == self.user_team)):
+                            or _gc_ir2.is_human_managed(team)):
                         continue
                     import ir_system as _irs2
                     _ir_done2 = _irs2.ai_manage_ir(
@@ -3204,6 +3252,131 @@ NHL League Office""",
     # ------------------------------------------------------------------
     # -- Presser / team-talk / instruction (ported from Tk main.py;
     # native inbox called these on GameManager and silently failed) --
+    # ------------------------------------------------------------------
+    # Inbox one-shot guards (SP): the inbox screen hides buttons once a
+    # decision is spent, but the engine entry points below are also
+    # reached by the Assistant GM delegate, sim-to-date, stale/duplicate
+    # message copies and double-clicks. Every guard therefore reads the
+    # PERSISTED message state (action_done / action_data decided /
+    # answered / talk_chosen -- all EmailMessage dataclass fields saved
+    # via to_dict), never an in-memory set, so a save/reload cannot
+    # re-arm a spent decision. Resolving also syncs the spent state to
+    # duplicate copies of the same decision already sitting in the
+    # inbox, so a copy cannot re-fire it; a legitimately re-issued
+    # decision arriving later is a fresh message and stays live.
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _inbox_identity(message):
+        """Identity of the underlying decision, for duplicate sync."""
+        at = getattr(message, "action_type", None)
+        data = getattr(message, "action_data", None) or {}
+        if not isinstance(data, dict):
+            data = {}
+        cards = data.get("cards")
+        if isinstance(cards, list) and cards:
+            ident = ("cards", tuple(sorted(
+                str(c.get("player_id")) for c in cards
+                if isinstance(c, dict))))
+        elif isinstance(data.get("offers"), list) and data.get("offers"):
+            ident = ("offers", tuple(sorted(
+                str(o.get("staff_id")) for o in data["offers"]
+                if isinstance(o, dict))))
+        elif data.get("negotiation_id") is not None:
+            ident = ("negotiation", str(data.get("negotiation_id")))
+        elif at == "media_fine_response":
+            ident = ("fine", str(data.get("fine_name", "")),
+                     str(data.get("fine_team", "")),
+                     str(data.get("fine_date", ""))[:10])
+        elif data.get("player_id") is not None:
+            ident = ("player", str(data.get("player_id")),
+                     str(data.get("asking_price", "")),
+                     str(data.get("years", "")),
+                     str(data.get("award_aav", "")),
+                     str(data.get("aav", "")),
+                     str(data.get("offering_team_name", "")))
+        else:
+            ident = ("mail", str(getattr(message, "subject", "") or ""),
+                     str(data.get("game_date", "")))
+        return (at, ident)
+
+    def _inbox_copies(self, message):
+        """Duplicate copies of this decision in the user inbox."""
+        try:
+            inbox = getattr(getattr(self, "user_team", None),
+                            "inbox", None)
+            msgs = list(getattr(inbox, "messages", None) or [])
+        except Exception:
+            return []
+        key = self._inbox_identity(message)
+        return [m for m in msgs
+                if m is not message
+                and self._inbox_identity(m) == key]
+
+    def _sync_inbox_copies(self, message, mutate):
+        """Apply ``mutate(copy)`` to duplicate copies (best-effort)."""
+        for copy_msg in self._inbox_copies(message):
+            try:
+                mutate(copy_msg)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
+
+    def retire_inbox_duplicates(self, message):
+        """Mark duplicate copies of a resolved decision done."""
+        def _retire(copy_msg):
+            copy_msg.action_done = True
+        self._sync_inbox_copies(message, _retire)
+
+    def _claim_inbox_card(self, message, key, value, items_key,
+                          id_key):
+        """One-shot claim for a multi-card decision (RFA / buyout /
+        staff). Returns the message data dict when this card is still
+        live and has now been claimed (decided recorded + synced to
+        duplicate copies BEFORE any effect runs, so a crash/reload
+        mid-effect cannot re-arm it), or None when the card is already
+        decided, the message is done, or the id is not one of the
+        cards the message actually offered (the message is the
+        authorization -- it cannot decide anyone it did not name)."""
+        if getattr(message, "action_done", False):
+            return None
+        data = getattr(message, "action_data", None) or {}
+        if not isinstance(data, dict):
+            return None
+        items = data.get(items_key) or []
+        offered = {str(c.get(id_key)) for c in items
+                   if isinstance(c, dict)}
+        # A message carrying its card list (even an empty one -- the
+        # "no buyout candidates" mail) authorizes only named ids.
+        # Only a legacy message with no card list at all falls back
+        # to decided-only guarding.
+        if items_key in data and str(key) not in offered:
+            return None
+        decided = data.get("decided") or {}
+        if not isinstance(decided, dict):
+            decided = {}
+        if str(key) in decided:
+            return None
+        decided[str(key)] = value
+        data["decided"] = decided
+        message.action_data = data
+        if items and len(decided) >= len(items):
+            message.action_done = True
+
+        def _sync(copy_msg):
+            cdata = getattr(copy_msg, "action_data", None) or {}
+            if not isinstance(cdata, dict):
+                return
+            cdecided = cdata.get("decided") or {}
+            if not isinstance(cdecided, dict):
+                cdecided = {}
+            cdecided.setdefault(str(key), value)
+            cdata["decided"] = cdecided
+            copy_msg.action_data = cdata
+            citems = cdata.get(items_key) or []
+            if citems and len(cdecided) >= len(citems):
+                copy_msg.action_done = True
+        self._sync_inbox_copies(message, _sync)
+        return data
+
     def _career_apply_press_answers(self, answers, kind):
         if not answers:
             return
@@ -3212,9 +3385,13 @@ NHL League Office""",
         total_board = sum(a.get("board_effect", 0) or 0 for a in answers)
         total_fan = sum(a.get("fan_effect", 0) or 0 for a in answers)
         if total_morale and team is not None:
+            # Scale with the answers (+-1 each), capped: the old
+            # flat +-5 per call paid +5 roster morale per question
+            # when bundle answers applied one at a time.
+            _delta = max(-3, min(3, total_morale))
             for pl in (getattr(team, "roster", []) or []):
                 m = getattr(pl, "morale", 70) or 70
-                pl.morale = max(1, min(100, m + (5 if total_morale > 0 else -5)))
+                pl.morale = max(1, min(100, m + _delta))
         if total_board:
             fn = getattr(getattr(getattr(self, "career", None), "board", None),
                          "apply_press_board_effect", None)
@@ -3268,31 +3445,80 @@ NHL League Office""",
     def _answer_bundle_presser(self, message, q_index, ans_index):
         try:
             data = message.action_data or {}
+            # One-shot: an answered (or skipped) question never applies
+            # its morale/board/fan effects twice.
+            answered = data.get("presser_answered") or []
+            if data.get("presser_skipped") or (
+                    0 <= q_index < len(answered) and answered[q_index]):
+                reactions = data.get("presser_reactions") or {}
+                return str(reactions.get(q_index,
+                                         reactions.get(str(q_index), ""))
+                           or "")
             ans = data["presser"][q_index]["answers"][ans_index]
+            # Claim before applying: persisted answered state is the
+            # guard, so it must land even if the effect path raises.
+            while len(answered) <= q_index:
+                answered.append(False)
+            answered[q_index] = True
+            data["presser_answered"] = answered
+            message.action_data = data
             routed = self._presser_route_mp(ans, "pre-match", message,
                                         q_index, ans_index)
             if not routed:
                 self._career_apply_press_answers([ans], "pre-match")
-            answered = data.get("presser_answered") or []
-            if 0 <= q_index < len(answered):
-                answered[q_index] = True
             reaction = ans.get("reaction", "")
             data.setdefault("presser_reactions", {})[q_index] = reaction
+            message.action_data = data
+            self._sync_presser_copies(message, "presser_answered",
+                                      "presser_reactions")
             return reaction or ("Answer sent -- host applies it."
                                 if routed else "")
         except Exception as e:
             print(f"Bundle presser answer error (non-fatal): {e}")
             return ""
 
+    def _sync_presser_copies(self, message, answered_key, reactions_key):
+        """Sync answered/reaction state to duplicate presser copies."""
+        data = getattr(message, "action_data", None) or {}
+
+        def _sync(copy_msg):
+            cdata = getattr(copy_msg, "action_data", None) or {}
+            if not isinstance(cdata, dict):
+                return
+            cans = list(cdata.get(answered_key) or [])
+            for i, done in enumerate(data.get(answered_key) or []):
+                while len(cans) <= i:
+                    cans.append(False)
+                if done:
+                    cans[i] = True
+            cdata[answered_key] = cans
+            creact = cdata.get(reactions_key) or {}
+            for k, v in (data.get(reactions_key) or {}).items():
+                creact.setdefault(k, v)
+            cdata[reactions_key] = creact
+            if data.get("presser_skipped"):
+                cdata["presser_skipped"] = True
+            copy_msg.action_data = cdata
+        self._sync_inbox_copies(message, _sync)
+
     def _skip_bundle_presser(self, message):
         try:
             data = message.action_data or {}
             message.action_data = data
+            if data.get("presser_skipped"):
+                return
             questions = data.get("presser") or []
+            answered = data.get("presser_answered") or []
+            if questions and len(answered) >= len(questions) \
+                    and all(answered):
+                return  # already answered in full: nothing to skip
             data["presser_answered"] = [True] * len(questions)
             data["presser_skipped"] = True
             data.setdefault("presser_reactions", {})[-1] = (
                 "No comment -- the GM had nothing for the press today.")
+            message.action_data = data
+            self._sync_presser_copies(message, "presser_answered",
+                                      "presser_reactions")
         except Exception as e:
             print(f"Bundle presser skip error (non-fatal): {e}")
 
@@ -3336,6 +3562,10 @@ NHL League Office""",
     def _answer_bundle_team_talk(self, message, opt_index):
         try:
             data = message.action_data or {}
+            # One-shot: the talk (morale + sim boost) fires once; a
+            # repeat returns the stored reaction, never re-applies.
+            if data.get("talk_chosen") is not None:
+                return str(data.get("talk_reaction", "") or "")
             opt = data["talk_options"][opt_index]
             try:
                 if self._mp_client_mode():
@@ -3347,44 +3577,88 @@ NHL League Office""",
                         data["talk_chosen"] = opt_index
                         data["talk_boost"] = 1.0
                         data["talk_reaction"] = "Talk sent -- host applies it."
+                        message.action_data = data
+                        self._sync_bundle_choice_copies(message)
                         return data["talk_reaction"]
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
+            # Claim before applying (persisted guard state first).
+            data["talk_chosen"] = opt_index
+            message.action_data = data
             reaction, boost = manager_career.apply_team_talk(
                 self.user_team, opt, data.get("talk_context") or {})
-            data["talk_chosen"] = opt_index
             data["talk_boost"] = float(boost)
             data["talk_reaction"] = reaction
+            message.action_data = data
+            self._sync_bundle_choice_copies(message)
             return reaction
         except Exception as e:
             print(f"Bundle team talk error (non-fatal): {e}")
             return ""
 
+    def _sync_bundle_choice_copies(self, message):
+        """Sync talk/instruction choices to duplicate bundle copies."""
+        data = getattr(message, "action_data", None) or {}
+
+        def _sync(copy_msg):
+            cdata = getattr(copy_msg, "action_data", None) or {}
+            if not isinstance(cdata, dict):
+                return
+            for k in ("talk_chosen", "talk_boost", "talk_reaction",
+                      "instruction_chosen"):
+                if data.get(k) is not None and cdata.get(k) is None:
+                    cdata[k] = data[k]
+            copy_msg.action_data = cdata
+        self._sync_inbox_copies(message, _sync)
+
     def _answer_bundle_instruction(self, message, opt_id):
         try:
             data = message.action_data or {}
+            # One-shot: the bench's instruction is set once, not
+            # swapped after the fact through a stale copy.
+            if data.get("instruction_chosen") is not None:
+                return
             valid = {o.get("id") for o in (data.get("instruction_options")
                                            or [])}
-            data["instruction_chosen"] = opt_id if opt_id in valid else None
+            if opt_id in valid:
+                data["instruction_chosen"] = opt_id
+                message.action_data = data
+                self._sync_bundle_choice_copies(message)
         except Exception as e:
             print(f"Bundle instruction error (non-fatal): {e}")
 
     def _answer_postmatch_presser(self, message, q_index, ans_index):
         try:
             data = message.action_data or {}
+            # One-shot per question (persisted answered/action_done).
+            answered = data.get("answered") or []
+            if getattr(message, "action_done", False) or (
+                    0 <= q_index < len(answered) and answered[q_index]):
+                reactions = data.get("reactions") or {}
+                return str(reactions.get(q_index,
+                                         reactions.get(str(q_index), ""))
+                           or "")
             ans = data["questions"][q_index]["answers"][ans_index]
             kind = str(data.get("kind", "post-match"))
+            # Claim before applying.
+            while len(answered) <= q_index:
+                answered.append(False)
+            answered[q_index] = True
+            data["answered"] = answered
+            if len(answered) >= len(data.get("questions") or []) \
+                    and all(answered):
+                message.action_done = True
+            message.action_data = data
             routed = self._presser_route_mp(ans, kind, message,
                                         q_index, ans_index)
             if not routed:
                 self._career_apply_press_answers([ans], kind)
-            answered = data.get("answered") or []
-            if 0 <= q_index < len(answered):
-                answered[q_index] = True
-            if answered and all(answered):
-                message.action_done = True
             reaction = ans.get("reaction", "")
             data.setdefault("reactions", {})[q_index] = reaction
+            message.action_data = data
+            self._sync_presser_copies(message, "answered", "reactions")
+            if getattr(message, "action_done", False):
+                self.retire_inbox_duplicates(message)
             return reaction or ("Answer sent -- host applies it."
                                 if routed else "")
         except Exception as e:
@@ -3581,6 +3855,13 @@ NHL League Office""",
         if getattr(claiming_team, "team_name", "") == \
                 getattr(player, "team_name", ""):
             return False
+        # Injured/IR/LTIR players cannot be claimed (placement is
+        # blocked everywhere now; a legacy wire entry must not become
+        # a cheap LTIR-relief stash for the claimant).
+        if bool(getattr(player, "is_injured", False)) or str(
+                getattr(player, "ir_status", "None") or "None") \
+                in ("IR", "LTIR"):
+            return False
         original_team = next(
             (t for t in self.league.teams
              if t.team_name == player.team_name), None)
@@ -3700,13 +3981,47 @@ NHL League Office""",
         # Reset waiver status
         player.on_waivers = False
         player.waiver_days = 0
+        # Claim-and-flip guard: a claimed player cannot be traded by
+        # the claiming club for the rest of the season (real CBA:
+        # not without first offering him to the other claimants --
+        # the game tracks no losing AI claims, so the season block
+        # is the enforceable form; trade_engine.trade_vetoes reads
+        # this stamp like the offer-sheet-match no-trade year).
+        try:
+            _season = int(getattr(self.league, "season_year", 0) or 0)
+        except Exception:
+            _season = 0
+        try:
+            player.waiver_claimed_from = getattr(
+                original_team, "team_name", "") or ""
+            player.waiver_claimed_season = _season
+            player.waiver_claim_no_trade_until = _season + 1
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
 
         # Add to news log
         self.add_news(f"{player.full_name} claimed off waivers by {claiming_team.team_name}.")
         return True
 
+    def decline_contract_counter(self, message):
+        """Inbox action: walk away from the agent's counter-offer.
+
+        Engine-side (not just a UI flag flip) so duplicate copies of
+        the counter retire too and a stale copy cannot later accept a
+        counter the GM already walked away from. One-shot: returns
+        False when the decision was already spent."""
+        if getattr(message, "action_done", False):
+            return False
+        message.action_done = True
+        self.retire_inbox_duplicates(message)
+        return True
+
     def accept_contract_counter(self, message):
         """Inbox action: accept the agent's counter-offer as-is."""
+        # One-shot: a spent counter (accepted, walked away from, or
+        # league-rejected) never signs again.
+        if getattr(message, "action_done", False):
+            return False
         data = message.action_data or {}
         # MP: route to host instead of mutating the snapshot.
         if self._mp_client_mode():
@@ -3718,10 +4033,12 @@ NHL League Office""",
                     "years": data.get("years", 1),
             }):
                 message.action_done = True
+                self.retire_inbox_duplicates(message)
                 return True
         person = self._find_inbox_player(data)
         if person is None:
             message.action_done = True
+            self.retire_inbox_duplicates(message)
             return False
         asking = data.get("asking_price", 0)
         years = data.get("years", 1)
@@ -3743,7 +4060,12 @@ NHL League Office""",
                     f"Illegal terms can't be filed -- his camp will need to come back "
                     f"with a compliant number."))
             message.action_done = True
+            self.retire_inbox_duplicates(message)
             return False
+        # Claim the decision before any signing effect: persisted
+        # action_done is the one-shot guard, duplicates retire now.
+        message.action_done = True
+        self.retire_inbox_duplicates(message)
         # The clause the user offered travels with the counter: re-stage it
         # so the signed deal carries the protection, then clear (single-use).
         person.offered_clause_kind = data.get("clause_kind", "none") or "none"
@@ -3769,7 +4091,6 @@ NHL League Office""",
                         self, person, asking, years,
                         int(_cons.get("days_left", 4) or 4))
                     self._clear_offered_clause(person)
-                    message.action_done = True
                     return True
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
@@ -3782,7 +4103,6 @@ NHL League Office""",
                                     clause_list_size=
                                     person.offered_clause_list_size)
         self._clear_offered_clause(person)
-        message.action_done = True
         return True
 
     def add_news(self, story):
@@ -3818,6 +4138,10 @@ NHL League Office""",
 
     def apply_arbitration_walkaway_decision(self, message, walk_away):
         """Inbox action: walk away from an arbitration award (48h window)."""
+        # One-shot: accept-then-walk (or walk-then-accept) through a
+        # stale copy must not flip a spent award decision.
+        if getattr(message, "action_done", False):
+            return False
         # MP: route to the host (authoritative).
         if self._mp_client_mode():
             from mp_routes import _mp_route as _route
@@ -3825,6 +4149,7 @@ NHL League Office""",
                     "message_id": str(getattr(message, "id", "")),
                     "walk_away": bool(walk_away)}):
                 message.action_done = True
+                self.retire_inbox_duplicates(message)
                 return True
             return False
         import rfa_system as _rfa
@@ -3832,6 +4157,9 @@ NHL League Office""",
         aav = int(data.get("award_aav", 0) or 0)
         term = int(data.get("term_years", 1) or 1)
         player_id = data.get("player_id")
+        # Claim before any effect (persisted guard state first).
+        message.action_done = True
+        self.retire_inbox_duplicates(message)
         if not walk_away:
             # Accept: sign at the awarded terms.
             person = self._find_inbox_player(data)
@@ -3842,8 +4170,6 @@ NHL League Office""",
                     c.years_remaining = term
         res = _rfa.apply_walk_away(
             self, self.league, self.user_team, player_id, bool(walk_away))
-        if res.get("ok"):
-            message.action_done = True
         try:
             self.update_all_views()
         except Exception:
@@ -3857,19 +4183,22 @@ NHL League Office""",
         like the RFA actions -- this does NOT re-check the calendar gate
         in transaction_windows (the user may resolve it after July 1).
         """
+        # One-shot per card, claimed (persisted) before any effect:
+        # keep-then-buyout and buyout-then-keep flips are spent, and
+        # the message only authorizes players it actually flagged.
+        data = self._claim_inbox_card(message, player_id, bool(buyout),
+                                      "cards", "player_id")
+        if data is None:
+            return False
         # MP: route to host (buyout_player protocol action exists).
         if self._mp_client_mode():
             from mp_routes import _mp_route as _route
-            _data = getattr(message, "action_data", None) or {}
-            _person = self._find_inbox_player(_data)
             if _route(self, "buyout_player", {
-                    "player_id": str(getattr(_person, "id", "")),
+                    "player_id": str(player_id),
                     "message_id": str(getattr(message, "id", "")),
             }):
-                message.action_done = True
                 return True
         import buyout_window as _bw
-        data = message.action_data or {}
         ok = False
         if buyout:
             person = self._find_inbox_player({"player_id": player_id})
@@ -3905,13 +4234,6 @@ NHL League Office""",
                 ok = False
         else:
             ok = True  # "Keep" is always a valid decision
-        decided = data.get("decided", {}) or {}
-        decided[str(player_id)] = bool(buyout)
-        data["decided"] = decided
-        message.action_data = data
-        cards = data.get("cards", []) or []
-        if len(decided) >= len(cards):
-            message.action_done = True
         try:
             self.update_all_views()
         except Exception:
@@ -3920,6 +4242,11 @@ NHL League Office""",
 
     def apply_offer_sheet_match_decision(self, message, match):
         """Inbox action: match an offer sheet or take the pick compensation."""
+        # One-shot: a spent sheet never re-executes. Not claimed
+        # before the effect -- a cap-refused match deliberately
+        # leaves the decision open so the GM can take the picks.
+        if getattr(message, "action_done", False):
+            return False
         # MP: route to the host (authoritative).
         if self._mp_client_mode():
             from mp_routes import _mp_route as _route
@@ -3927,6 +4254,7 @@ NHL League Office""",
                     "message_id": str(getattr(message, "id", "")),
                     "match": bool(match)}):
                 message.action_done = True
+                self.retire_inbox_duplicates(message)
                 return True
             return False
         import rfa_system as _rfa
@@ -3935,6 +4263,7 @@ NHL League Office""",
             self, self.league, data.get("player_id"), bool(match))
         if res.get("ok"):
             message.action_done = True
+            self.retire_inbox_duplicates(message)
         try:
             self.update_all_views()
         except Exception:
@@ -3944,6 +4273,8 @@ NHL League Office""",
     def apply_offer_sheet_trade_alt_decision(self, message, accept):
         """Inbox action: accept the sign-and-trade package or take the
         pick compensation on a declined offer sheet."""
+        if getattr(message, "action_done", False):
+            return False
         # MP: route to the host (authoritative).
         if self._mp_client_mode():
             from mp_routes import _mp_route as _route
@@ -3951,6 +4282,7 @@ NHL League Office""",
                     "message_id": str(getattr(message, "id", "")),
                     "accept": bool(accept)}):
                 message.action_done = True
+                self.retire_inbox_duplicates(message)
                 return True
             return False
         import rfa_system as _rfa
@@ -3959,6 +4291,7 @@ NHL League Office""",
             self, self.league, data.get("player_id"), bool(accept))
         if res.get("ok"):
             message.action_done = True
+            self.retire_inbox_duplicates(message)
         try:
             self.update_all_views()
         except Exception:
@@ -3967,6 +4300,12 @@ NHL League Office""",
 
     def apply_rfa_qualifying_decision(self, message, player_id, qualify):
         """Inbox action: extend or decline a qualifying offer for one RFA."""
+        # One-shot per card, claimed (persisted) before any effect:
+        # qualify/non-tender flips and repeat July-mechanics rolls
+        # (offer-sheet / arbitration) through a stale copy are spent.
+        if self._claim_inbox_card(message, player_id, bool(qualify),
+                                  "cards", "player_id") is None:
+            return False
         # MP: route to the host (authoritative); the host marks the
         # canonical message done so the sync retires the buttons.
         if self._mp_client_mode():
@@ -3975,27 +4314,11 @@ NHL League Office""",
                     "message_id": str(getattr(message, "id", "")),
                     "player_id": str(player_id),
                     "qualify": bool(qualify)}):
-                data = message.action_data or {}
-                decided = data.get("decided", {}) or {}
-                decided[str(player_id)] = bool(qualify)
-                data["decided"] = decided
-                message.action_data = data
-                cards = data.get("cards", []) or []
-                if len(decided) >= len(cards):
-                    message.action_done = True
                 return True
             return False
         import rfa_system as _rfa
-        data = message.action_data or {}
         res = _rfa.apply_qualifying_decision(
             self, self.league, self.user_team, player_id, bool(qualify))
-        decided = data.get("decided", {}) or {}
-        decided[str(player_id)] = bool(qualify)
-        data["decided"] = decided
-        message.action_data = data
-        cards = data.get("cards", []) or []
-        if len(decided) >= len(cards):
-            message.action_done = True
         try:
             self.update_all_views()
         except Exception:
@@ -4010,6 +4333,11 @@ NHL League Office""",
         is never caught short mid-decision; a walked head coach triggers
         the in-house promote fallback, exactly like the automatic path.
         """
+        # One-shot per offer, claimed (persisted) before any effect:
+        # a repeat cannot flip re-sign/walk or rewrite the record.
+        if self._claim_inbox_card(message, staff_id, years,
+                                  "offers", "staff_id") is None:
+            return False
         # MP: route to the host (authoritative).
         if self._mp_client_mode():
             from mp_routes import _mp_route as _route
@@ -4017,30 +4345,14 @@ NHL League Office""",
                     "message_id": str(getattr(message, "id", "")),
                     "staff_id": str(staff_id),
                     "years": years}):
-                data = message.action_data or {}
-                decided = data.get("decided", {}) or {}
-                decided[str(staff_id)] = years
-                data["decided"] = decided
-                message.action_data = data
-                offers = data.get("offers", []) or []
-                if len(decided) >= len(offers):
-                    message.action_done = True
                 return True
             return False
         import staff_renewals as _sr
-        data = message.action_data or {}
         try:
             ok, lines = _sr.apply_renewal_decision(
                 self.league, staff_id, years)
         except Exception:
             ok, lines = False, []
-        decided = data.get("decided", {}) or {}
-        decided[str(staff_id)] = years
-        data["decided"] = decided
-        message.action_data = data
-        offers = data.get("offers", []) or []
-        if len(decided) >= len(offers):
-            message.action_done = True
         for _ln in lines or []:
             try:
                 _emo = "✍️ " if years else "🚶 "
@@ -4805,7 +5117,18 @@ NHL League Office""",
         ensure, invariant gate, game-day autosave. All loud, none
         raise into GUI."""
         _date_before = getattr(self, 'current_date', None)
-        result = self._simulate_day_impl()
+        # Stamp the advancing thread so save/load from another thread
+        # (UI after X-closing the progress dialog) refuse instead of
+        # serializing/swapping half-advanced state. Re-entrant bulk
+        # sims nest on the same thread: count, don't clear early.
+        import threading as _threading_adv
+        _prev_adv_tid = getattr(self, '_advance_thread_id', None)
+        self._advance_thread_id = _threading_adv.get_ident()
+        try:
+            result = self._simulate_day_impl()
+        except Exception:
+            self._advance_thread_id = _prev_adv_tid
+            raise
         try:
             import revolutionary_systems as _rev
             _rev.ensure_state(getattr(self, 'league', None))
@@ -4881,6 +5204,46 @@ NHL League Office""",
                                 phase=_phase)
                 except Exception as _ce:
                     print(f"end-of-day compliance failed: {_ce}")
+            # Offseason: dress/floor findings are phase-soft WARNs,
+            # so the error-triggered daily_compliance above never
+            # fires in June-August -- and daily_compliance must not
+            # run on Jul 1 anyway (its floor/depth signings preempt
+            # the human GM's market). But the pipeline tick above
+            # runs AFTER rollover_roster_fill: its callups supersede
+            # emergency fillers (filler_unneeded) and merit-swap
+            # demotions strand lineup slots (lineup_not_on_roster /
+            # dress_short), with nobody left to repair them that
+            # day (v92 rollover 16/47 warnings vs prior 0/4). Run
+            # the no-market-signing repair sweep instead, then
+            # re-check. under_floor is deliberately not repaired:
+            # deferred to the Jul 2 daily tick by design.
+            _repair_codes = {"dress_short_uncoverable",
+                             "dress_short_recallable",
+                             "filler_unneeded",
+                             "lineup_not_on_roster", "fa_pool_over"}
+            if _phase == 'offseason' and any(
+                    _v.get('code') in _repair_codes
+                    for _v in _res.get('violations', [])):
+                try:
+                    _nhl = [t for t in (
+                        getattr(getattr(self, 'league', None),
+                                'teams', None) or [])
+                        if getattr(t, 'league_name',
+                                   'National Hockey League')
+                        == 'National Hockey League']
+                    _aim = getattr(self, 'ai_manager', None)
+                    if _aim is not None and hasattr(
+                            _aim, 'offseason_roster_repair'):
+                        _aim.offseason_roster_repair(
+                            _nhl, getattr(self, 'league', None),
+                            getattr(self, 'current_date', None))
+                        _res = _chk(
+                            getattr(self, 'league', None),
+                            on_date=getattr(
+                                self, 'current_date', None),
+                            phase=_phase)
+                except Exception as _ce:
+                    print(f"offseason roster repair failed: {_ce}")
             self._last_invariant_result = _res
             for _v in (_res.get('violations', [])
                        if isinstance(_res, dict) else []):
@@ -4904,6 +5267,7 @@ NHL League Office""",
                     _sm.autosave_game_day(_date_after)
         except Exception as _ae:
             print(f"game-day autosave hook failed: {_ae}")
+        self._advance_thread_id = _prev_adv_tid
         return result
 
     def _simulate_day_impl(self):
@@ -6503,8 +6867,9 @@ NHL League Office""",
                 _league = getattr(self, "league", None)
                 _utm2 = getattr(self, "user_team", None)
                 if _league is not None:
+                    import game_classes as _gc_safe
                     for _team in (getattr(_league, "teams", None) or []):
-                        if _team is _utm2:
+                        if _team is _utm2 or _gc_safe.is_human_managed(_team):
                             continue
                         try:
                             _roster = getattr(_team, "roster", None) or []
@@ -10123,17 +10488,29 @@ NHL League Office""",
                            if getattr(p, 'primary_position', None)
                            and p.primary_position.name == "GOALIE"
                            and _elig(p)]
+                # Designated G1 is credited -- no +3 OVR override.
+                # The old "healthy clear #1 reclaims" rule credited
+                # saves/decisions to a goalie who never played when
+                # the GM designated a weaker starter (the engines
+                # dressed G1; the ledger dressed the best).  Any
+                # spelling, any primary position (skater in net is
+                # the designation), hard eligibility only.
+                try:
+                    from position_training import designated_goalie as _dg
+                    _g1 = _dg(getattr(team, 'lineup', None))
+                except Exception:
+                    _g1 = None
+                if _g1 is not None:
+                    _g1 = next((p for p in team.roster
+                                if getattr(p, 'id', None)
+                                == getattr(_g1, 'id', None)), None)
+                    if _g1 is not None and _elig(_g1) \
+                            and not getattr(_g1, 'on_waivers', False) \
+                            and not getattr(_g1, 'season_ineligible',
+                                            False):
+                        return _g1
                 if not goalies:
                     return None
-                _g1 = (getattr(team, 'lineup', None) or {}).get('G1') \
-                    if isinstance(getattr(team, 'lineup', None), dict) else None
-                if _g1 is not None and _g1 in goalies:
-                    # Healthy clear #1 reclaims from a stand-in G1.
-                    _best = max(goalies, key=lambda p: p.overall_rating())
-                    if _best is not _g1 and _best.overall_rating() \
-                            >= _g1.overall_rating() + 3:
-                        return _best
-                    return _g1
                 return max(goalies, key=lambda p: p.overall_rating())
 
             home_goalie = get_starting_goalie(home_team)
@@ -11458,10 +11835,15 @@ NHL League Office""",
             # 2027-07-01: 156 stale lineup slots, 109 unavailable, 19
             # dress-short, 14 under floor). This flow jumps straight
             # to Jul 1 and returns, so the day's daily_compliance
-            # never runs and the league landed illegal until Jul 2.
-            # Fill AI clubs to dressable + floor and rebuild every
-            # club's lines from its final signed roster NOW; human
-            # clubs get lines only (signings stay their call).
+            # never runs. AI clubs are made dressable NOW from
+            # within (recalls/waivers/loans/fillers) and every
+            # club's lines rebuilt -- but NO market signings inside
+            # the rollover: emergency/floor/depth instant signings
+            # here drained the FA pool before the human GM's Jul 1
+            # (149 pre-existing FAs signed, best remaining 81).
+            # Floor/depth signings heal on the Jul 2 daily tick,
+            # with the human in the market; human clubs get lines
+            # only (signings stay their call).
             try:
                 _nhl_roll = [t for t in (getattr(self.league, "teams", None)
                                          or [])
@@ -11473,12 +11855,13 @@ NHL League Office""",
                     getattr(self.league, "free_agents", []),
                     date(self.league.season_year, 7, 1),
                     league=self.league, app=self)
-                if _roll.get("signings") or _roll.get("floor_signings"):
+                if _roll.get("floor_deferred"):
                     self.add_news(
-                        "July 1 roster fill: AI clubs signed "
-                        f"{_roll['signings'] + _roll['floor_signings']} "
-                        "player(s) to dress legal lineups and reach "
-                        "the salary floor; lines rebuilt league-wide.")
+                        "July 1: free agency opens with "
+                        f"{len(_roll['floor_deferred'])} AI club(s) "
+                        "under the salary floor -- they will sign "
+                        "back up as the market moves; lines rebuilt "
+                        "league-wide.")
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
 
@@ -11938,6 +12321,56 @@ NHL League Office""",
             # fully elapsed. No same-day claims for fresh placements.
             if player.waiver_days > 0:
                 continue
+            # PD-13: wire placement inherited from prior AI GM on a
+            # now human-claimed club is cancelled -- guest must not lose
+            # players before their first decision. Deliberate human
+            # placements (stamped) process normally.
+            try:
+                import game_classes as _gc_wi
+                _orig = next((t for t in self.league.teams
+                              if t.team_name == player.team_name), None)
+                if (_orig is not None and _gc_wi.is_human_managed(_orig)
+                        and not getattr(player, 'waiver_placed_by_human', False)):
+                    player.on_waivers = False; player.waiver_days = 0
+                    if player in (_orig.ahl_roster or []):
+                        _orig.ahl_roster.remove(player)
+                    if player not in (_orig.roster or []):
+                        _orig.roster.append(player)
+                    self.add_news(f"{player.full_name}'s waiver placement "
+                                  f"cancelled -- {_orig.team_name} is now "
+                                  f"human-managed.")
+                    continue
+            except Exception:
+                _log.debug('suppressed exception', exc_info=True)
+
+            # Injured/IR/LTIR wire entries are void: placement is
+            # blocked, so this is a legacy/corrupt entry. Cancel the
+            # waiver and return him to his club's NHL roster (where
+            # IR/LTIR relief accounting lives) -- never claimable,
+            # never buried to the AHL while hurt.
+            if bool(getattr(player, "is_injured", False)) or str(
+                    getattr(player, "ir_status", "None") or "None") \
+                    in ("IR", "LTIR"):
+                player.on_waivers = False
+                player.waiver_days = 0
+                try:
+                    player.user_claim_pending = False
+                    player.mp_claim_teams = []
+                except Exception:
+                    _log.debug("suppressed exception", exc_info=True)
+                _orig = next((t for t in self.league.teams
+                              if t.team_name == player.team_name), None)
+                if _orig is not None:
+                    for _attr in ("ahl_roster", "prospects"):
+                        _lst = getattr(_orig, _attr, None)
+                        if isinstance(_lst, list) and player in _lst:
+                            _lst.remove(player)
+                    if player not in _orig.roster:
+                        _orig.roster.append(player)
+                self.add_news(
+                    f"{player.full_name}'s waiver placement was "
+                    f"voided (injured players cannot be waived).")
+                continue
 
             # Clock elapsed: process possible claims
             # Determine claiming team (if any)
@@ -12017,6 +12450,24 @@ NHL League Office""",
                         and _rl_w.perceived_overall(player, team)
                         >= _rl_w._overall(_worst) + 3
                         and _headroom(team) + _relief >= _sal)
+                    # A merit claim into a full roster must have a
+                    # demotable body to send back down (the post-claim
+                    # loop excludes injured/IR/NMC); without one the
+                    # claim stranded the club at 24 active.
+                    if _merit_claim and \
+                            _rl_w.active_roster_count(team) >= 23:
+                        _merit_claim = any(
+                            q is not player
+                            and _rl_w.has_active_contract(q)
+                            and not _rl_w.is_emergency_filler(q)
+                            and not getattr(q, "on_waivers", False)
+                            and not getattr(q, "is_injured", False)
+                            and str(getattr(q, "ir_status", "None")
+                                    or "None") not in ("IR", "LTIR")
+                            and not bool(getattr(
+                                getattr(q, "contract", None),
+                                "no_movement_clause", False))
+                            for q in (team.roster or []))
                 except Exception:
                     _merit_claim = False
                 if _merit_claim:
@@ -12137,6 +12588,15 @@ NHL League Office""",
 
                 # Mark as claimed
                 claimed_players.append(player)
+                # Priority is spent immediately, within this pass too:
+                # teams_by_ranking was computed once, so without this
+                # the top-priority club swept every wire player in a
+                # single Mon/Thu run before note_waiver_claim's
+                # demotion ever took effect (async MP already spends
+                # priority per claim in-round).
+                if claiming_team in teams_by_ranking:
+                    teams_by_ranking.remove(claiming_team)
+                    teams_by_ranking.append(claiming_team)
             else:
                 # Player cleared waivers
                 player.waiver_days = 0
@@ -16047,36 +16507,94 @@ NHL League Office""",
 
 
     def _select_starting_goalie(self, team):
-        """Pick tonight's starting goalie with realistic rotation.
+        """Pick tonight's starting goalie: G1 designation first.
 
-        Starters play ~75-80% of games; the backup's chance grows the longer
-        the starter's consecutive-starts streak runs (covers back-to-backs).
-        Injured or suspended goalies never dress.
+        Beta hunt: this used to ignore team.lineup entirely -- best
+        overall started, second-best rotated in at random -- so a
+        designated G1 (development starter, tandem choice, weaker
+        veteran the GM trusts) never started a bulk game, while
+        GameSim/spatial started him every night.  Now:
+          * designated G1 is the starter and G2 the backup, in any
+            lineup spelling, even when a scratch out-rates them;
+          * GM-held lines (line_control == 'gm'): G1 starts, full
+            stop (same law GameSim/spatial apply), unless he is
+            hard-ineligible, when G2 then best eligible covers;
+          * coach/AI lines: sane rotation -- backup share grows
+            with the starter's consecutive-starts streak and with
+            worn condition (back-to-back cover), shrinks when the
+            backup is the worn one;
+          * injured/IR/LTIR/suspended/season-ineligible/waiver-wire
+            goalies never dress; a skater designated G1 is the
+            GM's choice and starts (at the OOP rate in the engines).
+        No designation: legacy best-starter/second-best rotation.
         """
         import random
+
+        def _eligible(q):
+            return (q is not None
+                    and not getattr(q, 'is_injured', False)
+                    and not (getattr(q, 'suspension_games_remaining', 0)
+                             or 0)
+                    and not getattr(q, 'season_ineligible', False)
+                    and not getattr(q, 'on_waivers', False)
+                    and str(getattr(q, 'ir_status', 'None') or 'None')
+                    not in ('IR', 'LTIR'))
+
+        roster = list(getattr(team, 'roster', None) or [])
+        by_id = {getattr(q, 'id', None): q for q in roster}
         goalies = sorted(
-            [p for p in team.roster
-             if p.primary_position.name == 'GOALIE'
-             and not getattr(p, 'is_injured', False)
-             and not (getattr(p, 'suspension_games_remaining', 0)
-                      or 0)],
-            key=lambda p: p.overall_rating(), reverse=True)
-        if not goalies:
+            [q for q in roster
+             if getattr(getattr(q, 'primary_position', None), 'name', '')
+             == 'GOALIE' and _eligible(q)],
+            key=lambda q: q.overall_rating(), reverse=True)
+        designated = {}
+        try:
+            from position_training import canonical_lineup_slots
+            _slots = canonical_lineup_slots(
+                getattr(team, 'lineup', None))
+            for _slot in ('G1', 'G2'):
+                _q = _slots.get(_slot)
+                _q = by_id.get(getattr(_q, 'id', None)) if _q else None
+                if _q is not None and _eligible(_q):
+                    designated[_slot] = _q
+        except Exception:
+            designated = {}
+        starter = designated.get('G1') or (goalies[0] if goalies else None)
+        if starter is None:
             return None
-        if len(goalies) == 1:
-            return goalies[0]
+        backup = designated.get('G2')
+        if backup is None or backup is starter:
+            backup = next((q for q in goalies if q is not starter), None)
+        if backup is None:
+            return starter
+        if str(getattr(team, 'line_control', 'coach') or 'coach') == 'gm':
+            return starter
         if not hasattr(self, '_goalie_tracker'):
             self._goalie_tracker = {}
-        track = self._goalie_tracker.setdefault(team.team_name, {'last': None, 'consec': 0})
-        starter, backup = goalies[0], goalies[1]
+        track = self._goalie_tracker.setdefault(
+            team.team_name, {'last': None, 'consec': 0})
         # Backup probability grows with the starter's streak
+        # (covers back-to-backs) and worn condition.
         p_backup = 0.08 + 0.15 * track['consec']
+        try:
+            _cond = float(getattr(starter, 'condition', 100.0) or 100.0)
+            _bcond = float(getattr(backup, 'condition', 100.0) or 100.0)
+            if _cond < 55:
+                p_backup += 0.35
+            elif _cond < 70:
+                p_backup += 0.15
+            if _bcond < _cond - 20:
+                p_backup -= 0.10
+        except Exception:
+            pass
+        p_backup = max(0.02, min(0.85, p_backup))
         if track['last'] == starter.id and random.random() < p_backup:
             pick = backup
         else:
             pick = starter
         if pick.id == starter.id:
-            track['consec'] = track['consec'] + 1 if track['last'] == starter.id else 1
+            track['consec'] = (track['consec'] + 1
+                               if track['last'] == starter.id else 1)
         else:
             track['consec'] = 0
         track['last'] = pick.id

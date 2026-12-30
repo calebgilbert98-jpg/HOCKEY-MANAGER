@@ -406,6 +406,11 @@ ALL_CATEGORIES = ES_CATEGORIES + ST_CATEGORIES
 # Fast lookup: category key -> catalog dict (filled after PP/PK defined below).
 CATALOGS: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
+# Seeded-league mean of pp x pp_shots, set by _normalize_catalogs().
+# matchup_modifiers divides by it so the bulk PP channel (which now
+# includes pp_shots for event parity) stays at its calibrated level.
+_PP_SEED_PROD = 1.0
+
 
 def _register_catalogs() -> None:
     CATALOGS.update({
@@ -749,13 +754,27 @@ def _normalize_catalogs() -> None:
     preserved, so copying the trap still slows the whole league down --
     that's the dynamic story, not calibration drift.
 
-    Combined attack = forecheck x neutral_zone x ozone x breakout, so the
-    seed-weighted mean of that FULL product is divided out of the ozone
-    catalog (same for defense via the d-zone catalog). _apply_edge is
-    linear, so normalizing the raw product mean fixes the edged mean too.
-    Pace multiplies five catalogs: the product mean is split across them
-    with the 5th root (within a percent of neutral -- well inside
-    tolerance, as the matchup takes a geometric mean across the pair).
+    Combined attack and defense are each the product of ALL FIVE
+    even-strength modules, so the seed-weighted mean of that FULL
+    product is divided out of the ozone catalog (attack) / d-zone
+    catalog (defense). _apply_edge is linear, so normalizing the raw
+    product mean fixes the edged mean too. Pace multiplies five
+    catalogs: the product mean is split across them with the 5th root
+    (within a percent of neutral -- well inside tolerance, as the
+    matchup takes a geometric mean across the pair).
+
+    Tradeoff balance (dominant-tactics fix): after the seeded-mean
+    pins, every module option is taxed so its net goal-ratio
+    contribution ln(attack x shot_qual / defense) equals its
+    category's seeded mean. Before this, the defensive stack
+    (1-2-2 + trap + box + rush + stretch) was free: d-zone attack and
+    o-zone/breakout defense were authored but dropped from the
+    products, and the trap/box defense gains exceeded their attack
+    costs, for a 1.094 bulk / 1.098 event goal ratio vs a 1.001
+    seeded mean. Now a system choice moves the SHAPE of a team's
+    games -- GF/GA levels, pace, shot volume vs quality, pressure /
+    discipline / blocks / rush, roster fit -- not the ratio itself.
+    Every choice has a cost because the cost is priced in.
     """
     ES_ALL = (FORECHECK_SYSTEMS, NEUTRAL_ZONE_SYSTEMS, DZONE_SYSTEMS,
               OZONE_SYSTEMS, BREAKOUT_SYSTEMS)
@@ -766,17 +785,23 @@ def _normalize_catalogs() -> None:
     def wmean(fn):
         return sum(fn(sd) for sd in seeds) / n
 
-    # Attack: center the full four-module product via the ozone catalog.
-    a_prod = wmean(lambda sd: FORECHECK_SYSTEMS[sd["forecheck"]]["attack"]
-                   * NEUTRAL_ZONE_SYSTEMS[sd["neutral_zone"]]["attack"]
-                   * OZONE_SYSTEMS[sd["ozone"]]["attack"]
-                   * BREAKOUT_SYSTEMS[sd["breakout"]]["attack"])
+    # Attack: center the full five-module product via the ozone catalog.
+    # (D-zone attack used to be dropped from the product, so the passive
+    # box's offensive cost was never charged.)
+    def _prod(sd, key):
+        return (FORECHECK_SYSTEMS[sd["forecheck"]][key]
+                * NEUTRAL_ZONE_SYSTEMS[sd["neutral_zone"]][key]
+                * DZONE_SYSTEMS[sd["dzone"]][key]
+                * OZONE_SYSTEMS[sd["ozone"]][key]
+                * BREAKOUT_SYSTEMS[sd["breakout"]][key])
+
+    a_prod = wmean(lambda sd: _prod(sd, "attack"))
     for sys in OZONE_SYSTEMS.values():
         sys["attack"] /= a_prod
-    # Defense: center the full three-module product via the d-zone catalog.
-    d_prod = wmean(lambda sd: FORECHECK_SYSTEMS[sd["forecheck"]]["defense"]
-                   * NEUTRAL_ZONE_SYSTEMS[sd["neutral_zone"]]["defense"]
-                   * DZONE_SYSTEMS[sd["dzone"]]["defense"])
+    # Defense: center the full five-module product via the d-zone catalog.
+    # (O-zone/breakout defense used to be dropped, so rush/stretch
+    # porosity was never charged.)
+    d_prod = wmean(lambda sd: _prod(sd, "defense"))
     for sys in DZONE_SYSTEMS.values():
         sys["defense"] /= d_prod
     sv_prod = wmean(lambda sd: FORECHECK_SYSTEMS[sd["forecheck"]]["shot_vol"]
@@ -793,12 +818,42 @@ def _normalize_catalogs() -> None:
                     * BREAKOUT_SYSTEMS[sd["breakout"]]["shot_qual"])
     for sys in OZONE_SYSTEMS.values():
         sys["shot_qual"] /= sq_prod
+    # Pin the seeded mean of shot_vol x shot_qual to exactly 1: the bulk
+    # path now folds vol x qual into matchup home/away_goals (parity
+    # with the event engines, where GF scales with attack x vol x qual),
+    # so this product must not shift league scoring.
+    vq_mean = wmean(lambda sd: _prod(sd, "shot_vol") * _prod(sd, "shot_qual"))
+    for sys in OZONE_SYSTEMS.values():
+        sys["shot_qual"] /= vq_mean
+
+    # Special teams tradeoff balance. PP: event goal expectancy scales
+    # with pp x pp_shots (conversion x volume), so a formation that
+    # shoots more must convert less per shot -- authored pp deviation
+    # survives at 20% strength, the rest is priced against pp_shots.
+    # The seeded mean of pp x pp_shots is pinned to its pre-fix value
+    # so league PP scoring does not move. PK: shorthanded threat is
+    # priced against kill suppression (SH goals are rare, so the
+    # exchange rate is small: 0.04 of pk per log unit of sh_threat);
+    # authored pk deviation likewise survives at 20%.
+    global _PP_SEED_PROD
     pp_mean = wmean(lambda sd: POWERPLAY_SYSTEMS[sd["pp"]]["pp"])
-    pk_mean = wmean(lambda sd: PENALTY_KILL_SYSTEMS[sd["pk"]]["pk"])
+    _PP_SEED_PROD = wmean(
+        lambda sd: POWERPLAY_SYSTEMS[sd["pp"]]["pp"] / pp_mean
+        * POWERPLAY_SYSTEMS[sd["pp"]].get("pp_shots", 1.0))
+    _pp_dev_mean = wmean(
+        lambda sd: (POWERPLAY_SYSTEMS[sd["pp"]]["pp"] / pp_mean) ** 0.2)
     for sys in POWERPLAY_SYSTEMS.values():
-        sys["pp"] /= pp_mean
+        sys["pp"] = (_PP_SEED_PROD / _pp_dev_mean
+                     * (sys["pp"] / pp_mean) ** 0.2
+                     / sys.get("pp_shots", 1.0))
+    import math as _math
+    pk_mean = wmean(lambda sd: PENALTY_KILL_SYSTEMS[sd["pk"]]["pk"])
     for sys in PENALTY_KILL_SYSTEMS.values():
-        sys["pk"] /= pk_mean
+        sys["pk"] = (1.0 - 0.04 * _math.log(sys.get("sh_threat", 1.0))
+                     + 0.2 * (sys["pk"] / pk_mean - 1.0))
+    _pk_shift = wmean(lambda sd: PENALTY_KILL_SYSTEMS[sd["pk"]]["pk"]) - 1.0
+    for sys in PENALTY_KILL_SYSTEMS.values():
+        sys["pk"] -= _pk_shift
 
     # Pace multiplies five catalogs: split the correction with the 5th root.
     pf = wmean(lambda sd: FORECHECK_SYSTEMS[sd["forecheck"]]["pace"]
@@ -843,6 +898,36 @@ def _normalize_catalogs() -> None:
             for sys in cat.values():
                 if _key in sys:
                     sys[_key] /= _fifth
+
+    # Tradeoff tax: price every option's net goal-ratio contribution
+    # ln(attack x shot_qual / defense) to its category's seeded mean,
+    # splitting the adjustment symmetrically between attack and
+    # defense so the option's event LEVEL (attack x defense: trap =
+    # low/low, swarm = high/high) is preserved. After this, every
+    # five-module combination has the same goal ratio; systems differ
+    # in shape, pace, shot profile, event factors and roster fit.
+    import math as _math
+    for _cat_key, _label, _attr in ES_CATEGORIES:
+        _catalog = CATALOGS[_cat_key]
+
+        def _net(sys):
+            return _math.log(sys["attack"] * sys["shot_qual"]
+                             / sys["defense"])
+
+        _target = wmean(lambda sd: _net(_catalog[sd[_cat_key]]))
+        for sys in _catalog.values():
+            _delta = _net(sys) - _target
+            sys["attack"] *= _math.exp(-_delta / 2.0)
+            sys["defense"] *= _math.exp(_delta / 2.0)
+    # Re-pin seeded mean attack/defense products to 1 (the tax moved
+    # them); carrier catalogs absorb a uniform shift, which preserves
+    # within-category neutrality.
+    _a_repin = wmean(lambda sd: _prod(sd, "attack"))
+    for sys in OZONE_SYSTEMS.values():
+        sys["attack"] /= _a_repin
+    _d_repin = wmean(lambda sd: _prod(sd, "defense"))
+    for sys in DZONE_SYSTEMS.values():
+        sys["defense"] /= _d_repin
 
 
 # ---------------------------------------------------------------------------
@@ -1116,14 +1201,16 @@ def system_tradeoffs(category: str, system_key: str) -> str:
     if not sys:
         return ""
     labels = [("pace", "Pace"), ("shot_vol", "Shots"), ("shot_qual", "Quality"),
-              ("attack", "Attack"), ("suppress", "Suppress"), ("physical", "Physical"),
-              ("pp_conv", "PP"), ("pk_kill", "PK"), ("sh_threat", "SH threat")]
+              ("attack", "Attack"), ("defense", "Suppress"),
+              ("physical", "Physical"),
+              ("pp", "PP"), ("pk", "PK"), ("sh_threat", "SH threat")]
     bits = []
     for key, label in labels:
         v = sys.get(key)
         if v is None:
             continue
-        pct = round((v - 1.0) * 100)
+        # defense < 1 is stingier: report suppression as a positive.
+        pct = round(((1.0 - v) if key == "defense" else (v - 1.0)) * 100)
         if abs(pct) >= 3:
             bits.append(f"{label} {'+' if pct > 0 else ''}{pct}%")
     return " . ".join(bits) if bits else "Balanced profile"
@@ -1383,8 +1470,12 @@ SHOT_LIFT_DILUTION = SHOT_LIFT ** SHOT_QUAL_TRADEOFF  # ~1.119
 def resolve_team_tactics(team: Any) -> Dict[str, float]:
     """Collapse a team's seven modules into engine multipliers.
 
-    attack  = forecheck x neutral_zone x ozone x breakout
-    defense = forecheck x neutral_zone x dzone   (lower = stingier)
+    attack  = all five even-strength modules multiplied
+    defense = all five even-strength modules multiplied (lower = stingier)
+    Every module prices both sides: a passive box costs attack, a rush
+    attack costs defense. _normalize_catalogs taxes each option's net
+    ratio contribution to its category mean, so no combination is
+    dominant -- choice is shape/pace/fit, not free ratio.
     pace    = all five even-strength modules multiplied
     pressure / discipline / blocks / rush = the four event factors,
     each a product across the five even-strength modules.
@@ -1441,9 +1532,11 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
     except Exception:
         coach_factor = 1.0
 
-    attack = _apply_edge(fc["attack"] * nz["attack"] * oz["attack"]
-                         * bo["attack"] * fit, fam) * coach_factor
-    defense = _apply_edge(fc["defense"] * nz["defense"] * dz["defense"],
+    attack = _apply_edge(fc["attack"] * nz["attack"] * dz["attack"]
+                         * oz["attack"] * bo["attack"] * fit,
+                         fam) * coach_factor
+    defense = _apply_edge(fc["defense"] * nz["defense"] * dz["defense"]
+                          * oz["defense"] * bo["defense"],
                           fam) * coach_factor
     pace = _apply_edge(fc["pace"] * nz["pace"] * dz["pace"] * oz["pace"]
                        * bo["pace"], fam)
@@ -1481,9 +1574,12 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
     _es_attack = {"Very Defensive": 0.94, "Defensive": 0.97,
                   "Balanced": 1.0, "Offensive": 1.04,
                   "Very Offensive": 1.08}.get(_es, 1.0)
-    _es_defense = {"Very Defensive": 0.92, "Defensive": 0.96,
-                   "Balanced": 1.0, "Offensive": 1.03,
-                   "Very Offensive": 1.06}.get(_es, 1.0)
+    # Ratio-neutral by construction: defense mirrors attack, so the
+    # slider trades event level/pace, not free goal ratio. (Before,
+    # both extremes beat Balanced on ratio: VD 0.94/0.92, VO 1.08/1.06.)
+    _es_defense = {"Very Defensive": 0.94, "Defensive": 0.97,
+                   "Balanced": 1.0, "Offensive": 1.04,
+                   "Very Offensive": 1.08}.get(_es, 1.0)
     _es_tempo = {"Very Defensive": 0.96, "Defensive": 0.98,
                  "Balanced": 1.0, "Offensive": 1.02,
                  "Very Offensive": 1.04}.get(_es, 1.0)
@@ -1499,6 +1595,24 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
                   "Aggressive": 0.96}.get(
                       getattr(team, "tactic_penalty_kill", "Defensive")
                       or "Defensive", 1.05)
+    # Legacy ST sliders must trade off, not strictly dominate: AI
+    # clubs never move them off Offensive/Defensive, so PP Very
+    # Offensive + PK Very Defensive was a free ~5% PP and ~5% PK
+    # edge forever (Aggressive PK was strictly worse than doing
+    # nothing). Passive kill = fewer SH counters; aggressive kill
+    # hunts them. Aggressive PP = more SH chances against.
+    # Multipliers are relative to the AI/default settings
+    # (Offensive PP / Defensive PK = 1.0), so the seeded league's
+    # calibration is unchanged.
+    _pk_sh = {"Very Defensive": 0.55, "Defensive": 1.0,
+              "Balanced": 1.25, "Aggressive": 1.60}.get(
+                  getattr(team, "tactic_penalty_kill", "Defensive")
+                  or "Defensive", 1.0)
+    _pp_sh_risk = {"Conservative": 0.65, "Balanced": 0.85,
+                   "Offensive": 1.0,
+                   "Very Offensive": 1.45}.get(
+                       getattr(team, "tactic_power_play", "Offensive")
+                       or "Offensive", 1.0)
     out = {
         "attack": attack,
         "defense": defense,
@@ -1506,8 +1620,10 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
         "shot_vol": shot_vol,
         "shot_qual": shot_qual,
         "pp": _apply_edge(pp["pp"], fam) * _pp_legacy,
+        "pp_shots": pp.get("pp_shots", 1.0),
         "pk": _apply_edge(pk["pk"], fam) * _pk_legacy,
-        "sh_threat": pk.get("sh_threat", 1.0),
+        "sh_threat": pk.get("sh_threat", 1.0) * _pk_sh,
+        "pp_sh_risk": _pp_sh_risk,
         "physical": (fc.get("physical", 1.0) * nz.get("physical", 1.0)
                      * dz.get("physical", 1.0) * oz.get("physical", 1.0)
                      * bo.get("physical", 1.0)),
@@ -1538,15 +1654,32 @@ def matchup_modifiers(home: Any, away: Any) -> Dict[str, float]:
     # lifts it -- (1+x)(1-x) < 1.
     pace = (h["pace"] * a["pace"]) ** 0.5
     return {
-        # your attack vs their structure
-        "home_goals": h["attack"] * a["defense"],
-        "away_goals": a["attack"] * h["defense"],
+        # Your attack vs their structure, including shot volume x
+        # quality: the event engines scale GF with attack x vol x qual
+        # (volume gate x conversion), so the bulk expectation must too
+        # or the two paths price the same systems differently (bulk
+        # used to ignore qual, making cycle/micro free there and the
+        # trap/box stack dominant in both). Seeded mean vol x qual is
+        # pinned to 1 in _normalize_catalogs, so league scoring holds.
+        # NOTE: quick_sim.AdvancedGameSim (dead engine, no production
+        # caller) applies shot_qual separately on top of home_goals;
+        # reviving it must drop that channel or qual double-counts.
+        "home_goals": (h["attack"] * h["shot_vol"] * h["shot_qual"]
+                       * a["defense"]),
+        "away_goals": (a["attack"] * a["shot_vol"] * a["shot_qual"]
+                       * h["defense"]),
         "pace": pace,
-        # your power play vs their kill (pk>1 suppresses: invert around 1)
-        "home_pp": h["pp"] * (2.0 - a["pk"]),
-        "away_pp": a["pp"] * (2.0 - h["pk"]),
-        "home_sh_threat": h["sh_threat"],
-        "away_sh_threat": a["sh_threat"],
+        # Your power play vs their kill (pk>1 suppresses: invert around
+        # 1). pp_shots folded in (divided by its seeded product mean)
+        # for the same parity reason: event PP expectancy is
+        # conversion x volume.
+        "home_pp": (h["pp"] * h.get("pp_shots", 1.0) / _PP_SEED_PROD
+                    * (2.0 - a["pk"])),
+        "away_pp": (a["pp"] * a.get("pp_shots", 1.0) / _PP_SEED_PROD
+                    * (2.0 - h["pk"])),
+        # Your SH threat rises when their PP overcommits.
+        "home_sh_threat": h["sh_threat"] * a.get("pp_sh_risk", 1.0),
+        "away_sh_threat": a["sh_threat"] * h.get("pp_sh_risk", 1.0),
         "home_shot_vol": h["shot_vol"],
         "away_shot_vol": a["shot_vol"],
         "home_shot_qual": h["shot_qual"],

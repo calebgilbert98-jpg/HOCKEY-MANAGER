@@ -89,6 +89,7 @@ _DEFAULT_SEVERITY = {
     "draft_pool_stale": WARN,
     "draft_pool_over": WARN,
     "undrafted_pool_over": WARN,
+    "draft_reentries_over": WARN,
     "stale_champion_bracket": ERROR,
 }
 # Codes that are only hard rules once games count.
@@ -462,7 +463,7 @@ def check_league(league, on_date=None, phase="regular", teams=None,
                     owner[key] = (tname, bucket)
     if check_free_agents:
         for pool_name in ("free_agents", "draft_prospects",
-                          "undrafted_pool"):
+                          "undrafted_pool", "draft_reentries"):
             for p in list(getattr(league, pool_name, None) or []):
                 key = _pid(p)
                 if key in owner:
@@ -499,6 +500,11 @@ def check_league(league, on_date=None, phase="regular", teams=None,
             col.add("undrafted_pool_over", "league",
                     f"{len(und)} undrafted (rollover cap 160)",
                     undrafted=len(und))
+        re_ = list(getattr(league, "draft_reentries", None) or [])
+        if len(re_) > 200:
+            col.add("draft_reentries_over", "league",
+                    f"{len(re_)} draft re-entries (bound 200)",
+                    draft_reentries=len(re_))
         bracket = getattr(league, "playoff_bracket", None)
         champ = getattr(bracket, "stanley_cup_champion", None)
         cleared = getattr(league, "_last_cleared_bracket_year", None)

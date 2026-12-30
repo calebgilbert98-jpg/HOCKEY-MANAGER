@@ -5,7 +5,7 @@ Native port of web_ui player (templates/player.html + screens/player.py +
 static/js/player.js), which was itself a 1:1 port of the Tkinter
 modern_profile.py. Calls the game object directly -- no Flask/HTTP.
 
-The Overview tab is complete (stats, contract, composites, attribute
+The Overview tab is complete (stats, contract, attribute
 bars). Other tabs pull real game data with defensive fallbacks.
 """
 import hashlib
@@ -100,35 +100,15 @@ _GOALIE_PHYSICAL = [
     ("Aggression", "aggressiveness"),
 ]
 
-_SKATER_COMPOSITES = [
-    ("chance_creation", "Chance Creation"), ("finishing", "Finishing"),
-    ("skating", "Skating"), ("defensive_play", "Defensive Play"),
-    ("physicality", "Physicality"), ("faceoff", "Faceoffs"),
-    ("puck_retrieval", "Puck Retrieval"), ("discipline", "Discipline"),
-]
-_GOALIE_COMPOSITES = [
-    ("goalie_save", "Goaltending"), ("skating", "Skating"),
-    ("puck_retrieval", "Puck Retrieval"), ("discipline", "Discipline"),
-]
-
-
 def composites_visible(game):
-    """New-save 'Composite ratings' toggle (Chris queue: composites
-    showing while OFF -- setup stored show_composite_ratings but no
-    native consumer read it). Visibility only; sim always uses them.
-    Default True for old saves / no setting (legacy parity)."""
-    try:
-        for obj in (game, getattr(game, "game_manager", None)):
-            if obj is None:
-                continue
-            ss = getattr(obj, "startup_settings", None)
-            if isinstance(ss, dict) and "show_composite_ratings" in ss:
-                return bool(ss["show_composite_ratings"])
-            if hasattr(obj, "show_composite_ratings"):
-                return bool(obj.show_composite_ratings)
-    except Exception:
-        pass
-    return True
+    """Composite ratings are never displayed (Caleb, 2026-12-30).
+
+    Kept as the single gate every panel checks; legacy saves and
+    hand-edited settings asking to show them are ignored. The sim
+    still uses composites internally -- they are not a rating the
+    player is shown, sorted by, or compared on.
+    """
+    return False
 
 # Audit2 #8: shown attributes absent from the generator quality-
 # scaling lists (database_generator._R3_QUALITY_ATTRS + flavour) are
@@ -1033,48 +1013,14 @@ class PlayerProfileScreen(BaseScreen):
         pv.addStretch()
         self._ov_top.addWidget(panel, 4)
 
-        # Composite ratings as the user club perceives them (pass-2
-        # lane C): own players exact; others through the scout's
-        # perceived attributes, so the relative shape is belief shape.
-        # The old scalar shift of true composites preserved exact true
-        # gaps. No scout/failure -> no bars (fail closed, never truth).
+        # No composite ratings panel (Caleb, 2026-12-30).
         _ut = self._user_team()
-        _show_comp = composites_visible(self.game)
         _belief_delta = 0.0
         try:
             from scouting_profiles import belief_confidence as _bconf
             _belief_delta = 0.0 if _bconf(p, _ut) >= 0.999 else 1.0
         except Exception:
             _belief_delta = 1.0
-        try:
-            import scout_perception as _spc
-            comp = (_spc.perceived_composites_for_team(p, _ut)
-                    if _show_comp else {})
-            labels = _GOALIE_COMPOSITES if goalie else _SKATER_COMPOSITES
-            bars = []
-            for key, label in labels:
-                if key in comp:
-                    bars.append((label, _to100(comp[key])))
-            if bars:
-                panel = QFrame()
-                panel.setObjectName("tile")
-                pv = QVBoxLayout(panel)
-                pv.setContentsMargins(16, 8, 16, 8)
-                pv.setSpacing(2)
-                pv.addWidget(self._section_title(
-                    "Composite Ratings  \u00b7  bar scale 40\u2013100"))
-                bgrid = QGridLayout()
-                bgrid.setHorizontalSpacing(36)
-                bgrid.setVerticalSpacing(2)
-                for i, (label, val) in enumerate(bars):
-                    bgrid.addWidget(AttributeBar(label, val, card=True),
-                                    i // 4, i % 4)
-                for c in range(4):
-                    bgrid.setColumnStretch(c, 1)
-                pv.addLayout(bgrid)
-                lay.addWidget(panel)
-        except Exception:
-            pass
 
         # attribute groups: three dense columns side by side
         # (Technical | Mental | Physical), thin bars -- every
@@ -1904,7 +1850,7 @@ class PlayerProfileScreen(BaseScreen):
                 rv, "Readiness is your club's internal call-up grade — "
                     "it isn't computed on other clubs' players, and "
                     "theirs isn't visible to you.",
-                "judge him on the belief composites and potential "
+                "judge him on the scouted attributes and potential "
                 "band here; acquire him and readiness appears.")
         fam = safe_call(lambda: dict(getattr(
             p, "position_familiarity", {}) or {}), {},
@@ -1985,43 +1931,7 @@ class PlayerProfileScreen(BaseScreen):
                 pv.addWidget(self._note(notes))
         self._finish_panel(pv, "A report is one scout's filed opinion — "
                                "the synthesis board weighs them all.")
-        # Belief composites panel (fog-safe; hidden when the
-        # composite-ratings toggle is OFF, same as Overview)
-        if composites_visible(self.game):
-            comp_panel, cv = self._panel(
-                "Perceived Composites",
-                "How your club sees him — belief, not sealed truth."
-                if not own else "Your own player: exact composites.")
-            bars = []
-            try:
-                import scout_perception as _spc
-                comp = _spc.perceived_composites_for_team(
-                    p, self._user_team()) or {}
-                labels = (_GOALIE_COMPOSITES if _is_goalie(p)
-                          else _SKATER_COMPOSITES)
-                for key, label in labels:
-                    if key in comp:
-                        bars.append((label, _to100(comp[key])))
-            except Exception:
-                bars = []
-            if bars:
-                for label, val in bars:
-                    cv.addWidget(AttributeBar(label, val, card=True))
-                ranked = sorted(bars, key=lambda kv: kv[1], reverse=True)
-                self._kv_rows(cv, [
-                    ("Best tool", f"{ranked[0][0]} {ranked[0][1]}"),
-                    ("Weakest tool", f"{ranked[-1][0]} {ranked[-1][1]}")])
-            else:
-                self._empty_state(
-                    cv, "No composite belief could be formed — your "
-                        "department has nothing on him.",
-                    "file a viewing from Scouting; composites appear "
-                    "with the first report.")
-            self._finish_panel(cv, "Bar scale 40–100, same as the Overview "
-                                   "card, so shapes compare at a glance.")
-            self._cols(lay, [(read, 1), (rep, 1), (comp_panel, 1)])
-        else:
-            self._cols(lay, [(read, 1), (rep, 1)])
+        self._cols(lay, [(read, 1), (rep, 1)])
         self._read_strip(
             lay, "Scout read",
             (f"Readiness {score:.0f} against a {base:.0f} base. "

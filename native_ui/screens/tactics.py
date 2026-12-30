@@ -178,8 +178,10 @@ TACTIC_GROUPS = [
 
 _ES_ATTACK = {'Very Defensive': 0.94, 'Defensive': 0.97, 'Balanced': 1.0,
               'Offensive': 1.04, 'Very Offensive': 1.08}
-_ES_DEFENSE = {'Very Defensive': 0.92, 'Defensive': 0.96, 'Balanced': 1.0,
-               'Offensive': 1.03, 'Very Offensive': 1.06}
+# Mirrors tactics.resolve_team_tactics: ratio-neutral (defense mirrors
+# attack; the slider trades event level/pace, not free goal ratio).
+_ES_DEFENSE = {'Very Defensive': 0.94, 'Defensive': 0.97, 'Balanced': 1.0,
+               'Offensive': 1.04, 'Very Offensive': 1.08}
 _PP_MULT = {'Conservative': 0.96, 'Balanced': 1.0, 'Offensive': 1.05,
             'Very Offensive': 1.10}
 _PK_DIV = {'Very Defensive': 1.10, 'Defensive': 1.05, 'Balanced': 1.0,

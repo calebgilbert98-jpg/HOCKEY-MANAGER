@@ -95,6 +95,28 @@ def available_goal_types(player) -> Dict[str, tuple]:
     return GOALIE_GOALS if is_goalie(player) else SKATER_GOALS
 
 
+def _goal_floor(player, goal_type):
+    """Minimum credible target: 60% of last season, else absolute."""
+    absolute = {"goals": 10, "assists": 15, "points": 25, "hits": 60,
+                "blocked_shots": 40, "takeaways": 25,
+                "games_played": 50, "wins": 15, "shutouts": 2,
+                "save_pct": 890}
+    floor = absolute.get(goal_type, 0)
+    try:
+        hist = getattr(player, "season_history", None) or []
+        field = ALL_GOAL_TYPES[goal_type][0]
+        for row in reversed(hist):
+            if isinstance(row, dict) and row.get(field):
+                last = float(row[field])
+                if goal_type == "save_pct" and last < 10:
+                    last *= 1000
+                floor = max(floor, int(last * 0.6))
+                break
+    except Exception:
+        pass
+    return floor
+
+
 def set_season_goal(player, goal_type: str, target: int,
                     on_date=None, team=None) -> Tuple[bool, str]:
     """Set a season goal. Returns (ok, message).
@@ -112,6 +134,22 @@ def set_season_goal(player, goal_type: str, target: int,
         return False, "Target must be a number."
     if target <= 0:
         return False, "Target must be positive."
+    # Preseason window only (Jul-Oct): goals set after outcomes are
+    # known are a reward farm, not ambition. Engine-enforced so MP
+    # host and UI share the rule.
+    when = on_date if isinstance(on_date, date) else date.today()
+    if when.month not in (7, 8, 9, 10):
+        return False, ("Season goals are set in preseason "
+                       "(July-October) only.")
+    # Difficulty floor: a target far below the player's established
+    # level pays the full reward for nothing. Floor at 60% of last
+    # season's production (or a sane absolute minimum).
+    _floor = _goal_floor(player, goal_type)
+    if _floor and target < _floor and goal_type != "gaa":
+        return False, (f"Target too easy: {valid[goal_type][1]} goal "
+                       f"must be at least {_floor} for this player.")
+    if goal_type == "gaa" and target > 350:
+        return False, "GAA target too easy: must be 3.50 or better."
     lo, hi = GOAL_TARGET_RANGES.get(goal_type, (1, 10 ** 9))
     if not lo <= target <= hi:
         label = valid[goal_type][1]
@@ -138,7 +176,6 @@ def set_season_goal(player, goal_type: str, target: int,
             pass
     try:
         _, label, _, _ = valid[goal_type]
-        when = on_date if isinstance(on_date, date) else date.today()
         player.season_goal = {
             "type": goal_type,
             "target": target,
@@ -154,11 +191,17 @@ def set_season_goal(player, goal_type: str, target: int,
         return False, str(exc)
 
 
-def clear_season_goal(player) -> None:
+def clear_season_goal(player, on_date=None, force=False) -> bool:
+    """Clear a goal. Locked outside the preseason window so a goal
+    cannot be swapped once outcomes are known. Returns success."""
+    when = on_date if isinstance(on_date, date) else date.today()
+    if not force and get_season_goal(player) and when.month not in (7, 8, 9, 10):
+        return False
     try:
         player.season_goal = None
+        return True
     except Exception:
-        pass
+        return False
 
 
 def get_season_goal(player) -> Optional[dict]:
@@ -247,7 +290,7 @@ def evaluate_season_goals(players, season_year=None) -> List[dict]:
         if syr is not None and any(
                 isinstance(h, dict) and h.get("season_year") == syr
                 for h in history):
-            clear_season_goal(p)
+            clear_season_goal(p, force=True)
             continue
         name = getattr(p, "full_name", "?")
         if prog["hit"]:
@@ -331,7 +374,7 @@ def evaluate_season_goals(players, season_year=None) -> List[dict]:
             p.season_goal_history = history
         except Exception:
             pass
-        clear_season_goal(p)
+        clear_season_goal(p, force=True)
     return report
 
 
@@ -558,7 +601,11 @@ def apply_season_goal_action(team, params, on_date=None) -> Tuple[bool, str]:
     if player is None:
         return False, "That player isn't on your club."
     if params.get("clear"):
-        clear_season_goal(player)
+        if not clear_season_goal(
+                player,
+                on_date=on_date if isinstance(on_date, date) else None):
+            return False, ("Season goals are locked outside the "
+                           "preseason window.")
         return True, (f"{getattr(player, 'full_name', 'Player')}: "
                       "season goal cleared.")
     return set_season_goal(

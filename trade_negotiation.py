@@ -528,8 +528,13 @@ def send_offer(app, partner_team, user_assets, partner_assets,
             content=_spam_why, sender=f"{_blocked.partner_team_name} GM",
             priority=3)
         return _blocked
+    # Only the user's outgoing picks can carry his protection terms
+    # (parity with send_counter); partner-pick terms are dropped.
+    _own_pick_ids = {str(getattr(a, "id", ""))
+                     for a in user_assets if _is_pick_asset(a)}
     pick_protection = {str(k): v for k, v in (pick_protection or {}).items()
-                       if v}
+                       if v in ("top-3", "top-10", "lottery")
+                       and str(k) in _own_pick_ids}
     neg = TradeNegotiation(
         partner_team_name=getattr(partner_team, "team_name", str(partner_team)),
         direction="outgoing",
@@ -697,7 +702,9 @@ def send_counter(app, neg: TradeNegotiation,
     neg.partner_assets = assets_to_dicts(partner_assets, neg.partner_team_name)
     # Re-stamp the user's deal terms; drop terms for assets no longer offered.
     if retention is not None or pick_protection is not None:
-        offered_p = {str(getattr(a, "id", "")) for a in (user_assets or [])
+        offered_p = {str(getattr(a, "id", ""))
+                     for a in list(user_assets or [])
+                     + list(partner_assets or [])
                      if not _is_pick_asset(a)}
         offered_k = {str(getattr(a, "id", "")) for a in (user_assets or [])
                      if _is_pick_asset(a)}
@@ -744,13 +751,16 @@ def _neg_terms(neg: TradeNegotiation, user_objs, partner_objs, stamp=True):
     from game_classes import DraftPick
     retention = {}
     try:
-        user_ids = {getattr(p, "id", None) for p in (user_objs or [])}
+        # Both sides' terms (trade-exploit lane 2026-12-30): the UI's
+        # partner-retention ask ("they retain 50%") was merged into
+        # neg.retention but filtered out here, so it silently vanished
+        # at evaluation AND execution. Carry user-outgoing and
+        # partner-outgoing terms; ai_consider_trade prices both.
         for k, v in (getattr(neg, "retention", None) or {}).items():
             if not _pct_ok(v):
                 continue
-            for p in (user_objs or []):
+            for p in list(user_objs or []) + list(partner_objs or []):
                 if str(getattr(p, "id", "")) == str(k) \
-                        and getattr(p, "id", None) in user_ids \
                         and not isinstance(p, DraftPick):
                     retention[getattr(p, "id", None)] = float(v)
                     break
@@ -1010,7 +1020,9 @@ def _resolve_one(app, neg: TradeNegotiation, te, today: date):
                                     situational=situational,
                                     retention=_neg_terms(neg, user_objs,
                                                          partner_objs,
-                                                         stamp=False)[0])
+                                                         stamp=False)[0],
+                                    pick_protection=getattr(
+                                        neg, "pick_protection", None))
     except TypeError:
         # Older ai_consider_trade without the situational kwarg
         resp = te.ai_consider_trade(partner, user_objs, partner_objs,

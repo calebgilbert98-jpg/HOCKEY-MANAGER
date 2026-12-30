@@ -118,6 +118,7 @@ class Agent:
     tx: float = 0.0; ty: float = 0.0; job: str = "anchor"
     shift_t: float = 0.0; toi: float = 0.0; fatigue: float = 0.0
     on_ice: bool = False; changing: bool = False; bench_t: float = 0.0
+    oop_factor: float = 1.0  # designated-slot OOP rate (1.0 natural)
     priority: float = 1.0; cover_pid: object = None; extra: bool = False
     # Cached sense/skating attrs: positional_rules reads these off the
     # agent directly instead of walking player attrs every plan tick.
@@ -251,8 +252,13 @@ class SpatialHockeySim:
         # added/removed in one subsystem cannot re-roll another, and
         # replay is seed+stream deterministic.  self.rng is retained as
         # the master/compat handle only; production draws use streams.
+        # seed=None draws from the global career stream (persisted in
+        # saves), never entropy: an entropy seed made every reload of
+        # a watched game a free reroll. Callers that know the fixture
+        # pass a per-event seed (rng_state.event_seed) so burning
+        # global draws beforehand cannot shift the game either.
         self.seed = (seed if seed is not None
-                     else random.Random().getrandbits(63))
+                     else random.getrandbits(63))
         self.rng = random.Random(self.seed)
         self.rng_streams = {
             name: random.Random("puck-dynasty:%s:%s" % (self.seed, name))
@@ -409,17 +415,48 @@ class SpatialHockeySim:
                 pass
             def eligible(p):
                 # Dress guard (watched-injuries lane): same eligibility
-                # bulk/quick apply -- injured, IR/LTIR, suspended and
-                # season-ineligible players cannot dress watched.
+                # bulk/quick apply -- injured, IR/LTIR, suspended,
+                # season-ineligible and waiver-wire players cannot
+                # dress watched.
                 return (not getattr(p, "is_injured", False)
                         and not (getattr(p, "suspension_games_remaining", 0)
                                  or 0)
                         and not getattr(p, "season_ineligible", False)
+                        and not getattr(p, "on_waivers", False)
                         and str(getattr(p, "ir_status", "None") or "None")
                         not in ("IR", "LTIR"))
+            # Canonical slots (beta hunt): spatial read only sim-flat
+            # keys, so a native-only or nested-only lineup dressed
+            # best-natural cover instead of the designated men --
+            # lines (and their OOP designations) silently vanished
+            # watched.  Every spelling resolves to the same slots
+            # bulk/GameSim dress.
+            try:
+                from position_training import canonical_lineup_slots as _cls
+                _canon = _cls(lineup) if isinstance(lineup, dict) else {}
+            except Exception:
+                _canon = {}
+            _designated_ids = {getattr(q, "id", None)
+                               for q in _canon.values()}
+            self._designated_ids = getattr(self, "_designated_ids", set())
+            self._designated_ids |= _designated_ids
             def slot(key):
-                p = lineup.get(key) if isinstance(lineup, dict) else None
+                p = None
+                # F1_LW -> LW1, D1_L -> D1, G1 -> G1 (canonical)
+                _ck = key
+                if len(key) >= 4 and key[0] == "F" and key[2] == "_":
+                    _ck = key[3:] + key[1]
+                elif len(key) == 4 and key[0] == "D" and key[2] == "_":
+                    _pair = int(key[1])
+                    _ck = f"D{2 * _pair - 1 if key[3] == 'L' else 2 * _pair}"
+                p = _canon.get(_ck)
+                if p is None and isinstance(lineup, dict):
+                    p = lineup.get(key)
                 if p is None or not eligible(p):
+                    return None
+                # Designated man must still be rostered.
+                if roster and p not in roster and getattr(p, "id", None) \
+                        not in {getattr(q, "id", None) for q in roster}:
                     return None
                 return p if hasattr(p, "id") or isinstance(p, dict) else None
             fwds = sorted([p for p in roster if eligible(p)
@@ -491,11 +528,23 @@ class SpatialHockeySim:
         if pid is None and isinstance(p, dict): pid = p.get("id")
         if pid is None: pid = f"{side}-{role}{line}-{len(self.agents)}"
         a = Agent(p, pid, side, role, line)
-        a.skating = _attr(p, "skating", "speed", "overall")
+        # OOP rate from the designated slot (role IS the slot here):
+        # a D designated LW, winger at C, skater in net or goalie
+        # skating out pays familiarity in skating/reads and at the
+        # faceoff/shot/save/defense consumers below.  Auto-filled
+        # cover with no designation pays nothing.
+        a.oop_factor = 1.0
+        if pid in getattr(self, "_designated_ids", set()):
+            try:
+                from position_training import performance_modifier
+                a.oop_factor = performance_modifier(p, role)
+            except Exception:
+                a.oop_factor = 1.0
+        a.skating = _attr(p, "skating", "speed", "overall") * a.oop_factor
         for f in ("hockey_iq","anticipation","decision_making",
                   "defensive_positioning","offensive_positioning",
                   "off_the_puck","work_rate"):
-            setattr(a, f, _attr(p, f, "overall"))
+            setattr(a, f, _attr(p, f, "overall") * a.oop_factor)
         a.aggressiveness = _attr(p, "aggressiveness", "hitting_tendency",
                                  default=50.0)
         self.agents.append(a); return a
@@ -1109,7 +1158,7 @@ class SpatialHockeySim:
             or next(iter(self.on_ice("home")), None)
         ca = next((a for a in self.on_ice("away") if a.role == "C"), None) \
             or next(iter(self.on_ice("away")), None)
-        ph = 0.5 + (_attr(ch.player,"faceoffs","overall")-_attr(ca.player,"faceoffs","overall"))*0.006 if ch and ca else 0.5
+        ph = 0.5 + (_attr(ch.player,"faceoffs","overall")*ch.oop_factor-_attr(ca.player,"faceoffs","overall")*ca.oop_factor)*0.006 if ch and ca else 0.5
         win_side = "home" if self.rng_streams['faceoff'].random() < max(0.35, min(0.65, ph)) else "away"
         winner = ch if win_side == "home" else ca
         d = self._dir(win_side)
@@ -1744,7 +1793,7 @@ class SpatialHockeySim:
                               "rush" if ctx["rush"] else
                               "point" if ctx["point"] else None),
                    x=c.x+100.0, y=c.y+42.5)
-        err = (100-_attr(c.player,"shooting","shot_accuracy","overall"))*0.030
+        err = (100-_attr(c.player,"shooting","shot_accuracy","overall")*c.oop_factor)*0.030
         sd = 1.95 + err + (0.70 if ctx["point"] else 0.0) \
             - (0.35 if one_timer else 0.0)
         ty = self.rng_streams['shooting'].gauss(0, max(0.7, sd))
@@ -1760,7 +1809,7 @@ class SpatialHockeySim:
         direction. Flags off reproduce the legacy conversion exactly."""
         xg = self.XG_BASE*math.exp(-dist/34.0)*(1.0-angle*0.50)
         xg *= getattr(self, "_parity_mult", {}).get(shooter.side, 1.0)
-        xg *= 0.82 + (_attr(shooter.player,"shooting","overall")-70)*0.008
+        xg *= 0.82 + (_attr(shooter.player,"shooting","overall")*shooter.oop_factor-70)*0.008
         if self.CONV_QUALITY_V2:
             # Only attacking bodies screen their own goalie; the legacy
             # count credited a set goalie + box defenders as a screen.
@@ -1789,7 +1838,7 @@ class SpatialHockeySim:
         if goalie is None or not goalie.on_ice:
             xg = max(xg, 0.78 if dist < 70 else 0.45)  # empty net
         elif self.CONV_SAVE_V2:
-            xg *= 1.0 - (_attr(goalie.player,"goaltending","overall")-70) \
+            xg *= 1.0 - (_attr(goalie.player,"goaltending","overall")*goalie.oop_factor-70) \
                 * self.GOALIE_SKILL_SLOPE
             # Positioning: lateral offset from the shot line (shooter
             # to net centre) at the goalie's depth. Set on the line
@@ -1803,7 +1852,7 @@ class SpatialHockeySim:
                 xg *= max(self.GOALIE_POS_LO, min(self.GOALIE_POS_HI,
                           1.0 + (offset-2.5)*self.GOALIE_POS_COEF))
         else:
-            xg *= 1.0 - (_attr(goalie.player,"goaltending","overall")-70)*0.006
+            xg *= 1.0 - (_attr(goalie.player,"goaltending","overall")*goalie.oop_factor-70)*0.006
         if deflected and self.CONV_DEFLECTION_V2:
             xg *= self.DEFLECT_XG_MULT
         return max(0.012, min(0.82, xg))
@@ -2384,7 +2433,7 @@ class SpatialHockeySim:
             self._cur[pp_side] = {"F": pp_line, "D": 1}
             self._change(pp_side, "F"); self._change(pp_side, "D")
         def def_score(unit):
-            return sum(_attr(a.player, "defense", "overall") for a in unit)
+            return sum(_attr(a.player, "defense", "overall")*a.oop_factor for a in unit)
         if not self.coach[pk_side]["line"]:
             f = max((2, 3, 4), key=lambda ln: def_score(
                 self.units[pk_side][f"F{ln}"]))
@@ -2414,8 +2463,8 @@ class SpatialHockeySim:
                 if near.job == "F2":
                     rate *= 1.18  # second hunter seals the reverse
                 if abs(c.y) > 28: rate += 0.25       # pinned on the wall
-                rate += (_attr(near.player,"defense","checking","overall")
-                         - _attr(c.player,"puck_control","overall")) * 0.012
+                rate += (_attr(near.player,"defense","checking","overall")*near.oop_factor
+                         - _attr(c.player,"puck_control","overall")*c.oop_factor) * 0.012
                 if self.t < self._settled_until[c.side]: rate *= 0.75
                 if self._penalty_edge(c.side) > 0: rate *= 0.55  # PP outlets
                 if self.rng_streams['puck'].random() < max(0.02, rate) * dt:
@@ -3181,9 +3230,9 @@ class SpatialHockeySim:
                 taken[side] += 1
                 self.game_stats[shooter.pid]["shootout_attempts"] += 1
                 goalie = self.goalies[opp]
-                p_goal = 0.32 + (_attr(shooter.player, "shooting", "overall")
+                p_goal = 0.32 + (_attr(shooter.player, "shooting", "overall")*shooter.oop_factor
                                  - _attr(goalie.player, "goaltending",
-                                         "overall")) * 0.006 \
+                                         "overall")*goalie.oop_factor) * 0.006 \
                     if goalie else 0.5
                 scored = self.rng_streams['shootout'].random() < max(0.15, min(0.55, p_goal))
                 if scored:

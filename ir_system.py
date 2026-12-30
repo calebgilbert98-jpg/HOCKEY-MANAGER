@@ -537,6 +537,18 @@ def ai_manage_ir(team: Any, current_date: Any = None) -> Dict[str, Any]:
     delivers. Never gambles valuable players (standing auto-resolve rule).
     """
     done = {"ltir_placed": 0, "ir_placed": 0, "activated": 0, "ltir_decisions": 0}
+    # PD-12/13: human-managed clubs (host user OR MP-claimed) are exempt
+    # from scripted compliance -- a healed-LTIR activation must never
+    # shed salary off a club a person runs (Toronto 24->20 on host
+    # advance). The human gets the day-advance blocker / their own
+    # decision instead. Bulk/auto user club is AI-run (_bulk_ai_run
+    # makes is_human_managed False) and still complies.
+    try:
+        from game_classes import is_human_managed as _ihm_ir
+        if _ihm_ir(team):
+            return done
+    except Exception:
+        pass
     try:
         roster = list(getattr(team, "roster", None) or [])
     except Exception:

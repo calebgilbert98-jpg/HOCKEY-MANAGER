@@ -70,16 +70,14 @@ BETA_CLOSURE_20261225.md, NUMBERS_LEDGER.md, AUDIT_EVIDENCE_PACK.md.
   yet the real NHL table, duplicate generated names at large DB
   sizes, players generated/fictional (real data only in
   cap/dead-cap/NTC tables).
-- **Editor / mod support:** player editor + CSV roster import
-  landed beta7 (Game > Player Editor & CSV Import), alongside
-  the staff editor. Beta10 lane D: headless validation/export/
-  playable fictional template, roster_bucket (roster/ahl/
-  prospects/free_agent) routing, full rollback on failed
-  import-start. CSV-imported leagues still have no draft pool
+- **Mod support:** CSV roster import only (Game > CSV Roster
+  Import) to start a NEW career with a hand-built league. There
+  is no attribute editing anywhere -- no player/staff editor, no
+  live-league CSV export to edit and re-import (removed
+  2026-12-30). CSV-imported leagues still have no draft pool
   or AHL shell beyond the file (setup regenerates staff/FA
-  systems around it); free-agent editor edits may not survive
-  reload (pool regenerated) -- warned in UI. Roster-source
-  licensing options: ROSTER_SOURCE_OPTIONS.md.
+  systems around it). Roster-source licensing options:
+  ROSTER_SOURCE_OPTIONS.md.
 - **Legacy saves:** pickle-era saves load via a restricted reader;
   only load saves from people you trust (SAVE_COMPATIBILITY.md).
 

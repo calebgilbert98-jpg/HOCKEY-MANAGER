@@ -244,17 +244,31 @@ def _shot_spot(details, attacking_home):
         q = str((details or {}).get("shot_quality") or "").lower()
     except Exception:
         q = ""
+    # Cosmetic jitter on a per-event stream: drawing the global career
+    # stream here made merely viewing a replay burn draws and shift
+    # every subsequent roll (a stream-burning vector), and made the
+    # same shot land in a different spot on every viewing.
+    _d = details or {}
+    try:
+        from rng_state import event_rng as _event_rng
+        _rng = _event_rng(
+            "replay-shot-spot", q, attacking_home,
+            _d.get("shooter_id"), _d.get("scorer_id"),
+            _d.get("period"), _d.get("timestamp"),
+            _d.get("game_time"))
+    except Exception:
+        _rng = random.Random(0)
     if q == "high":
         key = "low_slot"
     elif q == "medium":
-        key = random.choice(["high_slot", "left_circle", "right_circle"])
+        key = _rng.choice(["high_slot", "left_circle", "right_circle"])
     else:
-        key = random.choice(
+        key = _rng.choice(
             ["point", "left_wing", "right_wing", "high_slot"])
     x, y = _SHOT_SPOTS.get(key, (160, 42.5))
     if not attacking_home:
         x = RINK_L - x
-    return (x + random.uniform(-2, 2), y + random.uniform(-3, 3))
+    return (x + _rng.uniform(-2, 2), y + _rng.uniform(-3, 3))
 
 
 def _event_game_time(e):

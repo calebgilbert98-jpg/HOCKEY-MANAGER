@@ -211,3 +211,71 @@ def test_ledger_provenance_emergent():
     unavail = dl.unavailable_metrics("lightweight")
     assert "pp_pct" not in unavail
     assert "oz_dwell_share" in unavail  # honest residual
+
+
+def test_short_dress_emergency_recall_and_waivers_excluded():
+    """Day-loop roster collapse (19F/2D) must not renormalize a lone
+    D pair to ~100% of episodes: dress() emergency-recalls from AHL
+    and never dresses on_waivers players (Ross 93 vs harness 121)."""
+    t = _team("Short")
+    t.roster = [p for p in t.roster
+                if p.primary_position.name not in
+                ("LEFT_DEFENSE", "RIGHT_DEFENSE")]
+    t.roster += [_P(900, "LEFT_DEFENSE", 84), _P(901, "RIGHT_DEFENSE", 83)]
+    t.roster[0].on_waivers = True
+    t.ahl_roster = [_P(910 + i, "LEFT_DEFENSE" if i % 2 else "RIGHT_DEFENSE",
+                       72 - i) for i in range(6)]
+    fwds, defs, goalies = bem.dress(t)
+    assert len(fwds) == 12 and len(defs) == 6 and goalies
+    assert t.roster[0] not in fwds
+    assert sum(1 for p in defs if p.id >= 910) == 4
+
+
+def test_defensemen_shoot_from_point():
+    """D goal share was 29.6% (NHL ~19%) with position-blind shot
+    locations; D draws must be point-heavy, F slot-heavy."""
+    assert bem._LOCATION_W_D[-1] > 4 * bem._LOCATION_W_F[-1]
+    assert sum(bem._LOCATION_W_D[:2]) < sum(bem._LOCATION_W_F[:2]) / 3
+
+
+def test_star_concentration_and_d_share():
+    """Exponent flattening (^0.80 shooter/^0.65 touches) + talent-blind
+    conversion made linemates near-equal: top-F point share 9.0%,
+    D point share 30.8%, D1 out-assisted F1 in a star-gradient
+    fixture.  Unflattened weights + TOI deployment + normalized
+    finishing must concentrate points on top forwards."""
+    import random as _r
+    from collections import defaultdict
+    f_ovr = [92, 90, 88, 86, 85, 84, 83, 82, 81, 80, 78, 76]
+    d_ovr = [90, 87, 84, 82, 80, 77]
+
+    def mk(name, base):
+        pos = ["LEFT_WING", "CENTER", "RIGHT_WING"] * 4
+        roster = []
+        for i, ovr in enumerate(f_ovr):
+            p = _P(base + i + 1, pos[i], ovr)
+            p.shooting = p.passing = ovr - 8
+            roster.append(p)
+        for i, ovr in enumerate(d_ovr):
+            p = _P(base + 13 + i,
+                   "LEFT_DEFENSE" if i % 2 == 0 else "RIGHT_DEFENSE", ovr)
+            p.shooting = p.passing = ovr - 8
+            roster.append(p)
+        roster += [_P(base + 19, "GOALIE", 88), _P(base + 20, "GOALIE", 84)]
+        return SimpleNamespace(team_name=name, roster=roster)
+
+    agg = defaultdict(lambda: [0, 0])
+    for i in range(240):
+        r = bem.simulate_bulk_game(mk("H", 0), mk("A", 100), 3.02, 3.02,
+                                   rng=_r.Random(1000 + i))
+        for s in r["sides"].values():
+            for pid, st in s.stats.items():
+                agg[pid % 100][0] += st["goals"]
+                agg[pid % 100][1] += st["assists"]
+    tg = sum(v[0] for v in agg.values())
+    ta = sum(v[1] for v in agg.values())
+    top_f_share = sum(agg[1]) / (tg + ta)
+    d_share = sum(sum(v) for k, v in agg.items() if k > 12) / (tg + ta)
+    assert top_f_share > 0.10, top_f_share
+    assert d_share < 0.31, d_share
+    assert sum(agg[1]) > sum(agg[13])  # top F out-points top D

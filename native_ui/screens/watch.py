@@ -696,8 +696,21 @@ def _ensure_live_sim(game):
         # season stats (GameSim snapshots/restores when preseason).
         from .schedule import _entry_preseason
         preseason = _entry_preseason(entry)
-        sim = GameSim(home, away, is_playoff=_po, series_game=_sg,
-                      preseason=preseason)
+        # Per-event seed keyed by career seed + fixture identity:
+        # reload+watch reproduces the game, and burning global-stream
+        # draws on throwaway actions cannot reroll it. Changing lines
+        # still changes the game (same seed, different inputs).
+        try:
+            from rng_state import event_seed as _event_seed
+            _seed = _event_seed(
+                getattr(gm, "rng_seed", None), "watched-game",
+                str(_gdate), getattr(home, "team_name", ""),
+                getattr(away, "team_name", ""), bool(preseason),
+                bool(_po), int(_sg or 0))
+        except Exception:
+            _seed = None
+        sim = GameSim(home, away, seed=_seed, is_playoff=_po,
+                      series_game=_sg, preseason=preseason)
         try:
             sim.league = safe_call(
                 lambda: getattr(gm, "league", None),

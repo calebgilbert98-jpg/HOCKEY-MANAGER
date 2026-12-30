@@ -1167,6 +1167,7 @@ def do_sim_pick(game):
         if oteam is None:
             return False, "Owning team not found."
         pick = None
+        rnd = None
         avail_sorted = _ranked_available(avail)
         try:
             # Club context, mirroring the draft_night conductor.
@@ -1211,7 +1212,31 @@ def do_sim_pick(game):
             except Exception:
                 _logger.exception("do_sim_pick: drafted list failed")
                 drafted = []
+            # Session stream, never entropy: an entropy Random() here
+            # made reload+sim-pick a free reroll of every AI selection.
+            # Resume the journaled per-draft stream (dict or legacy
+            # tuple form); a missing/damaged journal falls back to a
+            # deterministic per-pick seed, still reload-stable.
             rnd = _random.Random()
+            try:
+                from rng_state import restore_rng_state as _restore_rng
+                _ok = _restore_rng(
+                    rnd, getattr(session, "rng_state", None))
+            except Exception:
+                _ok = False
+            if not _ok:
+                try:
+                    from rng_state import event_seed as _ev_seed
+                    rnd.seed(_ev_seed(
+                        getattr(_resolve_gm(game), "rng_seed", None)
+                        or _dn.stable_draft_seed(
+                            int(getattr(session, "year", 0) or 0)),
+                        "draft-ai-pick",
+                        int(getattr(session, "year", 0) or 0),
+                        overall, owner))
+                except Exception:
+                    rnd.seed(_dn.stable_draft_seed(
+                        int(getattr(session, "year", 0) or 0)) + overall)
             # Returns (selected, reach, steal) -- the web op assigned the
             # raw tuple and recorded an empty player_id; unpack it like
             # the desktop conductor does.
@@ -1232,6 +1257,8 @@ def do_sim_pick(game):
             return False, "No prospects available."
         pid = str(getattr(pick, "id", ""))
         session.record_pick(overall, owner, pid)
+        if rnd is not None:
+            session.rng_state = rnd.getstate()
         session.current_pick = overall
         try:
             getattr(league, "draft_prospects").remove(pick)
@@ -2087,7 +2114,17 @@ def ddt_build_call(game):
     if str(cur_slot.get("owner", "") or "") != uname:
         return None
     _ddt_mark_offered(game, overall)
-    if _random.random() > 0.35:
+    # Per-event stream: the global stream made this call burnable
+    # (throwaway draws before the pick rerolled whether/who calls).
+    try:
+        from rng_state import event_rng as _event_rng
+        _ddt_rng = _event_rng(
+            getattr(_resolve_gm(game), "rng_seed", None)
+            or _dn.stable_draft_seed(year),
+            "draft-day-trade-call", year, overall, uname)
+    except Exception:
+        _ddt_rng = _random
+    if _ddt_rng.random() > 0.35:
         return None
     order = _ddt._round1_order(league, year)
     board = _ddt._draft_board(league)
@@ -2124,7 +2161,7 @@ def ddt_build_call(game):
                 continue
             if getattr(resp, "decision", "reject") == "reject":
                 continue
-            score = _random.uniform(0, 1)
+            score = _ddt_rng.uniform(0, 1)
             if best is None or score > best[0]:
                 best = (score, t2, gives, gets, prosp, resp)
         except Exception:

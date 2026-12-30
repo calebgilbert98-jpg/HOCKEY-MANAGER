@@ -48,6 +48,40 @@ def _active_count(team) -> int:
                    if _counts_active(p))
 
 
+def _remove_identity(lst, player) -> bool:
+    """Identity removal (roster_limits.remove_player_identity):
+    `lst.remove(player)` pays Player.__eq__ per element on the
+    ~1,200-man FA pool inside per-signing loops."""
+    try:
+        import roster_limits as _rl
+        return _rl.remove_player_identity(lst, player)
+    except Exception:
+        try:
+            lst.remove(player)
+            return True
+        except Exception:
+            return False
+
+
+def _contains_identity(lst, player) -> bool:
+    try:
+        import roster_limits as _rl
+        return _rl.contains_player_identity(lst, player)
+    except Exception:
+        return player in (lst or [])
+
+
+def _live_bid_ids(league):
+    """Player ids with a live UFA consideration bid. Instant-signing
+    paths (floor/depth/BPA) refuse these: signing one out from under
+    an open window preempts every bidder, human included."""
+    try:
+        import roster_limits as _rl
+        return _rl.live_ufa_consideration_ids(league)
+    except Exception:
+        return set()
+
+
 class ManagementPriority(Enum):
     """AI management priorities"""
     REBUILD = "rebuild"
@@ -901,22 +935,29 @@ class AITeamManager:
         release machinery, before the Jul 1 welcome:
           1. Backstop July releases (fillers + unsigned UFAs) in case
              the RFA pass died before its own sweep -- idempotent.
-          2. AI clubs: ai_roster_compliance (recalls -> waiver claims
-             -> FA signings -> fillers, guaranteed dressable 18+2),
-             then salary-floor signings, then re-compliance + line
-             rebuild. Deliberately NO depth-to-22 skeleton signings:
-             those stay with the daily July tick so the Jul 1 FA
-             market still has depth for the user to bid on.
+          2. AI clubs: ai_roster_compliance with
+             allow_fa_signings=False (recalls -> waiver claims ->
+             loans -> fillers, guaranteed dressable 18+2), then line
+             rebuild. NO market signings of any kind here -- not
+             emergency, not salary-floor, not depth: the previous
+             version signed the best FA for every short club and
+             floor-signed every under-floor club inside
+             _start_offseason, so the human GM opened Jul 1 to a
+             drained market (149 pre-existing FAs gone, best
+             remaining 81). Under-floor clubs are recorded in
+             summary["floor_deferred"] and heal on the Jul 2 daily
+             tick (daily_compliance floor/depth/emergency), with
+             the human in the market.
           3. Human clubs: lines rebuild only (scrub invalid slots,
              populate an empty lineup). Recalls, signings and the
              floor stay the human GM's decisions. A bulk/auto-run
              user club is AI-run (is_human_managed False) and gets
-             the full AI fill, same as daily_compliance.
+             the same no-market-signing AI fill.
         Never raises; returns a summary dict for news/tests."""
         summary = {"teams": 0, "ai_filled": 0, "human_scrubbed": 0,
                    "signings": 0, "floor_signings": 0, "recalls": 0,
                    "lineup_fixed": 0, "still_short": [],
-                   "still_under_floor": []}
+                   "still_under_floor": [], "floor_deferred": []}
         try:
             import roster_limits as _rl
             from salary_cap_system import cap_breakdown
@@ -967,28 +1008,30 @@ class AITeamManager:
                 except Exception:
                     pass
                 done = _rl.ai_roster_compliance(
-                    team, getattr(self, "_league_ref", None))
+                    team, getattr(self, "_league_ref", None),
+                    allow_fa_signings=False)
                 summary["signings"] += int(done.get("signings") or 0)
                 summary["recalls"] += int(done.get("recalled") or 0) \
                     + int(done.get("emergency_recalled") or 0)
                 summary["lineup_fixed"] += int(
                     done.get("lineup_fixed") or 0)
-                # Salary floor: hard league rule, sign back up now --
-                # not on the Jul 2 tick, not at camp.
+                # Salary floor: DEFERRED to the Jul 2 daily tick.
+                # Floor signings inside _start_offseason preempted
+                # the human GM's Jul 1 market; daily_compliance
+                # signs under-floor clubs back up tomorrow, in the
+                # open market. Record the deferral, sign nobody.
                 try:
                     if cap_breakdown(team).get("under_floor"):
-                        made = self._enforce_salary_floor(
-                            team, free_agents, current_date)
-                        summary["floor_signings"] += int(made or 0)
+                        summary["floor_deferred"].append(team.team_name)
                 except Exception:
                     pass
-                # Floor moves (demote-to-upgrade) can break dress or
-                # stale a slot; re-ensure, then rebuild lines from the
-                # final signed roster.
+                # Re-ensure dressability (still no market signings),
+                # then rebuild lines from the final roster.
                 try:
                     if not _rl.can_dress_lineup(team):
                         done2 = _rl.ai_roster_compliance(
-                            team, getattr(self, "_league_ref", None))
+                            team, getattr(self, "_league_ref", None),
+                            allow_fa_signings=False)
                         summary["signings"] += int(
                             done2.get("signings") or 0)
                         summary["recalls"] += int(
@@ -1008,6 +1051,88 @@ class AITeamManager:
                     pass
             except Exception:
                 continue
+        # Final league-wide sweep: per-club processing is sequential
+        # and cross-club (waiver claims / emergency loans move bodies
+        # off clubs already processed), so a club made dressable
+        # early can be short or stale-lined by the end. Re-verify
+        # every club once, no market signings, and bound the FA pool
+        # after the July releases that followed prune_long_run
+        # (v92 seed30: fa_pool_over at 1,461).
+        try:
+            _repair = self.offseason_roster_repair(
+                clubs, league, current_date)
+            summary["lineup_fixed"] += int(
+                _repair.get("lineup_fixed") or 0)
+            summary["fa_pruned"] = int(_repair.get("fa_pruned") or 0)
+            summary["still_short"] = list(
+                _repair.get("still_short") or [])
+        except Exception:
+            pass
+        return summary
+
+    def offseason_roster_repair(self, teams, league=None,
+                                current_date=None):
+        """No-market-signing repair sweep for offseason end states.
+
+        Fixes what sequential per-club passes and post-rollover
+        pipeline moves (callups superseding fillers, merit-swap
+        demotions stranding lineup slots) leave behind, without
+        touching the FA market the human GM is bidding in:
+        AI clubs release unneeded fillers, re-ensure dressable
+        18+2 from within (recalls/waivers/loans/fillers), and
+        scrub lines; human clubs get the line scrub only. The FA
+        pool is pruned to its bound (lowest keep-value dropped,
+        best of the market untouched). Salary floor is NOT
+        repaired here -- Jul 1 floor signings preempt the human
+        market by design and heal on the Jul 2 daily tick.
+        Never raises; returns a summary dict."""
+        summary = {"teams": 0, "released_fillers": 0,
+                   "lineup_fixed": 0, "fa_pruned": 0,
+                   "still_short": []}
+        try:
+            import roster_limits as _rl
+        except Exception:
+            return summary
+        if league is not None:
+            try:
+                self._league_ref = league
+            except Exception:
+                pass
+        if current_date is not None:
+            self._current_date = current_date
+        clubs = [t for t in (teams or [])
+                 if getattr(t, "league_name", "National Hockey League")
+                 == "National Hockey League"]
+        if not clubs:
+            clubs = list(teams or [])
+        for team in clubs:
+            summary["teams"] += 1
+            try:
+                if is_human_managed(team):
+                    _rl.ensure_team_lines_populated(team)
+                    _lu, _fx = _rl.scrub_team_lineup(team)
+                    summary["lineup_fixed"] += int(_fx or 0)
+                    continue
+                summary["released_fillers"] += int(
+                    _rl.release_unneeded_fillers(
+                        team, league=league) or 0)
+                if not _rl.can_dress_lineup(team):
+                    _rl.ai_roster_compliance(
+                        team, league, allow_fa_signings=False)
+                _rl.ensure_team_lines_populated(team)
+                _lu, _fx = _rl.scrub_team_lineup(team)
+                summary["lineup_fixed"] += int(_fx or 0)
+                if not _rl.can_dress_lineup(team):
+                    summary["still_short"].append(team.team_name)
+            except Exception:
+                continue
+        if league is not None:
+            try:
+                import ahl_league as _ahl
+                summary["fa_pruned"] = int(
+                    _ahl.prune_fa_pool(league) or 0)
+            except Exception:
+                pass
         return summary
 
     def process_daily_decisions(self, teams: List[Team], free_agents: List[Player],
@@ -1411,11 +1536,6 @@ class AITeamManager:
         # through salary (partial r .47, quartile spread 6.37 ovr).
         # The legacy `overall` argument is ignored for pricing so no
         # caller can reintroduce the leak by passing truth in.
-        try:
-            from salary_cap_system import market_pricing_overall as _mpo
-            _ovr100 = int(_mpo(player))
-        except Exception:
-            _ovr100 = 75
         _pos = getattr(player, "primary_position", "")
         _pos_name = _pos.value if hasattr(_pos, "value") else str(_pos)
         _age = int(getattr(player, "age", 27) or 27)
@@ -1429,12 +1549,53 @@ class AITeamManager:
         _lg = league if league is not None else getattr(self, "_league_ref",
                                                        None)
         _season = int(getattr(_lg, "season_year", 0) or 0)
-        _cap_sys = self._cap_system
+        _cap_sys = getattr(self, "_cap_system", None)
         try:
             _cap = _cap_sys.current_cap if _cap_sys is not None \
                 else DEFAULT_CAP
         except Exception:
             _cap = DEFAULT_CAP
+        # Ask memo: floor/depth/BPA scans price the same ~1,200 FAs
+        # repeatedly (55k _player_ask calls in one rollover profile,
+        # each re-running belief + scarcity). The ask is a pure
+        # function of (player, age, position, ELC, season, cap,
+        # market-setter comps, scarcity-by-date, performance line),
+        # so key on exactly those inputs; a market-setter signing
+        # changes the comps fingerprint and reprices the next star,
+        # a new day clears the cache (scarcity/belief move daily).
+        _memo_key = None
+        try:
+            _comps = getattr(_cap_sys, "market_comps", None) or []
+            _comp_fp = (len(_comps),
+                        sum(int(getattr(c, "aav", 0) or 0)
+                            for c in _comps))
+            _st = getattr(player, "stats", None)
+            _memo_key = (
+                getattr(player, "id", None), _age, _pos_name, _on_elc,
+                _season, int(_cap), _comp_fp,
+                str(getattr(self, "_current_date", "") or ""),
+                int(getattr(player, "games_played", 0) or 0),
+                int(getattr(player, "points", 0) or 0),
+                int(getattr(_st, "games_played", 0) or 0),
+                int(getattr(_st, "points", 0) or 0))
+            _memo = getattr(self, "_ask_memo", None)
+            if not isinstance(_memo, dict):
+                _memo = self._ask_memo = {}
+            elif len(_memo) > 8192:
+                _memo.clear()
+            if _memo_key[0] is None:
+                _memo_key = None
+            else:
+                _hit = _memo.get(_memo_key)
+                if _hit is not None:
+                    return _hit
+        except Exception:
+            _memo_key = None
+        try:
+            from salary_cap_system import market_pricing_overall as _mpo
+            _ovr100 = int(_mpo(player))
+        except Exception:
+            _ovr100 = 75
         # Base demand follows the 2026 market-reset bands (superstar
         # 95+ $14-19M, premium 90+ $9-13.5M) -- the same logic the
         # league's contracts were generated on -- expressed as % of cap
@@ -1457,7 +1618,13 @@ class AITeamManager:
                 _ask = int(_base_pct * _cap)
         except Exception:
             _ask = int(_base_pct * _cap)
-        return max(_ask, 750_000)
+        _ask = max(_ask, 750_000)
+        if _memo_key is not None:
+            try:
+                self._ask_memo[_memo_key] = _ask
+            except Exception:
+                pass
+        return _ask
 
     def _offer_boldness(self, team: Team, strategy: TeamStrategy,
                         player: Player, ovr: float, ask: int,
@@ -2350,7 +2517,7 @@ class AITeamManager:
         try:
             # Still on the market?
             fa_pool = getattr(league, "free_agents", None)
-            if not isinstance(fa_pool, list) or p not in fa_pool:
+            if not isinstance(fa_pool, list) or not _contains_identity(fa_pool, p):
                 return False
             # Draft lock: shared rule, no sidestepping the draft.
             try:
@@ -2437,6 +2604,12 @@ class AITeamManager:
                     return True
             except Exception:
                 pass
+            # Instant fallback below must never sign a player with a
+            # live consideration window (someone else's bid is on the
+            # table and submit just failed): that preempts the open
+            # bidding the consideration period exists to protect.
+            if getattr(p, "id", None) in _live_bid_ids(league):
+                return False
             # The handshake: offer is estimated market value -- accepted.
             p.salary = salary
             p.contract_years = years
@@ -2459,7 +2632,7 @@ class AITeamManager:
                                 _contract, "ntc", 10, player=p)
                     except Exception:
                         pass
-            if p in fa_pool: fa_pool.remove(p)
+            _remove_identity(fa_pool, p)
             team.add_player(p, "roster")
             try:
                 import decision_journal as _dj
@@ -2950,7 +3123,7 @@ class AITeamManager:
                     if _c is not None:
                         _c.years_remaining = 0
                     _worst.team_name = "Free Agent"
-                    if _worst not in fa_pool:
+                    if not _contains_identity(fa_pool, _worst):
                         fa_pool.append(_worst)
                 if not _rl.ai_can_sign_spc(team):
                     return 0
@@ -2984,17 +3157,32 @@ class AITeamManager:
         # Budget is still respected for the AMOUNT spent above the floor,
         # but reaching the floor itself is mandatory.
 
-        def _ask(p):
-            try:
-                return max(int(self._player_ask(p, league=league) or 0), _min)
-            except Exception:
-                return _min
+        # Asks priced once per candidate for this call: the singles
+        # scan, both sorts, the signing scan and the upgrade loop
+        # each re-asked the whole ~1,200-man pool (55k _player_ask
+        # calls in one rollover profile). _player_ask memoizes
+        # across calls; this map avoids even the key rebuild.
+        _ask_cache = {}
 
+        def _ask(p):
+            _hit = _ask_cache.get(id(p))
+            if _hit is not None:
+                return _hit
+            try:
+                _v = max(int(self._player_ask(p, league=league) or 0), _min)
+            except Exception:
+                _v = _min
+            _ask_cache[id(p)] = _v
+            return _v
+
+        _live_bids = _live_bid_ids(league)
         cands = []
         for p in list(fa_pool):
             try:
                 if getattr(p, "retired", False):
                     continue
+                if getattr(p, "id", None) in _live_bids:
+                    continue  # open bid: floor signing must not preempt
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(p):
                     continue
@@ -3057,7 +3245,7 @@ class AITeamManager:
                     _contract.salary = sal
                     _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                     _contract.years_remaining = 1
-                if pl in fa_pool: fa_pool.remove(pl)
+                _remove_identity(fa_pool, pl)
                 if team.add_player(pl, "roster") is False:
                     # Roster gate refused (full): put him back in the pool.
                     try:
@@ -3135,7 +3323,7 @@ class AITeamManager:
         for _i, p in enumerate(_scan):
             if shortfall <= 0 or _active_count(team) >= 23:
                 break
-            if p not in fa_pool:
+            if not _contains_identity(fa_pool, p):
                 continue
             salary = _asks[_i]
             # Tiny-shortfall trap, main-loop form: the pre-pass demotion
@@ -3204,6 +3392,8 @@ class AITeamManager:
                             else []):
                     try:
                         if getattr(_pl, "retired", False):
+                            continue
+                        if getattr(_pl, "id", None) in _live_bids:
                             continue
                         from draft_generator import player_locked_by_draft \
                             as _locked2
@@ -3276,6 +3466,8 @@ class AITeamManager:
         waiver-eligible veterans; terminating contracts is last resort.
         Returns the number of players demoted.
         """
+        if is_human_managed(team):  # PD-12/13: human clubs exempt
+            return 0
         try:
             roster = getattr(team, "roster", None) or []
             # 23-man rule counts ACTIVE players only: a raw 26-man list
@@ -3388,11 +3580,14 @@ class AITeamManager:
         made = 0
         # Check each FA: is he better than our worst at his position?
         # Sort FAs by overall (best first) to prioritize impact upgrades.
+        _live_bids = _live_bid_ids(league)
         _fa_sorted = []
         for fa in list(fa_pool):
             try:
                 if getattr(fa, "retired", False):
                     continue
+                if getattr(fa, "id", None) in _live_bids:
+                    continue  # open bid: BPA upgrade must not preempt
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(fa):
                     continue
@@ -3456,7 +3651,7 @@ class AITeamManager:
                         _contract.salary = fa_salary
                         _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                         _contract.years_remaining = 1
-                    if fa in fa_pool: fa_pool.remove(fa)
+                    _remove_identity(fa_pool, fa)
                     team.add_player(fa, "roster")
                     # Update position group
                     _by_pos[fa_pos].remove(_worst)
@@ -3503,6 +3698,7 @@ class AITeamManager:
         if not isinstance(fa_pool, list):
             fa_pool = []
         roster = getattr(team, "roster", None) or []
+        _live_bids = _live_bid_ids(league)
         # Target 22 (leave one spot for flexibility); don't exceed 23.
         target = 22
         if _active_count(team) >= target:
@@ -3538,7 +3734,8 @@ class AITeamManager:
                 for _p in list(fa_pool):
                     try:
                         if getattr(_p, "retired", False) \
-                                or getattr(_p, "is_injured", False):
+                                or getattr(_p, "is_injured", False) \
+                                or getattr(_p, "id", None) in _live_bids:
                             continue
                         _fa_best = max(_fa_best, _perc(_p))
                     except Exception:
@@ -3574,6 +3771,8 @@ class AITeamManager:
             try:
                 if getattr(p, "retired", False):
                     continue
+                if getattr(p, "id", None) in _live_bids:
+                    continue  # open bid: depth signing must not preempt
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(p):
                     continue
@@ -3596,7 +3795,7 @@ class AITeamManager:
             roster = getattr(team, "roster", None) or []
             if _active_count(team) >= target:
                 break
-            if p not in fa_pool:
+            if not _contains_identity(fa_pool, p):
                 continue
             try:
                 salary = max(int(self._player_ask(p, league=league) or 0),
@@ -3622,7 +3821,7 @@ class AITeamManager:
                     _contract.salary = salary
                     _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                     _contract.years_remaining = 1
-                if p in fa_pool: fa_pool.remove(p)
+                _remove_identity(fa_pool, p)
                 team.add_player(p, "roster")
                 made += 1
             except Exception:

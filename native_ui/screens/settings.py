@@ -76,9 +76,9 @@ _FIELDS = {
          "bool", None, "Show the daily results after each advance."),
         ("Use visual game viewer for my team's games", "use_game_viewer",
          "bool", None, ""),
-        ("Draft class quality", "draft_class_quality", "select",
-         ["Weak", "Normal", "Strong", "Generational"],
-         "Applies to future draft classes."),
+        # Draft class quality is not a mid-career setting: changing
+        # it would inflate/deflate future prospects' attributes in a
+        # running career (no attribute editing, Caleb 2026-12-30).
         ("Scoring rate (new careers)", "scoring_rate", "slider", None,
          "League scoring environment for new careers. A running "
          "career keeps its own league rule (set at creation, saved "

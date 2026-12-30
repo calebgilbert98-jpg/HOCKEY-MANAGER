@@ -14,10 +14,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import (BaseScreen, make_table, player_pos, cross_link_row,
-                   decorate_player_row, pot_text, health_text)
-from .stats import fit_table_weights
-from .fog_display import archetype_label
+from .base import BaseScreen, make_table, player_pos, cross_link_row, decorate_player_row, pot_text
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -50,14 +47,11 @@ class OffseasonProgramsScreen(BaseScreen):
         self._layout.addWidget(self._window_lbl)
 
         self._table = make_table(
-            ["Player", "Pos", "Age", "OVR", "POT", "Archetype",
-             "Health", "Focus", "Intensity"],
-            [248, 56, 52, 64, 120, 180, 110, 220, 160])
-        # Fill the full width (was squeezed left, right ~25% void).
-        fit_table_weights(self._table,
-                          [3.2, 0.7, 0.6, 0.8, 1.2, 2.2, 1.2, 2.4, 1.4])
+            ["Player", "Pos", "Age", "OVR", "POT", "Focus", "Intensity"],
+            [248, 56, 52, 64, 120, 220, 160])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.itemSelectionChanged.connect(self._sync_controls)
+        self._table.cellClicked.connect(self._on_name_click)
         self._layout.addWidget(self._table, 1)
 
         ctrl = QHBoxLayout()
@@ -104,7 +98,13 @@ class OffseasonProgramsScreen(BaseScreen):
     def refresh(self):
         # Window status: programs run Jul-Aug, assigning opens in June.
         try:
-            today = date.today()
+            # Game date, not the real calendar: a September career
+            # opened in June must not claim the window is open.
+            _gd = getattr(self.game, "current_date", None) or \
+                getattr(getattr(self.game, "league", None),
+                        "current_date", None)
+            today = _gd.date() if hasattr(_gd, "date") else \
+                (_gd if isinstance(_gd, date) else date.today())
             open_ = _osp.is_offseason(today) if _osp else False
             if open_:
                 if today.month == 6:
@@ -116,6 +116,11 @@ class OffseasonProgramsScreen(BaseScreen):
                 status = ("Offseason window closed (June-Aug). Assignments "
                           "below are view-only until the Cup is lifted.")
             self._window_lbl.setText(status)
+            for _w in (self._assign_btn, self._clear_btn,
+                       self._focus_combo, self._int_combo):
+                _w.setEnabled(bool(open_))
+            self._assign_btn.setToolTip(
+                "" if open_ else "Offseason window closed (June-Aug)")
         except Exception:
             pass
         if self.game is None:
@@ -147,8 +152,6 @@ class OffseasonProgramsScreen(BaseScreen):
                 QTableWidgetItem(str(int(p.overall_rating()))
                                  if hasattr(p, "overall_rating") else "?"),
                 QTableWidgetItem(pot_text(p, team=team)[0]),
-                QTableWidgetItem(archetype_label(p)),
-                QTableWidgetItem(health_text(p)[0]),
                 QTableWidgetItem(focus),
                 QTableWidgetItem(intensity),
             ]
@@ -157,8 +160,6 @@ class OffseasonProgramsScreen(BaseScreen):
                 self._table.setItem(row, col, item)
             decorate_player_row(self._table, row, p, 0, 1, 3)
         self._table.setSortingEnabled(True)
-        fit_table_weights(self._table,
-                          [3.2, 0.7, 0.6, 0.8, 1.2, 2.2, 1.2, 2.4, 1.4])
 
     # ------------------------------------------------------------------
     # Actions
@@ -173,6 +174,14 @@ class OffseasonProgramsScreen(BaseScreen):
         if item is None:
             return None
         return item.data(Qt.UserRole + 1)
+
+    def _on_name_click(self, row, col):
+        if col != 0:
+            return
+        item = self._table.item(row, 0)
+        p = item.data(Qt.UserRole + 1) if item else None
+        if p is not None and self.main_window is not None:
+            self.main_window.show_player(p)
 
     def _sync_controls(self):
         """Show the selected player's current program in the combos."""

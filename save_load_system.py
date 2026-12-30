@@ -166,6 +166,22 @@ def _safe_int(value, default=0):
         return default
 
 
+def _clamp_num(value, lo, hi, default=None):
+    """Finite-number clamp for restored save values. Edited/corrupt
+    saves must not inject 9999 attributes, negative money or NaN into
+    the sim; garbage -> default (or lo when no default given)."""
+    if isinstance(value, bool):
+        return default if default is not None else lo
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return default if default is not None else lo
+    if v != v or v in (float("inf"), float("-inf")):
+        return default if default is not None else lo
+    v = max(lo, min(hi, v))
+    return int(v) if float(v).is_integer() and isinstance(lo, int) else v
+
+
 def encode_save_bytes(data) -> bytes:
     """Encode save data as a data-only PDSS envelope (no pickle).
 
@@ -471,7 +487,7 @@ def _restore_potential(value):
             if isinstance(v, bool):
                 continue
             if isinstance(v, (int, float)):
-                kwargs[name] = int(v)
+                kwargs[name] = _clamp_num(v, 1, 100, 60)
         return cls(**kwargs)
     return value
 
@@ -770,14 +786,48 @@ def _pool_fingerprint_v1(save_data):
     return {'counts': counts, 'pool_sha256': digest}
 
 
-def _pool_fingerprint(save_data):
-    """Fingerprint v2: counts + sha256 binding pools to their owners.
+_FP_VOLATILE = {
+    "morale", "mesh_form", "form", "condition", "fatigue", "energy",
+    "injury_status", "injured", "injury_days", "games_missed",
+    "current_point_streak", "current_goal_streak", "recent_game_grades",
+    "stats", "season_history", "career_history", "game_log",
+}
 
-    v1 hashed only ``bucket:player_id``, so moving a player between
-    two teams' rosters (or swapping the user team / date / season)
-    was invisible. v2 entries are ``team:bucket:player_id`` and the
-    digest also binds user_team, current_date and season_year.
-    Tamper-evident for corruption/edits, not a signature.
+
+def _fp_row_digest(row):
+    """Canonical digest of a player/staff row's authored fields.
+
+    Binds attributes, potential, age and contract terms into the
+    save fingerprint (v3): hand-editing a decoded save's ratings
+    now fails validation instead of loading clean. Volatile form/
+    morale/stats fields are excluded. Tamper-evidence, not a
+    signature -- the codec ships in the client.
+    """
+    parts = []
+    for k in sorted(row):
+        if k in _FP_VOLATILE:
+            continue
+        v = row[k]
+        if isinstance(v, dict):
+            if k == "contract":
+                parts += [f"contract.{ck}={v[ck]!r}"
+                          for ck in sorted(v)
+                          if isinstance(v[ck], (int, float, str, bool))
+                          or v[ck] is None]
+            continue
+        if isinstance(v, (int, float, str, bool)) or v is None:
+            parts.append(f"{k}={v!r}")
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def _pool_fingerprint(save_data):
+    """Fingerprint v3: v2 pool binding + per-row authored-field digest.
+
+    v2 hashed only ``team:bucket:player_id`` + meta, so editing a
+    decoded save's attributes/potential/salary was invisible. v3
+    entries are ``team:bucket:player_id:rowdigest`` (staff rows
+    included). v1/v2 saves still verify against their own version
+    and are re-stamped v3 on their next save.
     """
     counts, entries = {}, []
     league = (save_data or {}).get('league') or {}
@@ -788,8 +838,49 @@ def _pool_fingerprint(save_data):
         for bucket in ('roster', 'ahl_roster', 'prospects'):
             rows = team.get(bucket) or []
             counts[bucket] = counts.get(bucket, 0) + len(rows)
-            entries += [f"{tname}:{bucket}:{r.get('id')}" for r in rows
-                        if isinstance(r, dict)]
+            entries += [f"{tname}:{bucket}:{r.get('id')}:"
+                        f"{_fp_row_digest(r)}"
+                        for r in rows if isinstance(r, dict)]
+        staff = team.get('staff') or []
+        counts['staff'] = counts.get('staff', 0) + len(staff)
+        entries += [f"{tname}:staff:{r.get('id')}:{_fp_row_digest(r)}"
+                    for r in staff if isinstance(r, dict)]
+    for bucket, rows in (('free_agents', (save_data or {}).get('free_agents')),
+                         ('draft_prospects', league.get('draft_prospects')),
+                         ('free_agent_staff', league.get('free_agent_staff'))):
+        rows = rows or []
+        counts[bucket] = len(rows)
+        entries += [f"{bucket}:{r.get('id')}:{_fp_row_digest(r)}"
+                    for r in rows if isinstance(r, dict)]
+    for _bucket in ('undrafted_pool', 'draft_reentries'):
+        _rows = league.get(_bucket) or []
+        if _rows:
+            counts[_bucket] = len(_rows)
+            entries += [f"{_bucket}:{r.get('id')}:{_fp_row_digest(r)}"
+                        for r in _rows if isinstance(r, dict)]
+    counts['teams'] = len(league.get('teams') or [])
+    meta = (f"user_team={(save_data or {}).get('user_team')}\n"
+            f"current_date={(save_data or {}).get('current_date')}\n"
+            f"season_year={league.get('season_year')}\n")
+    digest = hashlib.sha256(
+        (meta + '\n'.join(sorted(entries))).encode()).hexdigest()
+    return {'version': 3, 'counts': counts, 'pool_sha256': digest,
+            'rng_sha256': _rng_fingerprint(save_data)}
+
+
+def _pool_fingerprint_v2(save_data):
+    """Legacy v2 fingerprint, kept so v2 saves still verify."""
+    counts, entries = {}, []
+    league = (save_data or {}).get('league') or {}
+    for team in league.get('teams') or []:
+        if not isinstance(team, dict):
+            continue
+        tname = team.get('team_name')
+        for bucket in ('roster', 'ahl_roster', 'prospects'):
+            rows = team.get(bucket) or []
+            counts[bucket] = counts.get(bucket, 0) + len(rows)
+            entries += [f"{tname}:{bucket}:{r.get('id')}"
+                        for r in rows if isinstance(r, dict)]
         staff = team.get('staff') or []
         counts['staff'] = counts.get('staff', 0) + len(staff)
     for bucket, rows in (('free_agents', (save_data or {}).get('free_agents')),
@@ -799,14 +890,49 @@ def _pool_fingerprint(save_data):
         counts[bucket] = len(rows)
         entries += [f"{bucket}:{r.get('id')}" for r in rows
                     if isinstance(r, dict)]
+    # Undrafted + rights re-entry pools: bound into the fingerprint
+    # only when non-empty, so saves written before they were
+    # serialized (no key) still verify against their stored v2
+    # fingerprint.
+    for _bucket in ('undrafted_pool', 'draft_reentries'):
+        _rows = league.get(_bucket) or []
+        if _rows:
+            counts[_bucket] = len(_rows)
+            entries += [f"{_bucket}:{r.get('id')}" for r in _rows
+                        if isinstance(r, dict)]
     counts['teams'] = len(league.get('teams') or [])
     meta = (f"user_team={(save_data or {}).get('user_team')}\n"
             f"current_date={(save_data or {}).get('current_date')}\n"
             f"season_year={league.get('season_year')}\n")
     digest = hashlib.sha256(
         (meta + '\n'.join(sorted(entries))).encode()).hexdigest()
-    return {'version': 2, 'counts': counts, 'pool_sha256': digest}
+    return {'version': 2, 'counts': counts, 'pool_sha256': digest,
+            'rng_sha256': _rng_fingerprint(save_data)}
 
+
+def _rng_fingerprint(save_data):
+    """Digest binding rng_seed + rng_state into the integrity block.
+
+    The pool fingerprint alone left the RNG fields editable: swapping
+    rng_state in a save file was an undetected reroll. Tamper-evident
+    like the pool hash (an informed editor can recompute either), not
+    a signature. Client-bound snapshots blank the RNG fields and drop
+    this digest (multiplayer.snapshot.strip_mp_tokens); the signed
+    envelope authenticates those. Pre-existing saves have no
+    rng_sha256 and validate as legacy (see validate_save_data).
+    """
+    sd = save_data or {}
+    state = sd.get('rng_state')
+    if isinstance(state, dict):
+        internal = state.get('internal') or []
+        state_s = (f"{state.get('version')}:{len(internal)}:"
+                   + ','.join(str(x) for x in internal)
+                   + f":{state.get('gauss_next')}")
+    else:
+        state_s = repr(state)
+    return hashlib.sha256(
+        f"rng_seed={sd.get('rng_seed')}\n{state_s}".encode()
+    ).hexdigest()
 
 def validate_save_data(save_data):
     """Pure structural validation; (ok, errors, warnings). No mutation.
@@ -882,6 +1008,8 @@ def validate_save_data(save_data):
                         f"{team['team_name']}.{bucket}")
     _check_pool(save_data.get('free_agents'), 'free_agents')
     _check_pool(league.get('draft_prospects'), 'draft_prospects')
+    _check_pool(league.get('undrafted_pool'), 'undrafted_pool')
+    _check_pool(league.get('draft_reentries'), 'draft_reentries')
     user_team = save_data.get('user_team')
     if user_team and team_names and user_team not in team_names:
         errors.append(f'user_team {user_team!r} is not a league team')
@@ -891,16 +1019,23 @@ def validate_save_data(save_data):
     elif not isinstance(integrity, dict):
         errors.append('integrity block is not a dict')
     else:
-        # v2 saves verify against v2; v1 (no version) against the
-        # legacy fingerprint so old saves still load (and are
-        # re-stamped v2 on their next save).
-        expected = (_pool_fingerprint(save_data)
-                    if integrity.get('version') == 2
+        # Each save verifies against its own fingerprint version
+        # (v3 binds attributes/contracts; v2/v1 legacy) and is
+        # re-stamped v3 on its next save.
+        _ver = integrity.get('version')
+        expected = (_pool_fingerprint(save_data) if _ver == 3
+                    else _pool_fingerprint_v2(save_data) if _ver == 2
                     else _pool_fingerprint_v1(save_data))
         if integrity.get('pool_sha256') != expected['pool_sha256'] or \
                 integrity.get('counts') != expected['counts']:
-            errors.append('integrity mismatch: player pools differ from '
+            errors.append('integrity mismatch: player pools/ratings differ from '
                           'the fingerprint written at save time')
+        # RNG binding: present on new saves, absent on legacy saves
+        # (and on client-bound MP snapshots, which blank the RNG).
+        if 'rng_sha256' in integrity and \
+                integrity.get('rng_sha256') != _rng_fingerprint(save_data):
+            errors.append('integrity mismatch: RNG seed/state differ '
+                          'from the fingerprint written at save time')
     return not errors, errors, warnings
 
 
@@ -1111,6 +1246,10 @@ class GameSaveManager:
         for key, live_rows in (
                 ('draft_prospects',
                  getattr(league, 'draft_prospects', None)),
+                ('undrafted_pool',
+                 getattr(league, 'undrafted_pool', None)),
+                ('draft_reentries',
+                 getattr(league, 'draft_reentries', None)),
                 ('free_agent_staff',
                  getattr(league, 'free_agent_staff', None)),
                 ('overseas_staff',
@@ -1166,6 +1305,8 @@ class GameSaveManager:
                         _dedupe(getattr(_t, _b, None))
                 _dedupe(getattr(_lg_h, 'free_agents', None))
                 _dedupe(getattr(_lg_h, 'draft_prospects', None))
+                _dedupe(getattr(_lg_h, 'undrafted_pool', None))
+                _dedupe(getattr(_lg_h, 'draft_reentries', None))
                 if _healed:
                     print(f"save self-heal: removed {_healed} duplicate "
                           f"pool membership(s) before serializing")
@@ -1368,7 +1509,13 @@ class GameSaveManager:
                 import rng_state as _rng_state
                 _gm_rng = getattr(self.game_manager, 'game_manager',
                                   self.game_manager)
-                save_data['rng_seed'] = getattr(_gm_rng, 'rng_seed', None)
+                # Client-bound snapshots omit the seed too, not just
+                # the stream position: per-event seeds (watched game,
+                # draft-day calls) are keyed by it, so shipping it
+                # would let a client precompute those outcomes.
+                save_data['rng_seed'] = (
+                    None if strip_mp_tokens
+                    else getattr(_gm_rng, 'rng_seed', None))
                 _ai_mgr = getattr(_gm_rng, '_ai_manager', None)
                 _ldd = getattr(_ai_mgr, 'last_decision_date', None) \
                     if _ai_mgr is not None else getattr(
@@ -1382,6 +1529,37 @@ class GameSaveManager:
             except Exception:
                 save_data.setdefault('rng_seed', None)
                 save_data.setdefault('rng_state', None)
+            # League rules chosen at career creation (GM difficulty,
+            # fog of war, cap toggle). These lived only on the live
+            # gm/league/process globals and were never serialized:
+            # an Elite career reloaded as Normal in a fresh process,
+            # and an Easy/fog-off career leaked its rules into the
+            # next career loaded in the same process (league + gm
+            # objects are reused across loads). Persist + restamp.
+            try:
+                _gm_r = getattr(self.game_manager, 'game_manager',
+                                self.game_manager)
+                _ss_r = getattr(_gm_r, 'startup_settings', None) or {}
+                import gm_difficulty as _gmd_r
+                _diff_r = _gmd_r.resolve(
+                    getattr(_gm_r, 'gm_difficulty', None)
+                    or getattr(getattr(_gm_r, 'league', None),
+                               'gm_difficulty', None)
+                    or _ss_r.get('gm_difficulty'))
+                _fog_r = getattr(_gm_r, 'fog_of_war', None)
+                if _fog_r is None:
+                    _fog_r = _ss_r.get('fog_of_war', True)
+                save_data['league_rules'] = {
+                    'gm_difficulty': _diff_r,
+                    'fog_of_war': bool(_fog_r),
+                    'salary_cap_enabled': bool(getattr(
+                        _gm_r, 'salary_cap_enabled',
+                        _ss_r.get('salary_cap', True))),
+                }
+            except Exception:
+                save_data.setdefault('league_rules', {
+                    'gm_difficulty': 'Normal', 'fog_of_war': True,
+                    'salary_cap_enabled': True})
             save_data['save_schema'] = SAVE_SCHEMA_CURRENT
             save_data['integrity'] = _pool_fingerprint(save_data)
             _ok, _errs, _warns = validate_save_data(save_data)
@@ -1619,6 +1797,20 @@ class GameSaveManager:
             'season_year': league.season_year,
             'teams': [],  # teams is a list, not dict
             'standings': _copy.deepcopy(getattr(league, 'standings', {}) or {}),
+            # Waiver priority state: spent-priority demotion list,
+            # its basis key, and the previous-season final table the
+            # pre-Nov-1 order reads. None was serialized, so a
+            # save/load reset claim priority (claim, reload, claim
+            # again from the top) and lost the final-standings basis.
+            'waiver_claim_demotion': [str(n) for n in
+                                      (getattr(league, '_waiver_claim_demotion', None) or [])
+                                      if isinstance(n, str)],
+            'waiver_priority_basis_key': getattr(
+                league, '_waiver_priority_basis_key', None),
+            'previous_season_standings': _copy.deepcopy(
+                getattr(league, 'previous_season_standings', None) or {}),
+            'previous_season_label': str(
+                getattr(league, 'previous_season_label', '') or ''),
             # Host rulings (host_rulings.py): plain dicts; missing key
             # = old save -> no rulings, violations surface fresh.
             'host_rulings': [dict(r) for r in
@@ -1748,12 +1940,67 @@ class GameSaveManager:
             # Missing key = old save -> empty news.
             'staff_breakthrough_news': list(getattr(league, 'staff_breakthrough_news', []) or []),
             'draft_prospects_year': getattr(league, 'draft_prospects_year', None),
+            # AHL league state (ahl_league.py): schedule/standings/
+            # played/results/Calder bracket+champions. Was never
+            # serialized -- every load regenerated the schedule with
+            # standings reset and played empty, so all AHL games to
+            # date replayed and per-player AHL stats double-counted.
+            # All plain data; missing keys = old save -> backfill.
+            'ahl_schedule': [list(g) for g in
+                             (getattr(league, 'ahl_schedule', None) or [])],
+            'ahl_schedule_season': getattr(league, 'ahl_schedule_season', None),
+            'ahl_schedule_label': getattr(league, 'ahl_schedule_label', None),
+            'ahl_standings': {str(k): dict(v) for k, v in
+                              (getattr(league, 'ahl_standings', None)
+                               or {}).items() if isinstance(v, dict)},
+            'ahl_played': sorted(int(i) for i in
+                                 (getattr(league, 'ahl_played', None) or [])),
+            'ahl_results': [dict(r) for r in
+                            (getattr(league, 'ahl_results', None) or [])
+                            if isinstance(r, dict)],
+            'ahl_bracket': _copy.deepcopy(
+                getattr(league, 'ahl_bracket', None)),
+            'ahl_champions': [dict(r) for r in
+                              (getattr(league, 'ahl_champions', None) or [])
+                              if isinstance(r, dict)],
+            'ahl_calder_done': getattr(league, 'ahl_calder_done', None),
+            # Once-per-year idempotency stamps + small plain league
+            # state. None were serialized: a load re-opened training
+            # camp (wiping camp ratings), re-ran camp cuts / Euro FA
+            # batch / veteran conversions, and lost preseason
+            # predictions + waiver-priority basis. Missing = old save.
+            'league_guards': {
+                k: getattr(league, k, None) for k in (
+                    '_camp_opened_year', '_camp_closed_year',
+                    '_euro_fa_year', '_veteran_staff_year',
+                    '_veteran_staff_year_count', '_waiver_camp_year',
+                    '_ahl_day_counter', 'previous_season_label')},
+            'camp_scrimmage_dates': [str(d) for d in
+                (getattr(league, '_camp_scrimmage_dates', None) or [])],
+            'preseason_predictions': _copy.deepcopy(
+                getattr(league, 'preseason_predictions', None) or {}),
+            'previous_season_standings': _copy.deepcopy(
+                getattr(league, 'previous_season_standings', None) or {}),
+            'media_recent_faces': list(
+                getattr(league, 'media_recent_faces', None) or []),
             # Draft class + staff pools. These were never serialized: every
             # save/load wiped the draft class (scouting wasted; the draft
             # regenerated a different class), all team coaches/scouts, and
             # the staff hiring pool. Missing keys = old save -> [].
             'draft_prospects': [self._serialize_player(p)
                                 for p in (getattr(league, 'draft_prospects', None) or [])],
+            # Undrafted re-entry pool (draft_night.process_undrafted_pool):
+            # young undrafted prospects who re-enter next year's draft.
+            # Was never serialized -- every save/load after the draft
+            # deleted the whole re-entry class (~75 players at rollover).
+            # Missing key = old save -> empty pool.
+            'undrafted_pool': [self._serialize_player(p)
+                               for p in (getattr(league, 'undrafted_pool', None) or [])],
+            # Rights-expiry re-entries (CHL prospects whose rights
+            # lapsed at rollover, folded into next draft class).
+            # Same never-serialized bug class as undrafted_pool.
+            'draft_reentries': [self._serialize_player(p)
+                                for p in (getattr(league, 'draft_reentries', None) or [])],
             'free_agent_staff': [self._serialize_staff(s)
                                  for s in (getattr(league, 'free_agent_staff', None) or [])],
             # Overseas coaching talent. Absent in old saves -> [].
@@ -2068,6 +2315,14 @@ class GameSaveManager:
                     getattr(team, '_season_goals_prompt_year', 0) or 0),
                 '_season_goals_auto_year': int(
                     getattr(team, '_season_goals_auto_year', 0) or 0),
+                # Voluntary letter-change stamp (captaincy_change
+                # cooldown). Without it, save/load resets the cooldown
+                # and letters can be re-swapped for free. ISO date
+                # string or None; absent in old saves -> None.
+                '_captaincy_last_change': (
+                    str(getattr(team, '_captaincy_last_change'))
+                    if getattr(team, '_captaincy_last_change', None)
+                    else None),
             }
             
             return team_data
@@ -2247,11 +2502,66 @@ class GameSaveManager:
         except Exception:
             compact_event_log = None
 
+        def _team_ref(v):
+            name = getattr(v, "team_name", None)
+            if isinstance(name, str) and hasattr(v, "roster"):
+                return {"__team_ref__": name}
+            return v
+
+        def _player_ref(v):
+            pid = getattr(v, "id", None)
+            name = getattr(v, "full_name", None)
+            if pid is not None and isinstance(name, str):
+                pos = getattr(v, "primary_position", None)
+                return {"__player_ref__": pid, "full_name": name,
+                        "team_name": getattr(v, "team_name", "") or "",
+                        "primary_position": str(
+                            getattr(pos, "value", pos) or "")}
+            return v
+
+        def _refs(r):
+            # home/away/winner carry live Team objects and each
+            # game_stats row embeds a full Player: allowlisted in
+            # the plain-graph sweep, so every result serialized
+            # ~1.1MB of duplicate rosters/players (Oct save 5.5MB,
+            # decode 7.3s for 64 preseason results). Store refs;
+            # restore rebinds to live league teams/players by
+            # name/id (team rebind already existed, expecting
+            # __team_ref__ the serializer never emitted).
+            if not isinstance(r, dict):
+                return r
+            out = None
+            for k in ("home_team", "away_team", "winner", "loser"):
+                if k in r:
+                    nv = _team_ref(r[k])
+                    if nv is not r[k]:
+                        if out is None:
+                            out = dict(r)
+                        out[k] = nv
+            gs = r.get("game_stats")
+            if isinstance(gs, dict) and gs:
+                ngs = None
+                for pid, row in gs.items():
+                    if isinstance(row, dict) and "player" in row:
+                        nv = _player_ref(row["player"])
+                        if nv is not row["player"]:
+                            if ngs is None:
+                                ngs = dict(gs)
+                            nrow = dict(row)
+                            nrow["player"] = nv
+                            ngs[pid] = nrow
+                if ngs is not None:
+                    if out is None:
+                        out = dict(r)
+                    out["game_stats"] = ngs
+            return out if out is not None else r
+
         def _compact(r):
             # Retained-window event logs ride the save lean (bulk
             # logs are born compact; spatial/quick logs and old
             # saves are not). Copy only when there is a log to
             # shrink; live dicts are never mutated.
+            r = _refs(r)
             if (compact_event_log is not None
                     and isinstance(r, dict) and r.get("event_log")):
                 r = dict(r)
@@ -2264,7 +2574,7 @@ class GameSaveManager:
             # event_log alone used to keep it forever.
             if isinstance(r, dict) and any(k in r for k in heavy):
                 r = {k: v for k, v in r.items() if k not in heavy}
-            out.append(r)
+            out.append(_refs(r))
         out.extend(_compact(r) for r in results[-keep:])
         return out
 
@@ -2592,6 +2902,24 @@ class GameSaveManager:
             print(f"Error getting settings: {e}")
             return {}
     
+    def _advance_in_progress_elsewhere(self) -> bool:
+        """True when a day-advance worker owns the live state.
+
+        simulate_day runs on a worker thread (progress dialog can be
+        X-closed, leaving it running unattended); a manual save/load
+        from the UI thread then serializes/swaps half-advanced state
+        (date moved, games/standings not yet). Refuse instead. The
+        autosave hook fires inside simulate_day on the same thread,
+        so it is unaffected."""
+        try:
+            _gm = getattr(self.game_manager, 'game_manager',
+                          self.game_manager)
+            _tid = getattr(_gm, '_advance_thread_id', None)
+            return (_tid is not None
+                    and _tid != threading.get_ident())
+        except Exception:
+            return False
+
     def save_game(self, filename: Optional[str] = None, compress: bool = True) -> bool:
         """Save the complete game state to a file (atomic, serialized).
 
@@ -2599,6 +2927,10 @@ class GameSaveManager:
         saves to the same path (manual vs autosave thread) cannot land
         out of order, older data replacing newer.
         """
+        if self._advance_in_progress_elsewhere():
+            print("Save refused: a day advance is still running; "
+                  "wait for it to finish.")
+            return False
         with _SAVE_SERIALIZE_LOCK:
             _ok = self._save_game_impl(filename, compress=compress)
         # Lane B RSS: create_save_data builds a full graph copy;
@@ -2654,6 +2986,9 @@ class GameSaveManager:
     
     def save_enhanced_game(self, filename: str, compress: bool = True, enhanced_data: dict = None, custom_filepath: str = None) -> bool:
         """Save with enhanced metadata (atomic, serialized; see save_game)."""
+        if self._advance_in_progress_elsewhere():
+            print("Save refused: a day advance is still running.")
+            return False
         with _SAVE_SERIALIZE_LOCK:
             return self._save_enhanced_game_impl(
                 filename, compress=compress,
@@ -2817,6 +3152,12 @@ class GameSaveManager:
         must not stack a dialog per failed attempt. The scale-
         corruption warning is never suppressed.
         """
+        if self._advance_in_progress_elsewhere():
+            self._last_load_error = (
+                "Load refused: a day advance is still running; "
+                "wait for it to finish.")
+            print(self._last_load_error)
+            return False
         with _SAVE_SERIALIZE_LOCK:
             _ok = self._load_game_impl(filepath, quiet=quiet)
         try:
@@ -2986,16 +3327,24 @@ class GameSaveManager:
                 # never cleared). Mirrors the rehydration in the GUI
                 # __init__ (headless load-then-build path).
                 try:
-                    _app2 = getattr(self.game_manager, 'app', None)
                     _lg2 = getattr(self.game_manager, 'league', None)
-                    if _app2 is not None and _lg2 is not None:
-                        _wl = getattr(_app2, 'waiver_list', None)
-                        if isinstance(_wl, list):
-                            del _wl[:]
-                            for _t in (getattr(_lg2, 'teams', None) or []):
-                                for _p in (getattr(_t, 'roster', None) or []):
-                                    if getattr(_p, 'on_waivers', False) and _p not in _wl:
-                                        _wl.append(_p)
+                    if _lg2 is not None:
+                        _wire = []
+                        for _t in (getattr(_lg2, 'teams', None) or []):
+                            # AI wire players sit on AHL list; scan all
+                            for _attr in ('roster', 'ahl_roster', 'prospects'):
+                                for _p in (getattr(_t, _attr, None) or []):
+                                    if getattr(_p, 'on_waivers', False) and _p not in _wire:
+                                        _wire.append(_p)
+                        for _holder in (self.game_manager,
+                                        getattr(self.game_manager, 'game_manager', None),
+                                        getattr(self.game_manager, 'app', None)):
+                            if _holder is None: continue
+                            try:
+                                _wl = getattr(_holder, 'waiver_list', None)
+                                if isinstance(_wl, list): _wl[:] = _wire
+                                else: _holder.waiver_list = list(_wire)
+                            except Exception: pass
                 except Exception as _wle:
                     print(f"waiver wire rehydration skipped (non-fatal): {_wle}")
 
@@ -3163,10 +3512,35 @@ class GameSaveManager:
                         for t in (getattr(
                             getattr(self.game_manager, 'league', None),
                             'teams', None) or [])}
+                    _players_by_id = {}
+                    _lg = getattr(self.game_manager, 'league', None)
+                    for _t in (getattr(_lg, 'teams', None) or []):
+                        for _b in ('roster', 'ahl_roster', 'prospects'):
+                            for _p in (getattr(_t, _b, None) or []):
+                                _players_by_id.setdefault(
+                                    getattr(_p, 'id', None), _p)
+                    for _pool in ('free_agents', 'draft_prospects',
+                                  'undrafted_pool', 'draft_reentries'):
+                        for _p in (getattr(_lg, _pool, None) or []):
+                            _players_by_id.setdefault(
+                                getattr(_p, 'id', None), _p)
                     for _r in _results:
                         if not isinstance(_r, dict):
                             continue
-                        for _k in ('home_team', 'away_team', 'winner'):
+                        _gs = _r.get('game_stats')
+                        if isinstance(_gs, dict):
+                            for _row in _gs.values():
+                                if not isinstance(_row, dict):
+                                    continue
+                                _pv = _row.get('player')
+                                if isinstance(_pv, dict) and \
+                                        '__player_ref__' in _pv:
+                                    _live = _players_by_id.get(
+                                        _pv['__player_ref__'])
+                                    if _live is not None:
+                                        _row['player'] = _live
+                        for _k in ('home_team', 'away_team', 'winner',
+                                   'loser'):
                             _v = _r.get(_k)
                             _name = None
                             if isinstance(_v, dict):
@@ -3181,10 +3555,14 @@ class GameSaveManager:
             
             # Restore other game data
             # Live trade negotiations come back as dataclasses, not dicts
-            if 'trade_negotiations' in save_data:
+            # Always restore (missing/empty clears): the gm object is
+            # reused across loads, so a conditional restore leaked the
+            # previous career's pending offers into this one.
+            if True:
                 try:
                     import trade_negotiation as _tn
-                    _tn.load_state(self, save_data['trade_negotiations'])
+                    _tn.load_state(self, save_data.get(
+                        'trade_negotiations') or [])
                 except Exception as _tne:
                     print(f"trade negotiations restore failed (non-fatal): {_tne}")
 
@@ -3266,6 +3644,14 @@ class GameSaveManager:
                        'training_programs', '_fantasy_draft_captaincy_deferred',
                        'recently_viewed_players', 'media_storylines']:
                 if key not in save_data:
+                    # Pending-offer state must not leak from the
+                    # previously loaded career (gm is reused).
+                    if key in ('waiver_claims', 'contract_negotiations'):
+                        try:
+                            setattr(self.game_manager, key,
+                                    [] if key == 'waiver_claims' else {})
+                        except Exception:
+                            pass
                     continue
                 if key == 'scouting_reports':
                     # Reports live on user_team (all live writes go there); the
@@ -3417,6 +3803,49 @@ class GameSaveManager:
             if 'settings' in save_data:
                 self._restore_settings(save_data['settings'])
 
+            # League rules (GM difficulty / fog / cap toggle): restamp
+            # from the save, never inherit the previous career's.
+            # Old saves carry no block -> Normal/fog-on defaults,
+            # stamped explicitly so a prior Easy/fog-off career in
+            # this process cannot leak in.
+            try:
+                _rules = save_data.get('league_rules') or {}
+                import gm_difficulty as _gmd_l
+                _diff_l = _gmd_l.normalize(
+                    _rules.get('gm_difficulty', 'Normal'))
+                _fog_l = bool(_rules.get('fog_of_war', True))
+                _cap_l = bool(_rules.get('salary_cap_enabled', True))
+                _league_l = getattr(self.game_manager, 'league', None)
+                if _league_l is not None:
+                    _gmd_l.stamp(_league_l, _diff_l)
+                for _holder in (self.game_manager,
+                                getattr(self.game_manager,
+                                        'game_manager', None)):
+                    if _holder is None:
+                        continue
+                    try:
+                        _holder.gm_difficulty = _diff_l
+                        _holder.fog_of_war = _fog_l
+                        _holder.salary_cap_enabled = _cap_l
+                        _ss_l = getattr(_holder, 'startup_settings',
+                                        None)
+                        if not isinstance(_ss_l, dict):
+                            _ss_l = {}
+                            _holder.startup_settings = _ss_l
+                        _ss_l['gm_difficulty'] = _diff_l
+                        _ss_l['fog_of_war'] = _fog_l
+                        _ss_l['salary_cap'] = _cap_l
+                    except Exception:
+                        pass
+                try:
+                    import scouting_profiles as _sp_l
+                    _sp_l.FOG_OF_WAR_OVERRIDE = _fog_l
+                except Exception:
+                    pass
+            except Exception as _rle:
+                self._note_restore_warning(
+                    f"league rules restore failed: {_rle}")
+
             # Player IDs were restored verbatim, but the process-global
             # ID counter kept counting from wherever this process left
             # off -- new players (draft class, generated FAs) could be
@@ -3482,9 +3911,13 @@ class GameSaveManager:
                 _lg_ufa = getattr(self.game_manager, 'league', None)
                 _raw_ufa = getattr(_lg_ufa, '_ufa_considerations_raw',
                                    None)
-                if _lg_ufa is not None and _raw_ufa:
+                if _lg_ufa is not None:
+                    # Always restore, even when empty: restore clears
+                    # the map first, so a save with no pending UFA
+                    # offers cannot inherit the previous career's
+                    # considerations (league object is reused).
                     from ufa_consideration import restore_considerations
-                    restore_considerations(_lg_ufa, _raw_ufa)
+                    restore_considerations(_lg_ufa, _raw_ufa or [])
                 if _lg_ufa is not None and hasattr(
                         _lg_ufa, '_ufa_considerations_raw'):
                     del _lg_ufa._ufa_considerations_raw
@@ -3540,6 +3973,8 @@ class GameSaveManager:
                     _scan(getattr(team, 'ahl_roster', None))
                     _scan(getattr(team, 'prospects', None))
                 _scan(getattr(league, 'draft_prospects', None))
+                _scan(getattr(league, 'undrafted_pool', None))
+                _scan(getattr(league, 'draft_reentries', None))
                 _scan(getattr(league, 'free_agents', None))
             _scan(getattr(gm, 'free_agents', None))
             _dbm = getattr(gm, 'database_manager', None)
@@ -3599,6 +4034,19 @@ class GameSaveManager:
             except Exception:
                 pass
             league.standings = _copy.deepcopy(league_data.get('standings', {}) or {})
+            # Waiver priority state (see _serialize_league). Old
+            # saves lack the keys -> empty demotion / no basis, as
+            # before.
+            league._waiver_claim_demotion = [
+                str(n) for n in
+                (league_data.get('waiver_claim_demotion', None) or [])
+                if isinstance(n, str)]
+            league._waiver_priority_basis_key = league_data.get(
+                'waiver_priority_basis_key', None)
+            league.previous_season_standings = _copy.deepcopy(
+                league_data.get('previous_season_standings', None) or {})
+            league.previous_season_label = str(
+                league_data.get('previous_season_label', '') or '')
             league.host_rulings = [dict(r) for r in
                                    (league_data.get('host_rulings', None)
                                     or []) if isinstance(r, dict)]
@@ -3821,6 +4269,62 @@ class GameSaveManager:
             league.staff_breakthrough_news = list(
                 league_data.get('staff_breakthrough_news', []) or [])
             league.draft_prospects_year = league_data.get('draft_prospects_year', None)
+            # AHL league state (see serialize side). Old saves lack
+            # the keys -> empty/None, ahl_schedule_active backfills.
+            try:
+                league.ahl_schedule = [
+                    (str(g[0]), int(g[1]), int(g[2]))
+                    for g in (league_data.get('ahl_schedule', None) or [])
+                    if isinstance(g, (list, tuple)) and len(g) >= 3]
+            except Exception:
+                league.ahl_schedule = []
+            league.ahl_schedule_season = league_data.get(
+                'ahl_schedule_season', None)
+            league.ahl_schedule_label = league_data.get(
+                'ahl_schedule_label', None)
+            try:
+                league.ahl_standings = {
+                    int(k): dict(v) for k, v in
+                    (league_data.get('ahl_standings', None) or {}).items()
+                    if isinstance(v, dict)}
+            except Exception:
+                league.ahl_standings = {}
+            try:
+                league.ahl_played = {
+                    int(i) for i in
+                    (league_data.get('ahl_played', None) or [])}
+            except Exception:
+                league.ahl_played = set()
+            league.ahl_results = [
+                dict(r) for r in
+                (league_data.get('ahl_results', None) or [])
+                if isinstance(r, dict)]
+            try:
+                import copy as _copy_ahl
+                league.ahl_bracket = _copy_ahl.deepcopy(
+                    league_data.get('ahl_bracket', None))
+            except Exception:
+                league.ahl_bracket = None
+            league.ahl_champions = [
+                dict(r) for r in
+                (league_data.get('ahl_champions', None) or [])
+                if isinstance(r, dict)]
+            league.ahl_calder_done = league_data.get(
+                'ahl_calder_done', None)
+            for _gk, _gv in (league_data.get('league_guards', None)
+                             or {}).items():
+                try:
+                    setattr(league, _gk, _gv)
+                except Exception:
+                    pass
+            league._camp_scrimmage_dates = list(
+                league_data.get('camp_scrimmage_dates', None) or [])
+            league.preseason_predictions = dict(
+                league_data.get('preseason_predictions', None) or {})
+            league.previous_season_standings = dict(
+                league_data.get('previous_season_standings', None) or {})
+            league.media_recent_faces = list(
+                league_data.get('media_recent_faces', None) or [])
             # Draft class + staff pools (see serialize side). Old saves lack
             # the keys -> empty lists (draft regenerates its class at draft
             # time when empty; staff stays empty for old saves).
@@ -3831,6 +4335,20 @@ class GameSaveManager:
                     if p is not None]
             except Exception:
                 league.draft_prospects = []
+            try:
+                league.undrafted_pool = [
+                    p for p in (self._restore_player(d)
+                                for d in (league_data.get('undrafted_pool', None) or []))
+                    if p is not None]
+            except Exception:
+                league.undrafted_pool = []
+            try:
+                league.draft_reentries = [
+                    p for p in (self._restore_player(d)
+                                for d in (league_data.get('draft_reentries', None) or []))
+                    if p is not None]
+            except Exception:
+                league.draft_reentries = []
             try:
                 league.free_agent_staff = [
                     s for s in (self._restore_staff(d)
@@ -3913,6 +4431,56 @@ class GameSaveManager:
                 # future IDs must not collide with them.
                 self._reseed_player_id_counter()
                 return False
+
+            # Draft-pick uniqueness: one pick per (year, round,
+            # original team) exists in the world, held by exactly one
+            # club. The pool fingerprint never bound picks, so an
+            # edited/corrupt save could duplicate a 1st-rounder onto
+            # five clubs and every copy would draft/trade. First
+            # holder wins; duplicates drop loudly.
+            try:
+                _seen_picks = set()
+                _dropped_picks = 0
+                for _t in league.teams:
+                    _dp = getattr(_t, 'draft_picks', None)
+                    if not isinstance(_dp, dict):
+                        continue
+                    for _yr in list(_dp.keys()):
+                        _rows = _dp.get(_yr) or []
+                        _keep = []
+                        for _pick in _rows:
+                            def _pf(_k, _d=None, _p=_pick):
+                                return (_p.get(_k, _d)
+                                        if isinstance(_p, dict)
+                                        else getattr(_p, _k, _d))
+                            _ident = (_pf('year', _yr), _pf('round'),
+                                      _pf('original_team'))
+                            _pid = _pf('id')
+                            if _ident in _seen_picks or (
+                                    _pid and ('id', _pid)
+                                    in _seen_picks):
+                                _dropped_picks += 1
+                                continue
+                            _seen_picks.add(_ident)
+                            if _pid:
+                                _seen_picks.add(('id', _pid))
+                            # Holder is truth for current owner.
+                            try:
+                                if isinstance(_pick, dict):
+                                    _pick['current_team'] = _t.team_name
+                                else:
+                                    _pick.current_team = _t.team_name
+                            except Exception:
+                                pass
+                            _keep.append(_pick)
+                        _dp[_yr] = _keep
+                if _dropped_picks:
+                    self._note_restore_warning(
+                        f"dropped {_dropped_picks} duplicate draft "
+                        f"pick(s) on restore (one pick per year/round/"
+                        f"original team)")
+            except Exception as _dpe:
+                print(f"draft-pick dedupe skipped: {_dpe}")
 
             # Restore a live playoff bracket (mid-tournament save). Teams
             # now exist again, so series can re-point at them by name.
@@ -4366,20 +4934,23 @@ class GameSaveManager:
             _ss_saved = team_data.get('scout_synthesis', None)
             if isinstance(_ss_saved, dict) and _ss_saved:
                 team.scout_synthesis = _plain_copy(_ss_saved)
-            _pb = int(team_data.get('player_budget', 0) or 0)
+            _pb = _clamp_num(team_data.get('player_budget', 0) or 0,
+                             0, 1_000_000_000, 0)
             if _pb:
                 team.player_budget = _pb
-            team.bonus_spent = int(team_data.get('bonus_spent', 0) or 0)
+            team.bonus_spent = _clamp_num(
+                team_data.get('bonus_spent', 0) or 0,
+                0, 1_000_000_000, 0)
             if team_data.get('board_confidence') is not None:
                 try:
-                    team.board_confidence = float(
-                        team_data.get('board_confidence'))
+                    team.board_confidence = float(_clamp_num(
+                        team_data.get('board_confidence'), 0, 100, 70))
                 except Exception:
                     pass
             if team_data.get('fan_sentiment') is not None:
                 try:
-                    team.fan_sentiment = float(
-                        team_data.get('fan_sentiment'))
+                    team.fan_sentiment = float(_clamp_num(
+                        team_data.get('fan_sentiment'), 0, 100, 60))
                 except Exception:
                     pass
             team.fan_sentiment_date = team_data.get('fan_sentiment_date')
@@ -4422,23 +4993,28 @@ class GameSaveManager:
             # default so existing leagues get the rule without a wipe.
             try:
                 from game_classes import default_staff_budget as _dsb
-                team.staff_budget = int(team_data.get('staff_budget') or _dsb(
-                    team_data.get('team_name', '')))
+                team.staff_budget = _clamp_num(
+                    team_data.get('staff_budget') or _dsb(
+                        team_data.get('team_name', '')),
+                    0, 1_000_000_000, 10_000_000)
             except Exception:
                 team.staff_budget = 10_000_000
             # Normalize buyout years to int keys (JSON round-trip makes
             # them strings; expiry/charge compare against int years).
             team.buyout_cap_hits = {
-                int(k): int(v or 0) for k, v in
+                int(k): _clamp_num(v or 0, 0, 500_000_000, 0) for k, v in
                 (team_data.get('buyout_cap_hits', {}) or {}).items()
                 if str(k).lstrip('-').isdigit()}
             # Season-roll cap: team.salary_cap rises each rollover but
             # was never saved -- load rebuilt the $104M default and cap
             # space swung by the cumulative cap growth ($17.8M by 2029).
-            _saved_cap = int(team_data.get('salary_cap', 0) or 0)
+            _saved_cap = _clamp_num(team_data.get('salary_cap', 0) or 0,
+                                    0, 1_000_000_000, 0)
             if _saved_cap:
                 team.salary_cap = _saved_cap
-            _saved_floor = int(team_data.get('salary_floor', 0) or 0)
+            _saved_floor = _clamp_num(
+                team_data.get('salary_floor', 0) or 0,
+                0, 1_000_000_000, 0)
             if _saved_floor:
                 team.salary_floor = _saved_floor
             team._cap_season_year = int(
@@ -4447,9 +5023,9 @@ class GameSaveManager:
             team.retained_salary = [dict(e) for e in
                                     (team_data.get('retained_salary', None) or [])]
             # Seeded real-life dead-cap penalties. Absent in old saves -> 0.
-            team.real_buyout_cap = int(team_data.get('real_buyout_cap', 0) or 0)
-            team.real_retained_salary = int(team_data.get('real_retained_salary', 0) or 0)
-            team.real_bonus_overage = int(team_data.get('real_bonus_overage', 0) or 0)
+            team.real_buyout_cap = _clamp_num(team_data.get('real_buyout_cap', 0) or 0, 0, 500_000_000, 0)
+            team.real_retained_salary = _clamp_num(team_data.get('real_retained_salary', 0) or 0, 0, 500_000_000, 0)
+            team.real_bonus_overage = _clamp_num(team_data.get('real_bonus_overage', 0) or 0, 0, 500_000_000, 0)
             team.real_dead_cap_seeded = bool(team_data.get('real_dead_cap_seeded', False))
             # Line matchup preferences. Absent in old saves -> all Auto.
             _lm = team_data.get('line_matchups') or {}
@@ -4501,7 +5077,8 @@ class GameSaveManager:
             team.tactic_forecheck = _tx.get('forecheck', '2-1-2')
             team.tactic_offense = _tx.get('offense', 'Spread')
             try:
-                team.tactics_familiarity = float(_tx.get('familiarity', 85) or 85)
+                team.tactics_familiarity = float(_clamp_num(
+                    _tx.get('familiarity', 85) or 85, 0, 100, 85))
             except Exception:
                 team.tactics_familiarity = 85.0
             team.tactics_installed_by = _tx.get('installed_by', None)
@@ -4547,6 +5124,9 @@ class GameSaveManager:
                             int(team_data.get(_py, 0) or 0))
                 except Exception:
                     setattr(team, _py, 0)
+            # Letter-change cooldown stamp. Absent in old saves -> None.
+            _clc = team_data.get('_captaincy_last_change', None)
+            team._captaincy_last_change = str(_clc) if _clc else None
             _gp = team_data.get('gm_profile', None)
             if isinstance(_gp, dict) and _gp:
                 try:
@@ -4636,6 +5216,34 @@ class GameSaveManager:
                              if isinstance(team_data, dict) else '?')
             return None
     
+    def _clamp_restored_player(self, player):
+        """Bound restored ratings/age to the native scales.
+
+        Bulk restore is a raw __dict__ update, so an edited/corrupt
+        save could inject shooting=9999 / skating=-500 / age=9 and
+        the sim would price it verbatim. Clamp, never reject: a
+        damaged save still loads, just sane."""
+        try:
+            for _f in self._SCALE_100_PLAYER_FIELDS:
+                _v = getattr(player, _f, None)
+                if isinstance(_v, (int, float)) and not isinstance(
+                        _v, bool):
+                    setattr(player, _f, _clamp_num(_v, 1, 100, 50))
+            for _f, _lo, _hi, _d in (('morale', 0, 100, 60),
+                                     ('condition', 0, 100, 100),
+                                     ('injury_proneness', 0, 100, 30)):
+                _v = getattr(player, _f, None)
+                if isinstance(_v, (int, float)) and not isinstance(
+                        _v, bool) and _v:
+                    setattr(player, _f, _clamp_num(_v, _lo, _hi, _d))
+            _age = getattr(player, 'age', None)
+            if isinstance(_age, (int, float)) and not isinstance(
+                    _age, bool):
+                player.age = _clamp_num(_age, 14, 60, 25)
+        except Exception:
+            pass
+        return player
+
     def _restore_player(self, player_data: Dict[str, Any]):
         """Restore a player from save data"""
         try:
@@ -4687,7 +5295,7 @@ class GameSaveManager:
                         except Exception:
                             del data[_k]
                 player.__dict__.update(data)
-                return player
+                return self._clamp_restored_player(player)
 
             # Restore all player attributes
             for key, value in player_data.items():
@@ -4722,7 +5330,7 @@ class GameSaveManager:
                         value = max(1, min(100, int(round(value * 2))))
                     setattr(player, key, value)
 
-            return player
+            return self._clamp_restored_player(player)
 
         except Exception as e:
             print(f"Error restoring player: {e}")
@@ -4736,14 +5344,44 @@ class GameSaveManager:
                 if isinstance(player_data, dict) else '?')
             return None
     
+    @staticmethod
+    def _clamp_restored_contract(contract):
+        """Bound contract money/term fields (edited-save guard):
+        no negative salary/bonus, no 99-year term, no negative
+        pending-extension terms resurrecting at rollover."""
+        try:
+            for _f, _hi in (('salary', 100_000_000),
+                            ('signing_bonus', 100_000_000),
+                            ('performance_bonus', 100_000_000),
+                            ('ahl_salary', 100_000_000),
+                            ('pending_extension_salary', 100_000_000),
+                            ('pending_extension_base_salary',
+                             100_000_000)):
+                _v = getattr(contract, _f, None)
+                if isinstance(_v, (int, float)) and not isinstance(
+                        _v, bool):
+                    setattr(contract, _f, _clamp_num(_v, 0, _hi, 0))
+            for _f, _hi in (('years_remaining', 12),
+                            ('pending_extension_years', 8),
+                            ('modified_ntc_teams', 32)):
+                _v = getattr(contract, _f, None)
+                if isinstance(_v, (int, float)) and not isinstance(
+                        _v, bool):
+                    setattr(contract, _f, _clamp_num(_v, 0, _hi, 0))
+        except Exception:
+            pass
+        return contract
+
     def _restore_contract(self, contract_data: Dict[str, Any]):
         """Restore a contract from save data"""
         try:
             from game_classes import Contract
             
             contract = Contract(
-                contract_data.get('salary', 750000),
-                contract_data.get('years_remaining', 1)
+                _clamp_num(contract_data.get('salary', 750000),
+                           0, 100_000_000, 750000),
+                _clamp_num(contract_data.get('years_remaining', 1),
+                           0, 12, 1)
             )
             
             if set(map(type, contract_data)) <= {str} and \
@@ -4760,7 +5398,7 @@ class GameSaveManager:
                         except Exception:
                             del data[_k]
                 contract.__dict__.update(data)
-                return contract
+                return self._clamp_restored_contract(contract)
 
             # Restore other contract fields
             for key, value in contract_data.items():
@@ -4773,8 +5411,8 @@ class GameSaveManager:
                         pass
                 else:
                     setattr(contract, key, value)
-            
-            return contract
+
+            return self._clamp_restored_contract(contract)
             
         except Exception as e:
             print(f"Error restoring contract: {e}")

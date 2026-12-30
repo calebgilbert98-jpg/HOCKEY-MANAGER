@@ -279,6 +279,20 @@ def _claim_waiver(game, player):
                  context="waivers/load_waiver_list") or []
     if player not in wire:
         return False, "Player is no longer on the wire."
+    # No reclaiming your own waived player (MP host already refuses;
+    # the SP queue accepted it and parked a pending flag that could
+    # auto-fire on a later placement by another club).
+    if str(safe_call(lambda: getattr(player, "team_name", ""), "",
+                     context="waivers/get_player_team") or "") == \
+            str(safe_call(lambda: getattr(team, "team_name", ""), "",
+                          context="waivers/get_team_name") or ""):
+        return False, "You can't claim your own player."
+    if bool(safe_call(lambda: getattr(player, "is_injured", False),
+                      False, context="waivers/get_injured")) or \
+            str(safe_call(lambda: getattr(player, "ir_status", "None"),
+                          "None", context="waivers/get_ir") or "None") \
+            in ("IR", "LTIR"):
+        return False, "Injured players cannot be claimed off waivers."
     # Roster space check (matches desktop UI).
     if len(safe_call(lambda: list(getattr(team, "roster", None) or []), [],
                     context="waivers/load_roster")
@@ -334,6 +348,17 @@ def _place_on_waivers(game, player):
             or safe_call(lambda: getattr(game, "user_team", None), context="waivers/get_user_team"))
     if team is None:
         return False, "No user team."
+    # Ownership/state guards at the function root (the screen lists
+    # only own roster players, but roster.py also routes here):
+    # never waive another club's player, a player already on the
+    # wire (clock reset), or a player not on the NHL roster.
+    _roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
+                        [], context="waivers/load_roster") or []
+    if player not in _roster:
+        return False, f"{_player_name(player)} is not on your NHL roster."
+    if bool(safe_call(lambda: getattr(player, "on_waivers", False),
+                      False, context="waivers/get_on_waivers")):
+        return False, f"{_player_name(player)} is already on waivers."
     try:
         import transaction_windows as _tw
         ok, why = _tw.check_window(
@@ -345,7 +370,10 @@ def _place_on_waivers(game, player):
     except Exception:
         pass
     if bool(safe_call(lambda: getattr(player, "is_injured", False),
-                      False, context="waivers/get_injured")):
+                      False, context="waivers/get_injured")) or \
+            str(safe_call(lambda: getattr(player, "ir_status", "None"),
+                          "None", context="waivers/get_ir") or "None") \
+            in ("IR", "LTIR"):
         return False, (f"{_player_name(player)} is injured — injured "
                        "players cannot be placed on waivers.")
     try:
@@ -359,6 +387,7 @@ def _place_on_waivers(game, player):
     try:
         player.on_waivers = True
         player.waiver_days = 2
+        player.waiver_placed_by_human = True
         wire = getattr(game, "waiver_list", None)
         if wire is not None and player not in wire:
             wire.append(player)
@@ -378,8 +407,21 @@ def _demote_exempt(game, player):
     if team is None:
         return False, "No user team."
     if bool(safe_call(lambda: getattr(player, "is_injured", False),
-                      False, context="waivers/get_injured")):
+                      False, context="waivers/get_injured")) or \
+            str(safe_call(lambda: getattr(player, "ir_status", "None"),
+                          "None", context="waivers/get_ir") or "None") \
+            in ("IR", "LTIR"):
         return False, f"{_player_name(player)} is injured — assignment blocked."
+    # Root eligibility check: the screen routes only exempt players
+    # here, but the function itself must never quiet-demote a
+    # waiver-eligible player past the wire. Unknown = blocked.
+    try:
+        import waiver_logic as _wl
+        if _wl.is_waiver_eligible(player):
+            return False, (f"{_player_name(player)} is waiver-eligible "
+                           "— he must clear waivers to be assigned.")
+    except Exception as e:
+        return False, f"Waiver eligibility check failed ({e}) — demotion blocked."
     try:
         import trade_engine as _te
         kind, _detail = _te.clause_of(player)
@@ -403,6 +445,15 @@ def _demote_exempt(game, player):
             team.ahl_roster = ahl
         try:
             player.playing_where = "AHL"
+        except Exception:
+            pass
+        # Paper-transaction rule: stamp the assignment so he must
+        # play an AHL game before recall (roster.py/MP/pipeline
+        # demotions all stamp; this screen did not, so demote ->
+        # claim/sign -> immediate recall cycled freely).
+        try:
+            import ahl_system as _ahl
+            _ahl.stamp_ahl_assignment(player)
         except Exception:
             pass
         news = getattr(game, "add_news", None)

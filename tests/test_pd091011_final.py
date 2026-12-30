@@ -91,7 +91,8 @@ def test_pd10_universe_composites_off_survives():
     from native_ui.screens.player_profile import composites_visible
     assert composites_visible(game) is False
     setup = _src("native_ui/screens/setup.py")
-    assert "show_composite_ratings=self._opt_composite.isChecked()" in setup
+    assert "show_composite_ratings=False" in setup
+    assert "_opt_composite" not in setup
 
 
 def _coach(**kw):

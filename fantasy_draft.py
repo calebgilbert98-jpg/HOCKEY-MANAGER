@@ -44,6 +44,20 @@ def _tier_label(player):
     except Exception:
         return "Decent"
 
+def quotas_for_rounds(rounds):
+    """F/D/G roster quotas for a fantasy draft of `rounds` rounds.
+
+    ONE source: AI drafting, user-pick legality, projected lines and
+    the pending-draft preview all read this (the preview used to
+    hardcode 26/14/4 = 44 quotas for a 40-round draft). Quotas sum
+    to `rounds`, so drafting past a quota necessarily leaves another
+    group short -- that is what pick legality enforces."""
+    target = int(rounds or 40)
+    g = 2 if target <= 24 else 3 if target <= 36 else 4
+    d = round(4 + (14 - 4) * max(0, target - 15) / 29) if target > 15 else 4
+    return {"F": target - d - g, "D": d, "G": g}
+
+
 @dataclass
 class DraftPick:
     """Represents a single draft pick"""
@@ -97,6 +111,11 @@ class FantasyDraftManager:
     # This is a soft nudge only -- the draft never enforces compliance.
     _CAP_CORE_SIZE = 23
     _DEPTH_FILL_RATE = 1_500_000
+    # League-minimum reserve per unfilled core slot (the AI
+    # affordability rule), shared by pick legality for every club.
+    _MIN_RESERVE = 775_000
+    # Information-revealing undos (rewind >= 1 AI pick) per draft.
+    UNDO_LIMIT = 3
 
     @staticmethod
     def _dedupe_players(players):
@@ -161,6 +180,15 @@ class FantasyDraftManager:
         self.pool_shortfall = 0
         self.pool_topup = 0
         self.user_queue = []  # NHL14 tool pick queue/watchlist (ids)
+        # Undo (always-on tool feature, bounded): rewinding past AI
+        # picks used to reroll them with fresh RNG, unlimited times.
+        # Now: an undo that rewinds AI picks records them and the AI
+        # deterministically re-takes the same player at the same slot
+        # on redo (unless the user sniped him), and at most
+        # UNDO_LIMIT such information-revealing undos per draft.
+        # Undoing before any AI pick lands (misclick) is free.
+        self.undo_count = 0
+        self._undo_replay = {}  # overall_pick -> player_id (AI slots)
         # Draft-room controls (not startup settings): sensible defaults.
         self.room_live_rounds = 23
         self.room_timer_seconds = 0
@@ -417,13 +445,20 @@ class FantasyDraftManager:
             return self.draft_picks[self.current_pick]
         return None
         
-    def make_pick(self, player: Player) -> bool:
+    def make_pick(self, player: Player, enforce_legality=False) -> bool:
         """Make a draft pick.
 
         Idempotent per overall pick number (BUG-2 fix): the pick commits
         exactly once. A repeated/double-clicked call for an overall that
         already has a player recorded is rejected, so re-entry or a
         double event can never double-process a slot.
+
+        enforce_legality: human entry points pass True so cap/quota
+        rules bind the user exactly as the AI pool filter binds AI
+        clubs. AI/headless paths leave it False -- make_ai_pick
+        already filters to legal picks, and the headless cap/floor
+        guards may substitute a pick under their own rules; rejecting
+        there would stall the sim loop instead of informing a human.
         """
         current_pick = self.get_current_pick()
         if current_pick:
@@ -441,6 +476,12 @@ class FantasyDraftManager:
             if player.id in available_player_ids:
                 # Find the actual player object from available players
                 actual_player = next((p for p in available_players if p.id == player.id), None)
+                if actual_player and enforce_legality:
+                    _ok, _why = self.pick_legality(
+                        current_pick.team, actual_player, available_players)
+                    if not _ok:
+                        debug_print(f"DEBUG: Pick blocked: {_why}")
+                        return False
                 if actual_player:
                     current_pick.player = actual_player
                     actual_player.team_name = current_pick.team.team_name
@@ -467,6 +508,200 @@ class FantasyDraftManager:
                 debug_print(f"DEBUG: Available player count: {len(available_players)}")
         return False
         
+    # -- pick legality: ONE cap/quota rule for user and AI ----------
+    def _legality_ctx(self, team):
+        drafted = self._team_drafted_players(team)
+        counts = {"F": 0, "D": 0, "G": 0}
+        for p in drafted:
+            counts[self._pos_group(p)] += 1
+        ranked = sorted(drafted, key=self._overall, reverse=True)
+        core = ranked[:self._CAP_CORE_SIZE]
+        return {
+            "drafted": drafted, "counts": counts,
+            "quotas": self._quotas(),
+            "core_aav": sum(self._aav(p) for p in core),
+            "core_floor_ovr": (self._overall(core[-1])
+                               if len(core) >= self._CAP_CORE_SIZE
+                               else None),
+            "core_floor_aav": (self._aav(core[-1])
+                               if len(core) >= self._CAP_CORE_SIZE
+                               else 0.0),
+            "cap": float(getattr(team, "salary_cap", 0) or 104_000_000),
+            "cap_on": bool(getattr(self.config,
+                                   "salary_cap_enabled", True)),
+        }
+
+    def _legal_with_ctx(self, ctx, player):
+        """(ok, reason) raw rule, no pool-exhaustion escape."""
+        grp = self._pos_group(player)
+        if ctx["counts"][grp] >= ctx["quotas"][grp]:
+            need = [g for g in "FDG"
+                    if ctx["counts"][g] < ctx["quotas"][g]]
+            return False, (
+                f"{grp} quota full ({ctx['counts'][grp]}/"
+                f"{ctx['quotas'][grp]}) -- quotas sum to the "
+                f"{self.config.rounds} rounds, so another {grp} leaves "
+                f"{'/'.join(need) or 'another group'} short. "
+                f"Draft a {'/'.join(need) or 'different position'} instead.")
+        if ctx["cap_on"]:
+            # Cap basis = projected NHL core payroll: top-23-by-OVR
+            # AAV after the pick (what normalize_post_draft_rosters
+            # dresses and the floor measures) + league-minimum
+            # reserve for each core slot still unfilled. A pricey
+            # depth pick who cannot crack the top 23 buries in the
+            # AHL and does not move the projection; a star drafted
+            # late who WOULD crack it counts in full -- no
+            # cheap-core-then-stars blowout.
+            n_core = min(self._CAP_CORE_SIZE, len(ctx["drafted"]) + 1)
+            reserve = self._MIN_RESERVE * (self._CAP_CORE_SIZE - n_core)
+            if ctx["core_floor_ovr"] is None:
+                projected = ctx["core_aav"] + self._aav(player) + reserve
+            elif self._overall(player) > ctx["core_floor_ovr"]:
+                projected = (ctx["core_aav"] - ctx["core_floor_aav"]
+                             + self._aav(player))
+            else:
+                projected = ctx["core_aav"]
+            if projected > ctx["cap"]:
+                return False, (
+                    f"Cap: {getattr(player, 'full_name', 'he')} at "
+                    f"${self._aav(player) / 1e6:.2f}M projects a "
+                    f"${projected / 1e6:.1f}M core payroll (top-23 + "
+                    f"minimum reserve) over the "
+                    f"${ctx['cap'] / 1e6:.0f}M cap. Draft cheaper, or "
+                    f"a player who won't crack your top 23.")
+        return True, ""
+
+    def _breach_with_ctx(self, ctx, player):
+        """(quota_over, cap_over_dollars) -- how badly this pick
+        breaks the rules; (0, 0) is legal. Cap basis as in
+        _legal_with_ctx."""
+        grp = self._pos_group(player)
+        quota_over = 1 if ctx["counts"][grp] >= ctx["quotas"][grp] else 0
+        cap_over = 0.0
+        if ctx["cap_on"]:
+            n_core = min(self._CAP_CORE_SIZE, len(ctx["drafted"]) + 1)
+            reserve = self._MIN_RESERVE * (self._CAP_CORE_SIZE - n_core)
+            if ctx["core_floor_ovr"] is None:
+                projected = ctx["core_aav"] + self._aav(player) + reserve
+            elif self._overall(player) > ctx["core_floor_ovr"]:
+                projected = (ctx["core_aav"] - ctx["core_floor_aav"]
+                             + self._aav(player))
+            else:
+                projected = ctx["core_aav"]
+            cap_over = max(0.0, projected - ctx["cap"])
+        return quota_over, cap_over
+
+    # When nothing is legal, only least-breach picks may proceed
+    # (within this cap tolerance of the minimum breach). A blanket
+    # escape let a club fill its cap then draft stars forever --
+    # and AI clubs, handed the full pool, did exactly that.
+    _BREACH_TOLERANCE = 500_000
+
+    def legal_pool(self, team, available=None):
+        """Available players this club may legally draft right now.
+        When NOTHING is legal (pool exhaustion / cheapest remaining
+        player still breaches), falls back to the least-breach
+        subset so the draft proceeds without worsening the breach."""
+        avail = (self.get_available_players() if available is None
+                 else list(available))
+        if not avail:
+            return avail
+        ctx = self._legality_ctx(team)
+        breaches = [(self._breach_with_ctx(ctx, p), p) for p in avail]
+        legal = [p for b, p in breaches if b == (0, 0.0)]
+        if legal:
+            return legal
+        min_q = min(b[0] for b, _p in breaches)
+        min_cap = min(b[1] for b, _p in breaches if b[0] == min_q)
+        return [p for b, p in breaches
+                if b[0] == min_q
+                and b[1] <= min_cap + self._BREACH_TOLERANCE]
+
+    def pick_legality(self, team, player, available=None):
+        """(ok, human reason) for drafting `player` for `team` now.
+        Escape hatch mirrors legal_pool: if no available player is
+        legal, a least-breach pick is allowed rather than
+        soft-locking -- but a star who breaches far worse than the
+        cheapest option stays blocked."""
+        ctx = self._legality_ctx(team)
+        ok, why = self._legal_with_ctx(ctx, player)
+        if ok:
+            return True, ""
+        avail = (self.get_available_players() if available is None
+                 else available)
+        breaches = [self._breach_with_ctx(ctx, p) for p in avail]
+        if any(b == (0, 0.0) for b in breaches):
+            return False, why
+        if not breaches:
+            return True, ""
+        min_q = min(b[0] for b in breaches)
+        min_cap = min(b[1] for b in breaches if b[0] == min_q)
+        mine = self._breach_with_ctx(ctx, player)
+        if mine[0] == min_q and mine[1] <= min_cap + self._BREACH_TOLERANCE:
+            return True, ""
+        return False, (why + " No fully legal pick remains, so only "
+                       "the least-breach (cheapest / quota-filling) "
+                       "options are allowed.")
+
+    # -- bounded deterministic undo ----------------------------------
+    def undo_last_user_pick(self, user_team=None):
+        """Rewind to just before the user's last pick.
+
+        Returns "" on success, else a human error. AI picks rewound
+        are recorded in _undo_replay and deterministically re-taken
+        at the same slot on redo (make_ai_pick), so undo cannot
+        reroll AI outcomes; at most UNDO_LIMIT undos that rewind AI
+        picks per draft. Undoing before any AI pick lands is a free
+        misclick fix and does not spend the limit."""
+        team = user_team or getattr(self, "user_team", None)
+        if team is None:
+            return "No user club set for undo."
+        uname = getattr(team, "team_name", None)
+        picks = self.draft_picks or []
+        idx = None
+        for i in range(min(self.current_pick, len(picks)) - 1, -1, -1):
+            if (getattr(getattr(picks[i], "team", None),
+                        "team_name", None) == uname
+                    and picks[i].player):
+                idx = i
+                break
+        if idx is None:
+            return "No user pick to undo."
+        rewound_ai = [pk for pk in picks[idx:self.current_pick]
+                      if getattr(getattr(pk, "team", None),
+                                 "team_name", None) != uname
+                      and pk.player]
+        if rewound_ai and int(getattr(self, "undo_count", 0) or 0) \
+                >= self.UNDO_LIMIT:
+            return (f"Undo limit reached ({self.UNDO_LIMIT} per draft "
+                    f"once AI picks have landed). Undo stays free "
+                    f"before the next AI pick.")
+        replay = getattr(self, "_undo_replay", None)
+        if replay is None:
+            replay = self._undo_replay = {}
+        for pk in picks[idx:self.current_pick]:
+            pl = pk.player
+            if pl is not None:
+                if getattr(getattr(pk, "team", None),
+                           "team_name", None) != uname:
+                    replay[int(pk.overall_pick)] = getattr(pl, "id", None)
+                for attr in ("roster", "ahl_roster", "prospects"):
+                    lst = getattr(pk.team, attr, None)
+                    if isinstance(lst, list) and pl in lst:
+                        lst.remove(pl)
+                if not hasattr(self, "_drafted_ids"):
+                    self._drafted_ids = set()
+                self._drafted_ids.discard(getattr(pl, "id", None))
+                try:
+                    pl.team_name = getattr(pl, "former_team", "") or ""
+                except Exception:
+                    pass
+            pk.player = None
+        self.current_pick = idx
+        if rewound_ai:
+            self.undo_count = int(getattr(self, "undo_count", 0) or 0) + 1
+        return ""
+
     def is_draft_complete(self) -> bool:
         """Check if draft is complete.
 
@@ -747,12 +982,8 @@ class FantasyDraftManager:
         return pts[-1][1]
 
     def _quotas(self):
-        # Tool quotas scaled to Puck's 40-round org draft
-        # (tool 44 -> 26F/14D/4G; 30 -> 18F/9D/3G).
-        target = self.config.rounds
-        g = 2 if target <= 24 else 3 if target <= 36 else 4
-        d = round(4 + (14 - 4) * max(0, target - 15) / 29) if target > 15 else 4
-        return {"F": target - d - g, "D": d, "G": g}
+        # Tool quotas scaled to Puck's org draft (40 rds -> 23F/13D/4G).
+        return quotas_for_rounds(self.config.rounds)
 
     def make_ai_pick(self, team: Team) -> Optional[Player]:
         """AI pick, NHL14-tool logic (see above). Single pass, top 5."""
@@ -760,6 +991,19 @@ class FantasyDraftManager:
         current_pick = self.get_current_pick()
         if not available or not current_pick:
             return None
+        # Deterministic undo replay: an AI pick rewound by undo is
+        # re-taken at the same slot if he is still available, so
+        # undo can never reroll AI outcomes. If the user sniped him
+        # with the re-pick, the record is void and the club picks
+        # fresh (bounded by UNDO_LIMIT).
+        replay = getattr(self, "_undo_replay", None) or {}
+        recorded = replay.pop(int(current_pick.overall_pick), None)
+        if recorded is not None:
+            for p in available:
+                if getattr(p, "id", None) == recorded:
+                    debug_print(f"DEBUG: {team.team_name} re-takes "
+                                f"{p.full_name} (undo replay)")
+                    return p
         target = self.config.rounds
         team_picks = self._team_drafted_players(team)
         picks_made = len(team_picks)
@@ -822,7 +1066,11 @@ class FantasyDraftManager:
                     cap_term += min(10.0, sal_m * urgency)
             return market + need + cap_term
 
-        pool = available
+        # Same hard cap/quota legality the user is held to (soft
+        # score terms above still shape preference within the legal
+        # pool). legal_pool falls back to everyone when nothing is
+        # legal, so the draft can never stall here.
+        pool = self.legal_pool(team, available)
         if endgame:
             forced = [p for p in pool if deficits[self._pos_group(p)] > 0]
             if forced:
@@ -922,9 +1170,21 @@ class FantasyDraftManager:
 
     def assistant_recommendations(self, team, n=5):
         """Assistant GM top-n with reasons, same market/need/cap terms
-        as make_ai_pick (tool Assistant GM). Returns [(score, player, why)]."""
+        as make_ai_pick (tool Assistant GM). Returns [(score, player, why)].
+
+        Fog: this advises the HUMAN club, so it reads the club's
+        scout belief (belief_overall_fail_closed + perceived grade),
+        never sealed true OVR/potential -- ranking or "upside to ~X"
+        off truth would leak the pool through the advice. Only
+        legally draftable players are recommended."""
         from draft_engine import market_value, quota_need
-        avail = self.get_available_players()
+        try:
+            from scouting_profiles import (belief_overall_fail_closed,
+                                           perceived_potential_grade)
+        except Exception:
+            belief_overall_fail_closed = None
+            perceived_potential_grade = None
+        avail = self.legal_pool(team)
         picks = self._team_drafted_players(team); made = len(picks)
         target = self.config.rounds; quotas = self._quotas()
         counts = {"F":0,"D":0,"G":0}
@@ -935,8 +1195,20 @@ class FantasyDraftManager:
         youth = strat.youth_preference if strat else 0.5
         out = []
         for pl in avail:
-            ovr = self._overall(pl); age = int(getattr(pl,"age",27) or 27)
-            pot = self._potential_proxy(pl, ovr); grp = self._pos_group(pl)
+            if belief_overall_fail_closed is not None:
+                ovr = float(belief_overall_fail_closed(pl, team=team))
+            else:
+                ovr = 70.0
+            age = int(getattr(pl,"age",27) or 27)
+            grade = ""
+            if perceived_potential_grade is not None:
+                try:
+                    grade = str(perceived_potential_grade(
+                        pl, team=team) or "").upper()
+                except Exception:
+                    grade = ""
+            pot = float(self._GRADE_CAP.get(grade, ovr))
+            grp = self._pos_group(pl)
             market = market_value(ovr, pot, age, grp, youth_w=youth)
             need = quota_need(counts, quotas, made, target, grp)
             sal_m = self._aav(pl)/1e6
@@ -1417,6 +1689,10 @@ class FantasyDraftManager:
             'room_live_rounds': int(getattr(self, 'room_live_rounds', 23) or 23),
             'room_timer_seconds': int(getattr(self, 'room_timer_seconds', 0) or 0),
             'gm_difficulty': str(getattr(self, 'gm_difficulty', 'Normal') or 'Normal'),
+            'undo_count': int(getattr(self, 'undo_count', 0) or 0),
+            'undo_replay': {str(k): v for k, v in
+                            (getattr(self, '_undo_replay', None)
+                             or {}).items()},
         }
 
     @classmethod
@@ -1538,6 +1814,13 @@ class FantasyDraftManager:
         mgr.room_live_rounds = int(state.get('room_live_rounds', 23) or 23)
         mgr.room_timer_seconds = int(state.get('room_timer_seconds', 0) or 0)
         mgr.gm_difficulty = str(state.get('gm_difficulty', 'Normal') or 'Normal')
+        mgr.undo_count = int(state.get('undo_count', 0) or 0)
+        mgr._undo_replay = {}
+        for _k, _v in (state.get('undo_replay') or {}).items():
+            try:
+                mgr._undo_replay[int(_k)] = _v
+            except Exception:
+                continue
         # Strategies: plain numbers back into TeamDraftStrategy.
         for name, s in ((state.get('strategies') or {}).items()):
             try:
@@ -2648,11 +2931,11 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
                 _orig_make_pick = self.draft_manager.make_pick
                 window = self
 
-                def _make_pick_with_checkpoint(player):
+                def _make_pick_with_checkpoint(player, **_kw):
                     prev = window.draft_manager.get_current_pick()
                     prev_round = (prev.round_num
                                   if prev is not None else None)
-                    ok = _orig_make_pick(player)
+                    ok = _orig_make_pick(player, **_kw)
                     if ok and prev_round is not None:
                         cur = window.draft_manager.get_current_pick()
                         new_round = (cur.round_num
@@ -3049,7 +3332,7 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
             return
             
         # Make the pick
-        success = self.draft_manager.make_pick(player)
+        success = self.draft_manager.make_pick(player, enforce_legality=True)
         if success:
             # Roster assignment (23-man NHL cap) lives on the manager so
             # the UI and headless flows share one rule.
@@ -3532,7 +3815,7 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
         def _do_draft():
             debug_print(f"DEBUG: User confirmed draft of {player.full_name}")
             # Make the draft pick
-            success = self.draft_manager.make_pick(player)
+            success = self.draft_manager.make_pick(player, enforce_legality=True)
             debug_print(f"DEBUG: Draft pick success = {success}")
             
             if success:
@@ -5299,7 +5582,7 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
             return
             
         # Make the pick
-        success = self.draft_manager.make_pick(self.selected_player)
+        success = self.draft_manager.make_pick(self.selected_player, enforce_legality=(current_pick.team == self.user_team))
         if success:
             # Roster assignment (23-man NHL cap) lives on the manager.
             self.draft_manager.assign_drafted_player(

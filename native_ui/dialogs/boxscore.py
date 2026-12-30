@@ -125,7 +125,19 @@ def _find_game_result(game, date_iso, home_name, away_name=None):
     return None
 
 
+def _pfield(player, key, default=None):
+    # game_stats player may be a __player_ref__ dict after save/load
+    # when the player left the league (retired); live Player otherwise.
+    if isinstance(player, dict):
+        if key == "id":
+            return player.get("__player_ref__", default)
+        return player.get(key, default)
+    return getattr(player, key, default)
+
+
 def _pos_short(player):
+    if isinstance(player, dict):
+        return str(player.get("primary_position") or "")
     pos = safe_call(lambda: getattr(player, "primary_position", None), context="boxscore/get_primary_position")
     val = safe_call(lambda: getattr(pos, "value", None), context="boxscore/get_pos_value") or \
         safe_call(lambda: getattr(pos, "name", ""), "", context="boxscore/get_pos_name") or ""
@@ -134,6 +146,8 @@ def _pos_short(player):
 
 def _is_goalie(player):
     from position_utils import is_goalie as _shared_is_goalie
+    if isinstance(player, dict):
+        return _shared_is_goalie(player.get("primary_position"))
     return _shared_is_goalie(player)
 
 
@@ -171,7 +185,10 @@ def _period_label(period):
 
 
 def _player_name(by_id, pid):
-    return safe_call(lambda: getattr(by_id.get(pid), "full_name", "Unknown"), "Unknown",
+    p = by_id.get(pid) or by_id.get(str(pid))
+    if isinstance(p, dict):
+        return p.get("full_name") or "Unknown"
+    return safe_call(lambda: getattr(p, "full_name", "Unknown"), "Unknown",
                  context="boxscore/get_player_name")
 
 
@@ -275,27 +292,27 @@ def _box_player_stats(r, by_id, home_name, away_name):
                 p = gs.get("player") or by_id.get(pid)
                 if p is None:
                     continue
-                if safe_call(lambda: getattr(p, "team_name", ""), "", context="boxscore/get_team_name") != team_name:
+                if _pfield(p, "team_name", "") != team_name:
                     continue
                 if _is_goalie(p):
                     sa = int(gs.get("shots_against", 0) or 0)
                     sv = int(gs.get("saves", 0) or 0)
                     ga = int(gs.get("goals_against", 0) or 0) or \
-                        ga_by_goalie.get(getattr(p, "id", None), 0)
+                        ga_by_goalie.get(_pfield(p, "id"), 0)
                     if sa <= sv:  # engine didn't track shots against
                         sa = sv + ga
                     svp = round(sv / sa * 100, 1) if sa else None
                     goalies.append({
-                        "pid": getattr(p, "id", None),
-                        "name": _player_name(by_id, getattr(p, "id", None)),
+                        "pid": _pfield(p, "id"),
+                        "name": _player_name(by_id, _pfield(p, "id")),
                         "sa": sa, "saves": sv, "svp": svp, "ga": ga,
                     })
                 else:
                     g = int(gs.get("g", 0) or 0)
                     a = int(gs.get("a", 0) or 0)
                     skaters.append({
-                        "pid": getattr(p, "id", None),
-                        "name": _player_name(by_id, getattr(p, "id", None)),
+                        "pid": _pfield(p, "id"),
+                        "name": _player_name(by_id, _pfield(p, "id")),
                         "pos": _pos_short(p),
                         "g": g, "a": a, "p": g + a,
                         "sog": int(gs.get("shots_on_goal", 0) or 0),

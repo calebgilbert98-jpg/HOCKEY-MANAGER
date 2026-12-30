@@ -418,6 +418,12 @@ def validate_waiver_claim(player_id, team_id, *, waiver_wire,
     if (player_owners or {}).get(player_id) == team_id:
         return (False, "waiver_own_player",
                 f"{team_id} cannot claim its own player {player_id}.")
+    _info_row = _info(player_info, player_id) if player_info else {}
+    if _info_row.get("is_injured") or str(
+            _info_row.get("ir_status", "None") or "None") \
+            in ("IR", "LTIR"):
+        return (False, "waiver_injured",
+                f"{player_id} is injured/on IR and cannot be claimed.")
     row = (team_cap or {}).get(team_id) or {}
     roster_size = row.get("roster_size")
     if roster_size is not None and int(roster_size) >= 23:
@@ -512,6 +518,9 @@ def canonical_extras_from_teams(team_objects, waiver_players=(),
                 getattr(player, "rights_expiry_year", 0) or 0),
             "rights_type": str(getattr(player, "rights_type", "") or ""),
             "on_waivers": bool(getattr(player, "on_waivers", False)),
+            "is_injured": bool(getattr(player, "is_injured", False)),
+            "ir_status": str(getattr(player, "ir_status", "None")
+                             or "None"),
         }
 
     for team in team_objects or []:

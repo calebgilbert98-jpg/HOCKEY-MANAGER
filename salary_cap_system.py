@@ -159,6 +159,16 @@ class MarketComp:
 # Salary cap system
 # ---------------------------------------------------------------------------
 
+
+def _serialize_cap_rng(rng):
+    if rng is None:
+        return None
+    try:
+        from rng_state import serialize_rng_state
+        return serialize_rng_state(rng)
+    except Exception:
+        return None
+
 class SalaryCapSystem:
     """
     League-wide salary cap tracker with growth and market dynamics.
@@ -364,6 +374,11 @@ class SalaryCapSystem:
             "era": getattr(self, "era", "growth"),
             "custom_base": bool(getattr(self, "custom_base", False)),
             "market_comps": [c.to_dict() for c in self.market_comps],
+            # Private cap-growth stream position: without it from_dict
+            # entropy-reseeded and reload-before-rollover rerolled
+            # the cap. Only advance_cap_year draws it, so persisting
+            # the position is also stream-burn-proof.
+            "rng_state": _serialize_cap_rng(getattr(self, "_rng", None)),
         }
 
     @classmethod
@@ -377,6 +392,20 @@ class SalaryCapSystem:
         obj.era = d.get("era") if d.get("era") in CAP_ERAS else "growth"
         obj.market_comps = [MarketComp.from_dict(c)
                             for c in d.get("market_comps", [])]
+        # Restore the cap-growth stream; pre-rng_state saves derive a
+        # deterministic seed from their own cap content so the same
+        # old save reloads to the same rollover instead of entropy.
+        try:
+            from rng_state import restore_rng_state, stable_seed
+            if not restore_rng_state(obj._rng, d.get("rng_state")):
+                obj._rng.seed(stable_seed(
+                    "salary-cap-legacy", obj.current_cap,
+                    obj.initial_cap, obj.era,
+                    len(obj.cap_history),
+                    obj.cap_history[-1].get("season")
+                    if obj.cap_history else None))
+        except Exception:
+            pass
         return obj
 
 
@@ -1717,8 +1746,10 @@ def _expected_wire_charge(p) -> int:
     """Cap charge a wire player will carry once his waiver clears (D45).
 
     Clearance auto-assigns to the AHL (main.py waiver processing), so the
-    burial rule applies: two-way deals drop to $0, one-way deals keep hit
-    minus the burial exemption. The day-advance compliance blocker counts
+    burial rule applies: hit minus the burial exemption, two-way or
+    not (a typical two-way NHL salary sits under the exemption and
+    still drops to $0; a bridge/extension salary parked on a stale
+    two_way flag no longer buries for free). The day-advance compliance blocker counts
     this expected charge -- an in-flight corrective waive doesn't
     hard-block the day. Trade validation and cap_space always use the
     real current charge (full hit on the wire).
@@ -1726,8 +1757,6 @@ def _expected_wire_charge(p) -> int:
     try:
         contract = getattr(p, "contract", None)
         if contract is None:
-            return 0
-        if bool(getattr(contract, "two_way", False)):
             return 0
         # AAV (salary + signing bonus - retained), same as the minor-
         # league charge: salary-only undercounted bonus-heavy deals
@@ -1889,15 +1918,11 @@ def signing_fits(team, player, aav, years, season_year=None,
     if any(player is p for p in roster):
         delta = aav - _active_roster_hit(player)
     elif any(player is p for p in ahl):
-        c = getattr(player, "contract", None)
-        if bool(getattr(c, "two_way", False)):
-            new_charge = 0
-        else:
-            try:
-                bury = burial_exemption()
-            except Exception:
-                bury = BURY_EXEMPTION
-            new_charge = max(0, aav - bury)
+        try:
+            bury = burial_exemption()
+        except Exception:
+            bury = BURY_EXEMPTION
+        new_charge = max(0, aav - bury)
         delta = new_charge - minor_league_cap_charge(player)
     else:
         delta = aav
@@ -1934,17 +1959,17 @@ def floor_space(team) -> int:
 def minor_league_cap_charge(p) -> int:
     """Cap hit of a player under NHL contract assigned to the minors.
 
-    True NHL rule: two-way deals count $0 (minor-league salary is cap
-    exempt); one-way deals count (salary + signing bonus) minus the
-    burial exemption. D45: the waiver-wire shed is gone everywhere -- a
+    Burial rule (CBA 50.5): (salary + signing bonus) minus the
+    burial exemption counts, two-way or not. A typical two-way NHL
+    salary is under the exemption, so it still counts $0; the old
+    blanket two-way $0 let a high NHL salary (bridge deal, or an
+    extension that kept the two_way flag) bury entirely for free. D45: the waiver-wire shed is gone everywhere -- a
     player on the wire counts his full hit until his waiver clears (see
     _active_roster_hit).
     """
     try:
         contract = getattr(p, "contract", None)
         if contract is None:
-            return 0
-        if bool(getattr(contract, "two_way", False)):
             return 0
         hit = _contract_aav(p)
         # New CBA: the burial exemption floats with the league minimum

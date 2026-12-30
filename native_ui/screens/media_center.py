@@ -473,13 +473,7 @@ class MediaCenterScreen(BaseScreen):
                           [3.0, 2.2, 2.2, 2.2, 2.4])
         self._journalist_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._journalist_table.setSelectionBehavior(QTableWidget.SelectRows)
-        _jour_row = QHBoxLayout(); _jour_row.setSpacing(8)
-        _jour_row.addWidget(self._journalist_table, 2)
-        self._jour_bottom_host = QWidget()
-        self._jour_bottom_lay = QVBoxLayout(self._jour_bottom_host)
-        self._jour_bottom_lay.setContentsMargins(0, 0, 0, 0)
-        _jour_row.addWidget(self._jour_bottom_host, 1)
-        j_layout.addLayout(_jour_row, 1)
+        j_layout.addWidget(self._journalist_table, 1)
         self.tabs.addTab(j_page, "Journalists")
 
         # --- Tab 2: Press Conferences ---
@@ -614,35 +608,27 @@ class MediaCenterScreen(BaseScreen):
             except Exception:
                 pass
 
-        # Team morale (only matters for medium/high impact stories)
-        if impact_level in ["medium", "high"]:
-            morale_change = 0
-            if response_choice in ["supportive", "confident"]:
-                morale_change = 5
-            elif response_choice in ["uncertain", "critical"]:
-                morale_change = -5
-            if morale_change:
-                team = safe_call(
-                    lambda: getattr(ms.game_manager, "user_team", None),
-                                 context="media_center/morale_team")
-                for player in safe_call(
-                        lambda: list(getattr(team, "roster", None) or []),
-                        [],
-                                        context="media_center/morale_roster") if team is not None else []:
-                    if hasattr(player, "morale"):
-                        try:
-                            player.morale = max(
-                                1, min(100, player.morale + morale_change))
-                        except Exception:
-                            pass
+        # No team-morale swing here (mirrors the backend): the press
+        # cascade below is the single morale payment for an answer.
+        # The old flat +/-5 stacked on it (+7/+8 per signing presser).
 
     def _run_press_cascade(self, event, response_choice, ms):
-        """Dressing-room cascade the backend runs for dict events only."""
+        """Dressing-room cascade the backend runs for dict events only.
+
+        Goes through media_system.run_press_cascade so the fallback
+        gets the same single-pay + same-day diminishing returns as
+        the backend path, not a second full payment.
+        """
         try:
-            _dr = importlib.import_module("dressing_room")
+            _msys = importlib.import_module("media_system")
             team = safe_call(lambda: getattr(ms.game_manager, "user_team", None), context="media_center/user_team")
             if team is not None:
-                _dr.cascade_on_press(team, event, response_choice)
+                _msys.run_press_cascade(
+                    team, event, response_choice,
+                    date_str=str(safe_call(
+                        lambda: getattr(ms.game_manager,
+                                        "current_date", ""),
+                        "", context="media_center/current_date") or ""))
         except Exception:
             pass
 
@@ -1029,8 +1015,6 @@ class MediaCenterScreen(BaseScreen):
         bars = self._relationship_bars(reporters)
         if bars is not None:
             self._jour_lay.addWidget(bars)
-        clear_layout(self._jour_bottom_lay)
-        self._jour_bottom_lay.addWidget(self._core_people(n=6), 1)
         # Narratives: heat bars, or people when quiet.
         clear_layout(self._narr_lay)
         heat_rows = []
@@ -1122,10 +1106,6 @@ class MediaCenterScreen(BaseScreen):
                     i, col, QTableWidgetItem(txt))
         fit_table_weights(self._journalist_table,
                           [3.0, 2.2, 2.2, 2.2, 2.4])
-        # Table sized to its rows; faces panel below fills the rest
-        # (7 reporters stretched = void under the last row).
-        self._journalist_table.setFixedHeight(
-            32 * (len(reporters) + 1) + 10)
 
         # Narratives & beefs
         self._narr_list.clear()

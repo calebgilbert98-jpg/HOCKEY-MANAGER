@@ -118,6 +118,78 @@ class MediaEvent:
     response: str = ""  # GM's response choice ('professional', 'dismissive', etc.)
     journalist: object = None  # Journalist object involved, if any
 
+
+# Press-morale diminishing returns (signing-media double-pay fix).
+# A media answer moves room morale ONCE, through
+# dressing_room.cascade_on_press -- the same cascade AI clubs get via
+# auto_press_response and MP answers are budgeted against. The legacy
+# flat +/-5 roster swing in _apply_media_consequences stacked on top
+# of it, so one confident signing presser paid +5 (flat) +2 (cascade)
+# +1 (strong captain echo) = +7/+8 to the whole roster, and every
+# signing/extension minted a fresh interview: six cheap signings
+# answered confidently took a room 50 -> 98 in one day.
+# Single-pay alone still farms (+2/+3 per signing, unbounded count),
+# so morale-paying press answers diminish within a day: first full,
+# second half, third onward the room has heard it all today and the
+# cascade does not run. State rides on the team (survives MediaSystem
+# recreation; in-memory like the MP press budget).
+_PRESS_MORALE_FACTORS = (1.0, 0.5)
+
+
+def run_press_cascade(team, event, response_choice, date_str=""):
+    """Run cascade_on_press with per-day diminishing morale returns.
+
+    Returns the cascade's story lines ([] when the day's press-morale
+    budget is spent or anything is unavailable). Never raises.
+    """
+    try:
+        day = str(date_str or "")[:10]
+        if not day:
+            _d = event.get("date") if isinstance(event, dict) \
+                else getattr(event, "date", None)
+            day = str(_d or "")[:10]
+        state = getattr(team, "_press_morale_state", None)
+        if not (isinstance(state, (list, tuple)) and len(state) == 2
+                and state[0] == day):
+            state = [day, 0]
+        paid = int(state[1] or 0)
+        if paid >= len(_PRESS_MORALE_FACTORS):
+            return []
+        roster = list(getattr(team, "roster", []) or [])
+        before = {}
+        for p in roster:
+            try:
+                before[id(p)] = float(getattr(p, "morale", 70) or 70)
+            except Exception:
+                pass
+        _dr = importlib.import_module("dressing_room")
+        lines = _dr.cascade_on_press(team, event, response_choice)
+        factor = _PRESS_MORALE_FACTORS[paid]
+        moved = False
+        for p in roster:
+            if id(p) not in before:
+                continue
+            try:
+                now = float(getattr(p, "morale", 70) or 70)
+                delta = now - before[id(p)]
+                if delta:
+                    moved = True
+                    if factor != 1.0:
+                        p.morale = max(1, min(100, int(round(
+                            before[id(p)] + delta * factor))))
+            except Exception:
+                pass
+        if moved:
+            state[1] = paid + 1
+            try:
+                team._press_morale_state = state
+            except Exception:
+                pass
+        return lines
+    except Exception:
+        return []
+
+
 class MediaSystem:
     """Main media system controller - completely optional"""
     
@@ -417,12 +489,16 @@ class MediaSystem:
         self._apply_media_consequences(event, response_choice)
 
         # Dressing-room cascade (module 03): the room hears the presser.
-        # cascade_on_press normalizes both dict and MediaEvent shapes.
+        # This is the ONLY morale payment for a media answer (see
+        # run_press_cascade); it normalizes dict and MediaEvent shapes
+        # and diminishes repeat same-day answers.
         try:
-            _dr = importlib.import_module("dressing_room")
             _team = getattr(self.game_manager, "user_team", None)
             if _team is not None:
-                _dr.cascade_on_press(_team, event, response_choice)
+                run_press_cascade(
+                    _team, event, response_choice,
+                    date_str=str(getattr(self.game_manager,
+                                         "current_date", "") or ""))
         except Exception:
             pass
 
@@ -455,20 +531,10 @@ class MediaSystem:
         elif journalist and response_choice in ['dismissive', 'hostile']:
             journalist.relationship = max(-10, journalist.relationship - 1)
         
-        # Team morale effects (minimal unless it's a big story)
-        if impact_level in ['medium', 'high']:
-            morale_change = 0
-            if response_choice in ['supportive', 'confident']:
-                morale_change = 5
-            elif response_choice in ['uncertain', 'critical']:
-                morale_change = -5
-
-            # Apply to team morale (if morale system exists)
-            if hasattr(self.game_manager, 'user_team') and self.game_manager.user_team:
-                team = self.game_manager.user_team
-                for player in team.roster:
-                    if hasattr(player, 'morale'):
-                        player.morale = max(1, min(100, player.morale + morale_change))
+        # No team-morale swing here: the dressing-room cascade in
+        # handle_media_response is the single morale payment for a
+        # media answer. The old flat +/-5 roster swing stacked on it
+        # (+7/+8 per confident signing presser, farmable by volume).
     
     def generate_daily_storylines(self):
         """Generate new storylines based on current team situation"""
@@ -600,11 +666,13 @@ class MediaSystem:
     
     def _calculate_trade_importance(self, traded_players, received_players):
         """Calculate importance of a trade (1-10 scale)"""
-        max_rating_out = max([p.overall_rating() for p in traded_players], default=5)
-        max_rating_in = max([p.overall_rating() for p in received_players], default=5)
-        
-        # Base importance on highest rated player involved
-        importance = max(max_rating_out, max_rating_in) // 2
+        max_rating_out = max([p.overall_rating() for p in traded_players], default=50)
+        max_rating_in = max([p.overall_rating() for p in received_players], default=50)
+
+        # Base importance on highest rated player involved.
+        # overall_rating is native 100-scale: //2 capped every trade
+        # at importance 10. /10 maps it onto the 1-10 scale.
+        importance = int(round(max(max_rating_out, max_rating_in) / 10))
         
         # Major trades get more attention
         if len(traded_players) + len(received_players) >= 4:
@@ -614,8 +682,10 @@ class MediaSystem:
     
     def _calculate_signing_importance(self, player, salary):
         """Calculate importance of a signing (1-10 scale)"""
-        # Base on player rating
-        importance = player.overall_rating() // 2
+        # Base on player rating (native 100-scale overall; //2 made
+        # every signing importance 10, so even a cheap depth deal
+        # minted a high-impact interview)
+        importance = int(round(player.overall_rating() / 10))
         
         # High salary signings get more attention
         if salary >= 5_000_000:

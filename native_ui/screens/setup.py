@@ -1339,9 +1339,9 @@ class SetupScreen(BaseScreen):
         # were dead options promising effects that never happened.
         self._opt_no_pen = QCheckBox(
             "Start without cap penalties — clear real-life dead cap")
-        self._opt_composite = QCheckBox(
-            "Composite ratings — show Chance Creation, Finishing, Skating…")
-        for cb in (self._opt_no_pen, self._opt_composite):
+        # No composite ratings anywhere (Caleb, 2026-12-30): no
+        # opt-in checkbox; the setting is forced False below.
+        for cb in (self._opt_no_pen,):
             style_text(cb, "accent_pale", 13)
             lay.addWidget(cb)
 
@@ -1358,7 +1358,6 @@ class SetupScreen(BaseScreen):
         self._opt_inj.setChecked(True)
         self._opt_morale.setChecked(True)
         self._opt_no_pen.setChecked(False)
-        self._opt_composite.setChecked(False)
         self._opt_trade_diff.setCurrentText("Realistic")
         self._gm_difficulty.setCurrentIndex(1)
         self._diff_pills.set_selected(["Amateur"])
@@ -2029,7 +2028,7 @@ class SetupScreen(BaseScreen):
             _up.apply_pack_to_game(
                 self.game, pack, team_name, gm_name,
                 fog_of_war=self._opt_fog.isChecked(),
-                show_composite_ratings=self._opt_composite.isChecked())
+                show_composite_ratings=False)
             try:
                 from roster_limits import ensure_all_teams_lines
                 ensure_all_teams_lines(
@@ -2095,7 +2094,7 @@ class SetupScreen(BaseScreen):
             "international_players": True,
             "start_without_cap_penalties": self._opt_no_pen.isChecked(),
             "realistic_progression": True,
-            "show_composite_ratings": self._opt_composite.isChecked(),
+            "show_composite_ratings": False,
             "playoff_format": (self._playoff_pills.selected() or "divisional"),
             "user_league": self._league_picker.currentText() or "NHL",
             "scoring_rate": (self._scoring_slider.rate()
@@ -2131,7 +2130,7 @@ class SetupScreen(BaseScreen):
             "international_players": bool(cfg["international_players"]),
             "start_without_cap_penalties": bool(cfg["start_without_cap_penalties"]),
             "realistic_progression": bool(cfg["realistic_progression"]),
-            "show_composite_ratings": bool(cfg["show_composite_ratings"]),
+            "show_composite_ratings": False,
             "scoring_rate": float(cfg.get("scoring_rate", 1.0) or 1.0),
         }
         # League selection -> DatabaseConfig (web parity via new_game_config;
@@ -2222,7 +2221,6 @@ class SetupScreen(BaseScreen):
             self._opt_inj.setChecked(True)
             self._opt_morale.setChecked(True)
             self._opt_no_pen.setChecked(False)
-            self._opt_composite.setChecked(False)
             self._opt_trade_diff.setCurrentText("Realistic")
         except Exception:
             pass
@@ -2273,7 +2271,7 @@ class SetupScreen(BaseScreen):
             # Wire the wizard's gameplay options into the engine.
             # apply_startup_settings only consumes database/fog/sim
             # detail/scoring; difficulty, trade difficulty, salary
-            # cap, injuries, morale and composite ratings live in
+            # cap, injuries and morale live in
             # apply_all_game_settings, which the wizard never called
             # -- those controls were dead. Translate label vocabularies
             # (wizard "Professional"/"Nearly Impossible" vs engine
@@ -2296,8 +2294,7 @@ class SetupScreen(BaseScreen):
                     "morale_system": bool(cfg.get("morale_system", True)),
                     "trade_difficulty": _trade_map.get(
                         cfg.get("trade_difficulty"), "Realistic"),
-                    "show_composite_ratings": bool(
-                        cfg.get("show_composite_ratings", False)),
+                    "show_composite_ratings": False,
                 })
             except Exception as e:
                 print(f"[setup] apply_all_game_settings failed: {e}")
@@ -2419,7 +2416,7 @@ class SetupScreen(BaseScreen):
     # every toggle (presets/quick-start setChecked included), and
     # re-apply on tab change.
     _OPTION_ATTRS = ("_opt_fog", "_opt_fantasy", "_opt_cap", "_opt_inj", "_opt_assistant",
-                     "_opt_morale", "_opt_no_pen", "_opt_composite")
+                     "_opt_morale", "_opt_no_pen")
 
     def _option_state(self):
         mw = self.main_window

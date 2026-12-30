@@ -1683,3 +1683,46 @@ off the 3.02 anchor. One real early effect in the same census:
 GPG ramps 2.90 (games 0-159) -> 3.03 (656+), season mean 2.991;
 OT barely moves with it. Revisit only if a pooled early slice
 (n>=3,000) clears ~25%.
+
+## GameSim PP/SOG structural lane (2026-12-30)
+Residual: GameSim PP ~29% / SOG 31-33 vs bulk PP 21.7% / SV .902 /
+GPG 2.977, NHL PP 20-22 / SOG 29-31 / SV .900-.905. Harness:
+season-form (generated Small league, sequential games reusing team
+objects = _simulate_game_full_batch form), seeds 101/202 x 384g.
+Before: GPG 2.868, SOG 31.43 (sd 13.1), ATT 49.0, PP 26.5%
+(PPO 2.43, PPG 0.643), EVG 2.105, SHG 0.023, ENG 0.063,
+SV .912, OT 21.9%, hits 18.6. Decomposition: PP% = 2.54 PP
+SOG/opp x 10.4% conv/SOG vs NHL ~1.75 x ~12.3% -- PP VOLUME
+multi-priced (1.75x PP_VOLUME_MODIFIER + setup-attrition cut +
+keep-in + possession share), conversion low; PP_CONTEST_MULT
+sweeps plateaued because grading never bound. Fix (GameSim-only
+consumers; bulk/spatial/AdvGS untouched, PP_VOLUME_MODIFIER and
+BACKGROUND_PENALTY_MULT structural pins kept): PP_SHOT_GATE_MULT
+0.90->0.60, _GAMESIM_OZ_SHOT_GATE 0.270->0.285,
+GAMESIM_LEVEL_ANCHOR 0.85->0.925. Arms measured (768g ea):
+gate .65/anchor .93 shallow PP 20.9 but GPG 2.70/SOG 27.7;
+OZ .30/gate .58/anchor .96 deep GPG 3.21/SOG 32.0/PP 21.6;
+OZ .29/gate .59/anchor .92 deep 3.07/31.7/21.9/SV .906;
+OZ .28/gate .61/anchor .93 deep 2.84/29.8/19.9/SV .908.
+After (shipped constants, same deep protocol): GPG 2.943,
+SOG 30.54 (sd 12.5), ATT 47.6, PP 20.5% (PPO 2.57, PPG 0.525,
+1.76 PP SOG/opp, 11.6% conv/SOG), EVG 2.296, SHG 0.020,
+ENG 0.059, SV .907, OT 21.5%, hits 18.9. Guard:
+tests/test_gamesim_pp_sog_guard.py. OPEN residuals: SV .907
+just above .900-.905 band; PPO 2.57 vs NHL/bulk ~2.85 so
+PPG/tg 0.525 < NHL ~0.60 at NHL PP% (penalty-rate pin, other
+lane); SOG sd 12.5 shape (mean parity only); season depth
+24 team-games -- full 82-game ramp unmeasured on this path.
+
+## Top-end / PPO / SV 2026-12-30 (local, unpushed)
+Real-year Ross 93 vs harness 121 same seed/GPG: root was day-loop
+dress composition collapse (19F/2D rosters, lone D pair renormalized
+to ~100% episodes, D 33% pts/29.6% goals vs NHL 28/19), not star
+weights. Bulk dress() now excludes on_waivers, emergency AHL recall
+fills 12F/6D, converted surplus last resort; D shot locations
+point-heavy / F slot-heavy (fixture D goals 24%, pts 31.7% at equal
+ovr). Star divisor /16 unchanged pending two real years.
+GameSim candE on PP/SOG patch: BACKGROUND_PENALTY_MULT .85->1.12,
+GAMESIM_LEVEL_ANCHOR .925->.97, OZ gate .285->.279, PP gate
+.60->.613. Projected on 768g base: GPG 2.97 SOG 29.6 PPO 2.84
+PP 20.1 PPG .571 SV .9026 OT 22.5. Confirm 768g run owed.

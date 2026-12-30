@@ -23,13 +23,15 @@ _log = logging.getLogger("puck_dynasty.mp")
 
 def _player_needs_waivers(player):
     """Waiver eligibility, shared by the single- and multi-player demotion
-    paths: non-exempt players (25+ or 160+ NHL games) must clear the wire;
-    everyone else can be assigned quietly. Never raises.
+    paths. Delegates to the CBA exemption table
+    (waiver_logic.is_waiver_eligible): the old legacy rule here
+    (25+ or 160+ NHL games) let MP clubs quietly demote players the
+    single-player game exposes on the wire -- e.g. signed at 24,
+    2 pro seasons / 60 games, age 24. Never raises.
     (Moved from game_manager.py; re-exported there for compatibility.)"""
     try:
-        _games = getattr(player, 'nhl_games_played', 0) or 0
-        _age = getattr(player, 'age', 0) or 0
-        return bool(_age >= 25 or _games >= 160)
+        from waiver_logic import is_waiver_eligible
+        return bool(is_waiver_eligible(player))
     except Exception:
         _log.debug("waiver-eligibility probe failed; assuming waivers",
                    exc_info=True)
@@ -309,15 +311,30 @@ class MultiplayerMixin:
                         _log.debug("suppressed in _mp_route_trade_offer", exc_info=True)
             except Exception:
                 _log.debug("suppressed in _mp_route_trade_offer", exc_info=True)
+            # AI clubs judge MP offers with the same brain as SP
+            # (trade-exploit lane 2026-12-30): the old evaluate_trade
+            # label check ("Fair deal"/"You overpay") had no quantity
+            # tax, franchise pricing, cap/floor gates, or retention/
+            # protection pricing -- six fringe bodies for a star
+            # read as an overpay at face value and auto-accepted.
             try:
-                ev = te.evaluate_trade(out_players + out_picks,
-                                       in_players + in_picks,
-                                       user_team=team, partner_team=partner)
-                label = getattr(ev, "label", "")
+                _ret = {}
+                for _pid, _pct in (proposal.get("retention")
+                                   or {}).items():
+                    for _p in out_players:
+                        if str(getattr(_p, "id", "")) == str(_pid):
+                            _ret[str(getattr(_p, "id", ""))] = \
+                                float(_pct)
+                resp = te.ai_consider_trade(
+                    partner, out_players + out_picks,
+                    in_players + in_picks, user_team=team,
+                    retention=_ret or None,
+                    pick_protection=proposal.get("pick_protection"))
+                decision = getattr(resp, "decision", "reject")
+                label = getattr(resp, "message", "") or decision
             except Exception:
-                label = ""
-            # "You overpay" is from the proposer's perspective -- good for AI.
-            if label in ("Fair deal", "You overpay"):
+                decision, label = "reject", ""
+            if decision == "accept":
                 ok, detail = self._mp_execute_mp_trade(proposal)
                 return ok, detail, True
             self._mp_clear_proposal_waivers(proposal)
@@ -492,6 +509,7 @@ class MultiplayerMixin:
         try:
             player.on_waivers = True
             player.waiver_days = 2
+            player.waiver_placed_by_human = True
             _wl = getattr(self, "waiver_list", None)
             if isinstance(_wl, list) and player not in _wl:
                 _wl.append(player)
@@ -772,6 +790,10 @@ class MultiplayerMixin:
             return False, "That player isn't on waivers."
         if getattr(player, "team_name", "") == team.team_name:
             return False, "You can't claim your own player."
+        if bool(getattr(player, "is_injured", False)) or str(
+                getattr(player, "ir_status", "None") or "None") \
+                in ("IR", "LTIR"):
+            return False, "Injured players cannot be claimed off waivers."
         if len(getattr(team, "roster", []) or []) >= 23:
             return False, "Roster is full (23)."
         try:
@@ -862,10 +884,15 @@ class MultiplayerMixin:
         """The actual demotion (runs after any NMC consent).
 
         Mirrors the single-player rulebook exactly: waiver-exempt
-        players (under 25 and under 160 NHL games) are assigned quietly
+        players (CBA exemption table) are assigned quietly
         to the AHL; everyone else must clear the wire. The client's word
         is never trusted -- eligibility is computed host-side.
         """
+        if bool(getattr(player, "is_injured", False)) or str(
+                getattr(player, "ir_status", "None") or "None") \
+                in ("IR", "LTIR"):
+            return False, (f"{player.full_name} is injured/on IR -- "
+                           f"assignment blocked.")
         # R1 (roster limits): same dressed-minimum rule as single-player.
         try:
             import roster_limits as _rl
@@ -918,6 +945,7 @@ class MultiplayerMixin:
                           f"(waiver-exempt).")
         player.on_waivers = True
         player.waiver_days = 2
+        player.waiver_placed_by_human = True
         try:
             if player not in self.waiver_list:
                 self.waiver_list.append(player)
@@ -1118,9 +1146,11 @@ class MultiplayerMixin:
         except Exception as e:
             self._mp_clear_proposal_waivers(proposal)
             return False, f"Trade engine refused: {e}"
-        if isinstance(result, str) and result.startswith("BLOCKED"):
+        _summary = str(getattr(result, "summary", result) or "")
+        if _summary.startswith("BLOCKED"):
             self._mp_clear_proposal_waivers(proposal)
-            reason = result[len("BLOCKED:"):].strip() or "league office veto"
+            reason = _summary[len("BLOCKED:"):].strip() or \
+                "league office veto"
             try:
                 self.mp_host.broadcast_chat(
                     f"Trade {team.team_name} <-> {partner.team_name} "
@@ -1293,9 +1323,18 @@ class MultiplayerMixin:
         player = available.get(pid)
         if player is None:
             return False, "That player is already drafted."
+        # Same cap/quota legality as single-player human picks,
+        # checked BEFORE the clock is consumed so a blocked pick
+        # can be retried with a legal player.
+        try:
+            _legal, _why = dm.pick_legality(pick.team, player)
+        except Exception:
+            _legal, _why = True, ""
+        if not _legal:
+            return False, _why
         st["done"] = True
         try:
-            ok = dm.make_pick(player)
+            ok = dm.make_pick(player, enforce_legality=True)
         except Exception as e:
             return False, f"Pick failed: {e}"
         if not ok:
@@ -1853,6 +1892,11 @@ class MultiplayerMixin:
             return False, "That player isn't on your club."
         if getattr(player, "on_waivers", False):
             return False, f"{player.full_name} is already on waivers."
+        if bool(getattr(player, "is_injured", False)) or str(
+                getattr(player, "ir_status", "None") or "None") \
+                in ("IR", "LTIR"):
+            return False, (f"{player.full_name} is injured/on IR -- "
+                           f"injured players cannot be placed on waivers.")
         # Waiver window, same as single-player (transaction_windows.py).
         try:
             import transaction_windows as _tw
@@ -2632,68 +2676,42 @@ class MultiplayerMixin:
             if pl not in (getattr(team, "roster", None) or []):
                 return False, (f"{pl.full_name} isn't on the NHL roster.")
         dep = params.get("deposition") or {}
-        # Validate EVERYTHING before touching a single letter: a rejected
-        # payload must leave the existing captaincy untouched.
-        old_c = None
-        dep_tier = str(dep.get("tier", "grumbles")) if isinstance(dep, dict) else "grumbles"
-        if isinstance(dep, dict) and dep.get("old_captain_id"):
-            old_c = self._mp_team_player(team, dep.get("old_captain_id", ""))
-            if old_c is None:
-                return False, "The deposed captain isn't on your club."
-            if dep_tier not in ("graceful", "grumbles", "furious"):
-                return False, "Unknown deposition tone."
-        roster = list(getattr(team, "roster", None) or [])
-        for pl in roster:
-            try:
-                pl.captaincy = None
-            except Exception:
-                _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
-        if old_c is not None:
-            try:
-                import captaincy_change as _cc
-                report = _cc.apply_deposition(
-                    team, old_c, cap, dep_tier,
-                    talked=bool(dep.get("talked", False)),
-                    date_str=str(dep.get("date_str", "") or ""),
-                    compromise_alternate=bool(dep.get("compromise",
-                                                      False)))
-                for line in (report.get("news") or []):
-                    try:
-                        self.add_news(line)
-                    except Exception:
-                        _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
-            except Exception as e:
-                # Restore the old letters rather than leaving the club
-                # letterless on a half-applied deposition.
-                try:
-                    old_c.captaincy = "C"
-                except Exception:
-                    _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
-                return False, f"Deposition fallout failed: {e}"
-            # The C was dealt by apply_deposition (or left vacant); the
-            # alternates are (re)written here.
-            for al in alts:
-                try:
-                    al.captaincy = "A"
-                except Exception:
-                    _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
-            try:
-                team._captaincy_auto_assigned = False
-            except Exception:
-                _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
-            return True, "Captaincy change applied."
-        if cap is None:
+        # The host derives the deposition from canonical letters: a
+        # client that simply omits "deposition" (or claims a graceful
+        # tier) must not dodge the fallout or the letter-change
+        # cooldown. Only "talked" is taken from the payload, and it
+        # only colours the story line.
+        import captaincy_change as _cc
+        old_c, _old_alts = _cc.current_letters(team)
+        if cap is None and old_c is None:
             return False, "Choose a captain (C)."
         try:
-            cap.captaincy = "C"
-            for al in alts:
-                al.captaincy = "A"
-        except Exception:
-            return False, "Couldn't write the letters."
+            _started_fn = getattr(self, "_captaincy_season_started", None)
+            report = _cc.apply_letter_change(
+                team, cap, alts,
+                today=getattr(self, "current_date", None),
+                league=getattr(self, "league", None),
+                season_started=bool(_started_fn(team))
+                if callable(_started_fn) else False,
+                talked=bool(dep.get("talked", False))
+                if isinstance(dep, dict) else False)
+        except ValueError as e:
+            # Cooldown: letters untouched (apply_letter_change checks
+            # before it writes).
+            return False, str(e)
+        except Exception as e:
+            return False, f"Couldn't write the letters: {e}"
+        for line in (report.get("news") or []):
+            try:
+                self.add_news(line)
+            except Exception:
+                _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
         try:
             team._captaincy_auto_assigned = False
         except Exception:
             _log.debug("suppressed in _mp_set_captaincy", exc_info=True)
+        if cap is None:
+            return True, "Captaincy change applied."
         try:
             self.add_news(
                 f"{team.team_name} named {cap.full_name} captain "

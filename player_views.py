@@ -17,8 +17,9 @@ puzzle, not answers" philosophy intact inside the new UI.
 Custom views are persisted per user at ``~/.puck-dynasty/player_views.json``
 (outside the repo, so they never dirty the tree).
 
-This module only READS attributes/composites -- the attribute and
-composite definitions themselves are protected ground (observation only).
+This module only READS attributes. Composite ratings are never
+displayed, sorted or filtered on (Caleb, 2026-12-30): no comp:
+columns exist, and persisted custom views naming them are stripped.
 """
 
 import json
@@ -39,8 +40,11 @@ def load_custom_views():
         with open(_CUSTOM_PATH, "r") as f:
             data = json.load(f)
         views = data.get("views", {})
-        return {str(k): [str(c) for c in v]
-                for k, v in views.items() if isinstance(v, list) and v}
+        return {str(k): cols for k, v in views.items()
+                if isinstance(v, list)
+                for cols in [[str(c) for c in v
+                              if not str(c).startswith("comp:")]]
+                if cols}
     except Exception:
         return {}
 
@@ -144,7 +148,6 @@ class ViewContext:
         try:
             from scout_perception import (
                 resolve_tab_scout, perceived_attributes,
-                perceived_composites,
             )
             user_team = getattr(self.app, "user_team", None)
             scout, _rep = resolve_tab_scout(user_team, player)
@@ -158,10 +161,7 @@ class ViewContext:
             reports = getattr(user_team, "scouting_reports", None) or {}
             report = reports.get(pid)
             attrs = perceived_attributes(player, scout, report)
-            try:
-                comps = perceived_composites(player, scout, report)
-            except Exception:
-                comps = None
+            comps = None  # composites never displayed
         except Exception:
             attrs, comps = None, None
         self._attr_cache[pid] = attrs
@@ -192,19 +192,8 @@ class ViewContext:
         return self._true_attr(player, key)
 
     def composite(self, player, key):
-        """Composite rating: float in full mode, float or (lo, hi) scouted."""
-        if self.mode == "scouted":
-            _, comps = self._perceived(player)
-            if comps and key in comps:
-                return comps[key]
-            return None
-        try:
-            import attribute_composites as ac
-            ratings = ac.get_composite_ratings(player)
-            v = ratings.get(key)
-            return float(v) if v is not None else None
-        except Exception:
-            return None
+        """Composite ratings are never shown (Caleb, 2026-12-30)."""
+        return None
 
     def invalidate(self):
         self._attr_cache.clear()
@@ -231,15 +220,6 @@ def _attr_label(key):
     except Exception:
         return key.replace("_", " ").title()
 
-
-def _composite_label(key):
-    try:
-        from scout_perception import composite_label
-        return composite_label(key)
-    except Exception:
-        return key.replace("_", " ").title()
-
-
 def _skater_attrs():
     try:
         from scout_perception import SKATER_ATTRS
@@ -258,16 +238,8 @@ def _goalie_attrs():
         return ["goaltending"]
 
 
-def _composite_keys():
-    try:
-        from attribute_composites import COMPOSITE_KEYS
-        return list(COMPOSITE_KEYS)
-    except Exception:
-        return []
-
-
 def build_column_defs():
-    """Full column registry: static columns + generated attr/composite ones."""
+    """Full column registry: static columns + generated attribute ones."""
     defs = {}
 
     def add(key, header, width, group, align="center"):
@@ -318,9 +290,7 @@ def build_column_defs():
             continue
         seen.add(a)
         add(f"attr:{a}", _attr_label(a), 64, "Attributes")
-    # -- generated composite columns ----------------------------------------------------
-    for c in _composite_keys():
-        add(f"comp:{c}", _composite_label(c), 70, "Composites")
+    # No composite columns (Caleb, 2026-12-30).
     return defs
 
 
@@ -598,15 +568,10 @@ VIEWS = {
     "Overview": ["name", "pos", "age", "ovr", "team", "nat"],
     "Offense": ["name", "pos", "gp", "g", "a", "p", "ppg", "pm", "shots"],
     "Defense": ["name", "pos", "gp", "pm", "hits", "blocks", "takeaways",
-                "pim", "comp:defensive_play"],
-    "Goaltending": ["name", "gp", "w", "l", "gaa", "svp", "so",
-                    "comp:goalie_save"],
+                "pim"],
+    "Goaltending": ["name", "gp", "w", "l", "gaa", "svp", "so"],
     "Physical": ["name", "pos", "age", "ht", "wt", "attr:strength",
-                 "attr:checking", "comp:physicality"],
-    "Composites": ["name", "pos", "comp:chance_creation", "comp:finishing",
-                   "comp:defensive_play", "comp:physicality",
-                   "comp:faceoff", "comp:puck_retrieval", "comp:skating",
-                   "comp:discipline"],
+                 "attr:checking"],
     "Season + Form": ["name", "team", "gp", "g", "a", "p", "form",
                       "pt_streak", "morale"],
     "Contract": ["name", "age", "cap_hit", "term", "clause", "two_way"],

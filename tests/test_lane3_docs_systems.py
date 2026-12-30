@@ -63,12 +63,14 @@ def test_spec_bundles_tester_docs():
 
 
 def test_csv_player_editor_documented_missing():
-    # Beta10 lane D: editor+CSV shipped beta7; docs must say so and
-    # point at the roster-source licensing options, not claim missing.
+    # No attribute editing (Caleb, 2026-12-30): docs must describe
+    # CSV import for a new career only, never a player editor.
     known = _read("KNOWN_ISSUES.md")
-    assert "Player Editor & CSV Import" in known
+    assert "CSV Roster" in known
+    assert "no attribute editing" in known.lower()
     assert "ROSTER_SOURCE_OPTIONS.md" in known
-    assert "Player Editor & CSV Import" in _read("README.md")
+    assert "CSV Roster" in _read("README.md")
+    assert "Player Editor & CSV Import" not in _read("README.md")
     assert "Player" in _read("QUICKSTART.md")
 
 
