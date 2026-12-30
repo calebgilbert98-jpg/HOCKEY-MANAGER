@@ -5828,12 +5828,21 @@ class MainWindow(QMainWindow):
         # Keyboard-only completion: Space is an ApplicationShortcut, so
         # it used to advance the day even with a button focused --
         # a keyboard user could Tab to a button but never press it
-        # with Space. If a pressable control has focus, Space presses
-        # THAT (standard Qt behaviour); Continue only fires otherwise.
+        # with Space. If a pressable control IN THE CURRENT SCREEN
+        # has focus, Space presses THAT (standard Qt behaviour);
+        # Continue fires otherwise. PD-11 film: after clearing the
+        # captains/meeting blockers, focus sat on the topbar back
+        # arrow (chrome, not screen content), so Space navigated
+        # BACK to the meeting instead of advancing the day. Chrome
+        # and hidden/stale-screen buttons must never capture Space.
         try:
             from PySide6.QtWidgets import (QApplication, QAbstractButton)
             w = QApplication.focusWidget()
-            if isinstance(w, QAbstractButton) and w.isEnabled():
+            cur = self.stack.currentWidget() if hasattr(
+                self, "stack") else None
+            if (isinstance(w, QAbstractButton) and w.isEnabled()
+                    and w.isVisible() and cur is not None
+                    and cur.isAncestorOf(w)):
                 w.click()
                 return
         except Exception:
