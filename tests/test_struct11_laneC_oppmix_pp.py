@@ -22,7 +22,7 @@ from simulation import GameSim, SpecialSituation, _draw_infraction
 def test_defaults_pin_verdict():
     # PASS11_LANEC_VERDICT_PIN: updated only with laneC verdict.
     assert GameSim.PP_OPPMIX_V2 == 0
-    assert GameSim.BACKGROUND_PENALTY_MULT == 0.85
+    assert GameSim.BACKGROUND_PENALTY_MULT == 1.12
     assert GameSim.PP_VOLUME_MODIFIER == 1.75
     assert GameSim.ICING_PRESSURE_COEF == 0.0
     assert GameSim.PASS_DEFLECT_OG_P == 0.0

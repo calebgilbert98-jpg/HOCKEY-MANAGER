@@ -964,6 +964,14 @@ _TOKEN_KEYS = frozenset({
     "pairing_code",
 })
 
+#: RNG prediction material: career seed/state and private stream
+#: states (draft session, salary cap) wherever they appear. A client
+#: holding these can precompute future rolls (per-event seeds are
+#: keyed by the career seed), so client-bound snapshots blank them;
+#: the client's load derives a local seed instead. Host checkpoints
+#: (unstripped) keep them.
+_RNG_KEYS = frozenset({"rng_seed", "rng_state"})
+
 
 def strip_mp_tokens(save_data: Dict[str, Any]) -> Dict[str, Any]:
     """Return a copy of save data with GM credential tokens blanked.
@@ -991,7 +999,18 @@ def strip_mp_tokens(save_data: Dict[str, Any]) -> Dict[str, Any]:
             out: Dict[Any, Any] = {}
             memo[id(node)] = out
             for k, v in node.items():
-                out[k] = "" if k in _TOKEN_KEYS and v else _strip(v)
+                if k in _TOKEN_KEYS and v:
+                    out[k] = ""
+                elif k in _RNG_KEYS and v is not None:
+                    out[k] = None
+                elif k == "rng_sha256":
+                    # Integrity binding for the (now blanked) RNG
+                    # fields; the signed envelope authenticates the
+                    # snapshot, and keeping the hash would fail the
+                    # client's save validation against blanked RNG.
+                    continue
+                else:
+                    out[k] = _strip(v)
             return out
         if isinstance(node, list):
             hit = memo.get(id(node))
@@ -1017,6 +1036,10 @@ def strip_mp_tokens(save_data: Dict[str, Any]) -> Dict[str, Any]:
             seen.add(id(node))
             for k, v in node.items():
                 if k in _TOKEN_KEYS and v:
+                    raise SnapshotError(
+                        f"strip_mp_tokens: {k} survived stripping; "
+                        "refusing to send snapshot")
+                if k in _RNG_KEYS and v is not None:
                     raise SnapshotError(
                         f"strip_mp_tokens: {k} survived stripping; "
                         "refusing to send snapshot")

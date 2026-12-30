@@ -369,6 +369,11 @@ def resolve_inbox_decision(game, msg):
         d = {}
     lines = []
     subject = str(getattr(msg, "subject", "") or "inbox decision")
+    # One-shot: a spent decision is never re-resolved by the delegate
+    # (multi-card messages stay live until action_done, with decided
+    # cards skipped below / claimed in the engine).
+    if getattr(msg, "action_done", False):
+        return [f"Already decided: {subject}."]
     try:
         if at in ("trade_offer", "trade_counter"):
             neg_id = d.get("negotiation_id")
@@ -377,6 +382,9 @@ def resolve_inbox_decision(game, msg):
                 tn.decline_negotiation(game, neg_id)
             lines.append(f"Declined: {subject}. No trade accepted sight unseen.")
         elif at == "contract_counter":
+            _decline = getattr(game, "decline_contract_counter", None)
+            if callable(_decline):
+                _decline(msg)
             lines.append(f"Walked away from the contract counter: {subject}.")
         elif at == "rfa_qualifying":
             decided = d.get("decided") or {}

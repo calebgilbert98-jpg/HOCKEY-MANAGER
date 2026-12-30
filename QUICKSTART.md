@@ -37,12 +37,12 @@ installer inside it**, so don't hunt for one. To run it:
   total) or accept a specific offer.
 - **Settings → Simulation:** scoring-rate default for *new* careers
   (a running career keeps its own league rule).
-- **Box scores** show recorded xG / xG share. **Staff** pages have
-  ✏️ Edit Attributes (editor mode, 1–20). **Game > Player
-  Editor & CSV Import** edits players (identity/contract/
-  attributes) and imports/exports roster CSVs — write the
-  playable fictional league template to see the format, edit
-  in a spreadsheet, Validate, Import, start the career.
+- **Box scores** show recorded xG / xG share. Attributes are
+  read-only everywhere — no player/staff editor, no composite
+  ratings. **Game > CSV Roster Import** imports a hand-built
+  roster CSV to start a NEW career — write the playable
+  fictional league template to see the format, Validate,
+  Import, start the career.
 - Save often (Save screen). Saves carry an integrity fingerprint;
   a corrupt save fails loudly instead of half-loading.
 

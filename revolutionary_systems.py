@@ -246,6 +246,14 @@ def apply_commissioner(league, settings):
         league.scoring_rate = rate
         from scoring_balance import set_active_scoring_rate
         set_active_scoring_rate(rate)
+        # Restamp the manager mirror too: resolve_scoring_rate(gm)
+        # otherwise keeps the pre-era rate while league/engines move.
+        _gm_c = getattr(league, "_game_manager", None)
+        if _gm_c is not None:
+            try:
+                _gm_c.scoring_rate = rate
+            except Exception:
+                pass
     except Exception:
         pass
     return settings

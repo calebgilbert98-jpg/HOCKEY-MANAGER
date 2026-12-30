@@ -502,7 +502,12 @@ GAMESIM_SS_EXP = 0.35  # iter2: OT still 30.5% at 0.65
 # conversion is personal-ceiling-bound post-deflation; lifting it
 # further is an envelope design call, not a contest knob.
 _GAMESIM_CONTEST_MULT = 0.52
-_GAMESIM_OZ_SHOT_GATE = 0.270  # 2026-12-29: season SOG 37.3->34.8 at 0.30 vs NHL 28.1  # beta13 laneB: possession-break gates raised baseline SOG ~31.5/team; volume gate trimmed to restore bulk parity  # beta11 laneB: tied-state volume restored (OT 29->23%) + laneC roster pop. raised level to 3.01 GPG/31.5 SOG at 0.40; gate recalibrated to bulk parity  # S1 recal: real Small-DB pop. 2.05 GPG/22.9 SOG at 0.54 (calibration pop. was synthetic, goalies +9.5 ovr in real DB)
+# 2026-12-30 PP/SOG structural lane: 0.270 -> 0.285 EV volume back
+# (PP volume cut via PP_SHOT_GATE_MULT carries the PP% fix; this
+# gate + anchor restore EV GPG/SOG composition). Season-form
+# 768g: GPG 2.868->2.943, SOG 31.43->30.54, PP 26.5->20.5%.
+# Prior: 2026-12-29 season SOG 37.3->34.8 at 0.30 vs NHL 28.1.
+_GAMESIM_OZ_SHOT_GATE = 0.279  # candE volume comp for PPO/SV tune
 
 _scoring_multiplier_cache = {"value": 1.0, "mtime": None}
 
@@ -642,8 +647,18 @@ class GameSim:
     OZ_TURNOVER_MULT = 1.7
     FOLLOWUP_SHOT_PROB = 0.0
     REBOUND_TRIGGER_MULT = 1.0
-    BACKGROUND_PENALTY_MULT = 0.85
-    PP_SHOT_GATE_MULT = 0.90
+    BACKGROUND_PENALTY_MULT = 1.12  # candE: PPO 2.57->2.84 projected
+    # 2026-12-30: 0.90 -> 0.60. PP% decomposition (season-form
+    # 768g): 26.5% = 2.54 PP SOG/opp x 10.4% conv/SOG vs NHL
+    # ~1.75 x ~12.3% -- PP VOLUME was multi-priced (1.75x
+    # PP_VOLUME_MODIFIER + setup-attrition cut + keep-in +
+    # possession share), conversion was actually low. Contest
+    # sweeps plateaued (PP_CONTEST_MULT 0.05->0.26: PP 33->29)
+    # because grading was never the binding term. This gate is
+    # the PP-only volume lever (pass4 recalibration site);
+    # PP_VOLUME_MODIFIER/BACKGROUND_PENALTY_MULT stay at their
+    # structural-parity pins. After: 1.76 SOG/opp, PP 20.5%.
+    PP_SHOT_GATE_MULT = 0.613  # candE: PP gate product preserved
     _sub_k = 1
     # Structural pass5 regroup episodes (qa_struct5_laneA/PREREG.md):
     # OZ-exit -> NZ regroup -> re-entry as sub-events inside one
@@ -869,67 +884,61 @@ class GameSim:
             return p
         p = min(max(float(p), 0.0), 1.0)
         return 1.0 - (1.0 - p) ** (1.0 / k)
-    def _familiarity_factor(self, player, team):
-        """Performance multiplier for a player in their current lineup slot.
+    def _familiarity_factor(self, player, team, situation=None):
+        """OOP performance multiplier for the player's designated slot.
 
-        Wires position_training into sim event resolution: a defenseman
-        playing LW performs worse than at LD. Returns 1.0 if the player
-        is in their natural position or the slot can't be determined.
+        Canonicalization (beta hunt): the old read iterated
+        team.lineup in dict order and only understood sim-flat ES
+        keys (F1_LW/D1_L), breaking on the first match -- a Lines
+        save (native LW1/C1/D1/PP1_LW keys first, sim keys merged
+        after) therefore returned 1.0 for EVERY player, nested and
+        PP/PK designations likewise, and a skater designated G1 or
+        a goalie designated LW1 paid nothing.  Now every spelling
+        resolves through position_training.canonical_lineup_slots,
+        situation-aware (PP/PK slot on special teams, ES otherwise).
+        1.0 only when the player holds no designated slot.
         """
         try:
-            from position_training import performance_modifier
-            lineup = getattr(team, 'lineup', None) or {}
-            # Find which slot this player occupies
-            slot_pos = None
-            pid = getattr(player, 'id', None)
-            for slot, p in lineup.items():
-                if p is None:
-                    continue
-                # Handle both Player objects and nested lists
-                if getattr(p, 'id', None) == pid:
-                    slot_pos = self._slot_to_position(str(slot))
-                    break
-                if isinstance(p, (list, tuple)):
-                    for sub in p:
-                        if getattr(sub, 'id', None) == pid:
-                            slot_pos = self._slot_to_position(str(slot))
-                            break
-                    if slot_pos:
-                        break
-            if not slot_pos:
-                return 1.0
-            return performance_modifier(player, slot_pos)
+            from position_training import oop_factor
+            if situation is None:
+                situation = self._oop_situation(team)
+            return oop_factor(player, getattr(team, "lineup", None),
+                              situation)
         except Exception:
             return 1.0
+
+    def _oop_situation(self, team):
+        """'PP'/'PK'/'ES' for `team` from manpower-loss penalties."""
+        try:
+            def _mp(pens):
+                return sum(1 for q in (pens or [])
+                           if q.get("manpower_loss", True))
+            mine = _mp(self.home_penalties if team is self.home_team
+                       else self.away_penalties)
+            theirs = _mp(self.away_penalties if team is self.home_team
+                         else self.home_penalties)
+            if mine < theirs:
+                return "PP"
+            if mine > theirs:
+                return "PK"
+        except Exception:
+            pass
+        return "ES"
+
     def _eff(self, player, team, value):
-        """Familiarity-adjusted attribute value.
-        
-        Central choke point for positional familiarity: multiply any
-        player attribute by the player's familiarity factor for their
-        current lineup slot. Out-of-position players perform worse
-        across ALL skills, not just shooting.
-        """
+        """Familiarity-adjusted attribute value (OOP choke point)."""
         try:
             return value * self._familiarity_factor(player, team)
         except Exception:
             return value
+
     def _slot_to_position(self, slot):
-        """Map lineup slot (F1_LW, D2_R, G1) to position (LW, RD, G)."""
-        s = str(slot).upper()
-        # Flat keys: F1_LW -> LW, D2_R -> RD, G1 -> G
-        if '_' in s:
-            parts = s.split('_')
-            if len(parts) == 2:
-                prefix, pos = parts
-                if prefix.startswith('F'):
-                    return pos  # LW, C, RW
-                if prefix.startswith('D'):
-                    return ('L' if pos == 'L' else 'R') + 'D'  # LD, RD
-        # Already a position
-        if s in ('LW', 'C', 'RW', 'LD', 'RD', 'G'):
-            return s
-        # Nested keys: Forwards, Defense, Goalies -> use primary
-        return None
+        """Map any lineup slot spelling to its position key."""
+        try:
+            from position_training import slot_position
+            return slot_position(slot)
+        except Exception:
+            return None
 
     def __init__(self, home_team: Team, away_team: Team, is_playoff: bool = False,
                  rivalries=None, series_game: int = 1, crowd_hype: float = 0.0,
@@ -6072,8 +6081,9 @@ class GameSim:
         # pivoted near the measured mean (54 + 0.30*70 = 75).
         # Setup passes compound ~2.15x per OZ tick; structure/lane
         # pressure (dd, composure) carries more of the outcome.
-        q = (54.0 + passer.passing * 0.30 + min(dd, 10.0) * 1.2
-             - pressure_bite)
+        q = (54.0 + passer.passing
+             * self._familiarity_factor(passer, attacking_team) * 0.30
+             + min(dd, 10.0) * 1.2 - pressure_bite)
         if safe:
             q += 14
         # Trait: Playmakers complete more passes
@@ -7483,6 +7493,27 @@ class GameSim:
         except Exception:
             pass
 
+        # OOP penalty, consumed (beta hunt): the shooter's designated
+        # slot scales his finishing, and a defending unit skating out
+        # of position concedes better looks (inverse, sqrt-damped so
+        # one OOP skater is a leak, not a collapse).  Natural units
+        # are exactly 1.0 -- no baseline shift.
+        try:
+            _oop_sh = self._familiarity_factor(shooter, attacking_team)
+            if _oop_sh != 1.0:
+                expected_goal = min(0.95, expected_goal * _oop_sh)
+            _def_unit = [pl for pl in self._get_on_ice(defending_team)
+                         if pl.primary_position != PlayerPosition.GOALIE]
+            if _def_unit:
+                _oop_def = (sum(self._familiarity_factor(pl, defending_team)
+                                for pl in _def_unit) / len(_def_unit))
+                if _oop_def < 1.0:
+                    expected_goal = min(
+                        0.95, expected_goal
+                        * min(1.25, (1.0 / _oop_def) ** 0.5))
+        except Exception:
+            pass
+
         # Update expected goals tracking
         self.expected_goals[attacking_team.team_name] = \
             self.expected_goals.get(attacking_team.team_name, 0.0) + expected_goal
@@ -7549,6 +7580,11 @@ class GameSim:
         
         # Apply shot skill bonus to save probability
         adjusted_save_prob = save_probability * (1.0 - (shot_skill_bonus / 200))  # Slight reduction for good passes
+        # A skater designated G1 (or any OOP netminder) pays the OOP
+        # rate in net; a natural goalie is exactly 1.0.
+        if not empty_net:
+            adjusted_save_prob *= self._familiarity_factor(
+                goalie, defending_team, situation="ES")
         # F3: morale affects finishing. Subtle: +/-3%.
         # Morale is native 1-100 with 70 neutral (the old 1-10 gate
         # meant this never applied to a real roster).
@@ -8641,7 +8677,7 @@ class GameSim:
         else:
             return None  # Even strength doesn't use special formations
 
-    def _apply_situation_modifiers(self, base_chance, situation, formation=None):
+    def _apply_situation_modifiers(self, base_chance, situation, formation=None, attacking_team=None, defending_team=None):
         """
         Stage 3: Apply modifiers based on special situations.
         """
@@ -8689,9 +8725,20 @@ class GameSim:
                 # The shorthanded team's own system: an aggressive kill
                 # hunts shorthanded rushes, a passive box just survives.
                 try:
-                    import tactics as _tx
-                    _sh = _tx.PENALTY_KILL_SYSTEMS[formation[1]].get(
-                        "sh_threat", 1.0)
+                    # One channel: resolve_team_tactics carries the
+                    # PK system threat x legacy PK posture, and the
+                    # PP side's aggression (pp_sh_risk) feeds it --
+                    # same numbers quick_sim reads via matchup.
+                    if attacking_team is not None:
+                        _sh = self._tactics(attacking_team).get(
+                            "sh_threat", 1.0)
+                        if defending_team is not None:
+                            _sh *= self._tactics(defending_team).get(
+                                "pp_sh_risk", 1.0)
+                    else:
+                        import tactics as _tx
+                        _sh = _tx.PENALTY_KILL_SYSTEMS[formation[1]].get(
+                            "sh_threat", 1.0)
                     modifier *= 0.7 + 0.3 * _sh
                 except Exception:
                     pass
@@ -10093,7 +10140,7 @@ class GameSim:
             pass
         
         # Apply special situation modifiers (Stage 3)
-        shot_chance = self._apply_situation_modifiers(shot_chance, current_situation, formation)
+        shot_chance = self._apply_situation_modifiers(shot_chance, current_situation, formation, attacking_team, defending_team)
 
         # Score-state volume (Slice C, shared decision): leading
         # teams shell, trailing teams push, tied-late teams protect
@@ -10748,8 +10795,15 @@ class GameSim:
         if lineup is None:
             lineup = {}
             team.lineup = lineup
-        if any(k in lineup for k in ("F1_C", "D1_L", "G1")):
-            return  # a real lineup is already dressed
+        try:
+            from position_training import canonical_lineup_slots as _cls
+            if _cls(lineup):
+                return  # designated slots in ANY spelling are a lineup;
+                # overwriting a native-only editor lineup with
+                # best-available was an OOP/lines bypass.
+        except Exception:
+            if any(k in lineup for k in ("F1_C", "D1_L", "G1")):
+                return
         roster = list(getattr(team, 'roster', []) or [])
 
         def by_pos(*pos_names):
@@ -10875,47 +10929,48 @@ class GameSim:
         return my_loss > opp_loss
 
     def _lineup_player(self, team, flat_key):
-        """Read one lineup slot, flat F1_LW-style key first, nested fallback.
+        """Read one lineup slot in any spelling (canonical resolution).
 
-        Editors historically wrote nested {'Forwards': [[LW,C,RW]x4],
-        'Defense': [[L,R]xN]} while the sim reads flat keys; this keeps both
-        working so user lines always reach the ice.
+        Sim-flat first, nested second, native editor keys last -- the
+        same precedence position_training.canonical_lineup_slots
+        uses, so who dresses and who pays the OOP rate always agree.
+        Hard eligibility on every spelling: injured/IR/LTIR,
+        suspended, season-ineligible and waiver-wire players never
+        dress (the flat path used to check injury only).
         """
         lineup = getattr(team, 'lineup', None) or {}
-        player = lineup.get(flat_key)
-        if player and player in getattr(team,'roster',[]) and not getattr(player,'is_injured',False) and getattr(player,'injury_games_remaining',0)<=0:
-            return player
-        if flat_key == 'G1':
-            goalies = lineup.get('Goalies') or []
-            g = goalies[0] if goalies else None
-            if g and g in getattr(team, 'roster', []) \
-                    and not getattr(g, 'is_injured', False):
-                return g
-            return None
+        roster_ids = {getattr(p, 'id', None)
+                      for p in getattr(team, 'roster', []) or []}
+
+        def _dressable(p):
+            return (p is not None
+                    and getattr(p, 'id', None) in roster_ids
+                    and not getattr(p, 'is_injured', False)
+                    and (getattr(p, 'injury_games_remaining', 0) or 0) <= 0
+                    and not (getattr(p, 'suspension_games_remaining', 0)
+                             or 0)
+                    and not getattr(p, 'season_ineligible', False)
+                    and not getattr(p, 'on_waivers', False)
+                    and str(getattr(p, 'ir_status', 'None') or 'None')
+                    not in ('IR', 'LTIR'))
+
+        # Canonical slot for the requested flat key.
+        canon = flat_key
         try:
-            parts = flat_key.split('_')
-            if len(parts) != 2:
-                return None
-            slot, pos = parts
-            if slot.startswith('F'):
-                line = (lineup.get('Forwards') or [])[int(slot[1:]) - 1]
-                p = line[{'LW': 0, 'C': 1, 'RW': 2}[pos]] if line else None
-            elif slot.startswith('D'):
-                pair = (lineup.get('Defense') or [])[int(slot[1:]) - 1]
-                p = pair[{'L': 0, 'R': 1}[pos]] if pair else None
-            else:
-                return None
-            # Nested fallback must validate like the flat path did:
-            # off-roster/injured nested slots dressed all season.
-            if p and p in getattr(team, 'roster', []) \
-                    and not getattr(p, 'is_injured', False) \
-                    and getattr(p, 'injury_games_remaining', 0) <= 0 \
-                    and not (getattr(p, 'suspension_games_remaining', 0) or 0):
-                return p
-            return None
-        except (IndexError, KeyError, ValueError, TypeError):
-            return None
-        return None
+            parts = str(flat_key).split('_')
+            if len(parts) == 2 and parts[0].startswith('F'):
+                canon = f"{parts[1]}{parts[0][1:]}"
+            elif len(parts) == 2 and parts[0].startswith('D'):
+                pair = int(parts[0][1:])
+                canon = f"D{2 * pair - 1 if parts[1] == 'L' else 2 * pair}"
+        except Exception:
+            canon = flat_key
+        try:
+            from position_training import canonical_lineup_slots
+            player = canonical_lineup_slots(lineup).get(canon)
+        except Exception:
+            player = lineup.get(flat_key)
+        return player if _dressable(player) else None
 
     def _is_benched(self, player):
         """A 10-minute misconduct benches the player: he sits while the
@@ -11065,8 +11120,26 @@ class GameSim:
                 elif len(penalized_skaters) > len(opp_mp_skaters):
                     special_unit = "PK1"
         if special_unit:
-            unit = (getattr(team, 'lineup', None) or {}).get(special_unit) or {}
-            for p in (unit.get('Forwards') or []) + (unit.get('Defense') or []):
+            # Canonical ST slots: a user PP/PK unit saved as flat
+            # editor/sim keys (PP1_LW/PP1_F_LW) used to be invisible
+            # here -- only the nested dict dressed, so the unit was
+            # silently topped up from the ES line.
+            try:
+                from position_training import canonical_lineup_slots as _cls2
+                _slots = _cls2(getattr(team, 'lineup', None) or {})
+                if special_unit.startswith('PP'):
+                    _order = [f"{special_unit}_{k}" for k in
+                              ('LW', 'C', 'RW', 'D1', 'D2')]
+                else:
+                    _order = [f"{special_unit}_{k}" for k in
+                              ('F1', 'F2', 'D1', 'D2')]
+                _unit_players = [_slots[k] for k in _order if k in _slots]
+            except Exception:
+                unit = (getattr(team, 'lineup', None) or {}).get(
+                    special_unit) or {}
+                _unit_players = ((unit.get('Forwards') or [])
+                                 + (unit.get('Defense') or []))
+            for p in _unit_players:
                 # Clamp to exact manpower: never dress more skaters than the
                 # penalty situation allows (5v4 -> 4, 5v3 -> 3).
                 if len(on_ice) >= num_skaters:
@@ -11074,6 +11147,10 @@ class GameSim:
                 if p and p in team.roster \
                         and not getattr(p, 'is_injured', False) \
                         and not (getattr(p, 'suspension_games_remaining', 0) or 0) \
+                        and not getattr(p, 'on_waivers', False) \
+                        and not getattr(p, 'season_ineligible', False) \
+                        and str(getattr(p, 'ir_status', 'None') or 'None') \
+                        not in ('IR', 'LTIR') \
                         and p.id not in penalized_ids and p.id not in on_ice_ids:
                     on_ice.append(p)
                     on_ice_ids.add(p.id)
@@ -11959,6 +12036,18 @@ class GameSim:
             hit_skill = (hitting_player.checking + hitting_player.aggressiveness + hitting_player.determination) / 3
             target_avoidance = (target_player.speed + target_player.agility + target_player.anticipation) / 3
 
+        # OOP: a forward skating defense (or vice versa) checks and
+        # evades at his familiarity rate, not his natural one.
+        try:
+            _ht = self._get_player_team(hitting_player)
+            if _ht is not None:
+                hit_skill *= self._familiarity_factor(hitting_player, _ht)
+            _tt = self._get_player_team(target_player)
+            if _tt is not None:
+                target_avoidance *= self._familiarity_factor(
+                    target_player, _tt)
+        except Exception:
+            pass
         # Trait: Big Hitter throws harder, more effective checks
         hit_skill *= self._trait(hitting_player, "hit_force_mult")
 

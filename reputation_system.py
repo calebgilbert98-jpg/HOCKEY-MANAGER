@@ -2028,8 +2028,12 @@ def apply_inspiring_speech(team: Any, coach: Any, roster: List[Any]) -> Dict[str
     What "moving a room" sounds like depends on the voice: a motivator
     sets pulses racing, a drill sergeant sets a standard, a tactician
     sells the plan. A coach without the gift reaches for it anyway --
-    and the room knows.
+    and the room knows. Once per game day: repeat clicks return
+    today's speech without stacking happiness (morale farming).
     """
+    existing = _same_day_event(team, "speech")
+    if existing is not None:
+        return existing
     mot = getattr(coach, "motivating", 50) or 50
     lead = getattr(coach, "leadership", 50) or 50
     lands = mot >= 70 or lead >= 70
@@ -3443,6 +3447,61 @@ def gm_persona(team: Any) -> Any:
                            full_name=f"{gm} ({tn})")
 
 
+# Declared-rivalry guardrails: a declaration is instant heat 70 (crowd,
+# chance tilt, physicality all read it), so without limits a GM could
+# declare every opponent -- or rotate the declaration onto tonight's
+# home opponent and renounce it before the road game -- for free.
+# A club may hold at most MAX_DECLARED_RIVALRIES live declarations
+# (one team feud + one personal beef, as the UI presents it) and may
+# make at most one declaration per DECLARE_COOLDOWN_DAYS of game time.
+# The stamps live on the rivalry records themselves, which already
+# persist wholesale in saves, so the cooldown survives save/load and
+# MP snapshots with no new serialization.
+MAX_DECLARED_RIVALRIES = 2
+DECLARE_COOLDOWN_DAYS = 30
+
+
+def _declarer_key(a: Any) -> tuple:
+    """Club identity of a declarer: team and its GM persona are one."""
+    tn = getattr(a, "team_name", None)
+    if tn:
+        return ("club", str(tn))
+    return _ekey(a)
+
+
+def _record_declarer_key(r: Dict[str, Any]) -> Optional[tuple]:
+    k = r.get("declared_by_key")
+    if k:
+        try:
+            return (str(k[0]), str(k[1]))
+        except Exception:
+            return None
+    # Legacy record (pre-guardrail save): infer the club only when
+    # exactly one side is a team/GM key (gm_coach). A legacy team_team
+    # record does not say which club declared it -- grandfather it
+    # (uncounted) rather than attribute it to the wrong club.
+    clubs = []
+    for side in (r.get("a"), r.get("b")):
+        try:
+            if side and side[0] in ("team", "gm"):
+                clubs.append(("club", str(side[1])))
+        except Exception:
+            continue
+    return clubs[0] if len(clubs) == 1 else None
+
+
+def _stamp_date(value: Any):
+    try:
+        from datetime import date as _d, datetime as _dt
+        if isinstance(value, _dt):
+            return value.date()
+        if isinstance(value, _d):
+            return value
+        return _d.fromisoformat(str(value)[:10])
+    except Exception:
+        return None
+
+
 def declare_rivalry(league: Any, a: Any, b: Any, kind: str = "team_team",
                     declared_by: str = "user") -> Dict[str, Any]:
     """The human GM publicly declares a rival: another team (team_team) or a
@@ -3451,10 +3510,49 @@ def declare_rivalry(league: Any, a: Any, b: Any, kind: str = "team_team",
     A declaration sets heat to at least 70 and, while it stands, the rivalry
     never cools below 40 and can never be buried by time. Only an explicit
     renounce ends it. Merges with any existing record between the pair.
+
+    Guardrails (raise ValueError, the contract callers already handle):
+    re-declaring a live declaration is an idempotent no-op; a club may
+    hold at most MAX_DECLARED_RIVALRIES live declarations and may declare
+    at most once per DECLARE_COOLDOWN_DAYS per kind (counted from its
+    last declaration or renounce of that kind, whichever is later) --
+    so a team feud and a personal beef can still be declared together,
+    but neither can be rotated onto tonight's opponent.
     """
     if kind not in RIVALRY_KINDS:
         raise ValueError(f"unknown rivalry kind: {kind!r}")
     rivalries = _rivalry_store(league)
+    existing = rivalry_between(rivalries, a, b, kind)
+    if existing is not None and existing.get("user_declared"):
+        return existing
+    dkey = _declarer_key(a)
+    live = [r for r in rivalries
+            if r.get("user_declared")
+            and _record_declarer_key(r) == dkey]
+    if len(live) >= MAX_DECLARED_RIVALRIES:
+        raise ValueError(
+            f"you already have {len(live)} declared rivalries standing "
+            f"(max {MAX_DECLARED_RIVALRIES}) -- renounce one before "
+            "declaring another")
+    today = _stamp_date(_now())
+    if today is not None:
+        last = None
+        for r in rivalries:
+            if _record_declarer_key(r) != dkey or r.get("kind") != kind:
+                continue
+            for field in ("declared_on", "renounced_on"):
+                d = _stamp_date(r.get(field))
+                if d is not None and (last is None or d > last):
+                    last = d
+        if last is not None:
+            waited = (today - last).days
+            if waited < DECLARE_COOLDOWN_DAYS:
+                raise ValueError(
+                    "the league heard your last declaration -- you can "
+                    f"declare a new rival in "
+                    f"{DECLARE_COOLDOWN_DAYS - waited} day(s) "
+                    f"({DECLARE_COOLDOWN_DAYS}-day cooldown between "
+                    "declarations)")
     an, bn = _ename(a), _ename(b)
     if kind == "team_team":
         story = (f"{an} publicly declared {bn} the enemy. Circle those "
@@ -3466,6 +3564,9 @@ def declare_rivalry(league: Any, a: Any, b: Any, kind: str = "team_team",
     r["user_declared"] = True
     r["declared_floor"] = 40
     r["declared_by"] = declared_by
+    r["declared_by_key"] = list(dkey)
+    r["declared_on"] = _now().isoformat()
+    r.pop("renounced_on", None)
     return r
 
 
@@ -3476,8 +3577,18 @@ def renounce_rivalry(league: Any, a: Any, b: Any,
     r = rivalry_between(_rivalry_store(league), a, b, kind)
     if not r or not r.get("user_declared"):
         return False
+    # Only the declaring club can take its own declaration back (in MP
+    # the target club must not renounce the declarer's feud for them).
+    owner = _record_declarer_key(r)
+    if owner is not None and owner != _declarer_key(a):
+        return False
     r["user_declared"] = False
     r.pop("declared_floor", None)
+    # Stamp the renounce (and backfill the declarer on legacy records)
+    # so renounce -> declare-someone-else cannot dodge the cooldown.
+    if not r.get("declared_by_key"):
+        r["declared_by_key"] = list(_declarer_key(a))
+    r["renounced_on"] = _now().isoformat()
     r["story"] = (r.get("story", "")
                   + " The declaration was renounced; the hate cools.").strip()
     return True
@@ -3724,43 +3835,16 @@ def declared_rivalries_for(rivalries: list, team: Any) -> List[Dict[str, Any]]:
         key=lambda r: -r.get("intensity", 0))
 
 
-
-def _pair_seed(*parts) -> int:
-    """Stable 0..9999 seed for a pair of names (day-one variance).
-
-    Deterministic on purpose: regional seeding is guarded to an empty
-    ledger and merges by max, so a random draw per call would inflate
-    toward the ceiling on re-seed. A pair hash gives every feud/GM
-    pairing its own prior while staying idempotent across saves."""
-    import hashlib
-    key = "|".join(sorted(str(x) for x in parts))
-    return int(hashlib.md5(key.encode("utf-8")).hexdigest()[:8], 16) % 10000
-
-
 def seed_regional_rivalries(rivalries: list, teams: List[Any]) -> int:
-    """Battle of Alberta etc. Day-one variance (P9): each classic feud
-    seeds at its own intensity/grudge -- a flat 55/75 for all fourteen
-    read as a spreadsheet, not history. Ranges keep every regional
-    feud simmering-or-hotter (42-72) with a grudge that endures
-    (58-88); the pair seed is deterministic so re-seeding a save can
-    never inflate or reshuffle a lived-in ledger."""
+    """Battle of Alberta etc. Intensity 55, high grudge: regional hate endures."""
     names = {getattr(t, "team_name", ""): t for t in (teams or [])}
     n = 0
     for n1, n2 in REGIONAL_RIVALRIES:
         if n1 in names and n2 in names:
-            seed = _pair_seed(n1, n2)
-            intensity = 42 + seed % 31          # 42..72
-            grudge = 58 + (seed // 31) % 31     # 58..88
-            if intensity >= 65:
-                flavour = "genuine bad blood, generations deep"
-            elif intensity >= 52:
-                flavour = "regional hate. The building shakes for these games"
-            else:
-                flavour = "a regional edge that flares up every meeting"
-            add_rivalry(rivalries, names[n1], names[n2], "team_team",
-                        intensity, "regional",
-                        f"{n1} vs {n2}: {flavour}.",
-                        grudge=grudge)
+            add_rivalry(rivalries, names[n1], names[n2], "team_team", 55,
+                        "regional",
+                        f"{n1} vs {n2}: regional hate. The building shakes for these games.",
+                        grudge=75)
             n += 1
     return n
 
@@ -6544,40 +6628,18 @@ def _respect_store(league_or_list: Any) -> list:
         return []
 
 
-def gm_respect_seed(team_a: Any, team_b: Any) -> int:
-    """Day-one prior regard between two GMs, 38..62 (P9).
-
-    GMs arrive with history -- shared staff trees, old negotiations,
-    a reputation that precedes them -- so a flat +50 Cordial for all
-    31 peers read as unseeded. Derived deterministically from the
-    pair (no ledger records until real dealings happen, so the store
-    stays lean and existing saves gain variance without migration).
-    Centred on neutral: the league-wide mean stays ~50, only the
-    spread is new. Fair dealing still builds from here."""
-    try:
-        na = getattr(team_a, "team_name", "") or ""
-        nb = getattr(team_b, "team_name", "") or ""
-        if not na or not nb or na == nb:
-            return GM_RESPECT_NEUTRAL
-        return 38 + _pair_seed("gm_respect", na, nb) % 25
-    except Exception:
-        return GM_RESPECT_NEUTRAL
-
-
 def gm_gm_respect(league: Any, team_a: Any, team_b: Any) -> int:
     """Mutual professional respect (0-100) between two GMs. Never raises.
 
     The third axis next to league-wide stature and personal heat: every pair
-    of GMs carries its own level of regard. Seeds from the pair's day-one
-    prior (gm_respect_seed, 38..62) until real dealings write a record.
-    Fair dealing builds it; fleeces and offer sheets erode it.
+    of GMs carries its own level of regard. Seeds neutral 50 -- unknown, not
+    disrespected. Fair dealing builds it; fleeces and offer sheets erode it.
     """
     try:
         store = _respect_store(league)
         r = rivalry_between(store, gm_persona(team_a), gm_persona(team_b),
                             kind="gm_respect")
-        return int(r.get("intensity", GM_RESPECT_NEUTRAL)) if r \
-            else gm_respect_seed(team_a, team_b)
+        return int(r.get("intensity", GM_RESPECT_NEUTRAL)) if r else GM_RESPECT_NEUTRAL
     except Exception:
         return GM_RESPECT_NEUTRAL
 
@@ -6595,9 +6657,7 @@ def _bump_gm_respect(league: Any, team_a: Any, team_b: Any, delta: int) -> int:
     """Nudge mutual respect between two GMs, clamped 0-100. Creates the
     record at neutral 50 on first touch. Returns the new value. Never
     raises. (add_rivalry max-merges, which is wrong for respect -- this
-    accumulates instead.) First touch starts from the pair's
-    day-one prior (gm_respect_seed), so a first dealing never jumps
-    the reading back through flat neutral."""
+    accumulates instead.)"""
     try:
         store = _respect_store(league)
         if league is None:
@@ -6613,8 +6673,7 @@ def _bump_gm_respect(league: Any, team_a: Any, team_b: Any, delta: int) -> int:
                 pa, pb = pb, pa
             r = {"a": ka, "b": kb, "a_name": _ename(pa), "b_name": _ename(pb),
                  "kind": "gm_respect",
-                 "intensity": max(0, min(100, gm_respect_seed(team_a, team_b)
-                                         + int(delta))),
+                 "intensity": max(0, min(100, GM_RESPECT_NEUTRAL + int(delta))),
                  "origin": "dealings",
                  "story": "Professional regard between two GMs.",
                  "date": _now().isoformat(), "grudge": 0, "career_cost": 0}

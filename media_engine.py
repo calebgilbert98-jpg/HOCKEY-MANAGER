@@ -1882,6 +1882,17 @@ def gm_public_backing(league: Any, team: Any, target: str = "room",
     a room, it doesn't fix a broken team.
     """
     rng = rng or random
+    # Once per game day (morale farming): a repeat backing today
+    # changes nothing and reports itself as already done.
+    try:
+        import reputation_system as _rs
+        if _rs._same_day_event(team, "gm_backing") is not None:
+            return {"ok": False, "target": target,
+                    "reason": "already backed today",
+                    "event": {"kind": "backing",
+                              "team": _team_name(team)}}
+    except Exception:
+        pass
     team_name = _team_name(team)
     roster = list(getattr(team, "roster", []) or [])
     gm = _gm_of(team)
@@ -2042,6 +2053,8 @@ def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
         fdate = str(data.get("fine_date", ""))[:10]
 
         league = getattr(getattr(app, "game_manager", None), "league", None)
+        if league is None:
+            league = getattr(app, "league", None)
         record = None
         try:
             for f in (getattr(league, "media_fines", None) or []):
@@ -2049,17 +2062,42 @@ def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
                     continue
                 if str(f.get("team", "")) != team:
                     continue
+                if str(f.get("date", ""))[:10] != fdate:
+                    continue
+                # Match the amount as issued: after a successful
+                # appeal the ledger amount is the reduced figure, so
+                # a duplicate copy (still carrying the original
+                # amount) matches on original_amount instead.
                 try:
-                    if int(f.get("amount", 0) or 0) != amount:
-                        continue
+                    amounts = {int(f.get("amount", 0) or 0)}
+                    if f.get("original_amount") is not None:
+                        amounts.add(int(f.get("original_amount") or 0))
                 except Exception:
                     continue
-                if str(f.get("date", ""))[:10] != fdate:
+                if amount not in amounts:
                     continue
                 record = f
                 break
         except Exception:
             record = None
+
+        # One-shot at the ledger (persisted in the save): a duplicate
+        # message copy with fresh action_data cannot re-roll the
+        # appeal or re-accept a fine that was already answered.
+        if record is not None and (
+                record.get("appealed")
+                or str(record.get("status", ""))
+                in ("accepted", "reduced", "upheld")):
+            outcome = str(record.get("outcome", "") or
+                          "This fine has been answered.")
+            data["responded"] = True
+            data["outcome"] = outcome
+            if record.get("amount") is not None:
+                try:
+                    data["fine_amount"] = int(record.get("amount") or 0)
+                except Exception:
+                    pass
+            return outcome
 
         if choice == "accept":
             outcome = (f"You accepted the ${amount:,} fine on {name}. Paid "
@@ -2083,6 +2121,8 @@ def resolve_fine_appeal(app: Any, action_data: Dict[str, Any],
             try:
                 record["appealed"] = True
                 record["status"] = status
+                record["outcome"] = outcome
+                record.setdefault("original_amount", amount)
                 if status == "reduced":
                     record["amount"] = int(data.get("fine_amount", amount))
             except Exception:

@@ -594,17 +594,20 @@ class ContractNegotiationScreen(BaseScreen):
             self._player.offered_clause_list_size = 10
             # Submit the offer — the agent responds via the game's
             # negotiation logic (may accept, counter, or reject)
-            result = safe_call(
-                lambda: game.handle_contract_offer(
-                    self._player, extension=self._is_extension,
-                    notify="popup"))
-            accepted = self._handle_agent_response(result, offer)
-            if not accepted:
-                for a in staged:
-                    try:
-                        setattr(self._player, a, orig[a])
-                    except Exception:
-                        pass
+            accepted = False
+            try:
+                result = safe_call(
+                    lambda: game.handle_contract_offer(
+                        self._player, extension=self._is_extension,
+                        notify="popup"))
+                accepted = self._handle_agent_response(result, offer)
+            finally:
+                if not accepted:
+                    for a in staged:
+                        try:
+                            setattr(self._player, a, orig[a])
+                        except Exception:
+                            pass
         except Exception as e:
             modal.warning(self, "Offer", f"Failed: {e}")
 
@@ -770,19 +773,22 @@ class ContractNegotiationScreen(BaseScreen):
             ask_clause = self._agent_ask.get("clause")
             self._player.offered_clause_kind = ask_clause or "none"
             self._player.offered_clause_list_size = 10
-            result = safe_call(
-                lambda: game.handle_contract_offer(
-                    self._player, extension=self._is_extension,
-                    notify="popup"))
-            accepted = self._handle_agent_response(
-                result, {"aav": aav, "years": years},
-                signed_title="Signed!", signed_text="Contract signed.")
-            if not accepted:
-                for a in staged:
-                    try:
-                        setattr(self._player, a, orig[a])
-                    except Exception:
-                        pass
+            accepted = False
+            try:
+                result = safe_call(
+                    lambda: game.handle_contract_offer(
+                        self._player, extension=self._is_extension,
+                        notify="popup"))
+                accepted = self._handle_agent_response(
+                    result, {"aav": aav, "years": years},
+                    signed_title="Signed!", signed_text="Contract signed.")
+            finally:
+                if not accepted:
+                    for a in staged:
+                        try:
+                            setattr(self._player, a, orig[a])
+                        except Exception:
+                            pass
         except Exception as e:
             modal.warning(self, "Accept", f"Failed: {e}")
 

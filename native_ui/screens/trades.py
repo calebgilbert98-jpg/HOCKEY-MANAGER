@@ -1954,10 +1954,14 @@ class TradesScreen(BaseScreen):
             all_retention = {**retention_terms, **acquire_terms}
 
             def _verdict_call():
+                # Read-only verdict: preview=True so evaluating a deal
+                # never stamps clause waivers onto contracts, and
+                # protection terms price into the AI's answer.
                 try:
                     return te.ai_consider_trade(
                         self._partner, give_assets, want_assets,
-                        user_team=my, retention=all_retention)
+                        user_team=my, retention=all_retention,
+                        preview=True, pick_protection=protection_terms)
                 except TypeError:
                     return te.ai_consider_trade(
                         self._partner, give_assets, want_assets,

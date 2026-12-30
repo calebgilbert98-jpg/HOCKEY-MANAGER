@@ -901,12 +901,7 @@ class InboxScreen(BaseScreen):
         es.setAlignment(Qt.AlignCenter)
         style_text(es, "muted2", 12)
         ev.addWidget(es)
-        # While it's quiet: expiring deals + room state behind the
-        # mail (rebuilt each refresh in _refresh_empty_reader).
-        self._r_empty_panels = QWidget()
-        self._r_empty_panels_lay = QVBoxLayout(self._r_empty_panels)
-        self._r_empty_panels_lay.setContentsMargins(0, 0, 0, 0)
-        ev.addWidget(self._r_empty_panels, 1)
+        ev.addStretch()
         layout.addWidget(self._r_empty, 1)
 
         self._r_content = QWidget()
@@ -1044,8 +1039,6 @@ class InboxScreen(BaseScreen):
                 self._paint_reader(m)
             else:
                 self._close_reader()
-        else:
-            self._refresh_empty_reader()
 
     def _rebuild_pills(self):
         """Folder rail with true counts (unread/important = actual)."""
@@ -2003,21 +1996,11 @@ class InboxScreen(BaseScreen):
         self._paint_reader(m)
         self._reader.setVisible(True)
 
-    def _refresh_empty_reader(self):
-        try:
-            from .base import clear_layout, empty_state_panels
-            clear_layout(self._r_empty_panels_lay)
-            self._r_empty_panels_lay.addWidget(empty_state_panels(
-                self.game, "", context="inbox"), 1)
-        except Exception:
-            pass
-
     def _close_reader(self):
         self._open_id = None
         if getattr(self, "_r_content", None) is not None:
             self._r_content.setVisible(False)
             self._r_empty.setVisible(True)
-            self._refresh_empty_reader()
 
     def _paint_reader(self, m):
         sender = str(getattr(m, "sender", "") or "(no sender)")
@@ -2457,7 +2440,15 @@ class InboxScreen(BaseScreen):
 
         def _walkaway():
             try:
-                m.action_done = True
+                # Engine one-shot: retire duplicate copies too, so a
+                # stale copy cannot accept a counter already walked
+                # away from.
+                decline = getattr(self.game, "decline_contract_counter",
+                                  None)
+                if callable(decline):
+                    decline(m)
+                else:
+                    m.action_done = True
             except Exception:
                 pass
             self._after_action()
@@ -2646,6 +2637,10 @@ class InboxScreen(BaseScreen):
         record the GM's choices in app._game_day_resolution for the day
         advance, and let the day advance consume them."""
         app = self.game
+        # One-shot: a spent bundle never re-arms the day resolution
+        # (quick-sim would otherwise advance a second day).
+        if getattr(m, "action_done", False):
+            return
         try:
             data = getattr(m, "action_data", None) or {}
             try:
@@ -2655,6 +2650,9 @@ class InboxScreen(BaseScreen):
             instruction = data.get("instruction_chosen")
             try:
                 m.action_done = True
+                retire = getattr(app, "retire_inbox_duplicates", None)
+                if callable(retire):
+                    retire(m)
             except Exception:
                 pass
             today = (safe_call(lambda: app.game_manager.current_date,
@@ -2677,6 +2675,8 @@ class InboxScreen(BaseScreen):
             pass
 
     def _gameday_resolve(self, m, watch):
+        if getattr(m, "action_done", False):
+            return
         self._resolve_gameday_bundle(m, watch)
         if watch:
             self.navigate_to("watch")
@@ -2925,6 +2925,10 @@ class InboxScreen(BaseScreen):
                 data["outcome"] = outcome
                 m.action_data = data
                 m.action_done = True
+                retire = getattr(self.game, "retire_inbox_duplicates",
+                                 None)
+                if callable(retire):
+                    retire(m)
             except Exception:
                 pass
         except Exception:

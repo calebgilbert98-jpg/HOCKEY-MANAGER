@@ -41,7 +41,7 @@ def test_defaults_pin_verdict():
     assert GameSim.TAGUP_P_RUSH == 0.35
     assert GameSim.TAGUP_P_REGROUP == 0.65
     # PASS8_VERDICT_PIN
-    assert GameSim.BACKGROUND_PENALTY_MULT == 0.85
+    assert GameSim.BACKGROUND_PENALTY_MULT == 1.12
     assert GameSim.PP_VOLUME_MODIFIER == 1.75
     assert GameSim.PP_RETAIN_SHIFT == 0.0
 

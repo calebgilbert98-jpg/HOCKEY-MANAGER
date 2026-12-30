@@ -106,10 +106,11 @@ class GmRelationshipsScreen(BaseScreen):
         header = self._table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         header.setSectionResizeMode(1, QHeaderView.Stretch)
-        for col, width in ((2, 70), (3, 75), (4, 85), (5, 65), (6, 65)):
+        for col, width in ((2, 70), (3, 75), (4, 85), (5, 65), (6, 110)):
             self._table.setColumnWidth(col, width)
         apply_table_spice(self._table)
         self._table.itemSelectionChanged.connect(self._on_row_selected)
+        self._table.cellClicked.connect(self._on_team_click)
         splitter.addWidget(self._table)
 
         self._detail = QFrame()
@@ -285,6 +286,14 @@ class GmRelationshipsScreen(BaseScreen):
     # ------------------------------------------------------------------
     # Detail panel
     # ------------------------------------------------------------------
+    def _on_team_click(self, row, col):
+        if col != 0:
+            return
+        item = self._table.item(row, 0)
+        r = item.data(Qt.UserRole + 1) if item else None
+        if r and self.main_window is not None:
+            self.main_window.open_team(r["team"])
+
     def _on_row_selected(self):
         row = self._table.currentRow()
         if row < 0:

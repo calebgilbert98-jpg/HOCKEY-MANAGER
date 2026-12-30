@@ -276,10 +276,16 @@ class PracticeEngine:
         if history.current_fatigue + fatigue_cost > 95:
             return False, f"Player too fatigued ({history.current_fatigue}/100). Rest needed."
         
-        # Check if practiced same type today
-        if (history.last_practice_date == date.today() and 
-            intensity in [PracticeIntensity.INTENSE, PracticeIntensity.EXTREME]):
-            return False, "Player already had intense practice today."
+        # One session per player per game day (in-game date, not the
+        # wall clock): repeat clicks front-loaded a season of
+        # development and familiarity in one sitting.
+        try:
+            import reputation_system as _rs
+            _today = _rs._now()
+        except Exception:
+            _today = date.today()
+        if history.last_practice_date == _today:
+            return False, "Player already practiced today."
         
         # Check injury status: the single source of truth is the new injury
         # system (is_injured, counted down by the day-tick recovery loop
@@ -311,6 +317,24 @@ class PracticeEngine:
         between sessions in summer).
         """
 
+        # One session per player per game day, enforced here so no
+        # caller (UI, MP, context menu) can spam development.
+        # Offseason programs are week-gated separately.
+        if not offseason:
+            _hist = self.get_player_history(player.id)
+            try:
+                import reputation_system as _rs
+                _today = _rs._now()
+            except Exception:
+                _today = date.today()
+            if _hist.last_practice_date == _today:
+                return PracticeSession(
+                    practice_type=practice_type, intensity=intensity,
+                    duration_minutes=0, trainer_quality=trainer_quality,
+                    date_completed=_today, skill_gain=0,
+                    fatigue_cost=0, coach_name="",
+                    breakdown={"already_practiced": True},
+                    improvements={})
         # Coaching-aware effectiveness (additive: legacy path untouched).
         breakdown = None
         coaching_mult = None
@@ -388,8 +412,23 @@ class PracticeEngine:
         # tactical familiarity (the identity gets rehearsed).
         if breakdown and breakdown.get("trains_system") and team is not None:
             try:
-                _fam = float(getattr(team, "tactics_familiarity", 85) or 85)
-                team.tactics_familiarity = min(100.0, _fam + 0.5)
+                # Cap +1.0 familiarity per team per game day: a full
+                # roster click was +11.5, instantly erasing the
+                # learning period after a system change.
+                import reputation_system as _rs
+                _today = _rs._now().isoformat()
+                if getattr(team, "_fam_gain_day", None) != _today:
+                    team._fam_gain_day = _today
+                    team._fam_gain_amt = 0.0
+                _room = max(0.0, 1.0 - float(
+                    getattr(team, "_fam_gain_amt", 0.0) or 0.0))
+                _gain = min(0.5, _room)
+                if _gain > 0:
+                    _fam = float(getattr(
+                        team, "tactics_familiarity", 85) or 85)
+                    team.tactics_familiarity = min(95.0, _fam + _gain)
+                    team._fam_gain_amt = float(
+                        team._fam_gain_amt or 0.0) + _gain
             except Exception:
                 pass
 
@@ -399,7 +438,8 @@ class PracticeEngine:
             intensity=intensity,
             duration_minutes=duration_minutes,
             trainer_quality=trainer_quality,
-            date_completed=date.today(),
+            date_completed=(__import__("reputation_system")._now()
+                            if True else date.today()),
             skill_gain=sum(skill_gains.values()),
             fatigue_cost=fatigue_cost,
             coach_name=(breakdown.get("coach_name", "") if breakdown else ""),

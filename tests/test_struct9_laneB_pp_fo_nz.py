@@ -21,7 +21,7 @@ from simulation import GameSim, Zone
 
 def test_defaults_pin_verdict():
     # PASS9_VERDICT_PIN: updated only with pass9 per-set verdict.
-    assert GameSim.BACKGROUND_PENALTY_MULT == 0.85
+    assert GameSim.BACKGROUND_PENALTY_MULT == 1.12
     assert GameSim.PP_VOLUME_MODIFIER == 1.75
     assert GameSim.PP_RETAIN_SHIFT == 0.0
     assert GameSim.ICING_PRESSURE_COEF == 0.0

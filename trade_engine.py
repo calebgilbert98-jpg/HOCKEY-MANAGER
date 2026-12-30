@@ -583,8 +583,6 @@ def will_waive_ntc(player, from_team, to_team=None, league=None, rng=None,
     placement, so a GM can ask for consent to expose him -- the
     destination is then the league-average claimant.
     """
-    import random as _random
-    rng = rng or _random
     name = getattr(player, "full_name", "") or ""
     # Offer-sheet match no-trade year: not waivable. A club that matches
     # an offer sheet can't trade the player for one year (real NHL rule);
@@ -721,7 +719,30 @@ def will_waive_ntc(player, from_team, to_team=None, league=None, rng=None,
             score -= 45
             notes.append("he specifically put them on his no-trade list")
 
-    waives = rng.random() * 100 < max(5, min(95, score))
+    # Anti-reroll (trade-exploit lane 2026-12-30): the consent roll is
+    # deterministic per (player, from, to, season, context) -- the same
+    # destination gets the same answer all season, exactly like the
+    # M-NTC list membership above. The old fresh random() on every call
+    # let the trade screen's read-only verdict (ai_consider_trade on
+    # every evaluate) re-ask a clause player with junk offers until he
+    # said yes, and the stamped waiver then cleared the real deal.
+    # Circumstances still matter: happiness/standings move `score`
+    # against the fixed roll, so a genuinely changed situation can
+    # flip the answer. An explicitly passed rng (tests) is honored.
+    if rng is not None:
+        _roll = rng.random() * 100
+    else:
+        import hashlib as _hl2
+        _seed = "|".join((
+            str(getattr(player, "id", "") or name),
+            str(getattr(from_team, "team_name", "") or ""),
+            str(getattr(to_team, "team_name", "") or ""),
+            str(_season_year(league)),
+            str(context),
+        ))
+        _roll = int(_hl2.sha256(_seed.encode()).hexdigest()[:8],
+                    16) / 0xFFFFFFFF * 100
+    waives = _roll < max(5, min(95, score))
     _verb = "waives" if waives else "refuses to waive"
     if context == "waivers":
         why = f"{name} {_verb} his {detail} for a waiver placement"
@@ -764,6 +785,24 @@ def trade_vetoes(from_team, to_team, assets, league=None):
                 "clause": "OFFER-SHEET-NO-TRADE",
                 "detail": ("1-year offer-sheet no-trade protection "
                            f"(expires {_os_until})"),
+            })
+            continue
+        # Waiver-claim no-trade (claim-and-flip guard): a player
+        # claimed off waivers cannot be traded by the claiming club
+        # for the rest of that season. Hard block, same shape as
+        # the offer-sheet rule above; stamped in
+        # GameManager._execute_waiver_claim.
+        try:
+            _wc_until = int(getattr(
+                a, "waiver_claim_no_trade_until", 0) or 0)
+        except Exception:
+            _wc_until = 0
+        if _wc_until > _season_year(league):
+            vetoes.append({
+                "player": a,
+                "clause": "WAIVER-CLAIM-NO-TRADE",
+                "detail": ("claimed off waivers this season -- cannot "
+                           f"be traded until {_wc_until}"),
             })
             continue
         kind, detail = clause_of(a)
@@ -1435,7 +1474,42 @@ def _player_trade_value_uncached(player, perceiver_team=None, trade_context=Fals
 
     base *= _contract_term_mult(player)
     base *= _trade_request_mult(player)
+    base *= _availability_mult(player)
     return max(10, int(base))
+
+
+def _availability_mult(player):
+    """Injury/suspension discount (trade-exploit lane 2026-12-30).
+
+    A season-ending LTIR star priced identically to his healthy self,
+    so dumping your own injured player at full healthy value (or the
+    AI selling one at full price) was free money. Real GMs discount
+    games the buyer won't get. TUNING bands on games remaining out:
+    injury >=40g x0.55, >=20 x0.75, >=10 x0.88, >=4 x0.95; suspension
+    is shorter/known, so gentler: >=20 x0.80, >=10 x0.90, >=4 x0.96.
+    """
+    try:
+        mult = 1.0
+        games = int(getattr(player, "games_remaining_injured", 0) or 0)
+        if getattr(player, "is_injured", False) or games > 0:
+            if games >= 40:
+                mult = min(mult, 0.55)
+            elif games >= 20:
+                mult = min(mult, 0.75)
+            elif games >= 10:
+                mult = min(mult, 0.88)
+            elif games >= 4:
+                mult = min(mult, 0.95)
+        susp = int(getattr(player, "suspension_games_remaining", 0) or 0)
+        if susp >= 20:
+            mult = min(mult, 0.80)
+        elif susp >= 10:
+            mult = min(mult, 0.90)
+        elif susp >= 4:
+            mult = min(mult, 0.96)
+        return mult
+    except Exception:
+        return 1.0
 
 
 def _contract_term_mult(player):
@@ -1646,7 +1720,9 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
         running = _new
 
     for _lbl,_mult in (('Contract term',_contract_term_mult(player)),
-                       ('Trade-request discount',_trade_request_mult(player))):
+                       ('Trade-request discount',_trade_request_mult(player)),
+                       ('Availability (injury/suspension)',
+                        _availability_mult(player))):
         if _mult != 1.0:
             _new = running * _mult
             comps.append({'label':_lbl,'delta':int(_new-running),
@@ -1732,12 +1808,33 @@ def trades_allowed(date_str, league=None) -> bool:
     return not frozen
 
 
+PROTECTION_HAIRCUT = {"top-3": 0.15, "top-10": 0.25, "lottery": 0.35}
+
+
 def pick_trade_value(pick) -> int:
-    """Trade value of a draft pick, refined from DraftPick.value."""
+    """Trade value of a draft pick, refined from DraftPick.value.
+
+    Pick protection is priced here (trade-exploit lane 2026-12-30):
+    a lottery-protected 1st used to price as an unprotected 1st in
+    every AI evaluation -- protection was stamped only at completion,
+    after acceptance -- so protecting your pick was free insurance
+    the AI paid full price for. Haircuts match the trade screen's
+    display heuristic. DraftPick.value's flat conditional penalty is
+    undone first so a stamped protected pick isn't discounted twice.
+    """
     try:
         base = pick.value
     except Exception:
         base = 100
+    try:
+        _prot = str(getattr(pick, "protection", "") or "")
+        _hair = PROTECTION_HAIRCUT.get(_prot)
+        if _hair:
+            if getattr(pick, "is_conditional", False):
+                base += 200  # undo DraftPick.value conditional penalty
+            base = int(round(base * (1.0 - _hair)))
+    except Exception:
+        pass
     # Known high picks are worth more than the round average. A
     # standings-projected slot (project_pick_slots) counts as knowledge;
     # the blind mid-round default does not pretend to be.
@@ -2595,7 +2692,48 @@ _DUMP_TOLL_PER_M46B = 200
 
 def ai_consider_trade(partner_team, user_assets, partner_assets,
                       user_team=None, patience=1.0, situational=None,
-                      retention=None) -> AIResponse:
+                      retention=None, preview=False,
+                      pick_protection=None) -> AIResponse:
+    """Wrapper: pick-protection terms price into the evaluation.
+
+    pick_protection ({pick id: code}) terms are stamped onto the
+    incoming picks for the duration of the evaluation only, so
+    pick_trade_value's haircut applies to the AI's decision (not
+    just the UI display) and a declined deal leaves no flags on
+    live picks. preview=True marks a read-only verdict (trade
+    screen evaluate, shop validation): clause waivers are judged
+    but never stamped onto contracts.
+    """
+    _stamped = []
+    if pick_protection:
+        try:
+            _terms = {str(k): v for k, v in pick_protection.items()
+                      if v in PROTECTION_HAIRCUT}
+            for a in list(user_assets or []) + list(partner_assets or []):
+                if _is_pick(a) and str(getattr(a, "id", "")) in _terms:
+                    _stamped.append(
+                        (a, getattr(a, "protection", "")))
+                    a.protection = _terms[str(getattr(a, "id", ""))]
+        except Exception:
+            _stamped = []
+    try:
+        return _ai_consider_trade_inner(
+            partner_team, user_assets, partner_assets,
+            user_team=user_team, patience=patience,
+            situational=situational, retention=retention,
+            preview=preview)
+    finally:
+        for _pk, _old in _stamped:
+            try:
+                _pk.protection = _old
+            except Exception:
+                pass
+
+
+def _ai_consider_trade_inner(partner_team, user_assets, partner_assets,
+                             user_team=None, patience=1.0,
+                             situational=None, retention=None,
+                             preview=False) -> AIResponse:
     """AI GM evaluates your offer. Returns accept / reject / counter.
 
     patience: 1.0 = fresh talks. Drops each counter round; a tired GM
@@ -2770,11 +2908,12 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                     hint='A no-trade clause kills this as built -- '
                          'remove that player or pick a destination '
                          'he would accept.')
-            try:
-                _p.contract.ntc_waiver_for = getattr(
-                    partner_team, 'team_name', '')
-            except Exception:
-                pass
+            if not preview:
+                try:
+                    _p.contract.ntc_waiver_for = getattr(
+                        partner_team, 'team_name', '')
+                except Exception:
+                    pass
         for _v in trade_vetoes(partner_team, user_team, partner_assets):
             _p = _v["player"]
             _pname = getattr(_p, "full_name", str(_p))
@@ -2785,10 +2924,12 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                     hint='A no-trade clause kills this as built -- '
                          'remove that player or pick a destination '
                          'he would accept.')
-            try:
-                _p.contract.ntc_waiver_for = getattr(user_team, 'team_name', '')
-            except Exception:
-                pass
+            if not preview:
+                try:
+                    _p.contract.ntc_waiver_for = getattr(
+                        user_team, 'team_name', '')
+                except Exception:
+                    pass
 
     # --- GM trade mentality (Wave B: D31 + D40 + D42, one system) ---
     # Who this GM is, and how he values the pieces you're asking for.
@@ -2845,6 +2986,11 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                 need_bonus += 0.04 if _need_fills == 1 else 0.02
         except Exception:
             pass
+    # Cap (trade-exploit lane 2026-12-30): the bonus was unbounded, so
+    # 20 junk need-position throw-ins (10 pts each, ratio 0.75) added
+    # +0.42 and flipped a star deal from 0/30 to 23/30 accepts. Fit
+    # counts for the first couple of fills, then it's just bodies.
+    need_bonus = min(need_bonus, 0.08)
     # Gate D quantity-for-quality tax (2026-12-25): player value is
     # linear in perceived overall, so five 69-75 OVR fringe pieces
     # summed past an 88-91 OVR star and 9/36 such offers ACCEPTED
@@ -2863,7 +3009,9 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
              for a in user_assets if not _is_pick(a)), reverse=True)
         if len(_in_vals) > 1 and sum(_in_vals) > 0:
             _w = (1.0, 0.70, 0.45, 0.25, 0.12, 0.06)
-            _weighted = sum(v * (_w[i] if i < len(_w) else 0.15)
+            # Tail must keep declining (was 0.15 -- the 7th body priced
+            # ABOVE the 6th, so quantity spam re-accelerated).
+            _weighted = sum(v * (_w[i] if i < len(_w) else 0.03)
                             for i, v in enumerate(_in_vals))
             _qty_factor = _weighted / sum(_in_vals)
         _out_best = max((_perceived_ovr(a, partner_team)
@@ -2911,6 +3059,37 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
     # shortfall costs the user real value, priced like the futures a
     # real club would charge for the cap service.
     greed += _dump_toll46b
+    # Retained salary is not free (trade-exploit lane 2026-12-30):
+    # retention terms used to move only the cap check, never the
+    # price -- asking the partner to retain 50% cost nothing extra,
+    # and retaining on your own outgoing player earned no credit.
+    # Price both directions at the cap-service toll rate
+    # (_DUMP_TOLL_PER_M46B pts per $1M-year, term capped at 4 years)
+    # in ratio units against the priced demand.
+    try:
+        if retention and priced_partner_value:
+            def _ret_pts(assets):
+                _pts = 0.0
+                _norm = {str(k): v for k, v in retention.items()}
+                for _a in assets or []:
+                    if _is_pick(_a):
+                        continue
+                    _pct = float(_norm.get(
+                        str(getattr(_a, "id", None)), 0) or 0)
+                    if _pct > 0:
+                        _yrs = int(getattr(
+                            getattr(_a, "contract", None),
+                            "years_remaining", 1) or 1)
+                        _dollars = _player_cap_hit(_a) * \
+                            min(_pct, MAX_RETENTION_PCT) / 100.0
+                        _pts += (_DUMP_TOLL_PER_M46B
+                                 * (_dollars / 1_000_000)
+                                 * max(1, min(_yrs, 4)))
+                return _pts
+            greed += (_ret_pts(partner_assets)
+                      - _ret_pts(user_assets)) / priced_partner_value
+    except Exception:
+        pass
     greed *= _gmd.toughness  # GM difficulty: negotiation toughness
 
     if effective >= greed:
@@ -3049,11 +3228,12 @@ def ai_consider_trade(partner_team, user_assets, partner_assets,
                     ok, _why = will_waive_ntc(s, partner_team, user_team)
                     if not ok:
                         continue
-                    try:
-                        s.contract.ntc_waiver_for = getattr(
-                            user_team, 'team_name', '')
-                    except Exception:
-                        pass
+                    if not preview:
+                        try:
+                            s.contract.ntc_waiver_for = getattr(
+                                user_team, 'team_name', '')
+                        except Exception:
+                            pass
                 return AIResponse(
                     'counter',
                     f"We're close. If you take {asset_label(s)} too, "
@@ -3286,7 +3466,8 @@ def shop_player(player, seller_team, teams=None, league=None,
                     except Exception:
                         pass
                     resp = ai_consider_trade(buyer, [player], pkg,
-                                             user_team=seller_team)
+                                             user_team=seller_team,
+                                             preview=True)
                     if getattr(resp, "decision", "") != "accept":
                         continue
                     seller_value = sum(
@@ -3928,6 +4109,45 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     except Exception:
         pass
 
+    # Prospect rights (trade-exploit lane 2026-12-30): an unsigned
+    # prospect's rights are the asset. Expired rights are dead paper
+    # (async path already blocks them; SP execute didn't), and rights
+    # held by a third club can't be sold by this one. Live rights
+    # transfer to the acquiring club below -- previously rights_team
+    # stayed with the seller, so the buyer could never sign him
+    # (sign_drafted_prospect checks rights_team) and the seller no
+    # longer held him: full value paid for an unsignable asset.
+    for _src_team, _assets in ((user_team, user_assets),
+                               (partner_team, partner_assets)):
+        _sname = str(getattr(_src_team, "team_name", "") or "")
+        for a in _assets or []:
+            if isinstance(a, DraftPick):
+                continue
+            _rights = str(getattr(a, "rights_team", "") or "")
+            if not _rights:
+                continue
+            _yrs = int(getattr(getattr(a, "contract", None),
+                               "years_remaining", 0) or 0)
+            if _yrs > 0:
+                continue  # signed player: stale rights stamp, ignore
+            if _rights != _sname:
+                return _blocked(
+                    f"{getattr(a, 'full_name', 'That prospect')}'s "
+                    f"rights are held by {_rights}, not {_sname}.")
+            _exp = int(getattr(a, "rights_expiry_year", 0) or 0)
+            if _exp:
+                _syr = _season_year(league)
+                _expired = bool(_syr and _syr >= _exp)
+                if not _expired and not _syr:
+                    # No league season: rights die June 1 of the
+                    # expiry year.
+                    _expired = str(date_str or "")[:10] >= \
+                        f"{_exp}-06-02"
+                if _expired:
+                    return _blocked(
+                        f"{getattr(a, 'full_name', 'That prospect')}'s "
+                        f"rights expired in {_exp} -- dead paper.")
+
     # Native-line dress-minimum + anti-flip guards (preserved in port):
     # goalies<2 hard block; skaters<18 only if farm cannot cover.
     try:
@@ -4080,6 +4300,30 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
         except Exception:
             pick.current_team = dst_team.team_name
             pick.traded_from = src_team.team_name
+        # Pick-duplication guard (trade-exploit lane 2026-12-30): some
+        # paths flip current_team without moving dict membership
+        # (protection deferral, draft-day slot swap), so trade_pick
+        # raises "does not own" and the fallback above left the pick
+        # object in the OLD club's draft_picks dict while
+        # receive_pick added it to the buyer's -- get_draft_order
+        # then emitted the same pick as two draft slots. Scrub every
+        # other club's dict copy (by pick id) before receiving.
+        try:
+            _pid = str(getattr(pick, "id", "") or "")
+            _clubs = list(getattr(league, "teams", None) or [])
+            if src_team not in _clubs:
+                _clubs.append(src_team)
+            for _club in _clubs:
+                if _club is dst_team:
+                    continue
+                for _lst in (getattr(_club, "draft_picks", None)
+                             or {}).values():
+                    _lst[:] = [_p for _p in (_lst or [])
+                               if _p is not pick and not (
+                                   _pid and str(getattr(_p, "id", "")
+                                                or "") == _pid)]
+        except Exception:
+            pass
         try:
             dst_team.receive_pick(pick)
         except Exception:
@@ -4097,11 +4341,19 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
             try:
                 a.on_waivers = False
                 a.waiver_days = 0
+                # Pending claims die with the wire stint: a stale
+                # user/mp claim flag would auto-claim him on a
+                # future waiver placement by his new club.
+                a.user_claim_pending = False
+                a.mp_claim_teams = []
             except Exception:
                 pass
             _rtype = _source_roster_type(user_team, a)
             user_team.remove_player(a)
             partner_team.add_player(a, roster_type=_rtype)
+            if str(getattr(a, "rights_team", "") or "") == \
+                    str(getattr(user_team, "team_name", "") or ""):
+                a.rights_team = partner_team.team_name
     for a in partner_assets:
         if isinstance(a, DraftPick):
             _move_pick(a, partner_team, user_team)
@@ -4109,11 +4361,19 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
             try:
                 a.on_waivers = False
                 a.waiver_days = 0
+                # Pending claims die with the wire stint: a stale
+                # user/mp claim flag would auto-claim him on a
+                # future waiver placement by his new club.
+                a.user_claim_pending = False
+                a.mp_claim_teams = []
             except Exception:
                 pass
             _rtype = _source_roster_type(partner_team, a)
             partner_team.remove_player(a)
             user_team.add_player(a, roster_type=_rtype)
+            if str(getattr(a, "rights_team", "") or "") == \
+                    str(getattr(partner_team, "team_name", "") or ""):
+                a.rights_team = user_team.team_name
 
     # Retained salary: record each term against the club that traded the
     # player away. Terms come from the PREFLIGHTED set (_all_terms, with

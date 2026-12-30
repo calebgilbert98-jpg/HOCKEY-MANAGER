@@ -31,13 +31,16 @@ def _exec_fn(rel, name, globs):
 def test_composites_off_gate():
     vis = _exec_fn("native_ui/screens/player_profile.py",
                    "composites_visible", {})
+    # No composite ratings anywhere (Caleb, 2026-12-30): every
+    # legacy/opt-in/hand-edited setting is ignored.
     assert vis(NS(show_composite_ratings=False)) is False
-    assert vis(NS(show_composite_ratings=True)) is True
-    assert vis(NS(game_manager=NS(show_composite_ratings=False))) is False
-    assert vis(NS(startup_settings={"show_composite_ratings": False})) is False
-    assert vis(NS()) is True  # old saves
+    assert vis(NS(show_composite_ratings=True)) is False
+    assert vis(NS(game_manager=NS(show_composite_ratings=True))) is False
+    assert vis(NS(startup_settings={"show_composite_ratings": True})) is False
+    assert vis(NS()) is False  # old saves
     src = _src("native_ui/screens/player_profile.py")
-    assert src.count("composites_visible(self.game)") >= 2  # overview+scout
+    assert "Composite Ratings" not in src
+    assert "Perceived Composites" not in src
 
 
 def test_top5_attributes():

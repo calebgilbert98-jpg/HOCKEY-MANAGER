@@ -794,7 +794,12 @@ def negotiate_counter(game, pid, years, aav, extras=None):
             return False, wmsg
     old = _pending_counter_message(game, pid_s)
     if old is not None:
-        safe_call(lambda: setattr(old, "action_done", True), context="contracts/negotiate_counter")
+        decline = getattr(game, "decline_contract_counter", None)
+        if callable(decline):
+            safe_call(lambda: decline(old),
+                      context="contracts/negotiate_counter")
+        else:
+            safe_call(lambda: setattr(old, "action_done", True), context="contracts/negotiate_counter")
     submit_offer(game, player, kind, years, aav, extras)
     return True, ""
 
@@ -842,7 +847,13 @@ def negotiate_walk(game, pid):
     try:
         counter = _pending_counter_message(game, pid_s)
         if counter is not None:
-            safe_call(lambda: setattr(counter, "action_done", True), context="contracts/negotiate_walk")
+            # Engine one-shot: duplicate copies retire too.
+            decline = getattr(game, "decline_contract_counter", None)
+            if callable(decline):
+                safe_call(lambda: decline(counter),
+                          context="contracts/negotiate_walk")
+            else:
+                safe_call(lambda: setattr(counter, "action_done", True), context="contracts/negotiate_walk")
         st = _negotiations(game).get(pid_s)
         if st is not None:
             st["status"] = "walked"

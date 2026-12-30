@@ -134,6 +134,9 @@ def _assistant_inbox_decision(game, msg, decisions):
     at = getattr(msg, "action_type", None)
     data = getattr(msg, "action_data", None) or {}
     subject = str(getattr(msg, "subject", "") or at or "Inbox decision")
+    # One-shot: never re-resolve a spent decision.
+    if getattr(msg, "action_done", False):
+        return True
     try:
         if at in ("trade_offer", "trade_counter"):
             neg_id = data.get("negotiation_id")
@@ -146,6 +149,9 @@ def _assistant_inbox_decision(game, msg, decisions):
                     else "Walked away from the counter")
             return True
         if at == "contract_counter":
+            _decline = getattr(game, "decline_contract_counter", None)
+            if callable(_decline):
+                _decline(msg)
             msg.action_done = True
             _record(decisions, game, subject,
                     "Walked away from the contract counter")

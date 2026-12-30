@@ -42,18 +42,27 @@ import random
 #   ~52, PPO ~2.8, PP% ~21.5%, A/G ~1.65, hits ~20/team,
 #   faceoffs ~55/game, OT ~21%.
 EPISODE_MEAN_S = 27.0
-ATTEMPT_P_EV = 0.80
-ATTEMPT_P_PP = 0.94
+# Volume/conversion rebalance (2026-12-30 v92 scoring lane): two
+# real years ran GPG 3.016/3.110 with SV .897/.895 (NHL ~.903) at
+# SOG 28.3/28.8 -- conversion, not volume, carried the goals, and
+# EN goals ran ~0.075/team-game vs NHL ~0.15, so goalies absorbed
+# goals the empty net should have. Attempt volume +4% with base
+# conversion -5.0% (divisor below) holds GPG near the 3.02 anchor
+# while lifting SV toward .903; SOG projects ~29.5.
+ATTEMPT_P_EV = 0.832
+ATTEMPT_P_PP = 0.955
 ATTEMPT_P_SH = 0.30
 PENALTY_P_PER_EPISODE = 0.048      # defending team, discipline-scaled
 HIT_P_PER_EPISODE = 0.30
 INJURY_P_PER_HIT = 0.011           # ~20 hits -> ~0.26/team-game
 EXPECTED_SOG = 29.5
-PP_CONVERSION_MULT = 2.3
+# 2.3 -> 2.24: PP% ran 22.4/23.4 (NHL ~21); with the base cut
+# below, PP conversion nets ~-8% after minor-ends feedback.
+PP_CONVERSION_MULT = 2.24
 SH_CONVERSION_MULT = 0.70
 # PP/EN composition uplift is inside the caller's total expectation;
 # divide it back out of the base conversion so totals stay anchored.
-_COMPOSITION_DIVISOR = 1.15
+_COMPOSITION_DIVISOR = 1.21  # was 1.15; see volume note above
 
 _FWD = ("LEFT_WING", "RIGHT_WING", "CENTER")
 _DEF = ("LEFT_DEFENSE", "RIGHT_DEFENSE", "DEFENSE")
@@ -61,6 +70,12 @@ _LOCATIONS = (("crease", 6), ("low_slot", 15), ("high_slot", 25),
               ("left_circle", 30), ("right_circle", 30),
               ("left_wing", 35), ("right_wing", 35), ("point", 50))
 _LOCATION_W = (4, 14, 18, 13, 13, 9, 9, 20)
+# Position-aware locations: D shoot from the point, F from the slot.
+# Position-blind draws gave D 29.6% of bulk goals (NHL ~19%); blends
+# back to ~_LOCATION_W at a ~25% D shot share, so team GPG/grade mix
+# stay anchored while points return to forwards.
+_LOCATION_W_F = (5, 16, 20, 14, 14, 10, 10, 11)
+_LOCATION_W_D = (1, 3, 8, 9, 9, 7, 7, 56)
 _GRADE_MULT = {"A": 1.9, "B": 1.0, "C": 0.45}
 # Commentary quality on the spatial xG scale (grade bands), so the
 # shared save/shot subtype thresholds read bulk events truthfully.
@@ -88,21 +103,191 @@ def _attr(p, name, default=50.0):
     return v * 5.0 if 0 < v <= 20 else v
 
 
+def _eligible(p):
+    return (not getattr(p, "is_injured", False)
+            and not getattr(p, "on_waivers", False)
+            and not (getattr(p, "suspension_games_remaining", 0) or 0)
+            and str(getattr(p, "ir_status", "None") or "None")
+            not in ("IR", "LTIR"))
+
+
 def dress(team):
-    """Best healthy 12F/6D + goalies (same eligibility as bulk before:
-    injured/suspended/IR never dress)."""
+    """Best healthy 12F/6D + goalies; injured/suspended/IR/waivers
+    never dress. Emergency AHL recall (dress-only) fills short units:
+    day-loop rosters can collapse to e.g. 19F/2D, and short units
+    renormalize deployment so a lone D pair took ~100% of episodes
+    and D absorbed 33% of points (NHL ~28%), starving the Ross race
+    at identical GPG (real year 93 vs harness 121, same seed)."""
     healthy = [p for p in (getattr(team, "roster", None) or [])
-               if not getattr(p, "is_injured", False)
-               and not (getattr(p, "suspension_games_remaining", 0) or 0)
-               and str(getattr(p, "ir_status", "None") or "None")
-               not in ("IR", "LTIR")]
+               if _eligible(p)]
     fwds = sorted((p for p in healthy if _pos(p) in _FWD),
                   key=_ovr, reverse=True)[:12]
     defs = sorted((p for p in healthy if _pos(p) in _DEF),
                   key=_ovr, reverse=True)[:6]
     goalies = sorted((p for p in healthy if _pos(p) == "GOALIE"),
                      key=_ovr, reverse=True)
+    if len(fwds) < 12 or len(defs) < 6 or not goalies:
+        seen = {p.id for p in fwds + defs + goalies}
+        farm = [p for p in (getattr(team, "ahl_roster", None) or [])
+                if _eligible(p) and p.id not in seen]
+        if len(fwds) < 12:
+            fwds += sorted((p for p in farm if _pos(p) in _FWD),
+                           key=_ovr, reverse=True)[:12 - len(fwds)]
+        if len(defs) < 6:
+            defs += sorted((p for p in farm if _pos(p) in _DEF),
+                           key=_ovr, reverse=True)[:6 - len(defs)]
+        if not goalies:
+            goalies = sorted((p for p in farm if _pos(p) == "GOALIE"),
+                             key=_ovr, reverse=True)
+        # Last resort: convert surplus skaters rather than dress short
+        # (a converted F on the third pair beats pair renormalization).
+        if len(defs) < 6:
+            extra = [p for p in healthy if _pos(p) in _FWD
+                     and p not in fwds]
+            defs += sorted(extra, key=_ovr,
+                           reverse=True)[:6 - len(defs)]
+        if len(fwds) < 12:
+            extra = [p for p in healthy if _pos(p) in _DEF
+                     and p not in defs]
+            fwds += sorted(extra, key=_ovr,
+                           reverse=True)[:12 - len(fwds)]
     return fwds, defs, goalies
+
+
+def _eligible(p):
+    """Hard dress eligibility: injured/IR/LTIR/suspended/
+    season-ineligible/waiver-wire never auto-dress."""
+    if p is None:
+        return False
+    try:
+        from ir_system import dress_eligible as _de
+        if not _de(p):
+            return False
+    except Exception:
+        if (getattr(p, "is_injured", False)
+                or getattr(p, "on_waivers", False)
+                or str(getattr(p, "ir_status", "None") or "None")
+                in ("IR", "LTIR")):
+            return False
+    return (not (getattr(p, "suspension_games_remaining", 0) or 0)
+            and not getattr(p, "season_ineligible", False))
+
+
+def _lineup_dress(team):
+    """Designated lines from team.lineup (any spelling), or None.
+
+    Bulk used to ignore the lineup entirely: best-12F/6D by overall
+    dressed in overall order and the best goalie started, so user/AI
+    lines, OOP designations and the G1 choice were all bypassed on
+    the path that sims most of the schedule.  Now designated slots
+    dress as designated (a D at C1 skates C1 and pays the OOP rate;
+    a skater designated G1 is in net), holes fill from the best
+    eligible undressed skater of the slot's group (emergency skater
+    from the other group next, never a goalie as skater cover and
+    never an injured/IR body), and PP/PK units come from their
+    designated slots when set.
+
+    Returns dict(fwds, defs, goalies, slot_pos, pp_units, pp_pos,
+    pk_units, pk_pos) or None when the team carries no designation
+    at all (legacy best-healthy dress() then applies unchanged).
+    """
+    try:
+        from position_training import canonical_lineup_slots, slot_position
+        slots = canonical_lineup_slots(getattr(team, "lineup", None))
+    except Exception:
+        return None
+    if not slots:
+        return None
+    roster = list(getattr(team, "roster", None) or [])
+    by_id = {}
+    for q in roster:
+        by_id.setdefault(getattr(q, "id", id(q)), q)
+
+    def _designated(slot):
+        q = slots.get(slot)
+        if q is None:
+            return None
+        q = by_id.get(getattr(q, "id", None), q if q in roster else None)
+        return q if q is not None and _eligible(q) else None
+
+    pool = sorted((q for q in roster if _eligible(q)),
+                  key=_ovr, reverse=True)
+    used = set()
+
+    def _fill(group):
+        # group 'F'/'D': natural group first, emergency skater next;
+        # a goalie is never skater cover.  'G': goalies only (a
+        # designated skater in net is a choice, not a fill).
+        for want in ((group,) if group == "G"
+                     else (group, "D" if group == "F" else "F")):
+            for q in pool:
+                if id(q) in used:
+                    continue
+                pos = _pos(q)
+                qgroup = ("G" if pos == "GOALIE" else
+                          "D" if pos in _DEF else "F")
+                if qgroup == want:
+                    used.add(id(q))
+                    return q
+        return None
+
+    def _take(slot, group):
+        q = _designated(slot)
+        if q is not None and id(q) not in used:
+            used.add(id(q))
+            return q
+        return _fill(group)
+
+    fwds, slot_pos = [], {}
+    for n in range(1, 5):
+        for pos in ("LW", "C", "RW"):
+            q = _take(f"{pos}{n}", "F")
+            if q is not None:
+                fwds.append(q)
+                slot_pos[q.id] = pos
+    defs = []
+    for n in range(1, 7):
+        q = _take(f"D{n}", "D")
+        if q is not None:
+            defs.append(q)
+            slot_pos[q.id] = slot_position(f"D{n}")
+    goalies = []
+    for n in (1, 2):
+        q = _take(f"G{n}", "G")
+        if q is not None:
+            goalies.append(q)
+            slot_pos[q.id] = "G"
+    if not fwds and not defs and not goalies:
+        return None
+
+    def _unit(unit_slots):
+        unit, pos_map, seen = [], {}, set()
+        for slot in unit_slots:
+            q = _designated(slot)
+            if q is None or id(q) in seen:
+                continue
+            seen.add(id(q))
+            unit.append(q)
+            pos_map[q.id] = slot_position(slot)
+        return unit, pos_map
+
+    pp_units, pp_pos = [], {}
+    for u in (1, 2):
+        unit, pos_map = _unit([f"PP{u}_{k}" for k in
+                               ("LW", "C", "RW", "D1", "D2")])
+        if len(unit) >= 4:
+            pp_units.append(unit)
+            pp_pos.update(pos_map)
+    pk_units, pk_pos = [], {}
+    for u in (1, 2):
+        unit, pos_map = _unit([f"PK{u}_{k}" for k in
+                               ("F1", "F2", "D1", "D2")])
+        if len(unit) >= 3:
+            pk_units.append(unit)
+            pk_pos.update(pos_map)
+    return {"fwds": fwds, "defs": defs, "goalies": goalies,
+            "slot_pos": slot_pos, "pp_units": pp_units, "pp_pos": pp_pos,
+            "pk_units": pk_units, "pk_pos": pk_pos}
 
 
 def _weights(players, kind):
@@ -113,9 +298,24 @@ def _weights(players, kind):
                  passing=_attr(p, "passing"),
                  offensive_awareness=_attr(p, "offensive_awareness"),
                  is_forward=_pos(p) in _FWD, kind=kind)
+        if kind == "goal" and _pos(p) in _DEF:
+            # D shot share ~29% vs NHL ~24%: point shots are the
+            # release valve, not a co-equal option in-unit.
+            w *= 0.78  # 0.85 -> 0.78 offsets shooter flattening below
+        if kind == "assist" and _pos(p) in _DEF:
+            # D touches are breakout/point distribution, rarely the
+            # final two touches: D assist share was ~35% (NHL ~32%
+            # of assists, 28% of points) even after dress/location
+            # fixes; elite D still ride pair-1 + PP1 volume.
+            w *= 0.82
         try:
+            # Shoot-tendency exponent 0.6 -> 0.5 (v92 lane): sniper
+            # selection (1.8^0.6=1.42) stacked on star weight +
+            # finishing and produced 64/70-goal Rockets (five 60+
+            # in one year) while Ross was right. Assists (pass
+            # tendency) untouched, so playmaker points hold.
             from player_archetypes import get_tendency as _gt
-            w *= (_gt(p, "shoot") ** 0.6 if kind == "goal"
+            w *= (_gt(p, "shoot") ** 0.5 if kind == "goal"
                   else _gt(p, "pass") ** 0.8)
         except Exception:
             pass
@@ -141,14 +341,61 @@ class _Side:
         self.team = team
         self.name = getattr(team, "team_name", "?")
         self.exp = max(0.4, min(5.5, float(expectation or 2.6)))
-        self.fwds, self.defs, goalies = dress(team)
+        _ld = _lineup_dress(team)
+        if _ld is not None:
+            self.fwds, self.defs = _ld["fwds"], _ld["defs"]
+            goalies = _ld["goalies"]
+            self.slot_pos = _ld["slot_pos"]
+            self._pp_designated = _ld["pp_units"]
+            self._pp_pos = _ld["pp_pos"]
+            self._pk_designated = _ld["pk_units"]
+            self._pk_pos = _ld["pk_pos"]
+        else:
+            self.fwds, self.defs, goalies = dress(team)
+            self.slot_pos = {}
+            self._pp_designated = []
+            self._pp_pos = {}
+            self._pk_designated = []
+            self._pk_pos = {}
         self.skaters = self.fwds + self.defs
+        # Tonight's starter: caller's selection (rotation-aware,
+        # G1-designated) when eligible and rostered, else the
+        # designated G1, else best eligible goalie.  An ineligible
+        # or off-roster pick never dresses.
+        _roster_ids = {getattr(q, "id", None)
+                       for q in (getattr(team, "roster", None) or [])}
+        if goalie is not None and not (
+                _eligible(goalie)
+                and getattr(goalie, "id", None) in _roster_ids):
+            goalie = None
         self.goalie = goalie or (goalies[0] if goalies else None)
+        if self.goalie is not None and self.goalie.id not in self.slot_pos:
+            self.slot_pos[self.goalie.id] = "G"
+        # Conversion conceded vs the expectation baseline: the
+        # caller's expectation already prices the club's best
+        # goalies, so only the GAP between tonight's starter and
+        # the best eligible goalie moves bulk conversion (~2%/OVR,
+        # a .910->.890 SV% drop over ~10 OVR), plus the OOP rate
+        # when a skater is designated in net.  Best-goalie nights
+        # are exactly 1.0 -- no baseline shift.
+        self.goalie_conversion_mult = 1.0
+        if self.goalie is not None:
+            _best_g = max((_ovr(q) for q in
+                           (getattr(team, "roster", None) or [])
+                           if _pos(q) == "GOALIE" and _eligible(q)),
+                          default=None)
+            if _best_g is not None and _pos(self.goalie) == "GOALIE":
+                _gap = max(0.0, _best_g - _ovr(self.goalie))
+                self.goalie_conversion_mult = min(1.35, 1.0 + 0.02 * _gap)
+            _gf = self.factor(self.goalie, "ES")
+            if _gf < 1.0:
+                self.goalie_conversion_mult = min(
+                    1.60, self.goalie_conversion_mult / _gf)
         self.lines = [self.fwds[i * 3:(i + 1) * 3] for i in range(4)]
         self.pairs = [self.defs[i * 2:(i + 1) * 2] for i in range(3)]
-        self.gw = {p.id: w for p, w in
+        self.gw = {p.id: w * self.factor(p, "ES") for p, w in
                    zip(self.skaters, _weights(self.skaters, "goal"))}
-        self.aw = {p.id: w for p, w in
+        self.aw = {p.id: w * self.factor(p, "ES") for p, w in
                    zip(self.skaters, _weights(self.skaters, "assist"))}
         blend = sorted(self.skaters,
                        key=lambda p: -(self.gw[p.id] + self.aw[p.id]))
@@ -162,6 +409,14 @@ class _Side:
             p, "defensive_awareness"))[:2]
             + sorted(self.defs, key=lambda p: -_attr(
                 p, "defensive_awareness"))[:2])
+        # Designated special-teams units dress as designated (their
+        # members may include ES scratches -- stats rows are added
+        # for them below); constructed units remain the fallback.
+        if self._pp_designated:
+            self.pp_units = (self._pp_designated
+                             + self.pp_units)[:2]
+        self.pk_units = self._pk_designated or [self.pk_unit]
+        self.pk_unit = self.pk_units[0]
         sk = [p for p in self.skaters]
         self.discipline = (sum(_attr(p, "discipline", 73) for p in sk)
                            / len(sk)) if sk else 73.0
@@ -169,6 +424,17 @@ class _Side:
         self.vol_scale = max(0.75, min(1.30, (self.exp / 2.6) ** 0.35))
         self.base_conversion = (self.exp / (EXPECTED_SOG * self.vol_scale)
                                 / _COMPOSITION_DIVISOR)
+        # Finishing talent was conversion-blind: a star and a depth
+        # skater converted identically given grade, starving the
+        # Ross/Rocket race and inflating D point share (D assists
+        # ride volume, F goals need finishing).  Normalized to the
+        # dressed-team mean shooting so team GPG level is held.
+        # gw-weighted: shooters are selection-weighted toward high
+        # shooting, so a plain mean would lift team GPG ~2.5%.
+        _tw = sum(self.gw[p.id] for p in self.skaters)
+        self.mean_shooting = (sum(self.gw[p.id] * _attr(p, "shooting")
+                                  for p in self.skaters) / _tw
+                              if _tw else 70.0)
         self.goals = 0
         self.stats = {p.id: {"player": p, "goals": 0, "assists": 0,
                              "shots": 0, "pp_goals": 0, "pp_assists": 0,
@@ -177,6 +443,22 @@ class _Side:
                              "pim": 0, "penalties": 0, "plus_minus": 0,
                              "toi_s": 0.0, "fo_wins": 0, "fo_losses": 0}
                       for p in self.skaters}
+        for _unit in self.pp_units + self.pk_units:
+            for p in _unit:
+                if p.id not in self.stats:
+                    self.stats[p.id] = {
+                        "player": p, "goals": 0, "assists": 0,
+                        "shots": 0, "pp_goals": 0, "pp_assists": 0,
+                        "sh_goals": 0, "en_goals": 0, "hits": 0,
+                        "blocks": 0, "takeaways": 0, "giveaways": 0,
+                        "pim": 0, "penalties": 0, "plus_minus": 0,
+                        "toi_s": 0.0, "fo_wins": 0, "fo_losses": 0}
+                    self.gw.setdefault(
+                        p.id, _weights([p], "goal")[0]
+                        * self.factor(p, "PP"))
+                    self.aw.setdefault(
+                        p.id, _weights([p], "assist")[0]
+                        * self.factor(p, "PP"))
         self.team_stats = {
             "goals_for": 0, "goals_against": 0, "shots_on_goal": 0,
             "shot_attempts": 0, "missed_shots": 0, "blocked_shots": 0,
@@ -197,6 +479,27 @@ class _Side:
         self.goalie_line = {"player": self.goalie, "saves": 0,
                             "shots_against": 0, "goals_against": 0}
 
+    def factor(self, player, situation="ES"):
+        """OOP multiplier from the player's designated slot.
+
+        PP/PK situations read the designated ST slot, falling back
+        to the ES slot; no designation -> 1.0 (auto-filled cover
+        and legacy no-lineup dress pay nothing)."""
+        pos = None
+        if situation == "PP":
+            pos = self._pp_pos.get(player.id)
+        elif situation == "PK":
+            pos = self._pk_pos.get(player.id)
+        if pos is None:
+            pos = self.slot_pos.get(player.id)
+        if pos is None:
+            return 1.0
+        try:
+            from position_training import performance_modifier
+            return performance_modifier(player, pos)
+        except Exception:
+            return 1.0
+
     def unit(self, rng, strength):
         """On-ice unit for an episode at the given strength state.
 
@@ -205,18 +508,24 @@ class _Side:
         attribution key (Item 6)."""
         self.last_line = 0
         if strength == "pp":
-            u = self.pp_units[0] if rng.random() < 0.65 else self.pp_units[1]
+            # PP1 share 0.72 -> 0.78 (v92 lane): PP% cut otherwise
+            # strips PP1 stars' points and drags Ross with Rocket.
+            u = self.pp_units[0] if rng.random() < 0.78 else self.pp_units[1]
             return list(u) or list(self.skaters[:5])
         if strength == "sh":
+            if len(self.pk_units) > 1:
+                u = (self.pk_units[0] if rng.random() < 0.65
+                     else self.pk_units[1])
+                return list(u) or list(self.skaters[:4])
             return list(self.pk_unit) or list(self.skaters[:4])
         numbered = [(i + 1, l) for i, l in enumerate(self.lines) if l] \
             or [(1, self.fwds)]
         line_no, line = _pick(
             rng, numbered,
-            [0.30, 0.27, 0.23, 0.20][:len(numbered)])
+            [0.36, 0.27, 0.21, 0.16][:len(numbered)])  # v92: top-line TOI
         self.last_line = line_no
         pair = _pick(rng, [p for p in self.pairs if p] or [self.defs],
-                     [0.38, 0.34, 0.28][:len(
+                     [0.40, 0.33, 0.27][:len(
                          [p for p in self.pairs if p] or [1])])
         return list(line or []) + list(pair or [])
 
@@ -263,7 +572,12 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         # Draw between the two centres on ice (best FO forward each).
         takers = []
         for s in sides:
-            cs = [p for p in s.fwds if _pos(p) == "CENTER"] or s.fwds
+            # Designated centres take the draw (a winger/D designated
+            # C1 is the centre, at his OOP rate below); legacy
+            # no-lineup sides keep best-natural-centre rotation.
+            cs = [p for p in s.fwds
+                  if s.slot_pos.get(p.id) == "C"] or \
+                [p for p in s.fwds if _pos(p) == "CENTER"] or s.fwds
             # Rotate by deployment: the centre on the ice takes the
             # draw, not the same man 58 times a night.
             takers.append(_pick(rng, cs[:4],
@@ -272,7 +586,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         if not all(takers):
             return
         wh = 0.5 + (_attr(takers[0], "faceoffs", 50)
-                    - _attr(takers[1], "faceoffs", 50)) * 0.004
+                    * sides[0].factor(takers[0])
+                    - _attr(takers[1], "faceoffs", 50)
+                    * sides[1].factor(takers[1])) * 0.004
         win = 0 if rng.random() < max(0.32, min(0.68, wh)) else 1
         for i, s in enumerate(sides):
             key = "fo_wins" if i == win else "fo_losses"
@@ -304,9 +620,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         atk, dfn = sides[atk_idx], sides[1 - atk_idx]
         a_str = strength(atk_idx)
         d_str = strength(1 - atk_idx)
-        pulled = (not ot and t > 3500 and 0 < dfn.goals - atk.goals <= 2
+        pulled = (not ot and t > 3420 and 0 < dfn.goals - atk.goals <= 2
                   and a_str == "ev")
-        en_target = (not ot and t > 3500
+        en_target = (not ot and t > 3420
                      and 0 < atk.goals - dfn.goals <= 2 and d_str == "ev")
         a_unit = atk.unit(rng, "pp" if pulled else a_str)
         a_line = atk.last_line
@@ -331,8 +647,10 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                        "kind": "controlled" if _controlled else "dump"})
         # Hit / turnover / penalty hazards ride the episode.
         if d_unit and rng.random() < HIT_P_PER_EPISODE:
-            hitter = _pick(rng, d_unit, [1.0 + _attr(p, "checking", 50)
-                                         / 60.0 for p in d_unit])
+            hitter = _pick(rng, d_unit, [
+                1.0 + _attr(p, "checking", 50)
+                * dfn.factor(p, "PK" if d_str == "sh" else "ES")
+                / 60.0 for p in d_unit])
             victim = rng.choice(a_unit)
             dfn.stats[hitter.id]["hits"] += 1
             dfn.team_stats["hits"] += 1
@@ -404,19 +722,36 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             return None
         # Touch chain inside the unit: chemistry + passing lengthen it.
         # Assists = last two distinct non-shooter touches (touch ledger).
+        _sit = "PP" if a_str == "pp" else "PK" if a_str == "sh" else "ES"
+        # Mild shooter flattening (v92 lane): ^1.0/^0.75 stacked
+        # selection on finishing and overshot Rocket (64/70) at
+        # correct Ross. ^0.88/^0.62 redistributes goals within the
+        # unit; the star stays in the touch pool, so his assists
+        # (and Ross pace) hold while his goals fall. (The old
+        # ^0.80/^0.65 failure was paired with talent-blind
+        # conversion and flattened touches too.)
         shooter = _pick(rng, a_unit,
-                        [atk.gw[p.id] ** (0.52 if a_str == "pp" else 0.80)
-                         for p in a_unit])
+                        [atk.gw[p.id] ** (0.62 if a_str == "pp" else 0.88)
+                         * atk.factor(p, _sit) for p in a_unit])
         touches, cur = [], shooter
         chain_p = 0.90 + 0.08 * chem  # A/G 1.49 -> NHL ~1.68
         while len(touches) < 4 and rng.random() < chain_p:
             pool = [p for p in a_unit if p is not cur]
             if not pool:
                 break
-            cur = _pick(rng, pool, [atk.aw[p.id] ** 0.65 for p in pool])
+            # Touch exponent 1.0 -> 1.2 (v92 lane): goal flattening
+            # above cuts goal-driven leaders' points; concentrating
+            # the touch ledger on star playmakers restores Ross pace
+            # through assists (A/G unchanged -- chain length is
+            # untouched) and trims D assist share (D aw < star aw).
+            cur = _pick(rng, pool, [atk.aw[p.id] ** 1.2
+                                    * atk.factor(p, _sit) for p in pool])
             touches.append(cur)
             chain_p *= 0.92
-        location, distance = rng.choices(_LOCATIONS, weights=_LOCATION_W)[0]
+        location, distance = rng.choices(
+            _LOCATIONS,
+            weights=(_LOCATION_W_D if _pos(shooter) in _DEF
+                     else _LOCATION_W_F))[0]
         grade = ("A" if location in ("crease", "low_slot")
                  and rng.random() < 0.55 else
                  "C" if location in ("point", "left_wing", "right_wing")
@@ -482,6 +817,28 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         if morale <= 20:
             morale *= 5.0
         p_goal = atk.base_conversion * _GRADE_MULT[grade]
+        # Finishing slope /90 cap [0.80,1.25] -> /150 [0.87,1.15]
+        # (v92 lane): shooting already enters shooter selection
+        # (star weight + tendency), so the old slope double-counted
+        # it in conversion -- star goals overshot while star
+        # assists/points were right. Flattening is mean-preserving
+        # against the gw-weighted mean_shooting normalization.
+        p_goal *= max(0.87, min(1.15, 2.718281828 ** (
+            (_attr(shooter, "shooting") - atk.mean_shooting) / 150.0)))
+        # OOP consumed: shooter at his slot rate, defending unit
+        # leaking at the inverse sqrt of its mean rate, and the
+        # designated/rotation goalie gap (see _Side).  All exactly
+        # 1.0 for natural units with the best goalie in net.
+        p_goal *= atk.factor(shooter, _sit)
+        if d_unit:
+            _d_sit = "PK" if d_str == "sh" else "PP" if d_str == "pp" \
+                else "ES"
+            _oop_def = (sum(dfn.factor(p, _d_sit) for p in d_unit)
+                        / len(d_unit))
+            if _oop_def < 1.0:
+                p_goal *= min(1.25, (1.0 / _oop_def) ** 0.5)
+        if not en_target:
+            p_goal *= dfn.goalie_conversion_mult
         p_goal *= 1.0 + max(-0.03, min(0.03, (morale - 70.0) / 1000.0))
         p_goal *= 0.92 + 0.16 * chem
         if a_str == "pp" or pulled:

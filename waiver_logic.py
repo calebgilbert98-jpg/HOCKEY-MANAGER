@@ -99,7 +99,7 @@ def is_waiver_eligible(player):
         _years, _gp = 2, 60
     else:
         _years, _gp = 1, 30
-    # Exempt until BOTH thresholds are exceeded
+    # Exempt until EITHER threshold is reached (years or games)
     if pro_years < _years and games < _gp:
         return False
     return True
@@ -207,6 +207,15 @@ def _candidate_rows(team):
                 continue
             if bool(getattr(p, "on_waivers", False)):
                 continue
+            # Injured / IR / LTIR players cannot be placed on waivers
+            # (human UI already blocks this; the AI supply path did
+            # not, so an LTIR cap casualty could be claimed cheap and
+            # stashed with his relief intact).
+            if bool(getattr(p, "is_injured", False)):
+                continue
+            if str(getattr(p, "ir_status", "None") or "None") \
+                    in ("IR", "LTIR"):
+                continue
             # Real NHL: an NMC blocks waiver placement (and the AHL
             # assignment that follows) without the player's consent.
             # The AI doesn't ask; it moves on.
@@ -291,6 +300,11 @@ def _shop_before_wire(league, app, team, player):
 def _place_on_wire(league, app, wire, team, player, reason):
     player.on_waivers = True
     player.waiver_days = WAIVER_DAYS
+    try:
+        from game_classes import is_human_managed as _ihm_w
+        player.waiver_placed_by_human = bool(_ihm_w(team))
+    except Exception:
+        player.waiver_placed_by_human = False
     if player not in wire:
         wire.append(player)
     # Assignment in transit (2026-12-29 cap audit): an AI waive is a
@@ -486,6 +500,11 @@ def process_ai_waivers(league, app=None, rng=None, camp_cuts=False):
                                 if is_waiver_eligible(p):
                                     continue
                                 if bool(getattr(p, "on_waivers", False)):
+                                    continue
+                                if bool(getattr(p, "is_injured", False)):
+                                    continue
+                                if str(getattr(p, "ir_status", "None")
+                                       or "None") in ("IR", "LTIR"):
                                     continue
                                 if bool(getattr(p, "emergency_filler",
                                                 False)):

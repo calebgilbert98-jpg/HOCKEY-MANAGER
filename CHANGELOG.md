@@ -12,19 +12,20 @@ Calder Cup series player lines: series finals now allocate to dressed players in
 ## [Unreleased] - 2026-12-29 (residuals batch, local)
 Replay truth: bulk/lightweight finals recorded event_log=[] and no game_stats, so Replay/Box Score were empty for most of the schedule -- canonical conversions of the real bulk events/rows now ride the stash/pop route into the result; empty replay shows next fixtures + mode guide, rink pane gains an info strip. Compare gains a category scorecard + biggest-gaps panels under the table. Morale: player morale was displayed x10 (540-820) -- fixed to /100; response table columns stretch and the room tab fills its height. Analytics preseason: six dense panels (12 LS scorers, named depth, 12 fixtures, tab guide, analyst questions, club glance) filling the tab. Fantasy pending: room tabs surface before Begin -- pool preview, pre-queue (transfers into the manager at Begin), assistant scarcity picks, projected current roster, compare/card from the league pool. Entry draft parity: Assistant GM (needs-aware), ordered Queue with auto-pick, Projected depth tabs. AHL: scheduled finals allocate to dressed players (18+2; skater goals sum to GF, goalie GA/W-L-OTL from the final) instead of independent Poissons for all ~25 farm skaters. Except-pass sample: 137 bare handlers in touched files now log at debug (4,406 -> 4,272 repo-wide). Legacy/workflow: snapshot route documented (FF git push carries 74 deletions; CI quarantine guard added).
 
-## [0.26.89] - 2026-12-29 (native, version sync)
-Version-file sync: root VERSION, native_ui/VERSION, installer.nsi,
-packaging/installer.iss and packaging/version_info.txt (incl. the
-filevers/prodvers tuple, stale at 0.26.78) all aligned at 0.26.89;
-changelog backfilled for 0.26.81-0.26.88. Verified native-v0.26.86,
-native-v0.26.87 and native-v0.26.88 are full GitHub releases with
-installer, Windows zip, update payload and update.json manifest
-(version/payload/size/sha256 matching), so the in-app updater
-(releases/latest) offers the newest build.
+## [0.26.92] - 2026-12-30
+Beta hunt batch: signing-media single-pay, RNG reroll guards, rivalry/captaincy swap guards, inbox one-shot decisions; tactics no-dominant-combo (pp_shots folded into bulk PP, SH-threat risk kept), fantasy undo/cap/fog limits, lines OOP/G1 canonicalization; bulk star concentration (deployment, D shot/assist share, normalized finishing) and GameSim hot-anchor retune (0.93).
 
-## [0.26.88] - 2026-12-29 (native)
-Readable team-chip text on dark (readable_on_dark); lines PP1
-tab-title + menu-gating test truth.
+## [0.26.91] - 2026-12-30
+Beta-ready merge batch: player attribute editor and live CSV export loop deleted, composite ratings forced off everywhere, save fingerprint binds attributes/contracts/staff; trade/waiver/slider-save exploit fixes (pick duplication, NTC reroll, throw-in spam, waiver priority sweep, injured/two-way gates, difficulty/fog persistence); Jul 1 FA preemption ended (0 market signings at rollover); GameSim PP/SOG/PPO/SV retune and bulk dress/top-end scoring fix; save/load serialization for undrafted pool, AHL state and year stamps (save -33%); MP human-club compliance exemption; UI tour clickable panel names. Morale/practice/press farming capped.
+
+## [0.26.90] - 2026-12-30 (reconstructed 2026-12-30 from local overnight commits + push-stage manifest; shipped as fab3867 without a changelog entry)
+Overnight batch: Jul 1 rollover rebuilds lines and fills AI rosters to dress/salary floor; scoring retargeted to the modern NHL 3.02 GPG/team anchor with parity compression (OT held ~22%; early 26.8% sample censused as noise, no tune); cap raw-over audit wires discount churn instead of LTIR relief; bulk-sim hot-path perf (coarse user games, O(1) belief-cache validation, waiver caches); waiver wire scrub/line-builders never dress on-waivers players; PD-01 update payload carries the exact VERSION (manifest fix); PD-06 fantasy pace resumes at the exact 5s remainder; PD-08 generation residuals (U23 goalie skew, AHL slate, top-salary identity caps); hub side-list drag-reorder in Customize Home Screen.
+
+## [0.26.89] - 2026-12-29 (reconstructed, contents uncertain)
+Changelog backfill/dedupe release for 0.26.83-0.26.88 (per push lane; no local commit or report in the workspace pins this version's contents, so this entry is a reconstruction, not a verified record). Shipped work from this window not otherwise versioned: Chris proof gate (HOME hidden pre-career -- duplicate chrome-visibility shadow removed; hub fantasy-pending truth + strength bars; Art Ross/injured-dressed test truth) and the P3/P4/P5 sweep at beta37 (preseason projected standings, filler snapshot removal, empty-screen fill for history/lottery/journal/discipline/offer/GM/inbox/news/playoffs/team-analytics). PD-01..PD-11 filmed at 85% awaiting Chris/Caleb acceptance (none at 100).
+
+## [0.26.88] - 2026-12-29 (reconstructed from snapshot-sync record a4ab2d3c)
+Chip text contrast: team-colour chips use readable_on_dark text (native_ui/team_colors.py + colour/lines/wrapped-style test truth).
 
 ## [0.26.87] - 2026-12-29
 P7 twin-screen merge: Team Analytics is now the Team tab of the one Analytics screen (Player Hub | Team), single nav entry, team_analytics route redirects with one history entry (Records->Stats precedent); embedded lens carries no second identity band. P9 day-one variance: regional rivalries seed per-feud intensity 42-72 / grudge 58-88 (was flat 55/75), GM respect seeds from a per-pair prior 38-62 centred on neutral (was flat +50 Cordial; first dealing bumps from the prior, no ledger bloat), player condition seeds 90-100 by name/age inside the FRESH band on the brand-new-league guard (was flat 100; lived saves untouched); clutch verdict reads as a projection before any game is played. #39 MP lobby life: lobby rows show claim + ready + spectator state with an honest empty state and no 1s flicker repaint, host lobby payload carries ready flags, client remembers advance status (ready/waiting line), claim combo reads live taken state (claimed-by named, own club locks the button), persistent pairing-code strip with copy button; rail widened, hero tiles fit, NHL-only club count (was 64 incl. AHL). P8 transition/clipping film: 35-frame tour at 1600x1000 + 1280x800 with per-frame clipping audit (18 -> 10 flagged frames; condition table full names, MP rail people-rows unclipped); fake "proj 0.0 OVR" now reads "no roster data".
@@ -32,26 +33,20 @@ P7 twin-screen merge: Team Analytics is now the Team tab of the one Analytics sc
 ## [0.26.86] - 2026-12-29
 P3/P4/P5 residuals: Team/Jersey/Offseason right voids fixed (full-width tables; Jersey Age/Archetype/Cap Hit, Offseason Archetype/Health columns); Media journalist table row-capped with faces panel beside it, News faces/sentiment denser, Offer Sheets empty target list capped with real compensation tiers; Shortlist prospect bars smooth accent on a 40-100 scale with fixed label column.
 
-## [0.26.85] - 2026-12-29 (native)
-Hub edit mode drag-drop resize persist. Chris proof gate: HOME
-pre-career hidden (duplicate chrome-visibility shadow), hub
-fantasy-pending truth + strength bars, Art Ross/injured-dressed
-test truth.
+## [0.26.85] - 2026-12-29 (reconstructed from commit 643732f4)
+Hub Edit Layout: drag-drop reorder and corner-drag resize of hub widgets, layout persisted across restarts.
 
-## [0.26.84] - 2026-12-29 (native)
-Hub widget headers deep navy matching nav tiles. P3/P4/P5 sweep at
-beta37: preseason projected standings, filler snapshot removal,
-empty-screen fill (history/lottery/journal/discipline/offer/gm/
-inbox/news/playoffs/team-analytics).
+## [0.26.84] - 2026-12-29 (reconstructed from commit 23d65660)
+Hub widget headers deep navy matching the nav tiles.
 
-## [0.26.83] - 2026-12-29 (native beta38)
-Hub navy tiles, slate headers bright text, Customize Home Screen final.
+## [0.26.83] - 2026-12-29 (native beta38; reconstructed from commit c9a3fe31)
+Hub final: deep navy tiles, slate widget headers with bright text, bare-bones default layout, professional Customize Home Screen (add/remove/rearrange widgets).
 
 ## [0.26.82] - 2026-12-29 (native beta37)
 PD-06 fantasy AI pace pause remainder anchored at resume instant (fake-clock pace tests); PD-08 residual goalie depth, archetype skew, entry board; PD-09/10/11 final-proof fixes (universe cap/identity, composites OFF, meeting dialogue) with 25/25 re-film proof; hub bare-bones default with muted colour family and professional Customize Home Screen (add/remove/rearrange widgets, neutral borders).
 
 ## [0.26.81] - 2026-12-29 (native beta36)
-Sim-to-date refinements: Assistant GM delegate reuse, summary wrap.
+Sim-to-date refinements: Assistant GM delegate reuse, summary wrap. Beta36 CI green (R16b fix from 0.26.79 verified in CI).
 
 ## [0.26.80] - 2026-12-29 (native beta35)
 Bundle allowlist fix (Assistant GM delegate + sim-to-date modules); meeting rail all player names clickable with OVR colour bars.

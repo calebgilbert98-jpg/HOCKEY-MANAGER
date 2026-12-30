@@ -2302,6 +2302,15 @@ class Player:
                 self.pro_seasons_accrued = int(getattr(self, "pro_seasons_accrued", 0) or 0) + 1
         except Exception:
             pass
+        # Waiver-claim no-trade stamp is season-scoped; clear it at
+        # rollover so league-less trade_vetoes callers (fail-closed
+        # on a set stamp) don't block him forever.
+        try:
+            self.waiver_claim_no_trade_until = 0
+            self.waiver_claimed_from = ""
+            self.waiver_claimed_season = 0
+        except Exception:
+            pass
     
     def get_ppg(self) -> float:
         """Get points per game"""
@@ -8474,11 +8483,16 @@ class League:
                 # stints before they leave every pool -- pruning ran
                 # before the EOS loop, so their pending GP/goals were
                 # deleted unstamped.
-                _dead = [p for p in _fa if _fa_dead(p)]
+                # Partition once: _fa_dead (overall_rating per FA)
+                # ran twice over the ~1,200-man pool.
+                _dead = []
+                _kept_fa = []
+                for _p in _fa:
+                    (_dead if _fa_dead(_p) else _kept_fa).append(_p)
                 for _p in _dead:
                     archive_deleted_player(
                         self, _p, getattr(self, "season_year", 0))
-                self.free_agents = [p for p in _fa if not _fa_dead(p)]
+                self.free_agents = _kept_fa
         except Exception:
             pass
         # Prospect development (EHM on steroids): farm/junior seasons are
@@ -8497,11 +8511,19 @@ class League:
         nhl_ids = set()
         ahl_ids = set()
         _team_of = {}
+        # NHL team map for the stint passes below: they used to scan
+        # every club's roster with `player in roster` (Player.__eq__
+        # per element) TWICE per player -- millions of eq calls per
+        # rollover. First club wins, matching the old break-on-first
+        # scan; _team_of keeps its overwrite semantics for the
+        # potential-band context.
+        _nhl_team_of = {}
         try:
             for _t in self.teams:
                 for _p in _t.roster:
                     nhl_ids.add(_p.id)
                     _team_of[_p.id] = _t
+                    _nhl_team_of.setdefault(_p.id, _t)
                 for _p in getattr(_t, "ahl_roster", []):
                     ahl_ids.add(_p.id)
                     _team_of[_p.id] = _t
@@ -8659,15 +8681,11 @@ class League:
                 _season = int(getattr(self, "season_year", 0) or 0)
                 _cur_abbr = None
                 try:
-                    for _t in (getattr(self, "teams", None) or []):
-                        try:
-                            if player in (getattr(_t, "roster", None)
-                                          or []):
-                                _cur_abbr = _team_abbr_safe(
-                                    getattr(_t, "team_name", ""))
-                                break
-                        except Exception:
-                            continue
+                    _cur_team = _nhl_team_of.get(
+                        getattr(player, "id", None))
+                    if _cur_team is not None:
+                        _cur_abbr = _team_abbr_safe(
+                            getattr(_cur_team, "team_name", ""))
                 except Exception:
                     pass
                 _anchor = getattr(player, "stint_anchor", None)
@@ -8718,14 +8736,8 @@ class League:
                 pass            # Fresh stint anchor for the new season, opened AFTER the wipe
             # so the baseline is zeroed stats.
             try:
-                _new_team = None
-                for _t in (getattr(self, "teams", None) or []):
-                    try:
-                        if player in (getattr(_t, "roster", None) or []):
-                            _new_team = _t
-                            break
-                    except Exception:
-                        continue
+                _new_team = _nhl_team_of.get(
+                    getattr(player, "id", None))
                 if _new_team is not None:
                     open_stint(
                         player,
@@ -8912,17 +8924,21 @@ class League:
             except Exception:
                 pass
             for _s in _retirees:
+                # Identity removal: Staff dataclass __eq__ compares
+                # every field; `in`/`remove` paid it per element
+                # across every club list.
                 try:
-                    for _t in self.teams:
-                        _lst = getattr(_t, "staff", None)
-                        if _lst is not None and _s in _lst:
-                            _lst.remove(_s)
-                    _lst = getattr(self, "free_agent_staff", None)
-                    if _lst is not None and _s in _lst:
-                        _lst.remove(_s)
-                    _lst = getattr(self, "overseas_staff", None)
-                    if _lst is not None and _s in _lst:
-                        _lst.remove(_s)
+                    _lists = [getattr(_t, "staff", None)
+                              for _t in self.teams]
+                    _lists.append(getattr(self, "free_agent_staff", None))
+                    _lists.append(getattr(self, "overseas_staff", None))
+                    for _lst in _lists:
+                        if _lst is None:
+                            continue
+                        for _i, _e in enumerate(_lst):
+                            if _e is _s:
+                                del _lst[_i]
+                                break
                 except Exception:
                     pass
             if _retirees:
@@ -9775,6 +9791,25 @@ class League:
         double-defer or duplicate news. Returns human-readable event lines.
         """
         events: List[str] = []
+
+        def _transfer_pick_obj(_pick, _to_team):
+            # Dict membership must follow current_team (trade-exploit
+            # lane 2026-12-30): flipping the name alone left the pick
+            # in the old club's draft_picks dict, and a later trade
+            # added it to the buyer's dict too -- one pick, two draft
+            # slots in get_draft_order.
+            try:
+                for _t in self.teams:
+                    for _lst in (getattr(_t, "draft_picks", None)
+                                 or {}).values():
+                        while _pick in (_lst or []):
+                            _lst.remove(_pick)
+                if _to_team is not None:
+                    _to_team.draft_picks.setdefault(
+                        _pick.year, []).append(_pick)
+            except Exception:
+                pass
+
         resolved = getattr(self, "_protections_resolved", None)
         if resolved is None:
             resolved = set()
@@ -9878,6 +9913,9 @@ class League:
                     if in_zone and defer is not None and orig is not None:
                         pick.current_team = orig.team_name  # reverts this year
                         defer.current_team = holder
+                        _transfer_pick_obj(pick, orig)
+                        _transfer_pick_obj(
+                            defer, by_name.get(holder))
                         defer.protection = ""
                         defer.is_conditional = False
                         defer.condition = ""
@@ -9895,6 +9933,9 @@ class League:
                     elif in_zone and second is not None and orig is not None:
                         pick.current_team = orig.team_name  # reverts this year
                         second.current_team = holder
+                        _transfer_pick_obj(pick, orig)
+                        _transfer_pick_obj(
+                            second, by_name.get(holder))
                         events.append(
                             f"Pick protection triggered: {orig.team_name} keeps "
                             f"its {year} 1st-rounder (#{pos} overall); with no "
@@ -9979,6 +10020,7 @@ class League:
             except StopIteration:
                 return getattr(pick, "original_team", "")
 
+        _seen_pick_ids = set()
         for round_num in range(1, 8):  # 7 rounds
             round_picks = []
             
@@ -10004,6 +10046,13 @@ class League:
                                 current_owner = owner_team
                                 break
                     
+                    # One pick, one slot: a pick object stranded in
+                    # two clubs' dicts (stale membership after a
+                    # current_team flip) must not draft twice.
+                    _pk_id = str(getattr(pick, "id", "") or id(pick))
+                    if _pk_id in _seen_pick_ids:
+                        continue
+                    _seen_pick_ids.add(_pk_id)
                     if current_owner:
                         round_picks.append((current_owner, pick))
             

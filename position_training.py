@@ -28,6 +28,7 @@ The modifier curve: performance_mult = 0.70 + 0.30 * (fam/100)^0.7
 """
 
 import math
+import re
 
 
 # Base familiarity for each (from_pos, to_pos) pair.
@@ -57,13 +58,30 @@ _BASE_FAMILIARITY = {
 }
 
 
+_POS_ALIASES = {
+    "CENTER": "C", "CENTRE": "C", "LEFT_WING": "LW", "RIGHT_WING": "RW",
+    "LEFT_DEFENSE": "LD", "RIGHT_DEFENSE": "RD", "DEFENSE": "D",
+    "DEFENCE": "D", "GOALIE": "G", "GOALTENDER": "G", "FORWARD": "F",
+}
+
+
 def _pos_key(pos):
-    """Normalize a position to its string key."""
-    try:
-        # Enum -> value
-        return pos.value if hasattr(pos, 'value') else str(pos)
-    except Exception:
-        return str(pos)
+    """Normalize a position to its string key ('C', 'LW', ..., 'G').
+
+    Accepts the PlayerPosition enum (value 'LW'), enum-like stubs
+    carrying only .name ('LEFT_WING'), plain strings in either
+    spelling, and None (-> '').  The old version str()'d a name-only
+    stub into its repr, so every familiarity lookup for such a player
+    fell through to the unknown-pair default."""
+    if pos is None:
+        return ""
+    v = getattr(pos, "value", None)
+    if v is None:
+        v = getattr(pos, "name", None)
+    if v is None:
+        v = pos
+    v = str(v).strip().upper()
+    return _POS_ALIASES.get(v, v)
 
 
 def base_familiarity(from_pos, to_pos):
@@ -88,14 +106,34 @@ def get_familiarity(player, position):
         primary = None
     if tk == primary:
         return 100
+    # Generic group slots (PK forward, PP/PK defense): any member of
+    # the group is natural there; the other group pays the F<->D rate.
+    if tk == "F" and primary in ("LW", "C", "RW", "F"):
+        return 100
+    if tk == "D" and primary in ("LD", "RD", "D"):
+        return 100
     # Trained familiarity dict (populated by position training)
+    fam = None
     try:
         trained = getattr(player, 'position_familiarity', None) or {}
         if tk in trained:
-            return max(0, min(100, float(trained[tk])))
+            fam = max(0, min(100, float(trained[tk])))
     except Exception:
         pass
-    return base_familiarity(primary, tk)
+    if fam is None:
+        # Generic slot for the other group: representative position.
+        fam = base_familiarity(primary, {"F": "LW", "D": "LD"}.get(tk, tk))
+    # A listed secondary position is a real, playable second home
+    # (NHL14-style C/LW): small penalty, never the full OOP rate.
+    # It only ever raises familiarity, and never for goalie swaps.
+    try:
+        for sec in getattr(player, "secondary_positions", None) or []:
+            if _pos_key(sec) == tk and "G" not in (primary, tk):
+                fam = max(fam, 85.0)
+                break
+    except Exception:
+        pass
+    return fam
 
 
 def performance_modifier(player, position):
@@ -175,3 +213,206 @@ def eligible_training_positions(player):
         return []  # Goalies don't train skater positions
     # Skaters can train any skater position
     return ['C', 'LW', 'RW', 'LD', 'RD']
+
+
+# ---------------------------------------------------------------------------
+# Canonical lineup slots: ONE spelling every sim path reads.
+#
+# team.lineup exists in three spellings (native editor LW1/C1/D1/G1/
+# PP1_LW, sim-flat F1_LW/D1_L/PP1_F_LW, nested Forwards/Defense/
+# Goalies/PP1{...}) and usually carries several at once.  The OOP
+# penalty used to be read off whichever key came first in dict order
+# and only understood sim-flat ES keys, so a Lines-editor save
+# (native keys first) returned factor 1.0 for every player -- the
+# penalty existed on paper and was consumed almost nowhere.
+# canonical_lineup_slots() resolves every spelling to one slot map:
+#   ES  LW1 C1 RW1 .. LW4 C4 RW4, D1..D6, G1 G2
+#   PP  PP1_LW PP1_C PP1_RW PP1_D1 PP1_D2 (x2)
+#   PK  PK1_F1 PK1_F2 PK1_D1 PK1_D2 (x2)
+# When representations disagree (stale save), the spelling the
+# engines historically dressed wins: sim-flat for ES, nested for
+# PP/PK; native fills only still-empty slots.  Pure, never raises.
+# ---------------------------------------------------------------------------
+
+ES_SLOTS = tuple(
+    [f"{pos}{n}" for n in range(1, 5) for pos in ("LW", "C", "RW")]
+    + [f"D{n}" for n in range(1, 7)] + ["G1", "G2"])
+PP_SLOTS = tuple(
+    [f"PP{u}_{pos}" for u in (1, 2) for pos in ("LW", "C", "RW", "D1", "D2")])
+PK_SLOTS = tuple(
+    [f"PK{u}_{pos}" for u in (1, 2) for pos in ("F1", "F2", "D1", "D2")])
+ALL_SLOTS = ES_SLOTS + PP_SLOTS + PK_SLOTS
+
+
+def slot_position(slot_id):
+    """Position key for any slot spelling, or None if unrecognized.
+
+    'LW1'/'F1_LW'/'PP1_LW'/'PP1_F_LW' -> 'LW'; 'D3'/'D2_L'/'PP1_D1'
+    -> 'LD' (odd = left side), 'D4'/'PP1_D2' -> 'RD'; 'PK1_F1' -> 'F'
+    (generic forward); 'G1' -> 'G'."""
+    s = str(slot_id or "").strip().upper()
+    m = re.match(r"^(?:PP|PK)\d+_(?:F_)?(LW|C|RW)$", s)
+    if m:
+        return m.group(1)
+    m = re.match(r"^(?:PP|PK)\d+_F\d+$", s)
+    if m:
+        return "F"
+    m = re.match(r"^(?:PP|PK)\d+_D(?:(\d+)|_([LR]))$", s)
+    if m:
+        if m.group(2):
+            return "LD" if m.group(2) == "L" else "RD"
+        return "LD" if int(m.group(1)) % 2 else "RD"
+    m = re.match(r"^F\d+_(LW|C|RW)$", s)
+    if m:
+        return m.group(1)
+    m = re.match(r"^D\d+_([LR])$", s)
+    if m:
+        return "LD" if m.group(1) == "L" else "RD"
+    m = re.match(r"^(LW|C|RW)\d+$", s)
+    if m:
+        return m.group(1)
+    m = re.match(r"^D(\d+)$", s)
+    if m:
+        return "LD" if int(m.group(1)) % 2 else "RD"
+    if re.match(r"^G\d+$", s):
+        return "G"
+    if s in ("LW", "C", "RW", "LD", "RD", "D", "F", "G"):
+        return s
+    return None
+
+
+def _nested_slot(lineup, slot):
+    """Player for a canonical slot from the nested spelling, or None."""
+    try:
+        m = re.match(r"^(LW|C|RW)(\d)$", slot)
+        if m:
+            rows = lineup.get("Forwards") or lineup.get("forwards") or []
+            row = rows[int(m.group(2)) - 1]
+            return row[("LW", "C", "RW").index(m.group(1))]
+        m = re.match(r"^D(\d)$", slot)
+        if m:
+            rows = (lineup.get("Defense") or lineup.get("Defence")
+                    or lineup.get("defense") or [])
+            n = int(m.group(1))
+            return rows[(n - 1) // 2][(n - 1) % 2]
+        m = re.match(r"^G(\d)$", slot)
+        if m:
+            rows = lineup.get("Goalies") or lineup.get("goalies") or []
+            return rows[int(m.group(1)) - 1]
+        m = re.match(r"^(PP|PK)(\d)_(.+)$", slot)
+        if m:
+            unit = lineup.get(m.group(1) + m.group(2))
+            if not isinstance(unit, dict):
+                return None
+            fw = unit.get("Forwards") or []
+            df = unit.get("Defense") or unit.get("Defence") or []
+            tail = m.group(3)
+            if tail in ("LW", "C", "RW"):
+                return fw[("LW", "C", "RW").index(tail)]
+            if tail.startswith("F"):
+                return fw[int(tail[1:]) - 1]
+            if tail.startswith("D"):
+                return df[int(tail[1:]) - 1]
+    except Exception:
+        return None
+    return None
+
+
+def _sim_flat_key(slot):
+    """Sim-flat spelling of a canonical slot (None if identical)."""
+    m = re.match(r"^(LW|C|RW)(\d)$", slot)
+    if m:
+        return f"F{m.group(2)}_{m.group(1)}"
+    m = re.match(r"^D(\d)$", slot)
+    if m:
+        n = int(m.group(1))
+        return f"D{(n + 1) // 2}_{'L' if n % 2 else 'R'}"
+    m = re.match(r"^(PP\d)_(LW|C|RW)$", slot)
+    if m:
+        return f"{m.group(1)}_F_{m.group(2)}"
+    m = re.match(r"^((?:PP|PK)\d)_D(\d)$", slot)
+    if m:
+        return f"{m.group(1)}_D_{'L' if int(m.group(2)) % 2 else 'R'}"
+    return None
+
+
+def canonical_lineup_slots(lineup):
+    """{canonical slot: player} for any lineup spelling; {} if none."""
+    if not isinstance(lineup, dict) or not lineup:
+        return {}
+    out = {}
+    for slot in ALL_SLOTS:
+        player = None
+        flat = _sim_flat_key(slot)
+        if slot.startswith(("PP", "PK")):
+            # GameSim dressed the nested ST unit; editor flat keys
+            # (native + sim) agree with each other when nested absent.
+            candidates = (_nested_slot(lineup, slot),
+                          lineup.get(flat) if flat else None,
+                          lineup.get(slot))
+        else:
+            # Engines dressed sim-flat first, nested second; the
+            # native editor keys are display/load-back spelling.
+            candidates = (lineup.get(flat) if flat else None,
+                          _nested_slot(lineup, slot),
+                          lineup.get(slot))
+        for cand in candidates:
+            if cand is not None:
+                player = cand
+                break
+        if player is not None:
+            out[slot] = player
+    return out
+
+
+def _same_player(a, b):
+    if a is b:
+        return True
+    aid, bid = getattr(a, "id", None), getattr(b, "id", None)
+    return aid is not None and bid is not None and aid == bid
+
+
+def player_slot(player, lineup, situation=None):
+    """Canonical slot `player` occupies, or None.
+
+    situation 'PP'/'PK' prefers that unit's slot and falls back to
+    the ES slot (a topped-up ES skater on the PP still carries his
+    ES designation); 'ES' reads ES/goalie slots only; None reads ES
+    first, then PP, then PK."""
+    slots = canonical_lineup_slots(lineup)
+    if not slots or player is None:
+        return None
+    sit = str(situation or "").upper()
+    if sit == "PP":
+        order = PP_SLOTS + ES_SLOTS
+    elif sit == "PK":
+        order = PK_SLOTS + ES_SLOTS
+    elif sit == "ES":
+        order = ES_SLOTS
+    else:
+        order = ES_SLOTS + PP_SLOTS + PK_SLOTS
+    for slot in order:
+        occupant = slots.get(slot)
+        if occupant is not None and _same_player(occupant, player):
+            return slot
+    return None
+
+
+def oop_factor(player, lineup, situation=None):
+    """OOP performance multiplier from the player's designated slot.
+
+    1.0 when the player has no designated slot (auto-filled cover
+    with no designation is not penalized for a slot nobody gave
+    him) or is in his natural/secondary position."""
+    slot = player_slot(player, lineup, situation)
+    if slot is None:
+        return 1.0
+    pos = slot_position(slot)
+    if pos is None:
+        return 1.0
+    return performance_modifier(player, pos)
+
+
+def designated_goalie(lineup):
+    """The G1-designated player in any spelling, or None."""
+    return canonical_lineup_slots(lineup).get("G1")

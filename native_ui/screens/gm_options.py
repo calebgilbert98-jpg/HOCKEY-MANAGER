@@ -20,8 +20,8 @@ Sections (unchanged from mainline):
 from datetime import date
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox,
-    QFrame, QMessageBox, QSizePolicy, QInputDialog, QWidget,
+    QVBoxLayout, QLabel, QPushButton, QComboBox,
+    QFrame, QMessageBox, QSizePolicy, QInputDialog,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -83,16 +83,6 @@ class GMOptionsScreen(BaseScreen):
             ("Manager dashboard", "manager"),
             ("GM Relationships", "gm_relationships")]))
 
-        # Sections in two columns: a single left column of buttons
-        # over a bottom void read as an unfinished screen.
-        self._section_grid = QHBoxLayout()
-        self._section_grid.setSpacing(10)
-        self._section_cols = [QVBoxLayout(), QVBoxLayout()]
-        for _col in self._section_cols:
-            _col.setSpacing(10)
-            self._section_grid.addLayout(_col, 1)
-        self._layout.addLayout(self._section_grid)
-        self._section_idx = 0
         self._build_section("Player Management", [
             ("Player Shortlist", lambda: self._navigate_first(
                 ["shortlist"], fallback=self._shortlist_unavailable)),
@@ -115,20 +105,15 @@ class GMOptionsScreen(BaseScreen):
             ("Cap Era\u2026", self.league_office_cap_era),
         ])
         self._build_presentation_section()
-        # Own front-office content filling the rest: expiring
-        # deals to protect + room state (context panels, rebuilt
-        # in refresh so they never go stale).
-        self._panels_host = QWidget()
-        self._panels_lay = QVBoxLayout(self._panels_host)
-        self._panels_lay.setContentsMargins(0, 0, 0, 0)
-        self._layout.addWidget(self._panels_host, 1)
+
+        self._layout.addStretch()
 
     def _build_section(self, title, buttons):
         """Tile card with a heading and full-width action buttons."""
         card = QFrame()
         card.setObjectName("tile")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(6)
 
         head = QLabel(title.upper())
@@ -144,7 +129,7 @@ class GMOptionsScreen(BaseScreen):
                 f" background-color: {TOKENS['surface']}; color: {TOKENS['text']};"
                 f" border: 1px solid {TOKENS['border_strong']}; border-radius: 6px;"
                 " font-size: 14px; font-weight: 700;"
-                " padding: 6px 14px; text-align: left; }"
+                " padding: 10px 16px; text-align: left; }"
                 "QPushButton#action-btn:hover {"
                 f" background-color: {TOKENS['surface']}; border-color: {TOKENS['accent']}; }}"
                 "QPushButton#action-btn:pressed {"
@@ -155,9 +140,7 @@ class GMOptionsScreen(BaseScreen):
             # Keep a handle for adversarial / unit testing.
             self._nav_log.append((text, command))
 
-        col = self._section_cols[self._section_idx % 2]
-        self._section_idx += 1
-        col.addWidget(card)
+        self._layout.addWidget(card)
 
     def _build_presentation_section(self):
         """Game-presentation mode picker (Quick Sim / Ask Each Game / Watch)."""
@@ -194,9 +177,7 @@ class GMOptionsScreen(BaseScreen):
         note.setWordWrap(True)
         layout.addWidget(note)
 
-        self._section_cols[0].addWidget(card)
-        for _col in self._section_cols:
-            _col.addStretch()
+        self._layout.addWidget(card)
 
     def refresh(self):
         """Front-office brief: the live state behind the buttons --
@@ -206,19 +187,6 @@ class GMOptionsScreen(BaseScreen):
         if host is None:
             return
         clear_layout(host)
-        try:
-            from .base import (context_panels, empty_state_panels)
-            clear_layout(self._panels_lay)
-            # Text rows: people-rows carry a wide min-width that
-            # pushed this screen past the window edge.
-            panels = [(title, [(getattr(left, "full_name", left), right)
-                                for left, right in rows])
-                      for title, rows in context_panels(
-                          self.game, context="gm_options")]
-            self._panels_lay.addWidget(empty_state_panels(
-                self.game, "", panels=panels), 1)
-        except Exception:
-            pass
         team = self._user_team()
         if team is None:
             host.addWidget(soul_hero(
@@ -414,6 +382,19 @@ class GMOptionsScreen(BaseScreen):
         if league is None:
             modal.information(
                 self, "League Office", "No career league is loaded.")
+            return league
+        # Commissioner actions mutate league rules (scoring era, cap
+        # era, expansion, relocation): host/single-player only. An
+        # MP client editing its local copy desyncs from the host's
+        # authoritative state (and could promote the edited copy).
+        _app = self._app()
+        _gm = getattr(_app, "game_manager", None)
+        if (getattr(_app, "mp_client", None) is not None
+                or getattr(_gm, "mp_client", None) is not None):
+            modal.information(
+                self, "League Office",
+                "Commissioner actions are host-only in multiplayer.")
+            return None
         return league
 
     def league_office_expansion(self):
@@ -607,12 +588,23 @@ class GMOptionsScreen(BaseScreen):
             else:
                 salary = getattr(person, "salary", 750000)
                 years = getattr(person, "contract_years", 1)
+            _orig = {a: getattr(person, a, None)
+                     for a in ("salary", "contract_years")}
             try:
                 person.salary = salary
                 person.contract_years = years
             except Exception:
                 pass
-            accepted = self._offer_extension(person)
+            try:
+                accepted = self._offer_extension(person)
+            except Exception:
+                accepted = False
+            if not accepted:
+                for a, v in _orig.items():
+                    try:
+                        setattr(person, a, v)
+                    except Exception:
+                        pass
             results.append(
                 f"{self._person_name(person)}: "
                 f"{'Accepted' if accepted else 'Rejected'}")

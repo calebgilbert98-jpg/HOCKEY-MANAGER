@@ -68,12 +68,11 @@ Save files live in `saves/`. Settings are stored automatically.
 ## Status
 
 Actively developed native beta. Players are generated/fictional
-(real data only in cap/dead-cap/NTC tables). Editor/mod support:
-staff attribute editor, commissioner options, and **Game >
-Player Editor & CSV Import** (edit any roster/AHL/prospect/FA
-player; validate/preview/import teams.csv+players.csv, write a
-playable fictional 32-club template, export the live league to
-CSV, start a career from an import with rollback on failure).
+(real data only in cap/dead-cap/NTC tables). Mod support: commissioner options and **Game > CSV Roster
+Import** (validate/preview/import teams.csv+players.csv, write a
+playable fictional 32-club template, start a NEW career from an
+import with rollback on failure). No attribute editing anywhere:
+no player/staff editor and no live-league export/re-import.
 Roster data is fictional by default — see
 `ROSTER_SOURCE_OPTIONS.md` before importing a file from
 elsewhere. Goalie-pulling /

@@ -1845,6 +1845,9 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
             repeat = False  # stale pending talk from an earlier day
     if repeat:
         room = 0
+        # First talk is final: repeats cannot reroll the boost.
+        boost = int(pending.get("boost", 0) or 0)
+        outcome = pending.get("outcome", outcome)
         note = (f"{note} The room has heard enough for now -- "
                 f"no further lift.")
 
@@ -3398,6 +3401,19 @@ def detect_captaincy_crisis(team: Any,
     cap = captain_of(team)
     if cap is None or not roster:
         return None
+    # Cooldown: a captain whose crisis was resolved cannot re-arm
+    # for 45 days (resolution is one-shot, not a morale farm).
+    try:
+        _stamp = ensure_dressing_room_fields(team).get(
+            "captaincy_crisis_resolved") or {}
+        if str(_stamp.get("captain_id")) == str(_pid(cap)):
+            from datetime import date as _date
+            _when = _date.fromisoformat(str(_stamp.get("date")))
+            import reputation_system as _rs
+            if (_rs._now() - _when).days < 45:
+                return None
+    except Exception:
+        pass
     cap_inf = influence_of(cap)
     leaders = [p for p in roster
                if p is not cap and influence_of(p) >= 70]
@@ -3566,6 +3582,22 @@ def resolve_captaincy_crisis(team: Any, choice: str,
     else:
         return lines
 
+    # One-shot: clear the flag/detail and stamp the resolution so
+    # neither the UI nor the weekly tick can re-fire the same crisis
+    # (repeatable keep/challenge was a morale/leadership farm).
+    try:
+        _dr = ensure_dressing_room_fields(team)
+        _dr["captaincy_crisis"] = False
+        _dr["captaincy_crisis_detail"] = {}
+        _stamp_date = date_str
+        if not _stamp_date:
+            import reputation_system as _rs
+            _stamp_date = _rs._now().isoformat()
+        _dr["captaincy_crisis_resolved"] = {
+            "captain_id": _pid(cap), "date": _stamp_date,
+            "choice": choice}
+    except Exception:
+        pass
     _crisis_receipt(team, f"Captaincy crisis: {cname}", choice,
                     sorted(gained, key=lambda x: -x[1])[:4],
                     sorted(paid, key=lambda x: x[1])[:4],

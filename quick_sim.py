@@ -596,13 +596,57 @@ def resolve_game_lineup(team, context=None):
             pass
         lineup = _apply_coach_role_requests(team, lineup)
         return apply_play_hurt_management(team, lineup, context)
-    # Defensive: fill missing keys with best_lines
+    # Defensive: fill missing keys -- designated slots FIRST.
+    # A Lines-editor save carries native+sim-flat keys and no nested
+    # groups; filling nested from best_lines here made scrub/flatten
+    # sync every flat key FROM the coach's best, silently erasing
+    # the GM's designations (incl. OOP slots and G1) before the
+    # game.  Reconstruct nested from the canonical designated
+    # slots; best_lines only fills groups with no designation.
     keys = ['Forwards', 'Defense', 'Goalies']
     missing = [k for k in keys if k not in lineup]
     if missing:
-        base = best_lines(team)
-        for k in missing:
-            lineup[k] = base[k]
+        try:
+            from position_training import canonical_lineup_slots as _cls
+            _slots = _cls(lineup)
+        except Exception:
+            _slots = {}
+        if _slots:
+            if 'Forwards' in missing and any(
+                    f"{pos}{n}" in _slots for n in range(1, 5)
+                    for pos in ('LW', 'C', 'RW')):
+                lineup['Forwards'] = [
+                    [_slots.get(f"LW{n}"), _slots.get(f"C{n}"),
+                     _slots.get(f"RW{n}")] for n in range(1, 5)]
+            if 'Defense' in missing and any(
+                    f"D{n}" in _slots for n in range(1, 7)):
+                lineup['Defense'] = [
+                    [_slots.get(f"D{2 * n - 1}"), _slots.get(f"D{2 * n}")]
+                    for n in range(1, 4)]
+            if 'Goalies' in missing and ('G1' in _slots
+                                         or 'G2' in _slots):
+                lineup['Goalies'] = [_slots.get('G1'), _slots.get('G2')]
+            for _u in ('PP1', 'PP2'):
+                if _u not in lineup and any(
+                        k.startswith(_u + '_') for k in _slots):
+                    lineup[_u] = {
+                        'Forwards': [_slots.get(f"{_u}_{k}")
+                                     for k in ('LW', 'C', 'RW')],
+                        'Defense': [_slots.get(f"{_u}_D1"),
+                                    _slots.get(f"{_u}_D2")]}
+            for _u in ('PK1', 'PK2'):
+                if _u not in lineup and any(
+                        k.startswith(_u + '_') for k in _slots):
+                    lineup[_u] = {
+                        'Forwards': [_slots.get(f"{_u}_F1"),
+                                     _slots.get(f"{_u}_F2")],
+                        'Defense': [_slots.get(f"{_u}_D1"),
+                                    _slots.get(f"{_u}_D2")]}
+        missing = [k for k in keys if k not in lineup]
+        if missing:
+            base = best_lines(team)
+            for k in missing:
+                lineup[k] = base[k]
     # Stale-slot scrub (followup 2026-12-24): a stored lineup was
     # dressed all season however invalid it became (injured/traded/
     # demoted/duplicated slots). Valid slots keep order (GM law where

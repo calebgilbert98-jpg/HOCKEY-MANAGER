@@ -103,7 +103,7 @@ TIED_THIRD_VOLUME_MULT = 0.88   # tied, 3rd, >=10:00: mild caution
 # sqrt of this, so its PP lift is smaller by construction.
 # RE-ANCHOR 2026-12-24: PP% 16.7 pooled 328g post-deflation
 # (finishers -5 vs goalies -3); deepen 0.09->0.05 / 0.08->0.045.
-PP_CONTEST_MULT = 0.26  # 2026-12-29: season PP% 33 at 0.05, 29.3 at 0.12, 29.1 at 0.20 vs NHL 21.6 (structural residual)
+PP_CONTEST_MULT = 0.26  # 2026-12-29: season PP% 33 at 0.05, 29.3 at 0.12, 29.1 at 0.20 vs NHL 21.6 -- plateau = grading not binding; 2026-12-30 resolved via PP volume (simulation PP_SHOT_GATE_MULT 0.90->0.60, PP SOG/opp 2.54->1.76, PP 20.5%), contest unchanged so AdvGS sqrt share is untouched
 PP_CONTEST_MULT_5V3 = 0.14
 # PP scenario relief (Slice C): the man advantage is scheme relief
 # in the personal-ceiling sense -- seam passes and a moving goalie
@@ -294,7 +294,7 @@ SCORING_TARGET_GPG = 3.02
 # quick (0.89) 2.660/22.6/.915/24.2 -- quick PASS, watched still
 # under band and coarse form was the clearer low signal, so
 # GameSim 0.86 -> 0.89 for iter2 (elasticity measured ~0.5).
-GAMESIM_LEVEL_ANCHOR = 0.85  # 2026-12-29: isolated sweep 0.95->2.96 but season-form (full batch) 0.97->3.78 GPG/OT31.8/PP33; season form is production, anchor follows it
+GAMESIM_LEVEL_ANCHOR = 0.93  # 2026-12-30 hot-conversion confirm+tune: candE (BG 1.12/PP gate 0.613/OZ 0.279/anchor 0.97) season-form pooled 1536g (seeds 101/202+303/404 x384) GPG 3.128/SOG 30.2/PPO 2.88/PP 22.6%/PPG 0.650/SV .8998/OT 22.6 -- hot vs bulk 2.977/21.7/.902, NHL target 3.02; fresh seeds alone 3.184 (matches 3yr soak 3.16-3.27, so soak heat was this path). PP conv/SOG 12.4% ~NHL, heat is broad conversion -> anchor lever, PP gate untouched. Paired pooled: 0.945 -> 3.053/21.9/.9028 (still hot), 0.93 -> GPG 2.993/SOG 30.1/PPO 2.91/PP 22.0/PPG 0.639/SV .9044/OT 24.0 (OT rises as scoring falls, residual). Prior: 0.85->0.925 PP/SOG lane; 2026-12-29 0.97->3.78 at old PP volume. GameSim-only consumer, bulk/spatial/AdvGS untouched
 # 1.06 -> 1.10 (2026-12-24 OT-parity recal, see quick_sim knobs)
 ADVGS_LEVEL_ANCHOR = 1.29  # 2026-12-29 sweep n=128/cell: 1.06->2.38, 1.20->2.63, 1.35->3.24 GPG
 

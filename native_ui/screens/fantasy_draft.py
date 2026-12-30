@@ -70,19 +70,29 @@ def _user_league(game):
             or safe_call(lambda: getattr(game, "league", None), context="fantasy_draft/_user_league"))
 
 
-def _player_ovr(p):
+def _player_ovr(p, team=None):
+    """Scout-belief overall centre for the perceiving (user) club --
+    never the sealed true overall, fail-closed to the prior centre
+    (mirrors draft.py; the pool used to sort AND display true OVR).
+    Own drafted players read exact via is_own_player. The centre is
+    a sort/filter key; display uses _ovr_text's range."""
     try:
-        fn = getattr(p, "overall_rating", None)
-        if callable(fn):
-            v = fn()
-            if v:
-                return int(v)
-        v = getattr(p, "overall", None)
-        if v:
-            return int(v)
+        from scouting_profiles import belief_overall_fail_closed
+        return int(round(belief_overall_fail_closed(p, team=team)))
     except Exception:
         _logger.debug("suppressed exception", exc_info=True)
-    return 0
+        return 70
+
+
+def _ovr_text(p, team=None):
+    """Fogged OVR display: range around the belief centre, exact
+    only for own players / fog off (fog_display.ovr_estimate)."""
+    try:
+        from .fog_display import ovr_estimate
+        return ovr_estimate(p, team)[0]
+    except Exception:
+        _logger.debug("suppressed exception", exc_info=True)
+        return str(_player_ovr(p, team))
 
 
 def _clean_pos(p):
@@ -690,8 +700,16 @@ def make_fantasy_pick(game, player_id):
         _logger.debug("suppressed exception", exc_info=True)
     if player is None:
         return "that player is not available"
+    # Same hard cap/quota legality the AI pool filter enforces --
+    # user picks used to ignore both entirely.
     try:
-        ok = mgr.make_pick(player)
+        legal, why = mgr.pick_legality(cur.team, player)
+    except Exception:
+        legal, why = True, ""
+    if not legal:
+        return why
+    try:
+        ok = mgr.make_pick(player, enforce_legality=True)
     except Exception:
         return "pick failed"
     if not ok:
@@ -781,9 +799,15 @@ def auto_pick_user(game):
     cur = mgr.get_current_pick()
     if cur is None or not _same_team(cur.team, getattr(mgr, "user_team", None)):
         return "Not your pick."
-    queued = mgr.queue_players()
-    if queued:
-        return make_fantasy_pick(game, str(getattr(queued[0], "id", "")))
+    # Top queued LEGAL player (a queued target can become cap/quota
+    # illegal as the roster fills; auto-pick must not stall on him).
+    for qp in mgr.queue_players():
+        try:
+            legal, _why = mgr.pick_legality(cur.team, qp)
+        except Exception:
+            legal = True
+        if legal:
+            return make_fantasy_pick(game, str(getattr(qp, "id", "")))
     team = getattr(mgr, "user_team", None) or _user_team(game)
     recs = mgr.assistant_recommendations(team, 1) if team else []
     if not recs:
@@ -793,26 +817,15 @@ def auto_pick_user(game):
 
 
 def undo_last_user_pick(game):
-    """Tool undo: rewind to just before user's last pick, unassigning
-    that pick and every AI pick after it."""
+    """Tool undo: rewind to just before user's last pick. Bounded +
+    deterministic on the manager (undo_last_user_pick): AI picks
+    rewound are re-taken identically on redo, max UNDO_LIMIT such
+    undos per draft, free before any AI pick lands."""
     mgr, _ = _get_manager(game, create=False)
     if mgr is None: return "No active draft."
-    picks = mgr.draft_picks or []
-    idx = None
-    for i in range(min(mgr.current_pick, len(picks))-1, -1, -1):
-        if _same_team(picks[i].team, mgr.user_team) and picks[i].player:
-            idx = i; break
-    if idx is None: return "No user pick to undo."
-    for pk in picks[idx:mgr.current_pick]:
-        pl = pk.player
-        if pl is not None:
-            for attr in ("roster", "ahl_roster", "prospects"):
-                lst = getattr(pk.team, attr, None)
-                if isinstance(lst, list) and pl in lst: lst.remove(pl)
-            mgr._drafted_ids.discard(getattr(pl, "id", None))
-        pk.player = None
-    mgr.current_pick = idx
-    return ""
+    if getattr(mgr, "user_team", None) is None:
+        mgr.user_team = _user_team(game)
+    return mgr.undo_last_user_pick()
 
 
 def trade_pick_swap(game, target_overall):
@@ -838,12 +851,12 @@ def trade_pick_swap(game, target_overall):
     return ""
 
 
-def _pot_grade(pl):
-    """Age-capped perceived POT grade (never raw dealt grade: old
-    saves dealt A+ to scaled-down veterans)."""
+def _pot_grade(pl, team=None):
+    """Age-capped perceived POT grade for the perceiving club (never
+    raw dealt grade: old saves dealt A+ to scaled-down veterans)."""
     try:
         from scouting_profiles import perceived_potential_grade
-        return perceived_potential_grade(pl) or str(
+        return perceived_potential_grade(pl, team=team) or str(
             getattr(pl, "potential_grade", "") or "")
     except Exception:
         return str(getattr(pl, "potential_grade", "") or "")
@@ -870,14 +883,19 @@ def _pending_pool(game):
     return out
 
 
-def _pd_dict(pl, former_team="", season_year=0, salary_override=None):
+def _pd_dict(pl, former_team="", season_year=0, salary_override=None,
+             team=None):
+    """Pool/roster row dict. `overall` is the perceiving club's
+    belief centre (sort/filter key only); `ovr_text` is the fogged
+    display range. Neither is the sealed true overall."""
     ci = contract_info(pl, season_year, salary_override)
     return {"id": str(getattr(pl, "id", id(pl))),
             "name": getattr(pl, "full_name", "?"),
             "position": _clean_pos(pl),
             "age": int(getattr(pl, "age", 0) or 0),
-            "overall": _player_ovr(pl),
-            "potential_grade": _pot_grade(pl),
+            "overall": _player_ovr(pl, team),
+            "ovr_text": _ovr_text(pl, team),
+            "potential_grade": _pot_grade(pl, team),
             "salary": ci["salary"],
             "contract": ci["summary"], "contract_short": ci["short"],
             "contract_years": ci["years"],
@@ -889,6 +907,16 @@ def _pd_dict(pl, former_team="", season_year=0, salary_override=None):
             **identity_info(pl)}
 
 
+def _quotas40():
+    """40-round quotas from the manager's one source (was hardcoded
+    26/14/4 = 44 in the pending preview)."""
+    try:
+        from fantasy_draft import quotas_for_rounds
+        return quotas_for_rounds(40)
+    except Exception:
+        return {"F": 23, "D": 13, "G": 4}
+
+
 def pending_status(game):
     """Status-shaped dict for the pending (not begun) draft so the
     room tabs surface before Begin: pool preview, pre-queue,
@@ -897,14 +925,15 @@ def pending_status(game):
     gm = _resolve_gm(game)
     pool = _pending_pool(game)
     by_id = {str(getattr(pl, "id", id(pl))): (t, pl) for t, pl in pool}
-    ranked = sorted(pool, key=lambda tp: -_player_ovr(tp[1]))
+    team = _user_team(game)
+    ranked = sorted(pool, key=lambda tp: -_player_ovr(tp[1], team))
     _sy = season_year_of(game)
     # PD-05: full pool, not top-250 -- search/filters see everyone;
     # the Available tab caps rendered rows and reports the count.
-    available = [_pd_dict(pl, t, _sy) for t, pl in ranked]
+    available = [_pd_dict(pl, t, _sy, team=team) for t, pl in ranked]
     pre = [str(x) for x in
            (getattr(gm, "fantasy_prequeue_ids", None) or [])]
-    queue = [_pd_dict(by_id[i][1], by_id[i][0], _sy)
+    queue = [_pd_dict(by_id[i][1], by_id[i][0], _sy, team=team)
              for i in pre if i in by_id]
     # Assistant: best available per scarce group, with a why.
     assistant = []
@@ -924,13 +953,12 @@ def pending_status(game):
                      if str(getattr(pl, "id", id(pl))) not in seen_ids),
                     None)
         if pick:
-            d = _pd_dict(pick[1], pick[0], _sy)
+            d = _pd_dict(pick[1], pick[0], _sy, team=team)
             d["why"] = label + " — queue him before Begin"
             d["score"] = float(d["overall"])
             assistant.append(d)
     # Projected: your CURRENT roster in lines (what you would lose /
     # try to win back), quotas for the 40-round draft.
-    team = _user_team(game)
     roster = list(getattr(team, "roster", None) or []) if team else []
     def _grp(pl):
         pos = _clean_pos(pl)
@@ -939,31 +967,31 @@ def pending_status(game):
     for pl in roster:
         counts[_grp(pl)] += 1
     fwds = sorted((p for p in roster if _grp(p) == "F"),
-                  key=lambda p: -_player_ovr(p))
+                  key=lambda p: -_player_ovr(p, team))
     defs = sorted((p for p in roster if _grp(p) == "D"),
-                  key=lambda p: -_player_ovr(p))
+                  key=lambda p: -_player_ovr(p, team))
     goalies = sorted((p for p in roster if _grp(p) == "G"),
-                     key=lambda p: -_player_ovr(p))
+                     key=lambda p: -_player_ovr(p, team))
     lines = {}
     for i in range(4):
-        lines[f"F{i + 1}"] = [_pd_dict(p, season_year=_sy) for p in fwds[i * 3:i * 3 + 3]]
+        lines[f"F{i + 1}"] = [_pd_dict(p, season_year=_sy, team=team) for p in fwds[i * 3:i * 3 + 3]]
     for i in range(3):
-        lines[f"D{i + 1}"] = [_pd_dict(p, season_year=_sy) for p in defs[i * 2:i * 2 + 2]]
-    lines["G"] = [_pd_dict(p, season_year=_sy) for p in goalies[:2]]
-    lines["PP1"] = [_pd_dict(p, season_year=_sy) for p in (fwds[:3] + defs[:2])]
-    lines["PP2"] = [_pd_dict(p, season_year=_sy) for p in (fwds[3:6] + defs[2:4])]
-    lines["PK1"] = [_pd_dict(p, season_year=_sy) for p in (fwds[6:8] + defs[:2])]
-    lines["PK2"] = [_pd_dict(p, season_year=_sy) for p in (fwds[8:10] + defs[2:4])]
+        lines[f"D{i + 1}"] = [_pd_dict(p, season_year=_sy, team=team) for p in defs[i * 2:i * 2 + 2]]
+    lines["G"] = [_pd_dict(p, season_year=_sy, team=team) for p in goalies[:2]]
+    lines["PP1"] = [_pd_dict(p, season_year=_sy, team=team) for p in (fwds[:3] + defs[:2])]
+    lines["PP2"] = [_pd_dict(p, season_year=_sy, team=team) for p in (fwds[3:6] + defs[2:4])]
+    lines["PK1"] = [_pd_dict(p, season_year=_sy, team=team) for p in (fwds[6:8] + defs[:2])]
+    lines["PK2"] = [_pd_dict(p, season_year=_sy, team=team) for p in (fwds[8:10] + defs[2:4])]
     committed = sum(_pd_dict(p)["salary"] for p in roster)
     projected = {
         "team": getattr(team, "team_name", "?") if team else "?",
-        "counts": counts, "quotas": {"F": 26, "D": 14, "G": 4},
+        "counts": counts, "quotas": _quotas40(),
         "committed": committed,
         "cap": int(getattr(team, "salary_cap", 0) or 104_000_000),
         "floor_payroll": committed, "floor": 0,
         "picks": 0, "lines": lines,
-        "extras": [_pd_dict(p, season_year=_sy) for p in fwds[12:] + defs[6:]],
-        "roster": [_pd_dict(p, season_year=_sy) for p in roster],
+        "extras": [_pd_dict(p, season_year=_sy, team=team) for p in fwds[12:] + defs[6:]],
+        "roster": [_pd_dict(p, season_year=_sy, team=team) for p in roster],
     }
     _league = getattr(gm, "league", None)
     _clubs = [str(getattr(t, "team_name", "") or "")
@@ -974,7 +1002,7 @@ def pending_status(game):
             "picks_made": 0, "total_picks": 40 * max(1, len(_clubs)),
             "clubs": [c for c in _clubs if c],
             "needs": {"counts": {"F": 0, "D": 0, "G": 0},
-                      "quotas": {"F": 26, "D": 14, "G": 4},
+                      "quotas": _quotas40(),
                       "committed": 0,
                       "cap": projected["cap"]},
             "available": available, "available_count": len(pool),
@@ -1022,6 +1050,8 @@ def get_fantasy_status(game):
             "picks_made": safe_call(lambda: int(
                 getattr(mgr, "current_pick", 0) or 0), 0, context="fantasy_draft/get_fantasy_status"),
             "user_team": uname,
+            "undo_count": int(getattr(mgr, "undo_count", 0) or 0),
+            "undo_limit": int(getattr(mgr, "UNDO_LIMIT", 3) or 3),
         }
         if cur is not None and not complete:
             cteam = getattr(cur, "team", None)
@@ -1046,10 +1076,10 @@ def get_fantasy_status(game):
         try:
             avail = mgr.get_available_players() or []
             _sy = season_year_of(game)
-            scored = sorted(avail, key=lambda p: -_player_ovr(p))
+            scored = sorted(avail, key=lambda p: -_player_ovr(p, user_team))
             players = []
             for p in scored:
-                d = _pd_dict(p, season_year=_sy)
+                d = _pd_dict(p, season_year=_sy, team=user_team)
                 d["height"] = getattr(p, "height", "") or ""
                 d["weight"] = getattr(p, "weight", "") or ""
                 players.append(d)
@@ -1073,7 +1103,8 @@ def get_fantasy_status(game):
                         getattr(pk, "team", None), "team_name", "?"), "?", context="fantasy_draft/get_fantasy_status"),
                     "player": safe_call(lambda: getattr(pl, "full_name", "?"),
                                     "?", context="fantasy_draft/get_fantasy_status"),
-                    "ovr": _player_ovr(pl),
+                    "ovr": _player_ovr(pl, user_team),
+                    "ovr_text": _ovr_text(pl, user_team),
                 })
             status["recent_picks"] = recent
             # User team's haul so far.
@@ -1082,13 +1113,14 @@ def get_fantasy_status(game):
                     getattr(pk, "overall_pick", 0) or 0), 0, context="fantasy_draft/get_fantasy_status"),
                 "player": safe_call(lambda: getattr(pk.player, "full_name",
                                                 "?"), "?", context="fantasy_draft/get_fantasy_status"),
-                "ovr": _player_ovr(pk.player),
+                "ovr": _player_ovr(pk.player, user_team),
+                "ovr_text": _ovr_text(pk.player, user_team),
                 "id": str(getattr(pk.player, "id", id(pk.player))),
                 "position": _clean_pos(pk.player),
                 "age": int(getattr(pk.player, "age", 0) or 0),
-                "potential_grade": _pot_grade(pk.player),
+                "potential_grade": _pot_grade(pk.player, user_team),
                 "salary": int(mgr._aav(pk.player)) if hasattr(mgr, "_aav") else 0,
-                **{k: _pd_dict(pk.player, season_year=season_year_of(game))[k]
+                **{k: _pd_dict(pk.player, season_year=season_year_of(game), team=user_team)[k]
                    for k in ("contract", "contract_short", "archetype",
                              "personality", "ambition")},
             } for pk in done
@@ -1102,7 +1134,7 @@ def get_fantasy_status(game):
         try:
             def _pd(pl):
                 return _pd_dict(
-                    pl, season_year=season_year_of(game),
+                    pl, season_year=season_year_of(game), team=user_team,
                     salary_override=(int(mgr._aav(pl))
                                      if hasattr(mgr, "_aav") else None))
             status["queue"] = [_pd(pl) for pl in mgr.queue_players()]
@@ -1123,7 +1155,8 @@ def get_fantasy_status(game):
                 "team": getattr(getattr(pk, "team", None), "team_name", "?"),
                 "player": getattr(pk.player, "full_name", "?") if getattr(pk, "player", None) else "",
                 "position": _clean_pos(pk.player) if getattr(pk, "player", None) else "",
-                "ovr": _player_ovr(pk.player) if getattr(pk, "player", None) else 0,
+                "ovr": _player_ovr(pk.player, user_team) if getattr(pk, "player", None) else 0,
+                "ovr_text": _ovr_text(pk.player, user_team) if getattr(pk, "player", None) else "",
                 "is_user": _same_team(pk.team, user_team),
                 "is_current": int(getattr(pk, "overall_pick", 0) or 0) == mgr.current_pick + 1,
             } for pk in picks_all]
@@ -1132,7 +1165,8 @@ def get_fantasy_status(game):
                 "round": int(getattr(pk, "round_num", 0) or 0),
                 "team": getattr(getattr(pk, "team", None), "team_name", "?"),
                 "player": getattr(pk.player, "full_name", "?") if getattr(pk, "player", None) else "",
-                "ovr": _player_ovr(pk.player) if getattr(pk, "player", None) else 0,
+                "ovr": _player_ovr(pk.player, user_team) if getattr(pk, "player", None) else 0,
+                "ovr_text": _ovr_text(pk.player, user_team) if getattr(pk, "player", None) else "",
             } for pk in picks_all if getattr(pk, "player", None) is not None]
             mine_pl = [pk.player for pk in picks_all
                        if getattr(pk, "player", None) is not None
@@ -1263,8 +1297,9 @@ def player_card_data(game, player_id):
         "id": str(getattr(pl, "id", id(pl))),
         "name": getattr(pl, "full_name", "?"),
         "position": _clean_pos(pl), "age": int(getattr(pl, "age", 0) or 0),
-        "overall": _player_ovr(pl),
-        "potential_grade": _pot_grade(pl) or "—",
+        "overall": _player_ovr(pl, user_team),
+        "ovr_text": _ovr_text(pl, user_team),
+        "potential_grade": _pot_grade(pl, user_team) or "—",
         "salary": _ci["salary"],
         "contract": _ci["summary"], "contract_short": _ci["short"],
         "contract_years": _ci["years"],
@@ -1590,6 +1625,10 @@ class FantasyDraftScreen(BaseScreen):
         self._btn_auto.clicked.connect(self._on_auto)
         cl.addWidget(self._btn_auto)
         self._btn_undo = QPushButton("Undo Pick")
+        self._btn_undo.setToolTip(
+            "Take back your last pick. Free before AI picks land; "
+            "after that AI picks replay identically (no reroll), "
+            "max 3 such undos per draft.")
         self._btn_undo.clicked.connect(self._on_undo)
         cl.addWidget(self._btn_undo)
         self._btn_leave = QPushButton("Leave")
@@ -2313,7 +2352,7 @@ class FantasyDraftScreen(BaseScreen):
                 or p.get("position") in positions]
         rows = sorted(rows, key=lambda p: -(p.get("overall") or 0))[:n]
         return [(f"{p.get('name')} ({p.get('position')})",
-                 f"{p.get('overall')} OVR · "
+                 f"{p.get('ovr_text') or p.get('overall')} OVR · "
                  f"{FantasyDraftScreen._fmt_m(p.get('salary'))}")
                 for p in rows] or [("Pool is empty", "")]
 
@@ -2352,7 +2391,7 @@ class FantasyDraftScreen(BaseScreen):
                        default=None)
             rows.append((label, str(len(pool))))
             rows.append((f"Best {g} remaining",
-                         f"{best.get('name')} {best.get('overall')} OVR"
+                         f"{best.get('name')} {best.get('ovr_text') or best.get('overall')} OVR"
                          if best else "—"))
         return rows
 
@@ -2386,7 +2425,7 @@ class FantasyDraftScreen(BaseScreen):
         for p in (st.get("assistant") or [])[:6]:
             why = p.get("why") or ""
             rows.append((f"{p.get('name')} ({p.get('position')})",
-                         f"{p.get('overall')} OVR"
+                         f"{p.get('ovr_text') or p.get('overall')} OVR"
                          + (f" · {why}" if why else "")))
         return rows or self._pool_top(st, 6)
 
@@ -2542,6 +2581,7 @@ class FantasyDraftScreen(BaseScreen):
         for p in mine:
             d = dict(p)
             d.update({"name": p.get("player"), "overall": p.get("ovr"),
+                      "ovr_text": p.get("ovr_text"),
                       "contract_short": p.get("contract") or
                       _fmt_salary(p.get("salary"))})
             frame = self._people_row(d)
@@ -2582,6 +2622,7 @@ class FantasyDraftScreen(BaseScreen):
         for p in recent:
             d = dict(p)
             d.update({"name": p.get("player"), "overall": p.get("ovr"),
+                      "ovr_text": p.get("ovr_text"),
                       "former_team": p.get("team") or ""})
             frame = draft_people_row(d, team_name=p.get("team") or "",
                                      badge=f"#{p.get('overall')}")
@@ -2787,7 +2828,7 @@ class FantasyDraftScreen(BaseScreen):
                 _pr.addWidget(nm, 1)
                 # Pos+OVR as one compact label: a pos pill + OVR
                 # ate ~72px and starved the name at card width.
-                ov = QLabel(f"{c['position']} {c['ovr']}")
+                ov = QLabel(f"{c['position']} {c.get('ovr_text') or c['ovr']}")
                 style_text(ov, "muted", 12, 800)
                 _pr.addWidget(ov)
                 v.addLayout(_pr)
@@ -2803,7 +2844,7 @@ class FantasyDraftScreen(BaseScreen):
                 nm.setMinimumHeight(28)
                 v.addWidget(nm)
             nm.setToolTip(f"#{c['overall']} {c['team']}"
-                          + (f" — {c['player']} ({c['position']} {c['ovr']} OVR)"
+                          + (f" — {c['player']} ({c['position']} {c.get('ovr_text') or c['ovr']} OVR)"
                              if c["player"] else ""))
             card.setFixedHeight(BOARD_CARD_H)
             card.setMinimumWidth(0)
@@ -2840,9 +2881,9 @@ class FantasyDraftScreen(BaseScreen):
             return
         r=rosters[0]
         def fmt(pl):
-            return "—" if not pl else f"{pl.get('name')} <span style='color:#8b95ab;'>({pl.get('position')} {int(pl.get('overall') or 0)})</span>"
+            return "—" if not pl else f"{pl.get('name')} <span style='color:#8b95ab;'>({pl.get('position')} {pl.get('ovr_text') or int(pl.get('overall') or 0)})</span>"
         def plain(pl):
-            return "—" if not pl else f"{pl.get('name')} ({pl.get('position')} {int(pl.get('overall') or 0)})"
+            return "—" if not pl else f"{pl.get('name')} ({pl.get('position')} {pl.get('ovr_text') or int(pl.get('overall') or 0)})"
         c=r.get("counts") or {}; q=r.get("quotas") or {}
         head = self._player_row(
             f"{r.get('team')} — {r.get('picks')} picks",
@@ -2895,7 +2936,7 @@ class FantasyDraftScreen(BaseScreen):
                 ch.addWidget(nm, 1)
                 _ov = int(pl.get("overall") or 0)
                 _bg, _fg = ovr_pill(_ov)
-                _op = pill_label(str(_ov), _bg, _fg)
+                _op = pill_label(str(pl.get("ovr_text") or _ov), _bg, _fg)
                 _op.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
                 ch.addWidget(_op)
                 chip.setToolTip(plain(pl))
@@ -2984,7 +3025,7 @@ class FantasyDraftScreen(BaseScreen):
         nm.setWordWrap(False); nm.setMinimumWidth(0)
         nm.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         row2.addWidget(nm, 1)
-        for val, lab in ((str(c["overall"]), "OVR"), (str(c["potential_grade"]), "POT"),
+        for val, lab in ((str(c.get("ovr_text") or c["overall"]), "OVR"), (str(c["potential_grade"]), "POT"),
                          (_fmt_salary(c["salary"]), "SALARY"), (str(c["age"]), "AGE")):
             box = QVBoxLayout(); box.setSpacing(0)
             vv = QLabel(val); style_text(vv, None, 16 if lab == "OVR" else 13.5, "bold")
@@ -3039,7 +3080,7 @@ class FantasyDraftScreen(BaseScreen):
                 p = self._known[ids[0]]
                 self._compare_list.addWidget(self._player_row(
                     p.get("name"), f"{p.get('position')} · Age {p.get('age')}",
-                    p.get("overall"), _fmt_salary(p.get("salary")), pid=p.get("id")))
+                    p.get("ovr_text") or p.get("overall"), _fmt_salary(p.get("salary")), pid=p.get("id")))
             return
         cards = [player_card_data(self.game, i) for i in ids]
         cards = [c for c in cards if c]
@@ -3223,7 +3264,7 @@ class FantasyDraftScreen(BaseScreen):
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(14, 10, 14, 10); lay.setSpacing(5)
         head = QLabel(f"{card['name']}  ·  {card['position']}  ·  "
-                      f"{card['overall']} OVR  ·  POT {card['potential_grade']}")
+                      f"{card.get('ovr_text') or card['overall']} OVR  ·  POT {card['potential_grade']}")
         style_text(head, None, 19, "bold"); lay.addWidget(head)
         sub = QLabel(f"Age {card['age']} · formerly "
                      f"{card['former_team'] or '—'}"

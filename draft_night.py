@@ -617,6 +617,38 @@ def mark_draft_conducted(league, draft_year):
 # continues the exact same draft rather than a lookalike.
 # ---------------------------------------------------------------------------
 
+def _serialize_session_rng(state):
+    """Journal form of a session RNG state (dict), or None."""
+    if state is None:
+        return None
+    try:
+        from rng_state import restore_rng_state, serialize_rng_state
+        rng = random.Random()
+        if restore_rng_state(rng, state):
+            return serialize_rng_state(rng)
+    except Exception:
+        pass
+    return None
+
+
+def _deserialize_session_rng(state):
+    """In-memory getstate() tuple from a journal dict/tuple, or None.
+
+    A damaged state returns None (callers fall back to a deterministic
+    per-pick seed) rather than a half-valid stream.
+    """
+    if state is None:
+        return None
+    try:
+        from rng_state import restore_rng_state
+        rng = random.Random()
+        if restore_rng_state(rng, state):
+            return rng.getstate()
+    except Exception:
+        pass
+    return None
+
+
 class EntryDraftSession:
     """League-owned journal of an in-progress entry-draft war room."""
 
@@ -946,7 +978,10 @@ class EntryDraftSession:
             'picks': [dict(p) for p in self.picks],
             'boards': {str(k): list(v)
                        for k, v in (self.boards or {}).items()},
-            'rng_state': self.rng_state,
+            # Dict form (rng_state.serialize_rng_state): plain-data
+            # safe in every save codec; from_dict also accepts the
+            # legacy raw getstate() tuple older journals carry.
+            'rng_state': _serialize_session_rng(self.rng_state),
             'completed': bool(self.completed),
         }
 
@@ -978,7 +1013,7 @@ class EntryDraftSession:
         boards = d.get('boards') or {}
         s.boards = {str(k): list(v) for k, v in boards.items()
                     if isinstance(v, (list, tuple))}
-        s.rng_state = d.get('rng_state')
+        s.rng_state = _deserialize_session_rng(d.get('rng_state'))
         s.completed = bool(d.get('completed', False))
         return s
 

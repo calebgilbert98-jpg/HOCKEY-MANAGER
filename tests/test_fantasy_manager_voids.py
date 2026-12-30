@@ -124,7 +124,10 @@ def test_fantasy_sparse_and_no_match_states(app):
     scr = FantasyDraftScreen(game, _mw(game))
     scr.resize(1600, 950); scr.show(); scr.refresh()
     st = pending_status(game)
-    assert st["clubs"] and st["needs"]["quotas"]["F"] == 26
+    # Quotas from the manager formula (23/13/4, sum = 40 rounds);
+    # the pending preview used to hardcode 26/14/4 = 44.
+    from fantasy_draft import quotas_for_rounds
+    assert st["clubs"] and st["needs"]["quotas"] == quotas_for_rounds(40)
     assert st["total_picks"] == 40 * len(st["clubs"])
     scr._search.setText("zzzz-no-such-player")
     scr._render_available(st, False)

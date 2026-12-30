@@ -2790,8 +2790,8 @@ def generate_opposition_report(opponent, standings: dict) -> dict:
 
     strengths, weaknesses = [], []
     facets = [("Attack", offense, "their forwards finish chances clinically"),
-              ("Defense", defense, "they defend the slot very well"),
-              ("Physicality", physical, "they outhit and wear teams down"),
+              ("Slot defence", defense, "they defend the slot very well"),
+              ("Checking/strength", physical, "they outhit and wear teams down"),
               ("Skating", skating, "their transition game is dangerous"),
               ("Goaltending", goaltending, "their goalie steals games")]
     for name, val, desc in sorted(facets, key=lambda f: f[1], reverse=True)[:2]:

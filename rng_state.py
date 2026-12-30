@@ -24,6 +24,15 @@ Contract after this module:
   (hashlib, never ``hash()``) or ``preserve_global()`` around legacy
   code that seeds the global module for its own determinism.
 
+Per-event/private-stream exceptions to the single global stream
+(watched spatial game, draft-session AI picks, salary-cap growth,
+draft-day trade-up calls) are seeded/persisted deterministically --
+see event_seed/serialize_rng_state -- so none of them entropy-rerolls
+on reload or shifts when the global stream is burned. The remaining
+global-stream consumers (bulk games, trades, injuries) reproduce on
+reload+same action but are burn-sensitive by design: any intervening
+draw is a different trajectory, exactly as a different decision is.
+
 Bounded exceptions (documented, cosmetic): uuid4 message/story ids,
 wall-clock timestamps in save metadata, ``date.today()`` fallbacks in
 UI-adjacent code. None branch the simulation trajectory.
@@ -36,6 +45,8 @@ import secrets
 __all__ = [
     "stable_seed", "new_career_seed", "seed_global",
     "serialize_global_state", "restore_global_state",
+    "serialize_rng_state", "restore_rng_state",
+    "event_seed", "event_rng",
     "derive_seed_from_save", "preserve_global", "scout_key",
 ]
 
@@ -60,30 +71,77 @@ def seed_global(seed) -> int:
     return seed
 
 
-def serialize_global_state():
-    """JSON/PDSS-safe snapshot of the global stream position."""
-    version, internal, gauss_next = random.getstate()
+def serialize_rng_state(rng=None):
+    """JSON/PDSS-safe snapshot of a Random stream position.
+
+    ``rng=None`` snapshots the global career stream. Private streams
+    (draft session, salary cap) persist through this same dict form so
+    a reload resumes them exactly instead of entropy-reseeding.
+    """
+    version, internal, gauss_next = (rng or random).getstate()
     return {"version": int(version),
             "internal": [int(x) for x in internal],
             "gauss_next": gauss_next}
 
 
-def restore_global_state(state) -> bool:
-    """Restore a serialize_global_state() snapshot. False if malformed."""
+def serialize_global_state():
+    """JSON/PDSS-safe snapshot of the global stream position."""
+    return serialize_rng_state()
+
+
+def restore_rng_state(rng, state) -> bool:
+    """Restore a serialize_rng_state() snapshot into ``rng``.
+
+    Also accepts the legacy raw ``getstate()`` tuple/list form older
+    draft journals carry. False if malformed (caller falls back to a
+    deterministic seed, never entropy). ``rng=None`` = global stream.
+    """
     try:
-        if not isinstance(state, dict):
+        if isinstance(state, dict):
+            internal = tuple(int(x) for x in state["internal"])
+            version = int(state.get("version", 3))
+            gauss_next = state.get("gauss_next")
+        elif isinstance(state, (tuple, list)) and len(state) == 3:
+            version = int(state[0])
+            internal = tuple(int(x) for x in state[1])
+            gauss_next = state[2]
+        else:
             return False
-        internal = tuple(int(x) for x in state["internal"])
         if len(internal) != 625:
             return False
-        gauss_next = state.get("gauss_next")
         if gauss_next is not None:
             gauss_next = float(gauss_next)
-        random.setstate((int(state.get("version", 3)), internal,
-                         gauss_next))
+        (rng or random).setstate((version, internal, gauss_next))
         return True
     except Exception:
         return False
+
+
+def restore_global_state(state) -> bool:
+    """Restore a serialize_global_state() snapshot. False if malformed."""
+    return restore_rng_state(None, state)
+
+
+def event_seed(career_seed, *parts) -> int:
+    """Deterministic per-event seed: reload- and stream-burn-proof.
+
+    Keyed by the career seed plus the event's stable identity (date,
+    teams, pick number...), so reloading and repeating the same event
+    reproduces it exactly, and burning global-stream draws on
+    throwaway actions beforehand cannot reroll it. A genuinely
+    different event (different identity parts) gets a different seed.
+    Without a career seed (legacy/headless), draw from the global
+    career stream instead: its position is persisted in saves, so
+    reload+repeat still reproduces, though burning can shift it.
+    """
+    if career_seed is None:
+        return random.getrandbits(63)
+    return stable_seed("puck-dynasty-event", career_seed, *parts)
+
+
+def event_rng(career_seed, *parts):
+    """A private Random for one event; see event_seed."""
+    return random.Random(event_seed(career_seed, *parts))
 
 
 def derive_seed_from_save(save_data) -> int:

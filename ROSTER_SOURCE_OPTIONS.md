@@ -8,7 +8,7 @@ a proper license/permission check before release.
 
 ## What exists today (pipeline, beta10)
 
-Game > Player Editor & CSV Import, backed by headless
+Game > CSV Roster Import, backed by headless
 `csv_roster_importer.py`:
 
 1. **Write starter templates** — format example (fictional rows).
@@ -16,16 +16,14 @@ Game > Player Editor & CSV Import, backed by headless
    league, 23-man roster + 12 AHL + 5 prospects per club and a
    64-man free-agent pool, tiered ratings/salaries, NHL-shaped
    ages/handedness/contract years. Validate →
-   Import → start career as-is, or edit first.
-3. **Export current league to CSV** — roster/AHL/prospects buckets
-   + free agents, attributes halved to the CSV ~50 scale.
-4. **Validate** — plain-language errors (block import) and warnings
+   Import → start career as-is.
+3. **Validate** — plain-language errors (block import) and warnings
    (thin rosters, payroll over $104M cap / under $78M floor, unknown
    team → free agent, duplicate jerseys, off-scale attributes…),
    every message with file + row number.
-5. **Import league** — preview counts by bucket; running career
+4. **Import league** — preview counts by bucket; running career
    untouched. Files with validation errors are refused headless too.
-6. **Start career with imported league** — new-game setup on the
+5. **Start career with imported league** — new-game setup on the
    import; if setup fails, the previous career is restored whole
    (full state snapshot, not just league/team pointers).
 

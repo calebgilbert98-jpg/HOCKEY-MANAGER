@@ -697,7 +697,11 @@ def assign_player(league, team, player, route: str, current_date: date,
             pass
     elif route == "ahl":
         was_nhl = player in (getattr(team, "roster", []) or [])
-        if was_nhl and _needs_waivers(player) and actor == "ai":
+        # No actor carve-out: a user/manual assignment of a
+        # waiver-eligible NHL player to the AHL must clear the wire
+        # exactly like an AI one (the actor=="ai" condition was a
+        # quiet-demotion bypass for any non-AI caller).
+        if was_nhl and _needs_waivers(player):
             return False, "he must clear waivers to be assigned"
         _move_lists(team, player, "ahl_roster")
         if was_nhl:

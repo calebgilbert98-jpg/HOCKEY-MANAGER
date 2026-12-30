@@ -363,6 +363,166 @@ def apply_deposition(team: Any, old: Any, new: Any, tier: str,
 
 
 # ---------------------------------------------------------------------------
+# Voluntary letter changes by a GM (the shared engine path)
+# ---------------------------------------------------------------------------
+# Letters carry real weight (hierarchy +8/+4, fan-favourite and
+# reputation terms, offseason leadership growth for whoever wears the
+# letter when the growth pass runs), and apply_deposition above prices
+# deposing an established captain -- but the pickers used to overwrite
+# captaincy directly, so letters could be swapped every day for free:
+# no fallout, no tenure reset, rotate the C onto a young star the night
+# before the growth pass. Every voluntary pick now goes through
+# apply_letter_change: preseason tinkering before the season starts
+# (and before any captain is established) stays free; once the season
+# is under way a change stamps team._captaincy_last_change (persisted
+# in saves), the next voluntary change is blocked for
+# LETTER_CHANGE_COOLDOWN_DAYS, a deposed captain takes the deposition
+# fallout, and anyone losing a letter loses its tenure.
+
+LETTER_CHANGE_COOLDOWN_DAYS = 30
+
+
+def _as_date(value: Any):
+    try:
+        from datetime import date as _d, datetime as _dt
+        if isinstance(value, _dt):
+            return value.date()
+        if isinstance(value, _d):
+            return value
+        if value:
+            return _d.fromisoformat(str(value)[:10])
+    except Exception:
+        pass
+    return None
+
+
+def current_letters(team: Any) -> Tuple[Optional[Any], List[Any]]:
+    """(captain, [alternates]) as currently worn on the roster."""
+    roster = list(getattr(team, "roster", None) or [])
+    caps = [p for p in roster if getattr(p, "captaincy", "") == "C"]
+    alts = [p for p in roster if getattr(p, "captaincy", "") == "A"]
+    return (caps[0] if caps else None), alts
+
+
+def letter_change_error(team: Any, new_captain: Any,
+                        new_alternates: List[Any], today: Any,
+                        season_started: bool = False) -> Optional[str]:
+    """Why this voluntary letter change is blocked, or None if allowed.
+
+    Pure check (no mutation) so pickers can validate before saving.
+    Identical letters, a first-ever assignment, and preseason
+    tinkering with no established captain are always allowed.
+    """
+    old_c, old_alts = current_letters(team)
+    if old_c is new_captain and {id(p) for p in old_alts} == \
+            {id(p) for p in (new_alternates or [])}:
+        return None
+    if old_c is None and not old_alts:
+        return None
+    stamp = _as_date(getattr(team, "_captaincy_last_change", None))
+    if stamp is None and not season_started and \
+            not (old_c is not None and is_established_captain(old_c)):
+        return None
+    today_d = _as_date(today)
+    if stamp is not None and today_d is not None:
+        waited = (today_d - stamp).days
+        if waited < LETTER_CHANGE_COOLDOWN_DAYS:
+            return (
+                "The letters were just changed -- the room needs "
+                f"stability. You can change them again in "
+                f"{LETTER_CHANGE_COOLDOWN_DAYS - waited} day(s) "
+                f"({LETTER_CHANGE_COOLDOWN_DAYS}-day cooldown between "
+                "voluntary letter changes).")
+    return None
+
+
+def apply_letter_change(team: Any, new_captain: Any,
+                        new_alternates: List[Any], today: Any = None,
+                        league: Any = None,
+                        season_started: bool = False,
+                        talked: bool = False,
+                        rng: Any = random) -> Dict[str, Any]:
+    """Write a GM's voluntary 1C+2A pick with cooldown + consequences.
+
+    Raises ValueError when the cooldown blocks the change (letters
+    untouched). Returns {changed, tier, lines, news}. The deposition
+    tier is rolled here from assess_deposition -- never taken from a
+    client payload.
+    """
+    new_alternates = list(new_alternates or [])
+    err = letter_change_error(team, new_captain, new_alternates, today,
+                              season_started=season_started)
+    if err:
+        raise ValueError(err)
+    old_c, old_alts = current_letters(team)
+    if old_c is new_captain and {id(p) for p in old_alts} == \
+            {id(p) for p in new_alternates}:
+        return {"changed": False, "tier": None, "lines": [], "news": []}
+    today_d = _as_date(today)
+    stamp = _as_date(getattr(team, "_captaincy_last_change", None))
+    # Free window: first assignment, or preseason tinkering before a
+    # captain is established. Everything else is a real change: it
+    # stamps (starting the cooldown) and prices the fallout.
+    free = (old_c is None and not old_alts and not season_started) or (
+        stamp is None and not season_started
+        and not (old_c is not None and is_established_captain(old_c)))
+    report: Dict[str, Any] = {"changed": True, "tier": None,
+                              "lines": [], "news": []}
+    deposed = old_c is not None and old_c is not new_captain
+    if deposed and not free:
+        info = assess_deposition(old_c, new_captain, team, league)
+        tier = roll_tier(info["acceptance"], rng)
+        compromise = any(p is old_c for p in new_alternates)
+        dep = apply_deposition(
+            team, old_c, new_captain, tier, talked=talked,
+            date_str=today_d.isoformat() if today_d else "",
+            compromise_alternate=compromise)
+        report["tier"] = dep.get("tier")
+        report["lines"].extend(dep.get("lines") or [])
+        report["news"].extend(dep.get("news") or [])
+    # Alternates losing the A feel it too (smaller than a deposition).
+    if not free:
+        for p in old_alts:
+            if p is new_captain or any(p is q for q in new_alternates):
+                continue
+            _bump(p, "morale", -3)
+            _bump(p, "happiness", -5)
+            report["lines"].append(
+                f"{_name(p)} lost the 'A' -- he noticed.")
+    # Write the letters (apply_deposition already dealt C/A for the
+    # deposed pair; rewriting the full set keeps one source of truth).
+    for p in list(getattr(team, "roster", None) or []):
+        try:
+            p.captaincy = None
+        except Exception:
+            pass
+    if new_captain is not None:
+        new_captain.captaincy = "C"
+    for p in new_alternates:
+        if p is not new_captain:
+            p.captaincy = "A"
+    # Losing a letter loses its tenure: no swapping the C away and
+    # back to preserve a tenure streak (or its growth amplification).
+    if deposed:
+        try:
+            old_c.captain_tenure_years = 0
+        except Exception:
+            pass
+    for p in old_alts:
+        if not any(p is q for q in new_alternates):
+            try:
+                p.alternate_tenure_years = 0
+            except Exception:
+                pass
+    if not free and today_d is not None:
+        try:
+            team._captaincy_last_change = today_d.isoformat()
+        except Exception:
+            pass
+    return report
+
+
+# ---------------------------------------------------------------------------
 # AI: voluntary torch-passing in the offseason (same logic, headless)
 # ---------------------------------------------------------------------------
 

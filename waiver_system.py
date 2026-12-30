@@ -14,6 +14,11 @@ returns False and prints instead of silently orphaning the player.
 from __future__ import annotations
 
 
+def _injured_or_ir(player):
+    return bool(getattr(player, "is_injured", False)) or str(
+        getattr(player, "ir_status", "None") or "None") in ("IR", "LTIR")
+
+
 def _has_nmc(player):
     return bool(getattr(getattr(player, "contract", None),
                         "no_movement_clause", False)) or bool(
@@ -23,11 +28,24 @@ def _has_nmc(player):
 def place_on_waivers(team, player, league=None, app=None):
     """Put `player` on waivers from `team`. Returns True on success."""
     try:
+        from game_classes import is_human_managed as _ihm_ws
+        if _ihm_ws(team):
+            return False  # AI demotion paths never waive a human club
+    except Exception:
+        pass
+    try:
         # Real NHL: an NMC blocks waiver placement (and the AHL
         # assignment after it) without consent; AI paths don't ask.
         if _has_nmc(player):
             print(f"WARNING: place_on_waivers refused: "
                   f"{getattr(player, 'full_name', player)!r} has an NMC")
+            return False
+        # Injured/IR/LTIR players cannot be waived (human UI rule;
+        # AI demotion paths must not supply them to the wire).
+        if _injured_or_ir(player):
+            print(f"WARNING: place_on_waivers refused: "
+                  f"{getattr(player, 'full_name', player)!r} is "
+                  f"injured/on IR")
             return False
         # Ownership (lane2 round 3): a club can only waive its own
         # player. The demotion paths call this after removing him
@@ -49,6 +67,7 @@ def place_on_waivers(team, player, league=None, app=None):
         else:
             player.on_waivers = True
             player.waiver_days = WAIVER_DAYS
+            player.waiver_placed_by_human = False
             wire = getattr(team, "waiver_list", None)
             if not isinstance(wire, list):
                 wire = []
@@ -94,7 +113,15 @@ def demote_or_waive(team, player, league=None, app=None):
     active NHL roster (wire or AHL), False if he stayed.
     """
     try:
+        from game_classes import is_human_managed as _ihm_ws2
+        if _ihm_ws2(team):
+            return False
+    except Exception:
+        pass
+    try:
         if _has_nmc(player):
+            return False
+        if _injured_or_ir(player):
             return False
         if getattr(player, "on_waivers", False):
             return True  # already in transit off the active roster

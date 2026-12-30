@@ -99,6 +99,17 @@ def _pill(text, color):
     return lbl
 
 
+# Team facet display names: plain attribute averages, never
+# composite-rating names (no composite ratings anywhere).
+_FACET_LABELS = {
+    "shooting": "Shooting (avg)",
+    "defense": "Def. awareness / blocking / pokecheck (avg)",
+    "physicality": "Checking / strength (avg)",
+    "skating": "Skating (avg)",
+    "goaltending": "Goaltending (avg)",
+}
+
+
 class ManagerScreen(BaseScreen):
     """GM hub: board, season goals summary, analytics, relationships,
     profile, press."""
@@ -991,8 +1002,8 @@ class ManagerScreen(BaseScreen):
             if facets:
                 lay.addWidget(spice_bar_panel(
                     "Roster facets (healthy roster average)",
-                    [(k.title(), v, 100, f"{v:.1f}")
-                     for k, v in facets.items()],
+                    [(_FACET_LABELS.get(k, k.title()), v, 100,
+                      f"{v:.1f}") for k, v in facets.items()],
                     accent=team_accent(self.game),
                     team_name=str(getattr(team, "team_name", "")
                                   or ""),
@@ -1865,7 +1876,7 @@ class ManagerScreen(BaseScreen):
         out = []
         m, t = mine, theirs
         if m["shooting"] > t["defense"] + 3.0:
-            out.append(f"Our finishing ({m['shooting']:.1f}) outranks their "
+            out.append(f"Our shooting ({m['shooting']:.1f}) outranks their "
                        f"slot defense ({t['defense']:.1f}) — get pucks to "
                        "the net from the slot.")
         if m["goaltending"] > t["goaltending"] + 3.0:
@@ -1998,7 +2009,8 @@ class ManagerScreen(BaseScreen):
                       "skating", "goaltending"):
                 m, t = mine[k], theirs[k]
                 rows.append({
-                    "label": k.title(), "value": m, "max": 100,
+                    "label": _FACET_LABELS.get(k, k.title()),
+                    "value": m, "max": 100,
                     "right": f"us {m:.1f} · them {t:.1f}",
                     "kind": "good" if m >= t else "danger",
                     "pill": ("EDGE US" if m > t + 0.5 else

@@ -1007,7 +1007,7 @@ def test_sim_pack(pack, seed=1234):
 # ---------------------------------------------------------------------------
 
 def apply_pack_to_game(game, pack, user_team_name, gm_name="General Manager",
-                       fog_of_war=True, show_composite_ratings=True):
+                       fog_of_war=True, show_composite_ratings=False):
     """Start a career in ``pack`` on an existing GameManager.
 
     Mirrors the normal new-career flow (schedule, camp, captaincy,
@@ -1038,14 +1038,15 @@ def apply_pack_to_game(game, pack, user_team_name, gm_name="General Manager",
     # PD-10: the Advanced Setup composite toggle must survive a
     # universe start -- it was dropped here, so composites OFF in
     # setup still showed Composite Ratings in a universe career.
-    game.show_composite_ratings = bool(show_composite_ratings)
+    # No composite ratings displayed (Caleb, 2026-12-30): ignore opt-in.
+    game.show_composite_ratings = False
     game.startup_settings = {
         "universe_pack": pack["manifest"]["id"],
         "user_team": user_team_name, "gm_name": game.gm_name,
         "fog_of_war": game.fog_of_war,
         "playoff_format": league.playoff_format,
         "scoring_rate": game.scoring_rate,
-        "show_composite_ratings": bool(show_composite_ratings),
+        "show_composite_ratings": False,
         "fantasy_draft": False,
     }
     # User team first so setup leaves its captaincy to the human.

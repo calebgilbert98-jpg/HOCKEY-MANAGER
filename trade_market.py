@@ -2285,13 +2285,17 @@ def _evaluate_round(app, league, market, listing, today, ramp, tick=False,
                             seller, list(assets), [player],
                             user_team=bidder, patience=patience,
                             situational=tsl.situational_context(
-                                app, seller, bidder))
+                                app, seller, bidder),
+                            retention=getattr(assets, "retention",
+                                              None) or None)
                     else:
                         resp = te.ai_consider_trade(
                             bidder, [player], list(assets),
                             user_team=seller, patience=patience,
                             situational=tsl.situational_context(
-                                app, bidder, seller))
+                                app, bidder, seller),
+                            retention=getattr(assets, "retention",
+                                              None) or None)
                 except TypeError:
                     if _fr_mult > 1.0:
                         resp = te.ai_consider_trade(

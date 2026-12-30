@@ -16,10 +16,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import (BaseScreen, make_table, player_pos,
-                   decorate_player_row)
-from .stats import fit_table_weights
-from .fog_display import archetype_label
+from .base import BaseScreen, make_table, player_pos, decorate_player_row
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -53,7 +50,8 @@ class JerseyNumbersScreen(BaseScreen):
 
     def _build_body(self):
         explainer = QLabel(
-            "Click a player (or double-click the row) to reassign their "
+            "Click a name for the player card; double-click a row (or "
+            "Reassign Selected) to change their "
             "number. Numbers 1-98 only. Retired numbers stay retired, "
             "goalie numbers (1, 30) stay with goalies, duplicates blocked.")
         explainer.setWordWrap(True)
@@ -62,13 +60,11 @@ class JerseyNumbersScreen(BaseScreen):
 
         self._table = make_table(
             ["#", "C", "Player", "Pos", "OVR", "Age", "Archetype",
-             "Cap Hit"],
-            [56, 44, 248, 56, 64, 52, 180, 96])
-        # Fill the full width (was squeezed into the left ~45%).
-        fit_table_weights(self._table,
-                          [0.7, 0.5, 3.4, 0.7, 0.8, 0.6, 2.4, 1.1])
+             "Cap Hit", "Yrs"],
+            [56, 44, 248, 56, 64, 52, 180, 110, 56])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.itemDoubleClicked.connect(self._on_reassign)
+        self._table.cellClicked.connect(self._on_name_click)
         self._layout.addWidget(self._table, 1)
 
         btn_row = QHBoxLayout()
@@ -126,15 +122,10 @@ class JerseyNumbersScreen(BaseScreen):
         for row, p in enumerate(roster):
             num = int(getattr(p, "jersey_number", 0) or 0)
             cap = getattr(p, "captaincy", "") or ""
-            _contract = getattr(p, "contract", None)
-            _hit = 0.0
-            if _contract is not None:
-                try:
-                    _hit = float(getattr(_contract, "cap_hit",
-                                         getattr(_contract, "salary",
-                                                 0)) or 0)
-                except (TypeError, ValueError):
-                    _hit = 0.0
+            from .fog_display import archetype_label
+            _c = getattr(p, "contract", None)
+            _hit = float(getattr(_c, "cap_hit",
+                                 getattr(_c, "salary", 0)) or 0) if _c else 0
             items = [
                 _NumericItem(f"#{num}", num),
                 QTableWidgetItem(str(cap)),
@@ -144,16 +135,17 @@ class JerseyNumbersScreen(BaseScreen):
                 _NumericItem(str(getattr(p, "age", "?")),
                              int(getattr(p, "age", 0) or 0)),
                 QTableWidgetItem(archetype_label(p)),
-                _NumericItem(f"${_hit / 1e6:.2f}M" if _hit else "—",
-                             int(_hit)),
+                _NumericItem(f"${_hit / 1e6:.2f}M" if _hit else "—", _hit),
+                _NumericItem(
+                    str(int(getattr(_c, "years_remaining", 0) or 0))
+                    if _c else "—",
+                    int(getattr(_c, "years_remaining", 0) or 0) if _c else 0),
             ]
             items[2].setData(Qt.UserRole + 1, p)
             for col, item in enumerate(items):
                 self._table.setItem(row, col, item)
             decorate_player_row(self._table, row, p, 2, 3, 4)
         self._table.setSortingEnabled(True)
-        fit_table_weights(self._table,
-                          [0.7, 0.5, 3.4, 0.7, 0.8, 0.6, 2.4, 1.1])
         # Footer: team's retired numbers, for reference.
         try:
             retired = _im.retired_numbers(team) if _im else []
@@ -183,6 +175,14 @@ class JerseyNumbersScreen(BaseScreen):
         if item is None:
             return None
         return item.data(Qt.UserRole + 1)
+
+    def _on_name_click(self, row, col):
+        if col != 2:
+            return
+        item = self._table.item(row, 2)
+        p = item.data(Qt.UserRole + 1) if item else None
+        if p is not None and self.main_window is not None:
+            self.main_window.show_player(p)
 
     def _on_reassign(self, *args):
         p = self._selected_player()

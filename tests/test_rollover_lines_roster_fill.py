@@ -9,8 +9,10 @@ scrub_team_lineup treated expired-contract players as dressable.
 Fix pinned here: scrub drops expired-contract players (contract-less
 synthetic players still dress), and
 AITeamManager.rollover_roster_fill fills AI clubs to dressable 18+2
-and the salary floor and rebuilds every club's lines, while human
-clubs get lines only.
+from within (recalls/waivers/loans/fillers -- NO market signings,
+so the human GM's Jul 1 FA pool is intact), defers the salary floor
+to the Jul 2 daily tick, and rebuilds every club's lines, while
+human clubs get lines only. See test_jul1_fa_preemption.py.
 """
 import os
 import sys
@@ -136,7 +138,7 @@ def _league(teams, fas):
               waiver_list=[])
 
 
-def test_rollover_fill_ai_dress_floor_and_lines():
+def test_rollover_fill_ai_dress_floor_deferred_and_lines():
     from ai_team_management import AITeamManager
     # AI club: 14 signed skaters + 1 goalie at $3M = $45M, floor $78M.
     # Stale lines dress a departed player + an unsigned RFA.
@@ -160,13 +162,20 @@ def test_rollover_fill_ai_dress_floor_and_lines():
     mgr = AITeamManager.__new__(AITeamManager)
     mgr.team_strategies = {}
     mgr._league_ref = league
+    mgr._cap_system = None
     summary = mgr.rollover_roster_fill(
         [ai], league.free_agents, date(2027, 7, 1), league=league)
     assert summary["still_short"] == [], summary
-    assert summary["still_under_floor"] == [], summary
+    # No market signings inside the rollover: the FA pool the human
+    # GM is about to bid on is intact, floor deferred to Jul 2.
+    assert summary["signings"] == 0, summary
+    assert summary["floor_signings"] == 0, summary
+    assert summary["floor_deferred"] == ["AI Club"], summary
+    assert summary["still_under_floor"] == ["AI Club"], summary
+    assert len(league.free_agents) == len(fas), "rollover drained pool"
     assert rl.can_dress_lineup(ai)
     from salary_cap_system import cap_breakdown
-    assert not cap_breakdown(ai).get("under_floor"), cap_breakdown(ai)
+    assert cap_breakdown(ai).get("under_floor"), cap_breakdown(ai)
     slots = dressed(ai)
     assert departed not in slots and unsigned not in slots
     assert all(p in ai.roster for p in slots)
@@ -174,6 +183,11 @@ def test_rollover_fill_ai_dress_floor_and_lines():
         [p.full_name for p in slots if not rl.is_available(p)]
     ev = [p for row in ai.lineup["Forwards"] for p in row if p]
     assert len(ev) == 12 and len(ai.lineup["Goalies"]) == 2
+    # Jul 2 daily tick heals the deferred floor in the open market.
+    mgr._player_ask = lambda p, overall=None, league=None: 6_000_000
+    mgr.daily_compliance([ai], league.free_agents, date(2027, 7, 2))
+    assert not cap_breakdown(ai).get("under_floor"), cap_breakdown(ai)
+    assert rl.can_dress_lineup(ai)
 
 
 def test_rollover_human_lines_only_no_signings():
@@ -203,7 +217,7 @@ if __name__ == "__main__":
     print("scrub unsigned OK")
     test_contractless_synthetic_still_dresses()
     print("synthetic OK")
-    test_rollover_fill_ai_dress_floor_and_lines()
+    test_rollover_fill_ai_dress_floor_deferred_and_lines()
     print("AI fill OK")
     test_rollover_human_lines_only_no_signings()
     print("human lines-only OK")

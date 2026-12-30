@@ -1276,6 +1276,8 @@ class FinancesScreen(BaseScreen):
             if not ok:
                 results.append(f"{name}: Skipped ({reason})")
                 continue
+            _orig = {a: getattr(person, a, None)
+                     for a in ("salary", "contract_years")}
             try:
                 person.salary = salary
                 person.contract_years = years
@@ -1286,6 +1288,14 @@ class FinancesScreen(BaseScreen):
                     person, extension=True, notify="quiet")
             except Exception as e:
                 results.append(f"{name}: Error ({e})")
+                accepted = None
+            if not accepted:
+                for a, v in _orig.items():
+                    try:
+                        setattr(person, a, v)
+                    except Exception:
+                        pass
+            if accepted is None:
                 continue
             results.append(
                 f"{name}: {'Accepted' if accepted else 'Rejected'}")
