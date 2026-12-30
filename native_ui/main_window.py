@@ -5942,8 +5942,8 @@ def run(game=None, app=None, splash=None):
     before engine construction (lane J: no black-screen launch)."""
     if app is None:
         app = QApplication(sys.argv)
-        app.setApplicationName("Puck Dynasty")
-        app.setOrganizationName("Puck Dynasty")
+    from native_ui.app_icon import apply_app_identity
+    apply_app_identity(app)
     window = MainWindow(game=game)
     window.showMaximized()
     # Enforce the maximised size: showMaximized() is a request the

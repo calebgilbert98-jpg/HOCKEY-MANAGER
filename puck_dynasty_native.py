@@ -172,6 +172,10 @@ def _make_splash(app):
         from PySide6.QtCore import Qt
         w = QWidget()
         w.setWindowTitle("Puck Dynasty")
+        from native_ui.app_icon import app_icon, logo_path
+        _icon = app_icon()
+        if _icon is not None:
+            w.setWindowIcon(_icon)
         w.setWindowFlags(Qt.Window | Qt.FramelessWindowHint)
         w.resize(560, 320)
         w.setStyleSheet("background: #0a0e17; color: #e8edf7;")
@@ -179,6 +183,18 @@ def _make_splash(app):
         lay.setContentsMargins(40, 36, 40, 36)
         lay.setSpacing(12)
         lay.addStretch(1)
+        try:
+            from PySide6.QtGui import QPixmap
+            _logo = QLabel()
+            _pm = QPixmap(logo_path() or "")
+            if not _pm.isNull():
+                _logo.setPixmap(_pm.scaled(
+                    96, 96, Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation))
+                _logo.setAlignment(Qt.AlignCenter)
+                lay.addWidget(_logo)
+        except Exception:
+            pass
         title = QLabel("PUCK DYNASTY")
         title.setAlignment(Qt.AlignCenter)
         title.setStyleSheet(
@@ -234,8 +250,8 @@ def main():
     # second, stage updates through engine/window construction.
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("Puck Dynasty")
-    app.setOrganizationName("Puck Dynasty")
+    from native_ui.app_icon import apply_app_identity
+    apply_app_identity(app)
     splash = _make_splash(app)
     _splash_stage(app, splash, "Loading game engine\u2026")
     game = None

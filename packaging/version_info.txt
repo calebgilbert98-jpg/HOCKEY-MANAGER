@@ -1,0 +1,15 @@
+# PyInstaller Windows version resource: exe Properties / taskbar /
+# uninstall list read "Puck Dynasty", not a bare filename.
+VSVersionInfo(
+  ffi=FixedFileInfo(filevers=(0, 26, 77, 0), prodvers=(0, 26, 77, 0)),
+  kids=[
+    StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Puck Dynasty'),
+      StringStruct('FileDescription', 'Puck Dynasty'),
+      StringStruct('FileVersion', '0.26.77'),
+      StringStruct('InternalName', 'Puck Dynasty'),
+      StringStruct('LegalCopyright', 'Copyright (c) 2026 Puck Dynasty contributors'),
+      StringStruct('OriginalFilename', 'PuckDynasty.exe'),
+      StringStruct('ProductName', 'Puck Dynasty'),
+      StringStruct('ProductVersion', '0.26.77')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])])

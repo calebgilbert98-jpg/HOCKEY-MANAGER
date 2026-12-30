@@ -27,18 +27,27 @@ def schedule_update_check(app, delay_ms=4000):
             pass  # offline / rate-limited: never block launch
 
     def prompt(m):
-        box = QMessageBox(QMessageBox.Information, "Update available",
+        box = QMessageBox(QMessageBox.Information,
+                          "Puck Dynasty update available",
                           f"Puck Dynasty {m['version']} is available "
                           f"(you have {updater.current_version()}).\n\n"
                           "Download and install now? Your saves and "
                           "settings are kept; the game restarts itself.",
                           QMessageBox.Yes | QMessageBox.No)
+        from native_ui.app_icon import app_icon
+        _icon = app_icon()
+        if _icon is not None:
+            box.setWindowIcon(_icon)
+            box.setIconPixmap(_icon.pixmap(64, 64))
         if m.get("notes"):
             box.setDetailedText(m["notes"][:4000])
         if box.exec() != QMessageBox.Yes:
             return
         dlg = QProgressDialog("Downloading update…", None, 0, 100)
-        dlg.setWindowTitle("Puck Dynasty update"); dlg.show()
+        dlg.setWindowTitle("Puck Dynasty update")
+        if _icon is not None:
+            dlg.setWindowIcon(_icon)
+        dlg.show()
         sig.progress.connect(lambda d, t: dlg.setValue(
             int(d * 100 / t) if t else 0))
         sig.failed.connect(lambda e: (dlg.close(), QMessageBox.warning(

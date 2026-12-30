@@ -413,6 +413,7 @@ a = Analysis(
         ('assets/web_portraits', 'assets/web_portraits'),
         ('assets/puck_dynasty_theme.json', 'assets'),
         ('puck_dynasty_icon.ico', '.'),
+        ('PUCK DYNASTY LOGO.png', '.'),
         ('VERSION', '.'),
         ('QUICKSTART.md', '.'),
         ('CRASH_REPORTING.md', '.'),
@@ -434,6 +435,8 @@ a = Analysis(
         'PIL.ImageFont', 'PIL.ImageOps',
         'PySide6', 'PySide6.QtWidgets', 'PySide6.QtCore', 'PySide6.QtGui',
         'native_ui', 'native_ui.main_window', 'native_ui.theme',
+        'native_ui.app_icon', 'native_ui.updater',
+        'native_ui.update_dialog',
         'native_ui.screens', 'native_ui.screens.base',
         # Explicit: these two were silently dropped by PyInstaller in v0.26.38
         # despite being in _screen_mods. Force them.
@@ -533,6 +536,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon='puck_dynasty_icon.ico',
+    version='packaging/version_info.txt',
 )
 coll = COLLECT(
     exe,
