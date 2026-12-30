@@ -32,18 +32,32 @@ def test_constant_pops_identical_for_blue_and_gold_clubs():
             bos._strip[key].styleSheet(), key
         assert tbl._strip[key]._lab.styleSheet() == \
             bos._strip[key]._lab.styleSheet(), key
-    # Muted family by category only: brass tiles, slate strip,
-    # sage panels -- colourful, not a Christmas tree.
-    assert {t._hue for t in tbl._nav_tiles.values()} == {"#c9a45c"}
-    assert {c._hue for c in tbl._strip.values()} == {"#8296b5"}
-    assert tbl.panel_next._hue == "#7fae9d"
-    assert "2px solid rgba(201,164,92,0.45)" in \
+    # Deep navy tiles; blue panels/strip carry colour,
+    # royal-blue panels (Caleb: green looks weird, go blue),
+    # no yellow/brass warm accent (Caleb).
+    assert {t._hue for t in tbl._nav_tiles.values()} == {"#1d3f7d"}
+    assert {c._hue for c in tbl._strip.values()} == {"#648fd1"}
+    assert tbl.panel_next._hue == "#3d7bff"
+    assert "2px solid rgba(29,63,125,0.95)" in \
         tbl._nav_tiles["roster"].styleSheet()
+    for hx in ("#648fd1", "#3d7bff"):  # blue carries colour; tiles deep navy
+        rgb = [int(hx[i:i+2], 16) for i in (1, 3, 5)]
+        assert max(rgb) - min(rgb) >= 90, hx  # not grey (Caleb)
+    assert "qlineargradient" in tbl._nav_tiles["roster"].styleSheet()
+    assert "rgba(29,63,125,0.88)" in tbl._nav_tiles["roster"].styleSheet()
     for panel in (tbl.panel_next, tbl.panel_stand, tbl.panel_lead,
                   tbl.panel_form, tbl.panel_inj, tbl.panel_prosp,
                   tbl.panel_mile, tbl.panel_inbox):
-        assert panel._hue in HUB_POP.values()
-        assert panel._hue in panel._head.styleSheet()
+        assert panel._hue == "#3d7bff"  # blue panel body kept
+        # Header boxes: exact Points / Goals-per-game strip colour.
+        assert panel._head_hue == "#648fd1"
+        assert panel._head_hue == tbl._strip["points"]._hue
+        assert panel._head_hue == tbl._strip["gf"]._hue
+        assert panel._head_hue in panel._head.styleSheet() or \
+            "rgba(100,143,209" in panel._head.styleSheet()
+        # Header text bright slate tint, not muted slate-on-slate.
+        assert "color: #b9d4fa" in panel._head.styleSheet()
+        assert "color: #648fd1" not in panel._head.styleSheet()
 
 
 def test_team_colour_confined_to_eyebrow_rule_hero_topbar():
@@ -85,10 +99,10 @@ def test_team_accent_lifts_dark_blue_keeps_bright_gold():
     grey = HubPage._hex_rgb(HubPage._team_accent("#000000"))
     assert grey[0] == grey[1] == grey[2] >= 90  # achromatic stays grey
     assert HubPage._team_accent("#FFB81C") == "#FFB81C"
-    assert HubPage._team_accent("not-a-colour") == "#e8b34b"
+    assert HubPage._team_accent("not-a-colour") == "#7fb0ff"
 
 
-def test_standings_own_row_gold_not_club_wash():
+def test_standings_own_row_ice_not_club_wash():
     from tests.test_hub_lane_b import ATLANTIC
     from PySide6.QtWidgets import QLabel
     game = _game()
@@ -101,7 +115,7 @@ def test_standings_own_row_gold_not_club_wash():
               for l in hub.panel_stand.findChildren(QLabel)]
     assert not any("rgba(0,40,104" in s for s in sheets)
     assert "#002868" not in hub.panel_stand._head.styleSheet()
-    assert any("#e8b34b" in s for s in sheets)  # own row gold
+    assert any("#7fb0ff" in s for s in sheets)  # own row ice
 
 
 def test_hub_row_stat_never_wraps_name_elides():

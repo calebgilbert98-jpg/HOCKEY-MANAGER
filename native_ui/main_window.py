@@ -75,31 +75,35 @@ def _team_abbr(team_name):
 # #003E7E/#002868) rendered as one lifeless blue wash and the
 # eyebrow/hero border were near-invisible on the dark page.
 HUB_SURFACE = {
-    "bg": "#0e0f12",        # neutral graphite, not blue-black
-    "panel": "#16181d",
-    "panel_alt": "#1c1f26",
-    "head": "#20232b",
-    "border": "rgba(255,255,255,0.34)",
+    # Caleb 2026-12-29 (customize film): "Too grey."  Deep ink
+    # surfaces with real blue/warm depth underneath the category
+    # tints -- not neutral graphite, not a team-colour wash.
+    "bg": "#0c1018",
+    "panel": "#171d29",
+    "panel_alt": "#1f2736",
+    "head": "#263144",
+    "border": "rgba(190,205,230,0.40)",
 }
 HUB_POP = {
     # Caleb 2026-12-29 (hub film): a bit more colourful than all-silver,
-    # but ONE muted family -- brass / sage-teal / slate -- assigned by
+    # but ONE muted family -- ice tiles / blue family (royal panels, slate strip) -- assigned by
     # widget category, never a different bright hue per widget.
-    "silver": "#c9ced6", "gold": "#e8b34b", "orange": "#fb923c", "coral": "#f87171",
+    # Caleb: blue better, no yellow/silver -- deep navy tiles, blue panels.
+    "navy": "#1d3f7d", "gold": "#7fb0ff", "ice": "#1d3f7d", "orange": "#fb923c", "coral": "#f87171",
     "red": "#ef4444", "green": "#22c55e", "lime": "#a3e635",
     "teal": "#2dd4bf", "sky": "#38bdf8", "violet": "#a78bfa",
     "pink": "#f472b6",
-    "brass": "#c9a45c", "sage": "#7fae9d", "slate": "#8296b5",
+    "royal": "#3d7bff", "slate": "#648fd1",
 }
 # One constant hue per nav tile (icon chip + top border).
 HUB_TILE_HUES = {
-    "ROSTER": "brass", "INBOX": "brass", "SCHEDULE": "brass",
-    "TEAM STATS": "brass", "LINES": "brass", "TRADES": "brass",
-    "SCOUTING": "brass", "STAFF": "brass", "TACTICS": "brass",
-    "STANDINGS": "brass", "PRACTICE": "brass",
-    "SEASON GOALS": "brass", "OFFSEASON": "brass",
-    "JERSEYS": "brass", "GM RELATIONS": "brass",
-    "GM OPTIONS": "brass",
+    "ROSTER": "ice", "INBOX": "ice", "SCHEDULE": "ice",
+    "TEAM STATS": "ice", "LINES": "ice", "TRADES": "ice",
+    "SCOUTING": "ice", "STAFF": "ice", "TACTICS": "ice",
+    "STANDINGS": "ice", "PRACTICE": "ice",
+    "SEASON GOALS": "ice", "OFFSEASON": "ice",
+    "JERSEYS": "ice", "GM RELATIONS": "ice",
+    "GM OPTIONS": "ice",
 }
 # One constant hue per stat-strip cell (label + top border).
 HUB_STRIP_HUES = {
@@ -107,14 +111,23 @@ HUB_STRIP_HUES = {
     "ga": "slate", "pp": "slate", "pk": "slate",
     "streak": "slate", "cap": "slate",
 }
-# One constant hue per hub panel (head text + underline).
+# Widget header boxes use the exact strip colour Caleb picked out
+# on the Points / Goals-per-game cells (slate #648fd1); panel bodies
+# stay royal blue and nav tiles stay deep navy.
+HUB_HEADER_HUE = "slate"
+# Header TEXT is a bright tint of that same slate: slate-on-slate
+# (#648fd1 on its own 30% wash) read muted (Caleb: NEXT GAME /
+# ATLANTIC DIVISION etc).  #b9d4fa keeps the slate family at
+# ~8.3:1 contrast on the header wash; box bg/border stay slate.
+HUB_HEADER_TEXT = "#b9d4fa"
+# One constant hue per hub panel body/border.
 HUB_PANEL_HUES = {
-    "NEXT GAME": "sage", "DIVISION": "sage",
-    "TEAM LEADERS": "sage", "RECENT FORM": "sage",
-    "SCHEDULE": "sage", "INJURIES & MORALE": "sage",
-    "MORALE": "sage", "TOP PROSPECTS": "sage",
-    "MILESTONES & ICONIC GAMES": "sage", "ICONIC GAMES": "sage",
-    "INBOX \u2014 RECENT": "sage",
+    "NEXT GAME": "royal", "DIVISION": "royal",
+    "TEAM LEADERS": "royal", "RECENT FORM": "royal",
+    "SCHEDULE": "royal", "INJURIES & MORALE": "royal",
+    "MORALE": "royal", "TOP PROSPECTS": "royal",
+    "MILESTONES & ICONIC GAMES": "royal", "ICONIC GAMES": "royal",
+    "INBOX \u2014 RECENT": "royal",
 }
 
 # Bare-bones hub (Caleb 2026-12-29): Christmas-tree pops gone.
@@ -1216,7 +1229,7 @@ class HubPage(QWidget):
                 border-radius: 8px; padding: 8px 22px;
                 font-size: 15px; font-weight: 800;
             }}
-            #hub-new-btn:hover {{ background: #f2c66d; }}
+            #hub-new-btn:hover {{ background: #a9c8ff; }}
             #hub-first-tasks {{
                 background: {HUB_SURFACE["panel"]};
                 border: 1px solid rgba(245,158,11,0.55);
@@ -1230,11 +1243,11 @@ class HubPage(QWidget):
                 font-size: 13px; color: {TOKENS["text"]}; background: transparent;
             }}
             #hub-task-btn {{
-                background: rgba(232,179,75,0.16); color: #f2c66d;
-                border: 1px solid rgba(232,179,75,0.65); border-radius: 6px;
+                background: rgba(127,176,255,0.16); color: #a9c8ff;
+                border: 1px solid rgba(127,176,255,0.65); border-radius: 6px;
                 padding: 4px 14px; font-size: 12px; font-weight: 700;
             }}
-            #hub-task-btn:hover {{ background: rgba(232,179,75,0.32); }}
+            #hub-task-btn:hover {{ background: rgba(127,176,255,0.32); }}
             #hub-auto-note {{
                 font-size: 12px; color: {TOKENS["muted"]}; font-style: italic;
             }}
@@ -1320,8 +1333,8 @@ class HubPage(QWidget):
             " background: %s;"
             " border: 1px solid %s;"
             " border-radius: 7px;"
-            % (17 if big else 14, hue,
-               _hub_rgba(hue, 0.16), _hub_rgba(hue, 0.50)))
+            % (17 if big else 14, "#a9c6ff",
+               _hub_rgba(hue, 0.55), "rgba(169,198,255,0.75)"))
         top.addWidget(ic)
         lb = QLabel(label)
         lb.setStyleSheet(
@@ -1336,7 +1349,7 @@ class HubPage(QWidget):
         # Always a sub label: big tiles get live info in refresh
         # (density -- no empty tile middles).
         sb = QLabel(sub)
-        style_text(sb, None, 12, None, extra="color: rgba(255,255,255,0.55); background: transparent;")
+        style_text(sb, None, 12, None, extra="color: rgba(255,255,255,0.74); background: transparent;")
         sb.setWordWrap(True)
         lay.addWidget(sb)
         frame._sub = sb
@@ -1344,10 +1357,12 @@ class HubPage(QWidget):
         for _lab in (ic, lb, sb):
             _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         frame.setStyleSheet(
-            "#hub-nav-tile { background: %s;"
+            "#hub-nav-tile { background: qlineargradient("
+            "x1:0, y1:0, x2:1, y2:1, stop:0 %s, stop:1 %s);"
             " border: 2px solid %s;"
             " border-radius: 10px; }"
-            % (_hub_rgba(hue, 0.07), _hub_rgba(hue, 0.45)))
+            % (_hub_rgba(hue, 0.88), _hub_rgba(hue, 0.52),
+               _hub_rgba(hue, 0.95)))
         frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         lb.setWordWrap(True)
         frame.mousePressEvent = left_click(
@@ -1383,10 +1398,12 @@ class HubPage(QWidget):
             "font-size: 10px; font-weight: 800; letter-spacing: 1px;"
             " color: %s; background: transparent;" % hue)
         cell.setStyleSheet(
-            "#hub-strip-cell { background: %s;"
+            "#hub-strip-cell { background: qlineargradient("
+            "x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:1 %s);"
             " border: 2px solid %s;"
             " border-radius: 6px; padding: 4px 10px; }"
-            % (_hub_rgba(hue, 0.08), _hub_rgba(hue, 0.42)))
+            % (_hub_rgba(hue, 0.36), _hub_rgba(hue, 0.15),
+               _hub_rgba(hue, 0.80)))
         return cell
 
     def _make_panel(self, title, click_screen=None):
@@ -1402,17 +1419,26 @@ class HubPage(QWidget):
         # the hue is keyed to the panel, stored for those fills.
         hue = HUB_POP[HUB_PANEL_HUES.get(title, "gold")]
         panel._hue = hue
+        head_hue = HUB_POP[HUB_HEADER_HUE]
+        panel._head_hue = head_hue
         head.setStyleSheet(
             "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
             " color: %s; background: %s; padding: 6px 12px;"
             " border-bottom: 2px solid %s;"
-            % (hue, _hub_rgba(hue, 0.13), _hub_rgba(hue, 0.55)))
+            % (HUB_HEADER_TEXT, _hub_rgba(head_hue, 0.30),
+               _hub_rgba(head_hue, 0.88)))
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
             head.mousePressEvent = left_click(
                 lambda s=click_screen: self._main.show_screen(s))
         lay.addWidget(head)
+        panel.setStyleSheet(
+            "#hub-panel { background: qlineargradient("
+            "x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:1 %s);"
+            " border: 2px solid %s; border-radius: 6px; }"
+            % (_hub_rgba(hue, 0.20), HUB_SURFACE["panel"],
+               _hub_rgba(hue, 0.64)))
         body_wrap = QWidget()
         body = QVBoxLayout(body_wrap)
         body.setContentsMargins(10, 4, 10, 4)
@@ -1519,7 +1545,7 @@ class HubPage(QWidget):
     # Widget catalogue for Customize Home Screen: category, glyph,
     # one-line description and size tag per widget.
     _WIDGET_META = {
-        "tiles": ("Navigation", "brass", {
+        "tiles": ("Navigation", "ice", {
             "roster": ("👥", "Your squad, contracts and depth", "Tile"),
             "inbox": ("✉", "Messages and decisions waiting", "Tile"),
             "schedule": ("📅", "Fixtures and results", "Tile"),
@@ -1547,7 +1573,7 @@ class HubPage(QWidget):
             "streak": ("▦", "Current winning/losing run", "Stat"),
             "cap": ("▦", "Salary-cap space remaining", "Stat"),
         }),
-        "panels": ("Panels", "sage", {
+        "panels": ("Panels", "royal", {
             "next": ("▤", "Next fixture, venue and form", "Panel"),
             "stand": ("▤", "Your division table", "Panel"),
             "lead": ("▤", "Team leaders / ones to watch", "Panel"),
@@ -1569,7 +1595,7 @@ class HubPage(QWidget):
         dlg.setObjectName("customize-home")
         dlg.setWindowTitle("Customize Home Screen")
         dlg.setMinimumSize(1040, 640)
-        hue = HUB_POP["brass"]
+        hue = HUB_POP["ice"]
         dlg.setStyleSheet(
             "#customize-home { background: %s; }"
             "QLabel { color: %s; background: transparent; }"
@@ -1687,8 +1713,8 @@ class HubPage(QWidget):
                 prev.setStyleSheet(
                     "background: %s; border: 1px solid %s;"
                     " border-radius: 8px;"
-                    % (_hub_rgba(card_hue, 0.12),
-                       _hub_rgba(card_hue, 0.55)))
+                    % (_hub_rgba(card_hue, 0.28),
+                       _hub_rgba(card_hue, 0.85)))
                 pl = QVBoxLayout(prev)
                 pl.setContentsMargins(8, 6, 8, 6); pl.setSpacing(4)
                 g = QLabel(glyph); g.setAlignment(Qt.AlignCenter)
@@ -3402,12 +3428,13 @@ class HubPage(QWidget):
         panel = self.panel_stand
         panel._head.setText(
             ("%s DIVISION" % division.upper()) if division else "DIVISION STANDINGS")
-        _hue = getattr(panel, "_hue", HUB_POP["gold"])
+        _hue = getattr(panel, "_head_hue", HUB_POP[HUB_HEADER_HUE])
         panel._head.setStyleSheet(
             "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
             " color: %s; background: %s; padding: 6px 12px;"
             " border-bottom: 2px solid %s;"
-            % (_hue, HUB_SURFACE["head"], _hub_rgba(_hue, 0.55)))
+            % (HUB_HEADER_TEXT, _hub_rgba(_hue, 0.30),
+               _hub_rgba(_hue, 0.88)))
         self._clear_panel(panel)
         if not div_rows:
             panel.setMinimumHeight(0)
