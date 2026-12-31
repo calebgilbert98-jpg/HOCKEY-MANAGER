@@ -117,6 +117,14 @@ def _career_noop(*a, **k):
     return None
 
 
+class SeasonIntegrityError(Exception):
+    """Season ended with clubs short of the scheduled slate.
+
+    Raised by _handle_slate_shortfall in headless/bulk mode, where no
+    blocker card can be shown; the UI arms the 'season_integrity'
+    blocker instead."""
+
+
 class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
     # ~1.2 seasons of games (1,344 regular + ~105 playoff score
     # rows): current season always fully retained, prior season
@@ -4038,6 +4046,7 @@ NHL League Office""",
         # CBA 9.2: ELC term and eligibility use the player's age on
         # September 15 of the signing year, not his current age.
         try:
+            from draft_generator import age_on_sept15 as _age_on_sept15
             _s15 = _age_on_sept15(getattr(player, 'birth_date', ''), season)
         except Exception:
             _s15 = None

@@ -205,16 +205,17 @@ def _fa_identity(p):
 def _fa_row(game, p, _ctx=None):
     """One free agent's row data (ask computed once). Never raises."""
     ask = _fa_ask(game, p, _ctx)
+    ovr = _player_ovr(p, _user_team(game))
     return {
-        "player": p,
         "id": _pid(p),
         "name": _player_name(p),
         "position": _fa_pos_label(p),
         "pos_short": _pos_str(p),
         "fa_type": _fa_type(p),
-                    "player": p, "ovr_belief": ovr,
+        "player": p,
+        "ovr_belief": ovr,
         "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="free_agents/fa_row_age"),
-        "overall": _player_ovr(p, _user_team(game)),
+        "overall": ovr,
         "ask": ask,
         "potential_grade": str(getattr(p, "potential_grade", "") or ""),
         "contract_short": f"Asking {_fmt_money(ask)}/yr",
