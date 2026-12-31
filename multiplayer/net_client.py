@@ -198,9 +198,6 @@ class MultiplayerClient:
         self.port: int = 0
         self.game_date: str = "unknown"
         self.managers: List[Dict[str, str]] = []
-        #: Latest ADVANCE_STATUS payload (#39 lobby life): the lobby
-        #: screen renders ready/waiting from this instead of guessing.
-        self.advance_status: Dict[str, Any] = {}
         #: Full claimable team roster from WELCOME (may be empty on old hosts).
         self.teams: List[Dict[str, str]] = []
         #: seq -> action name, for correlating ACKs.
@@ -810,14 +807,6 @@ class MultiplayerClient:
             self.game_date = msg.get("game_date", self.game_date)
             self.events.put(("day_advanced", {"game_date": self.game_date}))
         elif mtype == P.ADVANCE_STATUS:
-            self.advance_status = {
-                "ready": msg.get("ready", []),
-                "waiting": msg.get("waiting", []),
-                "ready_count": msg.get("ready_count", 0),
-                "needed_count": msg.get("needed_count", 0),
-                "host_ready": msg.get("host_ready", False),
-                "all_ready": msg.get("all_ready", False),
-            }
             self.events.put(("advance_status", {
                 "ready": msg.get("ready", []),
                 "waiting": msg.get("waiting", []),
@@ -1089,10 +1078,24 @@ class MultiplayerClient:
         try:
             directory = os.path.dirname(self._fallback_path)
             os.makedirs(directory, exist_ok=True)
-            tmp = self._fallback_path + ".tmp"
-            with open(tmp, "wb") as fh:
-                fh.write(save_bytes)
-            os.replace(tmp, self._fallback_path)
+            # Unique tmp + fsync (mirror acting_host.persist_handoff):
+            # a fixed tmp name lets two clients sharing a saves dir
+            # interleave writes, and no fsync can leave a torn
+            # fallback after a crash -- the one file promotion needs.
+            tmp = "%s.tmp.%d.%d" % (self._fallback_path, os.getpid(),
+                                    time.time_ns())
+            try:
+                with open(tmp, "wb") as fh:
+                    fh.write(save_bytes)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, self._fallback_path)
+            except OSError:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                raise
             self.stats["fallback_writes"] += 1
         except OSError:
             pass

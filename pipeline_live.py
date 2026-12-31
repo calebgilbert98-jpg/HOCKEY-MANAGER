@@ -703,6 +703,17 @@ def assign_player(league, team, player, route: str, current_date: date,
         # quiet-demotion bypass for any non-AI caller).
         if was_nhl and _needs_waivers(player):
             return False, "he must clear waivers to be assigned"
+        # PD-21 claim-and-bury: even a waiver-exempt claimed player
+        # needs re-waivers for an AHL bury within 30 days of claim.
+        if was_nhl:
+            try:
+                import exploit_rulings_pd21 as _pd21_pipe
+                _bury_why = _pd21_pipe.claim_bury_block_reason(
+                    player, getattr(team, "team_name", ""), current_date)
+            except Exception:
+                _bury_why = ""
+            if _bury_why:
+                return False, _bury_why
         _move_lists(team, player, "ahl_roster")
         if was_nhl:
             try:

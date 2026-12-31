@@ -1198,8 +1198,16 @@ class GameSaveManager:
         # careers into a different saves/ than the Load screen read --
         # "No saves found" after playing. Tests/tools may still assign
         # save_directory explicitly after construction.
-        self.save_directory = os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "saves")
+        # Lane K: careers live in user_data_dir()/saves (outside the
+        # install folder when frozen). Anchoring to dirname(__file__)
+        # put them in <install>/_internal/saves in the one-folder
+        # build; one update moved them into .rollback and the next
+        # deleted .rollback. Legacy locations are rescued into
+        # user_data_dir() at launch and before every update
+        # (user_paths.migrate_legacy_user_data). Dev tree unchanged:
+        # user_data_dir() is the repo root there.
+        import user_paths as _user_paths
+        self.save_directory = _user_paths.saves_dir()
         # Native autosave (fresh-audit fix2 lane B): game-day based,
         # persisted in <save_directory>/autosave_settings.json.
         # Defaults below are overwritten by load_autosave_settings()

@@ -23,6 +23,12 @@ sys.path.insert(0, _APP_DIR)
 if len(sys.argv) > 1 and sys.argv[1] in ("--apply-update", "--rollback"):
     from native_ui.updater import cli as _updater_cli
     sys.exit(_updater_cli(sys.argv) or 0)
+# CI/install proof (lane K item 4): built exe --selftest boots the
+# engine, generates a small career, sims, saves, reloads, builds the
+# main window offscreen, exits 0/1. Throwaway user data only.
+if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+    from selftest import run_selftest as _run_selftest
+    sys.exit(_run_selftest())
 # Launcher modes (Battle.net-style front door, native_ui/launcher_app):
 #   PuckDynastySetup.exe        bootstrap -> Install state
 #   PuckDynasty.exe --launcher  installed -> Play / Update state
@@ -30,6 +36,11 @@ if len(sys.argv) > 1 and sys.argv[1] in ("--apply-update", "--rollback"):
 #   PuckDynasty.exe --uninstall launcher uninstall surface
 # Launcher imports stay engine-free so the Setup bootstrap spec can
 # exclude the whole game closure.
+try:
+    from crash_report import install_crash_hooks as _install_crash
+    _install_crash()
+except Exception:
+    pass
 _arg1 = sys.argv[1] if len(sys.argv) > 1 else ""
 _is_setup_exe = "setup" in os.path.basename(
     sys.executable).lower() and getattr(sys, "frozen", False)
@@ -45,13 +56,22 @@ try:
         from native_ui.updater import user_data_dir as _udd
         _data = _udd()
         os.makedirs(_data, exist_ok=True)
-        # One-time migration of pre-installer saves/settings.
-        import shutil as _sh
-        for _name in ("saves", "settings.json"):
-            _src = os.path.join(os.path.dirname(sys.executable), _name)
-            _dst = os.path.join(_data, _name)
-            if os.path.exists(_src) and not os.path.exists(_dst):
-                (_sh.copytree if os.path.isdir(_src) else _sh.copy2)(_src, _dst)
+        # Rescue pre-fix careers/settings/logs from EVERY legacy
+        # location (install top level, _internal, .rollback,
+        # .rollback/_internal) -- the old migration only looked at
+        # the top level, but the frozen game wrote into _internal,
+        # so it rescued nothing (lane K). Copy-only, never
+        # overwrites; runs every launch, cheap when nothing legacy
+        # remains. Failures are reported, not swallowed silently.
+        import user_paths as _up
+        _copied, _errors = _up.migrate_legacy_user_data(
+            install=os.path.dirname(sys.executable), dest=_data)
+        if _copied:
+            print(f"[launcher] rescued {len(_copied)} career/settings "
+                  f"file(s) into {_data}", file=sys.stderr)
+        for _e in _errors:
+            print(f"[launcher] WARNING: could not rescue {_e}",
+                  file=sys.stderr)
         os.chdir(_data)
     else:
         os.chdir(_APP_DIR)
@@ -85,8 +105,16 @@ def _configure_logging():
     stderr_handler = logging.StreamHandler(sys.stderr)
     stderr_handler.setFormatter(fmt)
     root.addHandler(stderr_handler)
+    # Lane K: logs in user_data_dir() too (frozen: outside the
+    # install folder, so updates keep crash logs; dev: repo root,
+    # unchanged). _APP_DIR is _internal when frozen.
+    try:
+        import user_paths as _up_logs
+        _log_dir = _up_logs.logs_dir()
+    except Exception:
+        _log_dir = os.path.join(_APP_DIR, "logs")
     log_path = os.environ.get("PD_LOG_FILE") or os.path.join(
-        _APP_DIR, "logs", "puck_dynasty.log")
+        _log_dir, "puck_dynasty.log")
     try:
         os.makedirs(os.path.dirname(os.path.abspath(log_path)),
                     exist_ok=True)
@@ -131,8 +159,10 @@ def _show_crash_dialog(path):
         from PySide6.QtWidgets import QApplication, QMessageBox
         if QApplication.instance() is None:
             return
-        QMessageBox.critical(
-            None, "Puck Dynasty crashed",
+        box = QMessageBox(None)
+        box.setIcon(QMessageBox.Critical)
+        box.setWindowTitle("Puck Dynasty crashed")
+        box.setText(
             "Something went wrong and Puck Dynasty has to close.\n\n"
             + (f"A crash report was saved to:\n{path}\n\n"
                "Please attach that file to your beta report, with a "
@@ -140,30 +170,32 @@ def _show_crash_dialog(path):
                if path else
                "No crash report could be written. Please note what "
                "you clicked just before it died in your beta report."))
+        export_btn = box.addButton(
+            "Export report bundle", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is export_btn:
+            try:
+                from crash_report import export_report_bundle
+                bundle = export_report_bundle()
+                QMessageBox.information(
+                    None, "Report bundle",
+                    f"Saved to:\n{bundle}\n\nAttach that zip to "
+                    "your beta report." if bundle else
+                    "Bundle export failed; attach the crash report "
+                    "file instead.")
+            except Exception:
+                pass
     except Exception:
         pass
 
 
-def _crash_hook(exc_type, exc, tb):
-    try:
-        logging.getLogger(__name__).exception(
-            "Unhandled exception in native launcher",
-            exc_info=(exc_type, exc, tb))
-    except Exception:
-        pass
-    path = None
-    try:
-        from crash_report import write_crash_report
-        path = write_crash_report(exc, context="native launcher")
-        if path:
-            print(f"Crash report written: {path}")
-    except Exception:
-        pass
-    _show_crash_dialog(path)
-    sys.__excepthook__(exc_type, exc, tb)
+try:
+    from crash_report import install_crash_hooks as _install_crash2
+    _install_crash2(on_crash=_show_crash_dialog)
+except Exception:
+    pass
 
-
-sys.excepthook = _crash_hook
 
 def _import_run():
     from native_ui.main_window import run

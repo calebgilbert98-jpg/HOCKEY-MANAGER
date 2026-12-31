@@ -12,6 +12,8 @@ resolution is identical: this module lives beside settings_window.
 import json
 import os
 
+import user_paths
+
 
 def default_settings():
     """Built-in settings defaults.
@@ -81,8 +83,11 @@ def load_settings(path=None):
     Used by main.get_settings() so reading settings never constructs
     (and flashes) a SettingsWindow.
     """
-    settings_file = path or os.path.join(os.path.dirname(__file__),
-                                         'settings.json')
+    # Lane K: settings live in user_data_dir() (outside the install
+    # folder when frozen), never beside this module -- in the
+    # one-folder build that was _internal/settings.json, which an
+    # update moved into .rollback and the next update deleted.
+    settings_file = path or user_paths.settings_path()
     settings = default_settings()
     try:
         if os.path.exists(settings_file):

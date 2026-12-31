@@ -19,6 +19,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from spatial_hockey_engine import SpatialHockeySim
 
+from _harness_guard import require_harness
+require_harness(
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                 "qa_struct11_laneA", "evaluate.py"),
+    "qa_struct11_laneA/evaluate.py")
 _spec = importlib.util.spec_from_file_location(
     "struct11_evaluate",
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),

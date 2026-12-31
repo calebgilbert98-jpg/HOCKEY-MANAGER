@@ -5,6 +5,9 @@ import json, os, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "qa_beta17_laneB"))
+from _harness_guard import require_harness
+require_harness(os.path.join(ROOT, "qa_beta17_laneB", "harvest.py"),
+                "qa_beta17_laneB/harvest.py")
 import harvest  # noqa: E402
 
 def test_ols_slope():

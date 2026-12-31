@@ -270,7 +270,7 @@ def _reassess_featured(team: Any) -> None:
     """D19 (2026-10-01, Muck): usage_featured x1.50 must decay realistically.
 
     Every FEATURED_REVIEW_GAMES of the player's own games-played the coach
-    reviews the feature against form (mesh_form, -1..1):
+    reviews the feature against visible form (last-5 star avg, -1..1):
       * earning it (form01 >= 0.15): keeps the full 1.50, clock resets;
       * middling (-0.25..0.15): decays to 1.25, clock resets;
       * slumping (< -0.25): decays to 1.10, then the feature is rescinded
@@ -510,9 +510,15 @@ def _adapt_recency_mult(coach: Any) -> float:
 
 
 def _norm_form01(player: Any) -> float:
-    """mesh_form normalized to [-1, 1] (cold..hot)."""
-    form = _attr100(player, "mesh_form", 0)
-    return max(-1.0, min(1.0, form / 100.0 if abs(form) > 1.0 else form))
+    """Coach form read on [-1, 1] (cold..hot), PD-14 visible-info
+    only: derived from the same last-5 game-rating average the
+    roster shows (form_rating.form01), never hidden mesh_form.
+    Neutral 0.0 until he has a graded game."""
+    try:
+        from form_rating import form01
+        return form01(player)
+    except Exception:
+        return 0.0
 
 
 def _direction_mult(player: Any, direction: str, style_key: str) -> float:
@@ -626,7 +632,7 @@ def _player_deployment_score(player: Any, coach: Any, style_key: str,
     veteran minutes. Honored GM advice stays OUTSIDE the clamp: those are
     deliberate decisions, not vibes.
 
-    Consumes (never re-derives) morale, mesh_form, coachability/work_ethic/
+    Consumes (never re-derives) morale, visible last-5 form, coachability/
     determination, coach_archetype_valuation, coach_player_fit, coach_bonds,
     games_since_return, usage_featured, age.
     """
@@ -1877,7 +1883,7 @@ def leverage_score(player: Any, coach: Any = None,
     """How PREMIUM should this player's shifts be? (within-line differentiation)
 
     Same input family as _player_deployment_score() -- heater/streak form
-    (mesh_form), morale, coach trust/relationships, coach philosophy -- but a
+    (visible last-5 form), morale, coach trust/relationships, philosophy -- but a
     SEPARATE decision: this never touches quantity (minutes), only quality
     (which minutes).
 

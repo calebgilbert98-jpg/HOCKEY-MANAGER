@@ -266,8 +266,8 @@ def bind_auto_fit(root) -> None:
 
 # ---------------------------------------------------------------- prefs
 def prefs_path() -> str:
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        "settings.json")
+    import user_paths
+    return user_paths.settings_path()
 
 
 def read_prefs(path: str = None):

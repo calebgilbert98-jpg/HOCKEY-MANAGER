@@ -2309,6 +2309,8 @@ class Player:
             self.waiver_claim_no_trade_until = 0
             self.waiver_claimed_from = ""
             self.waiver_claimed_season = 0
+            self.waiver_claimed_by = ""
+            self.waiver_claimed_date = ""
         except Exception:
             pass
     

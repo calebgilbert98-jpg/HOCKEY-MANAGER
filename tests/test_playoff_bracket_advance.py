@@ -13,12 +13,8 @@ import types as _types
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-for _n in ("customtkinter", "tkinter", "tkinter.messagebox",
-           "tkinter.filedialog", "tkinter.ttk", "tkinter.font"):
-    if _n not in sys.modules:
-        _m = _types.ModuleType(_n)
-        _m.__getattr__ = lambda n: type(n, (), {"__init__": lambda s, *a, **k: None})
-        sys.modules[_n] = _m
+from _harness_guard import stub_missing_gui_modules
+stub_missing_gui_modules()
 
 from playoff_system import PlayoffBracket  # noqa: E402
 

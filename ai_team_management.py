@@ -855,10 +855,21 @@ class AITeamManager:
                             f"(no legal shed: NMC/LTIR/dead cap)")
                         return
                 _enforce_cap()
-                # Salary floor: sign back up the same day.
+                # Salary floor: sign back up the same day -- except
+                # PD-21 market-first window (Jul 1-14): no force-sign
+                # while the human Jul 1 market is live; Jul 15 hard
+                # heal resumes (exploit_rulings_pd21, reversible).
+                try:
+                    import exploit_rulings_pd21 as _pd21_floor
+                    _floor_deferred = _pd21_floor.floor_market_window(
+                        current_date)
+                except Exception:
+                    _floor_deferred = False
                 try:
                     bd = cap_breakdown(team)
-                    if bd.get("under_floor"):
+                    if bd.get("under_floor") and _floor_deferred:
+                        actions.append("floor-deferred-market-window")
+                    elif bd.get("under_floor"):
                         made = self._enforce_salary_floor(
                             team, free_agents, current_date)
                         if made:
@@ -945,8 +956,8 @@ class AITeamManager:
              _start_offseason, so the human GM opened Jul 1 to a
              drained market (149 pre-existing FAs gone, best
              remaining 81). Under-floor clubs are recorded in
-             summary["floor_deferred"] and heal on the Jul 2 daily
-             tick (daily_compliance floor/depth/emergency), with
+             summary["floor_deferred"] and heal at the Jul 15 hard
+             floor heal (PD-21 market-first Jul 1-14), with
              the human in the market.
           3. Human clubs: lines rebuild only (scrub invalid slots,
              populate an empty lineup). Recalls, signings and the
@@ -1015,11 +1026,11 @@ class AITeamManager:
                     + int(done.get("emergency_recalled") or 0)
                 summary["lineup_fixed"] += int(
                     done.get("lineup_fixed") or 0)
-                # Salary floor: DEFERRED to the Jul 2 daily tick.
+                # Salary floor: DEFERRED (PD-21 market-first).
                 # Floor signings inside _start_offseason preempted
                 # the human GM's Jul 1 market; daily_compliance
-                # signs under-floor clubs back up tomorrow, in the
-                # open market. Record the deferral, sign nobody.
+                # force-signs only from the Jul 15 hard heal.
+                # Record the deferral, sign nobody.
                 try:
                     if cap_breakdown(team).get("under_floor"):
                         summary["floor_deferred"].append(team.team_name)
@@ -1260,8 +1271,13 @@ class AITeamManager:
             # D46 (Wave B): the salary floor is a hard league rule. An AI
             # club that slipped under it (salary dump, UFAs walking) signs
             # its way back up the same day -- never left illegal overnight.
+            # PD-21 exception: Jul 1-14 market-first window defers the
+            # force-sign to the Jul 15 hard heal.
             try:
-                self._enforce_salary_floor(team, free_agents, current_date)
+                import exploit_rulings_pd21 as _pd21_floor2
+                if not _pd21_floor2.floor_market_window(current_date):
+                    self._enforce_salary_floor(
+                        team, free_agents, current_date)
             except Exception:
                 pass
 

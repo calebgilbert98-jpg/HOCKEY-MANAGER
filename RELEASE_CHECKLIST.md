@@ -81,3 +81,34 @@ The **Release Validation Bot** (a standing subagent role) is invoked before
 every release announcement. It runs `validate_release.py` against the live
 GitHub release and reports pass/fail to the parent agent. A failed validation
 blocks the "it's live" message to Caleb.
+
+## Lane K release gating (2026-12-30)
+
+CI now publishes **prereleases only**, tagged at the exact built
+SHA, and only after the test job passes. The in-game updater reads
+`releases/latest` (excludes prereleases), so a push reaches no
+tester. Promotion is a human decision:
+
+```bash
+gh release edit native-vX.Y.Z --prerelease=false --latest
+```
+
+Announce on Discord only after promotion (Actions -> Build Puck
+Dynasty Native -> Run workflow -> announce=true). Note:
+`validate_release.py` check 1 above predates gating -- a CI build
+being a prerelease is now correct, not an incident.
+
+### Windows delivery proof (clean machine, published prerelease)
+
+- [ ] Clean install from the published files; launch reaches menu
+- [ ] `PuckDynasty.exe --selftest` exits 0 (log in
+      `%LOCALAPPDATA%\PuckDynasty\logs\selftest.log`)
+- [ ] New career, save, restart, career loads from
+      `%LOCALAPPDATA%\PuckDynasty\saves`
+- [ ] Update to next prerelease; career + settings survive
+- [ ] Failed update (kill download / lock a file): old version
+      still launches, career intact
+- [ ] Rollback (`--rollback`): previous version launches, career
+      intact
+- [ ] Uninstall keeps saves; reinstall finds the career
+- [ ] Keep the written log with version + build SHA per line

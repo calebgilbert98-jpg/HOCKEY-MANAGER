@@ -358,9 +358,8 @@ _DETAIL_EXTENDED_ROUTINE = {
 
 def _detail_prefs_path():
     try:
-        import os
-        return os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "settings.json")
+        import user_paths
+        return user_paths.settings_path()
     except Exception:
         return "settings.json"
 

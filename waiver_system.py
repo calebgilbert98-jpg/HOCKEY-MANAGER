@@ -130,6 +130,17 @@ def demote_or_waive(team, player, league=None, app=None):
             eligible = bool(is_waiver_eligible(player))
         except Exception:
             eligible = int(getattr(player, "age", 0) or 0) >= 25
+        # PD-21 claim-and-bury: exempt-but-just-claimed still needs
+        # re-waivers for a bury within 30 days of the claim.
+        if not eligible:
+            try:
+                import exploit_rulings_pd21 as _pd21_wsys
+                if _pd21_wsys.claim_bury_block_reason(
+                        player, getattr(team, "team_name", ""),
+                        getattr(app, "current_date", None)):
+                    eligible = True
+            except Exception:
+                pass
         if eligible:
             return place_on_waivers(team, player, league=league, app=app)
         roster = getattr(team, "roster", None)

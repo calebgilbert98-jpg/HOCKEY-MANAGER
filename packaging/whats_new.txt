@@ -1,4 +1,8 @@
-What's new in Puck Dynasty 0.26.93
+What's new in Puck Dynasty 0.26.94
+
+0.26.94  (2026-12-30)
+---------------------
+Your careers are safe through updates: saves, settings and logs now live outside the install folder, and anything an older build left inside it is copied to safety before an update touches the install (never overwritten, never deleted). Updates are stricter: a download that cannot be verified against its hash is refused, update info from the release cannot redirect the download somewhere else, downloads must come over a secure connection, and a tampered update file (paths escaping the install folder, links, oversized contents) is rejected with nothing changed. The launcher download is smaller and the game now writes a proper crash report you can attach to a bug report (version, build, last screens visited, redacted log tail -- no save data, nothing sent anywhere). Player form now shows the last five games properly and the fake category-average ratings are gone. More exploit fixes: trade/waiver/fantasy loopholes closed with written rulings, and multiplayer save data from another player is checked harder before it is loaded. Fixes: a crash on the hub standings panel that broke the last build, truncated shootouts, and watched games now always follow the on-ice simulation.
 
 0.26.93  (2026-12-30)
 ---------------------
@@ -7,10 +11,6 @@ Hub themes and widgets: theme presets (Dynasty Navy default, My Team, Ice Light,
 0.26.92  (2026-12-30)
 ---------------------
 Beta hunt batch: signing-media single-pay, RNG reroll guards, rivalry/captaincy swap guards, inbox one-shot decisions; tactics no-dominant-combo (pp_shots folded into bulk PP, SH-threat risk kept), fantasy undo/cap/fog limits, lines OOP/G1 canonicalization; bulk star concentration (deployment, D shot/assist share, normalized finishing) and GameSim hot-anchor retune (0.93).
-
-0.26.91  (2026-12-30)
----------------------
-Beta-ready merge batch: player attribute editor and live CSV export loop deleted, composite ratings forced off everywhere, save fingerprint binds attributes/contracts/staff; trade/waiver/slider-save exploit fixes (pick duplication, NTC reroll, throw-in spam, waiver priority sweep, injured/two-way gates, difficulty/fog persistence); Jul 1 FA preemption ended (0 market signings at rollover); GameSim PP/SOG/PPO/SV retune and bulk dress/top-end scoring fix; save/load serialization for undrafted pool, AHL state and year stamps (save -33%); MP human-club compliance exemption; UI tour clickable panel names. Morale/practice/press farming capped.
 
 Your saved careers and settings are kept through updates and reinstalls.
 Full history: CHANGELOG.md (included with the game) or https://github.com/calebgilbert98-jpg/HOCKEY-MANAGER/releases

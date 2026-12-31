@@ -517,8 +517,8 @@ def get_scoring_level() -> str:
     import json
     import os
     try:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "settings.json")
+        import user_paths
+        path = user_paths.settings_path()
         with open(path) as f:
             settings = json.load(f)
         level = str(settings.get("simulation", {}).get(
@@ -543,8 +543,8 @@ def get_scoring_multiplier() -> float:
     import json
     import os
     try:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                            "settings.json")
+        import user_paths
+        path = user_paths.settings_path()
         mtime = os.path.getmtime(path)
     except Exception:
         path, mtime = None, None

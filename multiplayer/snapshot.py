@@ -384,6 +384,8 @@ class _Encoder:
             elif isinstance(factory, type) and factory in (
                     int, float, str, bool, list, dict, set):
                 factory_ref = "builtins:" + factory.__name__
+            elif factory is collections.Counter:
+                factory_ref = "collections:Counter"
             elif isinstance(factory, type):
                 _check_encodable_class(factory)
                 factory_ref = _class_ref(factory)
@@ -441,6 +443,7 @@ class _Encoder:
 
 _PLAIN_FACTORIES = {"builtins:" + t.__name__: t
                     for t in (int, float, str, bool, list, dict, set)}
+_PLAIN_FACTORIES["collections:Counter"] = collections.Counter
 
 
 class _Decoder:
@@ -509,7 +512,14 @@ class _Decoder:
                 elif factory_ref in _PLAIN_FACTORIES:
                     factory = _PLAIN_FACTORIES[factory_ref]
                 else:
-                    factory = _resolve_class(factory_ref)
+                    # Never resolve an arbitrary allowlisted class as a
+                    # defaultdict factory: a later missing-key access
+                    # would call its constructor with no arguments
+                    # (e.g. the dressing-room UI view). Plain container
+                    # factories are the only ones save data uses.
+                    raise SnapshotTrustError(
+                        f"snapshot defaultdict factory {factory_ref!r} "
+                        f"is not a plain container factory; rejected")
                 out = collections.defaultdict(factory)
             self._register(node, out)
             for pair in node.get("items") or []:
@@ -588,6 +598,11 @@ class _Decoder:
             slots = node.get("slots")
             if slots:
                 for name, value in slots.items():
+                    if not isinstance(name, str) or (
+                            name.startswith("__")
+                            and name.endswith("__")):
+                        raise SnapshotTrustError(
+                            f"snapshot object slot {name!r} rejected")
                     object.__setattr__(
                         obj, name, self._dec(value, depth + 1))
             return obj
@@ -814,7 +829,14 @@ def _decode_envelope(blob: bytes, secret=None,
         del text
     except Exception as exc:
         raise SnapshotError(f"corrupt snapshot graph: {exc}") from exc
-    data = _Decoder().decode(graph)
+    try:
+        data = _Decoder().decode(graph)
+    except SnapshotError:
+        raise
+    except Exception as exc:
+        raise SnapshotError(
+            f"corrupt snapshot graph: {type(exc).__name__}: {exc}"
+        ) from exc
     if not isinstance(data, dict):
         raise SnapshotError("snapshot top level is not a dict")
     return data

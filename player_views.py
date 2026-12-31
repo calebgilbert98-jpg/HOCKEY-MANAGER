@@ -444,20 +444,15 @@ def column_text(key, player, ctx):
             return "--"
     if key == "form":
         g = _form_avg(player)
-        return f"{g:.0f}" if g is not None else "--"
+        return f"{g:.1f} \u2605" if g is not None else "--"
     return "--"
 
 
 def _form_avg(player):
-    """Average of the recent-game grade ledger (last 10), or None."""
-    try:
-        grades = getattr(player, "recent_game_grades", None) or []
-        recent = [float(x) for x in grades[-10:]]
-        if not recent:
-            return None
-        return sum(recent) / len(recent)
-    except (TypeError, ValueError):
-        return None
+    """Form (PD-14): simple average of last 5 game ratings (/10),
+    via form_rating -- same number the roster shows. Or None."""
+    from form_rating import form_average
+    return form_average(player)
 
 
 def column_sort(key, player, ctx):

@@ -747,10 +747,8 @@ class CompareScreen(BaseScreen):
                 rows.append((label, int(_to100(val))))
             attr_groups.append({"name": gname, "rows": rows})
 
-        grades = [float(g) for g in (safe_call(
-            lambda: list(getattr(p, "recent_game_grades", []) or []), [],
-            context="compare/_player_data") or [])
-            if isinstance(g, (int, float))]
+        from form_rating import form_average as _form_average
+        _favg = _form_average(p)
         profile = [
             {"key": "AGE", "label": "Age", "display": str(age),
              "numval": age, "higher_better": False, "bar": False},
@@ -758,12 +756,11 @@ class CompareScreen(BaseScreen):
              "display": str(self._overall(p)),
              "numval": self._overall(p), "higher_better": True,
              "bar": True},
-            {"key": "FORM", "label": "Form (last 10 grades)",
-             "display": (f"{sum(grades[-10:]) / len(grades[-10:]):.0f}"
-                         if grades else "—"),
-             "numval": (sum(grades[-10:]) / len(grades[-10:])
-                        if grades else None),
-             "higher_better": True, "bar": bool(grades)},
+            {"key": "FORM", "label": "Form (avg last 5 \u2605 /10)",
+             "display": (f"{_favg:.1f} \u2605"
+                         if _favg is not None else "—"),
+             "numval": _favg,
+             "higher_better": True, "bar": _favg is not None},
             {"key": "HEIGHT", "label": "Height",
              "display": str(safe_call(lambda: getattr(p, "height", "—"),
                                       "—", context="compare/_player_data")),

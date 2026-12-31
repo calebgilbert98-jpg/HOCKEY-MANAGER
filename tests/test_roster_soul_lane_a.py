@@ -90,9 +90,10 @@ def test_grouped_rows_ls_stats_pills_icons(app):
     assert not tbl.item(1, _col(tbl, "PLAYER")).icon().isNull()
     assert not tbl.item(1, _col(tbl, "MORALE")).icon().isNull()
     assert not tbl.item(1, _col(tbl, "HEALTH")).icon().isNull()
-    # Form arrows from grades; injured health word kept
-    assert tbl.item(1, _col(tbl, "FORM")).text().startswith("▲")
-    assert tbl.item(2, _col(tbl, "FORM")).text().startswith("▼")
+    # Form (PD-14): simple avg of last-5 game ratings /10 with a
+    # star -- Alpha (8.0+8.5+9.0)/3=8.5, Beta (3.0+3.5+4.0)/3=3.5
+    assert tbl.item(1, _col(tbl, "FORM")).text() == "8.5 \u2605"
+    assert tbl.item(2, _col(tbl, "FORM")).text() == "3.5 \u2605"
     assert tbl.item(3, _col(tbl, "HEALTH")).text() == "IR"
     # PLAYER sane, columns fill the viewport
     assert tbl.columnWidth(_col(tbl, "PLAYER")) <= 270

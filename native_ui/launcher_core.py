@@ -160,7 +160,14 @@ def fetch_latest_manifest(opener=urllib.request.urlopen, timeout=15):
     if updater.MANIFEST in assets:
         with opener(assets[updater.MANIFEST]["browser_download_url"],
                     timeout=timeout) as r:
-            manifest.update(json.load(r))
+            extra = json.load(r)
+        # PD-25: update.json may only supply hash/size/commit;
+        # version, payload URL and payload name stay bound to the
+        # release tag/assets.
+        if isinstance(extra, dict):
+            for key in ("sha256", "size", "commit"):
+                if extra.get(key):
+                    manifest[key] = extra[key]
     payload = next((a for n, a in assets.items()
                     if n.endswith("-update.zip")), None)
     if payload is None:
@@ -238,39 +245,65 @@ def download_payload(url, dest, progress=None, control=None,
     """Download to dest.part then rename; progress(done,total,speed).
 
     Pause truly suspends reading; cancel removes the partial file.
-    Nothing is installed from a partial download, ever."""
+    A network failure KEEPS the partial file and the next attempt
+    resumes it with a Range request (GitHub release assets honour
+    Range; a server that ignores it answers 200 and we restart
+    cleanly). Nothing is installed from a partial download, ever:
+    the SHA-256 check in install_payload gates the result."""
+    if not str(url or "").lower().startswith("https://"):
+        raise ValueError("download address is not https; refused")
     control = control or DownloadControl()
     part = dest + ".part"
-    req = urllib.request.Request(
-        url, headers={"User-Agent": "PuckDynasty-Launcher"})
-    done, started, last_t, last_done = 0, time.monotonic(), None, 0
+    resume_at = os.path.getsize(part) if os.path.isfile(part) else 0
+    headers = {"User-Agent": "PuckDynasty-Launcher"}
+    if resume_at:
+        headers["Range"] = "bytes=%d-" % resume_at
+    req = urllib.request.Request(url, headers=headers)
+    done, started = 0, time.monotonic()
     try:
-        with opener(req, timeout=60) as r, open(part, "wb") as f:
-            total = int(r.headers.get("Content-Length") or 0)
-            while True:
-                control.checkpoint()
-                chunk = r.read(1 << 18)
-                if not chunk:
-                    break
-                f.write(chunk)
-                done += len(chunk)
-                now = time.monotonic()
-                if progress and (last_t is None
-                                 or now - last_t >= 0.15):
-                    span = now - (last_t or started)
-                    speed = ((done - last_done) / span) if span > 0 else 0
-                    progress(done, total, speed)
-                    last_t, last_done = now, done
-        if progress:
-            progress(done, total or done, 0)
+        with opener(req, timeout=60) as r:
+            status = getattr(r, "status", 200) or 200
+            if resume_at and status == 206:
+                done = resume_at
+                mode = "ab"
+                total = done + int(r.headers.get("Content-Length") or 0)
+            else:
+                mode = "wb"
+                total = int(r.headers.get("Content-Length") or 0)
+            f = open(part, mode)
+            try:
+                _download_body(r, f, control, progress, done, total,
+                               started)
+            finally:
+                f.close()
         os.replace(part, dest)
         return dest
-    except BaseException:
+    except InstallCancelled:
         try:
             os.remove(part)
         except OSError:
             pass
         raise
+    # Any other failure keeps dest.part for Range resume.
+
+
+def _download_body(r, f, control, progress, done, total, started):
+    last_t, last_done = None, done
+    while True:
+        control.checkpoint()
+        chunk = r.read(1 << 18)
+        if not chunk:
+            break
+        f.write(chunk)
+        done += len(chunk)
+        now = time.monotonic()
+        if progress and (last_t is None or now - last_t >= 0.15):
+            span = now - (last_t or started)
+            speed = ((done - last_done) / span) if span > 0 else 0
+            progress(done, total, speed)
+            last_t, last_done = now, done
+    if progress:
+        progress(done, total or done, 0)
 
 
 def _copy_tree_progress(stage, target, progress=None, control=None):
@@ -307,6 +340,12 @@ def install_payload(zip_path, target, expected_sha=None,
     target (%LOCALAPPDATA%\\PuckDynasty) and PRESERVE names inside
     target are never overwritten."""
     stage = updater.stage_payload(zip_path, expected_sha)
+    # Lane K: rescue careers/settings from every legacy location
+    # inside target before copying over it, even on the fresh-copy
+    # path (a folder with careers but no VERSION/exe pair reads as
+    # "not installed" and was copied over in place).
+    if os.path.isdir(target):
+        updater.rescue_user_data(target)
     existing = detect_install(target)
     if existing:
         updater._swap(stage, target)
@@ -347,14 +386,16 @@ def apply_shortcuts_windows(plan):
     import subprocess
     for sc in plan:
         os.makedirs(os.path.dirname(sc["path"]), exist_ok=True)
+        def _q(v):  # PowerShell single-quoted literal (PD-25)
+            return "'" + str(v).replace("'", "''") + "'"
         script = (
             "$s=(New-Object -ComObject WScript.Shell)"
-            f".CreateShortcut('{sc['path']}');"
-            f"$s.TargetPath='{sc['target']}';"
-            f"$s.Arguments='{sc['args']}';"
-            f"$s.WorkingDirectory='{sc['working_dir']}';"
-            f"$s.IconLocation='{sc['icon']}';"
-            f"$s.Description='{sc['description']}';$s.Save()")
+            f".CreateShortcut({_q(sc['path'])});"
+            f"$s.TargetPath={_q(sc['target'])};"
+            f"$s.Arguments={_q(sc['args'])};"
+            f"$s.WorkingDirectory={_q(sc['working_dir'])};"
+            f"$s.IconLocation={_q(sc['icon'])};"
+            f"$s.Description={_q(sc['description'])};$s.Save()")
         subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive",
              "-Command", script], check=True,

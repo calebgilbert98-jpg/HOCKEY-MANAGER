@@ -704,13 +704,16 @@ class PlayerProfileScreen(BaseScreen):
                 add_pill(inj, TOKENS["danger"])
         except Exception:
             pass
-        form = safe_call(lambda: float(getattr(p, "mesh_form", 0) or 0), 0.0, context='player_profile/_build_header')
-        if abs(form) > 1.0:
-            form = form / 100.0
-        if form >= 0.5:
-            add_pill("\U0001F525 Hot hand", TOKENS["orange"])
-        elif form <= -0.5:
-            add_pill("\u2744 Cold", TOKENS["accent_light"])
+        # PD-14: header form pill is the visible last-5 average,
+        # not hidden mesh_form.
+        from form_rating import form_average as _fa, form_band as _fb
+        _favg_h = _fa(p)
+        if _favg_h is not None and _fb(_favg_h) == "hot":
+            add_pill(f"\U0001F525 Form {_favg_h:.1f} \u2605",
+                     TOKENS["orange"])
+        elif _favg_h is not None and _fb(_favg_h) == "cold":
+            add_pill(f"\u2744 Form {_favg_h:.1f} \u2605",
+                     TOKENS["accent_light"])
 
         jersey = safe_call(lambda: int(getattr(p, "jersey_number", 0) or 0), 0, context='player_profile/_build_header')
         user_team = self._user_team()
@@ -1063,12 +1066,10 @@ class PlayerProfileScreen(BaseScreen):
             style_text(sub, "accent_light", 15, 800, extra="letter-spacing: 1px; background: transparent;")
             head.addWidget(sub)
             head.addStretch()
-            if vals:
-                avg = round(sum(v for _, v in vals) / len(vals))
-                avg_lab = QLabel(f"avg {avg}")
-                style_text(avg_lab, card_tier_color(avg), 16, 800,
-                           extra="background: transparent;")
-                head.addWidget(avg_lab)
+            # PD-15 (Caleb): NO attribute category average in the
+            # header -- a category average is a composite rating.
+            # Attributes below stand on their own; nothing here is
+            # averaged, ranked by, or sortable as a group score.
             col.addLayout(head)
             for label, v100 in vals:
                 col.addWidget(AttributeBar(label, v100, card=True))
@@ -1495,9 +1496,12 @@ class PlayerProfileScreen(BaseScreen):
                     (str(g), "Goals", TOKENS["good"]),
                     (str(a), "Assists", TOKENS["accent_light"]),
                     (str(g + a), "Points", TOKENS["warn2"])]
-        hero.append((f"{sum(grades[-10:]) / len(grades[-10:]):.0f}"
-                     if grades else "—",
-                     "Form (last 10 grades)", TOKENS["accent_light"]))
+        from form_rating import form_average as _form_avg
+        _favg = _form_avg(p)
+        hero.append((f"{_favg:.1f} \u2605" if _favg is not None
+                     else "—",
+                     "Form (avg last 5 \u2605 /10)",
+                     TOKENS["accent_light"]))
         self._hero_row(lay, hero)
         if lens_info:
             lay.addWidget(self._note(
@@ -1528,28 +1532,40 @@ class PlayerProfileScreen(BaseScreen):
             panels.append((frame, 1))
         # Form & counting panel fills the last column / bottom.
         form, fv = self._panel("Form & Season Line")
-        if grades:
-            fv.addWidget(AttributeBar(
-                "Last 5", int(round(sum(grades[-5:]) / len(grades[-5:]))),
-                card=True))
-            fv.addWidget(AttributeBar(
-                "Last 10",
-                int(round(sum(grades[-10:]) / len(grades[-10:]))),
-                card=True))
-            self._kv_rows(fv, [("Recent grades",
-                                " · ".join(f"{g:.0f}" for g in grades[-10:]))])
+        from form_rating import game_ratings as _game_ratings
+        _ratings = _game_ratings(p)
+        if _ratings:
+            # PD-14: each game rating /10, oldest -> latest, and
+            # the simple average of exactly those numbers.
+            _chips = QHBoxLayout()
+            _chips.setSpacing(6)
+            for _r in _ratings:
+                _chip = QLabel(f"{_r:.1f} \u2605")
+                _col = (TOKENS["good_light"] if _r >= 6.5
+                        else TOKENS["danger_light"] if _r <= 4.5
+                        else TOKENS["muted"])
+                style_text(_chip, _col, 15, 800,
+                           extra="background: transparent;")
+                _chips.addWidget(_chip)
+            _chips.addStretch()
+            fv.addLayout(_chips)
+            _avg5 = sum(_ratings) / len(_ratings)
+            self._kv_rows(fv, [
+                ("Form (simple avg, last "
+                 f"{len(_ratings)})", f"{_avg5:.1f} \u2605 /10"),
+                ("How to read it",
+                 "5.0 = met expectation; points vs role "
+                 "expectation (goalies: save% vs .905)")])
         else:
             self._empty_state(
                 fv, "No graded games yet this season — form needs "
                     "actual shifts to grade.",
                 "check back after he dresses; grades land every game "
                 "he plays.")
-        mesh = safe_call(lambda: float(getattr(p, "mesh_form", 0) or 0), 0,
-                         context='player_profile/_tab_analytics')
         rows = []
-        if mesh:
-            rows.append(("Heat", f"{mesh:+.2f} "
-                                 f"({'hot' if mesh > 0 else 'cold'})"))
+        if _favg is not None:
+            from form_rating import form_band as _fband
+            rows.append(("Form read", _fband(_favg)))
         streak = safe_call(lambda: int(getattr(
             p, "current_point_streak", 0) or 0), 0,
             context='player_profile/_tab_analytics')
@@ -1614,9 +1630,9 @@ class PlayerProfileScreen(BaseScreen):
         self._read_strip(
             lay, "Analytics read",
             f"{gp} games this season"
-            + (f", form {sum(grades[-10:]) / len(grades[-10:]):.0f} "
-               f"over his last {len(grades[-10:])} graded games. "
-               if grades else
+            + (f", form {_favg:.1f} \u2605 over his last "
+               f"{len(_ratings)} graded games. "
+               if _favg is not None else
                ", no graded form yet — small samples lie. ")
             + "Modeled shares (Corsi/xG/PDO) are estimates with the "
               "± shown; counting stats are observed. Trust the "

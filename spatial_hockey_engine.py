@@ -3337,6 +3337,45 @@ class SpatialHockeySim:
                        games=games)
             out.append(entry)
         return out
+    def is_complete(self):
+        """True only when regulation/OT has actually finished.
+
+        State-based, deliberately ignoring ``self.done`` (callers and
+        probes set it by hand): a truncated game -- max_t hit in any
+        period, tied or not -- is NOT complete and must never be
+        treated as final (no shootout, no injuries, no stat flush,
+        no winner). Shootout (period 5) only exists post-completion.
+        """
+        if self.period >= 5:
+            return True
+        tied = self.home_score == self.away_score
+        if self.period >= 4:
+            # OT goal ends it (regular or playoff sudden death);
+            # regular-season OT expiring tied sends it to a shootout.
+            # Playoff OT expiring tied just starts another OT period.
+            if not tied:
+                return True
+            return not self.is_playoff and self.clock <= 0
+        if self.period == 3:
+            return self.clock <= 0 and not tied
+        return False
+
+    def _finalize_if_complete(self):
+        """Shootout + injuries, only for a genuinely completed game.
+
+        Returns True iff the game is final after this call. An
+        incomplete (truncated/aborted) game is left resumable:
+        ``done`` cleared, no shootout, no injury roll.
+        """
+        if not self.is_complete():
+            self.done = False
+            return False
+        if self.home_score == self.away_score and not self.is_playoff:
+            self._shootout()
+        self.done = True
+        self._roll_watched_injuries()
+        return True
+
     def run_game(self, max_t=None):
         if max_t is None:
             max_t = 20000.0 if self.is_playoff else 4300.0
@@ -3345,16 +3384,11 @@ class SpatialHockeySim:
             self.step(self.DT)
             if self.period >= 4 and self.home_score != self.away_score:
                 self.done = True
-        if self.home_score == self.away_score and not self.is_playoff:
-            self._shootout()
-        # Only a completed game injures anyone: a max_t-truncated
-        # probe game (period 3, clock left) must not sideline players.
-        _completed = (self.period >= 4
-                      or (self.period == 3 and self.clock <= 0))
-        self.done = True
-        if _completed:
-            self._roll_watched_injuries()
-        if _contract is not None:
+        # Lane I: completion gate BEFORE any shootout/final marking.
+        # A max_t-truncated tied game previously went straight to a
+        # shootout and returned as a final (period 5) result.
+        _final = self._finalize_if_complete()
+        if _final and _contract is not None:
             _contract.sync_canonical_stats(self, "spatial")
         return self.result()
     def contract_report(self, events=None):
@@ -3366,7 +3400,11 @@ class SpatialHockeySim:
         return _contract.validate_game(self, "spatial", events=events)
     def result(self):
         zt = sum(self.zone_time.values()) or 1.0
-        return {"scores":{"home":self.home_score,"away":self.away_score},
+        _final = self.is_complete()
+        return {"final":_final,"complete":_final,
+            "truncated":not _final,"period":self.period,
+            "clock":max(0.0,self.clock),
+            "scores":{"home":self.home_score,"away":self.away_score},
             "home_score":self.home_score,"away_score":self.away_score,
             "shots":dict(self.shots),"saves":dict(self.saves),
             "zone_time":{k:v/zt for k,v in self.zone_time.items()},
@@ -3413,9 +3451,12 @@ class SpatialHockeySim:
                     self.done = True
             if steps >= 400: acc = 0.0
             _time.sleep(0.01)
-        if self.home_score == self.away_score and not self.is_playoff:
-            self._shootout()
-        self._roll_watched_injuries()
+        if not self._finalize_if_complete():
+            raise RuntimeError(
+                "watched game ended incomplete "
+                f"(period {self.period}, clock {self.clock:.1f}, "
+                f"{self.home_score}-{self.away_score}); "
+                "refusing to record it as final")
         if _contract is not None:
             _contract.sync_canonical_stats(self, "spatial")
         if self.record_stats: self._flush_season_stats()
@@ -3439,7 +3480,13 @@ class SpatialHockeySim:
                     st = getattr(p, "stats", None)
                     if st is not None:
                         snap.append((p, dict(getattr(st, "__dict__", {}) or {})))
-        self.run_game()
+        _res = self.run_game()
+        if not _res.get("final"):
+            raise RuntimeError(
+                "spatial game did not complete "
+                f"(period {self.period}, clock {self.clock:.1f}, "
+                f"{self.home_score}-{self.away_score}); "
+                "refusing to flush stats or declare a winner")
         if self.record_stats: self._flush_season_stats()
         elif snap:
             for p, d in snap:

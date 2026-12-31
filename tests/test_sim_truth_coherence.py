@@ -25,6 +25,10 @@ sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from _harness_guard import require_harness
+require_harness(os.path.join(ROOT, "qa_sim_truth.py"), "qa_sim_truth.py")
+require_harness(os.path.join(ROOT, "qa_balance_proof.py"),
+                "qa_balance_proof.py")
 import qa_sim_truth as ST
 import qa_balance_proof as Q
 

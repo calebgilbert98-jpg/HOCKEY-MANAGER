@@ -123,9 +123,11 @@ def set_watch_mode(mode):
 # ----------------------------------------------------------------------
 
 def _settings_dir():
-    """Directory holding settings.json (repo root, same as desktop)."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    return os.path.dirname(os.path.dirname(here))
+    """Directory holding settings.json: user_data_dir() (outside the
+    install folder when frozen -- lane K; the __file__-relative path
+    landed in _internal and updates deleted it)."""
+    import user_paths
+    return user_paths.user_data_dir()
 
 
 def _local_defaults():
@@ -199,8 +201,8 @@ def _loader():
     only if that import somehow fails. Never raises."""
     try:
         store = importlib.import_module("settings_store")
-        path = os.path.join(os.path.dirname(os.path.abspath(store.__file__)),
-                            "settings.json")
+        import user_paths
+        path = user_paths.settings_path()
         return store.load_settings, path
     except Exception:
         path = os.path.join(_settings_dir(), "settings.json")
@@ -313,6 +315,7 @@ def reset_to_defaults():
             else:
                 sec[key] = coerced
     try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(settings, f, indent=2)
     except Exception as e:
@@ -421,6 +424,7 @@ def set_setting(tab, key, value):
     else:
         settings[tab][key] = coerced
     try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(settings, f, indent=2)
     except Exception as e:
@@ -624,7 +628,15 @@ class SettingsScreen(BaseScreen):
             v = _field_value(tab_id, key, settings)
             current.append((label, "On" if v is True else
                             "Off" if v is False else str(v)))
-        current += [("Saved to", "settings.json"),
+        try:
+            from native_ui import updater as _upd
+            _build = _upd.current_build()
+            _build_label = (f"{_upd.current_version()} "
+                            f"({str(_build.get('commit') or 'dev')[:12]})")
+        except Exception:
+            _build_label = "unknown"
+        current += [("Build", _build_label),
+                    ("Saved to", "settings.json"),
                     ("Applies", "immediately"),
                     ("Reset", "footer button below"),
                     ("Game day mode", get_watch_mode()),

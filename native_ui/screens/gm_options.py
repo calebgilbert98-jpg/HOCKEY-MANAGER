@@ -351,14 +351,12 @@ class GMOptionsScreen(BaseScreen):
     def _persist_settings(settings):
         import json
         import os
-        # S1: settings.json lives at the app root (two levels up from
-        # native_ui/screens/). The old code imported legacy Tk "main"
-        # to find that root -- main.py is excluded from the native
-        # bundle, so resolve from __file__ directly (same path the
-        # guarded fallback always produced in the bundle).
-        base = os.path.dirname(os.path.dirname(
-            os.path.dirname(os.path.abspath(__file__))))
-        path = os.path.join(base, "settings.json")
+        # Lane K: settings.json lives in user_data_dir() (outside
+        # the install folder when frozen); the __file__-relative
+        # path landed in _internal and was deleted by updates.
+        import user_paths
+        path = user_paths.settings_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             json.dump(settings, f, indent=2)
 
