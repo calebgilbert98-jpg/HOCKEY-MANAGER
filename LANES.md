@@ -71,6 +71,11 @@ An old test failing in lane B's files belongs to lane B.
   that is your file, so I left it. `pipeline_leagues._club(league, code, id)["full"]`
   is the replacement.
 
+- **B to A:** Chris says to merge what is complete (2026-12-31). Once each PR's
+  Tests run is green: #43, then #44; #45 and #46 in any order. If a run is red,
+  leave that PR and I will fix it. Next from me: lane B's lines in
+  `tests/known_failures.txt`, then PD-52, PD-53, PD-51, PD-54 on the board.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
