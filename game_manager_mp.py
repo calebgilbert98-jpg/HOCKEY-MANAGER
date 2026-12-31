@@ -1786,6 +1786,44 @@ class MultiplayerMixin:
         from position_utils import is_goalie as _shared_is_goalie
         return _shared_is_goalie(player)
 
+    def _mp_media_fine_answer(self, params, team, manager):
+        """A remote GM answers a league fine on their own club (appeal
+        or accept). Host-authoritative: the host owns the fines ledger.
+        The message is the authorization -- it must sit in the acting
+        club's inbox, be a live media_fine_response and name this club;
+        it is claimed before the answer runs, so a replay, a duplicate
+        copy or a forged id changes nothing."""
+        choice = str((params or {}).get("choice", "") or "")
+        if choice not in ("appeal", "accept"):
+            return False, "choice must be appeal or accept"
+        msg = self._mp_find_inbox_msg(team, (params or {}).get(
+            "message_id"))
+        data = getattr(msg, "action_data", None) if msg else None
+        if not isinstance(data, dict) or str(
+                data.get("fine_team", "")) != str(
+                getattr(team, "team_name", "") or ""):
+            return False, "no fine for this club"
+        msg = self._mp_claim_inbox_single(
+            team, params.get("message_id"), "media_fine_response")
+        if msg is None:
+            return False, "this fine has been answered"
+        import media_engine
+        outcome = media_engine.resolve_fine_appeal(
+            self, data, choice, acting_team=team)
+        data["outcome"] = outcome
+        msg.action_data = data
+        for copy_msg in self._mp_inbox_copies(team, msg):
+            try:
+                cdata = getattr(copy_msg, "action_data", None) or {}
+                if isinstance(cdata, dict):
+                    cdata.update(responded=True, outcome=outcome,
+                                 fine_amount=data.get("fine_amount"))
+                    copy_msg.action_data = cdata
+            except Exception:
+                _log.debug("suppressed in _mp_media_fine_answer",
+                           exc_info=True)
+        return True, outcome
+
     def _mp_offer_sheet(self, params, team, manager):
         """Present an offer sheet to an RFA: mirrors the offer-sheet UI's
         _present_offer_sheet flow against the canonical state. The host

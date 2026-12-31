@@ -282,6 +282,8 @@ SUPPORTED_ACTIONS = {
     "offer_sheet_match",  # params: {team_id, message_id, match: bool}
     "offer_sheet_trade_alt",  # params: {team_id, message_id, accept: bool}
     "arbitration_walkaway",   # params: {team_id, message_id, walk_away: bool}
+    "media_fine_answer",      # params: {team_id, message_id,
+                              #          choice: appeal|accept}
     # Manager-hub decisions (host-authoritative; team-scoped effects).
     "set_offseason_program",  # params: {team_id, player_id, focus,
                               #          intensity} or {player_id, clear}

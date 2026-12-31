@@ -1047,12 +1047,16 @@ def human_teams(app):
     return teams
 
 
-def deliver(app, msg, involved=()) -> bool:
+def deliver(app, msg, involved=(), actionable_for=None) -> bool:
     """Deliver a headline: news feed always, inbox for every human manager.
 
     involved: team names touched by the event. Each human manager whose team
     is among them gets the email flagged is_milestone (never auto-expires)
     and important; everyone else gets a normal 7-day copy.
+    actionable_for: when given, only those teams' copies keep the message's
+    decision (action_type / action_data); every other human manager gets a
+    plain read-only copy. Used by an appealable fine, which only the fined
+    club may answer (in multiplayer, every human GM got the buttons).
     Returns True if delivered, False if the daily cap blocked it.
     """
     import copy
@@ -1084,6 +1088,10 @@ def deliver(app, msg, involved=()) -> bool:
             if _team_name(team) in involved:
                 team_copy.is_milestone = True
                 team_copy.is_important = True
+            if actionable_for is not None \
+                    and _team_name(team) not in tuple(actionable_for):
+                team_copy.action_type = None
+                team_copy.action_data = {}
             inbox.add_message(team_copy)
             delivered += 1
         except Exception:
@@ -1145,6 +1153,10 @@ def deliver_spec(app, spec: Dict[str, Any]) -> bool:
         return False
     if kind == "line_chemistry":
         return deliver_chemistry(app, msg, spec)
+    if kind == "media_fine" and spec.get("appealable"):
+        # Only the fined club answers its fine; the rest read about it.
+        return deliver(app, msg, involved=spec.get("involved", ()),
+                       actionable_for=(str(spec.get("team", "")),))
     return deliver(app, msg, involved=spec.get("involved", ()))
 
 
