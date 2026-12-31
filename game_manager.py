@@ -4342,6 +4342,10 @@ NHL League Office""",
             self._advance_thread_id = _prev_adv_tid
             raise
         try:
+            self._deal_due_draft_class()
+        except Exception:
+            _log.exception("next draft class not dealt")
+        try:
             import revolutionary_systems as _rev
             _rev.ensure_state(getattr(self, 'league', None))
             _rep = _rev.pipeline_advance_day(
@@ -10998,42 +11002,9 @@ NHL League Office""",
             if hasattr(self, '_strength_cache'):
                 self._strength_cache.clear()
 
-            # Generate new draft class (quality from settings: Weak/Normal/Strong/Generational)
-            # The upcoming entry draft is held in June of next calendar year; stamp
-            # the class with that year and fold in this summer's rights re-entries
-            # (unsigned CHL prospects re-entering the draft). The class is
-            # regenerated for real on draft day in _hold_entry_draft, which clears
-            # league.draft_reentries after consuming them -- so this call must NOT
-            # clear the list.
-            draft_quality = self.get_settings().get('simulation', {}).get('draft_class_quality', 'Normal')
-            # Lane E v102: age/intake the prospect world, then promote
-            # the draft class out of the living league pyramid (top
-            # 336 eligible; 224 picks + ~112 undrafted who re-enter).
-            # Old saves with no world pool fall back to fresh classes
-            # inside build_draft_pool and seed future cohorts.
-            try:
-                import prospect_world as _pw
-                _pw.offseason(self.league, self.league.season_year,
-                              quality=draft_quality)
-                self.league.draft_prospects = _pw.build_draft_pool(
-                    self.league, self.league.season_year + 1,
-                    quality=draft_quality,
-                    reentries=getattr(self.league, "draft_reentries",
-                                      None) or [])
-            except Exception:
-                _log.debug("prospect world rollover failed; fresh class",
-                           exc_info=True)
-                from draft_generator import generate_draft_class
-                self.league.draft_prospects = generate_draft_class(
-                    num_prospects=336, quality=draft_quality,
-                    draft_year=self.league.season_year + 1,
-                    reentries=getattr(self.league, "draft_reentries",
-                                      None) or [])
-            # Stamp the class year (comment above promised it; code
-            # didn't): prune_long_run/invariant stale-pool checks key
-            # on draft_prospects_year, so a lagging stamp could clear
-            # or flag this fresh class at rollover.
-            self.league.draft_prospects_year = self.league.season_year + 1
+            # Next June's class is dealt now -- unless the user's draft is
+            # still waiting in the war room (then after his last pick).
+            self._deal_due_draft_class(rollover=True)
 
             # Undrafted European free agents: a thin yearly batch (4-8, ~5) of
             # older Euro-league players appended to the FA pool. Mostly AHL/tweener
@@ -13544,6 +13515,62 @@ NHL League Office""",
                               f"(#1 overall)."))
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+
+    def _deal_next_draft_class(self, year):
+        """Age the prospect world and promote the ``year`` draft class."""
+        from draft_generator import generate_draft_class
+        league = self.league
+        quality = self.get_settings().get('simulation', {}).get(
+            'draft_class_quality', 'Normal')
+        reentries = getattr(league, "draft_reentries", None) or []
+        try:
+            import prospect_world as _pw
+            _pw.offseason(league, year - 1, quality=quality)
+            league.draft_prospects = _pw.build_draft_pool(
+                league, year, quality=quality, reentries=reentries)
+            # Every undrafted player was a candidate above and now has a
+            # home (class, world pool or free agency).
+            league.undrafted_pool = []
+        except Exception:
+            _log.exception("prospect world class failed; fresh class")
+            league.draft_prospects = generate_draft_class(
+                num_prospects=336, quality=quality, draft_year=year,
+                reentries=reentries)
+        league.draft_prospects_year = year
+        league.draft_reentries = []
+
+    def _deal_due_draft_class(self, rollover=False):
+        """Finish a completed war-room draft, then deal the next class.
+
+        A draft parked for the user owns league.draft_prospects until it
+        is conducted: dealing over it swapped the class he had scouted
+        for next year's kids and no club ever drafted the real one.
+        Called at rollover and after every day advance; returns True
+        when a class was dealt.
+        """
+        league = getattr(self, "league", None)
+        if league is None:
+            return False
+        import draft_night as _dn
+        year = int(getattr(league, "season_year", 0) or 0) + 1
+        session = getattr(league, "entry_draft_session", None)
+        if isinstance(session, _dn.EntryDraftSession) \
+                and session.is_complete() \
+                and int(session.year or 0) not in _dn._conducted_years(league):
+            # The native war room records the last pick and stops there.
+            _dn.resume_entry_draft_session(league, session, app=self)
+        conducted = _dn._conducted_years(league)
+        held = set(getattr(league, "draft_held_years", None) or [])
+        if year in conducted or (year - 1 in held
+                                 and year - 1 not in conducted):
+            return False            # already held, or parked for the user
+        pool = getattr(league, "draft_prospects", None)
+        if pool and getattr(league, "draft_prospects_year", None) == year:
+            return False
+        if not rollover and year - 1 not in conducted:
+            return False            # opening season: the generated board
+        self._deal_next_draft_class(year)
+        return True
 
     def _hold_entry_draft(self, year):
         """Hold the annual entry draft"""

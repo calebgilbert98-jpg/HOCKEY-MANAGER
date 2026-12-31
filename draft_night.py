@@ -649,6 +649,11 @@ def _deserialize_session_rng(state):
     return None
 
 
+def _journal_id(pid):
+    """Player ids are ints; the native war room journals them as text."""
+    return int(pid) if isinstance(pid, str) and pid.isdigit() else pid
+
+
 class EntryDraftSession:
     """League-owned journal of an in-progress entry-draft war room."""
 
@@ -764,7 +769,7 @@ class EntryDraftSession:
         if self.has_pick(o):
             return False
         self.picks.append({'overall': o, 'team': str(team_name or ''),
-                           'player_id': player_id})
+                           'player_id': _journal_id(player_id)})
         return True
 
     # -- owner sync (mid-draft pick trades) ----------------------------
@@ -895,7 +900,7 @@ class EntryDraftSession:
         for p in sorted(self.picks,
                         key=lambda r: int(r.get('overall', 0) or 0)):
             try:
-                player = prospects.get(p.get('player_id'))
+                player = prospects.get(_journal_id(p.get('player_id')))
             except Exception:
                 player = None
             if player is None:
@@ -931,7 +936,7 @@ class EntryDraftSession:
                                 f"{tname}.{attr}")
             seen = {}
             for p in self.picks:
-                pid = p.get('player_id')
+                pid = _journal_id(p.get('player_id'))
                 o = p.get('overall')
                 if pid in seen:
                     issues.append(f"duplicate pick: prospect taken at "

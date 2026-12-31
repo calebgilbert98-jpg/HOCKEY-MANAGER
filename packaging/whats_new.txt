@@ -1,3 +1,10 @@
+What's new in Puck Dynasty 0.26.103
+==================================
+0.26.103 (2026-12-31)
+- Entry draft fixed: the draft waiting for your picks keeps the class you scouted, instead of being replaced by next year's kids. Finished drafts now close properly and undrafted players return to the prospect world.
+- Draft rights now use the player's age in his draft year.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.102
 ==================================
 0.26.102 (2026-12-31)

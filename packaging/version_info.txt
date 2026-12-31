@@ -6,10 +6,10 @@ VSVersionInfo(
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'Puck Dynasty'),
       StringStruct('FileDescription', 'Puck Dynasty'),
-      StringStruct('FileVersion', '0.26.102'),
+      StringStruct('FileVersion', '0.26.103'),
       StringStruct('InternalName', 'Puck Dynasty'),
       StringStruct('LegalCopyright', 'Copyright (c) 2026 Puck Dynasty contributors'),
       StringStruct('OriginalFilename', 'PuckDynasty.exe'),
       StringStruct('ProductName', 'Puck Dynasty'),
-      StringStruct('ProductVersion', '0.26.102')])]),
+      StringStruct('ProductVersion', '0.26.103')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])])

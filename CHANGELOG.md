@@ -3,6 +3,12 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.103] - 2026-12-31
+- Entry draft: rollover no longer deals next year's class over a draft parked for the user. On v0.26.102 the first war room held 94 of 336 eligible players; now 336 of 336 in three consecutive simulated human drafts. The next class is dealt after the last pick.
+- Completed war-room drafts are now finalized (the native screen's text player ids never matched the finalizer's), so undrafted players are routed and draft_conducted_years is stamped.
+- Draft rights length uses Sept 15 draft-year age. Database progress no longer crashes headless without Tk.
+- Known: the opening board still mixes draft years (169 of 336 war-room players came from it in year one). Screens were not run under Qt for this change. Not beta; G00 re-verifies on this head.
+
 ## [0.26.102] - 2026-12-31
 - Lane A composites (Caleb ruling 2026-12-31, supersedes 2026-12-30 "never displayed"): show/hide toggle, default hidden/off, Settings > Interface, persisted in settings.json (`ui_preferences.show_composite_ratings`); player-profile panel shows fog-safe scout-belief composites only when opted in. Display only -- no sim/AI/scouting consumer (guard test `test_composites_toggle_display_only`), no attribute editing, category averages still banned, legacy per-career flags no longer consulted. Freeze-prep docs: KNOWN_ISSUES honesty header, BETA_RELEASE_GATE §13 checklist.
 - Lane B regression catalogue + fixes: full per-file suite catalogued (79 pre-existing red tests in 50 files remain, all verified red with identical counts on pristine v0.26.101; QA battery 19/19 non-pytest steps PASS). Fixed: `delayed_offside_tagup` canonical event type; HOME button shown pre-career; injured auto-dress on the human club (AI clubs keep tier-2 fill); cap-identity oracle updated to current burial rule; POT fog perceiver threaded through people rows; qtstub drift; fantasy-voids fixture. No tests weakened/skipped.

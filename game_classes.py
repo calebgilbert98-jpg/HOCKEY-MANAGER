@@ -9307,7 +9307,13 @@ class League:
         try:
             jl = (getattr(player, "junior_league", "") or "").strip().upper()
             if jl in self._RIGHTS_CHL_LEAGUES:
-                _dage = int(getattr(player, "age", 18) or 18)
+                # Draft age is his age on Sept 15 of the draft year; a
+                # war-room pick is stamped after rollover has aged him.
+                from draft_generator import age_on_sept15
+                _dage = age_on_sept15(getattr(player, "birth_date", ""),
+                                      draft_year)
+                if _dage is None:
+                    _dage = int(getattr(player, "age", 18) or 18)
                 _dur = 4 if _dage <= 18 else (3 if _dage == 19 else 2)
                 rtype, duration = "CHL", _dur
             elif jl == "NCAA":

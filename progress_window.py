@@ -168,6 +168,10 @@ class DatabaseGenerationProgress:
         self._last_logged_pct = -1
 
     def __enter__(self):
+        if isinstance(tk, _TkStubModule):
+            # No Tk installed at all: same logging-only path.
+            self.headless = True
+            return self
         try:
             self.progress_window = ProgressWindow(self.parent)
         except tk.TclError as e:
