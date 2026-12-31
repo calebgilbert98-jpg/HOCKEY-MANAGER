@@ -26,6 +26,14 @@ results into the PR.
 - Rebase on `origin/native-ui` before opening a PR. If the head moved, check
   that your fix is still needed. Never force-push a branch you do not own.
 
+## Who approves
+Caleb and Chris are both admins, and either one's yes is enough. Wherever these
+rules, LANES.md, `BETA_RELEASE_GATE.md`, the PD board or an earlier ruling ask
+for Caleb's yes, ruling, waiver or sign-off, or for both of them, a yes from
+Caleb or from Chris counts. Neither has to confirm the other's yes, and either
+can change a ruling logged under the other's name. (Caleb, 2026-12-31.)
+A Claude still takes a yes to publish, delete or spend from its own person.
+
 ## Game rules
 - No player or staff attribute editing.
 - **Composites are the core of the game engine. Never remove, bypass or leave
@@ -33,12 +41,12 @@ results into the PR.
   combine into composites (`attribute_composites.py`, `mesh_system.py`), composites
   decide scenarios (`scenario_composites.py`), and every engine must use them:
   full sim, quick sim and Watch. The setup option only shows or hides the ratings.
-  A change that disconnects one needs a yes from both of them, by name, in the PR.
+  A change that disconnects one needs a yes from Caleb or Chris, by name, in the PR.
 - Do not loosen a balance threshold or a test to make it pass.
 - Updates must never touch saves in `%LOCALAPPDATA%\PuckDynasty`.
 - Releases are never marked prerelease; the updater would stop seeing them.
 - Keep `--workpath pyi_build` in the build workflow.
-- The multiplayer fog-redact flag stays off until Caleb rules on it.
+- The multiplayer fog-redact flag stays off until Caleb or Chris rules on it.
 
 ## Testing
 - Run failing tests on a clean `origin/native-ui` too, so old failures are not
