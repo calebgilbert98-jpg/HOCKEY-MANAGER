@@ -208,42 +208,6 @@ def expectation_adjusted_baseline(team: Any) -> float:
             return 60.0
 
 
-def trade_grade_for_ratio(received_over_given: float,
-                          incoming_best_overall: float = 0) -> str:
-    """Map a completed trade to a ``nudge_for_trade`` grade, from the
-    perspective of ONE club: ``received_over_given`` is the face trade
-    value (trade_engine pick-points) that club received divided by what
-    it gave up, so >1 means it won the deal on paper.
-
-    Conservative bands (most fair deals move nothing):
-      >= 1.35, or >= 1.00 while landing an 86+ overall star
-                    -> "blockbuster_won" (+8)
-      >= 1.15       -> "won"             (+4)
-      <= 0.67       -> "fleeced"         (-8)
-      <= 0.85       -> "lost"            (-4)
-      otherwise     -> "neutral"         ( 0)
-    A ratio of 0 / unreadable (e.g. a pure pick dump with no incoming
-    value priced) is "neutral": fans are not scored on deals the engine
-    cannot price. Never raises.
-    """
-    try:
-        ratio = float(received_over_given or 0.0)
-        best = float(incoming_best_overall or 0)
-    except Exception:
-        return "neutral"
-    if ratio <= 0:
-        return "neutral"
-    if ratio >= 1.35 or (ratio >= 1.0 and best >= 86):
-        return "blockbuster_won"
-    if ratio >= 1.15:
-        return "won"
-    if ratio <= 0.67:
-        return "fleeced"
-    if ratio <= 0.85:
-        return "lost"
-    return "neutral"
-
-
 def signing_tier_for(overall: float, salary: float = 0,
                      asking_price: float = 0) -> str:
     """Map a free-agent signing to a ``nudge_for_signing`` tier.
@@ -276,23 +240,6 @@ def signing_tier_for(overall: float, salary: float = 0,
     if ovr >= 80:
         return "top_six"
     return "depth"
-
-
-def nudge_for_trade(team: Any, trade_grade: str = "neutral",
-                    current_date: Any = None) -> float:
-    """Fan reaction to a trade. Never raises."""
-    try:
-        deltas = {
-            "fleeced": -8.0,      # Fans think we got robbed
-            "lost": -4.0,         # Questionable deal
-            "neutral": 0.0,
-            "won": 4.0,           # Good value
-            "blockbuster_won": 8.0,  # Landed a star
-        }
-        delta = deltas.get(str(trade_grade).lower(), 0.0)
-        return nudge_fan_sentiment(team, delta, f"trade ({trade_grade})", current_date)
-    except Exception:
-        return DEFAULT_SENTIMENT
 
 
 def nudge_for_signing(team: Any, player_tier: str = "depth",

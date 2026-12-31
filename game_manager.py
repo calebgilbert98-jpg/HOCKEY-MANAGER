@@ -295,6 +295,7 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
             board=_SN(
                 sacked=False,
                 record_result=_noop,
+                record_trade=_noop,
                 on_hired=_noop,
                 last_crisis=None,
                 season_wins=0,
@@ -17085,6 +17086,10 @@ NHL League Office""",
             import reputation_system as rs
         except ImportError:
             return
+        # Trades made this past year: did they turn out as they looked?
+        from trade_reaction import review_trades
+        review_trades(self.league, self.current_date.isoformat(),
+                      {self.user_team.team_name: self.career.board})
         # Resolve the Cup champion from the playoff window, if one was played.
         champion_name = None
         bracket = None
