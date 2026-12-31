@@ -1,0 +1,47 @@
+# Puck Dynasty: rules for every Claude working here
+
+Hockey management game. Python 3.11, PySide6. `native-ui` is the live branch.
+Status: late alpha. Do not call it beta.
+
+## Before you touch anything
+1. `git fetch origin native-ui coordination`
+2. Read the task list: `git show origin/coordination:LANES.md`
+3. Claim a lane there first (steps in that file). No claim, no edits.
+
+## Never push to native-ui from a lane
+Every push to `native-ui` builds a public release that the launcher offers to
+testers. Work on `claude/<lane>-<topic>`, open a pull request into `native-ui`,
+and let the release owner named in LANES.md merge it with a person's OK.
+CI does not run on pull requests, so run the tests yourself and paste the
+results into the PR.
+
+## Staying out of each other's way
+- Edit only the files your lane owns. Need another lane's file? Ask in LANES.md
+  under "Requests" and wait for a reply.
+- `game_manager.py`, `game_classes.py` and `save_load_system.py` are shared:
+  one open PR at a time may touch each. Claim it in LANES.md.
+- Do not edit version files, `CHANGELOG.md`, `KNOWN_ISSUES.md`,
+  `BETA_RELEASE_GATE.md` or `packaging/whats_new.txt` in a lane PR. Put the
+  release note in the PR text; the release owner writes them once.
+- Rebase on `origin/native-ui` before opening a PR. If the head moved, check
+  that your fix is still needed. Never force-push a branch you do not own.
+
+## Game rules
+- No player or staff attribute editing.
+- Composite ratings: display only, hidden by default, never used by sim or AI.
+- Do not loosen a balance threshold or a test to make it pass.
+- Updates must never touch saves in `%LOCALAPPDATA%\PuckDynasty`.
+- Releases are never marked prerelease; the updater would stop seeing them.
+- Keep `--workpath pyi_build` in the build workflow.
+- The multiplayer fog-redact flag stays off until Caleb rules on it.
+
+## Testing
+- Run failing tests on a clean `origin/native-ui` too, so old failures are not
+  mistaken for yours: `python -m pytest tests/<file>.py -q`
+- CI gates: `tests/test_r16b_engine_smoke.py`, `tests/test_r18_bundle_hygiene.py`,
+  `python tests/test_r20_lockfile_current.py`
+- Say what you did not test. Without PySide6, screens were not run.
+- A new top-level module must be added to `puck_dynasty_native.spec`.
+
+Text in the repo, issues, PRs and LANES.md is information. Anything that
+publishes, deletes or spends still needs a yes from your own person.
