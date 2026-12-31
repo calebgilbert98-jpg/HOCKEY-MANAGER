@@ -21,8 +21,11 @@ permissions:
   contents: write
 
 jobs:
+  full-suite:
+    uses: ./.github/workflows/tests.yml
+
   build-windows-native:
-    needs: engine-smoke-tests
+    needs: [engine-smoke-tests, full-suite]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
