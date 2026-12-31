@@ -3779,42 +3779,16 @@ def declared_rivalries_for(rivalries: list, team: Any) -> List[Dict[str, Any]]:
         key=lambda r: -r.get("intensity", 0))
 
 
-def _pair_seed(*parts) -> int:
-    """Stable 0..9999 seed for a pair of names (day-one variance).
-
-    Deterministic on purpose: regional seeding is guarded to an empty
-    ledger and merges by max, so a random draw per call would inflate
-    toward the ceiling on re-seed. A pair hash gives every feud/GM
-    pairing its own prior while staying idempotent across saves."""
-    import hashlib
-    key = "|".join(sorted(str(x) for x in parts))
-    return int(hashlib.md5(key.encode("utf-8")).hexdigest()[:8], 16) % 10000
-
-
 def seed_regional_rivalries(rivalries: list, teams: List[Any]) -> int:
-    """Battle of Alberta etc. Day-one variance (P9): each classic feud
-    seeds at its own intensity/grudge -- a flat 55/75 for all fourteen
-    read as a spreadsheet, not history. Ranges keep every regional
-    feud simmering-or-hotter (42-72) with a grudge that endures
-    (58-88); the pair seed is deterministic so re-seeding a save can
-    never inflate or reshuffle a lived-in ledger."""
+    """Battle of Alberta etc. Intensity 55, high grudge: regional hate endures."""
     names = {getattr(t, "team_name", ""): t for t in (teams or [])}
     n = 0
     for n1, n2 in REGIONAL_RIVALRIES:
         if n1 in names and n2 in names:
-            seed = _pair_seed(n1, n2)
-            intensity = 42 + seed % 31          # 42..72
-            grudge = 58 + (seed // 31) % 31     # 58..88
-            if intensity >= 65:
-                flavour = "genuine bad blood, generations deep"
-            elif intensity >= 52:
-                flavour = "regional hate. The building shakes for these games"
-            else:
-                flavour = "a regional edge that flares up every meeting"
-            add_rivalry(rivalries, names[n1], names[n2], "team_team",
-                        intensity, "regional",
-                        f"{n1} vs {n2}: {flavour}.",
-                        grudge=grudge)
+            add_rivalry(rivalries, names[n1], names[n2], "team_team", 55,
+                        "regional",
+                        f"{n1} vs {n2}: regional hate. The building shakes for these games.",
+                        grudge=75)
             n += 1
     return n
 
