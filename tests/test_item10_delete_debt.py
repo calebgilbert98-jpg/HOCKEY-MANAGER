@@ -103,6 +103,7 @@ class TestGameManagerSplit(unittest.TestCase):
                     "game_manager_inbox.py", "game_manager.py",
                     "bulk_event_model.py", "media_system.py",
                     "fantasy_draft.py", "fantasy_draft_view.py",
+                    "save_load_view.py",
                     "native_ui/main_window.py",
                     "native_ui/screens/lines.py",
                     "native_ui/screens/inbox.py"):
@@ -220,6 +221,63 @@ class TestGameManagerSplit(unittest.TestCase):
         # Was 7,126 before the view extract; ratchet at 2,200.
         self.assertLessEqual(lines, 2_200,
                              f"fantasy_draft.py crept back to {lines}")
+
+    def test_save_load_view_extracted_and_reexported(self):
+        # Tranche 3: SaveLoadView/SaveLoadWindow live in
+        # save_load_view; save_load_system re-exports them lazily
+        # (legacy Tk main does `from save_load_system import
+        # SaveLoadView`), and merely importing the core must not
+        # import the view/Tk surface. Run Tk/CTk-blocked, exactly
+        # like the native bundle: core imports, SAVE_UI_AVAILABLE
+        # is False, constructing the view raises visibly.
+        import subprocess
+        code = (
+            "import sys\n"
+            "class Blocker:\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
+            "        if name.split('.')[0] in ('tkinter',"
+            "'customtkinter'):\n"
+            "            raise ImportError('blocked ' + name)\n"
+            "        return None\n"
+            "sys.meta_path.insert(0, Blocker())\n"
+            "import save_load_system as s\n"
+            "assert 'save_load_view' not in sys.modules, "
+            "'core import pulled in the Tk view'\n"
+            "assert s.GameSaveManager is not None\n"
+            "assert s.SAVE_UI_AVAILABLE is False, "
+            "s._SAVE_UI_IMPORT_ERROR\n"
+            "from save_load_system import SaveLoadView, "
+            "SaveLoadWindow\n"
+            "import save_load_view as sv\n"
+            "assert SaveLoadView is sv.SaveLoadView\n"
+            "assert SaveLoadWindow is sv.SaveLoadWindow\n"
+            "try:\n"
+            "    SaveLoadView(None)\n"
+            "    raise SystemExit('NO-RAISE')\n"
+            "except RuntimeError:\n"
+            "    pass\n"
+            "print('ok')\n")
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
+                             capture_output=True, text=True,
+                             timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        with open(os.path.join(ROOT, "save_load_system.py"),
+                  encoding="utf-8") as fh:
+            src = fh.read()
+        # Core is Tk-free: no tkinter/customtkinter import lines
+        # (the tranche comment naming them is fine).
+        for line in src.splitlines():
+            stripped = line.strip()
+            self.assertFalse(
+                stripped.startswith(("import tkinter",
+                                     "from tkinter",
+                                     "import customtkinter",
+                                     "from customtkinter")), line)
+        # Was 7,425 before the view extract; ratchet at 6,200.
+        lines = src.count("\n")
+        self.assertLessEqual(lines, 6_200,
+                             f"save_load_system.py crept back to "
+                             f"{lines}")
 
     def test_no_duplicate_module_functions(self):
         tree = ast.parse(open(os.path.join(ROOT, "game_manager.py"),

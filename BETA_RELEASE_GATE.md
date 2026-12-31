@@ -323,3 +323,7 @@ parent/Space owner uploads, then G30 still needs 3 cycles on frozen head.
 
 Chris packet: `~/workspace/puck-v97-chris-packet.md` (v97 retarget of
 the v96 retest packet; PD-34 note unchanged, not a retest item).
+
+
+## 12. v0.26.100 candidate update + v0.26.101 head (2026-12-31)
+Candidate v0.26.97 `91d1955e` -> v0.26.100 `41dc3a437a7cdb80a612fe916b2a10c7420157fd`, CI 337 PASS, release `native-v0.26.100` Latest, Setup 30.3 MB SHA-256 `cefebabf3ea6a3fdcce40c621d0e41338584367392f2e9662252978abeb82fc5`, update.zip SHA-256 `c2072df4125b1cce695b09c317797f122ae03e4d68170ffca7afbc4b6f6fdf0d`. G00 voided by v98/v99 heads then re-earned PASS on v100; G24 held UNPROVEN (update.json value-vs-payload + Setup launcher-v2 identity owed); counts on v100 **13 BLOCKED / 16 UNPROVEN / 1 PASS / 3 WAIVED**. **v0.26.101 head voids G00 again** until its exact-head CI green + release Latest are recorded here: pending counts **13/16/0/3**. No composites implemented (PD-34 Caleb ruling pending). Chris packet/films: `puck-v101-chris-packet.md`, `puck-v101-films-manifest.md` (parent upload/send).

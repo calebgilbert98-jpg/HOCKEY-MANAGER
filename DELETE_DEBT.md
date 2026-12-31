@@ -95,6 +95,25 @@ fail loud instead of swallowing errors.
   except-pass in swept files, no shadowed dupes in the 11 named
   files (`tests/test_item10_delete_debt.py`).
 
+- **Cleanup tranche 3 (2026-12-31, shipped v0.26.101)**: order item 2
+  of GOD_MODULE_EXTRACTION_PLAN — `SaveLoadView`/`SaveLoadWindow`
+  (~1,250 lines) extracted verbatim (AST-identical modulo 11 silent
+  except-pass handlers converted to `logger.debug`) to
+  `save_load_view.py`; `save_load_system.py` 7,425 → 6,160 lines
+  and now Tk-free (no tkinter/customtkinter probe at import;
+  `messagebox` from popup_system stays for
+  `GameSaveManager`/`_show_save_error`). Lazy PEP 562 re-export of
+  `SaveLoadView`/`SaveLoadWindow`/`SAVE_UI_AVAILABLE`/
+  `_SAVE_UI_IMPORT_ERROR`; no closure importer reaches the view
+  (native save/setup/staff screens + game_manager import core names
+  only; legacy Tk main in archive/ and qa_beta_closure are the view
+  callers). Spec `_ENGINE_ALLOWLIST` gained `save_load_view`.
+  Guards: `tests/test_item10_delete_debt.py` (zero except-pass in
+  `save_load_view.py`, Tk-blocked core-import/re-export/visible-
+  RuntimeError subprocess, core Tk-free + 6,200-line ratchet) and
+  r18 closure/allowlist. Core except-pass sites (~78) untouched —
+  save-critical paths, per-site triage still owed.
+
 ## Archive baggage inventory (PD-30, 2026-12-31)
 
 `archive/` = 13 MB, 633 files (446 `.py`, 55 `.js`, 51 `.html`,

@@ -7,6 +7,16 @@ asserts the total count of >200-line methods never grows again.
 Baseline (2026-10-17, after the _process_single_game_result snapshot-preamble
 extraction): game_manager.py has 10 methods >200 lines, simulation.py has 6.
 Update the pinned baselines as further R21 chunks land.
+
+v101 lane A (2026-12-31): game_manager.py had regressed to 16 methods >200
+lines (incl. _apply_stats_from_events back at 265); verbatim helper
+extractions brought __init__, apply_startup_settings,
+_validate_contract_terms, _apply_stats_from_events,
+_record_season_to_history, _simulate_game_lightweight and
+_update_offseason_reputations to <=200, leaving 9. simulation.py untouched by lane A.
+v101 lane B (2026-12-31): simulation.py 9 -> 4 methods >200 via verbatim
+extraction (_shape_positions, _handle_goal, _get_on_ice, _attempt_pass,
+_resolve_faceoff); seeded determinism bit-identical.
 """
 import ast
 from pathlib import Path
@@ -20,14 +30,20 @@ COMPLETED = {
                         "_apply_game_result_body",
                         "_rollback_game_result_snapshots",
                         "_process_single_game_result",
-                        "_snapshot_game_result_state"],
-    "simulation.py": [],
+                        "_snapshot_game_result_state",
+                        "__init__", "apply_startup_settings",
+                        "_validate_contract_terms",
+                        "_record_season_to_history",
+                        "_simulate_game_lightweight",
+                        "_update_offseason_reputations"],
+    "simulation.py": ["_shape_positions", "_handle_goal", "_get_on_ice",
+                      "_attempt_pass", "_resolve_faceoff"],
 }
 
 # Pinned counts of methods still >200 lines (shrink as R21 progresses).
 BASELINE_OVER_200 = {
-    "game_manager.py": 10,
-    "simulation.py": 6,
+    "game_manager.py": 9,
+    "simulation.py": 4,
 }
 
 

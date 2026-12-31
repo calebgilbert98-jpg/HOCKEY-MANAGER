@@ -1,7 +1,7 @@
-What's new in Puck Dynasty 0.26.100
+What's new in Puck Dynasty 0.26.101
 ==================================
-0.26.100 (2026-12-31)
-- Cleanup tranche 2: fantasy draft view split, safe_call/ProspectRow fixes, gate seed manifest.
+0.26.101 (2026-12-31)
+- Cleanup tranche 3 / R21: god-method extraction in game_manager (16->9 methods >200 lines) and simulation (9->4), seeded determinism bit-identical; save/load Tk view split out (core Tk-free). No gameplay/balance changes, no composites.
 
 What's new in Puck Dynasty 0.26.99
 

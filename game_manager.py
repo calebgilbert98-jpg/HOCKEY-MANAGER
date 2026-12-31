@@ -203,39 +203,8 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         self._results_by_date = {}
         self._results_by_matchup = {}
         self._results_index_src = self.game_results
-        # D10: reputation_system stamps everything in GAME time. Register
-        # the providers once here; the module falls back to wall-clock
-        # when headless/unregistered.
-        try:
-            import reputation_system as _rs10
+        self._register_reputation_time_providers()
 
-            def _gm_date():
-                try:
-                    return self.current_date
-                except Exception:
-                    from datetime import date as _d
-                    return _d.today()
-
-            def _gm_games_elapsed():
-                try:
-                    today = self.current_date
-                    played = 0
-                    for _e in (getattr(self.league, "schedule", None) or []):
-                        try:
-                            if _e and _e[0] <= today:
-                                played += 1
-                        except Exception:
-                            _log.debug("suppressed exception", exc_info=True)
-                    # 32 clubs, 2 per game: per-team average = played / 16.
-                    return played // 16
-                except Exception:
-                    return 0
-
-            _rs10.register_date_provider(_gm_date)
-            _rs10.register_games_provider(_gm_games_elapsed)
-        except Exception:
-            _log.debug("suppressed exception", exc_info=True)
-        
         # Initialize records system lazily to avoid blocking startup
         self._record_manager = None
         
@@ -355,6 +324,41 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         try:
             _GSM = importlib.import_module("save_load_system").GameSaveManager
             self.save_manager = _GSM(self)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+
+    def _register_reputation_time_providers(self):
+        """R21 verbatim extraction: reputation_system game-time providers."""
+        # D10: reputation_system stamps everything in GAME time. Register
+        # the providers once here; the module falls back to wall-clock
+        # when headless/unregistered.
+        try:
+            import reputation_system as _rs10
+
+            def _gm_date():
+                try:
+                    return self.current_date
+                except Exception:
+                    from datetime import date as _d
+                    return _d.today()
+
+            def _gm_games_elapsed():
+                try:
+                    today = self.current_date
+                    played = 0
+                    for _e in (getattr(self.league, "schedule", None) or []):
+                        try:
+                            if _e and _e[0] <= today:
+                                played += 1
+                        except Exception:
+                            _log.debug("suppressed exception", exc_info=True)
+                    # 32 clubs, 2 per game: per-team average = played / 16.
+                    return played // 16
+                except Exception:
+                    return 0
+
+            _rs10.register_date_provider(_gm_date)
+            _rs10.register_games_provider(_gm_games_elapsed)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
         
@@ -500,81 +504,8 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
                 except Exception:
                     _log.debug("suppressed exception", exc_info=True)
 
-                # New-game wizard options (stored for the session)
-                self.fog_of_war = settings.get('fog_of_war', True)
-                self.sim_detail = settings.get('sim_detail', {}) or {}
-                # Playoff seeding format (setup-only; lives on the league so
-                # the bracket and save/load both read one source of truth).
-                try:
-                    _pf = settings.get('playoff_format', 'divisional')
-                    self.league.playoff_format = (
-                        _pf if _pf in ("divisional", "conference")
-                        else "divisional")
-                except Exception:
-                    _log.debug("suppressed exception", exc_info=True)
-                try:
-                    import gm_difficulty as _gmd
-                    self.gm_difficulty = _gmd.stamp(
-                        self.league, settings.get('gm_difficulty', 'Normal'))
-                except Exception:
-                    self.gm_difficulty = 'Normal'
-                self.user_league = settings.get('user_league', 'NHL')
-                self.gm_name = settings.get('gm_name', 'General Manager')
-                try:
-                    import scouting_profiles
-                    scouting_profiles.FOG_OF_WAR_OVERRIDE = self.fog_of_war
-                except Exception:
-                    _log.debug("suppressed exception", exc_info=True)
-                
-                # Initialize draft picks for all teams
-                print("Initializing draft picks for all teams...")
-                self.league.initialize_all_draft_picks()
-                print("Draft picks initialized!")
+                self._apply_startup_wizard_options_and_seeding(settings)
 
-                # Real-life cap finances: seed each club's actual 2026-27
-                # dead-cap penalties (buyouts + retained salary + bonus
-                # overages), unless the user chose "start without cap
-                # penalties". Only for 2026-27 starts -- the research is
-                # season-specific. Fantasy-draft starts skip the seeding
-                # entirely: the draft assumes cap rules (the $104M ceiling
-                # still applies after) but not cap penalties, so every
-                # club begins on an even playing field.
-                try:
-                    import real_cap_data
-                    season_yr = getattr(self.league, 'season_year', 2026)
-                    if settings.get('start_without_cap_penalties', False):
-                        real_cap_data.clear_dead_cap(self.league)
-                        print("Cap penalties cleared (start without cap penalties).")
-                    elif not real_cap_data.should_seed_dead_cap(season_yr, settings):
-                        print("Cap penalties not seeded for this start "
-                              "(fantasy draft: cap rules apply, penalties don't).")
-                    else:
-                        n = real_cap_data.seed_real_dead_cap(self.league)
-                        print(f"Seeded real-life dead-cap penalties for {n} teams.")
-                except Exception as e:
-                    print(f"Dead-cap seeding skipped: {e}")
-                # Real-life trade protection: stamp actual 2026-27 NTC/NMC/
-                # M-NTC clauses onto matching players (only when the player
-                # is on the listed team -- real-life moves never leak stale
-                # clauses into the game).
-                try:
-                    import real_ntc_data
-                    if getattr(self.league, 'season_year', 2026) == real_ntc_data.SEASON:
-                        n = real_ntc_data.seed_real_clauses(self.league)
-                        print(f"Seeded real-life trade clauses for {n} players.")
-                except Exception as e:
-                    print(f"Trade-clause seeding skipped: {e}")
-                # Day-1 cap guarantee, re-run after dead-cap seeding: real
-                # buyouts/retained salary land after generation and can tip a
-                # borderline roster over the cap (which would fire the
-                # cap-compliance Continue blocker before day one).
-                try:
-                    from database_generator import DatabaseGenerator
-                    DatabaseGenerator._enforce_nhl_cap_compliance(
-                        getattr(self.league, 'teams', []) or [])
-                except Exception as e:
-                    print(f"Cap-compliance pass skipped: {e}")
-            
             # Apply comprehensive game settings
             debug_print("DEBUG: Applying game settings...")
             self.apply_all_game_settings(settings)
@@ -656,6 +587,85 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
             
             # Fallback to old system
             self.setup_new_game()
+
+    def _apply_startup_wizard_options_and_seeding(self, settings):
+        """R21 verbatim extraction: wizard options, draft picks, real-life
+        cap/NTC seeding and day-1 cap-compliance pass (runs inside the
+        database-generation progress context, as before)."""
+        # New-game wizard options (stored for the session)
+        self.fog_of_war = settings.get('fog_of_war', True)
+        self.sim_detail = settings.get('sim_detail', {}) or {}
+        # Playoff seeding format (setup-only; lives on the league so
+        # the bracket and save/load both read one source of truth).
+        try:
+            _pf = settings.get('playoff_format', 'divisional')
+            self.league.playoff_format = (
+                _pf if _pf in ("divisional", "conference")
+                else "divisional")
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+        try:
+            import gm_difficulty as _gmd
+            self.gm_difficulty = _gmd.stamp(
+                self.league, settings.get('gm_difficulty', 'Normal'))
+        except Exception:
+            self.gm_difficulty = 'Normal'
+        self.user_league = settings.get('user_league', 'NHL')
+        self.gm_name = settings.get('gm_name', 'General Manager')
+        try:
+            import scouting_profiles
+            scouting_profiles.FOG_OF_WAR_OVERRIDE = self.fog_of_war
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+
+        # Initialize draft picks for all teams
+        print("Initializing draft picks for all teams...")
+        self.league.initialize_all_draft_picks()
+        print("Draft picks initialized!")
+
+        # Real-life cap finances: seed each club's actual 2026-27
+        # dead-cap penalties (buyouts + retained salary + bonus
+        # overages), unless the user chose "start without cap
+        # penalties". Only for 2026-27 starts -- the research is
+        # season-specific. Fantasy-draft starts skip the seeding
+        # entirely: the draft assumes cap rules (the $104M ceiling
+        # still applies after) but not cap penalties, so every
+        # club begins on an even playing field.
+        try:
+            import real_cap_data
+            season_yr = getattr(self.league, 'season_year', 2026)
+            if settings.get('start_without_cap_penalties', False):
+                real_cap_data.clear_dead_cap(self.league)
+                print("Cap penalties cleared (start without cap penalties).")
+            elif not real_cap_data.should_seed_dead_cap(season_yr, settings):
+                print("Cap penalties not seeded for this start "
+                      "(fantasy draft: cap rules apply, penalties don't).")
+            else:
+                n = real_cap_data.seed_real_dead_cap(self.league)
+                print(f"Seeded real-life dead-cap penalties for {n} teams.")
+        except Exception as e:
+            print(f"Dead-cap seeding skipped: {e}")
+        # Real-life trade protection: stamp actual 2026-27 NTC/NMC/
+        # M-NTC clauses onto matching players (only when the player
+        # is on the listed team -- real-life moves never leak stale
+        # clauses into the game).
+        try:
+            import real_ntc_data
+            if getattr(self.league, 'season_year', 2026) == real_ntc_data.SEASON:
+                n = real_ntc_data.seed_real_clauses(self.league)
+                print(f"Seeded real-life trade clauses for {n} players.")
+        except Exception as e:
+            print(f"Trade-clause seeding skipped: {e}")
+        # Day-1 cap guarantee, re-run after dead-cap seeding: real
+        # buyouts/retained salary land after generation and can tip a
+        # borderline roster over the cap (which would fire the
+        # cap-compliance Continue blocker before day one).
+        try:
+            from database_generator import DatabaseGenerator
+            DatabaseGenerator._enforce_nhl_cap_compliance(
+                getattr(self.league, 'teams', []) or [])
+        except Exception as e:
+            print(f"Cap-compliance pass skipped: {e}")
     
     def apply_game_difficulty(self, difficulty):
         """Apply difficulty settings to game mechanics"""
@@ -2698,6 +2708,80 @@ NHL League Office""",
             _team is _user_team
             or getattr(_team, "team_name", None)
             == getattr(_user_team, "team_name", None))
+        _board_err = self._validate_board_consequence_gate(
+            _is_user_club, _team, person, salary, min_salary,
+            extension, _charge, _ceiling, _live_cap)
+        if _board_err is not None:
+            return _board_err
+
+        # Board player-budget gate (Item 4): the board's cash envelope
+        # binds the user club too. A signing whose incremental cash
+        # takes organizational cash over team.player_budget is refused
+        # with the numbers named. Same exemptions as the confidence
+        # gate: league-minimum fillers, cap-floor compliance, and an
+        # extension that does not raise the player's AAV. MP exempt
+        # (single-player career system, as above).
+        if _is_user_club:
+            try:
+                import club_finances as _cf_board
+                _room = _cf_board.board_room(_team)
+            except Exception:
+                _room = None
+            if _room is not None:
+                _incremental = salary
+                if extension:
+                    try:
+                        from salary_cap_system import player_aav as _paav_cf
+                        _incremental = salary - int(_paav_cf(person) or 0)
+                    except Exception:
+                        _incremental = salary
+                _floor_short_cf = 0
+                if not extension:
+                    try:
+                        from salary_cap_system import cap_breakdown as _cbd_cf
+                        _bd_cf = _cbd_cf(_team)
+                        if _bd_cf.get("under_floor"):
+                            _floor_short_cf = max(
+                                0, int(_bd_cf.get("floor", 0))
+                                - int(_bd_cf.get("total", 0)))
+                    except Exception:
+                        _floor_short_cf = 0
+                _exempt_cf = salary <= min_salary or _incremental <= 0 or (
+                    _floor_short_cf > 0
+                    and salary <= _floor_short_cf + min_salary)
+                if not _exempt_cf and _incremental > _room:
+                    _budget_cf = int(getattr(_team, "player_budget", 0) or 0)
+                    return False, (
+                        f"The board's player budget is ${_budget_cf:,} "
+                        f"and the club has ${_room:,} of room left -- "
+                        f"this ${salary:,} AAV deal does not fit. Shed "
+                        f"cash, raise revenue (Finances > Club "
+                        f"Finances pricing), or wait for next season's "
+                        f"budget.")
+
+        # Draft lock: a draft-eligible player can't be signed as a free
+        # agent -- that would sidestep the draft. Extensions (already under
+        # club control) are unaffected.
+        if not extension:
+            try:
+                from draft_generator import player_locked_by_draft as _locked
+                if _locked(person):
+                    return False, (
+                        f"{getattr(person, 'full_name', 'This player')} is "
+                        f"eligible for the upcoming NHL Entry Draft and "
+                        f"can't be signed as a free agent. Draft him -- "
+                        f"don't sidestep the rules.")
+            except Exception:
+                # Fail closed (lane4): a broken draft-lock check used
+                # to sign anyway, sidestepping the draft silently.
+                return False, "Could not verify draft eligibility."
+        return True, ""
+
+    def _validate_board_consequence_gate(
+            self, _is_user_club, _team, person, salary, min_salary,
+            extension, _charge, _ceiling, _live_cap):
+        """R21 verbatim extraction: board-consequence signing gate.
+        Returns the (False, message) refusal tuple, or None to pass."""
         if _is_user_club:
             try:
                 _board = getattr(getattr(self, "career", None),
@@ -2774,69 +2858,6 @@ NHL League Office""",
                             "the cap. A smaller deal, or a stronger "
                             "board position, gets approved."
                             + _floor_hint)
-
-        # Board player-budget gate (Item 4): the board's cash envelope
-        # binds the user club too. A signing whose incremental cash
-        # takes organizational cash over team.player_budget is refused
-        # with the numbers named. Same exemptions as the confidence
-        # gate: league-minimum fillers, cap-floor compliance, and an
-        # extension that does not raise the player's AAV. MP exempt
-        # (single-player career system, as above).
-        if _is_user_club:
-            try:
-                import club_finances as _cf_board
-                _room = _cf_board.board_room(_team)
-            except Exception:
-                _room = None
-            if _room is not None:
-                _incremental = salary
-                if extension:
-                    try:
-                        from salary_cap_system import player_aav as _paav_cf
-                        _incremental = salary - int(_paav_cf(person) or 0)
-                    except Exception:
-                        _incremental = salary
-                _floor_short_cf = 0
-                if not extension:
-                    try:
-                        from salary_cap_system import cap_breakdown as _cbd_cf
-                        _bd_cf = _cbd_cf(_team)
-                        if _bd_cf.get("under_floor"):
-                            _floor_short_cf = max(
-                                0, int(_bd_cf.get("floor", 0))
-                                - int(_bd_cf.get("total", 0)))
-                    except Exception:
-                        _floor_short_cf = 0
-                _exempt_cf = salary <= min_salary or _incremental <= 0 or (
-                    _floor_short_cf > 0
-                    and salary <= _floor_short_cf + min_salary)
-                if not _exempt_cf and _incremental > _room:
-                    _budget_cf = int(getattr(_team, "player_budget", 0) or 0)
-                    return False, (
-                        f"The board's player budget is ${_budget_cf:,} "
-                        f"and the club has ${_room:,} of room left -- "
-                        f"this ${salary:,} AAV deal does not fit. Shed "
-                        f"cash, raise revenue (Finances > Club "
-                        f"Finances pricing), or wait for next season's "
-                        f"budget.")
-
-        # Draft lock: a draft-eligible player can't be signed as a free
-        # agent -- that would sidestep the draft. Extensions (already under
-        # club control) are unaffected.
-        if not extension:
-            try:
-                from draft_generator import player_locked_by_draft as _locked
-                if _locked(person):
-                    return False, (
-                        f"{getattr(person, 'full_name', 'This player')} is "
-                        f"eligible for the upcoming NHL Entry Draft and "
-                        f"can't be signed as a free agent. Draft him -- "
-                        f"don't sidestep the rules.")
-            except Exception:
-                # Fail closed (lane4): a broken draft-lock check used
-                # to sign anyway, sidestepping the draft silently.
-                return False, "Could not verify draft eligibility."
-        return True, ""
 
     # ------------------------------------------------------------------
     # AHL call-up (extracted from HockeyManagerGUI — UI-agnostic)
@@ -9836,89 +9857,98 @@ NHL League Office""",
                         + (65.0 if went_ot else 60.0)
                     if _opp_score == 0:
                         _g.stats.shutouts += 1
-            # Defensive record: the per-game roll already happened once in
-            # the flattening above (stored as _def_roll on each game_stats
-            # entry) -- reuse those exact values so the season totals agree
-            # with the box score. Fall back to a fresh shared roll only if
-            # the flattening didn't run (shouldn't happen on this path).
-            try:
-                from game_classes import roll_defensive_game_stats as _rdg
-                for team in [home_team, away_team]:
-                    for player in team.roster:
-                        try:
-                            if getattr(getattr(player, "primary_position",
-                                               None), "name", "") == "GOALIE":
-                                continue
-                            _gs = game_stats.get(getattr(player, "id", None), {})
-                            _roll = _gs.get("_def_roll") if isinstance(_gs, dict) else None
-                            if _roll is None:
-                                _roll = _rdg(player)
-                            _h, _t, _b = _roll
-                            player.stats.hits += _h
-                            player.stats.takeaways += _t
-                            player.stats.blocked_shots += _b
-                        except Exception:
+            self._apply_event_stats_sync(
+                home_team, away_team, sim_engine, game_stats,
+                home_roster, away_roster, home_goalie, away_goalie)
+
+    def _apply_event_stats_sync(self, home_team, away_team, sim_engine,
+                                game_stats, home_roster, away_roster,
+                                home_goalie, away_goalie):
+        """R21 verbatim extraction: defensive roll sync, plus/minus flush,
+        goalie saves from the event log, derived-stat recompute."""
+        # Defensive record: the per-game roll already happened once in
+        # the flattening above (stored as _def_roll on each game_stats
+        # entry) -- reuse those exact values so the season totals agree
+        # with the box score. Fall back to a fresh shared roll only if
+        # the flattening didn't run (shouldn't happen on this path).
+        try:
+            from game_classes import roll_defensive_game_stats as _rdg
+            for team in [home_team, away_team]:
+                for player in team.roster:
+                    try:
+                        if getattr(getattr(player, "primary_position",
+                                           None), "name", "") == "GOALIE":
                             continue
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            # Plus/minus + flat-field mirrors: AdvGS credits on-ice
-            # skaters in sim.stats (EV/SH only); flush to season stats
-            # and sync player.plus_minus/penalty_minutes (PIM already
-            # landed via Penalty events above).
-            try:
-                from game_classes import sync_player_stat_mirrors as _sync2
-                _by_id2 = {}
-                for _tm2 in (home_team, away_team):
-                    for _p2 in getattr(_tm2, 'roster', []) or []:
-                        _by_id2[_p2.id] = _p2
-                for _tn2, _pmap2 in (getattr(sim_engine, 'stats', {})
-                                     or {}).items():
-                    if not isinstance(_pmap2, dict):
+                        _gs = game_stats.get(getattr(player, "id", None), {})
+                        _roll = _gs.get("_def_roll") if isinstance(_gs, dict) else None
+                        if _roll is None:
+                            _roll = _rdg(player)
+                        _h, _t, _b = _roll
+                        player.stats.hits += _h
+                        player.stats.takeaways += _t
+                        player.stats.blocked_shots += _b
+                    except Exception:
                         continue
-                    for _pid2, _st2 in _pmap2.items():
-                        _pl2 = _by_id2.get(_pid2)
-                        if _pl2 is None or not isinstance(_st2, dict):
-                            continue
-                        _pl2.stats.plus_minus = int(
-                            getattr(_pl2.stats, 'plus_minus', 0) or 0) \
-                            + int(_st2.get('plus_minus', 0) or 0)
-                for _pl2 in _by_id2.values():
-                    _sync2(_pl2)
-            except Exception as _pme2:
-                print(f"AdvGS plus/minus flush failed: {_pme2}")
-            # Goalie saves: quick-sim notable_events carry goals only
-            # ('Shot' save events never make the notable list), so derive
-            # saves from the engine's full event log, whose SHOT entries
-            # carry a result. Shootout attempts never log SHOT entries,
-            # so no shootout contamination by construction.
-            try:
-                for _le in getattr(sim_engine, 'event_log', []) or []:
-                    if not isinstance(_le, dict) or _le.get('type') != 'SHOT':
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+        # Plus/minus + flat-field mirrors: AdvGS credits on-ice
+        # skaters in sim.stats (EV/SH only); flush to season stats
+        # and sync player.plus_minus/penalty_minutes (PIM already
+        # landed via Penalty events above).
+        try:
+            from game_classes import sync_player_stat_mirrors as _sync2
+            _by_id2 = {}
+            for _tm2 in (home_team, away_team):
+                for _p2 in getattr(_tm2, 'roster', []) or []:
+                    _by_id2[_p2.id] = _p2
+            for _tn2, _pmap2 in (getattr(sim_engine, 'stats', {})
+                                 or {}).items():
+                if not isinstance(_pmap2, dict):
+                    continue
+                for _pid2, _st2 in _pmap2.items():
+                    _pl2 = _by_id2.get(_pid2)
+                    if _pl2 is None or not isinstance(_st2, dict):
                         continue
-                    _det = _le.get('details') or {}
-                    if _det.get('result') != 'SAVE':
-                        continue
-                    _shooter = home_roster.get(_det.get('shooter_id'))
-                    _opp = away_goalie if _shooter is not None else home_goalie
-                    if _shooter is None:
-                        _shooter = away_roster.get(_det.get('shooter_id'))
-                        _opp = home_goalie
-                    if _shooter is None or _opp is None:
-                        continue
-                    _opp.stats.saves += 1
-                    _opp.stats.shots_against += 1
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            # Recompute GAA/SV% + flat mirrors (events path wrote raw
-            # saves/GA only; derived stats stayed 0.00).
-            try:
-                from game_classes import sync_player_stat_mirrors as _sync_ev
-                for _g in (home_goalie, away_goalie):
-                    if _g is not None:
-                        _g.stats._update_goalie_stats()
-                        _sync_ev(_g)
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
+                    _pl2.stats.plus_minus = int(
+                        getattr(_pl2.stats, 'plus_minus', 0) or 0) \
+                        + int(_st2.get('plus_minus', 0) or 0)
+            for _pl2 in _by_id2.values():
+                _sync2(_pl2)
+        except Exception as _pme2:
+            print(f"AdvGS plus/minus flush failed: {_pme2}")
+        # Goalie saves: quick-sim notable_events carry goals only
+        # ('Shot' save events never make the notable list), so derive
+        # saves from the engine's full event log, whose SHOT entries
+        # carry a result. Shootout attempts never log SHOT entries,
+        # so no shootout contamination by construction.
+        try:
+            for _le in getattr(sim_engine, 'event_log', []) or []:
+                if not isinstance(_le, dict) or _le.get('type') != 'SHOT':
+                    continue
+                _det = _le.get('details') or {}
+                if _det.get('result') != 'SAVE':
+                    continue
+                _shooter = home_roster.get(_det.get('shooter_id'))
+                _opp = away_goalie if _shooter is not None else home_goalie
+                if _shooter is None:
+                    _shooter = away_roster.get(_det.get('shooter_id'))
+                    _opp = home_goalie
+                if _shooter is None or _opp is None:
+                    continue
+                _opp.stats.saves += 1
+                _opp.stats.shots_against += 1
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+        # Recompute GAA/SV% + flat mirrors (events path wrote raw
+        # saves/GA only; derived stats stayed 0.00).
+        try:
+            from game_classes import sync_player_stat_mirrors as _sync_ev
+            for _g in (home_goalie, away_goalie):
+                if _g is not None:
+                    _g.stats._update_goalie_stats()
+                    _sync_ev(_g)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
 
 
     def _process_training_programs(self):
@@ -14756,6 +14786,56 @@ NHL League Office""",
         # Conn Smythe: from awards if present, else None
         conn_smythe = awards.get("Conn Smythe")
 
+        leaders = self._season_history_leaders()
+
+        hist.record_season(
+            year=year,
+            champion=champion,
+            runner_up=runner_up,
+            series_score=series_score,
+            presidents_trophy=presidents,
+            conn_smythe=conn_smythe,
+            awards=awards,
+            standings_snapshot=standings_snapshot,
+            leaders=leaders,
+        )
+
+        # History engine (records/landmarks/awards/milestones): was
+        # only rebuilt on save LOAD, so a fresh career's book stayed
+        # empty until a reload. Record now, pre-wipe, idempotently.
+        # Revolutionary season rollover (league-memory decay, cap era)
+        # likewise had no production caller.
+        try:
+            import history_engine as _he2
+            _lg2 = getattr(self, 'league', None)
+            if _lg2 is not None:
+                _hist2 = _he2.ensure_history(_lg2)
+                _he2.rebuild_from_league(_hist2, _lg2, hist, season=year)
+        except Exception as _hee:
+            print(f"history engine record failed: {_hee}")
+        try:
+            import revolutionary_systems as _rev2
+            _rev2.advance_season(getattr(self, 'league', None), year + 1)
+        except Exception as _rve:
+            print(f"revolutionary advance_season failed: {_rve}")
+        # Franchise records: fold each team's season into the record book.
+        # Runs before end_of_season() wipes per-season stats.
+        try:
+            season_label = f"{year}-{str(year + 1)[-2:]}"
+            for team in self.league.teams:
+                hist.franchise_records.update_from_season(team, season_label)
+                try:
+                    _streak = int(getattr(team, "longest_win_streak", 0) or 0)
+                    if _streak >= 3:
+                        hist.franchise_records.record_streak(
+                            team.team_name, "win", _streak, season_label)
+                except Exception:
+                    _log.debug("suppressed exception", exc_info=True)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+
+    def _season_history_leaders(self):
+        """R21 verbatim extraction: league-leaders archive for history."""
         # League leaders: archive from live stats BEFORE league.end_of_season()
         # wipes them. Without this, season-end reports read zeros (BOT-005).
         leaders = {}
@@ -14830,52 +14910,7 @@ NHL League Office""",
                 leaders["avg_save_pct"] = round(_sv_tot / _sa_tot, 3)
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
-
-        hist.record_season(
-            year=year,
-            champion=champion,
-            runner_up=runner_up,
-            series_score=series_score,
-            presidents_trophy=presidents,
-            conn_smythe=conn_smythe,
-            awards=awards,
-            standings_snapshot=standings_snapshot,
-            leaders=leaders,
-        )
-
-        # History engine (records/landmarks/awards/milestones): was
-        # only rebuilt on save LOAD, so a fresh career's book stayed
-        # empty until a reload. Record now, pre-wipe, idempotently.
-        # Revolutionary season rollover (league-memory decay, cap era)
-        # likewise had no production caller.
-        try:
-            import history_engine as _he2
-            _lg2 = getattr(self, 'league', None)
-            if _lg2 is not None:
-                _hist2 = _he2.ensure_history(_lg2)
-                _he2.rebuild_from_league(_hist2, _lg2, hist, season=year)
-        except Exception as _hee:
-            print(f"history engine record failed: {_hee}")
-        try:
-            import revolutionary_systems as _rev2
-            _rev2.advance_season(getattr(self, 'league', None), year + 1)
-        except Exception as _rve:
-            print(f"revolutionary advance_season failed: {_rve}")
-        # Franchise records: fold each team's season into the record book.
-        # Runs before end_of_season() wipes per-season stats.
-        try:
-            season_label = f"{year}-{str(year + 1)[-2:]}"
-            for team in self.league.teams:
-                hist.franchise_records.update_from_season(team, season_label)
-                try:
-                    _streak = int(getattr(team, "longest_win_streak", 0) or 0)
-                    if _streak >= 3:
-                        hist.franchise_records.record_streak(
-                            team.team_name, "win", _streak, season_label)
-                except Exception:
-                    _log.debug("suppressed exception", exc_info=True)
-        except Exception:
-            _log.debug("suppressed exception", exc_info=True)
+        return leaders
 
     def _simulate_game_full_batch(self, home_team, away_team):
         """Full event-by-event sim for batch games in 'full'-detail leagues.
@@ -16579,6 +16614,74 @@ NHL League Office""",
         home_goal_expectation = max(1.0, min(4.5, home_goal_expectation))
         away_goal_expectation = max(1.0, min(4.5, away_goal_expectation))
 
+        (home_goal_expectation,
+         away_goal_expectation) = self._lightweight_expectation_modifiers(
+            home_team, away_team, home_goal_expectation,
+            away_goal_expectation, _home_sit, _away_sit, _lw_ctx)
+
+        # ONE TRUTH (2026-12-29): goals are no longer drawn and then
+        # allocated backwards.  The expectations above (strength,
+        # stars, tactics, situations, morale, condition, fatigue,
+        # scoring slider) feed bulk_event_model, which generates
+        # chronological possession/penalty/shot events -- the coarse
+        # coarsening of GameSim/spatial -- and every stat (score, PP,
+        # shots, assists off the touch ledger, TOI, plus-minus,
+        # goalie line, hit injuries) is derived from those events.
+        # Clutch survives as a small expectation tilt (close-game
+        # finishing), same direction as the old close-game coin.
+        try:
+            _clutch_diff = (home_star_effects["clutch_factor"]
+                            - away_star_effects["clutch_factor"])
+            home_goal_expectation += max(-0.08, min(0.08,
+                                                    _clutch_diff * 0.10))
+            away_goal_expectation -= max(-0.08, min(0.08,
+                                                    _clutch_diff * 0.10))
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+        # Parity engine (shared decision GameSim/AdvGS already
+        # apply): bulk was the one path without it, so most of the
+        # schedule got no form/coach-adjustment/target-on-back
+        # compression -- a direct contributor to 136-47 standings.
+        # Expectation is bulk's shot-quality channel. Preseason
+        # exhibitions neither apply nor record (form/table are
+        # regular-season state).
+        if not preseason:
+            try:
+                import parity_engine as _pe_bulk
+                home_goal_expectation *= _pe_bulk.pregame_multiplier(
+                    home_team, away_team)
+                away_goal_expectation *= _pe_bulk.pregame_multiplier(
+                    away_team, home_team)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
+        from bulk_event_model import simulate_bulk_game as _sbg
+        _result = _sbg(
+            home_team, away_team, home_goal_expectation,
+            away_goal_expectation,
+            home_goalie=self._select_starting_goalie(home_team),
+            away_goalie=self._select_starting_goalie(away_team))
+        home_goals, away_goals = _result["score"]
+        went_to_ot = bool(_result["went_to_ot"])
+        winner = home_team if home_goals > away_goals else away_team
+        loser = away_team if winner is home_team else home_team
+        self._apply_bulk_event_result(_result, home_team, away_team,
+                                      preseason=preseason)
+        if not preseason:
+            try:
+                import parity_engine as _pe_bulk2
+                _pe_bulk2.record_result(
+                    home_team, away_team, home_goals > away_goals,
+                    went_ot=went_to_ot)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
+        return winner, loser, (home_goals, away_goals), went_to_ot
+
+    def _lightweight_expectation_modifiers(
+            self, home_team, away_team, home_goal_expectation,
+            away_goal_expectation, _home_sit, _away_sit, _lw_ctx):
+        """R21 verbatim extraction: tactics/situations/morale/condition/
+        fatigue/scoring-slider expectation modifiers. Returns the
+        adjusted (home, away) goal expectations."""
         # Installed NHL systems (tactics.py): the single shared tactics
         # channel -- the same matchup_modifiers() the event sims apply per
         # shot. (Factor parity 2026-09-29: the old additive _tactic_shifts
@@ -16687,7 +16790,7 @@ NHL League Office""",
             away_goal_expectation *= _tff(away_team) * _fat_recenter
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
-        
+
         # Scoring Rate slider: same league rule as the event engines,
         # applied once to goal expectation before the score draw.
         try:
@@ -16703,63 +16806,7 @@ NHL League Office""",
                 away_goal_expectation *= _sr
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
-
-        # ONE TRUTH (2026-12-29): goals are no longer drawn and then
-        # allocated backwards.  The expectations above (strength,
-        # stars, tactics, situations, morale, condition, fatigue,
-        # scoring slider) feed bulk_event_model, which generates
-        # chronological possession/penalty/shot events -- the coarse
-        # coarsening of GameSim/spatial -- and every stat (score, PP,
-        # shots, assists off the touch ledger, TOI, plus-minus,
-        # goalie line, hit injuries) is derived from those events.
-        # Clutch survives as a small expectation tilt (close-game
-        # finishing), same direction as the old close-game coin.
-        try:
-            _clutch_diff = (home_star_effects["clutch_factor"]
-                            - away_star_effects["clutch_factor"])
-            home_goal_expectation += max(-0.08, min(0.08,
-                                                    _clutch_diff * 0.10))
-            away_goal_expectation -= max(-0.08, min(0.08,
-                                                    _clutch_diff * 0.10))
-        except Exception:
-            _log.debug("suppressed exception", exc_info=True)
-        # Parity engine (shared decision GameSim/AdvGS already
-        # apply): bulk was the one path without it, so most of the
-        # schedule got no form/coach-adjustment/target-on-back
-        # compression -- a direct contributor to 136-47 standings.
-        # Expectation is bulk's shot-quality channel. Preseason
-        # exhibitions neither apply nor record (form/table are
-        # regular-season state).
-        if not preseason:
-            try:
-                import parity_engine as _pe_bulk
-                home_goal_expectation *= _pe_bulk.pregame_multiplier(
-                    home_team, away_team)
-                away_goal_expectation *= _pe_bulk.pregame_multiplier(
-                    away_team, home_team)
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-        from bulk_event_model import simulate_bulk_game as _sbg
-        _result = _sbg(
-            home_team, away_team, home_goal_expectation,
-            away_goal_expectation,
-            home_goalie=self._select_starting_goalie(home_team),
-            away_goalie=self._select_starting_goalie(away_team))
-        home_goals, away_goals = _result["score"]
-        went_to_ot = bool(_result["went_to_ot"])
-        winner = home_team if home_goals > away_goals else away_team
-        loser = away_team if winner is home_team else home_team
-        self._apply_bulk_event_result(_result, home_team, away_team,
-                                      preseason=preseason)
-        if not preseason:
-            try:
-                import parity_engine as _pe_bulk2
-                _pe_bulk2.record_result(
-                    home_team, away_team, home_goals > away_goals,
-                    went_ot=went_to_ot)
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-        return winner, loser, (home_goals, away_goals), went_to_ot
+        return home_goal_expectation, away_goal_expectation
 
     def _try_ai_ai_deadline_deal(self, initiator, teams, te, tsl, mgr):
         """One AI-initiated deadline deal. Seller moves a veteran for a
@@ -17048,130 +17095,10 @@ NHL League Office""",
                         _cg_mentor_lead = max(_cl, _cg_mentor_lead or 0)
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
-            for p in team.roster:
-                incidents = sum(
-                    1 for e in getattr(p, 'controversy_history', []) or []
-                    if isinstance(e, dict) and e.get('date', '') >= season_start
-                )
-                rs.decay_controversy(p, incidents_this_season=incidents,
-                                     team=team,
-                                     coach=getattr(team, 'head_coach', None),
-                                     win_pct=win_pct)
-                if is_champ:
-                    rs.award_championship(
-                        p,
-                        season_year=int(
-                            getattr(self.league, "season_year", 0)
-                            or 0))  # +8, ratchet-safe, season-idempotent
-                    # The captain who lifts the Cup banks a little extra
-                    # standing -- leading a champion is the signature
-                    # leadership credential.
-                    try:
-                        import captaincy_growth as _cg1
-                        _cg1.cup_captain_rep_bonus(
-                            p, is_champ=is_champ,
-                            season_year=int(
-                                getattr(self.league, "season_year", 0)
-                                or 0))
-                    except Exception:
-                        _log.debug("suppressed exception", exc_info=True)
-                    # Trophy case: bank the Cup on every champion-roster
-                    # player, labeled by season (e.g. "2026-27").
-                    # Idempotent -- re-runs never duplicate.
-                    try:
-                        import accolades as _acc
-                        _syr = getattr(self.league, "season_year", 0)
-                        if _acc.bank_accolade(
-                                p, "stanley_cup",
-                                f"{_syr}-{str(_syr + 1)[-2:]}"):
-                            # Legacy counter: career Cups. Idempotent via
-                            # bank_accolade's True-on-new-add return, so
-                            # immortality snapshots see the real total.
-                            p.stanley_cups = int(
-                                getattr(p, "stanley_cups", 0) or 0) + 1
-                    except Exception:
-                        _log.debug("suppressed exception", exc_info=True)
-                # Playoff success builds reputation for every playoff team,
-                # scaled by round. Recomputed from the trophy case (single
-                # source of truth) so the Conn Smythe stacks with
-                # regular-season awards instead of overwriting them.
-                # Ratchet-safe: reputation never decreases.
-                if playoff_rounds_won > 0:
-                    try:
-                        _awards = [
-                            e.get("award")
-                            for e in getattr(p, 'career_accolades', []) or []
-                            if isinstance(e, dict)
-                            and str(e.get("year")) in _season_labels]
-                        _ps = getattr(p, 'stats', None)
-                        rs.update_player_reputation(
-                            p,
-                            season_points=int(
-                                getattr(_ps, 'goals', 0) or 0) + int(
-                                getattr(_ps, 'assists', 0) or 0),
-                            games_played=int(
-                                getattr(_ps, 'games_played', 0) or 0),
-                            league_avg_ppg=league_avg_ppg,
-                            awards=_awards,
-                            playoff_rounds_won=playoff_rounds_won)
-                    except Exception:
-                        _log.debug("suppressed exception", exc_info=True)
-                # Captaincy forges leaders: tenure + team results + personal
-                # impact grow leadership (the Toews/Crosby arc). Additive --
-                # the development engine is never touched. Season-stamped
-                # inside the module, so re-runs are safe.
-                try:
-                    import captaincy_growth as _cg2
-                    _cg_res = _cg2.apply_captaincy_growth(
-                        p,
-                        season_year=int(
-                            getattr(self.league, "season_year", 0) or 0),
-                        win_pct=win_pct,
-                        playoff_rounds_won=playoff_rounds_won,
-                        is_champ=is_champ,
-                        league_avg_ppg=league_avg_ppg)
-                    _cg_story = _cg_res.get("milestone_story")
-                    if _cg_story:
-                        # add_news lives on the GUI; the manager only holds
-                        # it via .app.
-                        _cg_add = getattr(getattr(self, "app", None),
-                                          "add_news", None)
-                        if callable(_cg_add):
-                            _cg_add(_cg_story)
-                    # The Yzerman effect: young letter-less players absorb
-                    # leadership from an elite, winning room.
-                    _cg2.apply_mentorship_growth(
-                        p,
-                        season_year=int(
-                            getattr(self.league, "season_year", 0) or 0),
-                        win_pct=win_pct,
-                        playoff_rounds_won=playoff_rounds_won,
-                        is_champ=is_champ,
-                        best_letter_leadership=_cg_mentor_lead)
-                    # Legendary captain: the completed Toews/Crosby/Yzerman
-                    # arc. Stamped once (flags + team icon status); the
-                    # story fires exactly once.
-                    try:
-                        _cg_syr = int(
-                            getattr(self.league, "season_year", 0) or 0)
-                    except Exception:
-                        _cg_syr = 0
-                    if _cg2.stamp_legendary_captain(
-                            p, getattr(team, "team_name", "") or "",
-                            season_year=_cg_syr):
-                        _cg_add2 = getattr(getattr(self, "app", None),
-                                           "add_news", None)
-                        if callable(_cg_add2):
-                            _cg_nm = getattr(p, "full_name", None) \
-                                or "The captain"
-                            _cg_tn = getattr(team, "team_name", "") \
-                                or "the franchise"
-                            _cg_add2(
-                                f"\u00a9 {_cg_nm} has completed the "
-                                f"captain's arc: a LEGENDARY CAPTAIN, the "
-                                f"face of {_cg_tn}.")
-                except Exception:
-                    _log.debug("suppressed exception", exc_info=True)
+            self._offseason_player_reputations(
+                rs, team, season_start, win_pct, is_champ,
+                playoff_rounds_won, _season_labels, league_avg_ppg,
+                _cg_mentor_lead)
             for s in getattr(team, 'staff', []) or []:
                 is_adams = adams_staff is not None and s is adams_staff
                 # +12 for a Cup on the 0-100 career scale; +8 for a Jack
@@ -17227,6 +17154,136 @@ NHL League Office""",
             # (gelling vs battle-tested core). Once per team per offseason.
             try:
                 rs.snapshot_roster_churn(team)
+            except Exception:
+                _log.debug("suppressed exception", exc_info=True)
+
+    def _offseason_player_reputations(self, rs, team, season_start,
+                                      win_pct, is_champ,
+                                      playoff_rounds_won, _season_labels,
+                                      league_avg_ppg, _cg_mentor_lead):
+        """R21 verbatim extraction: per-player offseason reputation pass."""
+        for p in team.roster:
+            incidents = sum(
+                1 for e in getattr(p, 'controversy_history', []) or []
+                if isinstance(e, dict) and e.get('date', '') >= season_start
+            )
+            rs.decay_controversy(p, incidents_this_season=incidents,
+                                 team=team,
+                                 coach=getattr(team, 'head_coach', None),
+                                 win_pct=win_pct)
+            if is_champ:
+                rs.award_championship(
+                    p,
+                    season_year=int(
+                        getattr(self.league, "season_year", 0)
+                        or 0))  # +8, ratchet-safe, season-idempotent
+                # The captain who lifts the Cup banks a little extra
+                # standing -- leading a champion is the signature
+                # leadership credential.
+                try:
+                    import captaincy_growth as _cg1
+                    _cg1.cup_captain_rep_bonus(
+                        p, is_champ=is_champ,
+                        season_year=int(
+                            getattr(self.league, "season_year", 0)
+                            or 0))
+                except Exception:
+                    _log.debug("suppressed exception", exc_info=True)
+                # Trophy case: bank the Cup on every champion-roster
+                # player, labeled by season (e.g. "2026-27").
+                # Idempotent -- re-runs never duplicate.
+                try:
+                    import accolades as _acc
+                    _syr = getattr(self.league, "season_year", 0)
+                    if _acc.bank_accolade(
+                            p, "stanley_cup",
+                            f"{_syr}-{str(_syr + 1)[-2:]}"):
+                        # Legacy counter: career Cups. Idempotent via
+                        # bank_accolade's True-on-new-add return, so
+                        # immortality snapshots see the real total.
+                        p.stanley_cups = int(
+                            getattr(p, "stanley_cups", 0) or 0) + 1
+                except Exception:
+                    _log.debug("suppressed exception", exc_info=True)
+            # Playoff success builds reputation for every playoff team,
+            # scaled by round. Recomputed from the trophy case (single
+            # source of truth) so the Conn Smythe stacks with
+            # regular-season awards instead of overwriting them.
+            # Ratchet-safe: reputation never decreases.
+            if playoff_rounds_won > 0:
+                try:
+                    _awards = [
+                        e.get("award")
+                        for e in getattr(p, 'career_accolades', []) or []
+                        if isinstance(e, dict)
+                        and str(e.get("year")) in _season_labels]
+                    _ps = getattr(p, 'stats', None)
+                    rs.update_player_reputation(
+                        p,
+                        season_points=int(
+                            getattr(_ps, 'goals', 0) or 0) + int(
+                            getattr(_ps, 'assists', 0) or 0),
+                        games_played=int(
+                            getattr(_ps, 'games_played', 0) or 0),
+                        league_avg_ppg=league_avg_ppg,
+                        awards=_awards,
+                        playoff_rounds_won=playoff_rounds_won)
+                except Exception:
+                    _log.debug("suppressed exception", exc_info=True)
+            # Captaincy forges leaders: tenure + team results + personal
+            # impact grow leadership (the Toews/Crosby arc). Additive --
+            # the development engine is never touched. Season-stamped
+            # inside the module, so re-runs are safe.
+            try:
+                import captaincy_growth as _cg2
+                _cg_res = _cg2.apply_captaincy_growth(
+                    p,
+                    season_year=int(
+                        getattr(self.league, "season_year", 0) or 0),
+                    win_pct=win_pct,
+                    playoff_rounds_won=playoff_rounds_won,
+                    is_champ=is_champ,
+                    league_avg_ppg=league_avg_ppg)
+                _cg_story = _cg_res.get("milestone_story")
+                if _cg_story:
+                    # add_news lives on the GUI; the manager only holds
+                    # it via .app.
+                    _cg_add = getattr(getattr(self, "app", None),
+                                      "add_news", None)
+                    if callable(_cg_add):
+                        _cg_add(_cg_story)
+                # The Yzerman effect: young letter-less players absorb
+                # leadership from an elite, winning room.
+                _cg2.apply_mentorship_growth(
+                    p,
+                    season_year=int(
+                        getattr(self.league, "season_year", 0) or 0),
+                    win_pct=win_pct,
+                    playoff_rounds_won=playoff_rounds_won,
+                    is_champ=is_champ,
+                    best_letter_leadership=_cg_mentor_lead)
+                # Legendary captain: the completed Toews/Crosby/Yzerman
+                # arc. Stamped once (flags + team icon status); the
+                # story fires exactly once.
+                try:
+                    _cg_syr = int(
+                        getattr(self.league, "season_year", 0) or 0)
+                except Exception:
+                    _cg_syr = 0
+                if _cg2.stamp_legendary_captain(
+                        p, getattr(team, "team_name", "") or "",
+                        season_year=_cg_syr):
+                    _cg_add2 = getattr(getattr(self, "app", None),
+                                       "add_news", None)
+                    if callable(_cg_add2):
+                        _cg_nm = getattr(p, "full_name", None) \
+                            or "The captain"
+                        _cg_tn = getattr(team, "team_name", "") \
+                            or "the franchise"
+                        _cg_add2(
+                            f"\u00a9 {_cg_nm} has completed the "
+                            f"captain's arc: a LEGENDARY CAPTAIN, the "
+                            f"face of {_cg_tn}.")
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
 

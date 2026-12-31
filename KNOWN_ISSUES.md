@@ -1,4 +1,4 @@
-Current version is **0.26.100** (the `VERSION` file is the source of
+Current version is **0.26.101** (the `VERSION` file is the source of
 truth); **0.26.99** (the `VERSION` file is the source of
 truth for the tree this file ships in); **0.26.98** (`24b094b2`) was
 the previous released playtest build. This list was last fully audited

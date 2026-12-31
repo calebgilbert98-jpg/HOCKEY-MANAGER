@@ -386,6 +386,12 @@ _ENGINE_ALLOWLIST = [
     "roster_limits",
     "salary_cap_system",
     "save_load_system",
+    # Cleanup tranche 3 (2026-12-31): Tk SaveLoadView/SaveLoadWindow
+    # split out of save_load_system into save_load_view (verbatim);
+    # it stays in the closure via save_load_system's lazy re-export,
+    # same shipped code as before the split. Quarantine = drop
+    # re-export + this entry.
+    "save_load_view",
     "save_realism",
     "save_repair",
     "scenario_composites",

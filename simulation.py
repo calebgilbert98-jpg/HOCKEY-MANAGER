@@ -5378,75 +5378,8 @@ class GameSim:
                 by_role["C" if r == "C" else "W" if r in ("LW", "RW") else "D"].append(p)
             centers, wings, ds = by_role["C"], by_role["W"], by_role["D"]
 
-            if shape == "attack":
-                # Offensive-zone formation follows the coach's tactic.
-                off = getattr(team, "tactic_offense", "Spread")
-                shy = 22.0 if py < 42.5 else 63.0   # strong-side y
-                why = 63.0 if py < 42.5 else 22.0   # weak-side y
-                if off == "Umbrella":
-                    # two D walk the blue line, C in the high slot, wingers low
-                    spots = {"C": [(att_net - 40 * adir, 42.5)],
-                             "W": [(att_net - 22 * adir, 24.0),
-                                   (att_net - 22 * adir, 61.0)],
-                             "D": [(att_net - 54 * adir, 30.0),
-                                   (att_net - 54 * adir, 55.0)]}
-                elif off == "Overload":
-                    # numbers to the strong side: C + strong W + strong D low
-                    spots = {"C": [(att_net - 26 * adir, 42.5)],
-                             "W": [(att_net - 24 * adir, shy),
-                                   (att_net - 44 * adir, why)],
-                             "D": [(att_net - 40 * adir, shy),
-                                   (att_net - 54 * adir, 42.5)]}
-                elif off == "Crash the Net":
-                    # two bodies on the doorstep, D bombing from the points
-                    spots = {"C": [(att_net - 14 * adir, 42.5)],
-                             "W": [(att_net - 12 * adir, 38.0),
-                                   (att_net - 12 * adir, 47.0)],
-                             "D": [(att_net - 50 * adir, 30.0),
-                                   (att_net - 50 * adir, 55.0)]}
-                else:  # Spread: slot + wide wingers + active points
-                    spots = {"C": [(att_net - 24 * adir, 42.5)],
-                             "W": [(att_net - 36 * adir, 22.0),
-                                   (att_net - 36 * adir, 63.0)],
-                             "D": [(att_net - 54 * adir, 30.0),
-                                   (att_net - 54 * adir, 55.0)]}
-            elif shape == "breakout":
-                spots = {"C": [(def_net + 20 * adir, 42.5)],
-                         "W": [(def_net + 34 * adir, 22.0), (def_net + 34 * adir, 63.0)],
-                         "D": [(def_net + 8 * adir, 42.5), (def_net + 28 * adir, 42.5)]}
-            elif shape == "dzone":
-                # low-zone coverage: D tie up in front of the net, C gives
-                # low support, strong-side W takes the point, weak-side W
-                # collapses to the back door.
-                shy = 24.0 if py < 42.5 else 61.0
-                why = 61.0 if py < 42.5 else 24.0
-                spots = {"C": [(def_net + 24 * adir, 42.5)],
-                         "W": [(def_net + 40 * adir, shy),
-                               (def_net + 30 * adir, why)],
-                         "D": [(def_net + 13 * adir, 36.0),
-                               (def_net + 13 * adir, 49.0)]}
-            elif shape == "forecheck":
-                # Forecheck shape follows the coach's tactic: 2-1-2 sends
-                # two hunters deep, 1-2-2 keeps F2/F3 staggered, 1-4 drops
-                # four back and concedes the zone. F1/F2/F3 roles are
-                # assigned below by proximity.
-                fc = getattr(team, "tactic_forecheck", "2-1-2")
-                if fc == "1-4":
-                    spots = {"C": [(px - 26 * adir, 42.5)],
-                             "W": [(px - 24 * adir, 28.0), (px - 24 * adir, 57.0)],
-                             "D": [(px - 40 * adir, 32.0), (px - 40 * adir, 53.0)]}
-                elif fc == "1-2-2":
-                    spots = {"C": [(px - 16 * adir, 42.5)],
-                             "W": [(px - 18 * adir, 28.0), (px - 18 * adir, 57.0)],
-                             "D": [(px - 32 * adir, 32.0), (px - 32 * adir, 53.0)]}
-                else:  # 2-1-2
-                    spots = {"C": [(px - 10 * adir, 42.5)],
-                             "W": [(px - 10 * adir, 28.0), (px - 10 * adir, 57.0)],
-                             "D": [(px - 32 * adir, 32.0), (px - 32 * adir, 53.0)]}
-            else:  # neutral: lanes stretched through the middle
-                spots = {"C": [(px + 2 * adir, 42.5)],
-                         "W": [(px + 10 * adir, 25.0), (px + 10 * adir, 60.0)],
-                         "D": [(px - 14 * adir, 32.0), (px - 14 * adir, 53.0)]}
+            spots = self._shape_spots(team, shape, adir, att_net,
+                                      def_net, px, py)
 
             for p in centers[:1]:
                 self._ppos_place(p, *spots["C"][0])
@@ -5524,54 +5457,8 @@ class GameSim:
                 for p in skaters:
                     if p.id == carrier_id:
                         self._ppos_place(p, px, py, jitter=1.0)
-            # Tag every skater's tactical job -- the sim-to-renderer
-            # contract. The visualizer reads these to show INTENT
-            # (what each player is trying to do), not just positions.
-            if is_att:
-                if shape == "attack":
-                    off = getattr(team, "tactic_offense", "Spread")
-                    for p in centers[:1]:
-                        self._set_job(p, "net_front" if off == "Crash the Net"
-                                      else "slot")
-                    for i, p in enumerate(wings[:2]):
-                        if off == "Umbrella":
-                            self._set_job(p, "half_boards")
-                        elif off == "Overload":
-                            self._set_job(p, "net_front" if i == 0
-                                          else "half_boards")
-                        elif off == "Crash the Net":
-                            self._set_job(p, "net_front")
-                        else:
-                            self._set_job(p, "half_boards")
-                    for p in ds[:2]:
-                        self._set_job(p, "point")
-                elif shape == "breakout":
-                    for p in skaters:
-                        if p.id != carrier_id:
-                            self._set_job(p, "outlet")
-                else:  # neutral: stretch lanes through the middle
-                    for p in skaters:
-                        if p.id != carrier_id:
-                            self._set_job(p, "lane")
-                if carrier_id:
-                    for p in skaters:
-                        if p.id == carrier_id:
-                            self._set_job(p, "carrier")
-            else:
-                if shape == "dzone":
-                    for p in ds[:2]:
-                        self._set_job(p, "slot_coverage")
-                    for p in centers[:1]:
-                        self._set_job(p, "low_support")
-                    for p in wings[:2]:
-                        self._set_job(p, "point_coverage")
-                elif shape == "forecheck":
-                    for p in ds:
-                        self._set_job(p, "d_gap")
-                    # F1/F2/F3 jobs set by proximity in the block above
-                else:  # neutral: get back through the middle
-                    for p in skaters:
-                        self._set_job(p, "backcheck")
+            self._shape_tag_jobs(team, skaters, centers, wings, ds,
+                                 shape, is_att, carrier_id)
             # Archetype style spots override the generic role spots
             # (carrier keeps the puck spot).
             for p in skaters:
@@ -5598,6 +5485,133 @@ class GameSim:
                 self._ppos_place(g, def_net + adir * (_depth + _roam),
                                  42.5 + max(-9.0, min(9.0, (py - 42.5) * 0.3)),
                                  jitter=0.5)
+
+    def _shape_spots(self, team, shape, adir, att_net, def_net, px, py):
+        # R21: verbatim extraction from _shape_positions (formation
+        # spot table per shape/tactic). Pure computation, no RNG.
+        if shape == "attack":
+            # Offensive-zone formation follows the coach's tactic.
+            off = getattr(team, "tactic_offense", "Spread")
+            shy = 22.0 if py < 42.5 else 63.0   # strong-side y
+            why = 63.0 if py < 42.5 else 22.0   # weak-side y
+            if off == "Umbrella":
+                # two D walk the blue line, C in the high slot, wingers low
+                spots = {"C": [(att_net - 40 * adir, 42.5)],
+                         "W": [(att_net - 22 * adir, 24.0),
+                               (att_net - 22 * adir, 61.0)],
+                         "D": [(att_net - 54 * adir, 30.0),
+                               (att_net - 54 * adir, 55.0)]}
+            elif off == "Overload":
+                # numbers to the strong side: C + strong W + strong D low
+                spots = {"C": [(att_net - 26 * adir, 42.5)],
+                         "W": [(att_net - 24 * adir, shy),
+                               (att_net - 44 * adir, why)],
+                         "D": [(att_net - 40 * adir, shy),
+                               (att_net - 54 * adir, 42.5)]}
+            elif off == "Crash the Net":
+                # two bodies on the doorstep, D bombing from the points
+                spots = {"C": [(att_net - 14 * adir, 42.5)],
+                         "W": [(att_net - 12 * adir, 38.0),
+                               (att_net - 12 * adir, 47.0)],
+                         "D": [(att_net - 50 * adir, 30.0),
+                               (att_net - 50 * adir, 55.0)]}
+            else:  # Spread: slot + wide wingers + active points
+                spots = {"C": [(att_net - 24 * adir, 42.5)],
+                         "W": [(att_net - 36 * adir, 22.0),
+                               (att_net - 36 * adir, 63.0)],
+                         "D": [(att_net - 54 * adir, 30.0),
+                               (att_net - 54 * adir, 55.0)]}
+        elif shape == "breakout":
+            spots = {"C": [(def_net + 20 * adir, 42.5)],
+                     "W": [(def_net + 34 * adir, 22.0), (def_net + 34 * adir, 63.0)],
+                     "D": [(def_net + 8 * adir, 42.5), (def_net + 28 * adir, 42.5)]}
+        elif shape == "dzone":
+            # low-zone coverage: D tie up in front of the net, C gives
+            # low support, strong-side W takes the point, weak-side W
+            # collapses to the back door.
+            shy = 24.0 if py < 42.5 else 61.0
+            why = 61.0 if py < 42.5 else 24.0
+            spots = {"C": [(def_net + 24 * adir, 42.5)],
+                     "W": [(def_net + 40 * adir, shy),
+                           (def_net + 30 * adir, why)],
+                     "D": [(def_net + 13 * adir, 36.0),
+                           (def_net + 13 * adir, 49.0)]}
+        elif shape == "forecheck":
+            # Forecheck shape follows the coach's tactic: 2-1-2 sends
+            # two hunters deep, 1-2-2 keeps F2/F3 staggered, 1-4 drops
+            # four back and concedes the zone. F1/F2/F3 roles are
+            # assigned below by proximity.
+            fc = getattr(team, "tactic_forecheck", "2-1-2")
+            if fc == "1-4":
+                spots = {"C": [(px - 26 * adir, 42.5)],
+                         "W": [(px - 24 * adir, 28.0), (px - 24 * adir, 57.0)],
+                         "D": [(px - 40 * adir, 32.0), (px - 40 * adir, 53.0)]}
+            elif fc == "1-2-2":
+                spots = {"C": [(px - 16 * adir, 42.5)],
+                         "W": [(px - 18 * adir, 28.0), (px - 18 * adir, 57.0)],
+                         "D": [(px - 32 * adir, 32.0), (px - 32 * adir, 53.0)]}
+            else:  # 2-1-2
+                spots = {"C": [(px - 10 * adir, 42.5)],
+                         "W": [(px - 10 * adir, 28.0), (px - 10 * adir, 57.0)],
+                         "D": [(px - 32 * adir, 32.0), (px - 32 * adir, 53.0)]}
+        else:  # neutral: lanes stretched through the middle
+            spots = {"C": [(px + 2 * adir, 42.5)],
+                     "W": [(px + 10 * adir, 25.0), (px + 10 * adir, 60.0)],
+                     "D": [(px - 14 * adir, 32.0), (px - 14 * adir, 53.0)]}
+        return spots
+
+    def _shape_tag_jobs(self, team, skaters, centers, wings, ds, shape,
+                        is_att, carrier_id):
+        # R21: verbatim extraction from _shape_positions (tactical
+        # job tagging). No RNG.
+        # Tag every skater's tactical job -- the sim-to-renderer
+        # contract. The visualizer reads these to show INTENT
+        # (what each player is trying to do), not just positions.
+        if is_att:
+            if shape == "attack":
+                off = getattr(team, "tactic_offense", "Spread")
+                for p in centers[:1]:
+                    self._set_job(p, "net_front" if off == "Crash the Net"
+                                  else "slot")
+                for i, p in enumerate(wings[:2]):
+                    if off == "Umbrella":
+                        self._set_job(p, "half_boards")
+                    elif off == "Overload":
+                        self._set_job(p, "net_front" if i == 0
+                                      else "half_boards")
+                    elif off == "Crash the Net":
+                        self._set_job(p, "net_front")
+                    else:
+                        self._set_job(p, "half_boards")
+                for p in ds[:2]:
+                    self._set_job(p, "point")
+            elif shape == "breakout":
+                for p in skaters:
+                    if p.id != carrier_id:
+                        self._set_job(p, "outlet")
+            else:  # neutral: stretch lanes through the middle
+                for p in skaters:
+                    if p.id != carrier_id:
+                        self._set_job(p, "lane")
+            if carrier_id:
+                for p in skaters:
+                    if p.id == carrier_id:
+                        self._set_job(p, "carrier")
+        else:
+            if shape == "dzone":
+                for p in ds[:2]:
+                    self._set_job(p, "slot_coverage")
+                for p in centers[:1]:
+                    self._set_job(p, "low_support")
+                for p in wings[:2]:
+                    self._set_job(p, "point_coverage")
+            elif shape == "forecheck":
+                for p in ds:
+                    self._set_job(p, "d_gap")
+                # F1/F2/F3 jobs set by proximity in the block above
+            else:  # neutral: get back through the middle
+                for p in skaters:
+                    self._set_job(p, "backcheck")
 
     def _defense_tick(self, defending_team, mode="dzone"):
         """Keep the defending unit alive between whistles.
@@ -5978,85 +5992,8 @@ class GameSim:
         att_net = 189.0 if adir == 1 else 11.0
         px, py = self._ppos_get(passer)
 
-        # --- off-puck battle: get open ---
-        # Playmaking: identify the pressurer (defender on the puck). If
-        # he's committed to the carrier, his man is open by scheme -- the
-        # fundamental draw-and-dish of hockey offense.
-        pressurer, press_dist = self._nearest_defender(passer, defenders)
-        # Backdoor cuts: consumed on this read -- the return feed is now
-        # or never. A cut older than one pass is stale.
-        backdoor_ids = set(self._lost_coverage_ids)
-        self._lost_coverage_ids.clear()
-        cands = []
-        for m in mates:
-            mx, my = self._ppos_get(m)
-            nd, dd = self._nearest_defender(m, defenders)
-            _open_margin = (self._battle_margin(
-                (m.offensive_awareness + m.agility)
-                * self._energy_mult(m),
-                (nd.defensive_awareness + nd.anticipation)
-                * self._energy_mult(nd), 10, 0.14,
-                intercept=-2.0) if nd is not None else 99)
-            # Scheme-open: if your checker is the pressurer (he left you
-            # to hunt the puck), you're open without beating anyone.
-            scheme_open = (nd is not None and pressurer is not None
-                           and nd.id == pressurer.id and press_dist < 8.0)
-            # Backdoor: this cutter lost his checker on the give-and-go.
-            backdoor = m.id in backdoor_ids
-            if scheme_open or backdoor:
-                # The checker committed -- you're wide open.
-                got_open = True
-            else:
-                got_open = _open_margin > 0
-            if got_open and nd is not None:
-                # shake the checker: step away into space, drift dangerous
-                nx_, ny_ = self._ppos_get(nd)
-                ang = math.atan2(my - ny_, mx - nx_)
-                mx2 = mx + math.cos(ang) * 7 + (adir * 4 if kind in ("cycle", "attack") else 0)
-                my2 = my + math.sin(ang) * 7
-                self._ppos_place(m, mx2, my2, jitter=1.0)
-                mx, my = self.player_positions[m.id]
-                dd = self._ppos_dist((mx, my), self._ppos_get(nd))
-            fwd = (mx - px) * adir
-            danger = -abs(mx - att_net) / 10.0
-            # Playmaking bonuses: reward the hockey play, not just the safe one.
-            # Attribute IQ: the PASSER's vision and offensive awareness gate
-            # whether he even sees the play. A 96-vision playmaker hits the
-            # seam and the draw-and-dish; a 46-vision plug doesn't register
-            # the open man and dishes to the safe perimeter option. Same
-            # ice, different brain, different pass.
-            pv = (passer.vision + passer.offensive_awareness) / 2.0
-            play_mult = max(0.5, min(1.4, pv / 70.0))
-            play_mult *= self._tendency(passer, "pass") ** 0.5
-            playmaking = 0.0
-            if scheme_open:
-                # Draw-and-dish: hit the man whose checker committed.
-                playmaking += 12.0 * play_mult
-            if backdoor:
-                # Backdoor cut: his checker lost him -- the return feed.
-                playmaking += 8.0 * play_mult
-            # Seam pass: cross the middle (royal road) to danger.
-            crosses_middle = (py - 42.5) * (my - 42.5) < 0
-            receiver_danger = abs(mx - att_net)
-            if crosses_middle and receiver_danger < 35.0:
-                playmaking += 10.0 * play_mult
-            # Weak-side exploit: puck on one side, open man on the other.
-            weak_side = (py < 42.5) != (my < 42.5)
-            if weak_side and dd > 10.0 and receiver_danger < 40.0:
-                playmaking += 8.0 * play_mult
-            # Smart passers don't force it into coverage; low-IQ passers
-            # don't discriminate -- the pass goes where it goes.
-            force_penalty = (pv / 100.0) * 8.0 if not (got_open or scheme_open) else 0.0
-            # Feed the finisher: snipers get found in the slot, power
-            # forwards get found at the crease.
-            _feed = (self._tendency(m, "shoot") - 1.0) * 3.0
-            if receiver_danger < 22.0:
-                _feed += (self._tendency(m, "net_front") - 1.0) * 3.0
-            score = ((14 if got_open else 0) + dd * 0.6 + fwd * 0.25 + danger
-                     + playmaking - force_penalty + _feed
-                     + random.uniform(0, 4))
-            cands.append((score, m, mx, my, nd, dd, got_open))
-        cands.sort(key=lambda t: -t[0])
+        cands, pressurer = self._pass_candidates(
+            passer, mates, defenders, kind, adir, att_net, px, py)
         # decision_making, previously unused anywhere in the sim: low-IQ
         # passers sometimes just make the wrong read and throw it into
         # coverage -- the forced pass that gets picked. Attributes are 1-100.
@@ -6182,6 +6119,93 @@ class GameSim:
             self._turnover_possession(defending_team)
         self._emit_skate()
         return interceptor
+
+    def _pass_candidates(self, passer, mates, defenders, kind, adir,
+                         att_net, px, py):
+        # R21: verbatim extraction from _attempt_pass (off-puck battle
+        # + receiver scoring). RNG call order unchanged: per-mate
+        # _battle_margin / _ppos_place jitter / random.uniform in the
+        # original mate order. Returns (cands, pressurer).
+        # --- off-puck battle: get open ---
+        # Playmaking: identify the pressurer (defender on the puck). If
+        # he's committed to the carrier, his man is open by scheme -- the
+        # fundamental draw-and-dish of hockey offense.
+        pressurer, press_dist = self._nearest_defender(passer, defenders)
+        # Backdoor cuts: consumed on this read -- the return feed is now
+        # or never. A cut older than one pass is stale.
+        backdoor_ids = set(self._lost_coverage_ids)
+        self._lost_coverage_ids.clear()
+        cands = []
+        for m in mates:
+            mx, my = self._ppos_get(m)
+            nd, dd = self._nearest_defender(m, defenders)
+            _open_margin = (self._battle_margin(
+                (m.offensive_awareness + m.agility)
+                * self._energy_mult(m),
+                (nd.defensive_awareness + nd.anticipation)
+                * self._energy_mult(nd), 10, 0.14,
+                intercept=-2.0) if nd is not None else 99)
+            # Scheme-open: if your checker is the pressurer (he left you
+            # to hunt the puck), you're open without beating anyone.
+            scheme_open = (nd is not None and pressurer is not None
+                           and nd.id == pressurer.id and press_dist < 8.0)
+            # Backdoor: this cutter lost his checker on the give-and-go.
+            backdoor = m.id in backdoor_ids
+            if scheme_open or backdoor:
+                # The checker committed -- you're wide open.
+                got_open = True
+            else:
+                got_open = _open_margin > 0
+            if got_open and nd is not None:
+                # shake the checker: step away into space, drift dangerous
+                nx_, ny_ = self._ppos_get(nd)
+                ang = math.atan2(my - ny_, mx - nx_)
+                mx2 = mx + math.cos(ang) * 7 + (adir * 4 if kind in ("cycle", "attack") else 0)
+                my2 = my + math.sin(ang) * 7
+                self._ppos_place(m, mx2, my2, jitter=1.0)
+                mx, my = self.player_positions[m.id]
+                dd = self._ppos_dist((mx, my), self._ppos_get(nd))
+            fwd = (mx - px) * adir
+            danger = -abs(mx - att_net) / 10.0
+            # Playmaking bonuses: reward the hockey play, not just the safe one.
+            # Attribute IQ: the PASSER's vision and offensive awareness gate
+            # whether he even sees the play. A 96-vision playmaker hits the
+            # seam and the draw-and-dish; a 46-vision plug doesn't register
+            # the open man and dishes to the safe perimeter option. Same
+            # ice, different brain, different pass.
+            pv = (passer.vision + passer.offensive_awareness) / 2.0
+            play_mult = max(0.5, min(1.4, pv / 70.0))
+            play_mult *= self._tendency(passer, "pass") ** 0.5
+            playmaking = 0.0
+            if scheme_open:
+                # Draw-and-dish: hit the man whose checker committed.
+                playmaking += 12.0 * play_mult
+            if backdoor:
+                # Backdoor cut: his checker lost him -- the return feed.
+                playmaking += 8.0 * play_mult
+            # Seam pass: cross the middle (royal road) to danger.
+            crosses_middle = (py - 42.5) * (my - 42.5) < 0
+            receiver_danger = abs(mx - att_net)
+            if crosses_middle and receiver_danger < 35.0:
+                playmaking += 10.0 * play_mult
+            # Weak-side exploit: puck on one side, open man on the other.
+            weak_side = (py < 42.5) != (my < 42.5)
+            if weak_side and dd > 10.0 and receiver_danger < 40.0:
+                playmaking += 8.0 * play_mult
+            # Smart passers don't force it into coverage; low-IQ passers
+            # don't discriminate -- the pass goes where it goes.
+            force_penalty = (pv / 100.0) * 8.0 if not (got_open or scheme_open) else 0.0
+            # Feed the finisher: snipers get found in the slot, power
+            # forwards get found at the crease.
+            _feed = (self._tendency(m, "shoot") - 1.0) * 3.0
+            if receiver_danger < 22.0:
+                _feed += (self._tendency(m, "net_front") - 1.0) * 3.0
+            score = ((14 if got_open else 0) + dd * 0.6 + fwd * 0.25 + danger
+                     + playmaking - force_penalty + _feed
+                     + random.uniform(0, 4))
+            cands.append((score, m, mx, my, nd, dd, got_open))
+        cands.sort(key=lambda t: -t[0])
+        return cands, pressurer
 
     def _is_on_penalty_kill(self, player):
         """Check if player is on penalty kill."""
@@ -8278,52 +8302,7 @@ class GameSim:
         else:
             self.faceoff_zone = FaceoffZone.NEUTRAL_ZONE
 
-        # Real shift engine: line changes at the stoppage, before the draw.
-        # Away team declares first (rolls rotation); home team matches with
-        # last change (if the coach's tactic_line_matching is Aggressive).
-        # Icing-frozen team cannot change.
-        try:
-            from shift_engine import (
-                get_shift_state, stoppage_change, emit_line_change_event,
-            )
-            _fz = self.faceoff_zone
-            # Zone from each team's perspective for the stoppage logic
-            def _zone_for(team):
-                is_home = team is self.home_team
-                if _fz == FaceoffZone.OFFENSIVE_ZONE:
-                    # Offensive zone faceoff: need to know WHOSE zone.
-                    # Use the winner-relative logic below; for now, use
-                    # current_zone as an approximation.
-                    return "offensive" if (
-                        (is_home and self.current_zone == Zone.OFFENSIVE_ZONE) or
-                        (not is_home and self.current_zone == Zone.DEFENSIVE_ZONE)
-                    ) else "defensive"
-                elif _fz == FaceoffZone.DEFENSIVE_ZONE:
-                    return "defensive" if (
-                        (is_home and self.current_zone == Zone.DEFENSIVE_ZONE) or
-                        (not is_home and self.current_zone == Zone.OFFENSIVE_ZONE)
-                    ) else "offensive"
-                return "neutral"
-            _frozen = getattr(self, "_no_line_change_team", None)
-            # Away declares first
-            _ast = get_shift_state(self, self.away_team)
-            _ainfo = stoppage_change(
-                self, self.away_team, _ast, is_home=False,
-                zone=_zone_for(self.away_team),
-                icing_frozen=_frozen is self.away_team)
-            emit_line_change_event(self, self.away_team, _ainfo)
-            # Home matches (if Aggressive matching; otherwise rolls)
-            _hst = get_shift_state(self, self.home_team)
-            _do_match = (getattr(self.home_team, "tactic_line_matching",
-                                 "Standard") == "Aggressive")
-            _hinfo = stoppage_change(
-                self, self.home_team, _hst, is_home=True,
-                away_line=_ast.f_line if _do_match else None,
-                zone=_zone_for(self.home_team),
-                icing_frozen=_frozen is self.home_team)
-            emit_line_change_event(self, self.home_team, _hinfo)
-        except Exception:
-            pass
+        self._faceoff_stoppage_line_changes()
 
         # Get centers for faceoff
         home_centers = [p for p in self._get_on_ice(self.home_team) if p.primary_position == PlayerPosition.CENTER]
@@ -8439,6 +8418,57 @@ class GameSim:
         # perspective so the next tick dispatches to the right zone handler.
         self._refresh_zone_state(winner)
         return winner
+
+    def _faceoff_stoppage_line_changes(self):
+        # R21: verbatim extraction from _resolve_faceoff (stoppage
+        # line changes before the draw). Reads self.faceoff_zone /
+        # self.current_zone; no return value.
+        # Real shift engine: line changes at the stoppage, before the draw.
+        # Away team declares first (rolls rotation); home team matches with
+        # last change (if the coach's tactic_line_matching is Aggressive).
+        # Icing-frozen team cannot change.
+        try:
+            from shift_engine import (
+                get_shift_state, stoppage_change, emit_line_change_event,
+            )
+            _fz = self.faceoff_zone
+            # Zone from each team's perspective for the stoppage logic
+            def _zone_for(team):
+                is_home = team is self.home_team
+                if _fz == FaceoffZone.OFFENSIVE_ZONE:
+                    # Offensive zone faceoff: need to know WHOSE zone.
+                    # Use the winner-relative logic below; for now, use
+                    # current_zone as an approximation.
+                    return "offensive" if (
+                        (is_home and self.current_zone == Zone.OFFENSIVE_ZONE) or
+                        (not is_home and self.current_zone == Zone.DEFENSIVE_ZONE)
+                    ) else "defensive"
+                elif _fz == FaceoffZone.DEFENSIVE_ZONE:
+                    return "defensive" if (
+                        (is_home and self.current_zone == Zone.DEFENSIVE_ZONE) or
+                        (not is_home and self.current_zone == Zone.OFFENSIVE_ZONE)
+                    ) else "offensive"
+                return "neutral"
+            _frozen = getattr(self, "_no_line_change_team", None)
+            # Away declares first
+            _ast = get_shift_state(self, self.away_team)
+            _ainfo = stoppage_change(
+                self, self.away_team, _ast, is_home=False,
+                zone=_zone_for(self.away_team),
+                icing_frozen=_frozen is self.away_team)
+            emit_line_change_event(self, self.away_team, _ainfo)
+            # Home matches (if Aggressive matching; otherwise rolls)
+            _hst = get_shift_state(self, self.home_team)
+            _do_match = (getattr(self.home_team, "tactic_line_matching",
+                                 "Standard") == "Aggressive")
+            _hinfo = stoppage_change(
+                self, self.home_team, _hst, is_home=True,
+                away_line=_ast.f_line if _do_match else None,
+                zone=_zone_for(self.home_team),
+                icing_frozen=_frozen is self.home_team)
+            emit_line_change_event(self, self.home_team, _hinfo)
+        except Exception:
+            pass
 
     # The nine NHL faceoff dots (x, y): center, four neutral-zone, four end-zone.
     _FACEOFF_DOT_CENTER = (100.0, 42.5)
@@ -9527,79 +9557,7 @@ class GameSim:
                     "GOAL")
         # Any goal ends the empty-net gamble: goalies go back in.
         self._return_all_goalies()
-        # Audit capture (#7): goals by period + strength, per team.
-        try:
-            _ts = self.team_stats[scoring_team.team_name]
-            # GF/GA were dead fields (initialized, never incremented).
-            _ts['goals_for'] = _ts.get('goals_for', 0) + 1
-            _opp_ts = self.team_stats[
-                (self.away_team if scoring_team is self.home_team
-                 else self.home_team).team_name]
-            _opp_ts['goals_against'] = \
-                _opp_ts.get('goals_against', 0) + 1
-            _bp = _ts.setdefault('goals_by_period', {})
-            _pk = str(int(getattr(self, 'period', 1) or 1))
-            _bp[_pk] = _bp.get(_pk, 0) + 1
-            _bs = _ts.setdefault('goals_by_strength',
-                                 {'pp': 0, 'pk': 0, 'ev': 0, 'en': 0})
-            if empty_net:
-                _bs['en'] += 1
-            elif self._is_team_on_power_play(scoring_team):
-                _bs['pp'] += 1
-            elif self._is_team_on_penalty_kill(scoring_team):
-                _bs['pk'] += 1
-            else:
-                _bs['ev'] += 1
-        except Exception:
-            pass
-        shooter.stats.goals += 1
-        self.game_stats[shooter.id]['g'] += 1
-        try:
-            import engine_contract as _ec_goal
-            _ec_goal.record_goal(
-                self, 'home' if scoring_team is self.home_team else 'away',
-                shooter.id)
-        except Exception:
-            pass
-        # Plus/minus: even-strength goals only, on-ice skaters (not goalies)
-        try:
-            is_pp = self._is_team_on_power_play(scoring_team)
-            # NHL rule: SH goals DO count for plus/minus; PP goals don't.
-            if not is_pp:
-                opp = self.away_team if scoring_team == self.home_team else self.home_team
-                for p in self._get_on_ice(scoring_team):
-                    if p.primary_position != PlayerPosition.GOALIE and p.id in self.game_stats:
-                        self.game_stats[p.id]['plus_minus'] = \
-                            self.game_stats[p.id].get('plus_minus', 0) + 1
-                for p in self._get_on_ice(opp):
-                    if p.primary_position != PlayerPosition.GOALIE and p.id in self.game_stats:
-                        self.game_stats[p.id]['plus_minus'] = \
-                            self.game_stats[p.id].get('plus_minus', 0) - 1
-        except Exception:
-            pass
-        if empty_net:
-            self.game_stats[shooter.id]['empty_net_goals'] = \
-                self.game_stats[shooter.id].get('empty_net_goals', 0) + 1
-
-        # Goalie personality: charge the goal to the beaten goalie --
-        # bounce-back clock starts, tilt check for shelled battlers.
-        try:
-            import goalie_personality as _gp2
-            _defending = (self.away_team if scoring_team is self.home_team
-                          else self.home_team)
-            _beaten = self._selected_goalie(_defending)
-            if _beaten is not None and not empty_net:
-                _st2 = self.goalie_personality_state.get(_beaten.id)
-                if _st2 is None:
-                    _st2 = _gp2.new_game_state()
-                    self.goalie_personality_state[_beaten.id] = _st2
-                if _st2.get("period") != getattr(self, "period", 1):
-                    _st2["period"] = getattr(self, "period", 1)
-                    _st2["goals_this_period"] = 0
-                _gp2.record_goal_allowed(_st2)
-                _gp2.check_tilt(_beaten, _st2)
-        except Exception:
-            pass
+        self._handle_goal_stat_capture(scoring_team, shooter, empty_net)
         
         # Check if it's a special teams goal
         current_situation = self._get_current_situation()
@@ -9749,6 +9707,83 @@ class GameSim:
             _dp, _dt, _di = _deferred_after_goal
             self._book_penalty(_dp, _dt, *_di)
             self.current_situation = self._get_current_situation()
+
+    def _handle_goal_stat_capture(self, scoring_team, shooter, empty_net):
+        # R21: verbatim extraction from _handle_goal (audit capture,
+        # plus/minus, goalie-personality charge). No RNG, no returns.
+        # Audit capture (#7): goals by period + strength, per team.
+        try:
+            _ts = self.team_stats[scoring_team.team_name]
+            # GF/GA were dead fields (initialized, never incremented).
+            _ts['goals_for'] = _ts.get('goals_for', 0) + 1
+            _opp_ts = self.team_stats[
+                (self.away_team if scoring_team is self.home_team
+                 else self.home_team).team_name]
+            _opp_ts['goals_against'] = \
+                _opp_ts.get('goals_against', 0) + 1
+            _bp = _ts.setdefault('goals_by_period', {})
+            _pk = str(int(getattr(self, 'period', 1) or 1))
+            _bp[_pk] = _bp.get(_pk, 0) + 1
+            _bs = _ts.setdefault('goals_by_strength',
+                                 {'pp': 0, 'pk': 0, 'ev': 0, 'en': 0})
+            if empty_net:
+                _bs['en'] += 1
+            elif self._is_team_on_power_play(scoring_team):
+                _bs['pp'] += 1
+            elif self._is_team_on_penalty_kill(scoring_team):
+                _bs['pk'] += 1
+            else:
+                _bs['ev'] += 1
+        except Exception:
+            pass
+        shooter.stats.goals += 1
+        self.game_stats[shooter.id]['g'] += 1
+        try:
+            import engine_contract as _ec_goal
+            _ec_goal.record_goal(
+                self, 'home' if scoring_team is self.home_team else 'away',
+                shooter.id)
+        except Exception:
+            pass
+        # Plus/minus: even-strength goals only, on-ice skaters (not goalies)
+        try:
+            is_pp = self._is_team_on_power_play(scoring_team)
+            # NHL rule: SH goals DO count for plus/minus; PP goals don't.
+            if not is_pp:
+                opp = self.away_team if scoring_team == self.home_team else self.home_team
+                for p in self._get_on_ice(scoring_team):
+                    if p.primary_position != PlayerPosition.GOALIE and p.id in self.game_stats:
+                        self.game_stats[p.id]['plus_minus'] = \
+                            self.game_stats[p.id].get('plus_minus', 0) + 1
+                for p in self._get_on_ice(opp):
+                    if p.primary_position != PlayerPosition.GOALIE and p.id in self.game_stats:
+                        self.game_stats[p.id]['plus_minus'] = \
+                            self.game_stats[p.id].get('plus_minus', 0) - 1
+        except Exception:
+            pass
+        if empty_net:
+            self.game_stats[shooter.id]['empty_net_goals'] = \
+                self.game_stats[shooter.id].get('empty_net_goals', 0) + 1
+
+        # Goalie personality: charge the goal to the beaten goalie --
+        # bounce-back clock starts, tilt check for shelled battlers.
+        try:
+            import goalie_personality as _gp2
+            _defending = (self.away_team if scoring_team is self.home_team
+                          else self.home_team)
+            _beaten = self._selected_goalie(_defending)
+            if _beaten is not None and not empty_net:
+                _st2 = self.goalie_personality_state.get(_beaten.id)
+                if _st2 is None:
+                    _st2 = _gp2.new_game_state()
+                    self.goalie_personality_state[_beaten.id] = _st2
+                if _st2.get("period") != getattr(self, "period", 1):
+                    _st2["period"] = getattr(self, "period", 1)
+                    _st2["goals_this_period"] = 0
+                _gp2.record_goal_allowed(_st2)
+                _gp2.check_tilt(_beaten, _st2)
+        except Exception:
+            pass
 
     def _update_shot_stats(self, shooter, attacking_team, defending_team, quality, distance, shot_type):
         """
@@ -10992,59 +11027,9 @@ class GameSim:
         is_home = team is self.home_team
         # Fast path: the answer only changes when the game state below
         # changes, but this runs ~5k times per game. Key on everything read.
-        try:
-            _nlc = getattr(self, '_no_line_change_team', None)
-            _gp = getattr(self, 'goalie_pulled', ())
-            # Beta10 laneB: the shift unit itself was missing from the
-            # cache key, so a line change inside a 15s clock bucket
-            # kept dressing the old unit (HF hit this constantly).
-            _states = getattr(self, '_shift_states', None) or {}
-            _st0 = _states.get(getattr(team, 'team_name', None))
-            _unit_key = ((_st0.f_line, _st0.d_pair, _st0.pp_unit,
-                          _st0.pk_unit) if _st0 is not None else None)
-            if (not self.home_penalties and not self.away_penalties
-                    and not _gp and _nlc is None):
-                # Common case (even strength, goalies in, no icing
-                # freeze): short exact key. Distinct shape from the
-                # full key below, so no cross-state collision.
-                _key = (is_home, self.period, self.clock // 15,
-                        self.clock // 60, self.home_score,
-                        self.away_score,
-                        bool(getattr(self, '_ot_4v4_until_whistle',
-                                     False)),
-                        getattr(self, '_frozen_line', 0),
-                        getattr(self, '_frozen_d_pair', 0),
-                        _unit_key,
-                        id(getattr(team, 'lineup', None)))
-            else:
-                _key = (
-                    is_home, self.period, self.clock // 15,
-                    self.clock // 60,
-                    tuple((p['player'].id,
-                           1 if p.get('manpower_loss', True) else 0)
-                          for p in self.home_penalties),
-                    tuple((p['player'].id,
-                           1 if p.get('manpower_loss', True) else 0)
-                          for p in self.away_penalties),
-                    self.home_score, self.away_score,
-                    bool(getattr(self, '_ot_4v4_until_whistle', False)),
-                    (0 if _nlc is None else
-                     1 if _nlc is self.home_team else 2),
-                    getattr(self, '_frozen_line', 0),
-                    getattr(self, '_frozen_d_pair', 0),
-                    self.home_team.team_name in _gp,
-                    self.away_team.team_name in _gp,
-                    _unit_key,
-                    id(getattr(team, 'lineup', None)),
-                )
-            _cache = self.__dict__.setdefault('_on_ice_cache', {})
-            if len(_cache) > 1024:
-                _cache.clear()
-            _hit = _cache.get(_key)
-            if _hit is not None:
-                return list(_hit)
-        except Exception:
-            _key, _cache = None, None
+        _key, _cache, _hit, _nlc = self._on_ice_cache_lookup(team, is_home)
+        if _hit is not None:
+            return list(_hit)
         all_penalties = self.home_penalties if is_home else self.away_penalties
         penalized_players = [p['player'] for p in all_penalties]
         penalized_ids = {p.id for p in penalized_players}
@@ -11229,6 +11214,66 @@ class GameSim:
         if _cache is not None and _key is not None:
             _cache[_key] = list(on_ice)
         return on_ice
+
+    def _on_ice_cache_lookup(self, team, is_home):
+        # R21: verbatim extraction from _get_on_ice (cache fast path).
+        # Returns (_key, _cache, hit_or_None, _nlc); caller returns
+        # list(hit) exactly as the inline code did.
+        _nlc = None
+        try:
+            _nlc = getattr(self, '_no_line_change_team', None)
+            _gp = getattr(self, 'goalie_pulled', ())
+            # Beta10 laneB: the shift unit itself was missing from the
+            # cache key, so a line change inside a 15s clock bucket
+            # kept dressing the old unit (HF hit this constantly).
+            _states = getattr(self, '_shift_states', None) or {}
+            _st0 = _states.get(getattr(team, 'team_name', None))
+            _unit_key = ((_st0.f_line, _st0.d_pair, _st0.pp_unit,
+                          _st0.pk_unit) if _st0 is not None else None)
+            if (not self.home_penalties and not self.away_penalties
+                    and not _gp and _nlc is None):
+                # Common case (even strength, goalies in, no icing
+                # freeze): short exact key. Distinct shape from the
+                # full key below, so no cross-state collision.
+                _key = (is_home, self.period, self.clock // 15,
+                        self.clock // 60, self.home_score,
+                        self.away_score,
+                        bool(getattr(self, '_ot_4v4_until_whistle',
+                                     False)),
+                        getattr(self, '_frozen_line', 0),
+                        getattr(self, '_frozen_d_pair', 0),
+                        _unit_key,
+                        id(getattr(team, 'lineup', None)))
+            else:
+                _key = (
+                    is_home, self.period, self.clock // 15,
+                    self.clock // 60,
+                    tuple((p['player'].id,
+                           1 if p.get('manpower_loss', True) else 0)
+                          for p in self.home_penalties),
+                    tuple((p['player'].id,
+                           1 if p.get('manpower_loss', True) else 0)
+                          for p in self.away_penalties),
+                    self.home_score, self.away_score,
+                    bool(getattr(self, '_ot_4v4_until_whistle', False)),
+                    (0 if _nlc is None else
+                     1 if _nlc is self.home_team else 2),
+                    getattr(self, '_frozen_line', 0),
+                    getattr(self, '_frozen_d_pair', 0),
+                    self.home_team.team_name in _gp,
+                    self.away_team.team_name in _gp,
+                    _unit_key,
+                    id(getattr(team, 'lineup', None)),
+                )
+            _cache = self.__dict__.setdefault('_on_ice_cache', {})
+            if len(_cache) > 1024:
+                _cache.clear()
+            _hit = _cache.get(_key)
+            if _hit is not None:
+                return _key, _cache, _hit, _nlc
+        except Exception:
+            _key, _cache = None, None
+        return _key, _cache, None, _nlc
 
     def expected_skaters(self, team):
         """Authoritative skater count for the current strength state

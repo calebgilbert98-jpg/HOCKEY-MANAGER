@@ -7,6 +7,17 @@ v0.26.98 tree (line counts only; shapes/importers are v94 values
 unless noted). Done since: captaincy mixin (2026-12-31) and inbox/
 presser mixin `game_manager_inbox.InboxMixin` (PD-30, 17 methods
 verbatim, `game_manager.py` 18,285 → 17,844; shipped v0.26.99).
+Tranche 3 (2026-12-31, unshipped lane): order item 2 done —
+`SaveLoadView`/`SaveLoadWindow` moved verbatim to
+`save_load_view.py` (1,338 lines; 11 silent except-pass handlers
+converted to `logger.debug`, the tranche-2 precedent),
+`save_load_system.py` 7,425 → 6,160 and now Tk-free (`messagebox`
+stays: `GameSaveManager`/`_show_save_error` use it; popup_system
+was already in the closure); lazy PEP 562 re-export keeps
+`from save_load_system import SaveLoadView` (plus `SaveLoadWindow`,
+`SAVE_UI_AVAILABLE`, `_SAVE_UI_IMPORT_ERROR`) working, view stays
+in the r18 closure/allowlist until that re-export is dropped (the
+quarantine step). Census row below is pre-split.
 Tranche 2 (2026-12-31, unshipped lane): order item 1 done —
 `FantasyDraftView` + browser helpers moved verbatim to
 `fantasy_draft_view.py` (5,079 lines), `fantasy_draft.py`
