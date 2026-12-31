@@ -99,7 +99,8 @@ def test_r6_scripted_compliance_activates_healed_player_off_ltir():
     # Nobody valuable was touched: every remaining rostered player keeps
     # his exact salary.
     for p in t.roster:
-        assert p.contract.salary == before[id(p)]
+        # (a cheaper AHL body may be swapped in; he had no salary before)
+        assert p.contract.salary == before.get(id(p), p.contract.salary)
     # The shed came from the low-value end (demoted fillers are gone from
     # the NHL roster or paper-swapped for cheaper AHL bodies).
     assert len(t.roster) < 23

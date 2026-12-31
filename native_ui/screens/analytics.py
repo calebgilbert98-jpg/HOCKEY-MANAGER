@@ -612,18 +612,38 @@ class MomentumWidget(QWidget):
 
 
 class AnalyticsScreen(BaseScreen):
-    """Analytics Hub: shot/xG maps, momentum graphs, zone entries,
-    line trends, and Ask the Analyst."""
+    """Analytics (twin-screen merge, P7): one screen, two lenses.
 
-    title = "Analytics Hub"
+    Player Hub -- shot/xG maps, momentum graphs, zone entries, line
+    trends, Ask the Analyst. Team -- the former Team Analytics twin
+    (season aggregates, league/division comparison), embedded as the
+    second outer tab instead of a second nav entry nobody could tell
+    apart. The team_analytics route redirects here (main_window),
+    same precedent as Records -> Stats."""
+
+    title = "Analytics"
 
     def _build_body(self):
+        # Outer twin tabs: Player Hub | Team.
+        self._outer_tabs = QTabWidget()
+        self._layout.addWidget(self._outer_tabs, 1)
+        hub_page = QWidget()
+        hub_lay = QVBoxLayout(hub_page)
+        hub_lay.setContentsMargins(0, 0, 0, 0)
+        hub_lay.setSpacing(8)
+        self._outer_tabs.addTab(hub_page, "Player Hub")
+        self._team_page = QWidget()
+        self._team_page_lay = QVBoxLayout(self._team_page)
+        self._team_page_lay.setContentsMargins(0, 0, 0, 0)
+        self._team_screen = None
+        self._outer_tabs.addTab(self._team_page, "Team")
+        self._outer_tabs.currentChanged.connect(self._on_outer_tab)
         self._hero = QVBoxLayout()
         self._hero.setContentsMargins(0, 0, 0, 0)
-        self._layout.addLayout(self._hero)
+        hub_lay.addLayout(self._hero)
         # Top bar: game selector + summary
         top = QHBoxLayout()
-        self._layout.addLayout(top)
+        hub_lay.addLayout(top)
 
         self._game_label = QLabel("No games recorded yet")
         self._game_label.setObjectName("sub-header")
@@ -637,7 +657,7 @@ class AnalyticsScreen(BaseScreen):
 
         # Tabs
         self._tabs = QTabWidget()
-        self._layout.addWidget(self._tabs, 1)
+        hub_lay.addWidget(self._tabs, 1)
 
         self._tab_names = ["Shots & xG", "Momentum", "Zone Entries",
                            "Lines", "Ask the Analyst"]
@@ -663,6 +683,42 @@ class AnalyticsScreen(BaseScreen):
     @staticmethod
     def _tab_key(name):
         return name.lower().replace(" & ", "_").replace(" ", "_")
+
+    def _on_outer_tab(self, index):
+        """Lazy-build the embedded Team lens on first visit, then
+        refresh it on every visit (its data is season aggregates --
+        stale numbers here would be lying UI)."""
+        if index != 1:
+            return
+        if self._team_screen is None:
+            try:
+                from native_ui.screens.team_analytics import (
+                    TeamAnalyticsScreen)
+                self._team_screen = TeamAnalyticsScreen(
+                    self.game, self.main_window)
+                # Embedded: the outer screen already carries the
+                # identity band; a second one reads as a twin again.
+                band = getattr(self._team_screen, "_identity_band", None)
+                if band is not None:
+                    band.setVisible(False)
+                self._team_page_lay.addWidget(self._team_screen)
+            except Exception:
+                _logger.exception("embedded Team Analytics failed")
+                self._team_page_lay.addWidget(QLabel(
+                    "Team analytics failed to load -- see log."))
+                return
+        try:
+            self._team_screen.refresh()
+        except Exception:
+            _logger.exception("embedded Team Analytics refresh failed")
+
+    def show_team_page(self):
+        """Route target for the old team_analytics screen name."""
+        self._outer_tabs.setCurrentIndex(1)
+        self._on_outer_tab(1)
+
+    def show_player_page(self):
+        self._outer_tabs.setCurrentIndex(0)
 
     def _team(self):
         # Inner GM wins, wrapper mirror second (same resolution as

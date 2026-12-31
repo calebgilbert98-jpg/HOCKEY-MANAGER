@@ -1,7 +1,7 @@
 """PD-10/PD-11 lane A guards (2026-12-29 film proof).
 
-PD-10: composites OFF in setup -> startup_settings False ->
-composites_visible False -> profile overview + scout report gated.
+PD-10: setup offers no composites option; the only switch is the
+Interface setting, default hidden.
 PD-11: Space must advance even when focus sits on topbar chrome
 (the back arrow captured Space and navigated back instead of
 advancing -- filmed on b4169d9); Space still presses a focused
@@ -23,15 +23,13 @@ def _src(rel):
 
 def test_pd10_composites_off_chain():
     setup = _src("native_ui/screens/setup.py")
-    assert '"show_composite_ratings": self._opt_composite.isChecked()' in setup
+    # The only switch is Settings > Interface (Caleb, 2026-12-31).
+    assert "_opt_composite" not in setup
     assert '"fantasy_draft": self._opt_fantasy.isChecked()' in setup
     profile = _src("native_ui/screens/player_profile.py")
-    assert profile.count("composites_visible(self.game)") >= 2
-    from native_ui.screens.player_profile import composites_visible
-    assert composites_visible(
-        NS(startup_settings={"show_composite_ratings": False})) is False
-    assert composites_visible(
-        NS(startup_settings={"show_composite_ratings": True})) is True
+    assert "def composites_visible(" in profile
+    gate = profile.split("def composites_visible(")[1][:900]
+    assert "get_show_composite_ratings() is True" in gate
 
 
 def test_pd11_space_chrome_focus_advances():
