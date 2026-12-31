@@ -1,4 +1,7 @@
-What's new in Puck Dynasty 0.26.95
+What's new in Puck Dynasty 0.26.96
+
+0.26.96  (2026-12-31)
+Fantasy draft fixes from Chris's playtest: the Fantasy checkbox no longer silently untoggles when you switch setup tabs or pick a preset (Advanced now shows your current options live), and the draft room is fast -- picking a player refreshes in ~20ms instead of over a second, search typing no longer lags. Plus a CI test fix so releases build again.
 
 0.26.95  (2026-12-31)
 Polish everywhere: camp and text screens get the roster treatment, empty preseason boxes are designed instead of blank, goalies are readable in watch mode with a proper empty-net pill, loading progress is honest, errors explain themselves, AHL farms always have a full lineup, staff fits one screen, day advance is ~46% faster with identical results, and new GMs get a welcome card. Multiplayer now refuses mismatched builds at join. First-run SmartScreen guidance in the launcher (unsigned build, expected warning).

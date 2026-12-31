@@ -76,7 +76,14 @@ No telemetry: nothing leaves your machine unless you send it.
 Only load saves from people you trust. Builds are shared privately
 during beta — please don't redistribute or post publicly yet.
 
-## Human blind first look (pass9 prep, 2026-12-28)
+## Human blind first look (pass9 prep, 2026-12-28) — HISTORICAL
+
+> **Historical prep notes, not the current tree.** The pass8/pass9
+> sections below describe v0.26.66/v0.26.67 trees (2026-12-28) and
+> protocols that were never run; the current version is the
+> `VERSION` file. Kept for the defect checklist, superseded as
+> status by `BETA_RELEASE_GATE.md` and `KNOWN_ISSUES.md`.
+> (Lane D PD-30 doc-truth pass, 2026-12-31.)
 
 Pass9 update: tree is v0.26.67 (beta28 closure, gate FAIL);
 beta28 zip exists local only (not uploaded, no push); beta29

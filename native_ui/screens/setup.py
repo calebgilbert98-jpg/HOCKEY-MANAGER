@@ -1355,6 +1355,14 @@ class SetupScreen(BaseScreen):
             _b.toggled.connect(
                 lambda checked, v=_v: checked and self._apply_preset(v))
         lay.addWidget(self._preset_pills)
+        # PD-02: presets (Realistic) silently unchecked Fantasy on
+        # the OTHER tab -- Chris read it as "tab switch untoggled
+        # it". Show the live option state where the preset is
+        # clicked so any change is visible immediately.
+        self._options_summary = QLabel("")
+        self._options_summary.setWordWrap(True)
+        style_text(self._options_summary, "accent_pale", 13, 700)
+        lay.addWidget(self._options_summary)
         # Presets/modes overwrote options with no way back.
         _reset_btn = QPushButton("Reset options to defaults")
         _reset_btn.setCursor(Qt.PointingHandCursor)
@@ -2160,6 +2168,10 @@ class SetupScreen(BaseScreen):
         self.main_window.show_screen("hub")
 
     def _collect_config(self):
+        # PD-02: Start must honour the persisted option choices even
+        # if a widget was reset by a path that bypassed toggled
+        # (blockSignals setChecked, preset, screen rebuild).
+        self._apply_option_state()
         leagues = self._league_pills.selected() or ["NHL"]
         sim_detail = {}
         for lg in leagues:
@@ -2562,8 +2574,23 @@ class SetupScreen(BaseScreen):
             cb.toggled.connect(
                 lambda checked, a=attr: self._option_state().__setitem__(
                     a, bool(checked)))
+            cb.toggled.connect(lambda *_: self._refresh_options_summary())
         self._tabs.currentChanged.connect(
             lambda _i: self._apply_option_state())
+        self._refresh_options_summary()
+
+    def _refresh_options_summary(self):
+        lbl = getattr(self, "_options_summary", None)
+        if lbl is None:
+            return
+        def _on(attr):
+            cb = getattr(self, attr, None)
+            return "ON" if cb is not None and cb.isChecked() else "OFF"
+        lbl.setText(
+            "Current options — Fantasy draft: %s · Salary cap: %s · "
+            "Fog of war: %s · Injuries: %s · Morale: %s"
+            % (_on("_opt_fantasy"), _on("_opt_cap"), _on("_opt_fog"),
+               _on("_opt_inj"), _on("_opt_morale")))
 
     def _apply_option_state(self):
         state = self._option_state()

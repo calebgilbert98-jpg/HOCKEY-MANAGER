@@ -1,6 +1,6 @@
 # Known issues (native beta)
 
-Current version is **0.26.95** (the `VERSION` file is the source of
+Current version is **0.26.96** (the `VERSION` file is the source of
 truth). This list was last fully audited at 0.26.48 on 2026-12-26
 (beta8; BETA8_AUDIT_20261226.md) and has **not** been re-audited
 line by line since — some items below may already be fixed, and

@@ -771,6 +771,11 @@ def initials(name):
 
 _AVATAR_CACHE = {}
 _PORTRAIT_FILES = None
+# PD-35: scaled portrait faces by (file, size). Only ~20 source
+# files exist, but every new player re-read + smooth-scaled one
+# from disk (~33ms) -- 2 per draft pick. Cache the face; the
+# per-player icon (ring colour) still builds on top.
+_PORTRAIT_FACE_CACHE = {}
 
 
 def avatar_icon(player, team_colours=None, size=28):
@@ -801,13 +806,17 @@ def avatar_icon(player, team_colours=None, size=28):
                 if f.lower().endswith((".webp", ".png", ".jpg", ".jpeg")))
         if _PORTRAIT_FILES:
             h = hashlib.md5(pid.encode("utf-8")).hexdigest()
-            src = QPixmap(os.path.join(
-                d, _PORTRAIT_FILES[int(h, 16) % len(_PORTRAIT_FILES)]))
-            if not src.isNull():
-                side = min(src.width(), src.height())
-                face = src.copy((src.width() - side) // 2, 0, side, side)\
-                    .scaled(size, size, Qt.KeepAspectRatio,
-                            Qt.SmoothTransformation)
+            fname = _PORTRAIT_FILES[int(h, 16) % len(_PORTRAIT_FILES)]
+            face = _PORTRAIT_FACE_CACHE.get((fname, size))
+            if face is None:
+                src = QPixmap(os.path.join(d, fname))
+                if not src.isNull():
+                    side = min(src.width(), src.height())
+                    face = src.copy(
+                        (src.width() - side) // 2, 0, side, side)\
+                        .scaled(size, size, Qt.KeepAspectRatio,
+                                Qt.SmoothTransformation)
+                    _PORTRAIT_FACE_CACHE[(fname, size)] = face
     except Exception:
         face = None
     pt = QPainter(pm)

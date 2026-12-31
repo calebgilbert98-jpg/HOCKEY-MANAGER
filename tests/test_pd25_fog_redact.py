@@ -309,5 +309,107 @@ class TestHostFlag(unittest.TestCase):
         self.assertIsNone(host._snapshot_cache)
 
 
+class TestRedactExtensionsLaneD(unittest.TestCase):
+    """Lane D (v0.26.95 tree) extension coverage, flag still OFF.
+
+    No fog decision is made here: these pin the prototype's
+    fail-closed / no-leak edges that the first suite left
+    unexercised (embedded copies, private containers beyond
+    synthesis/shortlist, integrity drop, env-flag parsing).
+    """
+
+    def tearDown(self):
+        sp.FOG_OF_WAR_OVERRIDE = None
+
+    def test_env_flag_parsing_default_off(self):
+        for raw, want in ((None, False), ("", False), ("0", False),
+                          ("false", False), ("off", False),
+                          ("1", True), (" TRUE ", True),
+                          ("yes", True), ("on", True)):
+            env = {} if raw is None else {fr.ENV_FLAG: raw}
+            with mock.patch.dict(os.environ, env, clear=True):
+                self.assertEqual(fr.enabled_from_env(), want, raw)
+
+    def test_embedded_copy_and_private_containers(self):
+        data = save_data()
+        # Embedded copy of a rival row outside every roster bucket
+        # (fantasy pool / retired snapshot shape) must redact too.
+        embedded = copy.deepcopy(rows_by_id(data)[1])
+        data["league"]["fantasy_pool"] = [embedded]
+        data["league"]["fantasy_draft_session"] = {
+            "strategies": {"Alpha": {"secret": 1},
+                           "Beta": {"secret": 2}}}
+        alpha, beta = data["league"]["teams"]
+        alpha["scout_watches"] = {"w": 1}
+        beta["scout_watches"] = {"w": 2}
+        beta_staff_id = str(beta["staff"][0]["id"]) \
+            if beta.get("staff") and "id" in beta["staff"][0] \
+            else "beta-scout"
+        if beta.get("staff"):
+            beta["staff"][0]["id"] = beta_staff_id
+        data["scout_region_assignments"] = {
+            beta_staff_id: "EU", "alpha-scout": "NA"}
+        data["scouting_reports"] = {"host": {"secret": 1}}
+        view = fr.redact_save_data(data, "Beta")
+        pool_row = view["league"]["fantasy_pool"][0]
+        self.assertTrue(pool_row["_fog_redacted"])
+        self.assertNotEqual(pool_row["true_potential_grade"], "A+")
+        self.assertEqual(
+            view["league"]["fantasy_draft_session"]["strategies"],
+            {"Beta": {"secret": 2}})
+        v_alpha, v_beta = view["league"]["teams"]
+        self.assertEqual(v_alpha["scout_watches"], {})
+        self.assertEqual(v_beta["scout_watches"], {"w": 2})
+        self.assertEqual(view["scout_region_assignments"],
+                         {beta_staff_id: "EU"})
+        self.assertEqual(view["scouting_reports"], {})
+        # Integrity fingerprint binds true attributes: dropped, and
+        # the redacted-row count is stamped for the decision audit.
+        self.assertNotIn("integrity", view)
+        self.assertGreaterEqual(view["fog_redacted_rows"], 5)
+        # Spectator: no own club, assignments fully blanked.
+        spec = fr.redact_save_data(data, None)
+        self.assertEqual(spec["scout_region_assignments"], {})
+        self.assertIsNone(spec["fog_redacted_for"])
+
+    def test_host_view_keeps_own_scouting_reports(self):
+        data = save_data()
+        data["scouting_reports"] = {"host": {"secret": 1}}
+        host_name = data.get("user_team")
+        self.assertTrue(host_name)
+        view = fr.redact_save_data(data, host_name)
+        self.assertEqual(view["scouting_reports"],
+                         {"host": {"secret": 1}})
+
+    def test_sealed_resets_and_morale_bands(self):
+        data = save_data()
+        row = rows_by_id(data)[1]
+        row.update({
+            "generational_goalie": True, "pedigree_floor": "A",
+            "relationships": {"x": 1}, "promise_made": "top6",
+            "last_chat": "secret", "playing_time_concern": 9,
+            "mesh_streak": 7, "happiness": 15,
+            "intended_archetype": "secret-role",
+            "archetype": "playmaker",
+        })
+        view = fr.redact_save_data(data, "Beta")
+        out = rows_by_id(view)[1]
+        self.assertFalse(out["generational_goalie"])
+        self.assertEqual(out["pedigree_floor"], "")
+        self.assertEqual(out["relationships"], {})
+        self.assertEqual(out["promise_made"], "")
+        self.assertEqual(out["last_chat"], "")
+        self.assertEqual(out["playing_time_concern"], 0)
+        self.assertEqual(out["mesh_streak"], 0)
+        self.assertEqual(out["happiness"], 10)  # band centre, not 15
+        self.assertEqual(out["intended_archetype"], "playmaker")
+
+    def test_malformed_input_fails_closed(self):
+        for bad in (None, [], "x", {"league": []},
+                    {"league": {"teams": {}}}):
+            with self.assertRaises(fr.FogRedactError):
+                fr.redact_save_data(bad, "Beta")
+
+
 if __name__ == "__main__":
     unittest.main()

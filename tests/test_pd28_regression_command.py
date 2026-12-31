@@ -49,6 +49,22 @@ def test_quarantine_list_matches_guard_users():
     assert "Owner" in doc and "2027-01-31" in doc
 
 
+def test_missing_battery_harnesses_pinned_and_loud():
+    # Lane D PD-28: steps naming qa_*.py harnesses absent from the
+    # tree must be exactly the set documented as FAIL (not skip)
+    # in REGRESSION_QUARANTINE.md. Restoring a harness or losing
+    # another one breaks this guard until the doc is updated.
+    import run_regression as rr
+    missing = {name: rr.missing_step_script(argv)
+               for name, argv, _t, _tiers in rr.STEPS
+               if rr.missing_step_script(argv)}
+    doc = _read("REGRESSION_QUARANTINE.md")
+    documented = dict(re.findall(
+        r"\| `([\w-]+)` \| `(qa_[^`]+)` \|", doc))
+    assert missing == documented, (missing, documented)
+    assert "FAIL, not quarantine" in doc
+
+
 def test_readme_names_one_command():
     readme = _read("README.md")
     assert "python run_regression.py --full" in readme

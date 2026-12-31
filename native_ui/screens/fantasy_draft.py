@@ -1685,6 +1685,10 @@ class FantasyDraftScreen(BaseScreen):
         self._board_inner = QWidget()
         self._board_grid = QGridLayout(self._board_inner)
         self._board_grid.setSpacing(BOARD_GRID_SPACING); self._board_grid.setAlignment(Qt.AlignTop)
+        # PD-35: default 9px top/bottom grid margins pushed the
+        # 4th card row 8px past the viewport (258px of cards in
+        # a 258px viewport); only the unsettled layout hid it.
+        self._board_grid.setContentsMargins(9, 0, 9, 0)
         self._board_scroll.setWidget(self._board_inner)
         bl2.addWidget(self._board_scroll, 1)
         self._board_sig = None; self._board_round = 1
@@ -1706,7 +1710,7 @@ class FantasyDraftScreen(BaseScreen):
         flt = QHBoxLayout()
         self._search = QLineEdit()
         self._search.setPlaceholderText("Search players…")
-        self._search.textChanged.connect(self._on_filter_changed)
+        self._search.textChanged.connect(self._on_search_changed)
         flt.addWidget(self._search, 1)
         self._pos_group = QButtonGroup(self)
         self._pos_group.setExclusive(True)
@@ -1798,6 +1802,21 @@ class FantasyDraftScreen(BaseScreen):
         self._tabs.addTab(self._compare_inner, "Compare")
         self._compare_ids = []
         self._known = {}
+        # PD-35 (Chris: draft laggy/buggy): refresh() used to rebuild
+        # all 8 tabs every pick -- 120 heavy people-rows in Available
+        # alone measured ~1.3s, full refresh ~1.6s, typing a name
+        # ~9.5s (one rebuild per keystroke). Now: Available rows are
+        # pooled by player id (detach/reattach ~1ms), only the visible
+        # tab renders on refresh (others render on tab switch), and
+        # search is debounced.
+        self._avail_pool = {}      # (player_id, mine) -> row frame
+        self._avail_pool_order = []  # FIFO for eviction
+        self._dirty_tabs = set()
+        self._tabs.currentChanged.connect(self._on_draft_tab_changed)
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(120)
+        self._search_timer.timeout.connect(self._on_filter_changed)
 
         # Complete-state action.
         self._btn_roster = QPushButton("Review your roster →")
@@ -1865,6 +1884,48 @@ class FantasyDraftScreen(BaseScreen):
     def _current_pos_filter(self):
         btn = self._pos_group.checkedButton()
         return btn.property("pos_filter") if btn is not None else ""
+
+    def _on_search_changed(self, *_args):
+        # Debounce: one filter pass after typing pauses, not per key.
+        self._search_timer.start()
+
+    # -- lazy tab rendering (PD-35) -------------------------------------
+    def _tab_renderers(self, st, mine):
+        return {
+            "Available": lambda: self._render_available(st, mine),
+            "My Picks": lambda: self._render_mypicks(st),
+            "Recent Picks": lambda: self._render_recent(st),
+            "Assistant GM": lambda: self._render_assistant(st, mine),
+            "Queue": lambda: self._render_queue(st, mine),
+            "Draft Order": lambda: self._render_order(st),
+            "Projected Lines": lambda: self._render_projected(st),
+            "Compare": lambda: self._render_compare(st),
+        }
+
+    def _render_tabs(self, st, mine):
+        """Render only the visible tab; mark the rest dirty. They
+        render from the same state snapshot on tab switch, so no
+        tab ever shows stale picks -- it just isn't built while
+        nobody is looking at it."""
+        self._tab_state = (st, mine)
+        renderers = self._tab_renderers(st, mine)
+        current = self._tabs.tabText(self._tabs.currentIndex())
+        current = current.split(" (")[0]
+        self._dirty_tabs = set(renderers) - {current}
+        if current in renderers:
+            renderers[current]()
+
+    def _on_draft_tab_changed(self, index):
+        name = self._tabs.tabText(index).split(" (")[0]
+        if name not in getattr(self, "_dirty_tabs", set()):
+            return
+        self._dirty_tabs.discard(name)
+        st, mine = getattr(self, "_tab_state", (None, False))
+        if st is None:
+            return
+        renderer = self._tab_renderers(st, mine).get(name)
+        if renderer is not None:
+            renderer()
 
     def _on_filter_changed(self, *_args):
         st = self._state
@@ -2121,20 +2182,13 @@ class FantasyDraftScreen(BaseScreen):
                 "work right now.")
             pst = pending_status(self.game)
             self._state = pst
-            self._render_available(pst, False)
-            self._render_mypicks(pst)
-            self._render_recent(pst)
-            self._render_order(pst)
-            self._render_assistant(pst, False)
-            self._render_queue(pst, False)
-            self._render_projected(pst)
             for _src in (pst.get("available") or [],
                          pst.get("assistant") or [],
                          pst.get("queue") or []):
                 for _p in _src:
                     if _p.get("id") is not None:
                         self._known[str(_p["id"])] = _p
-            self._render_compare(pst)
+            self._render_tabs(pst, False)
             return
         if not st.get("active"):
             self._render_idle(st)
@@ -2206,11 +2260,6 @@ class FantasyDraftScreen(BaseScreen):
             f"committed {_fmt_salary((st.get('needs') or {}).get('committed'))} "
             f"of {_fmt_salary((st.get('needs') or {}).get('cap'))}")
 
-        self._render_available(st, mine)
-        self._render_mypicks(st)
-        self._render_recent(st)
-        self._render_order(st)
-        self._render_assistant(st, mine)
         secs = (st.get("settings") or {}).get("timer_seconds", 0)
         if mine and secs:
             if self._timer_left is None:
@@ -2220,15 +2269,13 @@ class FantasyDraftScreen(BaseScreen):
         else:
             self._timer_left = None
             self._pick_timer.stop()
-        self._render_queue(st, mine)
         self._render_board(st)
-        self._render_projected(st)
         for _src in (st.get("available") or [], st.get("assistant") or [],
                      st.get("queue") or []):
             for _p in _src:
                 if _p.get("id") is not None:
                     self._known[str(_p["id"])] = _p
-        self._render_compare(st)
+        self._render_tabs(st, mine)
 
         # PD-06: AI auto-advance at chosen pace (5s default), Pause
         # holds it, and it always stops on the user's pick. Arming
@@ -2496,17 +2543,82 @@ class FantasyDraftScreen(BaseScreen):
             in_cmp=str(pid) in getattr(self,"_compare_ids",[])
             cmp_b=_compact_btn(QPushButton("✓ Compare" if in_cmp else "Compare")); cmp_b.setCheckable(True); cmp_b.setChecked(in_cmp)
             cmp_b.clicked.connect(lambda _=False,_pid=pid: self._toggle_compare(_pid)); lay.addWidget(cmp_b)
+            frame._cmp_btn = cmp_b  # PD-35 pool reuse updates its state
         if queue_btn and pid is not None:
             qb=_compact_btn(QPushButton("Queue")); qb.clicked.connect(lambda _=False,_pid=pid: self._on_queue("add",_pid)); lay.addWidget(qb)
-        if mine and pid is not None:
+        if pid is not None:
+            # Always built, visibility toggled: PD-35 row pool reuses
+            # the frame across mine/not-mine turns without a rebuild.
             btn=_compact_btn(QPushButton("Draft")); btn.setObjectName("primary-btn")
             btn.clicked.connect(lambda _=False,_pid=pid: self._on_draft(_pid)); lay.addWidget(btn)
+            btn.setVisible(bool(mine))
+            frame._draft_btn = btn
+        return frame
+
+    _AVAIL_POOL_CAP = 300
+
+    def _sync_avail_rows(self, desired):
+        """Diff-sync the Available list to `desired` row frames.
+
+        Measured (120 heavy people-rows, offscreen+grab): full
+        delete+rebuild ~1.3s; hide/show all ~220ms; diff-sync a
+        pick (1 out, 1 in) or a pure reorder ~16ms. Rows that stay
+        are never hidden, shown, or rebuilt. Pooled rows that
+        leave are hidden and kept for reuse; non-pooled widgets
+        (empty state) are disposed."""
+        pool_ids = {id(f) for f in self._avail_pool.values()}
+        desired_ids = {id(f) for f in desired}
+        i = 0
+        while i < self._avail_list.count():
+            item = self._avail_list.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None and id(w) in desired_ids:
+                i += 1
+                continue
+            self._avail_list.takeAt(i)
+            if w is not None:
+                w.hide()
+                if id(w) not in pool_ids:
+                    w.setParent(None)
+                    w.deleteLater()
+        for idx, frame in enumerate(desired):
+            item = (self._avail_list.itemAt(idx)
+                    if idx < self._avail_list.count() else None)
+            if item is not None and item.widget() is frame:
+                continue
+            self._avail_list.insertWidget(idx, frame)
+            if frame.isHidden():
+                frame.show()
+
+    def _avail_row(self, p, mine):
+        key = str(p.get("id"))
+        frame = self._avail_pool.get(key)
+        if frame is None:
+            frame = self._people_row(p, mine, queue_btn=True)
+            self._avail_pool[key] = frame
+            self._avail_pool_order.append(key)
+            while len(self._avail_pool_order) > self._AVAIL_POOL_CAP:
+                old = self._avail_pool_order.pop(0)
+                evicted = self._avail_pool.pop(old, None)
+                if evicted is not None and evicted.parent() is None:
+                    evicted.deleteLater()
+        else:
+            # Refresh the one piece of row state that changes
+            # while pooled: Compare staging.
+            draft_btn = getattr(frame, "_draft_btn", None)
+            if draft_btn is not None:
+                draft_btn.setVisible(bool(mine))
+            btn = getattr(frame, "_cmp_btn", None)
+            if btn is not None:
+                in_cmp = str(p.get("id")) in getattr(
+                    self, "_compare_ids", [])
+                btn.setChecked(in_cmp)
+                btn.setText("✓ Compare" if in_cmp else "Compare")
         return frame
 
     def _render_available(self, st, mine):
         _sb = self._avail_scroll.verticalScrollBar()
         _pos = _sb.value()
-        self._clear(self._avail_list)
         rows = list(st.get("available") or [])
         grade_rank = {"A+":13,"A":12,"A-":11,"B+":10,"B":9,"B-":8,"C+":7,"C":6,"C-":5,"D+":4,"D":3,"D-":2,"F":1}
         mode = self._sort.currentIndex() if hasattr(self, "_sort") else 0
@@ -2527,16 +2639,17 @@ class FantasyDraftScreen(BaseScreen):
         # Search/filter ran over the full pool; cap only the rendered
         # widgets (1,280 QFrames would crawl) and say so honestly.
         shown_rows = matched[:120]  # people-rows are heavier; count stays honest
-        for p in shown_rows:
-            self._avail_list.addWidget(self._people_row(p, mine, queue_btn=True))
         shown = len(shown_rows)
         if hasattr(self, "_avail_count"):
             self._avail_count.setText(
                 f"{len(matched)} of {len(rows)} in pool match"
                 + (f" — showing first {shown}, refine to narrow"
                    if len(matched) > shown else ""))
-        if not shown:
-            self._avail_list.addWidget(self._empty_state(
+        if shown:
+            self._sync_avail_rows(
+                [self._avail_row(p, mine) for p in shown_rows])
+        else:
+            self._sync_avail_rows([self._empty_state(
                 st, "No players match those filters",
                 "The pool is not empty — your filters are. Clear them "
                 "to see everyone, or widen position / salary / OVR.",
@@ -2545,7 +2658,7 @@ class FantasyDraftScreen(BaseScreen):
                  ("Roster quotas", self._quota_rows(st))],
                 [("Clear filters", self._clear_filters),
                  ("Assistant GM →", "Assistant GM"),
-                 ("Queue →", "Queue")]))
+                 ("Queue →", "Queue")])])
         self._avail_inner.setMinimumHeight(
             max(1, shown) * (AVAIL_ROW_H + AVAIL_ROW_SPACING) + 8)
         QTimer.singleShot(0, lambda: _sb.setValue(min(_pos, _sb.maximum())))
@@ -2779,78 +2892,122 @@ class FantasyDraftScreen(BaseScreen):
         if sig == self._board_sig:
             return
         self._board_sig = sig
-        self._clear(self._board_grid)
-        for i, c in enumerate(rc):
-            col = _tc.colors(c["team"])
-            card = QFrame()
-            border = "#34d399" if c["is_current"] else (
-                "#38bdf8" if c["is_user"] else "rgba(148,163,184,0.35)")
-            bg = "rgba(52,211,153,0.12)" if c["is_current"] else (
-                "rgba(56,189,248,0.10)" if c["is_user"] else "rgba(22,35,63,0.55)")
-            card.setStyleSheet(
-                f"QFrame{{border:{'2px' if c['is_current'] else '1px'} solid {border};"
-                f"border-left:4px solid {col['primary']};border-radius:8px;background:{bg};}}"
-                "QLabel{border:none;background:transparent;}")
-            v = QVBoxLayout(card)
-            v.setContentsMargins(9, 6, 9, 6); v.setSpacing(4)
-            _nick = {"Toronto Maple Leafs": "Maple Leafs", "Detroit Red Wings": "Red Wings",
-                     "Columbus Blue Jackets": "Blue Jackets",
-                     "Vegas Golden Knights": "Golden Knights",
-                     "Utah Hockey Club": "Hockey Club"}.get(
-                         c["team"], c["team"].split()[-1] if c["team"] else "")
-            # Plain-text eliding lines (rich-text labels clipped
-            # mid-glyph and overlapped at card width): pick/team on
-            # line 1, face+pos+name+OVR on line 2, each elides to
-            # the card's real width with the full text as tooltip.
-            top = _ElideLabel(f"#{c['overall']} {col['abbr']} {_nick}"
-                              + (" (you)" if c["is_user"] else ""))
-            style_text(top, "muted", 11, 700)
-            top.setMinimumHeight(16)
-            v.addWidget(top)
-            if c["player"]:
-                from .base import avatar_icon
-                from types import SimpleNamespace
-                _pr = QHBoxLayout(); _pr.setSpacing(6)
-                _face = QLabel(); _face.setPixmap(avatar_icon(
-                    SimpleNamespace(full_name=c["player"],
-                                    id=c["player"],
-                                    primary_position=c["position"]),
-                    col, 28).pixmap(28, 28))
-                _face.setFixedSize(28, 28)
-                _pr.addWidget(_face)
-                # Initial + surname fits card width; full name in
-                # the tooltip (first-name-only elision lost identity).
-                _parts = str(c["player"]).split()
-                _disp = (f"{_parts[0][0]}. {' '.join(_parts[1:])}"
-                         if len(_parts) > 1 else str(c["player"]))
-                nm = _ElideLabel(_disp)
-                style_text(nm, None, 13, 700)
-                _pr.addWidget(nm, 1)
-                # Pos+OVR as one compact label: a pos pill + OVR
-                # ate ~72px and starved the name at card width.
-                ov = QLabel(f"{c['position']} {c.get('ovr_text') or c['ovr']}")
-                style_text(ov, "muted", 12, 800)
-                _pr.addWidget(ov)
-                v.addLayout(_pr)
-            elif c["is_current"]:
-                nm = _ElideLabel("ON THE CLOCK"
-                                 + ("  ★ you" if c["is_user"] else ""))
-                style_text(nm, None, 13, 800)
-                nm.setMinimumHeight(28)
-                v.addWidget(nm)
-            else:
-                nm = _ElideLabel("— upcoming")
-                style_text(nm, "muted", 12)
-                nm.setMinimumHeight(28)
-                v.addWidget(nm)
-            nm.setToolTip(f"#{c['overall']} {c['team']}"
-                          + (f" — {c['player']} ({c['position']} {c.get('ovr_text') or c['ovr']} OVR)"
-                             if c["player"] else ""))
-            card.setFixedHeight(BOARD_CARD_H)
-            card.setMinimumWidth(0)
-            self._board_grid.addWidget(card, i // 8, i % 8)
+        # PD-35: cache board cards by cell signature; a pick
+        # changes 2 cells, not 32 (full grid rebuild was most
+        # of the remaining ~140ms pick refresh).
+        desired = [self._board_card(c) for c in rc]
+        desired_ids = {id(w) for w in desired}
+        i = 0
+        while i < self._board_grid.count():
+            item = self._board_grid.itemAt(i)
+            w = item.widget() if item is not None else None
+            if w is not None and id(w) in desired_ids:
+                i += 1
+                continue
+            self._board_grid.takeAt(i)
+            if w is not None:
+                w.hide()
+        for idx, card in enumerate(desired):
+            item = self._board_grid.itemAtPosition(idx // 8, idx % 8)
+            if item is not None and item.widget() is card:
+                continue
+            self._board_grid.addWidget(card, idx // 8, idx % 8)
+            if card.isHidden():
+                card.show()
+
         for col_i in range(8):
             self._board_grid.setColumnStretch(col_i, 1)
+
+    def _board_card(self, c):
+        cache = getattr(self, "_board_card_cache", None)
+        if cache is None:
+            cache = self._board_card_cache = {}
+        sig = (c["team"], c["player"], c["position"],
+               c.get("ovr_text") or c["ovr"], bool(c["is_current"]),
+               bool(c["is_user"]))
+        hit = cache.get(c["overall"])
+        if hit is not None and hit[0] == sig:
+            return hit[1]
+        col = _tc.colors(c["team"])
+        card = QFrame()
+        border = "#34d399" if c["is_current"] else (
+            "#38bdf8" if c["is_user"] else "rgba(148,163,184,0.35)")
+        bg = "rgba(52,211,153,0.12)" if c["is_current"] else (
+            "rgba(56,189,248,0.10)" if c["is_user"] else "rgba(22,35,63,0.55)")
+        card.setStyleSheet(
+            f"QFrame{{border:{'2px' if c['is_current'] else '1px'} solid {border};"
+            f"border-left:4px solid {col['primary']};border-radius:8px;background:{bg};}}"
+            "QLabel{border:none;background:transparent;}")
+        v = QVBoxLayout(card)
+        v.setContentsMargins(9, 6, 9, 6); v.setSpacing(4)
+        _nick = {"Toronto Maple Leafs": "Maple Leafs", "Detroit Red Wings": "Red Wings",
+                 "Columbus Blue Jackets": "Blue Jackets",
+                 "Vegas Golden Knights": "Golden Knights",
+                 "Utah Hockey Club": "Hockey Club"}.get(
+                     c["team"], c["team"].split()[-1] if c["team"] else "")
+        # Plain-text eliding lines (rich-text labels clipped
+        # mid-glyph and overlapped at card width): pick/team on
+        # line 1, face+pos+name+OVR on line 2, each elides to
+        # the card's real width with the full text as tooltip.
+        top = _ElideLabel(f"#{c['overall']} {col['abbr']} {_nick}"
+                          + (" (you)" if c["is_user"] else ""))
+        style_text(top, "muted", 11, 700)
+        top.setMinimumHeight(16)
+        v.addWidget(top)
+        if c["player"]:
+            from .base import avatar_icon
+            from types import SimpleNamespace
+            _pr = QHBoxLayout(); _pr.setSpacing(6)
+            _face = QLabel(); _face.setPixmap(avatar_icon(
+                SimpleNamespace(full_name=c["player"],
+                                id=c["player"],
+                                primary_position=c["position"]),
+                col, 28).pixmap(28, 28))
+            _face.setFixedSize(28, 28)
+            _pr.addWidget(_face)
+            # Initial + surname fits card width; full name in
+            # the tooltip (first-name-only elision lost identity).
+            _parts = str(c["player"]).split()
+            _disp = (f"{_parts[0][0]}. {' '.join(_parts[1:])}"
+                     if len(_parts) > 1 else str(c["player"]))
+            nm = _ElideLabel(_disp)
+            style_text(nm, None, 13, 700)
+            _pr.addWidget(nm, 1)
+            # Pos+OVR as one compact label: a pos pill + OVR
+            # ate ~72px and starved the name at card width.
+            ov = QLabel(f"{c['position']} {c.get('ovr_text') or c['ovr']}")
+            style_text(ov, "muted", 12, 800)
+            _pr.addWidget(ov)
+            v.addLayout(_pr)
+        elif c["is_current"]:
+            nm = _ElideLabel("ON THE CLOCK"
+                             + ("  ★ you" if c["is_user"] else ""))
+            style_text(nm, None, 13, 800)
+            nm.setMinimumHeight(28)
+            v.addWidget(nm)
+        else:
+            nm = _ElideLabel("— upcoming")
+            style_text(nm, "muted", 12)
+            nm.setMinimumHeight(28)
+            v.addWidget(nm)
+        nm.setToolTip(f"#{c['overall']} {c['team']}"
+                      + (f" — {c['player']} ({c['position']} {c.get('ovr_text') or c['ovr']} OVR)"
+                         if c["player"] else ""))
+        card.setFixedHeight(BOARD_CARD_H)
+        card.setMinimumWidth(0)
+        old = cache.get(c["overall"])
+        if old is not None and old[1] is not card and old[1].isHidden():
+            old[1].setParent(None); old[1].deleteLater()
+        cache[c["overall"]] = (sig, card)
+        while len(cache) > 160:  # ~5 rounds of cards, FIFO evict
+            k = next(iter(cache))
+            if k == c["overall"]:
+                break
+            _sig, evicted = cache.pop(k)
+            if evicted.isHidden():
+                evicted.setParent(None); evicted.deleteLater()
+        return card
+
 
     def _render_projected(self, st):
         if not hasattr(self,"_proj_list"): return

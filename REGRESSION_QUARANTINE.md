@@ -33,3 +33,39 @@ dependent, visible via `-rs`): real-PySide6-required tests when Qt
 is absent, `test_hub_widgets_data.py` Boston-save test when that
 save is not present. On a lockfile install (PySide6 present) these
 run, except the Boston-save one.
+
+## Missing battery harnesses (PD-28, lane D 2026-12-31) — FAIL, not quarantine
+
+`python run_regression.py --quick` on the v0.26.95 tree: **2/7 PASS**
+(pytest-collect, 1,904 tests collected; bundle+syntax). The other
+5 quick steps — and 14 of 20 steps overall — name `qa_*.py`
+harnesses that are **not in this tree** (untracked in the dev
+checkout, so a clean checkout cannot run them). These steps FAIL
+loudly with the missing path named (`run_regression.py --list`
+annotates `[MISSING: ...]`); they are never skipped and never
+count as passes. Restoring/tracking the harnesses (or retiring
+the steps by name) is required before G23 can pass — the
+one command exists, a green clean-checkout run does not.
+
+**Owner:** lead dev · **Review/expiry:** 2027-01-31 (same as above).
+
+| Step | Missing harness |
+|---|---|
+| `ops-feel-a11y` | `qa_ops_feel_a11y.py` |
+| `invariant` | `qa_invariant_checker.py` |
+| `visualizer-engine` | `qa_visualizer_engine.py` |
+| `viz-net-barrier` | `qa_visualizer_net_barrier.py` |
+| `perf-regression` | `qa_perf_regression.py` |
+| `beta-closure` | `qa_beta_closure/qa_beta_closure.py` |
+| `lane-c-ui` | `qa_lane_c/qa_lane_c.py` |
+| `save-mp-trust` | `qa_beta_closure/qa_lane_b_save_mp_trust.py` |
+| `lane4-a11y-nowizard` | `qa_lane4_spectator_wizard_a11y.py` |
+| `lane4-full-wizard` | `qa_lane4_spectator_wizard_a11y.py` |
+| `error-hunt` | `qa_beta_closure/qa_error_hunt.py` |
+| `invariant-cleanup` | `qa_invariant_cleanup.py` |
+| `sim-wiring` | `qa_lane_c_sim_wiring.py` |
+| `mp-snapshot-trust` | `qa_mp_snapshot_trust.py` |
+
+This table is pinned by `tests/test_pd28_regression_command.py`:
+a harness restored to the tree, or a newly missing one, fails
+that guard until this list is updated — no silent drift either way.

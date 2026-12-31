@@ -95,6 +95,24 @@ STEPS = [
 ]
 
 
+def missing_step_script(argv):
+    """Repo-relative script a step needs, or None.
+
+    Lane D (PD-28, v0.26.95 tree): 14 of 20 steps name qa_*.py
+    harnesses that are not in this tree (untracked in the dev
+    checkout, absent from a clean checkout), so the one command
+    failed with a bare interpreter exit 2 per step. Missing is a
+    loud FAIL with the path named -- never a skip, never a pass.
+    The known-missing set is pinned in REGRESSION_QUARANTINE.md
+    and tests/test_pd28_regression_command.py.
+    """
+    if len(argv) > 1 and argv[1].endswith(".py"):
+        path = os.path.join(ROOT, argv[1])
+        if not os.path.exists(path):
+            return argv[1]
+    return None
+
+
 def direct_tests(paths):
     """Run pytest-style test_* functions by direct import (no pytest)."""
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -148,7 +166,9 @@ def main():
         return 2
     if args.list:
         for n, a, t in steps:
-            print(f"{n:24s} timeout={t}s  {' '.join(a[1:])}")
+            miss = missing_step_script(a)
+            suffix = f"  [MISSING: {miss}]" if miss else ""
+            print(f"{n:24s} timeout={t}s  {' '.join(a[1:])}{suffix}")
         return 0
 
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
@@ -156,6 +176,13 @@ def main():
     results = []
     for name, argv, timeout in steps:
         print(f"\n=== {name}: {' '.join(argv[1:])} ===", flush=True)
+        miss = missing_step_script(argv)
+        if miss:
+            detail = (f"MISSING harness {miss} (not in tree; "
+                      "see REGRESSION_QUARANTINE.md)")
+            results.append((name, False, 0.0, detail))
+            print(f"--- {name}: FAIL ({detail})", flush=True)
+            continue
         t0 = time.time()
         try:
             r = subprocess.run(argv, cwd=ROOT, env=env, timeout=timeout)

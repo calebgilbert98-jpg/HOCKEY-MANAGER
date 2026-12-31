@@ -36,7 +36,7 @@ the affected gate plus G23 (regression) must rerun on the new head.
 | **BLOCKED** | Known defect, out-of-band result, missing decision/definition, or failed prerequisite. Work or a ruling is required before this gate can even be attempted. |
 | **UNPROVEN** | Built/plausible, no known failure, but no qualifying evidence on the candidate head. |
 | **PASS** | Frozen threshold met on the exact candidate head, with evidence linked in the gate row. **No evidence, no PASS** — no exceptions, no "passed on the previous head." |
-| **WAIVED** | Named person, named scope, recorded in the row. Waiving any beta-required gate relabels the build **playtest, not beta**. The two current waivers (G11 Ross, G32 coach mode) are scope decisions by Caleb, not beta waivers. |
+| **WAIVED** | Named person, named scope, recorded in the row. Waiving any beta-required gate relabels the build **playtest, not beta**. The three current waivers (G09 D-share bands, G11 Ross, G32 coach mode) are scope decisions by Caleb, not beta waivers. |
 
 **Whiteboard % is not acceptance.** PD percentages (~83% PD-01..13, ~55% after PD-18..24 were
 added, 0 items final) measure claimed/landed/filmed progress. Only Caleb + Chris final acceptance
@@ -93,7 +93,7 @@ ChatGPT blocker mapping: 1 spatial → G03–G05 · 2 watched authority/exactly-
 
 | Gate | Status | Frozen threshold | Evidence now → required to PASS | Owner |
 |---|---|---|---|---|
-| **G03 Spatial game completion incl. OT/shootout** | **BLOCKED** | ≥500 headless spatial games on candidate head: **0 truncated, 0 unfinished, 0 missing/duplicate results**; every OT/shootout game completes all rounds to a decided winner with shooter/goalie credit. | ChatGPT blocker #1: spatial completion has a **truncated shootout** defect (0.5–1d). Bulk SO is separately a coin flip with no shooter credit ([audit Lane 2 §1](puck-dynasty-state-of-the-game-20261230.md)). **PD-27 (2026-12-30 overnight, tree v0.26.94-dev, not a candidate head):** lane-I truncated-tied fix verified guarded (`test_laneI_chatgpt_findings.py`); three further shootout defects found by probe and fixed+guarded in `tests/test_pd27_watched_exactly_once.py` — attempts taken after early clinch (20/200 probed shootouts), sudden-death truncated at round 20 awarding a tied SO to away, non-idempotent shootout/tied period-5 final. → Still required: 500-game completion report on the candidate head, 0 truncations. | Lead dev |
+| **G03 Spatial game completion incl. OT/shootout** | **BLOCKED** | ≥500 headless spatial games on candidate head: **0 truncated, 0 unfinished, 0 missing/duplicate results**; every OT/shootout game completes all rounds to a decided winner with shooter/goalie credit. | ChatGPT blocker #1: spatial completion has a **truncated shootout** defect (0.5–1d). Bulk SO is separately a coin flip with no shooter credit ([audit Lane 2 §1](puck-dynasty-state-of-the-game-20261230.md)). **PD-27 (2026-12-30 overnight, tree v0.26.94-dev, not a candidate head):** lane-I truncated-tied fix verified guarded (`test_laneI_chatgpt_findings.py`); three further shootout defects found by probe and fixed+guarded in `tests/test_pd27_watched_exactly_once.py` — attempts taken after early clinch (20/200 probed shootouts), sudden-death truncated at round 20 awarding a tied SO to away, non-idempotent shootout/tied period-5 final. **Lane D PD-27 probe (2026-12-31, v0.26.95 tree):** 500/500 scripted-tied shootouts decided, max round 12, shooter+goalie on every attempt event; guards green. → Still required: 500-game completion report on the candidate head, 0 truncations. | Lead dev |
 | **G04 Spatial rules & manpower invariants** | UNPROVEN | Same ≥500-game run: 0 invariant violations — 3v3 OT, 4v3 on penalty carryover, offside/icing enforced, legal manpower every tick, injured/on-waivers players never dressed. | Code implements 3v3 + 4v3 (`spatial_hockey_engine.py:569` per audit); no candidate-head invariant run exists. → Invariant report from G03 run. [Audit Lane 2 §1](puck-dynasty-state-of-the-game-20261230.md) | Lead dev |
 | **G05 Spatial determinism / replay** | UNPROVEN | ≥50 spatial games replayed from seed: **50/50 identical results** (score, scorers, shots); reload mid-game rerolls nothing. | RNG reload fixes reported (event-seeded, reload-identical spatial) on prior heads; not proven on candidate head. → Replay report. [Audit Lane 4 §4](puck-dynasty-state-of-the-game-20261230.md) | Lead dev |
 
@@ -135,14 +135,14 @@ All balance gates: ≥4 fresh held-out seeds (G02 manifest), full 1,344-game reg
 | **G19 MP Toronto ruling + clean rounds** | **BLOCKED** | Caleb/Chris ruling recorded (compliance deadline / retroactive remedy / grandfathering); Edmonton round 4 **and** one further round complete on candidate head with **0 host-side repairs**; all clubs legal or under recorded ruling. | Toronto 24-man, −$1.946M cap, illegal-by-design, **ruling pending**, Edmonton round 4 held (league at Oct 30 in-game). → Ruling text + two clean round reports. [Acceptance PD-13](puck-acceptance-pack-20261230.md); [audit Lane 4 §2](puck-dynasty-state-of-the-game-20261230.md) | Caleb + Chris (ruling); Muckio/Muckster (rounds) |
 | **G20 MP remote-club decisions end-to-end** | **BLOCKED** | One witnessed live round exercising **each** remote-club decision type (arbitration, RFA qualify, staff re-sign, buyout Keep/Buy, press/team-talk, AI trade offer, media fine): each generates host-side, executes **exactly once**, forged/spent/duplicate mutates nothing (**0 silent no-ops**). | One-shot guards shipped v93, but remote-club message *generation* never witnessed; **media-fine has no MP handler** (known dead path). → Witnessed round report per decision type. [Audit Lane 4 §7–§8](puck-dynasty-state-of-the-game-20261230.md) | Lead dev + Muckio/Muckster |
 | **G21 Exploit residuals ruled & guarded** | **BLOCKED** | Each named residual — claim-and-bury re-waive, three-team dump-buyback/laundering, owner-meeting verb farming, fantasy undo limit, under_floor timing — has a recorded Caleb/Chris ruling **and** a guard test, or a named beta waiver (→ playtest label). **0 unruled known exploit classes.** | Major classes closed+guarded (pick dup, NTC reroll, waiver sweep, morale farms); the five residuals above are open decisions. → Decision-session record + guard tests in G23 suite. [Acceptance PD-21](puck-acceptance-pack-20261230.md); [audit Lane 6 §6](puck-dynasty-state-of-the-game-20261230.md) | Caleb + Chris (rulings); lead dev (guards) |
-| **G22 Hard rules: no editing / no composites / visible-info** | UNPROVEN | On candidate head: no live attribute editor or live-league export path; composites displayed **nowhere** (incl. hand-edited settings, legacy saves); MP snapshots strip tokens/RNG; guard suite green. Pre-career CSV/pack authoring boundary stated in docs (G31). | Guard tests 14/14 at v92/v93 and editor deletion verified in code — supporting evidence only; candidate head failed CI, so no PASS here. → Guard run on candidate head. [Audit Lane 4 §5](puck-dynasty-state-of-the-game-20261230.md) | Lead dev; Caleb owns rule scope |
+| **G22 Hard rules: no editing / no composites / visible-info** | UNPROVEN | On candidate head: no live attribute editor or live-league export path; composites displayed **nowhere** (incl. hand-edited settings, legacy saves); MP snapshots strip tokens/RNG; guard suite green. Pre-career CSV/pack authoring boundary stated in docs (G31). | Guard tests 14/14 at v92/v93 and editor deletion verified in code — supporting evidence only; candidate head failed CI, so no PASS here. **Lane D PD-25 (2026-12-31):** fog-redact prototype verified flag-OFF by default (env parsing, embedded-copy/private-container/integrity-drop extensions, 12 tests green); no fog decision made — Caleb/Chris ruling still owed, prototype known-limits (derived containers unscrubbed) stand. → Guard run on candidate head. [Audit Lane 4 §5](puck-dynasty-state-of-the-game-20261230.md) | Lead dev; Caleb owns rule scope |
 
 ### Phase 6 — Regression / packaging
 
 | Gate | Status | Frozen threshold | Evidence now → required to PASS | Owner |
 |---|---|---|---|---|
-| **G23 Reproducible regression suite** | **BLOCKED** | One documented command reproduces the suite on a clean checkout of the candidate head: **0 failures**, 0 silently skipped required guards; `test_practice_once_per_game_day` fixed or quarantined with named owner + expiry; tactics no-dominant-combo (270) and exploit guards included. | CI runs a curated ~30 of ~209 test files; practice test is a carried pre-existing failure; candidate head doesn't even compile in CI (`main_window.py:4891`). **PD-28 (2026-12-30 overnight):** one command is now real — `python run_regression.py --full` runs the QA battery plus the full `tests/` suite (collection step in every tier; missing pytest fails loud, never skips); collection clean (see §8); 7 harness-missing modules quarantined loud with owner+expiry in `REGRESSION_QUARANTINE.md`, list guarded by `tests/test_pd28_regression_command.py`. Full-suite failures remain (pre-existing, §8), so this gate stays BLOCKED. → Clean-checkout suite report, 0 failures, on candidate head. [Audit Lane 5, CI](puck-dynasty-state-of-the-game-20261230.md) | Lead dev |
-| **G24 CI green + release + update hash (exact head)** | **BLOCKED** | CI green on candidate head; release assets exist (Setup, update payload, `update.json`); **`update.json` SHA-256 verified against the actual payload asset**; Setup asset is launcher v2, not legacy Inno under a new name; Setup size measured and recorded. | CI **FAILED** (syntax), **no v93 release**, hash unverified, Setup identity/size unmeasured. → CI run link + asset list + hash verification record. [Acceptance PD-19](puck-acceptance-pack-20261230.md) | Lead dev / integrator |
+| **G23 Reproducible regression suite** | **BLOCKED** | One documented command reproduces the suite on a clean checkout of the candidate head: **0 failures**, 0 silently skipped required guards; `test_practice_once_per_game_day` fixed or quarantined with named owner + expiry; tactics no-dominant-combo (270) and exploit guards included. | CI runs a curated ~30 of ~209 test files; practice test is a carried pre-existing failure; candidate head doesn't even compile in CI (`main_window.py:4891`). **PD-28 (2026-12-30 overnight):** one command is now real — `python run_regression.py --full` runs the QA battery plus the full `tests/` suite (collection step in every tier; missing pytest fails loud, never skips); collection clean (see §8); 7 harness-missing modules quarantined loud with owner+expiry in `REGRESSION_QUARANTINE.md`, list guarded by `tests/test_pd28_regression_command.py`. Full-suite failures remain (pre-existing, §8), so this gate stays BLOCKED. **Lane D PD-28 (2026-12-31, v0.26.95 tree):** one-command run actually executed — `--quick` **2/7 PASS** (pytest-collect 1,904 collected, bundle+syntax); **14/20 steps name `qa_*.py` harnesses absent from the tree** (untracked in dev checkout, so a clean checkout cannot run them). Missing steps now FAIL loud with path named, pinned in `REGRESSION_QUARANTINE.md` + guard test; never skipped. Restore/track harnesses or retire steps by name before this gate can pass. → Clean-checkout suite report, 0 failures, on candidate head. [Audit Lane 5, CI](puck-dynasty-state-of-the-game-20261230.md) | Lead dev |
+| **G24 CI green + release + update hash (exact head)** | **BLOCKED** | CI green on candidate head; release assets exist (Setup, update payload, `update.json`); **`update.json` SHA-256 verified against the actual payload asset**; Setup asset is launcher v2, not legacy Inno under a new name; Setup size measured and recorded. | CI **FAILED** (syntax), **no v93 release**, hash unverified, Setup identity/size unmeasured. **Lane D PD-29 (2026-12-31):** BUILD SHA stamp in both specs + MP HELLO/WELCOME build pin verified guarded (mismatch refused host+client before token); tree `BUILD` is `dev` (source), no release asset/hash verified here. → CI run link + asset list + hash verification record. [Acceptance PD-19](puck-acceptance-pack-20261230.md) | Lead dev / integrator |
 | **G25 Real-PC install → update → rollback → uninstall** | UNPROVEN | On a real Windows PC (Caleb's or Chris's), filmed: clean install → Play → update → rollback → uninstall; **saves/settings preserved** across update and uninstall; shortcuts + HKCU uninstall entry correct; `PD_NO_UPDATE_CHECK` honoured by launcher too. | Windows apply code (shortcuts/uninstall) never executed on real hardware; prerequisite G24 blocked. → Film + checklist on candidate head. [Audit Lane 5](puck-dynasty-state-of-the-game-20261230.md) | Caleb or Chris (PC); lead dev (fixes) |
 | **G26 Signing / SmartScreen decision** | **BLOCKED** | Either payload + Setup signed in CI, **or** Caleb's written acceptance of SmartScreen friction for beta with the ~US$10/mo Azure Trusted Signing decision recorded. Silence ≠ acceptance. | Unsigned (`codesign_identity=None`); no recorded decision. → Signed artifacts, or waiver text here (status becomes WAIVED). [Audit Lane 6 §6](puck-dynasty-state-of-the-game-20261230.md) | Caleb (decision/spend) |
 
@@ -154,7 +154,7 @@ All balance gates: ≥4 fresh held-out seeds (G02 manifest), full 1,344-game reg
 | **G28 Caleb real-PC playtest** | UNPROVEN | Caleb on candidate head, his PC: install, new career (fantasy + standard), watch a game, advance ≥1 month, save/load, update. Verdict recorded **in his words** (smoothness/legibility/fun). Headless footage does not substitute. | Not done on v90–v93 heads. → Caleb's verdict linked here. [Audit Lane 6 §2](puck-dynasty-state-of-the-game-20261230.md) | Caleb |
 | **G29 Chris retest & QA acceptance** | UNPROVEN | Chris retests candidate head; QA confirmations returned; Chris-queue items landed or **deferred past beta by Chris by name**. | Retest/QA owed; no acceptance recorded for v90–v93. → Chris's acceptance record. [Audit Lane 6 §1](puck-dynasty-state-of-the-game-20261230.md) | Chris (via Muckster/Muckio) |
 | **G30 Frozen-head footage loop** | UNPROVEN | **≥3 film → self-review cycles** on the frozen candidate head; final cycle bad list **empty** or every bad item waived by name; first frame checked against approved menu/hub reference. | Loop process proven Dec 29, but never run on a frozen beta head; current-build Watch film owed. → 3 cycle reports + films in shared Space Media. [Acceptance PD-24](puck-acceptance-pack-20261230.md) | Lead dev |
-| **G31 Docs & known-issues truth** | **BLOCKED** | **0 known false statements** in player-facing text: setup GM-difficulty label matches model; finances revenue-share % single-sourced; lottery odds doc = code; KNOWN_ISSUES rewritten for candidate head (stale beta8 text gone); SP-editing/MP trust boundary + pre-career authoring boundary stated. | Known drift on all five points above. → Doc diff + checklist sign-off. [Audit Lane 1 gaps](puck-dynasty-state-of-the-game-20261230.md) | Lead dev |
+| **G31 Docs & known-issues truth** | **BLOCKED** | **0 known false statements** in player-facing text: setup GM-difficulty label matches model; finances revenue-share % single-sourced; lottery odds doc = code; KNOWN_ISSUES rewritten for candidate head (stale beta8 text gone); SP-editing/MP trust boundary + pre-career authoring boundary stated. | Known drift on all five points above. **Lane D PD-30 (2026-12-31):** docs version stamps agree with VERSION 0.26.95 (guarded), archive/ out of both bundle specs + no live import (guarded), TESTER_PACKET pass8/9 marked historical; KNOWN_ISSUES still self-declares last full audit 0.26.48 — not rewritten, so this gate stays BLOCKED. → Doc diff + checklist sign-off. [Audit Lane 1 gaps](puck-dynasty-state-of-the-game-20261230.md) | Lead dev |
 | **G32 Coach mode (PD-26)** | **WAIVED** | No threshold for beta. Major coach mode is **not beta-required** and sits **behind all blockers** — no work on it until G00–G31 pass or are waived. Existing live coaching hooks remain bound by G08. | Deferred by task direction 2026-12-30; consistent with ChatGPT report ("not required: coach mode major"). [ChatGPT report](puck-chatgpt-beta-gap-report.md) | Caleb (scope) |
 
 ---
@@ -171,11 +171,11 @@ Source: [ChatGPT beta-gap report](puck-chatgpt-beta-gap-report.md).
 
 | Status | Count | Gates |
 |---|---:|---|
-| **BLOCKED** | **16** | G00, G01, G03, G06, G09, G10, G12, G13, G19, G20, G21, G23, G24, G26, G27, G31 |
+| **BLOCKED** | **15** | G00, G01, G03, G06, G10, G12, G13, G19, G20, G21, G23, G24, G26, G27, G31 |
 | **UNPROVEN** | **15** | G02, G04, G05, G07, G08, G14, G15, G16, G17, G18, G22, G25, G28, G29, G30 |
 | **PASS** | **0** | — (candidate head failed CI, no release; nothing can pass on this head) |
-| **WAIVED** | **2** | G11 Ross total (Caleb), G32 coach mode PD-26 (deferred behind blockers) |
-| **Total** | **33** | Beta requires: 31 beta-required gates PASS (G26 may instead be WAIVED by Caleb), G11/G32 waived as recorded |
+| **WAIVED** | **3** | G09 D goal/point share bands only (Caleb 2026-12-31; top-D goals band met, not a PASS), G11 Ross total (Caleb), G32 coach mode PD-26 (deferred behind blockers) |
+| **Total** | **33** | Beta requires: every beta-required gate PASS (G26 may instead be WAIVED by Caleb), G09-share/G11/G32 waived as recorded. Recount lane D 2026-12-31: §7 previously still counted G09 BLOCKED after its row was waived (16/15/0/2); corrected to 15/15/0/3. No gate flipped to PASS. |
 
 **Beta declaration rule:** beta may be declared only when every beta-required gate is PASS on the
 **same named candidate head** (G26 PASS or WAIVED), with evidence linked per gate. Any other
@@ -208,3 +208,44 @@ evidence for G03, G06, G23 only.
   (`puck-night-pd2728-report.md` in the workspace, not shipped);
   failures are pre-existing on the polish-merge base, so G23
   remains BLOCKED until a clean-checkout run is green.
+
+## 9. Lane D gate burn-down evidence (2026-12-31, v0.26.95 tree)
+
+Tree: `puck-laneD-gate` (isolated copy of `puck-polish-merge`
+v0.26.95, `BUILD` = `dev`). **Not a candidate head** — §1
+unchanged, no gate flips to PASS. Counts after recount:
+**15 BLOCKED / 15 UNPROVEN / 0 PASS / 3 WAIVED** (G09 share
+bands moved BLOCKED → WAIVED per Caleb's 2026-12-31 ruling
+already recorded in its row; §7 had not caught up).
+
+- **PD-25 fog (G22 support):** prototype stays flag-OFF; no fog
+  decision made (Caleb/Chris). Extended tests 7 → 12 (env-flag
+  parsing default-off, embedded player copies, fantasy
+  strategies, scout_watches/region assignments, host-view
+  scouting_reports, integrity drop + redacted-row stamp,
+  sealed resets/morale bands, malformed fail-closed). Known
+  limits in `multiplayer/fog_redact.py` stand (derived
+  containers unscrubbed; promoted client would sim from belief).
+- **PD-27 watched/shootout (G03/G06 support):** guards green;
+  500/500 probed shootouts decided (max round 12,
+  shooter+goalie credit present). 500-game completion and
+  ≥100-game exactly-once with real save/load still owed on a
+  candidate head.
+- **PD-28 regression (G23):** one command exists and was run:
+  `--quick` 2/7 PASS (pytest-collect 1,904 tests, bundle+syntax).
+  14/20 steps name `qa_*.py` harnesses absent from the tree —
+  now loud named FAILs, pinned in `REGRESSION_QUARANTINE.md`.
+  G23 stays BLOCKED until harnesses are tracked/restored or
+  steps retired by name, then a clean-checkout run is green.
+- **PD-29 BUILD SHA / MP pin (G24 support):** spec BUILD stamp
+  (fail-loud in CI without SHA) and HELLO/WELCOME build pin
+  (mismatch refused host+client before rejoin token) verified
+  guarded. No release asset or `update.json` hash verified in
+  this lane; G24 stays BLOCKED.
+- **PD-30 archive/docs (G31 support):** archive/ out of both
+  bundle specs, no live module imports archive, docs version
+  stamps agree with VERSION 0.26.95 — all guarded and green.
+  TESTER_PACKET pass8/9 marked historical. KNOWN_ISSUES last
+  full audit still 0.26.48 (self-declared); G31 stays BLOCKED.
+- Targeted suite: PD-25/27/28/29/30 guards green (see lane D
+  report for exact count). No composites touched, no push.

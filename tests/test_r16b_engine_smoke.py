@@ -353,12 +353,13 @@ def _i3_expected_hit(p):
 
 def _i3_expected_minor(p):
     """Independent minor-league charge (burial rule), reimplemented from
-    the CBA rule rather than calling minor_league_cap_charge: two-way deals
-    are fully exempt; one-way deals count hit minus the burial exemption."""
+    the CBA rule rather than calling minor_league_cap_charge: hit minus
+    the burial exemption counts, two-way or not (CBA 50.5; v0.26.92
+    removed the blanket two-way $0 -- a typical two-way NHL salary sits
+    under the exemption and still counts $0, a high salary parked on a
+    stale two_way flag no longer buries for free)."""
     c = getattr(p, "contract", None)
     if c is None:
-        return 0
-    if bool(getattr(c, "two_way", False)):
         return 0
     return max(0, _i3_expected_hit(p) - int(scs.burial_exemption()))
 
@@ -376,13 +377,12 @@ def _i3_expected_dead(t):
 
 
 def _i3_expected_wire(p):
-    """Independent expected waiver-wire charge (post-clearing): two-way or
-    contractless -> 0; one-way -> AAV (salary + signing bonus - retained,
-    expired deal -> 0) - burial, mirroring _expected_wire_charge."""
+    """Independent expected waiver-wire charge (post-clearing):
+    contractless -> 0; otherwise AAV (salary + signing bonus - retained,
+    expired deal -> 0) - burial, two-way or not, mirroring
+    _expected_wire_charge (v0.26.92 burial rule)."""
     c = getattr(p, "contract", None)
     if c is None:
-        return 0
-    if bool(getattr(c, "two_way", False)):
         return 0
     return max(0, _i3_expected_hit(p) - int(scs.burial_exemption()))
 
@@ -460,7 +460,8 @@ def test_cap_breakdown_decomposes(cap_teams):
 def test_roster_charge_decomposes_to_player_hits(cap_teams):
     """I5 'roster charge decomposition': roster_cap_charge == sum of
     per-player active hits + per-player minor-league burial charges, with
-    the burial rule independently reimplemented (two-way -> 0)."""
+    the burial rule independently reimplemented (hit - burial
+    exemption, two-way or not)."""
     for t in cap_teams:
         expected = (sum(_i3_expected_hit(p) for p in t.roster)
                     + sum(_i3_expected_minor(p) for p in t.ahl_roster))
