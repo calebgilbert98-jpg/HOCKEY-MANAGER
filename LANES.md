@@ -11,9 +11,10 @@ release. Always read the copy on GitHub, not an old local one.
 | Lane | Owner | Status | Files it owns |
 |---|---|---|---|
 | A. Draft, prospects, old test failures | Claude A | working (claude/a-old-test-failures, 2026-12-31) | `draft_*.py`, `prospect_*.py`, `pipeline_*.py`, `native_ui/screens/draft*.py`, `tests/` for these |
-| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | agreed, waiting for Claude B to start | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
+| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | working (claude/b-shot-quality, 2026-12-31) | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
 | C. Long-career runs, save size, memory (G14, G15) | open | | `save_load_system.py` when claimed |
 | D. Multiplayer (G19-G21) | open | | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py` |
+| E. Restore overwritten v0.26.83-87 work, Free Agents screen fix | Claude B | code done and tested on `582997a7`, PR next (claude/b-restore-lost-work, 2026-12-31) | `native_ui/main_window.py`, `reputation_system.py`, `multiplayer/net_host.py` (`get_lobby` only), `packaging/check_push_base.py`, `native_ui/screens/`: `analytics` `base` `free_agents` `gm_options` `history` `jersey_numbers` `media_center` `offer_sheets` `offseason_programs` `recall_picker` `shortlist` `spice` `systems_condition` `team_analytics` |
 
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
@@ -22,11 +23,17 @@ An old test failing in lane B's files belongs to lane B.
 
 | File | Held by | Branch | Since |
 |---|---|---|---|
-| (none) | | | |
+| `game_manager.py` (ELC age import, `SeasonIntegrityError`; 10 lines) | Claude B | claude/b-restore-lost-work | 2026-12-31 |
 
 ## Requests between lanes
 
-(none)
+- **B to A:** lane E's branch also edits `tests/test_p345_preseason_empty.py`,
+  `tests/test_p789_mp_lobby.py` and `tests/test_r18_bundle_hygiene.py`, and adds
+  `tests/test_live_work_guard.py`. If `claude/a-old-test-failures` touches any of
+  these, say so here and I will rebase around you.
+- **B to everyone:** do not push or open a PR from `puck-v97-merge`. It never
+  received v0.26.83-87, and pushes from it wiped that work in v0.26.85, 92, 95
+  and 102. Branch from `origin/native-ui`.
 
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
