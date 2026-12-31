@@ -68,6 +68,7 @@ from __future__ import annotations
 import math
 import random
 from datetime import date, timedelta
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
 __all__ = [
@@ -397,6 +398,38 @@ _CLUB_INDEX = {code: {c["id"]: c for c in spec["clubs"]}
 _SCHEDULE_CACHE: Dict[Tuple[str, int, int], List[Dict[str, Any]]] = {}
 _FIXTURES_BY_DATE: Dict[Tuple[str, int, int],
                         Dict[str, List[Dict[str, Any]]]] = {}
+
+
+def _club(league, code: str, club_id: str) -> Dict[str, Any]:
+    """Club row for display. In a fictional universe the city, name and
+    full name are invented; the id never changes."""
+    row = _CLUB_INDEX[code][club_id]
+    invented = _invented(league, code)
+    if invented is None:
+        return row
+    return {**row, **invented["clubs"][club_id]}
+
+
+def _trophy(league, code: str) -> str:
+    return (_invented(league, code) or LEAGUES[code])["trophy"]
+
+
+def _label(league, code: str) -> str:
+    """Short league name for display: the code, unless invented."""
+    invented = _invented(league, code)
+    return code if invented is None else invented["short"]
+
+
+def _invented(league, code: str):
+    from universe_packs import prospect_league_seed
+    seed = prospect_league_seed(league)
+    return None if seed is None else _invented_names(seed)[code]
+
+
+@lru_cache(maxsize=4)
+def _invented_names(seed: str) -> Dict[str, Any]:
+    from universe_packs import fictional_prospect_leagues
+    return fictional_prospect_leagues(seed, LEAGUES)
 
 
 def league_codes(route: Optional[str] = None) -> List[str]:
@@ -820,11 +853,15 @@ def assign_club(league, player, st: Dict[str, Any]) -> Optional[str]:
     code = st.get("league")
     if code not in LEAGUES or st.get("route") not in EXTERNAL_ROUTES:
         return None
-    _club = st.get("club")
+    kept = st.get("club")
     _by = st.get("club_by_league")
-    if _club and isinstance(_by, dict) and _by.get(code) == _club \
-            and _club in _CLUB_INDEX[code]:
-        return _club
+    if kept and isinstance(_by, dict) and _by.get(code) == kept \
+            and kept in _CLUB_INDEX[code]:
+        if _invented(league, code) is not None:
+            # Careers started before clubs were invented still carry
+            # the real name.
+            st["club_name"] = _club(league, code, kept)["full"]
+        return kept
     by_league = st.get("club_by_league")
     if not isinstance(by_league, dict):
         by_league = {}
@@ -854,7 +891,7 @@ def assign_club(league, player, st: Dict[str, Any]) -> Optional[str]:
             int(state["metrics"].get("assignments", 0)) + 1
     by_league[code] = club
     st["club"] = club
-    st["club_name"] = _CLUB_INDEX[code][club]["full"]
+    st["club_name"] = _club(league, code, club)["full"]
     return club
 
 
@@ -875,7 +912,7 @@ def club_for_player(league, player) -> Optional[Dict[str, Any]]:
     if not club:
         return None
     code = st["league"]
-    return {"league": code, **_CLUB_INDEX[code][club]}
+    return {"league": code, **_club(league, code, club)}
 
 
 # ---------------------------------------------------------------------------
@@ -1182,7 +1219,7 @@ def _award_honour(league, state, on_date: date, player, team,
         pass
     if inbox_human and team is not None and _human(team):
         _inbox(state, team, on_date, f"{label}: {_name(player)}",
-               f"{_name(player)} has won {label} in the {code} with "
+               f"{_name(player)} has won {label} in the {_label(league, code)} with "
                f"{st.get('club_name', 'his club')}. A title/award "
                f"season is a development accelerant -- expect a "
                f"confidence bump over the next two months.",
@@ -1241,19 +1278,19 @@ def _decide_awards(league, state, bucket, code: str, season: int,
                            "player": _name(p),
                            "player_id": str(getattr(p, "id", "")),
                            "club": club,
-                           "club_name": _CLUB_INDEX[code][club]["full"]
+                           "club_name": _club(league, code, club)["full"]
                            if club in _CLUB_INDEX[code] else "",
                            "detail": detail, "tracked": True,
                            "nhl_team": getattr(team, "team_name", "")})
             _award_honour(league, state, on_date, p, team, season, code,
-                          kind, f"{code} {label}", app=app)
+                          kind, f"{_label(league, code)} {label}", app=app)
         else:
             club = table[min(fallback_club_idx, len(table) - 1)]
             awards.append({"kind": kind, "label": label,
                            "player": _generated_star(state, code, season,
                                                      club, kind),
                            "player_id": "", "club": club,
-                           "club_name": _CLUB_INDEX[code][club]["full"],
+                           "club_name": _club(league, code, club)["full"],
                            "detail": "", "tracked": False, "nhl_team": ""})
 
     add("mvp", "Most Valuable Player", skaters + [
@@ -1266,7 +1303,7 @@ def _decide_awards(league, state, bucket, code: str, season: int,
         + len(awards)
     mvp = awards[0]
     _news(state, app, on_date,
-          f"🏆 {code} MVP: {mvp['player']} ({mvp['club_name']})"
+          f"🏆 {_label(league, code)} MVP: {mvp['player']} ({mvp['club_name']})"
           + (f" -- {mvp['detail']}." if mvp["detail"] else "."))
     for a in awards:
         state["history"].append(
@@ -1318,16 +1355,16 @@ def _advance_playoffs(league, state, bucket, code: str, season: int,
         ls["playoffs"] = _seed_bracket(ls, code, season)
         seeds = ls["playoffs"]["seeds"]
         _news(state, app, on_date,
-              f"🏒 {code} playoffs are set: "
-              + ", ".join(_CLUB_INDEX[code][s]["full"] for s in seeds[:4])
+              f"🏒 {_label(league, code)} playoffs are set: "
+              + ", ".join(_club(league, code, s)["full"] for s in seeds[:4])
               + " lead the bracket.")
         # Human inbox: your prospect made it / missed it (one line).
         for team, p, st in _tracked_in_league(league, code):
             if _human(team) and st.get("club") in seeds:
                 _inbox(state, team, on_date,
-                       f"{code} playoffs: {_name(p)}",
-                       f"{_name(p)}'s {_CLUB_INDEX[code][st['club']]['full']} "
-                       f"made the {code} playoffs as the "
+                       f"{_label(league, code)} playoffs: {_name(p)}",
+                       f"{_name(p)}'s {_club(league, code, st['club'])['full']} "
+                       f"made the {_label(league, code)} playoffs as the "
                        f"#{seeds.index(st['club']) + 1} seed. Playoff "
                        f"games are development gold -- he will keep "
                        f"logging games while his club survives.",
@@ -1408,16 +1445,16 @@ def _crown_champion(league, state, bucket, code: str, season: int,
     runner = final["away"] if champ == final["home"] else final["home"]
     po["champion"], po["runner_up"] = champ, runner
     ls["champion"], ls["runner_up"] = champ, runner
-    trophy = LEAGUES[code]["trophy"]
-    champ_name = _CLUB_INDEX[code][champ]["full"]
+    trophy = _trophy(league, code)
+    champ_name = _club(league, code, champ)["full"]
     state["metrics"]["champions"] = \
         int(state["metrics"].get("champions", 0)) + 1
     report["champions"].append({"league": code, "club": champ,
                                 "club_name": champ_name,
                                 "runner_up": runner})
     _news(state, app, on_date,
-          f"🏆 {champ_name} win the {code} {trophy}, beating "
-          f"{_CLUB_INDEX[code][runner]['full']} in the final.")
+          f"🏆 {champ_name} win the {_label(league, code)} {trophy}, beating "
+          f"{_club(league, code, runner)['full']} in the final.")
     state["history"].append(
         {"season": int(season), "league": code, "kind": "champion",
          "label": trophy, "club": champ, "club_name": champ_name,
@@ -1437,7 +1474,7 @@ def _crown_champion(league, state, bucket, code: str, season: int,
         if best is None or score > best[0]:
             best = (score, team, p, st)
         _award_honour(league, state, on_date, p, team, season, code,
-                      "champion", f"{code} champion ({trophy})", app=app)
+                      "champion", f"{_label(league, code)} champion ({trophy})", app=app)
     if best is not None and best[0] > 0:
         _t, _p = best[1], best[2]
         ls.setdefault("awards", []).append(
@@ -1446,9 +1483,9 @@ def _crown_champion(league, state, bucket, code: str, season: int,
              "club": champ, "club_name": champ_name, "detail": "",
              "tracked": True, "nhl_team": getattr(_t, "team_name", "")})
         _award_honour(league, state, on_date, _p, _t, season, code,
-                      "playoff_mvp", f"{code} Playoff MVP", app=app)
+                      "playoff_mvp", f"{_label(league, code)} Playoff MVP", app=app)
         _news(state, app, on_date,
-              f"⭐ {_name(_p)} is the {code} Playoff MVP for {champ_name}.")
+              f"⭐ {_name(_p)} is the {_label(league, code)} Playoff MVP for {champ_name}.")
 
 
 # ---------------------------------------------------------------------------
@@ -1486,7 +1523,7 @@ def _advance_memorial(league, state, bucket, season: int,
         bucket["memorial"] = mem
         _news(state, app, on_date,
               "🏆 Memorial Cup field is set: " + ", ".join(
-                  _CLUB_INDEX[e["league"]][e["club"]]["full"]
+                  _club(league, e["league"], e["club"])["full"]
                   + (" (host)" if e.get("host") else "")
                   for e in entrants) + ".")
     if mem.get("champion"):
@@ -1548,7 +1585,7 @@ def _advance_memorial(league, state, bucket, season: int,
         win_e, lose_e = mem["entrants"][win_idx], mem["entrants"][lose_idx]
         mem["champion"] = dict(win_e)
         mem["runner_up"] = dict(lose_e)
-        champ_name = _CLUB_INDEX[win_e["league"]][win_e["club"]]["full"]
+        champ_name = _club(league, win_e["league"], win_e["club"])["full"]
         state["metrics"]["champions"] = \
             int(state["metrics"].get("champions", 0)) + 1
         report["champions"].append({"league": "Memorial Cup",
@@ -1557,7 +1594,7 @@ def _advance_memorial(league, state, bucket, season: int,
                                     "runner_up": lose_e["club"]})
         _news(state, app, on_date,
               f"🏆 {champ_name} win the Memorial Cup, beating "
-              f"{_CLUB_INDEX[lose_e['league']][lose_e['club']]['full']} "
+              f"{_club(league, lose_e['league'], lose_e['club'])['full']} "
               f"in the final.")
         state["history"].append(
             {"season": int(season), "league": "Memorial Cup",
@@ -1776,9 +1813,9 @@ def player_game_context(league, player, st: Dict[str, Any],
             own_s = float((ls.get("strengths") or {}).get(club, par))
             opp_s = float((ls.get("strengths") or {}).get(opp, par))
             return {"league": code, "club": club,
-                    "club_name": _CLUB_INDEX[code][club]["full"],
+                    "club_name": _club(league, code, club)["full"],
                     "opponent": opp,
-                    "opponent_name": _CLUB_INDEX[code][opp]["full"],
+                    "opponent_name": _club(league, code, opp)["full"],
                     "home": home, "won": gf > ga, "ot": bool(row.get("ot")),
                     "gf": gf, "ga": ga, "margin": gf - ga,
                     "playoff": bool(row.get("playoff")),
@@ -1806,10 +1843,11 @@ def player_game_context(league, player, st: Dict[str, Any],
                         ga = r["ag"] if side == "home" else r["hg"]
                         return {"league": "Memorial Cup", "club": club,
                                 "club_name":
-                                    _CLUB_INDEX[code][club]["full"],
+                                    _club(league, code, club)["full"],
                                 "opponent": opp_e["club"],
-                                "opponent_name": _CLUB_INDEX[
-                                    opp_e["league"]][opp_e["club"]]["full"],
+                                "opponent_name": _club(
+                                    league, opp_e["league"],
+                                    opp_e["club"])["full"],
                                 "home": side == "home", "won": gf > ga,
                                 "ot": bool(r.get("ot")), "gf": gf,
                                 "ga": ga, "margin": gf - ga,
@@ -1937,7 +1975,7 @@ def standings_table(league, code: str,
     rows = []
     for rank, cid in enumerate(_sorted_clubs(ls, code), start=1):
         r = ls["standings"].get(cid) or _fresh_record()
-        club = _CLUB_INDEX[code][cid]
+        club = _club(league, code, cid)
         rows.append({
             "rank": rank, "club": cid, "city": club["city"],
             "name": club["name"], "full": club["full"],
@@ -1960,11 +1998,11 @@ def standings_table(league, code: str,
     return rows
 
 
-def _result_row(code: str, row: Dict[str, Any]) -> Dict[str, Any]:
+def _result_row(league, code: str, row: Dict[str, Any]) -> Dict[str, Any]:
     return {"date": row["date"], "league": code,
             "home": row["home"], "away": row["away"],
-            "home_name": _CLUB_INDEX[code][row["home"]]["full"],
-            "away_name": _CLUB_INDEX[code][row["away"]]["full"],
+            "home_name": _club(league, code, row["home"])["full"],
+            "away_name": _club(league, code, row["away"])["full"],
             "hg": row["hg"], "ag": row["ag"], "ot": bool(row.get("ot")),
             "so": bool(row.get("so")), "playoff": bool(row.get("playoff")),
             "score": f"{row['hg']}-{row['ag']}"
@@ -1977,7 +2015,7 @@ def recent_results(league, code: str, n: int = 15,
     if code not in LEAGUES:
         return []
     _s, _b, ls = _league_state(league, code, season)
-    return [_result_row(code, r)
+    return [_result_row(league, code, r)
             for r in list(ls.get("results") or [])[-int(n):]][::-1]
 
 
@@ -1998,8 +2036,8 @@ def upcoming_fixtures(league, code: str, on_date: Optional[date] = None,
             continue
         out.append({"date": f["date"], "league": code,
                     "home": f["home"], "away": f["away"],
-                    "home_name": _CLUB_INDEX[code][f["home"]]["full"],
-                    "away_name": _CLUB_INDEX[code][f["away"]]["full"],
+                    "home_name": _club(league, code, f["home"])["full"],
+                    "away_name": _club(league, code, f["away"])["full"],
                     "playoff": False})
         if len(out) >= int(n):
             break
@@ -2015,32 +2053,32 @@ def playoff_bracket(league, code: str,
     if not isinstance(po, dict):
         return {"league": code, "started": False, "seeds": [],
                 "rounds": [], "champion": None,
-                "trophy": LEAGUES[code]["trophy"]}
+                "trophy": _trophy(league, code)}
     rounds = []
     for rnd, series_list in enumerate(po.get("rounds") or []):
         rounds.append({
             "round": rnd, "name": _round_name(code, rnd),
             "series": [{
                 "home": s["home"], "away": s["away"],
-                "home_name": _CLUB_INDEX[code][s["home"]]["full"],
-                "away_name": _CLUB_INDEX[code][s["away"]]["full"],
+                "home_name": _club(league, code, s["home"])["full"],
+                "away_name": _club(league, code, s["away"])["full"],
                 "hw": int(s["hw"]), "aw": int(s["aw"]),
                 "winner": s.get("winner"),
                 "games": [dict(g) for g in s.get("games") or []],
-                "summary": (f"{_CLUB_INDEX[code][s['home']]['full']} "
+                "summary": (f"{_club(league, code, s['home'])['full']} "
                             f"{s['hw']}-{s['aw']} "
-                            f"{_CLUB_INDEX[code][s['away']]['full']}"),
+                            f"{_club(league, code, s['away'])['full']}"),
             } for s in series_list]})
     champ = po.get("champion")
     return {"league": code, "started": True,
             "seeds": [{"seed": i + 1, "club": cid,
-                       "full": _CLUB_INDEX[code][cid]["full"]}
+                       "full": _club(league, code, cid)["full"]}
                       for i, cid in enumerate(po.get("seeds") or [])],
             "rounds": rounds, "champion": champ,
-            "champion_name": _CLUB_INDEX[code][champ]["full"]
+            "champion_name": _club(league, code, champ)["full"]
             if champ else None,
             "runner_up": po.get("runner_up"),
-            "trophy": LEAGUES[code]["trophy"]}
+            "trophy": _trophy(league, code)}
 
 
 def champions_history(league, n: int = 30) -> List[Dict[str, Any]]:
@@ -2100,12 +2138,12 @@ def summary(league, app=None) -> Dict[str, Any]:
                 champ = next((r["club"] for r in table
                               if r.get("champion")), None)
             if champ:
-                champions[code] = _CLUB_INDEX[code][champ]["full"]
+                champions[code] = _club(league, code, champ)["full"]
         mem = bucket.get("memorial")
         if isinstance(mem, dict) and mem.get("champion"):
             e = mem["champion"]
             champions["Memorial Cup"] = \
-                _CLUB_INDEX[e["league"]][e["club"]]["full"]
+                _club(league, e["league"], e["club"])["full"]
     return {"season": season, "last_advance": state.get("last_advance"),
             "leaders": leaders, "champions": champions,
             "metrics": dict(state.get("metrics") or {}),
@@ -2131,8 +2169,9 @@ def tables_data(league, code: Optional[str] = None,
         champion = ls.get("champion") if enhanced else next(
             (r["club"] for r in table if r.get("champion")), None)
         out["leagues"][c] = {
-            "code": c, "name": LEAGUES[c]["name"],
-            "route": LEAGUES[c]["route"], "trophy": LEAGUES[c]["trophy"],
+            "code": c, "label": _label(league, c),
+            "name": (_invented(league, c) or LEAGUES[c])["name"],
+            "route": LEAGUES[c]["route"], "trophy": _trophy(league, c),
             "points_system": LEAGUES[c]["points"],
             "detail": detail,
             "standings": table,
