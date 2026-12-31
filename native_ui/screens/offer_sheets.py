@@ -452,7 +452,15 @@ class OfferSheetsScreen(BaseScreen):
         lg.addWidget(self._count_lbl)
         self._target_list = QListWidget()
         self._target_list.currentRowChanged.connect(self._on_select)
-        lg.addWidget(self._target_list)
+        self._left_group_lay = lg
+        lg.addWidget(self._target_list, 1)
+        # Under the (often empty) target list: your own expiring
+        # RFAs to protect + needs a sheet could fill -- own
+        # content, rebuilt in refresh, never a void.
+        self._left_panels_host = QWidget()
+        self._left_panels_lay = QVBoxLayout(self._left_panels_host)
+        self._left_panels_lay.setContentsMargins(0, 0, 0, 0)
+        lg.addWidget(self._left_panels_host, 1)
         left_layout.addWidget(left_group)
         splitter.addWidget(left)
 
@@ -678,6 +686,13 @@ class OfferSheetsScreen(BaseScreen):
 
     def refresh(self):
         try:
+            from .base import clear_layout, empty_state_panels
+            clear_layout(self._left_panels_lay)
+            self._left_panels_lay.addWidget(empty_state_panels(
+                self.game, "", context="offer_sheets"), 1)
+        except Exception:
+            pass
+        try:
             self._load_targets()
         except Exception:
             pass
@@ -704,17 +719,32 @@ class OfferSheetsScreen(BaseScreen):
                             team=_user_team(self.game))
             self._items.append((p, team, market))
         if not targets:
+            _tiers = ""
+            try:
+                _tiers = "\n".join(
+                    f"    {rng}  →  {comp}"
+                    for rng, comp in _compensation_tiers(_cap_total(user)))
+            except Exception:
+                _tiers = ""
             empty = QListWidgetItem(
-                "No unsigned RFA targets right now.\n\n"
-                "Targets appear when a rival club's RFA is\n"
-                "unsigned in the July 1 – December 1 window\n"
-                "(arbitration filers can't be sheeted).\n\n"
-                "See the guide on the right for compensation\n"
-                "tiers, your cap space and your own picks.")
+                "No unsigned RFA targets right now. Targets appear "
+                "when a rival club's RFA is unsigned in the "
+                "July 1 – December 1 window (arbitration filers "
+                "can't be sheeted).\n\n"
+                "Compensation if you sheet one (AAV → picks owed, "
+                "your own picks only):\n" + _tiers)
             empty.setFlags(empty.flags() & ~Qt.ItemIsSelectable
                            & ~Qt.ItemIsEnabled)
             self._target_list.addItem(empty)
         n = len(targets)
+        # Empty list capped to its message; expiring-RFA/needs
+        # panels below take the space (was a ~300px void).
+        self._target_list.setMaximumHeight(185 if not targets
+                                           else 16777215)
+        self._left_group_lay.setStretchFactor(self._target_list,
+                                              0 if not targets else 1)
+        self._left_group_lay.setStretchFactor(
+            self._left_panels_host, 1)
         self._count_lbl.setText(
             f"{n} target{'s' if n != 1 else ''}")
         win_txt = ("window OPEN (Jul 1 – Dec 1)" if win_ok

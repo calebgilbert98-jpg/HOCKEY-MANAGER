@@ -473,7 +473,13 @@ class MediaCenterScreen(BaseScreen):
                           [3.0, 2.2, 2.2, 2.2, 2.4])
         self._journalist_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self._journalist_table.setSelectionBehavior(QTableWidget.SelectRows)
-        j_layout.addWidget(self._journalist_table, 1)
+        _jour_row = QHBoxLayout(); _jour_row.setSpacing(8)
+        _jour_row.addWidget(self._journalist_table, 2)
+        self._jour_bottom_host = QWidget()
+        self._jour_bottom_lay = QVBoxLayout(self._jour_bottom_host)
+        self._jour_bottom_lay.setContentsMargins(0, 0, 0, 0)
+        _jour_row.addWidget(self._jour_bottom_host, 1)
+        j_layout.addLayout(_jour_row, 1)
         self.tabs.addTab(j_page, "Journalists")
 
         # --- Tab 2: Press Conferences ---
@@ -1015,6 +1021,8 @@ class MediaCenterScreen(BaseScreen):
         bars = self._relationship_bars(reporters)
         if bars is not None:
             self._jour_lay.addWidget(bars)
+        clear_layout(self._jour_bottom_lay)
+        self._jour_bottom_lay.addWidget(self._core_people(n=6), 1)
         # Narratives: heat bars, or people when quiet.
         clear_layout(self._narr_lay)
         heat_rows = []
@@ -1106,6 +1114,10 @@ class MediaCenterScreen(BaseScreen):
                     i, col, QTableWidgetItem(txt))
         fit_table_weights(self._journalist_table,
                           [3.0, 2.2, 2.2, 2.2, 2.4])
+        # Table sized to its rows; faces panel below fills the rest
+        # (7 reporters stretched = void under the last row).
+        self._journalist_table.setFixedHeight(
+            32 * (len(reporters) + 1) + 10)
 
         # Narratives & beefs
         self._narr_list.clear()

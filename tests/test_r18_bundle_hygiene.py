@@ -471,3 +471,8 @@ def test_dynamic_targets_import_with_tk_blocked():
     assert proc.returncode == 0, (
         f"dynamic targets failing bundle-sim import: {proc.stdout} "
         f"{proc.stderr[-2000:]}")
+
+
+# CI runs this file, so it also carries the lost-work and undefined-name
+# guards (no workflow edit needed).
+from test_live_work_guard import *  # noqa: E402,F401,F403

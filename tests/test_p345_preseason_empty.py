@@ -107,8 +107,9 @@ def test_history_panel_includes_user_club_projected():
     from native_ui.screens.base import context_panels
     panels = dict(context_panels(_game(), context="history"))
     div_rows = panels["Projected division order"]
-    assert any("Boston" in str(left) for left, _ in div_rows)
-    assert not any(right == "0-0-0" for _, right in div_rows)
+    # rows are (label, value, click target) since panel names link out
+    assert any("Boston" in str(row[0]) for row in div_rows)
+    assert not any(row[1] == "0-0-0" for row in div_rows)
 
 
 def test_no_club_snapshot_filler_in_recall():
@@ -118,10 +119,11 @@ def test_no_club_snapshot_filler_in_recall():
     assert "club_snapshot_rows" not in src
 
 
-def test_position_rows_carry_strength():
+def test_position_rows_are_counts_not_averages():
+    # v0.26.92 dropped position averages here (no category averages).
     from native_ui.screens.base import _position_rows
     rows = _position_rows(_game())
-    assert rows and "avg" in rows[0][1] and "OVR" in rows[0][1]
+    assert rows and rows[0][1].isdigit()
 
 
 def test_team_roster_weights_match_columns():

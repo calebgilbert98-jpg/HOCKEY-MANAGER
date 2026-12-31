@@ -1412,7 +1412,8 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
     head = QLabel(str(title).upper())
     head.setObjectName("panel-title")
     lay.addWidget(head)
-    for row in rows or [("—", "")]:
+    _rows = list(rows or [("—", "")])
+    for _ri, row in enumerate(_rows):
         target = None
         if isinstance(row, (tuple, list)):
             parts = list(row) + ["", None]
@@ -1425,6 +1426,8 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
             lay.addWidget(draft_people_row(
                 people_dict(left, team=team), badge=str(right or ""),
                 on_name=lambda p=left: _open_panel_target(frame, p)))
+            if _ri < len(_rows) - 1:
+                lay.addStretch(1)
             continue
         if target is None and hasattr(left, "team_name"):
             target, left = left, getattr(left, "team_name", "?")
@@ -1450,7 +1453,8 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
             rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(rl)
         lay.addLayout(h)
-    lay.addStretch()
+        if _ri < len(_rows) - 1:
+            lay.addStretch(1)
     return frame
 
 
@@ -1680,6 +1684,13 @@ def _team_strength(team):
     return round(sum(top) / max(1, len(top)), 1) if top else 0
 
 
+def _proj_label(team):
+    """Projected-strength label; a club with no roster data reads
+    honest, never a fake "proj 0.0 OVR"."""
+    v = _team_strength(team)
+    return f"proj {v:.1f} OVR" if v > 0 else "no roster data"
+
+
 def _projected_rows(game, division_only=False, n=8):
     """Projected order by roster strength (labelled projected, never
     presented as standings). Own club marked."""
@@ -1696,7 +1707,7 @@ def _projected_rows(game, division_only=False, n=8):
         nm = getattr(t, "team_name", "?")
         mark = " ◀ you" if team is not None and t is team else ""
         rows.append((f"{i}. {abbr(nm)} {nm}{mark}",
-                     f"proj {_team_strength(t):.1f} OVR", t))
+                     _proj_label(t), t))
     return rows or [("No league loaded", "")]
 
 
@@ -1731,7 +1742,13 @@ def _age_rows(game):
         age = int(getattr(p, "age", 25) or 25)
         bands[0 if age < 23 else 1 if age <= 27 else 2 if age <= 32 else 3][1] += 1
     avg = sum(int(getattr(p, "age", 25) or 25) for p in roster) / len(roster)
-    return [(k, str(v)) for k, v in bands] + [("Average age", f"{avg:.1f}")]
+    rows = [(k, str(v)) for k, v in bands] + [("Average age", f"{avg:.1f}")]
+    young = min(roster, key=lambda p: int(getattr(p, "age", 25) or 25))
+    old = max(roster, key=lambda p: int(getattr(p, "age", 25) or 25))
+    rows.append((young, f"youngest · {int(getattr(young, 'age', 0) or 0)}"))
+    if old is not young:
+        rows.append((old, f"oldest · {int(getattr(old, 'age', 0) or 0)}"))
+    return rows
 
 
 def _contract_rows(game):
@@ -1746,7 +1763,7 @@ def _contract_rows(game):
             expiring.append((hit, p, yrs))
     expiring.sort(key=lambda x: -x[0])
     rows = [(p, f"${hit / 1e6:.2f}M · {'expiring' if yrs <= 0 else '1 yr'}")
-            for hit, p, yrs in expiring[:6]]
+            for hit, p, yrs in expiring[:10]]
     return rows or [("No expiring deals", f"payroll ${total / 1e6:.1f}M")]
 
 
@@ -1776,7 +1793,7 @@ def _room_rows(game):
     return rows
 
 
-def _rival_rows(game, n=6):
+def _rival_rows(game, n=7):
     """Division rivals by projected strength -- day-one differentiation
     without inventing a rivalry history that has not happened yet."""
     team = user_team(game)
@@ -1790,9 +1807,25 @@ def _rival_rows(game, n=6):
     from native_ui.team_colors import abbr
     return [(f"{abbr(getattr(t, 'team_name', '?'))} "
              f"{getattr(t, 'team_name', '?')}",
-             f"proj {_team_strength(t):.1f} OVR", t)
+             _proj_label(t), t)
             for t in rivals[:n]] \
         or [("No division rivals loaded", "")]
+
+
+def _lottery_rows(game, n=16):
+    """Projected lottery odds order: weakest club holds the best
+    odds, so it is #1 -- never the strongest-first standings order
+    renumbered backwards."""
+    from native_ui.team_colors import abbr
+    team = user_team(game)
+    teams = list(getattr(_league(game), "teams", []) or [])
+    ranked = sorted(teams, key=_team_strength)
+    rows = []
+    for i, t in enumerate(ranked[:n], 1):
+        nm = getattr(t, "team_name", "?")
+        mark = " \u25c0 you" if team is not None and t is team else ""
+        rows.append((f"{i}. {abbr(nm)} {nm}{mark}", _proj_label(t), t))
+    return rows or [("No league loaded", "")]
 
 
 # Context -> [(panel title, rows-fn)] : each empty/preseason screen
@@ -1804,27 +1837,27 @@ _CONTEXT_PANELS = {
     "draft": [("Your draft needs (by position)", _position_rows),
               ("Age curve to draft against", _age_rows),
               ("Expiring deals creating holes", _contract_rows)],
-    "history": [("Franchise cornerstones today", lambda g: top_player_rows(g, 6)),
+    "history": [("Franchise cornerstones today", lambda g: top_player_rows(g, 12)),
                 ("Projected division order", lambda g: _projected_rows(g, True, 8)),
-                ("Last season's leaders", lambda g: _last_season_rows(g, 6)
+                ("Last season's leaders", lambda g: _last_season_rows(g, 12)
                  or [("No prior season on file", "history starts now")])],
-    "records": [("Last season's leaders", lambda g: _last_season_rows(g, 8)
+    "records": [("Last season's leaders", lambda g: _last_season_rows(g, 12)
                  or [("No prior season on file", "records start now")]),
-                ("Closest to the book (OVR)", lambda g: top_player_rows(g, 6))],
+                ("Closest to the book (OVR)", lambda g: top_player_rows(g, 12))],
     "analytics": [("Projected strength by position", _position_rows),
-                  ("Last season's production", lambda g: _last_season_rows(g, 6)
+                  ("Last season's production", lambda g: _last_season_rows(g, 12)
                    or [("No prior season on file", "xG starts game one")]),
                   ("Projected division order", lambda g: _projected_rows(g, True, 8))],
     "journal": [("Decisions coming due", _contract_rows),
                 ("Room state behind them", _room_rows)],
     "discipline": [("Clean sheet watch", _room_rows),
                    ("Division rivals to keep cool against", _rival_rows)],
-    "stats": [("Last season (LS) leaders", lambda g: _last_season_rows(g, 8)
+    "stats": [("Last season (LS) leaders", lambda g: _last_season_rows(g, 12)
                or [("No prior season on file", "stats start game one")]),
-              ("Projected club leaders (OVR)", lambda g: top_player_rows(g, 6))],
+              ("Projected club leaders (OVR)", lambda g: top_player_rows(g, 12))],
     "standings": [("Projected division order", lambda g: _projected_rows(g, True, 8)),
-                  ("Projected league order", lambda g: _projected_rows(g, False, 8))],
-    "playoffs": [("Projected bracket seeds", lambda g: _projected_rows(g, False, 8)),
+                  ("Projected league order", lambda g: _projected_rows(g, False, 16))],
+    "playoffs": [("Projected bracket seeds", lambda g: _projected_rows(g, False, 16)),
                  ("Division rivals in the way", _rival_rows)],
     "ahl": [("Call-up depth by position", _position_rows),
             ("Youngest NHLers (option watch)", _age_rows)],
@@ -1845,14 +1878,16 @@ _CONTEXT_PANELS = {
                       ("Young core to build around",
                        lambda g: top_player_rows(g, 8))],
     "lottery": [("Projected lottery odds order (weakest first)",
-                 lambda g: list(reversed(_projected_rows(g, False, 16)))),
-                ("Your age curve", _age_rows)],
+                 _lottery_rows),
+                ("Your age curve", _age_rows),
+                ("Young core the pick joins",
+                 lambda g: top_player_rows(g, 12))],
     "compare": [("Start with your best", lambda g: top_player_rows(g, 10)),
                 ("Last season's leaders", lambda g: _last_season_rows(g, 10)
                  or [("No prior season on file", "")])],
-    "fantasy": [("Your core to build around", lambda g: top_player_rows(g, 6)),
+    "fantasy": [("Your core to build around", lambda g: top_player_rows(g, 12)),
                 ("Positional scarcity on your roster", _position_rows)],
-    "multiplayer": [("Your club entering the league", lambda g: top_player_rows(g, 6)),
+    "multiplayer": [("Your club entering the league", lambda g: top_player_rows(g, 12)),
                     ("Division rivals (human or AI)", _rival_rows)],
     "gm_options": [("Front-office watch list", _contract_rows),
                    ("Room state", _room_rows)],

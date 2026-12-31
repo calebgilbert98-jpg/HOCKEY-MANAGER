@@ -35,33 +35,9 @@ def test_regional_rivalries_vary_and_are_idempotent():
     assert len(rivs) == 14
 
 
-def test_gm_respect_seeds_vary_around_neutral():
-    import reputation_system as rs
-    bos = NS(team_name="Boston Bruins")
-    peers = ["Toronto Maple Leafs", "Montreal Canadiens",
-             "New York Rangers", "Chicago Blackhawks",
-             "Detroit Red Wings", "Buffalo Sabres",
-             "Ottawa Senators", "Florida Panthers",
-             "Tampa Bay Lightning", "Pittsburgh Penguins"]
-    vals = [rs.gm_gm_respect(NS(rivalries=[]), bos, NS(team_name=p))
-            for p in peers]
-    assert len(set(vals)) >= 6, vals
-    assert all(38 <= v <= 62 for v in vals)
-    assert 44 <= sum(vals) / len(vals) <= 56
-    # Symmetric + self is neutral.
-    assert rs.gm_respect_seed(bos, NS(team_name=peers[0])) == \
-        rs.gm_respect_seed(NS(team_name=peers[0]), bos)
-    assert rs.gm_respect_seed(bos, bos) == 50
-
-
-def test_first_respect_bump_starts_from_seed_not_flat_50():
-    import reputation_system as rs
-    league = NS(rivalries=[])
-    a, b = NS(team_name="Boston Bruins"), NS(team_name="Montreal Canadiens")
-    seed = rs.gm_respect_seed(a, b)
-    assert seed != 50  # fixture pair must actually exercise the prior
-    assert rs._bump_gm_respect(league, a, b, +6) == seed + 6
-    assert rs.gm_gm_respect(league, a, b) == seed + 6
+# GM respect day-one variance is owned by v0.26.93 seed_gm_respect and
+# covered by test_v93_presser_hub_respect.TestGmRespectSeeding; the
+# v0.26.87 per-pair fallback it replaced is intentionally not restored.
 
 
 def test_day_one_condition_varies_inside_fresh_band():

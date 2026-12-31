@@ -161,7 +161,7 @@ class RecallPickerScreen(BaseScreen):
 
     def _render_context(self, healthy):
         from PySide6.QtWidgets import QGridLayout
-        from .base import (club_snapshot_rows, soul_hero, team_accent,
+        from .base import (soul_hero, team_accent,
                            top_player_rows, user_team as _ut)
         clear_layout(self._context_lay)
         accent = team_accent(self.game)
@@ -203,7 +203,6 @@ class RecallPickerScreen(BaseScreen):
             hurt = [(p, "unavailable")
                     for p in roster
                     if getattr(p, "is_injured", False)]
-            snap, _ = club_snapshot_rows(self.game)
             panels = [
                 ("Farm depth — first recalls",
                  top_player_rows(self.game, 12, pool="ahl_roster")),
@@ -213,14 +212,15 @@ class RecallPickerScreen(BaseScreen):
                  (next_rows + hurt)[:12] or [("Farm is empty", "")]),
                 ("NHL roster they would join",
                  top_player_rows(self.game, 12)),
-                ("Club snapshot", (snap + [
+                ("Roster state behind the depth", [
                     ("NHL roster", f"{len(roster)} players"),
                     ("AHL roster", f"{len(ahl)} players"),
                     ("Prospects", f"{len(prosp)} players"),
                     ("Dressable", f"{sk} skaters · {go} goalies"),
+                    ("Unavailable", f"{len(hurt)} on the NHL roster"),
                     ("Recall rule", "best-first, cap-checked"),
                     ("Emergency fillers", "last resort only"),
-                ])[:12]),
+                ]),
                 ("How recalls work", [
                     ("Shortfall", "screen flags it here"),
                     ("Candidates", "farm, best first"),
@@ -265,9 +265,13 @@ class RecallPickerScreen(BaseScreen):
                 "Prospects",
                 top_player_rows(self.game, 6, pool="prospects"),
                 accent), 1)
-            snap, _ = club_snapshot_rows(self.game)
             row.addWidget(self._dense_panel(
-                "Club snapshot", snap[:6], accent), 1)
+                "Roster state", [
+                    ("NHL roster", f"{len(roster)} players"),
+                    ("AHL roster", f"{len(ahl)} players"),
+                    ("Prospects", f"{len(prosp)} players"),
+                    ("Recall rule", "best-first, cap-checked"),
+                ], accent), 1)
             self._context_lay.addLayout(row)
 
     def refresh(self):
