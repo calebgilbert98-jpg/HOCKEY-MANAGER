@@ -3409,6 +3409,11 @@ def decay_rivalries(rivalries: list, years: int = 1) -> int:
     removed = 0
     for r in list(rivalries):
         try:
+            # Respect is not heat: decay_gm_respect drifts it toward
+            # its stature baseline.  Heat decay here took ~8/yr off
+            # every gm_respect record (and deleted low ones).
+            if str(r.get("kind", "")) == "gm_respect":
+                continue
             # Declared hate has a floor while the declaration stands;
             # regional hate never fully dies either.
             floor = int(r.get("declared_floor") or 0) if r.get("user_declared") \
@@ -6683,6 +6688,68 @@ def _bump_gm_respect(league: Any, team_a: Any, team_b: Any, delta: int) -> int:
         return int(r["intensity"])
     except Exception:
         return GM_RESPECT_NEUTRAL
+
+
+def seed_gm_respect(rivalries: list, teams: List[Any],
+                    seed: Any = None) -> int:
+    """Day-one varied GM respect for every pair of clubs.
+
+    Without this every pair read the neutral default (50/Cordial for
+    all 31 opponents on the GM Relationships screen).  Deterministic
+    per (career seed, pair of team names) via stable_seed -- same
+    career seed, same league, no global-stream draw.  Triangular
+    around 55 (neutral-positive): range ~27-83, most pairs wary-to-
+    cordial, a few cold, a few warm.  Existing records are never
+    overwritten, so calling this on a lived-in save is a no-op for
+    pairs that already have history.  Returns records created.
+    Never raises."""
+    try:
+        from rng_state import stable_seed
+    except Exception:
+        def stable_seed(*parts):
+            import hashlib
+            h = hashlib.sha256()
+            for part in parts:
+                h.update(str(part).encode("utf-8", "replace"))
+                h.update(b"\x1f")
+            return int.from_bytes(h.digest()[:8], "big")
+    try:
+        clubs = [t for t in (teams or [])
+                 if getattr(t, "team_name", None)]
+        nhl = [t for t in clubs
+               if getattr(t, "league_name", "")
+               == "National Hockey League"]
+        if nhl:
+            clubs = nhl
+        clubs = sorted(clubs, key=lambda t: str(t.team_name))
+        created = 0
+        for i, ta in enumerate(clubs):
+            for tb in clubs[i + 1:]:
+                pa, pb = gm_persona(ta), gm_persona(tb)
+                if rivalry_between(rivalries, pa, pb,
+                                   kind="gm_respect") is not None:
+                    continue
+                rng = random.Random(stable_seed(
+                    "gm-respect-seed", seed,
+                    str(ta.team_name), str(tb.team_name)))
+                offset = (rng.random() + rng.random() - 1.0) * 28.0
+                value = max(25, min(85, int(round(55.0 + offset))))
+                ka, kb = _ekey(pa), _ekey(pb)
+                if ka > kb:
+                    ka, kb = kb, ka
+                    pa, pb = pb, pa
+                rivalries.append({
+                    "a": ka, "b": kb,
+                    "a_name": _ename(pa), "b_name": _ename(pb),
+                    "kind": "gm_respect", "intensity": value,
+                    "origin": "seeded",
+                    "story": "Professional regard between two GMs.",
+                    "date": _now().isoformat(),
+                    "grudge": 0, "career_cost": 0})
+                created += 1
+        return created
+    except Exception:
+        return 0
 
 
 # ---------------------------------------------------------------------------

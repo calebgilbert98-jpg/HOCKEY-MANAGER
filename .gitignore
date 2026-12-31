@@ -28,6 +28,8 @@ env/
 
 # PyInstaller
 *.spec
+!puck_dynasty_native.spec
+!puck_dynasty_setup.spec
 *.manifest
 
 # IDE

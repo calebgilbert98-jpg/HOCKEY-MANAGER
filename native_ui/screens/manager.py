@@ -1329,6 +1329,13 @@ class ManagerScreen(BaseScreen):
         style_text(head, "gold", 14, 800)
         lay.addWidget(head)
         st = self._presser
+        if not st and self._presser_held_today():
+            done_lbl = QLabel("You've faced the press today — the "
+                              "next press conference is tomorrow.")
+            done_lbl.setWordWrap(True)
+            style_text(done_lbl, "muted", 13)
+            lay.addWidget(done_lbl)
+            return
         if not st:
             intro = QLabel("Hold a press conference and face the media. "
                            "Pick a focus:")
@@ -1630,8 +1637,35 @@ class ManagerScreen(BaseScreen):
             },
         ]
 
+    def _presser_held_today(self):
+        """One Manager-screen presser per day: press_history is
+        persisted in the save, so the guard survives reload.  (The
+        card was repeatable -- "Hold another" farmed +5 roster
+        morale per question, uncapped.)"""
+        career = self._career()
+        hist = safe_call(
+            lambda: list(getattr(career, "press_history", []) or []),
+            [], context='manager/_presser_held_today') or []
+        gm = self._gm()
+        cd = (safe_call(lambda: getattr(gm, "current_date", None),
+                        context='manager/_presser_held_today')
+              or safe_call(lambda: getattr(self.game, "current_date",
+                                           None),
+                           context='manager/_presser_held_today'))
+        iso = cd.isoformat() if cd is not None and hasattr(
+            cd, "isoformat") else ""
+        if not iso:
+            return False
+        return any(str(e.get("date", "")) == iso
+                   and str(e.get("type", "")).startswith("presser (")
+                   for e in hist if isinstance(e, dict))
+
     def _start_presser(self, focus):
         """Open a presser on a focus: pick questions, show the card."""
+        if self._presser_held_today():
+            self._presser = None
+            self.refresh()
+            return
         label = dict(self._PRESSER_FOCI).get(focus, focus)
         questions = self._presser_questions(focus)
         if not questions:
@@ -1645,7 +1679,7 @@ class ManagerScreen(BaseScreen):
             self._presser = {
                 "focus": focus, "focus_label": label,
                 "questions": questions, "index": 0, "answers": [],
-                "done": False, "summary": "",
+                "done": False, "summary": "", "morale_applied": 0,
             }
         self.refresh()
 
@@ -1666,7 +1700,10 @@ class ManagerScreen(BaseScreen):
             else "",
         })
         st["index"] = st.get("index", 0) + 1
-        self._apply_press_answers([ans], label, record=False)
+        st["morale_applied"] = st.get("morale_applied", 0) + \
+            self._apply_press_answers(
+                [ans], label, record=False,
+                morale_used=st.get("morale_applied", 0))
         if st["index"] >= len(st.get("questions") or []):
             self._finish_presser()
         else:
@@ -1685,6 +1722,8 @@ class ManagerScreen(BaseScreen):
             summary = self._presser_summary(answers, label)
             self._record_presser_history(label, summary)
         else:
+            # Nothing answered: no history entry, so wrapping up
+            # early doesn't burn the day's one presser.
             summary = "No questions answered — the presser ended quietly."
         st["done"] = True
         st["summary"] = summary
@@ -1716,15 +1755,18 @@ class ManagerScreen(BaseScreen):
         except Exception:
             pass
 
-    def _apply_press_answers(self, answers, kind, record=True):
+    def _apply_press_answers(self, answers, kind, record=True,
+                             morale_used=0):
         """Apply press-conference answer effects.
 
         Mirrors mainline ``_career_apply_press_answers``: roster morale,
         board confidence, fan sentiment, and (unless record=False) a
-        press_history entry. Returns the summary string.
+        press_history entry. Returns the morale delta applied; the
+        whole presser caps at +-3 total (``morale_used`` carries the
+        signed amount earlier questions already applied).
         """
         if not answers:
-            return ""
+            return 0
         team = self._user_team()
         gm = self._gm()
         cd = (safe_call(lambda: getattr(gm, "current_date", None), context='manager/_apply_press_answers')
@@ -1736,12 +1778,14 @@ class ManagerScreen(BaseScreen):
         total_board = sum(int(a.get("board_effect", 0) or 0)
                           for a in answers)
         total_fan = sum(int(a.get("fan_effect", 0) or 0) for a in answers)
-        if total_morale and team is not None:
+        _used = max(-3, min(3, morale_used or 0))
+        _delta = max(-3, min(3, _used + max(
+            -3, min(3, total_morale)))) - _used
+        if _delta and team is not None:
             for p in (getattr(team, "roster", []) or []):
                 try:
                     m = float(getattr(p, "morale", 70) or 70)
-                    p.morale = max(
-                        1.0, min(100.0, m + (5 if total_morale > 0 else -5)))
+                    p.morale = max(1.0, min(100.0, m + _delta))
                 except Exception:
                     pass
         if total_board:
@@ -1761,7 +1805,7 @@ class ManagerScreen(BaseScreen):
         summary = self._presser_summary(answers, kind)
         if record:
             self._record_presser_history(kind, summary)
-        return summary
+        return _delta if team is not None else 0
 
     # ------------------------------------------------------------------
     # Opposition report (scouting)

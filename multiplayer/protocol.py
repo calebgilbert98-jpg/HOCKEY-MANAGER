@@ -241,7 +241,9 @@ SUPPORTED_ACTIONS = {
     "claim_waivers",    # params: {team_id, player_id}
     "place_on_waivers", # params: {team_id, player_id} -- expose to the wire
                         # (2-day window, claimed at noon in priority order)
-    "buyout_player",    # params: {team_id, player_id}
+    "buyout_player",    # params: {team_id, player_id, message_id?,
+                       #          buyout?: bool} -- message shape is the
+                       #          one-shot inbox card (False = Keep)
     "extend_contract",  # params: {team_id, player_id, salary, years,
                         #          clause?: none|ntc|nmc|mntc, clause_teams?: int}
     "propose_trade",    # params: {team_id, partner_team_id, offer: {...}}
@@ -257,8 +259,10 @@ SUPPORTED_ACTIONS = {
     "offer_sheet",        # params: {team_id, player_id, aav, years}
     "request_save",       # params: {team_id} -- client asks host to save     # params: {team_id, focus, intensity}
     "practice_session", # params: {team_id, player_id, practice_type, intensity, duration, trainer_quality}
-    "team_talk",        # params: {team_id, tone, situation, speaker?}
-    "press_conference", # params: {team_id, stance, topic?}
+    "team_talk",        # params: {team_id, tone, situation, speaker?} or
+                       #          {option, message_id, opt_index} bundle
+    "press_conference", # params: {team_id, stance, topic?} or
+                       #          {answers, message_id, q_index, ans_index}
     "draft_pick",       # params: {team_id, player_id} (entry draft, on the clock)
     "return_to_junior", # params: {team_id, player_id}
     "fantasy_draft_pick",  # params: {team_id, clock_id, player_id}

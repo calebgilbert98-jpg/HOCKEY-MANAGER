@@ -431,28 +431,63 @@ class MultiplayerMixin:
         if decision not in ("accept", "decline"):
             return False, "Unknown decision."
         neg = tn.get_negotiation(self, neg_id)
-        if neg is None or not neg.is_open:
+        # Only an AI offer awaiting THIS side's answer is decidable:
+        # is_open alone let a club "accept" its own outgoing offer
+        # (awaiting_ai) and consume/expire it. Repeat/flip after a
+        # decision is spent via the status leaving awaiting_user.
+        if neg is None or getattr(neg, "status", "") != "awaiting_user" \
+                or getattr(neg, "direction", "") != "incoming":
             return False, "That offer is no longer on the table."
         partner = tn.find_team(self, neg.partner_team_name)
         if partner is None:
             return False, "The other club is gone."
-        # Ownership: the accepting team must hold the user side's assets.
+        # Ownership: the answering team must hold every user-side
+        # asset, picks included -- the old roster-only subset check
+        # was vacuous for picks-only / empty user sides, so any club
+        # could decline (or accept) another club's offer.
         try:
             user_objs, missing_u = tn.resolve_assets(self, neg.user_assets)
+            partner_objs, missing_p = tn.resolve_assets(
+                self, neg.partner_assets)
         except Exception:
-            user_objs, missing_u = [], ["?"]
-        if missing_u:
+            user_objs, partner_objs = [], []
+            missing_u, missing_p = ["?"], []
+        if missing_u or missing_p:
             return False, "An asset changed clubs -- the offer is stale."
-        try:
-            import trade_engine as _te
-            _roster_ids = {str(getattr(p, "id", ""))
-                           for p in (getattr(team, "roster", None) or [])}
-            _asset_ids = {str(getattr(a, "id", "")) for a in user_objs
-                          if not _te._is_pick(a)}
-            if not _asset_ids <= _roster_ids:
+        import trade_engine as _te
+
+        def _holds(_team, _objs):
+            _org_ids = {str(getattr(p, "id", ""))
+                        for _attr in ("roster", "ahl_roster",
+                                      "prospects")
+                        for p in (getattr(_team, _attr, None) or [])}
+            _pick_ids = {
+                str(getattr(pk, "id", ""))
+                for _picks in (getattr(_team, "draft_picks", None)
+                               or {}).values()
+                for pk in (_picks or [])}
+            return all(
+                str(getattr(a, "id", "")) in
+                (_pick_ids if _te._is_pick(a) else _org_ids)
+                for a in _objs)
+        if not _holds(team, user_objs) \
+                or not _holds(partner, partner_objs):
+            return False, "That offer wasn't made to your club."
+        if not user_objs:
+            # Nothing of the answering club's is in the deal, so asset
+            # ownership cannot authorize: the canonical trade_offer
+            # message in its inbox must name this negotiation.
+            _msgs = getattr(getattr(team, "inbox", None),
+                            "messages", None) or []
+            if not any(
+                    getattr(m, "action_type", None) == "trade_offer"
+                    and not getattr(m, "action_done", False)
+                    and str((getattr(m, "action_data", None) or {})
+                            .get("negotiation_id", "")) == neg_id
+                    for m in _msgs
+                    if isinstance(getattr(m, "action_data", None),
+                                  dict)):
                 return False, "That offer wasn't made to your club."
-        except Exception:
-            _log.debug("suppressed in _mp_answer_ai_offer", exc_info=True)
         if decision == "accept":
             try:
                 import trade_engine as te
@@ -478,7 +513,8 @@ class MultiplayerMixin:
             if _gm is not None:
                 _gm.user_team = _orig_gm_ut
         if decision == "decline":
-            return True, "Walked away from the offer."
+            return (True, "Walked away from the offer.") if ok else \
+                (False, "That offer is no longer on the table.")
         return (True, "Deal accepted.") if ok else \
             (False, "The deal fell through -- see your inbox.")
 
@@ -521,36 +557,55 @@ class MultiplayerMixin:
                       f"for 2 days.")
 
     def _mp_arbitration_walkaway(self, params, team, manager):
-        """Walk away from an arbitration award (48h) or accept it."""
+        """Walk away from an arbitration award (48h) or accept it.
+
+        One-shot, claim-before-effect (SP parity): the canonical
+        message in the acting club's inbox is the authorization and
+        names the player/award -- params player_id is never trusted,
+        so a replayed accept-then-walk flip, a duplicate copy, or a
+        forged message_id (which used to zero any player's salary on
+        "accept") spends and mutates nothing."""
         import rfa_system as _rfa
         walk_away = bool(params.get("walk_away", False))
         msg = self._mp_find_inbox_msg(team, params.get("message_id", ""))
-        data = (getattr(msg, "action_data", None) or {}) if msg else {}
-        pid = params.get("player_id") or data.get("player_id")
+        if msg is None \
+                or getattr(msg, "action_type", None) \
+                != "arbitration_walkaway" \
+                or getattr(msg, "action_done", False):
+            return False, "That arbitration decision was already made."
+        data = getattr(msg, "action_data", None) or {}
+        if not isinstance(data, dict):
+            data = {}
+        person = self._mp_team_player(team, data.get("player_id"))
+        if person is None:
+            return False, "That player isn't on your club."
+        try:
+            aav = int(data.get("award_aav", 0) or 0)
+            term = int(data.get("term_years", 1) or 1)
+        except (TypeError, ValueError):
+            return False, "That arbitration award is malformed."
+        if not walk_away and aav <= 0:
+            return False, "That arbitration award is malformed."
+        # Claim before any effect (persisted guard state first,
+        # duplicate copies retired with it).
+        if self._mp_claim_inbox_single(
+                team, params.get("message_id", ""),
+                "arbitration_walkaway") is None:
+            return False, "That arbitration decision was already made."
         if not walk_away:
             # Accept: sign at the awarded terms (mirrors the SP path,
             # which mutates the acting club's player, not user_team's).
-            try:
-                aav = int(data.get("award_aav", 0) or 0)
-                term = int(data.get("term_years", 1) or 1)
-                person = next(
-                    (p for p in (getattr(team, "roster", None) or [])
-                     if str(getattr(p, "id", "")) == str(pid)), None)
-                if person is not None:
-                    c = getattr(person, "contract", None)
-                    if c is not None:
-                        c.salary = aav
-                        c.years_remaining = term
-            except Exception:
-                _log.debug("suppressed in _mp_arbitration_walkaway", exc_info=True)
+            c = getattr(person, "contract", None)
+            if c is not None:
+                c.salary = aav
+                c.years_remaining = term
         with self._mp_swapped_user_team(team):
             try:
                 res = _rfa.apply_walk_away(
-                    self, self.league, team, pid, walk_away)
+                    self, self.league, team,
+                    getattr(person, "id", None), walk_away)
             except Exception as e:
                 return False, f"Arbitration decision failed: {e}"
-        if (res or {}).get("ok"):
-            self._mp_force_inbox_done(team, params.get("message_id", ""))
         return (True, "Walked away from the award." if walk_away else
                 "Award accepted.") if (res or {}).get("ok") else \
             (False, str((res or {}).get("reason", "decision failed")))
@@ -628,7 +683,19 @@ class MultiplayerMixin:
         one exception mirroring single-player: resolving the June
         buyout-window inbox message after July 1, where the message
         itself is the authorization (verified host-side against the
-        acting club's canonical inbox)."""
+        acting club's canonical inbox).
+
+        Inbox shape (message_id present) is one-shot per card,
+        claim-before-effect (SP parity): buyout=False is the Keep
+        decision and claims decided=False with no effect -- the old
+        handler had no Keep concept at all, so a client's Keep was
+        routed here and bought the player out, a duplicate copy
+        (decided only ever marked on the named copy, after the
+        effect) could stack a second dead-cap schedule, and an
+        action_done message whose decided lacked the player still
+        authorized. A presented message that does not claim never
+        falls through to the June window. No message_id is the
+        direct June-window verb (finances screen), not a decision."""
         player = self._mp_team_player(team, params.get("player_id", ""))
         if player is None:
             return False, "That player isn't on your club."
@@ -639,26 +706,28 @@ class MultiplayerMixin:
             season = int(getattr(league, "season_year", 2026) or 2026)
         except Exception:
             season = 2026
-        _authorized = False
-        _msg = None
         _mid = str(params.get("message_id", "") or "")
+        # Legacy clients routed Keep and Buy identically (no flag);
+        # absent flag keeps the old Buy meaning, explicit False is
+        # the Keep decision new clients send.
+        _buyout = params.get("buyout", True)
+        _buyout = True if _buyout is None else bool(_buyout)
         if _mid:
-            _msg = self._mp_find_inbox_msg(team, _mid)
-            _data = (getattr(_msg, "action_data", None) or {}) \
-                if _msg is not None else {}
-            _cards = _data.get("cards", []) or []
-            _decided = _data.get("decided", {}) or {}
-            if (getattr(_msg, "action_type", "") == "buyout_window"
-                    and any(str(c.get("player_id", ""))
-                            == str(getattr(player, "id", ""))
-                            for c in _cards if isinstance(c, dict))
-                    and str(getattr(player, "id", "")) not in _decided):
-                _authorized = True
-                try:
-                    season = int(_data.get("season_year") or season + 1)
-                except Exception:
-                    season = season + 1
-        if not _authorized:
+            _msg = self._mp_claim_inbox_card(
+                team, _mid, "buyout_window",
+                getattr(player, "id", None), _buyout)
+            if _msg is None:
+                return False, "That buyout decision was already made."
+            if not _buyout:
+                return True, f"Kept {player.full_name}."
+            _data = getattr(_msg, "action_data", None) or {}
+            try:
+                season = int(_data.get("season_year") or season + 1)
+            except Exception:
+                season = season + 1
+        elif not _buyout:
+            return False, "Keeping a player needs the buyout message."
+        else:
             try:
                 import transaction_windows as _tw_mp
                 _ok_win, _why_win = _tw_mp.check_window(
@@ -692,10 +761,6 @@ class MultiplayerMixin:
                 player.buyout_ban_until = _d + _dt_mp.timedelta(days=365)
         except Exception:
             _log.debug("suppressed in _mp_buyout_player", exc_info=True)
-        if _authorized and _msg is not None:
-            self._mp_mark_inbox_decision(
-                team, _mid, str(getattr(player, "id", "")), True,
-                done_key="cards")
         try:
             fa_pool = self.free_agents
             if fa_pool is None:
@@ -1477,6 +1542,116 @@ class MultiplayerMixin:
         except Exception:
             _log.debug("suppressed in _mp_force_inbox_done", exc_info=True)
 
+    # -- MP host inbox one-shot claims --------------------------------
+    # Mirror of the SP guards in game_manager (claim-before-effect on
+    # persisted action_done / action_data decided), scoped to the
+    # ACTING club's canonical inbox: on the host, user_team is the
+    # host's own club, so the SP helpers would read/retire the wrong
+    # inbox. The message is the authorization -- a decision with no
+    # live canonical message of the right type in the acting club's
+    # inbox spends nothing and mutates nothing, so a replayed or
+    # flipped wire action (accept-then-walk, qualify-then-non-tender,
+    # duplicate copies, double-clicks) cannot re-fire its effect.
+    def _mp_inbox_copies(self, team, message):
+        """Duplicate copies of this decision in the acting inbox."""
+        try:
+            msgs = list(getattr(getattr(team, "inbox", None),
+                                "messages", None) or [])
+        except Exception:
+            return []
+        key = self._inbox_identity(message)
+        return [m for m in msgs
+                if m is not message
+                and self._inbox_identity(m) == key]
+
+    def _mp_claim_inbox_single(self, team, message_id, action_type):
+        """Claim a single-decision message before any effect runs.
+
+        Returns the claimed message (action_done persisted + duplicate
+        copies retired), or None when there is no such live message
+        in the acting club's inbox or it was already decided."""
+        msg = self._mp_find_inbox_msg(team, message_id)
+        if msg is None \
+                or getattr(msg, "action_type", None) != action_type \
+                or getattr(msg, "action_done", False):
+            return None
+        msg.action_done = True
+        for copy_msg in self._mp_inbox_copies(team, msg):
+            try:
+                copy_msg.action_done = True
+            except Exception:
+                _log.debug("suppressed in _mp_claim_inbox_single",
+                           exc_info=True)
+        return msg
+
+    def _mp_claim_inbox_card(self, team, message_id, action_type, key,
+                             value, items_key="cards",
+                             id_key="player_id"):
+        """Claim one card of a multi-card decision before any effect.
+
+        Team-scoped mirror of GameManager._claim_inbox_card: returns
+        the claimed message, or None when the message is missing /
+        wrong type / done, the card is already decided, or the id is
+        not one the message actually named. decided is recorded and
+        synced to duplicate copies before the caller runs its effect,
+        so a crash/reload mid-effect cannot re-arm the card."""
+        msg = self._mp_find_inbox_msg(team, message_id)
+        if msg is None \
+                or getattr(msg, "action_type", None) != action_type \
+                or getattr(msg, "action_done", False):
+            return None
+        data = getattr(msg, "action_data", None) or {}
+        if not isinstance(data, dict):
+            return None
+        items = data.get(items_key) or []
+        offered = {str(c.get(id_key)) for c in items
+                   if isinstance(c, dict)}
+        if items_key in data and str(key) not in offered:
+            return None
+        decided = data.get("decided") or {}
+        if not isinstance(decided, dict):
+            decided = {}
+        if str(key) in decided:
+            return None
+        decided[str(key)] = value
+        data["decided"] = decided
+        msg.action_data = data
+        if items and len(decided) >= len(items):
+            msg.action_done = True
+        for copy_msg in self._mp_inbox_copies(team, msg):
+            try:
+                cdata = getattr(copy_msg, "action_data", None) or {}
+                if not isinstance(cdata, dict):
+                    continue
+                cdecided = cdata.get("decided") or {}
+                if not isinstance(cdecided, dict):
+                    cdecided = {}
+                cdecided.setdefault(str(key), value)
+                cdata["decided"] = cdecided
+                copy_msg.action_data = cdata
+                citems = cdata.get(items_key) or []
+                if citems and len(cdecided) >= len(citems):
+                    copy_msg.action_done = True
+            except Exception:
+                _log.debug("suppressed in _mp_claim_inbox_card",
+                           exc_info=True)
+        return msg
+
+    def _mp_inbox_decision_spent(self, team, message_id, action_type):
+        """True when a named message exists but is already spent (or
+        is not this decision at all). For decisions that must NOT be
+        claimed before their effect (offer-sheet match: a cap-refused
+        match deliberately leaves the choice open, SP parity) -- the
+        primitive's pending-message search is the one-shot there, and
+        this only stops a spent named copy from reaching a duplicate
+        that a sync divergence left pending."""
+        if not str(message_id or ""):
+            return False
+        msg = self._mp_find_inbox_msg(team, message_id)
+        return msg is not None and (
+            getattr(msg, "action_type", None) != action_type
+            or bool(getattr(msg, "action_done", False)))
+
     def _mp_hire_staff(self, params, team, manager):
         """Hire staff: mirrors sign_free_agent_staff() but against the
         client's club. Resolves all three market sources (free agents,
@@ -1599,31 +1774,6 @@ class MultiplayerMixin:
         from position_utils import is_goalie as _shared_is_goalie
         return _shared_is_goalie(player)
 
-    def _mp_mark_inbox_decision(self, team, message_id, key, value,
-                                done_key=None):
-        """Record one inbox decision on the team's canonical message:
-        decided[key] = value; action_done when every card is decided.
-        Returns the message or None."""
-        try:
-            inbox = getattr(team, "inbox", None)
-            msgs = getattr(inbox, "messages", None) or []
-            msg = next((m for m in msgs
-                        if str(getattr(m, "id", "")) == str(message_id)),
-                       None)
-            if msg is None:
-                return None
-            data = getattr(msg, "action_data", None) or {}
-            decided = data.get("decided", {}) or {}
-            decided[str(key)] = value
-            data["decided"] = decided
-            msg.action_data = data
-            cards = data.get(done_key or "cards", []) or []
-            if cards and len(decided) >= len(cards):
-                msg.action_done = True
-            return msg
-        except Exception:
-            return None
-
     def _mp_offer_sheet(self, params, team, manager):
         """Present an offer sheet to an RFA: mirrors the offer-sheet UI's
         _present_offer_sheet flow against the canonical state. The host
@@ -1742,17 +1892,27 @@ class MultiplayerMixin:
         return True, f"He's yours! {label} goes to {original_team.team_name}."
 
     def _mp_offer_sheet_match(self, params, team, manager):
-        """Match an offer sheet or take the pick compensation."""
+        """Match an offer sheet or take the pick compensation.
+
+        Not claimed before the effect (a cap-refused match leaves the
+        choice open, SP parity); the primitive's pending-message
+        search + copy retirement is the one-shot. A spent named copy
+        is still refused up front so it cannot reach a duplicate a
+        sync divergence left pending, and the player id comes from
+        the canonical message, not params."""
         import rfa_system as _rfa
         match = bool(params.get("match", False))
+        if self._mp_inbox_decision_spent(
+                team, params.get("message_id", ""), "offer_sheet_match"):
+            return False, "That offer-sheet decision was already made."
         with self._mp_swapped_user_team(team):
             try:
                 res = _rfa.apply_offer_sheet_match(
                     self, self.league,
-                    (params.get("player_id")
-                     or (getattr(self._mp_find_inbox_msg(
-                         team, params.get("message_id", "")), "action_data",
-                         None) or {}).get("player_id")),
+                    ((getattr(self._mp_find_inbox_msg(
+                        team, params.get("message_id", "")), "action_data",
+                        None) or {}).get("player_id")
+                     or params.get("player_id")),
                     match)
             except Exception as e:
                 return False, f"Offer-sheet decision failed: {e}"
@@ -1763,17 +1923,25 @@ class MultiplayerMixin:
             (False, str((res or {}).get("reason", "decision failed")))
 
     def _mp_offer_sheet_trade_alt(self, params, team, manager):
-        """Accept the sign-and-trade package or take the picks."""
+        """Accept the sign-and-trade package or take the picks.
+
+        Same one-shot shape as _mp_offer_sheet_match: primitive
+        pending-message search, spent named copy refused up front,
+        player id from the canonical message."""
         import rfa_system as _rfa
         accept = bool(params.get("accept", False))
+        if self._mp_inbox_decision_spent(
+                team, params.get("message_id", ""),
+                "offer_sheet_trade_alt"):
+            return False, "That trade-alternative decision was already made."
         with self._mp_swapped_user_team(team):
             try:
                 res = _rfa.apply_offer_sheet_trade_alt(
                     self, self.league,
-                    (params.get("player_id")
-                     or (getattr(self._mp_find_inbox_msg(
-                         team, params.get("message_id", "")), "action_data",
-                         None) or {}).get("player_id")),
+                    ((getattr(self._mp_find_inbox_msg(
+                        team, params.get("message_id", "")), "action_data",
+                        None) or {}).get("player_id")
+                     or params.get("player_id")),
                     accept)
             except Exception as e:
                 return False, f"Trade-alternative decision failed: {e}"
@@ -2013,42 +2181,88 @@ class MultiplayerMixin:
                         if isinstance(a, dict)][:8]
             _kind = str(params.get("kind", "presser") or "presser")[:24]
             _mark_answered = None
-            # Host-verifiable one-shot: when the message is in the
-            # acting club's canonical inbox, the HOST copy of the
-            # answer supplies the effects and the question can be
-            # answered once. Unverifiable (legacy/local bundle) falls
-            # through to clamped effects + the daily cap below.
+            _presser_used = [None]  # host presser morale already applied
+            # Host-verifiable one-shot: a presented message_id is the
+            # inbox decision -- the HOST copy of the answer supplies
+            # the effects, the question is answered once, and the
+            # claim syncs to duplicate copies. A forged/spent/skipped
+            # message (or a duplicate a sync divergence left pending)
+            # is refused, never fallen through to params effects.
+            # Answers with no message at all keep the legacy clamped
+            # + daily-cap verb shape.
             _mid = str(params.get("message_id", "") or "")
-            if _mid and params.get("q_index") is not None:
+            if _mid:
+                if params.get("q_index") is None:
+                    return False, "Malformed presser answer."
                 _msg = self._mp_find_inbox_msg(team, _mid)
-                if _msg is not None:
-                    _data = getattr(_msg, "action_data", None) or {}
-                    _qs = _data.get("presser") or _data.get("questions") \
-                        or []
-                    _ans_key = ("presser_answered"
-                                if _data.get("presser") else "answered")
-                    _answered = _data.get(_ans_key) or []
-                    try:
-                        _qi = int(params.get("q_index"))
-                        _ai = int(params.get("ans_index", 0))
-                    except (TypeError, ValueError):
-                        return False, "Malformed presser answer."
-                    if not (0 <= _qi < len(_qs)):
-                        return False, "That presser question is gone."
-                    if _qi < len(_answered) and _answered[_qi]:
-                        return False, "Already answered."
-                    _host_answers = (_qs[_qi] or {}).get("answers") or []
-                    if not (0 <= _ai < len(_host_answers)):
-                        return False, "Malformed presser answer."
-                    _answers = [_host_answers[_ai]]
-                    def _mark_answered(_data=_data, _msg=_msg,
-                                       _answered=_answered, _qi=_qi,
-                                       _qs=_qs, _ans_key=_ans_key):
-                        while len(_answered) < len(_qs):
-                            _answered.append(False)
-                        _answered[_qi] = True
-                        _data[_ans_key] = _answered
-                        _msg.action_data = _data
+                if _msg is None \
+                        or getattr(_msg, "action_done", False):
+                    return False, "Already answered."
+                _data = getattr(_msg, "action_data", None) or {}
+                if not isinstance(_data, dict) \
+                        or _data.get("presser_skipped"):
+                    return False, "Already answered."
+                _qs = _data.get("presser") or _data.get("questions") \
+                    or []
+                _ans_key = ("presser_answered"
+                            if _data.get("presser") else "answered")
+                _answered = _data.get(_ans_key) or []
+                try:
+                    _qi = int(params.get("q_index"))
+                    _ai = int(params.get("ans_index", 0))
+                except (TypeError, ValueError):
+                    return False, "Malformed presser answer."
+                if not (0 <= _qi < len(_qs)):
+                    return False, "That presser question is gone."
+                _copies = self._mp_inbox_copies(team, _msg)
+                def _copy_spent(_copy):
+                    _cdata = getattr(_copy, "action_data", None) or {}
+                    if not isinstance(_cdata, dict):
+                        return False
+                    if _cdata.get("presser_skipped"):
+                        return True
+                    _cans = _cdata.get(_ans_key) or []
+                    return _qi < len(_cans) and bool(_cans[_qi])
+                if (_qi < len(_answered) and _answered[_qi]) \
+                        or any(_copy_spent(c) for c in _copies):
+                    return False, "Already answered."
+                _host_answers = (_qs[_qi] or {}).get("answers") or []
+                if not (0 <= _ai < len(_host_answers)):
+                    return False, "Malformed presser answer."
+                _answers = [_host_answers[_ai]]
+                _presser_used[0] = \
+                    _data.get("presser_morale_applied", 0) or 0
+                def _mark_answered(_data=_data, _msg=_msg,
+                                   _answered=_answered, _qi=_qi,
+                                   _qs=_qs, _ans_key=_ans_key,
+                                   _copies=_copies):
+                    while len(_answered) < len(_qs):
+                        _answered.append(False)
+                    _answered[_qi] = True
+                    _data[_ans_key] = _answered
+                    _msg.action_data = _data
+                    _all = len(_answered) >= len(_qs) \
+                        and all(_answered)
+                    if _ans_key == "answered" and _all:
+                        _msg.action_done = True
+                    for _copy in _copies:
+                        try:
+                            _cdata = getattr(_copy, "action_data",
+                                             None) or {}
+                            if not isinstance(_cdata, dict):
+                                continue
+                            _cans = list(_cdata.get(_ans_key) or [])
+                            while len(_cans) < len(_qs):
+                                _cans.append(False)
+                            _cans[_qi] = True
+                            _cdata[_ans_key] = _cans
+                            _copy.action_data = _cdata
+                            if _ans_key == "answered" and _all:
+                                _copy.action_done = True
+                        except Exception:
+                            _log.debug(
+                                "suppressed in _mp_press_conference",
+                                exc_info=True)
             def _clamp_effect(a, k):
                 try:
                     return max(-2, min(2, int(a.get(k, 0) or 0)))
@@ -2056,7 +2270,13 @@ class MultiplayerMixin:
                     return 0
             _tm = sum(_clamp_effect(a, "morale_effect") for a in _answers)
             _tf = sum(_clamp_effect(a, "fan_effect") for a in _answers)
-            _morale_delta = 5 if _tm > 0 else (-5 if _tm < 0 else 0)
+            # Same scale as SP: answers are +-1 each and the whole
+            # presser caps at +-3 total (was flat +-5 per question).
+            _morale_delta = max(-3, min(3, _tm))
+            if _presser_used[0] is not None:
+                _used = max(-3, min(3, _presser_used[0]))
+                _morale_delta = max(-3, min(3, _used + _morale_delta)) \
+                    - _used
             _ok_budget, _morale_delta, _fan_delta = \
                 self._mp_press_budget_spend(
                     team, morale_delta=_morale_delta,
@@ -2065,6 +2285,12 @@ class MultiplayerMixin:
                 return False, "The press has had enough for today."
             if _mark_answered is not None:
                 _mark_answered()
+                try:
+                    _msg.action_data["presser_morale_applied"] = \
+                        (_presser_used[0] or 0) + _morale_delta
+                except Exception:
+                    _log.debug("suppressed in _mp_press_conference",
+                               exc_info=True)
             try:
                 if _morale_delta:
                     for p in (getattr(team, "roster", None) or []):
@@ -2537,18 +2763,34 @@ class MultiplayerMixin:
         return True, f"{player.full_name} returned to junior."
 
     def _mp_rfa_qualify(self, params, team, manager):
-        """Extend or decline a qualifying offer for one RFA."""
+        """Extend or decline a qualifying offer for one RFA.
+
+        One-shot per card, claim-before-effect (SP parity): the
+        canonical message is the authorization, so qualify/non-tender
+        flips, repeat July-mechanics rolls through a duplicate copy,
+        unnamed players and forged message_ids spend/mutate nothing.
+        The player is resolved on the acting club first and his
+        canonical id passed on -- the wire carries player_id as a
+        string while Player.id is an int and the primitive compares
+        with ==, so the old handler always failed player_not_found
+        yet still recorded decided/action_done, silently bricking
+        the decision (buttons retired, QO never extended)."""
         import rfa_system as _rfa
-        pid = str(params.get("player_id", "") or "")
         qualify = bool(params.get("qualify", False))
+        person = self._mp_team_player(team, params.get("player_id", ""))
+        if person is None:
+            return False, "That player isn't on your club."
+        if self._mp_claim_inbox_card(
+                team, params.get("message_id", ""), "rfa_qualifying",
+                getattr(person, "id", None), qualify) is None:
+            return False, "That qualifying decision was already made."
         with self._mp_swapped_user_team(team):
             try:
                 res = _rfa.apply_qualifying_decision(
-                    self, self.league, team, pid, qualify)
+                    self, self.league, team,
+                    getattr(person, "id", None), qualify)
             except Exception as e:
                 return False, f"Qualifying decision failed: {e}"
-        self._mp_mark_inbox_decision(team, params.get("message_id", ""),
-                                     pid, qualify)
         ok = bool((res or {}).get("ok", True))
         return (True, "Qualifying offer extended." if qualify else
                 "Player non-tendered.") if ok else \
@@ -3266,38 +3508,59 @@ class MultiplayerMixin:
         self._ui_notify("mp_snapshot_failed", message)
 
     def _mp_staff_renew(self, params, team, manager):
-        """Re-sign an expired staffer (years 1/2/3) or let him walk."""
+        """Re-sign an expired staffer (years 1/2/3) or let him walk.
+
+        One-shot per offer, claim-before-effect (SP parity): the
+        canonical staff_renewal message in the acting club's inbox is
+        the authorization. The old handler never read it -- a forged
+        or absent message_id executed against any pending offer,
+        years=99 walked the staffer while reporting "re-signed", an
+        unnamed staffer polluted decided and could mark the message
+        done, and a flip through a duplicate copy rewrote the
+        recorded decision after the effect."""
         import staff_renewals as _sr
         sid = str(params.get("staff_id", "") or "")
         years = params.get("years", None)
-        try:
-            years = int(years) if years is not None else None
-        except (TypeError, ValueError):
-            years = None
+        if years is not None:
+            if isinstance(years, bool):
+                return False, "Renewal term must be 1, 2 or 3 years."
+            try:
+                years = int(years)
+            except (TypeError, ValueError):
+                return False, "Renewal term must be 1, 2 or 3 years."
+            if years not in (1, 2, 3):
+                return False, "Renewal term must be 1, 2 or 3 years."
         # Ownership: the staffer must belong to the acting club.
-        try:
-            _ids = {str(getattr(s, "id", ""))
-                    for s in (getattr(team, "staff", None) or [])}
-            if sid not in _ids:
-                return False, "That staffer isn't on your club."
-        except Exception:
-            _log.debug("suppressed in _mp_staff_renew", exc_info=True)
+        staffer = next(
+            (s for s in (getattr(team, "staff", None) or [])
+             if str(getattr(s, "id", "")) == sid), None)
+        if staffer is None:
+            return False, "That staffer isn't on your club."
+        # Claim before any effect (decided persisted + duplicate
+        # copies synced/retired with it).
+        if self._mp_claim_inbox_card(
+                team, params.get("message_id", ""), "staff_renewal",
+                sid, years, items_key="offers",
+                id_key="staff_id") is None:
+            return False, "That renewal decision was already made."
         try:
             ok, lines = _sr.apply_renewal_decision(
                 self.league, sid, years)
         except Exception as e:
             return False, f"Renewal failed: {e}"
-        self._mp_mark_inbox_decision(team, params.get("message_id", ""),
-                                     sid, years, done_key="offers")
+        if not ok:
+            return False, "Renewal failed."
         for _ln in lines or []:
             try:
                 _emo = "✍️ " if years else "🚶 "
                 self.add_news(_emo + str(_ln))
             except Exception:
                 _log.debug("suppressed in _mp_staff_renew", exc_info=True)
-        return (True, "Staffer re-signed." if years else
-                "Staffer walks to the pool.") if ok else \
-            (False, "Renewal failed.")
+        # An over-budget re-sign walks instead (staff_market bind in
+        # the primitive); report what actually happened.
+        _stayed = staffer in (getattr(team, "staff", None) or [])
+        return (True, "Staffer re-signed." if _stayed else
+                "Staffer walks to the pool.")
 
     def _mp_start_practice_plan(self, params, team, manager):
         """Start a multi-day practice plan: mirrors the practice view's
@@ -3356,7 +3619,15 @@ class MultiplayerMixin:
 
         Two shapes: tone-based {tone, situation, speaker, ...} (dressing
         room whiteboard) and option-based {option: {...}, context: {...}}
-        (manager-hub / inbox bundle talks via mc.apply_team_talk)."""
+        (manager-hub / inbox bundle talks via mc.apply_team_talk).
+
+        An option talk carrying a message_id is the inbox bundle
+        decision: one-shot, claim-before-effect against the acting
+        club's canonical bundle (talk_chosen persisted + synced to
+        duplicate copies, option/context read from the host copy).
+        A presented message that is missing/spent/unnamed never
+        falls through to the manager-hub verb shape; option without
+        a message is that verb (clamped + speech-fatigue bounded)."""
         # Option-based branch (manager hub + inbox bundle).
         if isinstance(params.get("option"), dict):
             try:
@@ -3365,6 +3636,46 @@ class MultiplayerMixin:
                 return False, "Dressing room isn't available."
             _opt = dict(params.get("option") or {})
             _ctx = dict(params.get("talk_context") or {})
+            _mid = str(params.get("message_id", "") or "")
+            if _mid:
+                _msg = self._mp_find_inbox_msg(team, _mid)
+                _data = getattr(_msg, "action_data", None) or {}
+                if _msg is None or not isinstance(_data, dict) \
+                        or getattr(_msg, "action_done", False):
+                    return False, "That team talk was already given."
+                _talks = _data.get("talk_options") or []
+                try:
+                    _oi = int(params.get("opt_index"))
+                except (TypeError, ValueError):
+                    return False, "Malformed team talk."
+                if not 0 <= _oi < len(_talks) \
+                        or not isinstance(_talks[_oi], dict):
+                    return False, "That team talk is gone."
+                _copies = self._mp_inbox_copies(team, _msg)
+                if _data.get("talk_chosen") is not None or any(
+                        (getattr(c, "action_data", None) or {}).get(
+                            "talk_chosen") is not None
+                        for c in _copies
+                        if isinstance(getattr(c, "action_data", None),
+                                      dict)):
+                    return False, "That team talk was already given."
+                # Claim before any effect, duplicates with it; the
+                # host copy supplies the option and context.
+                _data["talk_chosen"] = _oi
+                _msg.action_data = _data
+                for _copy in _copies:
+                    try:
+                        _cdata = getattr(_copy, "action_data",
+                                         None) or {}
+                        if isinstance(_cdata, dict) \
+                                and _cdata.get("talk_chosen") is None:
+                            _cdata["talk_chosen"] = _oi
+                            _copy.action_data = _cdata
+                    except Exception:
+                        _log.debug("suppressed in _mp_team_talk",
+                                   exc_info=True)
+                _opt = dict(_talks[_oi])
+                _ctx = dict(_data.get("talk_context") or {})
             # Sanity bounds: the option rides from the client's snapshot;
             # clamp to the ranges the SP UI can produce.
             try:

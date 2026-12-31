@@ -5307,16 +5307,41 @@ class Team:
             else:
                 self.losses += 1
 
-    def initialize_draft_picks(self, years: List[int]):
-        """Initialize standard draft picks for specified years."""
+    def initialize_draft_picks(self, years: List[int],
+                               existing_identities=None):
+        """Create this club's own picks for ``years`` where missing.
+
+        A pick's identity is (year, round, original_team) and exactly
+        one copy exists league-wide. Creation is keyed on that
+        identity, NOT on "this club holds no pick in that round":
+        the old round-presence check resurrected every traded-away
+        pick (fresh uuid, clean provenance) the next time
+        initialize_all_draft_picks ran mid-career -- lottery, draft
+        night and rollover all call it -- so the seller and the
+        buyer both held the same pick until restore dedupe dropped
+        one (82 duplicates in the seed-20261229 rollover save, and
+        first-holder-wins dropped the buyer's legit copy in 44).
+
+        ``existing_identities`` is the league-wide identity set
+        (League.initialize_all_draft_picks builds and updates it).
+        Without it only this club's own list is consulted, which is
+        safe only for a brand-new club (expansion) whose picks
+        cannot exist anywhere yet.
+        """
+        if existing_identities is None:
+            existing_identities = {
+                (int(getattr(p, "year", yr) or yr),
+                 int(getattr(p, "round", 0) or 0),
+                 getattr(p, "original_team", None))
+                for yr, rows in (self.draft_picks or {}).items()
+                for p in (rows or [])}
         for year in years:
+            year = int(year)
             if year not in self.draft_picks:
                 self.draft_picks[year] = []
-                
-            # Add standard 7 rounds of picks if they don't exist
-            existing_rounds = {pick.round for pick in self.draft_picks[year]}
             for round_num in range(1, 8):  # Rounds 1-7
-                if round_num not in existing_rounds:
+                ident = (year, round_num, self.team_name)
+                if ident not in existing_identities:
                     pick = DraftPick(
                         year=year,
                         round=round_num,
@@ -5324,6 +5349,7 @@ class Team:
                         current_team=self.team_name
                     )
                     self.draft_picks[year].append(pick)
+                    existing_identities.add(ident)
 
     def get_picks_for_year(self, year: int) -> List[DraftPick]:
         """Get all draft picks owned by this team for a specific year."""
@@ -9771,9 +9797,31 @@ class League:
         # (up to four 1sts, walking forward through the signing club's
         # own upcoming picks) reach as far as picks exist.
         future_years = [self.season_year + 1 + i for i in range(7)]
-        
+
+        # League-wide pick identities, so a pick traded to another
+        # club is never re-created for its original club (see
+        # Team.initialize_draft_picks). Picks may be DraftPick
+        # objects or plain dicts (restored saves), and year keys
+        # may be strings after a JSON round-trip.
+        existing = set()
         for team in self.teams:
-            team.initialize_draft_picks(future_years)
+            for yr, rows in (getattr(team, "draft_picks", None)
+                             or {}).items():
+                for p in rows or []:
+                    if isinstance(p, dict):
+                        py, pr, po = (p.get("year", yr), p.get("round"),
+                                      p.get("original_team"))
+                    else:
+                        py = getattr(p, "year", yr)
+                        pr = getattr(p, "round", None)
+                        po = getattr(p, "original_team", None)
+                    try:
+                        existing.add((int(py), int(pr), po))
+                    except (TypeError, ValueError):
+                        continue
+        for team in self.teams:
+            team.initialize_draft_picks(future_years,
+                                        existing_identities=existing)
 
     # Protection zones for conditional 1st-rounders (real NHL usage).
     PROTECTION_ZONES = {"top-3": 3, "top-10": 10, "lottery": 16}

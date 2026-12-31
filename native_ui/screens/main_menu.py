@@ -343,6 +343,25 @@ class MainMenuScreen(BaseScreen):
                       "on this machine.")
         style_text(note, "faint", 12)
         foot.addWidget(note)
+        # Launcher surface (updates / patch notes / community).
+        # Footer-only addition: approved hero + strip untouched.
+        launcher = QPushButton("⟳  Updates & Community")
+        launcher.setObjectName("menu-launcher-btn")
+        launcher.setCursor(Qt.PointingHandCursor)
+        launcher.setAccessibleName("Updates and Community")
+        launcher.setToolTip("Update status, patch notes and "
+                            "community pages")
+        launcher.setStyleSheet(
+            "QPushButton#menu-launcher-btn { background:#1d3f7d;"
+            "color:#b9d4fa; border:1px solid #3d7bff;"
+            "border-radius:8px; padding:6px 14px; font-size:13px;"
+            "font-weight:800; }"
+            "QPushButton#menu-launcher-btn:hover {"
+            "background:#3d7bff; color:#ffffff; }")
+        launcher.clicked.connect(
+            lambda _c=False: self.main_window.show_screen("launcher"))
+        self._launcher_btn = launcher
+        foot.addWidget(launcher)
         return foot
 
     # ----------------------------------------------------------- refresh

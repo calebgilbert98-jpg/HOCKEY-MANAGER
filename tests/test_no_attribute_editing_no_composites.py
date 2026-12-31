@@ -125,7 +125,7 @@ def test_save_fingerprint_binds_attributes():
                "staff": [{"id": 9, "coaching": 70}]}]},
           "free_agents": []}
     sd["integrity"] = sl._pool_fingerprint(sd)
-    assert sd["integrity"]["version"] == 3
+    assert sd["integrity"]["version"] == 4  # v4 binds draft picks
     assert sl.validate_save_data(sd)[0] is True
     for mutate in (
             lambda d: d["league"]["teams"][0]["roster"][0]

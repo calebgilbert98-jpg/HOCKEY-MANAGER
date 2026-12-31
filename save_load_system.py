@@ -820,14 +820,61 @@ def _fp_row_digest(row):
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
-def _pool_fingerprint(save_data):
-    """Fingerprint v3: v2 pool binding + per-row authored-field digest.
+def _pick_fp_entries(save_data):
+    """Canonical draft-pick inventory entries for fingerprint v4.
 
-    v2 hashed only ``team:bucket:player_id`` + meta, so editing a
-    decoded save's attributes/potential/salary was invisible. v3
-    entries are ``team:bucket:player_id:rowdigest`` (staff rows
-    included). v1/v2 saves still verify against their own version
-    and are re-stamped v3 on their next save.
+    One entry per pick copy: holder + identity (year/round/original
+    team) + current team + pick id + protection/condition/trade
+    provenance. Derived slot fields (overall_pick/projected_overall)
+    are excluded -- they move with standings and are not authored.
+    Picks may be DraftPick objects or plain dicts and year keys may
+    be strings after a JSON round-trip; both forms canonicalize
+    identically so save-time and verify-time digests agree.
+    """
+    entries = []
+    league = (save_data or {}).get('league') or {}
+    for team in league.get('teams') or []:
+        if not isinstance(team, dict):
+            continue
+        holder = team.get('team_name')
+        dp = team.get('draft_picks') or {}
+        if not isinstance(dp, dict):
+            continue
+        for yr, rows in dp.items():
+            for pick in rows or []:
+                def _f(k, d=None, _p=pick):
+                    return (_p.get(k, d) if isinstance(_p, dict)
+                            else getattr(_p, k, d))
+                try:
+                    py = int(_f('year', yr))
+                except (TypeError, ValueError):
+                    py = _f('year', yr)
+                try:
+                    pr = int(_f('round'))
+                except (TypeError, ValueError):
+                    pr = _f('round')
+                entries.append(
+                    f"{holder}:pick:{py}:{pr}:"
+                    f"{_f('original_team')}:{_f('current_team')}:"
+                    f"{_f('id')}:{_f('protection', '') or ''}:"
+                    f"{bool(_f('is_conditional', False))}:"
+                    f"{_f('condition', '') or ''}:"
+                    f"{_f('traded_from', '') or ''}")
+    return entries
+
+
+def _pool_fingerprint(save_data, _bind_picks=True):
+    """Fingerprint v4: v3 pool binding + draft-pick inventory.
+
+    v3 bound player/staff authored fields but never picks, so an
+    edited save could duplicate a 1st-rounder onto five clubs and
+    validate clean (restore dedupe was the only guard). v4 adds one
+    entry per pick copy (see _pick_fp_entries) and a draft_picks
+    count. v1/v2/v3 saves still verify against their own version
+    (see _pool_fingerprint_v3) and are re-stamped v4 on next save;
+    pre-fix saves carrying duplicate picks therefore still load
+    (restore dedupe repairs them loudly) instead of failing
+    integrity.
     """
     counts, entries = {}, []
     league = (save_data or {}).get('league') or {}
@@ -858,14 +905,25 @@ def _pool_fingerprint(save_data):
             counts[_bucket] = len(_rows)
             entries += [f"{_bucket}:{r.get('id')}:{_fp_row_digest(r)}"
                         for r in _rows if isinstance(r, dict)]
+    if _bind_picks:
+        _picks = _pick_fp_entries(save_data)
+        counts['draft_picks'] = len(_picks)
+        entries += _picks
     counts['teams'] = len(league.get('teams') or [])
     meta = (f"user_team={(save_data or {}).get('user_team')}\n"
             f"current_date={(save_data or {}).get('current_date')}\n"
             f"season_year={league.get('season_year')}\n")
     digest = hashlib.sha256(
         (meta + '\n'.join(sorted(entries))).encode()).hexdigest()
-    return {'version': 3, 'counts': counts, 'pool_sha256': digest,
+    return {'version': 4 if _bind_picks else 3, 'counts': counts,
+            'pool_sha256': digest,
             'rng_sha256': _rng_fingerprint(save_data)}
+
+
+def _pool_fingerprint_v3(save_data):
+    """Legacy v3 fingerprint (no pick binding), kept so v3 saves
+    still verify; they are re-stamped v4 on their next save."""
+    return _pool_fingerprint(save_data, _bind_picks=False)
 
 
 def _pool_fingerprint_v2(save_data):
@@ -1020,10 +1078,11 @@ def validate_save_data(save_data):
         errors.append('integrity block is not a dict')
     else:
         # Each save verifies against its own fingerprint version
-        # (v3 binds attributes/contracts; v2/v1 legacy) and is
-        # re-stamped v3 on its next save.
+        # (v4 also binds draft picks; v3 attributes/contracts;
+        # v2/v1 legacy) and is re-stamped v4 on its next save.
         _ver = integrity.get('version')
-        expected = (_pool_fingerprint(save_data) if _ver == 3
+        expected = (_pool_fingerprint(save_data) if _ver == 4
+                    else _pool_fingerprint_v3(save_data) if _ver == 3
                     else _pool_fingerprint_v2(save_data) if _ver == 2
                     else _pool_fingerprint_v1(save_data))
         if integrity.get('pool_sha256') != expected['pool_sha256'] or \
@@ -4434,36 +4493,89 @@ class GameSaveManager:
 
             # Draft-pick uniqueness: one pick per (year, round,
             # original team) exists in the world, held by exactly one
-            # club. The pool fingerprint never bound picks, so an
-            # edited/corrupt save could duplicate a 1st-rounder onto
-            # five clubs and every copy would draft/trade. First
-            # holder wins; duplicates drop loudly.
+            # club. Generation no longer resurrects traded picks
+            # (Team.initialize_draft_picks is identity-keyed), but
+            # pre-fix and edited/corrupt saves can still carry
+            # duplicates, so restore dedupes -- by PROVENANCE, not
+            # team order. First-holder-wins dropped the buyer's
+            # legit traded copy whenever the seller preceded the
+            # buyer in the teams list (44 of 82 in the seed-20261229
+            # rollover save), silently reverting the pick to the
+            # seller. Keeper ranking: a copy with trade provenance
+            # (traded_from set / held away from its original club)
+            # beats a clean own-club copy (the resurrected shape);
+            # ties keep the first holder. Drops are reported with
+            # count AND identities -- never silent.
             try:
-                _seen_picks = set()
-                _dropped_picks = 0
+                def _pf(_pick, _k, _d=None):
+                    return (_pick.get(_k, _d)
+                            if isinstance(_pick, dict)
+                            else getattr(_pick, _k, _d))
+
+                def _pick_rank(_holder, _pick):
+                    # Trade provenance is strongest; then the copy
+                    # whose stated owner is its holder (an edited
+                    # copy planted on another club still names the
+                    # original owner and loses); then held-away.
+                    _orig = _pf(_pick, 'original_team')
+                    return (1 if _pf(_pick, 'traded_from') else 0,
+                            1 if _pf(_pick, 'current_team') == _holder
+                            else 0,
+                            1 if _holder != _orig else 0)
+
+                # Pass 1: rank every copy (each list occurrence --
+                # a shared object sitting in two clubs' lists is
+                # two copies) and greedily accept best-first while
+                # its identity and pick id are still unclaimed.
+                _entries = []  # (rank, seq, holder, year_key, pick)
+                _seq = 0
+                for _t in league.teams:
+                    _dp = getattr(_t, 'draft_picks', None)
+                    if not isinstance(_dp, dict):
+                        continue
+                    for _yr, _rows in _dp.items():
+                        for _pick in _rows or []:
+                            _entries.append((
+                                _pick_rank(_t.team_name, _pick), _seq,
+                                _t.team_name, _yr, _pick))
+                            _seq += 1
+                _accepted = set()
+                _claimed_idents, _claimed_ids = set(), set()
+                for _rank, _seq, _holder, _yr, _pick in sorted(
+                        _entries, key=lambda e: (e[0], -e[1]),
+                        reverse=True):
+                    _ident = (_pf(_pick, 'year', _yr),
+                              _pf(_pick, 'round'),
+                              _pf(_pick, 'original_team'))
+                    _pid = _pf(_pick, 'id')
+                    if _ident in _claimed_idents or (
+                            _pid and _pid in _claimed_ids):
+                        continue
+                    _claimed_idents.add(_ident)
+                    if _pid:
+                        _claimed_ids.add(_pid)
+                    _accepted.add(_seq)
+                # Pass 2: drop every non-accepted copy, loudly.
+                _dropped = []
+                _seq = 0
                 for _t in league.teams:
                     _dp = getattr(_t, 'draft_picks', None)
                     if not isinstance(_dp, dict):
                         continue
                     for _yr in list(_dp.keys()):
-                        _rows = _dp.get(_yr) or []
                         _keep = []
-                        for _pick in _rows:
-                            def _pf(_k, _d=None, _p=_pick):
-                                return (_p.get(_k, _d)
-                                        if isinstance(_p, dict)
-                                        else getattr(_p, _k, _d))
-                            _ident = (_pf('year', _yr), _pf('round'),
-                                      _pf('original_team'))
-                            _pid = _pf('id')
-                            if _ident in _seen_picks or (
-                                    _pid and ('id', _pid)
-                                    in _seen_picks):
-                                _dropped_picks += 1
+                        for _pick in _dp.get(_yr) or []:
+                            _this_seq = _seq
+                            _seq += 1
+                            if _this_seq not in _accepted:
+                                _ident = (_pf(_pick, 'year', _yr),
+                                          _pf(_pick, 'round'),
+                                          _pf(_pick, 'original_team'))
+                                _dropped.append(
+                                    f"{_ident[0]} R{_ident[1]} "
+                                    f"{_ident[2]} (held by "
+                                    f"{_t.team_name})")
                                 continue
-                            _seen_picks.add(_ident)
-                            if _pid:
-                                _seen_picks.add(('id', _pid))
                             # Holder is truth for current owner.
                             try:
                                 if isinstance(_pick, dict):
@@ -4474,11 +4586,12 @@ class GameSaveManager:
                                 pass
                             _keep.append(_pick)
                         _dp[_yr] = _keep
-                if _dropped_picks:
+                if _dropped:
                     self._note_restore_warning(
-                        f"dropped {_dropped_picks} duplicate draft "
+                        f"dropped {len(_dropped)} duplicate draft "
                         f"pick(s) on restore (one pick per year/round/"
-                        f"original team)")
+                        f"original team; traded copy kept over clean "
+                        f"own-club copy): " + "; ".join(_dropped))
             except Exception as _dpe:
                 print(f"draft-pick dedupe skipped: {_dpe}")
 

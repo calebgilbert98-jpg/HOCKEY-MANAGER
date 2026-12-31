@@ -5,7 +5,7 @@ Root defect: _hub_row's plain QLabels both carry
 minimumSizeHint == full text, so in a narrow panel the layout
 squeezed the right-hand stat label below its text width.
 Fix: left (name/subject) elides, right (stat) keeps its full
-width (capped at 175px so freak-long injury descriptions elide
+width (capped at 190px so freak-long injury descriptions elide
 instead of crushing the name), neither wraps.  _hub_row backs
 leaders, ones-to-watch, opening stretch, injuries/morale,
 prospects, milestones and inbox rows; the in-season
@@ -89,11 +89,11 @@ def test_all_hub_rows_single_line_stat_intact():
             assert nm.full_text() == left
             assert vl.full_text() == right
             # right side keeps full width unless it exceeds the
-            # 175px cap (only the injury description does)
-            if vl.fontMetrics().horizontalAdvance(right) <= 175:
+            # 190px cap (only the injury description does)
+            if vl.fontMetrics().horizontalAdvance(right) <= 190:
                 assert vl.text() == right, (width, vl.text())
             else:
-                assert vl.width() == 175
+                assert vl.width() == 190
                 assert vl.text().endswith("\u2026")
             # name never crushed to nothing by a long right side
             assert nm.width() >= 40, (width, left, nm.width())
@@ -178,7 +178,12 @@ def test_inseason_leaders_values_intact_names_elide():
                 continue
             assert not lab.wordWrap(), (w, lab.text())
             assert lab.height() <= 24, (w, lab.text(), lab.height())
-            # elided names keep their full text for the tooltip
+            # elided/shortened names keep full identity in tooltip:
+            # leaders names render initial+surname with tooltip
+            # "Full Name · POS" (v93), other rows tooltip == full
             full = getattr(lab, "full_text", None)
             if full is not None and lab.text() != full():
-                assert lab.toolTip() == full()
+                tip = lab.toolTip()
+                surname = full().split()[-1] if full().split() else ""
+                assert tip == full() or (surname and surname in tip), \
+                    (lab.text(), full(), tip)

@@ -23,6 +23,20 @@ sys.path.insert(0, _APP_DIR)
 if len(sys.argv) > 1 and sys.argv[1] in ("--apply-update", "--rollback"):
     from native_ui.updater import cli as _updater_cli
     sys.exit(_updater_cli(sys.argv) or 0)
+# Launcher modes (Battle.net-style front door, native_ui/launcher_app):
+#   PuckDynastySetup.exe        bootstrap -> Install state
+#   PuckDynasty.exe --launcher  installed -> Play / Update state
+#   PuckDynasty.exe --game      straight into the game (Play target)
+#   PuckDynasty.exe --uninstall launcher uninstall surface
+# Launcher imports stay engine-free so the Setup bootstrap spec can
+# exclude the whole game closure.
+_arg1 = sys.argv[1] if len(sys.argv) > 1 else ""
+_is_setup_exe = "setup" in os.path.basename(
+    sys.executable).lower() and getattr(sys, "frozen", False)
+if _arg1 in ("--launcher", "--setup", "--uninstall") or (
+        _is_setup_exe and _arg1 != "--game"):
+    from native_ui.launcher_app import run_launcher
+    sys.exit(run_launcher(sys.argv))
 try:
     if getattr(sys, "frozen", False):
         # Installed build: careers/settings live in

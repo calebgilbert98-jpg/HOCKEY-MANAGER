@@ -4,6 +4,8 @@ Steam-style native application shell. Hosts the hub dashboard and all
 game screens as Qt widgets. No browser, no HTTP -- direct Python calls
 into the game logic.
 """
+import copy
+import json
 import logging
 import sys
 import os
@@ -14,14 +16,16 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QStackedWidget, QScrollArea, QFrame, QGridLayout,
     QSizePolicy, QComboBox, QToolButton, QMenu, QDialog,
-    QListWidget, QListWidgetItem,
+    QListWidget, QListWidgetItem, QColorDialog, QLineEdit, QCheckBox,
+    QInputDialog,
 )
 from PySide6.QtCore import (
     Qt, QTimer, Signal, Slot, QSettings, QCoreApplication,
     QEventLoop, QEvent)
-from PySide6.QtGui import QAction, QFont, QShortcut, QKeySequence
+from PySide6.QtGui import QAction, QColor, QFont, QShortcut, QKeySequence
 
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
+from native_ui import hub_theme as _hub_theme
 from native_ui.dialogs import modal as _modal
 from native_ui.screens.base import clear_layout, left_click
 
@@ -219,12 +223,74 @@ HUB_WIDGET_GROUPS = {
     "panels": (("next","Next Game"),("stand","Division"),
         ("lead","Leaders / Ones to Watch"),("form","Opening Stretch / Recent Form"),
         ("inj","Injuries & Morale"),("prosp","Top Prospects"),
-        ("mile","Milestones & Iconic Games"),("inbox","Inbox — Recent")),
+        ("mile","Milestones & Iconic Games"),("inbox","Inbox — Recent"),
+        # Phase 2 opt-in panels (Caleb 2026-12-30): real-data
+        # builders in native_ui/hub_widgets_data.py, grouped in
+        # Customize under Front Office / Team / League / Yours.
+        # Bare-bones default below is unchanged.
+        ("cap_expiring","Cap & Expiring Contracts"),
+        ("trade_watch","Trade Watch"),
+        ("draft_picks","Draft Picks Owned"),
+        ("key_dates","Key Dates"),
+        ("goalie_tandem","Goalie Tandem"),
+        ("special_teams","Special Teams"),
+        ("injury_timeline","Injury Return Timeline"),
+        ("line_performance","Line Performance"),
+        ("morale_chemistry","Morale & Chemistry"),
+        ("league_leaders","League Leaders"),
+        ("playoff_race","Playoff Race"),
+        ("around_league","Around the League"),
+        ("rival_watch","Rival Watch"),
+        ("pinned_players","Pinned Players"),
+        ("prospect_watch","Prospect Watch"),
+        ("milestone_watch","Milestone Watch"),
+        ("trophy_case","Trophy Case"),
+        ("headlines","Headlines")),
 }
 HUB_DEFAULT_VISIBLE = {
     "tiles": ("roster","inbox","schedule","stats"),
     "strip": ("record","points","streak","cap"),
     "panels": ("next","stand","lead","inbox"),
+}
+# Phase 2 panel catalogue: key -> (Customize category, header,
+# click screen, description).  Builders live in hub_widgets_data.
+HUB_EXTRA_PANELS = {
+    "cap_expiring": ("Front Office", "CAP & EXPIRING", "contracts",
+                     "Cap space and contracts running out"),
+    "trade_watch": ("Front Office", "TRADE WATCH", "trades",
+                    "Offers, deadline and trade block"),
+    "draft_picks": ("Front Office", "DRAFT PICKS OWNED", "draft",
+                    "Picks your club holds, by year"),
+    "key_dates": ("Front Office", "KEY DATES", "calendar",
+                  "Countdown to deadline, draft, free agency"),
+    "goalie_tandem": ("Team", "GOALIE TANDEM", "stats",
+                      "Your goalies' form and workload"),
+    "special_teams": ("Team", "SPECIAL TEAMS", "stats",
+                      "Power play and penalty kill trend"),
+    "injury_timeline": ("Team", "INJURY RETURNS", "morale",
+                        "Who is out and when they are back"),
+    "line_performance": ("Team", "LINE PERFORMANCE", "lines",
+                         "Best and worst units by results"),
+    "morale_chemistry": ("Team", "MORALE & CHEMISTRY", "morale",
+                         "Dressing-room mood at a glance"),
+    "league_leaders": ("League", "LEAGUE LEADERS", "stats",
+                       "Scoring and goaltending leaders"),
+    "playoff_race": ("League", "PLAYOFF RACE", "standings",
+                     "Wildcard cut line and chasers"),
+    "around_league": ("League", "AROUND THE LEAGUE", "schedule",
+                      "Latest results across the league"),
+    "rival_watch": ("League", "RIVAL WATCH", "standings",
+                    "Track a rival club you choose"),
+    "pinned_players": ("Yours", "PINNED PLAYERS", "roster",
+                       "Players you pin, always on the hub"),
+    "prospect_watch": ("Yours", "PROSPECT WATCH", "development",
+                       "Prospects pushing for a call-up"),
+    "milestone_watch": ("Yours", "MILESTONE WATCH", "history",
+                        "Round numbers within reach"),
+    "trophy_case": ("Yours", "TROPHY CASE", "history",
+                    "Franchise honours and banners"),
+    "headlines": ("Yours", "HEADLINES", "news",
+                  "Latest stories from around the league"),
 }
 
 
@@ -269,7 +335,10 @@ class _HubElideLabel(QLabel):
         return self._full
 
     def _apply(self):
-        w = self.width()
+        # Contents rect, not widget width: padding/margins eat into
+        # the text area and eliding to the full width clipped the
+        # last glyphs.
+        w = self.contentsRect().width()
         if w <= 0 or self.fontMetrics().horizontalAdvance(
                 self._full) <= w:
             super().setText(self._full)
@@ -280,6 +349,14 @@ class _HubElideLabel(QLabel):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._apply()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # Stylesheet font-size lands after construction (style_text);
+        # without this the label kept text elided for the old font
+        # until the next resize.
+        if event.type() in (QEvent.StyleChange, QEvent.FontChange):
+            self._apply()
 
 
 def _inbox_messages(game, gm, team=None):
@@ -849,14 +926,20 @@ class HubPage(QWidget):
     def _team_colors(self, team_name):
         """Return (primary, deep, soft, wash, glow) from real team data."""
         primary = HUB_POP["gold"]
+        secondary = None
         try:
             from team_identity_system import NHLTeamIdentity
             ident = NHLTeamIdentity()
             tc = ident.get_team_colors(team_name or '')
             if tc and self._hex_rgb(getattr(tc, 'primary', '')):
                 primary = tc.primary
+            if tc and self._hex_rgb(getattr(tc, 'secondary', '')):
+                secondary = tc.secondary
         except Exception:
             _log.debug("suppressed in _team_colors", exc_info=True)
+        # Remembered for the My Team hub preset.
+        self._hub_team_primary = primary
+        self._hub_team_secondary = secondary
         deep = self._mix_hex(primary, TOKENS["black"], 0.45)
         soft = self._mix_hex(primary, TOKENS["panel"], 0.55)
         wash = self._rgba(primary, 0.10)
@@ -868,6 +951,10 @@ class HubPage(QWidget):
         super().__init__(parent)
         self._main = main_window
         self.setObjectName("hub-page")
+        # QWidget subclass: without this the #hub-page background
+        # (theme background role) never paints and the dark app
+        # backdrop shows through light themes.
+        self.setAttribute(Qt.WA_StyledBackground, True)
         self._ticker_items = []
         self._ticker_pos = 0
         # Refresh perf: per-refresh memo (continue blockers, tier
@@ -890,6 +977,39 @@ class HubPage(QWidget):
         self._hub_sizes = self._load_widget_sizes()
         self._hub_edit = False
         self._hub_drag = None
+        # Hub colour autonomy (Phase 1): theme + per-widget paint
+        # overrides + widget config live in QSettings (global,
+        # MP-safe -- never in the save file).  Untouched = Dynasty
+        # Navy default, pixel-faithful to the approved hub.
+        self._hub_theme = _hub_theme.default_theme()
+        self._hub_theme_preset = "dynasty_navy"
+        self._hub_paint = {}
+        self._hub_widget_config = {}
+        self._hub_ctx = None
+        self._hub_team_primary = None
+        self._hub_team_secondary = None
+        try:
+            _st = QSettings("Puck Dynasty", "Hub")
+            self._hub_theme = _hub_theme.load_current_theme(_st)
+            self._hub_theme_preset = str(
+                _st.value("hub_theme/preset", "dynasty_navy")
+                or "dynasty_navy")
+            _raw = _st.value("hub_theme/paint_overrides", "")
+            if _raw:
+                _parsed = json.loads(str(_raw))
+                if isinstance(_parsed, dict):
+                    self._hub_paint = {
+                        str(k): {str(a): str(b) for a, b in v.items()
+                                 if _hub_theme.normalize_hex(str(b))}
+                        for k, v in _parsed.items()
+                        if isinstance(v, dict)}
+            _raw_cfg = _st.value("hub_theme/widget_config", "")
+            if _raw_cfg:
+                _parsed_cfg = json.loads(str(_raw_cfg))
+                if isinstance(_parsed_cfg, dict):
+                    self._hub_widget_config = _parsed_cfg
+        except Exception:
+            _log.debug("suppressed hub theme load", exc_info=True)
         self._panel_user_hidden = {
             k for k, _l in HUB_WIDGET_GROUPS["panels"]
             if k not in self._hub_visible["panels"]}
@@ -1063,7 +1183,7 @@ class HubPage(QWidget):
             ("stats", "TEAM STATS", "\U0001f4ca", "stats"),
         ]
         for i, (key, label, icon, screen) in enumerate(primary):
-            tile = self._make_nav_tile(label, icon, screen, big=True)
+            tile = self._make_nav_tile(label, icon, screen, big=True, key=key)
             tile_grid.addWidget(tile, 0, i)
             self._nav_tiles[key] = tile
         # inbox badge
@@ -1093,7 +1213,7 @@ class HubPage(QWidget):
         ]
         for i, (key, label, icon, sub, screen) in enumerate(secondary):
             tile = self._make_nav_tile(label, icon, screen, big=False,
-                                       sub=sub)
+                                       sub=sub, key=key)
             more_grid.addWidget(tile, 1, i % 4)
             self._nav_tiles[key] = tile
         # ---- secondary tiles row 2: mainline feature ports ----
@@ -1107,7 +1227,7 @@ class HubPage(QWidget):
         ]
         for i, (key, label, icon, sub, screen) in enumerate(secondary2):
             tile = self._make_nav_tile(label, icon, screen, big=False,
-                                       sub=sub)
+                                       sub=sub, key=key)
             more_grid.addWidget(tile, 2, i % 4)
             self._nav_tiles[key] = tile
         self._relayout_tiles()
@@ -1141,47 +1261,59 @@ class HubPage(QWidget):
         panels = QGridLayout()
         panels.setSpacing(6)
         self._panels_grid = panels
-        self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule")
+        self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule", key="next")
         self.panel_next.setMinimumHeight(116)
         # No AlignTop here: aligned widgets overflow their grid cell
         # when taller than the row (Atlantic panel overlapped the
         # INJURIES panel and its last rows were cut in footage).
         panels.addWidget(self.panel_next, 0, 0)
-        self.panel_stand = self._make_panel("DIVISION", click_screen="standings")
+        self.panel_stand = self._make_panel("DIVISION", click_screen="standings", key="stand")
         # Head + header + 8 rows at 17px + margins; below this the
         # grid compresses rows into each other.
         self.panel_stand.setMinimumHeight(170)
         panels.addWidget(self.panel_stand, 0, 1)
-        self.panel_lead = self._make_panel("TEAM LEADERS", click_screen="stats")
+        self.panel_lead = self._make_panel("TEAM LEADERS", click_screen="stats", key="lead")
         panels.addWidget(self.panel_lead, 0, 2, Qt.AlignTop)
-        self.panel_form = self._make_panel("RECENT FORM", click_screen="schedule")
+        self.panel_form = self._make_panel("RECENT FORM", click_screen="schedule", key="form")
         panels.addWidget(self.panel_form, 0, 3, Qt.AlignTop)
         # Batch D: the 7 HTML panels the native hub was missing
         # SCHEDULE panel merged away (lane B): Next Game + Opening
         # Stretch/Recent Form already carry the fixtures; a third
         # schedule list was pure duplication.  Widget kept (hidden)
         # so references/customize state stay stable.
-        self.panel_sched = self._make_panel("SCHEDULE", click_screen="schedule")
+        self.panel_sched = self._make_panel("SCHEDULE", click_screen="schedule", key="sched")
         self.panel_sched._hub_auto_hidden = True
         panels.addWidget(self.panel_sched, 1, 0)
         self.panel_inj = self._make_panel(
-            "INJURIES & MORALE", click_screen="morale")
+            "INJURIES & MORALE", click_screen="morale", key="inj")
         panels.addWidget(self.panel_inj, 1, 1)
         # Morale folds into the injuries panel (same destination);
         # widget kept hidden for reference stability.
-        self.panel_morale = self._make_panel("MORALE", click_screen="morale")
+        self.panel_morale = self._make_panel("MORALE", click_screen="morale", key="morale")
         self.panel_morale._hub_auto_hidden = True
         panels.addWidget(self.panel_morale, 1, 2)
-        self.panel_prosp = self._make_panel("TOP PROSPECTS", click_screen="development")
+        self.panel_prosp = self._make_panel("TOP PROSPECTS", click_screen="development", key="prosp")
         panels.addWidget(self.panel_prosp, 1, 3)
         self.panel_mile = self._make_panel(
-            "MILESTONES & ICONIC GAMES", click_screen="history")
+            "MILESTONES & ICONIC GAMES", click_screen="history",
+            key="mile")
         panels.addWidget(self.panel_mile, 2, 0)
-        self.panel_iconic = self._make_panel("ICONIC GAMES", click_screen="history")
+        self.panel_iconic = self._make_panel("ICONIC GAMES", click_screen="history", key="iconic")
         self.panel_iconic._hub_auto_hidden = True
         panels.addWidget(self.panel_iconic, 2, 1)
-        self.panel_inbox = self._make_panel("INBOX \u2014 RECENT", click_screen="inbox")
+        self.panel_inbox = self._make_panel("INBOX \u2014 RECENT", click_screen="inbox", key="inbox")
         panels.addWidget(self.panel_inbox, 2, 2)
+        # Phase 2 opt-in panels: created hidden, shown only when
+        # the player adds them in Customize (default unchanged).
+        self._extra_panels = {}
+        for _k, (_cat, _head, _screen, _desc) in \
+                HUB_EXTRA_PANELS.items():
+            _panel = self._make_panel(_head, click_screen=_screen,
+                                      key=_k)
+            _panel.hide()
+            setattr(self, "panel_" + _k, _panel)
+            self._extra_panels[_k] = _panel
+            panels.addWidget(_panel, 3, 0)
         panels.setColumnStretch(0, 11)
         panels.setColumnStretch(1, 16)
         panels.setColumnStretch(2, 13)
@@ -1263,59 +1395,283 @@ class HubPage(QWidget):
 
         self._apply_base_styles()
 
+    # ---------- hub theme (Phase 1 colour autonomy) ----------
+    def _roles(self):
+        return self._hub_theme["roles"]
+
+    def _extras(self):
+        return self._hub_theme["extras"]
+
+    def _tok(self, name):
+        """Theme-aware text token for hub fills.  Default theme
+        extras carry the exact TOKENS values, so the approved
+        hub renders identically; light themes get dark text."""
+        if self is None or not hasattr(self, "_hub_theme"):
+            return TOKENS.get(name, TOKENS["muted"])
+        ex = self._extras()
+        mapping = {
+            "text": ex.get("text"), "text_strong": ex.get("text_strong"),
+            "text_soft": ex.get("text"), "muted": ex.get("muted"),
+            "muted2": ex.get("muted"), "faint": ex.get("faint"),
+        }
+        return mapping.get(name) or TOKENS.get(name, TOKENS["muted"])
+
+    def _is_default_theme(self):
+        return self._roles() == _hub_theme.default_theme()["roles"]
+
+    def _paint_override(self, group, key):
+        return self._hub_paint.get("%s:%s" % (group, key), {})
+
+    def _save_paint(self):
+        try:
+            st = QSettings("Puck Dynasty", "Hub")
+            st.setValue("hub_theme/paint_overrides",
+                        json.dumps(self._hub_paint))
+            st.sync()
+        except Exception:
+            _log.debug("suppressed paint save", exc_info=True)
+
+    def _save_widget_config(self):
+        try:
+            st = QSettings("Puck Dynasty", "Hub")
+            st.setValue("hub_theme/widget_config",
+                        json.dumps(self._hub_widget_config))
+            st.sync()
+        except Exception:
+            _log.debug("suppressed widget config save", exc_info=True)
+
+    def _apply_hub_theme(self, theme, preset=None, save=False):
+        """Apply a theme to the live hub (preview or commit).
+        Per-widget paint overrides are NOT stomped."""
+        theme, warnings = _hub_theme.ensure_contrast(theme)
+        _prev_text = self._extras().get("text", "#ffffff")
+        self._hub_theme = theme
+        if preset is not None:
+            self._hub_theme_preset = preset
+        self._apply_base_styles()
+        self._restyle_hub_widgets()
+        if getattr(self, "_hub_team_primary", None):
+            try:
+                self._refresh_apply_theming(
+                    self._hub_team_primary, None, None)
+            except Exception:
+                _log.debug("suppressed hero retheme", exc_info=True)
+        # Panel rows carry inline text colours from fill time;
+        # if the old text would be unreadable on the new theme
+        # (dark<->light flip), refill from live data.
+        if (getattr(self, "_hub_ctx", None)
+                and not getattr(self, "_refreshing", False)
+                and _hub_theme.contrast_ratio(
+                    _prev_text, theme["extras"]["surface"]) < 4.5):
+            try:
+                self.refresh(self._hub_ctx[0])
+            except Exception:
+                _log.debug("suppressed theme refill", exc_info=True)
+        if save:
+            try:
+                st = QSettings("Puck Dynasty", "Hub")
+                _hub_theme.save_current_theme(st, theme)
+                st.setValue("hub_theme/preset",
+                            self._hub_theme_preset)
+                st.sync()
+            except Exception:
+                _log.debug("suppressed theme save", exc_info=True)
+        return warnings
+
+    def _restyle_hub_widgets(self):
+        for key, tile in getattr(self, "_nav_tiles", {}).items():
+            self._style_nav_tile(tile, key)
+        for key, cell in getattr(self, "_strip", {}).items():
+            self._style_strip_cell(cell, key)
+        for key, _label, attr in self._PANEL_DEFS:
+            panel = getattr(self, attr, None)
+            if panel is not None:
+                self._style_panel(panel, key)
+        for panel in (getattr(self, "panel_sched", None),
+                      getattr(self, "panel_morale", None),
+                      getattr(self, "panel_iconic", None)):
+            if panel is not None:
+                self._style_panel(panel, getattr(
+                    panel, "_hub_key", "next"))
+
+    def _border_for(self, hue):
+        # Default theme: legacy hue border exactly.  Custom
+        # themes: accent role visibly drives borders.
+        if self._is_default_theme():
+            return hue
+        return _hub_theme.mix(hue, self._roles()["accent"], 0.35)
+
+    def _tint(self, hue, alpha, over=None):
+        """Gradient stop colour: legacy rgba on the default theme
+        (pixel-faithful), opaque mix on custom themes so light
+        themes don't blend into the dark app backdrop."""
+        if self._is_default_theme():
+            return _hub_rgba(hue, alpha)
+        base = over or self._roles()["background"]
+        return _hub_theme.mix(base, hue, alpha)
+
+    def _style_nav_tile(self, frame, key):
+        roles = self._roles()
+        ov = self._paint_override("tiles", key)
+        hue = ov.get("body") or roles["tiles"]
+        frame._hue = hue
+        frame.setStyleSheet(
+            "#hub-nav-tile { background: qlineargradient("
+            "x1:0, y1:0, x2:1, y2:1, stop:0 %s, stop:1 %s);"
+            " border: 2px solid %s;"
+            " border-radius: 10px; }"
+            % (self._tint(hue, 0.88), self._tint(hue, 0.52),
+               _hub_rgba(self._border_for(hue), 0.95)))
+        fg = _hub_theme.best_text_on(hue)
+        if getattr(frame, "_label", None) is not None:
+            big = getattr(frame, "_big", True)
+            frame._label.setStyleSheet(
+                "font-size: %dpx; font-weight: 900; color: %s;"
+                " background: transparent;"
+                % (16 if big else 12.5, fg))
+        if getattr(frame, "_sub", None) is not None:
+            sub_fg = ("rgba(255,255,255,0.74)" if fg == "#ffffff"
+                      else "rgba(17,17,17,0.72)")
+            style_text(frame._sub, None, 12, None,
+                       extra="color: %s; background: transparent;"
+                       % sub_fg)
+        if getattr(frame, "_icon", None) is not None:
+            big = getattr(frame, "_big", True)
+            chip = ov.get("header") or hue
+            if self._is_default_theme() and not ov:
+                ic_fg, ic_border = "#a9c6ff", "rgba(169,198,255,0.75)"
+            else:
+                ic_fg = _hub_theme.best_text_on(chip)
+                ic_border = _hub_rgba(
+                    self._border_for(chip), 0.85)
+            frame._icon.setStyleSheet(
+                "font-size: %dpx; color: %s;"
+                " background: %s;"
+                " border: 1px solid %s;"
+                " border-radius: 7px;"
+                % (17 if big else 14, ic_fg,
+                   _hub_rgba(chip, 0.55), ic_border))
+
+    def _style_strip_cell(self, cell, key):
+        roles = self._roles()
+        ov = self._paint_override("strip", key)
+        hue = ov.get("body") or roles["strip"]
+        cell._hue = hue
+        if getattr(cell, "_lab", None) is not None:
+            lab_fg = ov.get("header") or hue
+            # Label sits on the tinted cell; keep it readable.
+            if _hub_theme.contrast_ratio(
+                    lab_fg, self._extras()["surface"]) < 3.0:
+                lab_fg = self._extras()["text"]
+            cell._lab.setStyleSheet(
+                "font-size: 10px; font-weight: 800;"
+                " letter-spacing: 1px;"
+                " color: %s; background: transparent;" % lab_fg)
+        cell.setStyleSheet(
+            "#hub-strip-cell { background: qlineargradient("
+            "x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:1 %s);"
+            " border: 2px solid %s;"
+            " border-radius: 6px; padding: 4px 10px; }"
+            % (self._tint(hue, 0.36, self._extras()["surface"]),
+               self._tint(hue, 0.15, self._extras()["surface"]),
+               _hub_rgba(self._border_for(hue), 0.80)))
+
+    def _style_panel_head(self, panel, key=None):
+        roles = self._roles()
+        ov = self._paint_override("panels", key) if key else {}
+        head_hue = ov.get("header") or roles["headers"]
+        panel._head_hue = head_hue
+        head_fg = (_hub_theme.best_text_on(head_hue) if ov.get("header")
+                   else roles["header_text"])
+        panel._head.setStyleSheet(
+            "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
+            " color: %s; background: %s; padding: 6px 12px;"
+            " border-bottom: 2px solid %s;"
+            % (head_fg,
+               self._tint(head_hue, 0.88, self._extras()["surface"]),
+               _hub_rgba(self._border_for(head_hue), 0.95)))
+
+    def _style_panel(self, panel, key):
+        roles = self._roles()
+        ov = self._paint_override("panels", key)
+        hue = ov.get("body") or roles["panel"]
+        panel._hue = hue
+        panel._hub_key = key
+        self._style_panel_head(panel, key)
+        panel.setStyleSheet(
+            "#hub-panel { background: qlineargradient("
+            "x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:1 %s);"
+            " border: 2px solid %s; border-radius: 6px; }"
+            % (self._tint(hue, 0.20, self._extras()["surface"]),
+               self._extras()["surface"],
+               _hub_rgba(self._border_for(hue), 0.64)))
+
     # ---------- widget factories ----------
     def _apply_base_styles(self):
+        _r = self._roles(); _x = self._extras()
+        _accent = _r["accent"]
+        _on_accent = _hub_theme.best_text_on(_accent)
+        # Default theme: _on_accent is white, legacy used #16181d
+        # on the light-blue accent; keep that exact pairing.
+        if self._is_default_theme():
+            _on_accent = "#16181d"
+        _light_bg = _hub_theme.best_text_on(
+            _r["background"]) == "#111111"
+        _pill_bg = ("rgba(0,0,0,0.06)" if _light_bg
+                    else "rgba(255,255,255,0.08)")
+        _pill_border = ("rgba(0,0,0,0.18)" if _light_bg
+                        else "rgba(255,255,255,0.14)")
         self.setStyleSheet(f"""
-            #hub-page {{ background: {HUB_SURFACE["bg"]}; }}
+            #hub-page {{ background: {_r["background"]}; }}
             #hub-eyebrow {{
                 font-size: 12px; font-weight: 800; letter-spacing: 3px;
-                color: {HUB_POP["gold"]};
+                color: {_accent};
             }}
             #hub-team {{
-                font-size: 26px; font-weight: 900; color: {TOKENS["text_strong"]};
+                font-size: 26px; font-weight: 900; color: {_x["text_strong"]};
             }}
             #hub-record {{
-                font-size: 22px; font-weight: 800; color: {TOKENS["text_strong"]};
+                font-size: 22px; font-weight: 800; color: {_x["text_strong"]};
                 letter-spacing: 1px;
             }}
             #hub-pill {{
-                background: rgba(255,255,255,0.08);
-                border: 1px solid rgba(255,255,255,0.14);
+                background: {_pill_bg};
+                border: 1px solid {_pill_border};
                 border-radius: 12px; padding: 4px 12px;
-                font-size: 12px; color: {TOKENS["text"]};
+                font-size: 12px; color: {_x["text"]};
             }}
-            #hub-rule {{ background: {HUB_POP["gold"]}; border: none; }}
+            #hub-rule {{ background: {_accent}; border: none; }}
             #hub-ready-pill {{
                 background: rgba(6,12,26,0.32);
                 border: 1px solid rgba(255,255,255,0.28);
                 border-radius: 14px; padding: 5px 12px;
-                font-size: 12px; font-weight: 600; color: {TOKENS["text_strong"]};
+                font-size: 12px; font-weight: 600; color: {_x["text_strong"]};
             }}
             #hub-hero-title {{
-                font-size: 23px; font-weight: 900; color: {TOKENS["text_strong"]};
+                font-size: 23px; font-weight: 900; color: {_x["text_strong"]};
                 letter-spacing: 1px; background: transparent;
             }}
             #hub-hero-arrow {{
-                background: {HUB_POP["gold"]}; color: #16181d;
+                background: {_accent}; color: {_on_accent};
                 border-radius: 22px; min-width: 44px; min-height: 44px;
                 max-width: 44px; max-height: 44px;
                 font-size: 22px; font-weight: 800;
             }}
             #hub-hero-next {{ font-size: 14px; font-weight: 600; color: rgba(255,255,255,0.94); background: transparent; }}
             #hub-auto-btn {{
-                background: rgba(10,16,30,0.55); color: {TOKENS["text"]};
+                background: rgba(10,16,30,0.55); color: {_x["text"]};
                 border: 1px solid rgba(255,255,255,0.35); border-radius: 8px;
                 padding: 6px 14px; font-size: 13px; font-weight: 600;
             }}
-            #hub-auto-btn:hover {{ border-color: {HUB_POP["gold"]}; color: {TOKENS["text"]}; }}
+            #hub-auto-btn:hover {{ border-color: {_accent}; color: {_x["text"]}; }}
             #hub-new-btn {{
-                background: {HUB_POP["gold"]}; color: #16181d; border: none;
+                background: {_accent}; color: {_on_accent}; border: none;
                 border-radius: 8px; padding: 8px 22px;
                 font-size: 15px; font-weight: 800;
             }}
-            #hub-new-btn:hover {{ background: #a9c8ff; }}
+            #hub-new-btn:hover {{ background: {_hub_theme.shade(_accent, 0.18)}; }}
             #hub-first-tasks {{
-                background: {HUB_SURFACE["panel"]};
+                background: {_x["surface"]};
                 border: 1px solid rgba(245,158,11,0.55);
                 border-left: 4px solid {TOKENS["warn2"]}; border-radius: 10px;
             }}
@@ -1324,7 +1680,7 @@ class HubPage(QWidget):
                 color: {TOKENS["warn2"]}; background: transparent;
             }}
             #hub-task-label {{
-                font-size: 13px; color: {TOKENS["text"]}; background: transparent;
+                font-size: 13px; color: {_x["text"]}; background: transparent;
             }}
             #hub-task-btn {{
                 background: rgba(127,176,255,0.16); color: #a9c8ff;
@@ -1333,64 +1689,64 @@ class HubPage(QWidget):
             }}
             #hub-task-btn:hover {{ background: rgba(127,176,255,0.32); }}
             #hub-auto-note {{
-                font-size: 12px; color: {TOKENS["muted"]}; font-style: italic;
+                font-size: 12px; color: {_x["muted"]}; font-style: italic;
             }}
-            #hub-hint {{ font-size: 12px; color: {TOKENS["muted2"]}; }}
-            #hub-hint b {{ color: {TOKENS["text"]}; font-weight: 700; }}
+            #hub-hint {{ font-size: 12px; color: {_x["muted"]}; }}
+            #hub-hint b {{ color: {_x["text"]}; font-weight: 700; }}
             #hub-exit-btn {{
                 background: transparent; border: 1px solid {TOKENS["border_strong"]};
                 border-radius: 6px; padding: 4px 14px;
-                font-size: 12px; font-weight: 600; color: {TOKENS["text_soft"]};
+                font-size: 12px; font-weight: 600; color: {_x["text"]};
             }}
-            #hub-exit-btn:hover {{ border-color: {TOKENS["danger"]}; color: {TOKENS["text_strong"]}; }}
+            #hub-exit-btn:hover {{ border-color: {TOKENS["danger"]}; color: {_x["text_strong"]}; }}
             #hub-loading {{
                 background: rgba(6,10,19,0.82);
                 font-size: 18px; font-weight: 800; letter-spacing: 3px;
-                color: {HUB_POP["gold"]};
+                color: {_accent};
             }}
             #hub-more-label {{
                 font-size: 12px; font-weight: 800; letter-spacing: 4px;
                 color: rgba(255,255,255,0.38);
             }}
             #hub-badge {{
-                background: {TOKENS["danger"]}; color: {TOKENS["text_strong"]}; border-radius: 13px;
+                background: {TOKENS["danger"]}; color: #ffffff; border-radius: 13px;
                 min-width: 26px; min-height: 26px; max-height: 26px;
                 padding: 0 6px;
                 font-size: 13px; font-weight: 800;
             }}
             #hub-strip-cell {{
-                background: {HUB_SURFACE["panel_alt"]};
-                border: 2px solid {HUB_SURFACE["border"]};
+                background: {_x["surface_alt"]};
+                border: 2px solid {_x["border"]};
                 border-radius: 4px; padding: 4px 10px;
             }}
-            #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {TOKENS["text_strong"]}; }}
+            #hub-strip-val {{ font-size: 18px; font-weight: 800; color: {_x["text_strong"]}; }}
             #hub-strip-label {{
                 font-size: 10px; font-weight: 700; letter-spacing: 1px;
-                color: {HUB_POP["gold"]};
+                color: {_accent};
             }}
-            #hub-strip-sub {{ font-size: 10px; color: {TOKENS["faint"]}; }}
+            #hub-strip-sub {{ font-size: 10px; color: {_x["faint"]}; }}
             #hub-panel {{
-                background: {HUB_SURFACE["panel"]};
-                border: 2px solid {HUB_SURFACE["border"]}; border-radius: 6px;
+                background: {_x["surface"]};
+                border: 2px solid {_x["border"]}; border-radius: 6px;
             }}
             #hub-panel-head {{
                 font-size: 13px; font-weight: 700; letter-spacing: 2px;
-                color: {TOKENS["text_strong"]};
-                background: {HUB_SURFACE["head"]}; padding: 8px 12px;
+                color: {_x["text_strong"]};
+                background: {_x["head_surface"]}; padding: 8px 12px;
             }}
             #hub-ticker-label {{
-                background: {HUB_POP["gold"]}; color: #16181d;
+                background: {_accent}; color: {_on_accent};
                 font-size: 11px; font-weight: 800; letter-spacing: 2px;
                 padding: 5px 14px;
             }}
             #hub-ticker {{
-                background: {HUB_SURFACE["bg"]}; color: {TOKENS["text"]};
+                background: {_r["background"]}; color: {_x["text"]};
                 font-size: 13px; font-weight: 600; letter-spacing: 0.6px;
                 padding: 5px 12px;
             }}
         """)
 
-    def _make_nav_tile(self, label, icon, screen, big=True, sub=""):
+    def _make_nav_tile(self, label, icon, screen, big=True, sub="", key=None):
         frame = QFrame()
         frame.setObjectName("hub-nav-tile")
         frame.setCursor(Qt.PointingHandCursor)
@@ -1409,21 +1765,8 @@ class HubPage(QWidget):
         ic.setAlignment(Qt.AlignCenter)
         _isz = 34 if big else 28
         ic.setFixedSize(_isz, _isz)
-        # Constant pop hue per tile, same for every club.
-        hue = HUB_POP[HUB_TILE_HUES.get(label, "gold")]
-        frame._hue = hue
-        ic.setStyleSheet(
-            "font-size: %dpx; color: %s;"
-            " background: %s;"
-            " border: 1px solid %s;"
-            " border-radius: 7px;"
-            % (17 if big else 14, "#a9c6ff",
-               _hub_rgba(hue, 0.55), "rgba(169,198,255,0.75)"))
         top.addWidget(ic)
         lb = QLabel(label)
-        lb.setStyleSheet(
-            f"font-size: %dpx; font-weight: 900; color: {TOKENS['text_strong']}; background: transparent;"
-            % (16 if big else 12.5))
         lb.setMinimumWidth(0)
         top.addWidget(lb, 1)
         badge_holder = QVBoxLayout()
@@ -1433,20 +1776,17 @@ class HubPage(QWidget):
         # Always a sub label: big tiles get live info in refresh
         # (density -- no empty tile middles).
         sb = QLabel(sub)
-        style_text(sb, None, 12, None, extra="color: rgba(255,255,255,0.74); background: transparent;")
         sb.setWordWrap(True)
         lay.addWidget(sb)
         frame._sub = sb
+        frame._icon = ic
+        frame._label = lb
+        frame._big = big
+        frame._hub_key = key or label.lower()
         # Tile labels/icon ate tile clicks; frame owns the click.
         for _lab in (ic, lb, sb):
             _lab.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        frame.setStyleSheet(
-            "#hub-nav-tile { background: qlineargradient("
-            "x1:0, y1:0, x2:1, y2:1, stop:0 %s, stop:1 %s);"
-            " border: 2px solid %s;"
-            " border-radius: 10px; }"
-            % (_hub_rgba(hue, 0.88), _hub_rgba(hue, 0.52),
-               _hub_rgba(hue, 0.95)))
+        self._style_nav_tile(frame, frame._hub_key)
         frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         lb.setWordWrap(True)
         frame.mousePressEvent = left_click(
@@ -1475,22 +1815,11 @@ class HubPage(QWidget):
         cell._val = val
         cell._lab = lab
         cell._sub = sub
-        # Constant pop hue per stat, same for every club.
-        hue = HUB_POP[HUB_STRIP_HUES.get(key, "gold")]
-        cell._hue = hue
-        lab.setStyleSheet(
-            "font-size: 10px; font-weight: 800; letter-spacing: 1px;"
-            " color: %s; background: transparent;" % hue)
-        cell.setStyleSheet(
-            "#hub-strip-cell { background: qlineargradient("
-            "x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:1 %s);"
-            " border: 2px solid %s;"
-            " border-radius: 6px; padding: 4px 10px; }"
-            % (_hub_rgba(hue, 0.36), _hub_rgba(hue, 0.15),
-               _hub_rgba(hue, 0.80)))
+        cell._hub_key = key
+        self._style_strip_cell(cell, key)
         return cell
 
-    def _make_panel(self, title, click_screen=None):
+    def _make_panel(self, title, click_screen=None, key=None):
         panel = QFrame()
         panel.setObjectName("hub-panel")
         lay = QVBoxLayout(panel)
@@ -1498,38 +1827,24 @@ class HubPage(QWidget):
         lay.setSpacing(0)
         head = QLabel(title)
         head.setObjectName("hub-panel-head")
-        # Constant pop hue per panel, same for every club.  Titles
-        # change in refresh (ATLANTIC DIVISION, ONES TO WATCH...);
-        # the hue is keyed to the panel, stored for those fills.
-        hue = HUB_POP[HUB_PANEL_HUES.get(title, "gold")]
-        panel._hue = hue
-        head_hue = HUB_POP[HUB_HEADER_HUE]
-        panel._head_hue = head_hue
-        head.setStyleSheet(
-            "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
-            " color: %s; background: %s; padding: 6px 12px;"
-            " border-bottom: 2px solid %s;"
-            % (HUB_HEADER_TEXT, _hub_rgba(head_hue, 0.88),
-               _hub_rgba(head_hue, 0.95)))
+        panel._head = head
+        panel._hub_key = key or title.lower()
         if click_screen:
             head.setCursor(Qt.PointingHandCursor)
             head.setToolTip(f"Open {click_screen.replace('_', ' ')}")
             head.mousePressEvent = left_click(
                 lambda s=click_screen: self._main.show_screen(s))
         lay.addWidget(head)
-        panel.setStyleSheet(
-            "#hub-panel { background: qlineargradient("
-            "x1:0, y1:0, x2:0, y2:1, stop:0 %s, stop:1 %s);"
-            " border: 2px solid %s; border-radius: 6px; }"
-            % (_hub_rgba(hue, 0.20), HUB_SURFACE["panel"],
-               _hub_rgba(hue, 0.64)))
         body_wrap = QWidget()
+        # Transparent so the panel gradient/surface shows; the
+        # app stylesheet otherwise paints it dark on light themes.
+        body_wrap.setStyleSheet("background: transparent;")
         body = QVBoxLayout(body_wrap)
         body.setContentsMargins(10, 4, 10, 4)
         body.setSpacing(3)
         lay.addWidget(body_wrap)
         panel._body = body
-        panel._head = head
+        self._style_panel(panel, panel._hub_key)
         panel.setMinimumWidth(0)
         panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         return panel
@@ -1547,7 +1862,9 @@ class HubPage(QWidget):
         ("prosp", "Top Prospects", "panel_prosp"),
         ("mile", "Milestones & Iconic Games", "panel_mile"),
         ("inbox", "Inbox \u2014 Recent", "panel_inbox"),
-    )
+    ) + tuple(
+        (k, dict(HUB_WIDGET_GROUPS["panels"])[k], "panel_" + k)
+        for k in HUB_EXTRA_PANELS)
 
     @staticmethod
     def _load_widget_prefs():
@@ -1608,12 +1925,189 @@ class HubPage(QWidget):
             if on:
                 w.installEventFilter(self)
                 w.setCursor(Qt.OpenHandCursor)
-                w.setToolTip("Drag to move \u00b7 drag corner to expand")
+                w.setToolTip(
+                    "Drag to move \u00b7 drag corner to expand "
+                    "\u00b7 \U0001f58c paint")
+                if w.isVisible():
+                    self._ensure_paint_button(group, key, w).show()
             else:
                 w.setCursor(Qt.PointingHandCursor)
+                btn = getattr(w, "_paint_btn", None)
+                if btn is not None:
+                    btn.hide()
         if hasattr(self, "edit_layout_btn"):
             self.edit_layout_btn.setText(
                 "\u2713 Done Editing" if on else "\u2725 Edit Layout")
+
+    # ---------- per-widget paint (Phase 2) ----------
+    def _ensure_paint_button(self, group, key, widget):
+        btn = getattr(widget, "_paint_btn", None)
+        if btn is None:
+            btn = QPushButton("🖌", widget)
+            btn.setObjectName("hub-paint-btn")
+            btn.setFixedSize(28, 28)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setToolTip("Paint this widget")
+            btn.setStyleSheet(
+                "background: rgba(10,16,30,0.78); color: #ffffff;"
+                " border: 1px solid rgba(255,255,255,0.55);"
+                " border-radius: 14px; font-size: 13px;")
+            btn.clicked.connect(
+                lambda _c=False, g=group, k=key:
+                self._open_paint_dialog(g, k))
+            widget._paint_btn = btn
+        btn.move(max(0, widget.width() - 32), 4)
+        btn.raise_()
+        return btn
+
+    def _position_paint_buttons(self):
+        if not getattr(self, "_hub_edit", False):
+            return
+        for group, key, w in self._hub_widgets():
+            if w.isVisible():
+                self._ensure_paint_button(group, key, w).show()
+
+    def _set_widget_paint(self, group, key, part, hex_value):
+        """Set/clear one widget's paint override and persist.
+        part is "body" or "header"; hex None clears that part.
+        Theme changes never stomp these overrides."""
+        ident = "%s:%s" % (group, key)
+        ov = dict(self._hub_paint.get(ident, {}))
+        if hex_value is None:
+            ov.pop(part, None)
+        else:
+            norm = _hub_theme.normalize_hex(hex_value)
+            if not norm:
+                return False
+            ov[part] = norm
+        if ov:
+            self._hub_paint[ident] = ov
+        else:
+            self._hub_paint.pop(ident, None)
+        self._save_paint()
+        # Restyle just that widget.
+        for g, k, w in self._hub_widgets():
+            if g == group and k == key:
+                if g == "tiles":
+                    self._style_nav_tile(w, k)
+                elif g == "strip":
+                    self._style_strip_cell(w, k)
+                else:
+                    self._style_panel(w, k)
+                break
+        return True
+
+    def _open_paint_dialog(self, group, key):
+        """Non-modal paint picker for one widget: Body/Header
+        toggle, palette swatches, hex entry, reset.  Applies
+        and persists immediately."""
+        labels = dict(HUB_WIDGET_GROUPS[group])
+        dlg = QDialog(self)
+        dlg.setObjectName("hub-paint-dialog")
+        dlg.setWindowTitle("Paint — %s" % labels.get(key, key))
+        dlg.setMinimumWidth(360)
+        roles, extras = self._roles(), self._extras()
+        dlg.setStyleSheet(
+            "#hub-paint-dialog { background: %s; }"
+            "QLabel { color: %s; background: transparent; }"
+            "QPushButton { padding: 7px 14px; border-radius: 7px;"
+            " border: 1px solid %s; background: %s; color: %s;"
+            " font-weight: 700; }"
+            "QPushButton:checked { border-color: %s;"
+            " background: %s; }"
+            "QLineEdit { background: %s; color: %s;"
+            " border: 1px solid %s; border-radius: 6px;"
+            " padding: 6px 8px; }"
+            % (roles["background"], extras["text"],
+               extras["border"], extras["surface_alt"],
+               extras["text"], roles["accent"],
+               _hub_rgba(roles["accent"], 0.22),
+               extras["surface"], extras["text"],
+               extras["border"]))
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        head = QLabel("Paint %s" % labels.get(key, key))
+        head.setStyleSheet(
+            "font-size: 16px; font-weight: 900;")
+        lay.addWidget(head)
+        part_row = QHBoxLayout()
+        part_btns = {}
+        state = {"part": "body"}
+        for part, label in (("body", "Body"), ("header", "Header")):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setChecked(part == "body")
+            b.setProperty("paint_part", part)
+            def _pick(_c=False, p=part):
+                state["part"] = p
+                for pp, bb in part_btns.items():
+                    bb.setChecked(pp == p)
+            b.clicked.connect(_pick)
+            part_btns[part] = b
+            part_row.addWidget(b)
+        lay.addLayout(part_row)
+        palette = [
+            roles["tiles"], roles["panel"], roles["headers"],
+            roles["strip"], roles["accent"], "#b91c1c", "#ea580c",
+            "#eab308", "#16a34a", "#0d9488", "#2563eb", "#7c3aed",
+            "#db2777", "#111827", "#f8fafc", "#78350f",
+        ]
+        grid = QGridLayout()
+        grid.setSpacing(6)
+        swatches = []
+        for i, colour in enumerate(dict.fromkeys(palette)):
+            sw = QPushButton("")
+            sw.setFixedSize(40, 32)
+            sw.setCursor(Qt.PointingHandCursor)
+            sw.setToolTip(colour)
+            sw.setProperty("paint_colour", colour)
+            sw.setStyleSheet(
+                "background: %s; border: 1px solid %s;"
+                " border-radius: 6px; padding: 0;"
+                % (colour, extras["border"]))
+            sw.clicked.connect(
+                lambda _c=False, c=colour:
+                self._set_widget_paint(group, key,
+                                       state["part"], c))
+            grid.addWidget(sw, i // 8, i % 8)
+            swatches.append(sw)
+        lay.addLayout(grid)
+        hex_row = QHBoxLayout()
+        hex_edit = QLineEdit()
+        hex_edit.setPlaceholderText("#rrggbb")
+        hex_row.addWidget(hex_edit, 1)
+        apply_btn = QPushButton("Apply hex")
+        def _apply_hex():
+            if not self._set_widget_paint(
+                    group, key, state["part"], hex_edit.text()):
+                hex_edit.setText("")
+                hex_edit.setPlaceholderText(
+                    "Not a colour — use #rrggbb")
+        apply_btn.clicked.connect(_apply_hex)
+        hex_edit.returnPressed.connect(_apply_hex)
+        hex_row.addWidget(apply_btn)
+        lay.addLayout(hex_row)
+        foot = QHBoxLayout()
+        reset_btn = QPushButton("Reset paint")
+        def _reset():
+            self._set_widget_paint(group, key, "body", None)
+            self._set_widget_paint(group, key, "header", None)
+        reset_btn.clicked.connect(_reset)
+        foot.addWidget(reset_btn)
+        foot.addStretch()
+        done_btn = QPushButton("Done")
+        done_btn.clicked.connect(dlg.accept)
+        foot.addWidget(done_btn)
+        lay.addLayout(foot)
+        dlg._part_btns = part_btns
+        dlg._swatches = swatches
+        dlg._hex_edit = hex_edit
+        dlg._paint_state = state
+        self._paint_dialog = dlg
+        dlg.show()
+        return dlg
+
 
     def _hub_move_widget(self, group, key, target_key):
         order = self._hub_order[group]
@@ -1711,6 +2205,7 @@ class HubPage(QWidget):
         self._save_widget_prefs()
         self._relayout_tiles(); self._relayout_strip()
         self._relayout_panels()
+        self._position_paint_buttons()
 
     def _relayout_tiles(self):
         grid = getattr(self, "_tile_grid", None)
@@ -1794,73 +2289,510 @@ class HubPage(QWidget):
         }),
     }
 
-    def _build_customize_dialog(self):
-        """Professional Customize Home Screen screen (Caleb
-        2026-12-29): header, category rail, widget cards with
-        preview/description/size, Add/Added toggle, and an
-        'On your home screen' column to drag-reorder. Applies
-        live and persists; Bare bones / Essentials / Show all."""
-        dlg = QDialog(self)
-        dlg.setObjectName("customize-home")
-        dlg.setWindowTitle("Customize Home Screen")
-        dlg.setMinimumSize(1040, 640)
-        hue = HUB_POP["ice"]
-        dlg.setStyleSheet(
+    # Phase 2 panel cards in Customize (grouped by category rail).
+    for _k, (_cat, _head, _screen, _desc) in HUB_EXTRA_PANELS.items():
+        _WIDGET_META["panels"][2][_k] = ("▤", _desc, "Panel")
+
+    def _build_colours_page(self, state):
+        """Colours page inside Customize: presets, role pickers,
+        harmony, undo/reset, named themes, export/import codes.
+        Edits preview live on the hub behind the dialog; Done
+        commits, Cancel reverts (state snapshot in dialog)."""
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(10)
+        ui = {}
+        state["ui"] = ui
+
+        head = QLabel("Hub colours")
+        head.setObjectName("cust-card-name")
+        lay.addWidget(head)
+        sub = QLabel(
+            "Preview applies live. Done keeps it, Cancel puts it "
+            "back. Attribute bars stay red / white / green / gold "
+            "— those mean something and are never themed.")
+        sub.setObjectName("cust-card-desc")
+        sub.setWordWrap(True)
+        lay.addWidget(sub)
+
+        # Preset buttons with swatch strips.
+        preset_grid = QGridLayout()
+        preset_grid.setSpacing(8)
+        ui["preset_btns"] = {}
+        for i, key in enumerate(_hub_theme.PRESET_ORDER):
+            btn = QPushButton(_hub_theme.PRESET_LABELS[key])
+            btn.setObjectName("cust-preset")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.setProperty("preset_key", key)
+            btn.clicked.connect(
+                lambda _c=False, k=key: state["apply_preset"](k))
+            preset_grid.addWidget(btn, i // 3, i % 3)
+            ui["preset_btns"][key] = btn
+        lay.addLayout(preset_grid)
+
+        # Mini preview mock (tile / panel / strip).
+        mock = QFrame()
+        mock.setObjectName("cust-card")
+        mock_lay = QHBoxLayout(mock)
+        mock_lay.setContentsMargins(12, 10, 12, 10)
+        mock_lay.setSpacing(10)
+        ui["mock"] = mock
+        ui["mock_tile"] = QLabel("ROSTER")
+        ui["mock_tile"].setAlignment(Qt.AlignCenter)
+        ui["mock_tile"].setMinimumHeight(52)
+        mock_lay.addWidget(ui["mock_tile"], 1)
+        panel_mock = QVBoxLayout()
+        panel_mock.setSpacing(0)
+        ui["mock_head"] = QLabel("NEXT GAME")
+        ui["mock_head"].setAlignment(Qt.AlignCenter)
+        ui["mock_body"] = QLabel("Panel preview")
+        ui["mock_body"].setAlignment(Qt.AlignCenter)
+        ui["mock_body"].setMinimumHeight(34)
+        panel_mock.addWidget(ui["mock_head"])
+        panel_mock.addWidget(ui["mock_body"])
+        mock_lay.addLayout(panel_mock, 1)
+        ui["mock_strip"] = QLabel("POINTS")
+        ui["mock_strip"].setAlignment(Qt.AlignCenter)
+        ui["mock_strip"].setMinimumHeight(52)
+        mock_lay.addWidget(ui["mock_strip"], 1)
+        lay.addWidget(mock)
+
+        # Role pickers: swatch (colour dialog) + hex entry.
+        role_grid = QGridLayout()
+        role_grid.setSpacing(8)
+        ui["swatches"] = {}
+        ui["hex_edits"] = {}
+        for i, role in enumerate(_hub_theme.ROLES):
+            lab = QLabel(_hub_theme.ROLE_LABELS[role])
+            lab.setObjectName("cust-card-name")
+            sw = QPushButton("")
+            sw.setFixedSize(52, 28)
+            sw.setCursor(Qt.PointingHandCursor)
+            sw.setToolTip("Pick %s colour" % _hub_theme.ROLE_LABELS[role])
+            sw.setProperty("role", role)
+            sw.clicked.connect(
+                lambda _c=False, r=role: state["pick_role"](r))
+            hex_edit = QLineEdit()
+            hex_edit.setFixedSize(96, 30)
+            hex_edit.setProperty("role", role)
+            hex_edit.editingFinished.connect(
+                lambda r=role, e=hex_edit: state["set_role_hex"](
+                    r, e.text()))
+            role_grid.addWidget(lab, i, 0)
+            role_grid.addWidget(sw, i, 1)
+            role_grid.addWidget(hex_edit, i, 2)
+            ui["swatches"][role] = sw
+            ui["hex_edits"][role] = hex_edit
+        role_grid.setColumnStretch(3, 1)
+        lay.addLayout(role_grid)
+
+        # Harmony / undo / reset.
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        harmony = QCheckBox("Keep in harmony")
+        harmony.setChecked(state["harmony"])
+        harmony.setToolTip(
+            "Linked shades follow your pick; off = full manual")
+        harmony.toggled.connect(
+            lambda on: state.__setitem__("harmony", bool(on)))
+        ui["harmony"] = harmony
+        tools.addWidget(harmony)
+        undo_btn = QPushButton("Undo")
+        undo_btn.setObjectName("cust-preset")
+        undo_btn.clicked.connect(lambda: state["undo"]())
+        ui["undo"] = undo_btn
+        tools.addWidget(undo_btn)
+        reset_btn = QPushButton("Reset theme")
+        reset_btn.setObjectName("cust-preset")
+        reset_btn.setToolTip("Back to Dynasty Navy")
+        reset_btn.clicked.connect(lambda: state["reset"]())
+        tools.addWidget(reset_btn)
+        clear_paint = QPushButton("Clear widget paint")
+        clear_paint.setObjectName("cust-preset")
+        clear_paint.setToolTip(
+            "Remove per-widget paint overrides (Edit Layout "
+            "paintbrush sets them)")
+        clear_paint.clicked.connect(lambda: state["clear_paint"]())
+        tools.addWidget(clear_paint)
+        tools.addStretch()
+        lay.addLayout(tools)
+
+        warn = QLabel("")
+        warn.setObjectName("cust-card-desc")
+        warn.setWordWrap(True)
+        ui["warn"] = warn
+        lay.addWidget(warn)
+
+        # Named themes.
+        named_row = QHBoxLayout()
+        named_row.setSpacing(8)
+        named_lab = QLabel("Saved")
+        named_lab.setObjectName("cust-card-name")
+        named_row.addWidget(named_lab)
+        combo = QComboBox()
+        combo.setMinimumWidth(100)
+        ui["named_combo"] = combo
+        named_row.addWidget(combo, 1)
+        load_btn = QPushButton("Load")
+        load_btn.setObjectName("cust-preset")
+        load_btn.clicked.connect(lambda: state["load_named"]())
+        named_row.addWidget(load_btn)
+        save_btn = QPushButton("Save as…")
+        save_btn.setObjectName("cust-preset")
+        save_btn.clicked.connect(lambda: state["save_named"]())
+        named_row.addWidget(save_btn)
+        del_btn = QPushButton("Delete")
+        del_btn.setObjectName("cust-preset")
+        del_btn.clicked.connect(lambda: state["delete_named"]())
+        named_row.addWidget(del_btn)
+        lay.addLayout(named_row)
+
+        # Export / import theme codes.
+        export_row = QHBoxLayout()
+        export_row.setSpacing(8)
+        export_lab = QLabel("Theme code")
+        export_lab.setObjectName("cust-card-name")
+        export_row.addWidget(export_lab)
+        code_edit = QLineEdit()
+        code_edit.setPlaceholderText(
+            "Export fills this in; paste a code here to import")
+        ui["code_edit"] = code_edit
+        export_row.addWidget(code_edit, 1)
+        export_btn = QPushButton("Export")
+        export_btn.setObjectName("cust-preset")
+        export_btn.clicked.connect(lambda: state["export_code"]())
+        export_row.addWidget(export_btn)
+        import_btn = QPushButton("Import")
+        import_btn.setObjectName("cust-preset")
+        import_btn.clicked.connect(lambda: state["import_code"]())
+        export_row.addWidget(import_btn)
+        lay.addLayout(export_row)
+
+        def refresh_ui():
+            theme = state["working"]
+            roles, extras = theme["roles"], theme["extras"]
+            for key, btn in ui["preset_btns"].items():
+                btn.setChecked(state["preset"] == key)
+            for role in _hub_theme.ROLES:
+                ui["swatches"][role].setStyleSheet(
+                    "background: %s; border: 1px solid %s;"
+                    " border-radius: 6px;"
+                    % (roles[role], extras["border"]))
+                edit = ui["hex_edits"][role]
+                if not edit.hasFocus():
+                    edit.setText(roles[role])
+            ui["mock"].setStyleSheet(
+                "background: %s; border: 1px solid %s;"
+                " border-radius: 10px;"
+                % (roles["background"], extras["border"]))
+            ui["mock_tile"].setStyleSheet(
+                "background: %s; color: %s; font-weight: 900;"
+                " border: 2px solid %s; border-radius: 8px;"
+                % (roles["tiles"],
+                   _hub_theme.best_text_on(roles["tiles"]),
+                   roles["accent"]))
+            ui["mock_head"].setStyleSheet(
+                "background: %s; color: %s; font-weight: 800;"
+                " letter-spacing: 2px; padding: 5px;"
+                % (roles["headers"], roles["header_text"]))
+            ui["mock_body"].setStyleSheet(
+                "background: %s; color: %s;"
+                % (extras["surface"], extras["text"]))
+            ui["mock_strip"].setStyleSheet(
+                "background: %s; color: %s; font-weight: 800;"
+                " border: 2px solid %s; border-radius: 8px;"
+                % (_hub_rgba(roles["strip"], 0.35), extras["text"],
+                   roles["strip"]))
+            ui["undo"].setEnabled(bool(state["undo_stack"]))
+            warnings = state.get("warnings") or []
+            ui["warn"].setText(
+                "⚠ " + " ".join(warnings) if warnings else "")
+            # Named themes combo (preserve selection).
+            try:
+                names = _hub_theme.list_named_themes(
+                    QSettings("Puck Dynasty", "Hub"))
+            except Exception:
+                names = []
+            current = combo.currentText()
+            combo.blockSignals(True)
+            combo.clear()
+            combo.addItems(names)
+            if current in names:
+                combo.setCurrentText(current)
+            combo.blockSignals(False)
+
+        state["refresh_ui"] = refresh_ui
+        refresh_ui()
+        return page
+
+    def _customize_qss(self, theme):
+        roles, extras = theme["roles"], theme["extras"]
+        hue = roles["accent"]
+        is_def = roles == _hub_theme.default_theme()["roles"]
+        on_hue = ("#16181d" if is_def
+                  else _hub_theme.best_text_on(hue))
+        return (
             "#customize-home { background: %s; }"
             "QLabel { color: %s; background: transparent; }"
             "#cust-title { font-size: 22px; font-weight: 900; }"
-            "#cust-sub { font-size: 13px; color: rgba(255,255,255,0.62); }"
+            "#cust-sub { font-size: 13px; color: %s; }"
             "#cust-cat { text-align: left; padding: 10px 14px;"
-            " border: 1px solid rgba(255,255,255,0.16);"
+            " border: 1px solid %s;"
             " border-radius: 8px; background: %s;"
             " color: %s; font-size: 14px; font-weight: 700; }"
             "#cust-cat:checked { border-color: %s; background: %s; }"
             "#cust-card { background: %s;"
-            " border: 1px solid rgba(255,255,255,0.18);"
+            " border: 1px solid %s;"
             " border-radius: 10px; }"
             "#cust-card-name { font-size: 15px; font-weight: 800; }"
-            "#cust-card-desc { font-size: 12px;"
-            " color: rgba(255,255,255,0.60); }"
+            "#cust-card-desc { font-size: 12px; color: %s; }"
             "#cust-size { font-size: 10px; font-weight: 800;"
             " letter-spacing: 1px; color: %s; }"
             "#cust-toggle { padding: 6px 16px; border-radius: 14px;"
             " border: 1px solid %s; background: transparent;"
             " color: %s; font-weight: 800; }"
-            "#cust-toggle:checked { background: %s; color: #16181d; }"
+            "#cust-toggle:checked { background: %s; color: %s; }"
             "#cust-preset { padding: 8px 18px; border-radius: 8px;"
-            " border: 1px solid rgba(255,255,255,0.22);"
+            " border: 1px solid %s;"
             " background: %s; color: %s; font-weight: 700; }"
+            "#cust-preset:checked { border-color: %s;"
+            " background: %s; }"
             "#cust-done { padding: 8px 26px; border-radius: 8px;"
-            " border: none; background: %s; color: #16181d;"
+            " border: none; background: %s; color: %s;"
             " font-weight: 900; }"
             "QListWidget { background: %s; color: %s;"
-            " border: 1px solid rgba(255,255,255,0.18);"
+            " border: 1px solid %s;"
             " border-radius: 10px; padding: 6px; font-size: 13px; }"
-            % (HUB_SURFACE["bg"], TOKENS["text"], HUB_SURFACE["panel"],
-               TOKENS["text"], hue, _hub_rgba(hue, 0.16),
-               HUB_SURFACE["panel"], hue, hue, hue, hue,
-               HUB_SURFACE["panel_alt"], TOKENS["text"], hue,
-               HUB_SURFACE["panel"], TOKENS["text"]))
+            "QLineEdit, QComboBox { background: %s; color: %s;"
+            " border: 1px solid %s; border-radius: 6px;"
+            " padding: 6px 8px; }"
+            "QCheckBox { color: %s; font-weight: 700; }"
+            % (roles["background"], extras["text"], extras["muted"],
+               extras["border"], extras["surface"], extras["text"],
+               hue, _hub_rgba(hue, 0.16),
+               extras["surface"], extras["border"], extras["muted"],
+               hue, hue, hue, hue, on_hue,
+               extras["border"], extras["surface_alt"],
+               extras["text"], hue, _hub_rgba(hue, 0.20),
+               hue, on_hue,
+               extras["surface"], extras["text"], extras["border"],
+               extras["surface"], extras["text"], extras["border"],
+               extras["text"]))
+
+    def _build_customize_dialog(self):
+        """Professional Customize Home Screen (Caleb 2026-12-29,
+        colours + grouped widgets 2026-12-30): category rail
+        (Navigation / Team Snapshot / Panels / Front Office /
+        Team / League / Yours / Colours), widget cards with
+        Add/Added, reorder column, presets.  Colour edits
+        preview live; Done commits theme + layout, Cancel
+        reverts both to the snapshot taken on open."""
+        dlg = QDialog(self)
+        dlg.setObjectName("customize-home")
+        dlg.setWindowTitle("Customize Home Screen")
+        dlg.setMinimumSize(1140, 700)
+        roles, extras = self._roles(), self._extras()
+        hue = roles["accent"]
+        dlg.setStyleSheet(self._customize_qss(self._hub_theme))
+
+        # ---- theme working state (preview / commit / revert) ----
+        state = {
+            "working": _hub_theme.clone_theme(self._hub_theme),
+            "preset": self._hub_theme_preset,
+            "harmony": True,
+            "undo_stack": [],
+            "warnings": [],
+            "snapshot_theme": _hub_theme.clone_theme(self._hub_theme),
+            "snapshot_preset": self._hub_theme_preset,
+            "snapshot_visible": copy.deepcopy(self._hub_visible),
+            "snapshot_order": copy.deepcopy(self._hub_order),
+            "snapshot_sizes": copy.deepcopy(self._hub_sizes),
+            "snapshot_paint": copy.deepcopy(self._hub_paint),
+        }
+
+        def preview(theme, preset, push_undo=True):
+            if push_undo:
+                state["undo_stack"].append(
+                    (_hub_theme.clone_theme(state["working"]),
+                     state["preset"]))
+            warnings = self._apply_hub_theme(theme, preset=preset)
+            dlg.setStyleSheet(
+                self._customize_qss(self._hub_theme))
+            state["working"] = _hub_theme.clone_theme(self._hub_theme)
+            state["preset"] = preset
+            state["warnings"] = warnings
+            if state.get("refresh_ui"):
+                state["refresh_ui"]()
+
+        def apply_preset(key):
+            theme = _hub_theme.preset_theme(
+                key, primary=self._hub_team_primary,
+                secondary=self._hub_team_secondary)
+            preview(theme, key)
+
+        def set_role(role, hex_value):
+            norm = _hub_theme.normalize_hex(hex_value)
+            if not norm:
+                state["warnings"] = [
+                    "“%s” is not a colour — use #rrggbb."
+                    % hex_value]
+                if state.get("refresh_ui"):
+                    state["refresh_ui"]()
+                return False
+            theme = _hub_theme.clone_theme(state["working"])
+            theme["roles"][role] = norm
+            theme["name"] = "Custom"
+            if state["harmony"]:
+                theme = _hub_theme.harmonize(theme, role)
+            preview(theme, "custom")
+            return True
+
+        def pick_role(role):
+            current = QColor(state["working"]["roles"][role])
+            chosen = QColorDialog.getColor(
+                current, dlg,
+                "Pick %s colour" % _hub_theme.ROLE_LABELS[role])
+            if chosen.isValid():
+                set_role(role, chosen.name())
+
+        def undo():
+            if not state["undo_stack"]:
+                return
+            theme, preset = state["undo_stack"].pop()
+            preview(theme, preset, push_undo=False)
+
+        def reset_theme():
+            preview(_hub_theme.default_theme(), "dynasty_navy")
+
+        def clear_paint():
+            self._hub_paint = {}
+            self._restyle_hub_widgets()
+            state["warnings"] = [
+                "Widget paint cleared — Done keeps it, "
+                "Cancel brings it back."]
+            if state.get("refresh_ui"):
+                state["refresh_ui"]()
+
+        def _settings():
+            return QSettings("Puck Dynasty", "Hub")
+
+        def save_named():
+            name, ok = QInputDialog.getText(
+                dlg, "Save theme", "Theme name:")
+            if ok and name.strip():
+                _hub_theme.save_named_theme(
+                    _settings(), name.strip(), state["working"])
+                state["warnings"] = [
+                    "Saved theme “%s”." % name.strip()]
+                if state.get("refresh_ui"):
+                    state["refresh_ui"]()
+                    state["ui"]["named_combo"].setCurrentText(
+                        name.strip())
+
+        def load_named():
+            combo = state.get("ui", {}).get("named_combo")
+            name = combo.currentText() if combo else ""
+            if not name:
+                return
+            theme = _hub_theme.load_named_theme(_settings(), name)
+            if theme is None:
+                state["warnings"] = [
+                    "Saved theme “%s” could not be read." % name]
+                if state.get("refresh_ui"):
+                    state["refresh_ui"]()
+                return
+            preview(theme, "custom")
+
+        def delete_named():
+            combo = state.get("ui", {}).get("named_combo")
+            name = combo.currentText() if combo else ""
+            if name and _hub_theme.delete_named_theme(
+                    _settings(), name):
+                state["warnings"] = ["Deleted theme “%s”." % name]
+                if state.get("refresh_ui"):
+                    state["refresh_ui"]()
+
+        def export_code():
+            code = _hub_theme.encode_theme(state["working"])
+            edit = state.get("ui", {}).get("code_edit")
+            if edit is not None:
+                edit.setText(code)
+                edit.selectAll()
+            try:
+                QApplication.clipboard().setText(code)
+            except Exception:
+                pass
+            state["warnings"] = [
+                "Theme code copied — share it anywhere."]
+            if state.get("refresh_ui"):
+                state["refresh_ui"]()
+                # refresh_ui does not touch the code field.
+
+        def import_code():
+            edit = state.get("ui", {}).get("code_edit")
+            code = edit.text().strip() if edit else ""
+            try:
+                theme = _hub_theme.decode_theme(code)
+            except ValueError as exc:
+                state["warnings"] = [str(exc)]
+                if state.get("refresh_ui"):
+                    state["refresh_ui"]()
+                return
+            preview(theme, "custom")
+
+        state.update({
+            "preview": preview, "apply_preset": apply_preset,
+            "set_role_hex": set_role, "pick_role": pick_role,
+            "undo": undo, "reset": reset_theme,
+            "clear_paint": clear_paint, "save_named": save_named,
+            "load_named": load_named, "delete_named": delete_named,
+            "export_code": export_code, "import_code": import_code,
+        })
+        dlg._theme_state = state
+
         root = QVBoxLayout(dlg)
         root.setContentsMargins(24, 18, 24, 18)
         root.setSpacing(12)
         title = QLabel("Customize Home Screen")
         title.setObjectName("cust-title"); root.addWidget(title)
-        sub = QLabel("Choose what appears on your home screen. "
-                     "Changes apply straight away and are remembered.")
+        sub = QLabel("Choose what appears on your home screen, "
+                     "and paint it your colours. Done keeps your "
+                     "changes; Cancel puts everything back.")
         sub.setObjectName("cust-sub"); root.addWidget(sub)
 
         body = QHBoxLayout(); body.setSpacing(16); root.addLayout(body, 1)
-        # Category rail
+        # Category rail: widget groups + Phase 2 categories +
+        # Colours.  Extra panels live in the "panels" group for
+        # order/visibility; the rail just filters the cards.
+        _extra_by_cat = {}
+        for _k, (_cat, _h, _s, _d) in HUB_EXTRA_PANELS.items():
+            _extra_by_cat.setdefault(_cat, []).append(_k)
+        _orig_panels = [k for k, _l in HUB_WIDGET_GROUPS["panels"]
+                        if k not in HUB_EXTRA_PANELS]
+        categories = [
+            ("tiles", "Navigation", "tiles", None),
+            ("strip", "Team Snapshot", "strip", None),
+            ("panels", "Panels", "panels", _orig_panels),
+            ("front_office", "Front Office", "panels",
+             _extra_by_cat.get("Front Office", [])),
+            ("team_panels", "Team", "panels",
+             _extra_by_cat.get("Team", [])),
+            ("league", "League", "panels",
+             _extra_by_cat.get("League", [])),
+            ("yours", "Yours", "panels",
+             _extra_by_cat.get("Yours", [])),
+            ("colours", "🎨 Colours", None, None),
+        ]
         rail = QVBoxLayout(); rail.setSpacing(8)
         cat_btns = {}
-        for group in ("tiles", "strip", "panels"):
-            name, _h, _m = self._WIDGET_META[group]
+        for cat_key, name, _group, _keys in categories:
             b = QPushButton(name); b.setObjectName("cust-cat")
             b.setCheckable(True); b.setCursor(Qt.PointingHandCursor)
-            rail.addWidget(b); cat_btns[group] = b
+            rail.addWidget(b); cat_btns[cat_key] = b
         rail.addStretch(); body.addLayout(rail)
-        # Widget cards (scrollable)
+        # Widget cards / colours page (scrollable)
         scroll = QScrollArea(); scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         cards_host = QWidget(); cards_lay = QVBoxLayout(cards_host)
@@ -1901,23 +2833,74 @@ class HubPage(QWidget):
                 btn.setText("✓ Added" if on else "+ Add")
                 btn.blockSignals(False)
 
-        def show_category(group):
+        def _config_row(key):
+            """Inline config for configurable widgets."""
+            if key not in ("rival_watch", "pinned_players"):
+                return None
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            edit = QLineEdit()
+            if key == "rival_watch":
+                edit.setPlaceholderText("Rival team name")
+                edit.setText(str(self._hub_widget_config.get(
+                    "rival_name", "") or ""))
+            else:
+                edit.setPlaceholderText(
+                    "Pinned players, comma separated")
+                edit.setText(", ".join(
+                    self._hub_widget_config.get("pinned_names")
+                    or []))
+            edit.setProperty("config_key", key)
+            row.addWidget(edit, 1)
+            set_btn = QPushButton("Set")
+            set_btn.setObjectName("cust-preset")
+
+            def _set(_c=False, k=key, e=edit):
+                if k == "rival_watch":
+                    self._hub_widget_config["rival_name"] = \
+                        e.text().strip()
+                else:
+                    self._hub_widget_config["pinned_names"] = [
+                        n.strip() for n in e.text().split(",")
+                        if n.strip()]
+                self._save_widget_config()
+                if self._hub_ctx:
+                    self._fill_extra_panels(*self._hub_ctx)
+                    self._relayout_panels()
+            set_btn.clicked.connect(_set)
+            row.addWidget(set_btn)
+            return row
+
+        def show_category(cat_key):
             for g, b in cat_btns.items():
-                b.setChecked(g == group)
+                b.setChecked(g == cat_key)
             while cards_lay.count() > 1:
                 item = cards_lay.takeAt(0)
                 if item.widget():
                     item.widget().deleteLater()
             toggles.clear()
-            _name, hue_key, meta = self._WIDGET_META[group]
-            card_hue = HUB_POP[hue_key]
+            cards_host.setMinimumHeight(0)
+            if cat_key == "colours":
+                page = self._build_colours_page(state)
+                page.setMinimumHeight(page.sizeHint().height())
+                cards_lay.insertWidget(0, page)
+                cards_host.setMinimumHeight(
+                    cards_host.sizeHint().height())
+                return
+            _ck, _name, group, filter_keys = next(
+                c for c in categories if c[0] == cat_key)
+            _gname, hue_key, meta = self._WIDGET_META[group]
+            card_hue = {"tiles": roles["tiles"],
+                        "strip": roles["strip"],
+                        "panels": roles["panel"]}[group]
             for key, label in HUB_WIDGET_GROUPS[group]:
+                if filter_keys is not None and key not in filter_keys:
+                    continue
                 glyph, desc, size = meta.get(
                     key, ("▤", "", "Widget"))
                 card = QFrame(); card.setObjectName("cust-card")
                 cl = QHBoxLayout(card)
                 cl.setContentsMargins(14, 10, 14, 10); cl.setSpacing(12)
-                # Mini preview: glyph chip + skeleton lines
                 prev = QFrame(); prev.setFixedSize(74, 52)
                 prev.setStyleSheet(
                     "background: %s; border: 1px solid %s;"
@@ -1932,8 +2915,11 @@ class HubPage(QWidget):
                 for wpx in (52, 36):
                     bar = QFrame(); bar.setFixedSize(wpx, 5)
                     bar.setStyleSheet(
-                        "background: rgba(255,255,255,0.28);"
-                        " border-radius: 2px; border: none;")
+                        "background: %s;"
+                        " border-radius: 2px; border: none;"
+                        % _hub_rgba(extras["text"], 0.28)
+                        if _hub_theme.normalize_hex(extras["text"])
+                        else "rgba(255,255,255,0.28)")
                     pl.addWidget(bar)
                 cl.addWidget(prev)
                 texts = QVBoxLayout(); texts.setSpacing(2)
@@ -1942,13 +2928,20 @@ class HubPage(QWidget):
                 ds.setWordWrap(True)
                 sz = QLabel(size.upper()); sz.setObjectName("cust-size")
                 texts.addWidget(nm); texts.addWidget(ds)
-                texts.addWidget(sz); cl.addLayout(texts, 1)
+                texts.addWidget(sz)
+                cfg = _config_row(key)
+                if cfg is not None:
+                    texts.addLayout(cfg)
+                cl.addLayout(texts, 1)
                 btn = QPushButton("+ Add"); btn.setObjectName("cust-toggle")
                 btn.setCheckable(True); btn.setCursor(Qt.PointingHandCursor)
                 def _toggle(on, g=group, k=key):
                     (self._hub_visible[g].add if on
                      else self._hub_visible[g].discard)(k)
                     self._apply_widget_prefs()
+                    if g == "panels" and self._hub_ctx:
+                        self._fill_extra_panels(*self._hub_ctx)
+                        self._relayout_panels()
                     refresh_side(); refresh_toggles()
                 btn.toggled.connect(_toggle)
                 toggles[(group, key)] = btn
@@ -1956,8 +2949,9 @@ class HubPage(QWidget):
                 cards_lay.insertWidget(cards_lay.count() - 1, card)
             refresh_toggles()
 
-        for group, b in cat_btns.items():
-            b.clicked.connect(lambda _c=False, g=group: show_category(g))
+        for cat_key, b in cat_btns.items():
+            b.clicked.connect(
+                lambda _c=False, g=cat_key: show_category(g))
         for group, lw in order_lists.items():
             def _moved(*_a, g=group, w=lw):
                 shown = [w.item(i).data(Qt.UserRole)
@@ -1971,7 +2965,11 @@ class HubPage(QWidget):
         def preset(visible_map):
             for g in HUB_WIDGET_GROUPS:
                 self._hub_visible[g] = set(visible_map[g])
-            self._apply_widget_prefs(); refresh_side(); refresh_toggles()
+            self._apply_widget_prefs()
+            if self._hub_ctx:
+                self._fill_extra_panels(*self._hub_ctx)
+                self._relayout_panels()
+            refresh_side(); refresh_toggles()
         bare = QPushButton("Bare bones"); bare.setObjectName("cust-preset")
         bare.clicked.connect(lambda: preset(HUB_DEFAULT_VISIBLE))
         essentials = QPushButton("Essentials")
@@ -1990,16 +2988,42 @@ class HubPage(QWidget):
         reset.clicked.connect(lambda: (self._hub_reset_layout(),
                                        refresh_side(), refresh_toggles()))
         foot.addWidget(reset)
-        done = QPushButton("Done"); done.setObjectName("cust-done")
-        done.clicked.connect(dlg.accept)
         for b in (bare, essentials, show_all):
             b.setCursor(Qt.PointingHandCursor); foot.addWidget(b)
-        foot.addStretch(); foot.addWidget(done)
+        foot.addStretch()
+
+        def _done():
+            self._apply_hub_theme(state["working"],
+                                  preset=state["preset"],
+                                  save=True)
+            self._save_paint()
+            dlg.accept()
+
+        def _cancel():
+            self._hub_visible = copy.deepcopy(
+                state["snapshot_visible"])
+            self._hub_order = copy.deepcopy(state["snapshot_order"])
+            self._hub_sizes = copy.deepcopy(state["snapshot_sizes"])
+            self._hub_paint = copy.deepcopy(state["snapshot_paint"])
+            self._apply_widget_prefs()
+            self._apply_hub_theme(state["snapshot_theme"],
+                                  preset=state["snapshot_preset"])
+            dlg.reject()
+
+        cancel = QPushButton("Cancel"); cancel.setObjectName("cust-preset")
+        cancel.setToolTip("Put colours and layout back how they were")
+        cancel.clicked.connect(_cancel)
+        foot.addWidget(cancel)
+        done = QPushButton("Done"); done.setObjectName("cust-done")
+        done.clicked.connect(_done)
+        foot.addWidget(done)
         dlg._cat_btns = cat_btns
         dlg._order_lists = order_lists
         dlg._toggles = toggles
+        dlg._show_category = show_category
         show_category("tiles"); refresh_side()
         return dlg
+
 
     def _open_customize_menu(self):
         self._build_customize_dialog().exec()
@@ -2537,6 +3561,7 @@ class HubPage(QWidget):
             self._refresh_precareer()
             return
         game, gm, team = resolved
+        self._hub_ctx = (game, gm, team)
         self._has_career = True
         self._set_career_sections_visible(True)
         first_paint = not self._hub_painted
@@ -2597,13 +3622,16 @@ class HubPage(QWidget):
                 # Density/fit: panel row labels must wrap/squeeze
                 # instead of forcing the hub wider than the
                 # viewport (right-edge clipping at 1280).
-                for _panel in (self.panel_next, self.panel_stand,
-                               self.panel_lead, self.panel_form,
-                               self.panel_sched, self.panel_inj,
-                               self.panel_morale, self.panel_prosp,
-                               self.panel_mile, self.panel_iconic,
-                               self.panel_inbox):
+                for _panel in [getattr(self, _a)
+                               for _k, _l, _a in self._PANEL_DEFS] + [
+                               self.panel_sched, self.panel_morale,
+                               self.panel_iconic]:
                     for _lab in _panel.findChildren(QLabel):
+                        if isinstance(_lab, _HubElideLabel):
+                            # Elide rows manage their own width;
+                            # resetting min-width/word-wrap here
+                            # crushed the stat side to ~30px.
+                            continue
                         # Standings cells must NOT wrap (Atlantic
                         # rows doubled in height, 8th was cut).
                         if _lab.objectName() == "hub-stand-cell":
@@ -2950,11 +3978,18 @@ class HubPage(QWidget):
         their constant HUB_POP hues (set at build) for every club
         -- deriving them from the club primary is what washed a
         blue club's whole hub blue (Caleb 2026-12-29)."""
-        accent = self._team_accent(primary)
-        self._team_accent_hex = accent
+        # Default Dynasty Navy: team colour is the accent (top
+        # bar, eyebrow/rule, hero) exactly as approved.  Any
+        # custom/preset theme: the player's accent role wins on
+        # the hub; the top bar keeps the club colour.
+        team_accent = self._team_accent(primary)
+        accent = (team_accent if self._hub_theme_preset
+                  == "dynasty_navy" and self._is_default_theme()
+                  else self._roles()["accent"])
+        self._team_accent_hex = team_accent
         topbar = getattr(self._main, "topbar", None)
         if topbar is not None and hasattr(topbar, "set_team_accent"):
-            topbar.set_team_accent(accent)
+            topbar.set_team_accent(team_accent)
         self.eyebrow.setStyleSheet(
             "font-size: 12px; font-weight: 800; letter-spacing: 3px; "
             "color: %s; background: transparent;" % accent)
@@ -2963,13 +3998,13 @@ class HubPage(QWidget):
         # Caleb 2026-12-29: solid club colour behind the hero
         # text box looks awful. Neutral panel, club colour as
         # border/accent only; text stays white.
-        fg = "#ffffff"
+        fg = self._extras()["text_strong"]
         self._hero_fg = fg
         self.hero.setStyleSheet(
             "#hub-hero { background: %s; border: 1px solid %s;"
             " border-left: 5px solid %s; border-radius: 12px; }"
-            % (HUB_SURFACE["panel_alt"], HUB_SURFACE["border"],
-               accent))
+            % (self._extras()["surface_alt"],
+               self._extras()["border"], accent))
         self.hero_title.setStyleSheet(
             "font-size: 23px; font-weight: 900; color: %s;"
             " letter-spacing: 1px; background: transparent;" % fg)
@@ -2998,10 +4033,11 @@ class HubPage(QWidget):
             " border-radius: 8px; padding: 8px 22px;"
             " font-size: 15px; font-weight: 800;"
             % (accent, self._contrast_text(accent)))
-        if not getattr(self, "_blocker_count", 0):
-            self.auto_note.setStyleSheet(
-                "font-size: 12px; font-weight: 600; color: %s;"
-                " background: transparent;" % fg)
+        self.auto_note.setStyleSheet(
+            "font-size: 12px; font-weight: %d; color: %s;"
+            " background: transparent;"
+            % (700 if getattr(self, "_blocker_count", 0) else 600,
+               fg))
 
     def _refresh_header(self, game, gm, team, team_name, my_row):
         """Header: team name, record, season eyebrow, date and streak
@@ -3554,6 +4590,118 @@ class HubPage(QWidget):
         self._fill_prospects(team)
         self._fill_history(team)
         self._fill_inbox_recent(team)
+        self._fill_extra_panels(game, gm, team)
+    def _fill_extra_panels(self, game, gm, team):
+        """Phase 2 opt-in panels: real-data builders from
+        hub_widgets_data, filled only when visible.  Row count
+        adapts to span (S/M/L = span 1/2/3).  Player/team rows
+        are clickable; empty states are honest, never faked."""
+        visible = [k for k in HUB_EXTRA_PANELS
+                   if k in self._hub_visible["panels"]]
+        if not visible:
+            return
+        try:
+            from native_ui import hub_widgets_data as _hwd
+        except Exception:
+            _log.debug("suppressed hub_widgets_data import",
+                       exc_info=True)
+            return
+        for key in visible:
+            panel = getattr(self, "panel_" + key, None)
+            if panel is None:
+                continue
+            _cat, head, _screen, _desc = HUB_EXTRA_PANELS[key]
+            span = self._hub_size("panels", key)
+            limit = {1: 5, 2: 8, 3: 12}.get(span, 5)
+            builder = _hwd.WIDGET_BUILDERS.get(key)
+            self._clear_panel(panel)
+            if builder is None:
+                panel._head.setText(head)
+                panel._body.addWidget(self._hub_empty_label(
+                    "This widget is not available yet."))
+                continue
+            try:
+                data = builder(
+                    game, gm, team, limit=limit,
+                    rival_name=self._hub_widget_config.get(
+                        "rival_name"),
+                    pinned_names=self._hub_widget_config.get(
+                        "pinned_names"))
+            except TypeError:
+                try:
+                    data = builder(game, gm, team, limit=limit)
+                except Exception:
+                    _log.debug("suppressed extra panel %s", key,
+                               exc_info=True)
+                    data = None
+            except Exception:
+                _log.debug("suppressed extra panel %s", key,
+                           exc_info=True)
+                data = None
+            if not isinstance(data, dict):
+                panel._head.setText(head)
+                panel._body.addWidget(self._hub_empty_label(
+                    "Nothing to show yet — Continue to play on."))
+                continue
+            panel._head.setText(
+                str(data.get("title") or head).upper())
+            self._style_panel_head(panel, key)
+            rows = data.get("rows") or []
+            if not rows:
+                panel._body.addWidget(self._hub_empty_label(
+                    str(data.get("empty")
+                        or "Nothing to show yet.")))
+            for row in rows[:limit]:
+                if not isinstance(row, dict):
+                    continue
+                left = str(row.get("left") or "")
+                right = str(row.get("right") or "")
+                layout = self._hub_row(
+                    left, right,
+                    left_bold=bool(row.get("bold")))
+                # Clickable names: player card / team page /
+                # destination screen, like the rest of the hub.
+                player = row.get("player")
+                team_name = row.get("team")
+                screen = row.get("screen")
+                if player is not None or team_name or screen:
+                    nm = layout.itemAt(0).widget()
+                    nm.setCursor(Qt.PointingHandCursor)
+                    if player is not None:
+                        nm.setToolTip("Open %s" % left)
+                        nm.mousePressEvent = left_click(
+                            lambda p=player:
+                            self._main.show_player(p))
+                    elif team_name:
+                        nm.setToolTip("Open %s" % team_name)
+                        nm.mousePressEvent = left_click(
+                            lambda t=team_name:
+                            self._main.open_team(t))
+                    else:
+                        nm.mousePressEvent = left_click(
+                            lambda s=screen:
+                            self._main.show_screen(s))
+                panel._body.addLayout(layout)
+                sub = str(row.get("sub") or "").strip()
+                if sub:
+                    sub_lab = QLabel(sub)
+                    sub_lab.setWordWrap(True)
+                    sub_lab.setMinimumWidth(0)
+                    style_text(
+                        sub_lab, self._tok("faint"), 11, None,
+                        extra="padding-left: 2px;"
+                              " background: transparent;")
+                    panel._body.addWidget(sub_lab)
+            note = str(data.get("note") or "").strip()
+            if note:
+                note_lab = QLabel(note)
+                note_lab.setWordWrap(True)
+                note_lab.setMinimumWidth(0)
+                style_text(note_lab, self._tok("faint"), 11, None,
+                           extra="background: transparent;")
+                panel._body.addWidget(note_lab)
+
+
     def _fill_next_panel(self, g, team_name, today=None):
         panel = self.panel_next
         self._clear_panel(panel)
@@ -3565,7 +4713,7 @@ class HubPage(QWidget):
         except Exception:
             datestr = str(self._game_val(g, "date", default="")).upper()
         date_l = QLabel(datestr or "")
-        style_text(date_l, "muted", 12, None, extra="letter-spacing: 1px; background: transparent;")
+        style_text(date_l, self._tok("muted"), 12, None, extra="letter-spacing: 1px; background: transparent;")
         panel._body.addWidget(date_l)
 
         def _team_col(abbr, name):
@@ -3577,12 +4725,12 @@ class HubPage(QWidget):
             a = QLabel(abbr)
             a.setMinimumWidth(0)
             a.setMinimumHeight(27)
-            style_text(a, "text_strong", 22, 800, extra="background: transparent;")
+            style_text(a, self._tok("text_strong"), 22, 800, extra="background: transparent;")
             n = QLabel(name)
             n.setMinimumWidth(0)
             n.setMinimumHeight(15)
             n.setToolTip(name)
-            style_text(n, "muted", 11, None, extra="background: transparent;")
+            style_text(n, self._tok("muted"), 11, None, extra="background: transparent;")
             n.setWordWrap(True)
             col.addWidget(a)
             col.addWidget(n)
@@ -3627,12 +4775,12 @@ class HubPage(QWidget):
             _mu_text = "%s at %s \u2014 regular season" % (
                 _team_abbr(away), _team_abbr(home))
         _mu = QLabel(_mu_text)
-        style_text(_mu, "muted", 12, None,
+        style_text(_mu, self._tok("muted"), 12, None,
                    extra="background: transparent;")
         _mu.setWordWrap(True)
         panel._body.addWidget(_mu)
         hint = QLabel("Click NEXT GAME for the full schedule ›")
-        style_text(hint, "faint", 11, None,
+        style_text(hint, self._tok("faint"), 11, None,
                    extra="background: transparent;")
         hint.setWordWrap(True)
         panel._body.addWidget(hint)
@@ -3648,19 +4796,13 @@ class HubPage(QWidget):
         panel = self.panel_stand
         panel._head.setText(
             ("%s DIVISION" % division.upper()) if division else "DIVISION STANDINGS")
-        _hue = getattr(panel, "_head_hue", HUB_POP[HUB_HEADER_HUE])
-        panel._head.setStyleSheet(
-            "font-size: 13px; font-weight: 800; letter-spacing: 2px;"
-            " color: %s; background: %s; padding: 6px 12px;"
-            " border-bottom: 2px solid %s;"
-            % (HUB_HEADER_TEXT, _hub_rgba(_hue, 0.88),
-               _hub_rgba(_hue, 0.95)))
+        self._style_panel_head(panel, "stand")
         self._clear_panel(panel)
         if not div_rows:
             panel.setMinimumHeight(0)
             self._compact_panel(panel, True)
             e = QLabel("No standings yet — Continue to start the season.")
-            style_text(e, "faint", 12, None, extra="background: transparent;")
+            style_text(e, self._tok("faint"), 12, None, extra="background: transparent;")
             panel._body.addWidget(e)
             return
         if all((r["w"] + r["l"] + r["otl"]) == 0 for r in div_rows):
@@ -3675,7 +4817,7 @@ class HubPage(QWidget):
                 "All %d clubs 0-0-0 \u00b7 preseason results "
                 "don't count \u00b7 standings open Oct 8."
                 % len(div_rows))
-            style_text(note, "faint", 11.5, None,
+            style_text(note, self._tok("faint"), 11.5, None,
                        extra="background: transparent;")
             note.setWordWrap(True)
             panel._body.addWidget(note)
@@ -3696,7 +4838,7 @@ class HubPage(QWidget):
                     " background: %s; border: 1px solid %s;"
                     " border-radius: 4px; padding: 3px 0;"
                     % (800 if me else 600,
-                       TOKENS["text_strong"] if me else TOKENS["text"],
+                       self._tok("text_strong") if me else self._tok("text"),
                        _hub_rgba(HUB_POP["gold"], 0.20)
                        if me else "transparent",
                        HUB_POP["gold"] if me
@@ -3722,7 +4864,7 @@ class HubPage(QWidget):
             l.setObjectName("hub-stand-cell")
             l.setWordWrap(False)
             l.setMinimumHeight(15)
-            style_text(l, "faint", 11, None, extra="letter-spacing: 1px; background: transparent;")
+            style_text(l, self._tok("faint"), 11, None, extra="letter-spacing: 1px; background: transparent;")
             l.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
             grid.addWidget(l, 0, j)
         for i, r in enumerate(div_rows[:8]):
@@ -3746,14 +4888,14 @@ class HubPage(QWidget):
                 lab.setMinimumHeight(15)
                 if j == 1:
                     lab.setToolTip(tn)
-                st = f"font-size: 12px; color: {TOKENS['text']}; padding: 1px 4px;" \
+                st = f"font-size: 12px; color: {self._tok("text")}; padding: 1px 4px;" \
                      " background: transparent;"
                 if me:
                     st = ("font-size: 12px; color: %s;"
                           " padding: 1px 4px; background: %s;"
                           " font-weight: 700;"
                           % (HUB_POP["gold"] if j in (1, 6)
-                             else TOKENS["text_strong"],
+                             else self._tok("text_strong"),
                              _hub_rgba(HUB_POP["gold"], 0.16)
                              if j == 1 else "transparent"))
                 if j in (1, 6):
@@ -3875,7 +5017,7 @@ class HubPage(QWidget):
                     self._compact_panel(panel, True)
                     note = QLabel("Last season's leaders — this "
                                   "season's board opens after game one.")
-                    style_text(note, "faint", 11, None,
+                    style_text(note, self._tok("faint"), 11, None,
                                extra="background: transparent;")
                     note.setWordWrap(True)
                     panel._body.addWidget(note)
@@ -3890,7 +5032,7 @@ class HubPage(QWidget):
                 note = QLabel("Best F, D and G plus a breakout "
                               "watch — leaders board opens after "
                               "game one.")
-                style_text(note, "faint", 11, None,
+                style_text(note, self._tok("faint"), 11, None,
                            extra="background: transparent;")
                 note.setWordWrap(True)
                 panel._body.addWidget(note)
@@ -3923,7 +5065,8 @@ class HubPage(QWidget):
                 t = QLabel(title)
                 style_text(t, _hue, 11, 800, extra="letter-spacing: 1px; background: transparent;")
                 col.addWidget(t)
-                top3 = sorted(roster, key=keyfn, reverse=True)[:3]
+                _n = 3 + max(0, self._hub_size("panels", "lead") - 1)
+                top3 = sorted(roster, key=keyfn, reverse=True)[:_n]
                 for i, p in enumerate(top3):
                     name = getattr(p, "full_name", "?") or "?"
                     # No p.position attr; primary_position is the enum.
@@ -3940,26 +5083,29 @@ class HubPage(QWidget):
                     rk.setWordWrap(False)
                     rk.setSizePolicy(QSizePolicy.Fixed,
                                      QSizePolicy.Preferred)
-                    style_text(rk, "faint", 11, None, extra="background: transparent;")
+                    style_text(rk, self._tok("faint"), 11, None, extra="background: transparent;")
                     # Name elides inside its third of the panel;
-                    # rank/pos/value keep their full width, no wrap
+                    # rank/value keep their full width, no wrap
                     # (same squeeze that spilled '41 GP' in the
-                    # last-season leaders rows).
-                    nm = _HubElideLabel(name, elide=Qt.ElideRight)
-                    style_text(nm, "text", 12.5, None, extra="background: transparent;")
-                    em = QLabel(pos)
-                    em.setWordWrap(False)
-                    em.setSizePolicy(QSizePolicy.Fixed,
-                                     QSizePolicy.Preferred)
-                    style_text(em, "faint", 11, None, extra="background: transparent;")
+                    # last-season leaders rows).  No separate pos
+                    # label: at one hub column wide (~385px at
+                    # 1600) each third is ~118px and rank+pos+value
+                    # left the name ~44px -- "Felix S..." -- so pos
+                    # rides in the tooltip and the name shortens to
+                    # initial+surname, which fits whole.
+                    from native_ui.utils import hub_short_name
+                    nm = _HubElideLabel(hub_short_name(name),
+                                        elide=Qt.ElideRight)
+                    nm.setToolTip("%s · %s" % (name, pos) if pos
+                                  else name)
+                    style_text(nm, self._tok("text"), 12.5, None, extra="background: transparent;")
                     vl = QLabel(str(val))
                     vl.setWordWrap(False)
                     vl.setSizePolicy(QSizePolicy.Fixed,
                                      QSizePolicy.Preferred)
-                    style_text(vl, "text_strong", 15, 800, extra="background: transparent;")
+                    style_text(vl, self._tok("text_strong"), 15, 800, extra="background: transparent;")
                     row.addWidget(rk)
                     row.addWidget(nm, 1)
-                    row.addWidget(em)
                     row.addWidget(vl)
                     col.addLayout(row)
                 cols.addLayout(col, 1)
@@ -3975,7 +5121,7 @@ class HubPage(QWidget):
             recent = self._team_recent_results(gm, team, 82)
             if recent:
                 streak_l = QLabel("STREAK   " + self._streak_str(recent))
-                style_text(streak_l, "muted", 12, None, extra="letter-spacing: 2px; background: transparent;")
+                style_text(streak_l, self._tok("muted"), 12, None, extra="letter-spacing: 2px; background: transparent;")
                 panel._body.addWidget(streak_l)
             if not recent:
                 # Pre-season: form does not exist yet -- show the
@@ -4049,7 +5195,7 @@ class HubPage(QWidget):
                 cell = QLabel(res)
                 cell.setAlignment(Qt.AlignCenter)
                 cell.setStyleSheet(
-                    f"font-size: 13px; font-weight: 800; color: {TOKENS['text_strong']};"
+                    "font-size: 13px; font-weight: 800; color: #ffffff;"
                     " background: %s; border-radius: 3px; padding: 6px 4px;" % bg)
                 row.addWidget(cell, 1)
             panel._body.addLayout(row)
@@ -4061,7 +5207,7 @@ class HubPage(QWidget):
         e = QLabel(text)
         e.setWordWrap(True)
         e.setMinimumWidth(0)
-        style_text(e, "faint", 12, None, extra="padding: 3px 0; background: transparent;")
+        style_text(e, self._tok("faint"), 12, None, extra="padding: 3px 0; background: transparent;")
         return e
 
     def _hub_row(self, left_text, right_text, left_bold=False,
@@ -4075,8 +5221,9 @@ class HubPage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(6)
         nm = _HubElideLabel(left_text)
+        nm.setToolTip(left_text)
         nm.setStyleSheet(
-            f"font-size: 12.5px; %s color: {TOKENS['text']}; background: transparent;"
+            f"font-size: 12.5px; %s color: {HubPage._tok(self, 'text')}; background: transparent;"
             % ("font-weight: 700;" if left_bold else ""))
         vl = _HubElideLabel(right_text, elide=Qt.ElideRight)
         style_text(vl, right_color or "muted", 12,
@@ -4084,13 +5231,23 @@ class HubPage(QWidget):
                    extra="background: transparent;")
         vl.setAlignment(Qt.AlignRight)
         # Full stat width guaranteed (longest leaders line,
-        # '18 W · 0.907 SV% · 41 GP', is ~140px); the 175px cap
-        # only bites freak-long right sides (injury descriptions)
-        # so they elide instead of crushing the name to nothing.
-        vl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        _cap = min(vl.sizeHint().width(), 175)
-        vl.setMinimumWidth(_cap)
-        vl.setMaximumWidth(_cap)
+        # '18 W · 0.907 SV% · 41 GP', measures ~165-175px in the
+        # bold 12px stylesheet font -- the old 175px cap clipped
+        # it on wider fonts); the 190px cap only bites freak-long
+        # right sides (injury descriptions) so they elide instead
+        # of crushing the name to nothing.  Polish first: an
+        # unpolished label's sizeHint ignores the stylesheet font
+        # and under-measures, eliding values that would have fit.
+        # Fixed width from real text metrics (hub-themes lane):
+        # QSizePolicy.Ignored (from _HubElideLabel) let the layout
+        # crush the stat side despite minimum width.  Polish
+        # first so metrics use the stylesheet font (v93 lane);
+        # 190px cap only bites freak-long right sides.
+        vl.ensurePolished()
+        _cap = min(vl.fontMetrics().horizontalAdvance(
+            right_text) + 6, 190)
+        vl.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        vl.setFixedWidth(max(_cap, 24))
         row.addWidget(nm, 1)
         row.addWidget(vl)
         return row
@@ -4835,6 +5992,7 @@ class MainWindow(QMainWindow):
                 "lines": ("native_ui.screens.lines", "LinesScreen"),
                 "setup": ("native_ui.screens.setup", "SetupScreen"),
                 "main_menu": ("native_ui.screens.main_menu", "MainMenuScreen"),
+                "launcher": ("native_ui.screens.launcher", "LauncherScreen"),
                 "multiplayer": ("native_ui.screens.multiplayer", "MultiplayerScreen"),
                 "practice_center": ("native_ui.screens.practice_center", "PracticeCenterScreen"),
                 "camp": ("native_ui.screens.camp", "CampScreen"),
@@ -5012,6 +6170,7 @@ class MainWindow(QMainWindow):
     # or reads badly (season_meeting is the coach meeting to the user).
     _SCREEN_LABELS = {
         "hub": "HUB", "main_menu": "MAIN MENU", "setup": "SETUP",
+        "launcher": "UPDATES & COMMUNITY",
         "save": "SAVE / LOAD", "settings": "SETTINGS",
         "inbox": "INBOX", "season_meeting": "COACH MEETING",
         "captains": "CAPTAINS", "gm_options": "GM OPTIONS",

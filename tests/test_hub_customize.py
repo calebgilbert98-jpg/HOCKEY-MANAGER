@@ -38,7 +38,7 @@ def test_customize_home_screen_dialog(tmp_path,monkeypatch):
     texts=[l.text() for l in dlg.findChildren(QLabel)]
     assert "Customize Home Screen" in texts
     assert "ON YOUR HOME SCREEN" in texts
-    assert set(dlg._cat_btns)=={"tiles","strip","panels"}
+    assert set(dlg._cat_btns)=={"tiles","strip","panels","front_office","team_panels","league","yours","colours"}
     # cards for navigation category with Add/Added toggles
     assert ("tiles","roster") in dlg._toggles
     assert dlg._toggles[("tiles","roster")].text()=="\u2713 Added"

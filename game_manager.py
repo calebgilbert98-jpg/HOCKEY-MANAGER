@@ -1284,6 +1284,18 @@ NHL League Office""",
                 print(f"Seeded day-one condition for {m} players.")
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        # Day-one GM respect variance, same brand-new-league guard:
+        # without it every GM pair reads 50/Cordial on day one.
+        # Deterministic from the career seed; records persist in the
+        # rivalry ledger wholesale, old saves never reach here.
+        try:
+            from reputation_system import seed_gm_respect
+            n = seed_gm_respect(rivs, teams,
+                                seed=getattr(self, "rng_seed", None))
+            if n:
+                print(f"Seeded GM respect for {n} GM pairs.")
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
 
     def setup_new_game(self):
         """Initializes a new game world with teams, players, and staff using the comprehensive database system."""
@@ -3377,18 +3389,28 @@ NHL League Office""",
         self._sync_inbox_copies(message, _sync)
         return data
 
-    def _career_apply_press_answers(self, answers, kind):
+    def _career_apply_press_answers(self, answers, kind,
+                                    morale_used=None):
+        """Apply presser answer effects; returns morale delta applied.
+
+        ``morale_used`` is the signed morale already applied by this
+        presser (answers arrive one question at a time): the whole
+        presser is capped at +-3 total, not +-3 per question -- a
+        six-question post-match presser paid +6 before this."""
         if not answers:
-            return
+            return 0
         team = self.user_team
         total_morale = sum(a.get("morale_effect", 0) or 0 for a in answers)
         total_board = sum(a.get("board_effect", 0) or 0 for a in answers)
         total_fan = sum(a.get("fan_effect", 0) or 0 for a in answers)
-        if total_morale and team is not None:
+        _delta = max(-3, min(3, total_morale))
+        if morale_used is not None:
+            _used = max(-3, min(3, morale_used))
+            _delta = max(-3, min(3, _used + _delta)) - _used
+        if _delta and team is not None:
             # Scale with the answers (+-1 each), capped: the old
             # flat +-5 per call paid +5 roster morale per question
             # when bundle answers applied one at a time.
-            _delta = max(-3, min(3, total_morale))
             for pl in (getattr(team, "roster", []) or []):
                 m = getattr(pl, "morale", 70) or 70
                 pl.morale = max(1, min(100, m + _delta))
@@ -3418,6 +3440,7 @@ NHL League Office""",
                              a.get("label", "") for a in answers)})
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
+        return _delta if team is not None else 0
 
     def _presser_route_mp(self, ans, kind, message=None, q_index=None,
                           ans_index=None):
@@ -3465,7 +3488,10 @@ NHL League Office""",
             routed = self._presser_route_mp(ans, "pre-match", message,
                                         q_index, ans_index)
             if not routed:
-                self._career_apply_press_answers([ans], "pre-match")
+                _used = data.get("presser_morale_applied", 0) or 0
+                data["presser_morale_applied"] = _used + \
+                    self._career_apply_press_answers(
+                        [ans], "pre-match", morale_used=_used)
             reaction = ans.get("reaction", "")
             data.setdefault("presser_reactions", {})[q_index] = reaction
             message.action_data = data
@@ -3498,6 +3524,9 @@ NHL League Office""",
             cdata[reactions_key] = creact
             if data.get("presser_skipped"):
                 cdata["presser_skipped"] = True
+            if data.get("presser_morale_applied") is not None:
+                cdata["presser_morale_applied"] = \
+                    data["presser_morale_applied"]
             copy_msg.action_data = cdata
         self._sync_inbox_copies(message, _sync)
 
@@ -3573,7 +3602,14 @@ NHL League Office""",
                     _o = {k: opt.get(k) for k in
                           ("label", "text", "boost", "morale", "fit")
                           if isinstance(opt, dict)}
-                    if _route(self, "team_talk", {"option": _o}):
+                    # Message + option index let the host claim the
+                    # bundle talk one-shot against its canonical copy
+                    # (option alone is the manager-hub verb shape).
+                    if _route(self, "team_talk", {
+                            "option": _o,
+                            "message_id": str(
+                                getattr(message, "id", "")),
+                            "opt_index": int(opt_index)}):
                         data["talk_chosen"] = opt_index
                         data["talk_boost"] = 1.0
                         data["talk_reaction"] = "Talk sent -- host applies it."
@@ -3652,7 +3688,10 @@ NHL League Office""",
             routed = self._presser_route_mp(ans, kind, message,
                                         q_index, ans_index)
             if not routed:
-                self._career_apply_press_answers([ans], kind)
+                _used = data.get("presser_morale_applied", 0) or 0
+                data["presser_morale_applied"] = _used + \
+                    self._career_apply_press_answers(
+                        [ans], kind, morale_used=_used)
             reaction = ans.get("reaction", "")
             data.setdefault("reactions", {})[q_index] = reaction
             message.action_data = data
@@ -4191,11 +4230,14 @@ NHL League Office""",
         if data is None:
             return False
         # MP: route to host (buyout_player protocol action exists).
+        # The buyout flag MUST ride along: without it the host cannot
+        # tell Keep from Buy and bought kept players out.
         if self._mp_client_mode():
             from mp_routes import _mp_route as _route
             if _route(self, "buyout_player", {
                     "player_id": str(player_id),
                     "message_id": str(getattr(message, "id", "")),
+                    "buyout": bool(buyout),
             }):
                 return True
         import buyout_window as _bw

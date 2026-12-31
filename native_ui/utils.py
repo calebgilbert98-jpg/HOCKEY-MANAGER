@@ -92,3 +92,22 @@ def to_web_team(t):
         "record": {"w": wins, "l": losses, "otl": otl},
         "roster_size": _safe(lambda: len(getattr(t, "roster", None) or [])),
     }
+
+
+def hub_short_name(name, max_chars=12):
+    """Leader-board name that fits a hub sub-column.
+
+    The Team Leaders panel is one of four hub columns (~385px at a
+    1600px hub) split into POINTS/GOALS/ASSISTS thirds, leaving the
+    name ~45-70px: a full "Felix Schulz" elided to "Felix S..." and
+    longer names to initials.  "F. Schulz" keeps the surname -- the
+    part that identifies a leader -- whole at those widths.  Short
+    full names pass through unchanged; the caller keeps the full
+    name in the tooltip."""
+    name = str(name or "?").strip() or "?"
+    if len(name) <= max_chars:
+        return name
+    parts = name.split()
+    if len(parts) < 2:
+        return name
+    return "%s. %s" % (parts[0][0], " ".join(parts[1:]))
