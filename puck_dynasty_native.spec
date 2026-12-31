@@ -431,6 +431,7 @@ _ENGINE_ALLOWLIST = [
     "trade_engine",
     "trade_market",
     "trade_negotiation",
+    "trade_reaction",
     "trade_storylines",
     "training_camp",
     "transaction_windows",
