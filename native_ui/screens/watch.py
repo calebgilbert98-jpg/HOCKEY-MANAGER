@@ -3339,10 +3339,10 @@ class WatchScreen(BaseScreen):
             return self._token_colors
         def _c(name, fallback):
             try:
-                import visual_identity_system as _vis
-                cols = _vis.get_team_colors(name or "")
-                hexv = cols[0] if isinstance(cols, (list, tuple)) else cols
-                col = QColor(str(hexv))
+                if not name:
+                    return QColor(fallback)
+                from native_ui.team_colors import colors as _colors
+                col = QColor(_colors(name)["primary"])
                 return col if col.isValid() else QColor(fallback)
             except Exception:
                 return QColor(fallback)
