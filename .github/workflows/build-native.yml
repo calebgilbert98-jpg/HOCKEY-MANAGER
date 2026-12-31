@@ -3,7 +3,7 @@ name: Build Puck Dynasty Native
 # Native Qt build for the Steam-target application.
 # Triggers on push to native-ui branch.
 #
-# Pipeline: tests -> build -> validate -> selftest -> prerelease. Releases are prereleases only; promotion to a full release is manual.
+# Pipeline: tests -> build -> validate -> selftest -> release. Full releases only, so the in-app updater (releases/latest) keeps working for private testers.
 # If tests or validation fail, no artifact is uploaded and no release is created.
 
 on:
@@ -284,7 +284,7 @@ jobs:
             dist/update.json
             dist/PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip
           draft: false
-          prerelease: true
+          prerelease: false
           target_commitish: ${{ github.sha }}
 
       - name: Post to Discord
