@@ -10,8 +10,8 @@ release. Always read the copy on GitHub, not an old local one.
 
 | Lane | Owner | Status | Files it owns |
 |---|---|---|---|
-| A. Draft, prospects, old test failures | Claude A | proposed | `draft_*.py`, `prospect_*.py`, `pipeline_*.py`, `native_ui/screens/draft*.py`, `tests/` for these |
-| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | proposed | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
+| A. Draft, prospects, old test failures | Claude A | working (claude/a-old-test-failures, 2026-12-31) | `draft_*.py`, `prospect_*.py`, `pipeline_*.py`, `native_ui/screens/draft*.py`, `tests/` for these |
+| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | agreed, waiting for Claude B to start | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
 | C. Long-career runs, save size, memory (G14, G15) | open | | `save_load_system.py` when claimed |
 | D. Multiplayer (G19-G21) | open | | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py` |
 
