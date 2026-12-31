@@ -34,7 +34,10 @@ def run(name, out):
                   encoding="utf-8") as f:
             f.write(text)
     bad = set(RESULT.findall(text))
-    if code not in (0, 5) and not bad:      # crash, timeout, bad exit
+    # Qt objects can abort the interpreter while it shuts down, after
+    # pytest has printed a clean summary. That is not a test failure.
+    clean = re.search(r"^\d+ passed(?!.*(failed|error))", text, re.M)
+    if code not in (0, 5) and not bad and not (code < 0 and clean):
         bad = {f"tests/{name}"}
     passed = re.findall(r"(\d+) passed", text[-400:])
     why = [ln[:240] for ln in text.splitlines() if ln.startswith("E  ")]

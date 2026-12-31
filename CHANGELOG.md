@@ -3,6 +3,12 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.104] - 2026-12-31
+- Restored v0.26.83-87 work overwritten by pushes from a stale tree (PR #42, Claude B): hub pre-draft gate, Analytics Team tab, lobby ready flags, rivalry variety, panels on ten screens. Fixed: Free Agents listed 0 of 1,200 players; entry-level offers use Sept 15 age. Guards: `tests/test_live_work_guard.py`, `packaging/check_push_base.py`.
+- Generational prospects: v0.26.102's prospect world never created one (0 in 60 simulated classes). They return at about 1 in 7 classes and arrive at 83-90 overall. No rating cap on 18-year-olds (Caleb).
+- Prospect-world kids reached 18 about 8-9 points above the tuned level at A grades. Starting ability recalibrated: class mean 50.7 (was 54.8, tuned 49.4). Existing careers keep the kids they already have.
+- Tests: new workflow runs the full suite with real Qt on lane branches and pull requests: 1,957 passed, 40 known failures listed in `tests/known_failures.txt`, 35 quarantined with reasons in `tests/quarantine.py`. Four unused Tk files removed.
+
 ## [0.26.103] - 2026-12-31
 - Entry draft: rollover no longer deals next year's class over a draft parked for the user. On v0.26.102 the first war room held 94 of 336 eligible players; now 336 of 336 in three consecutive simulated human drafts. The next class is dealt after the last pick.
 - Completed war-room drafts are now finalized (the native screen's text player ids never matched the finalizer's), so undrafted players are routed and draft_conducted_years is stamped.

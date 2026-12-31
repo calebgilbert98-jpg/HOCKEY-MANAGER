@@ -1,3 +1,11 @@
+What's new in Puck Dynasty 0.26.104
+==================================
+0.26.104 (2026-12-31)
+- Free Agents lists players again (it was empty). Team Analytics opens again.
+- The hub no longer shows roster numbers before a fantasy draft, the multiplayer lobby shows who is ready, regional rivalries differ in strength, and several screens get back panels that recent updates removed.
+- Generational prospects are back: about one every seven drafts, with no rating cap, good enough to star in the NHL at 18. Ordinary top picks are no longer overrated at 18.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.103
 ==================================
 0.26.103 (2026-12-31)
