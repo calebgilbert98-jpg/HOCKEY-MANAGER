@@ -107,7 +107,7 @@ jobs:
       - name: Build update payload + manifest
         run: python packaging/make_update_manifest.py ${{ steps.version.outputs.APP_VERSION }}
 
-            - name: Build launcher Setup bootstrap (no Inno wizard)
+      - name: Build launcher Setup bootstrap (no Inno wizard)
         # Battle.net-style launcher is the installer face (Caleb
         # 2026-12-30 rejected the Inno wizard look). Same entry
         # script, launcher-only spec; downloads the verified
