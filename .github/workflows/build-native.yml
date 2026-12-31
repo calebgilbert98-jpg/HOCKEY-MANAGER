@@ -107,13 +107,18 @@ jobs:
       - name: Build update payload + manifest
         run: python packaging/make_update_manifest.py ${{ steps.version.outputs.APP_VERSION }}
 
-      - name: Build polished installer (Inno Setup)
+            - name: Build launcher Setup bootstrap (no Inno wizard)
+        # Battle.net-style launcher is the installer face (Caleb
+        # 2026-12-30 rejected the Inno wizard look). Same entry
+        # script, launcher-only spec; downloads the verified
+        # update.zip payload on first run. See
+        # puck_dynasty_setup.spec + packaging/README.md.
+        # TODO(code-signing): sign exe + setup once cert is in secrets.
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          python packaging/make_wizard_images.py
-          ISCC /DAppVersion=${{ steps.version.outputs.APP_VERSION }} packaging\installer.iss
+          pyinstaller puck_dynasty_setup.spec --noconfirm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dist\PuckDynastySetup.exe "dist\Puck-Dynasty-Setup-v${{ steps.version.outputs.APP_VERSION }}.exe"
 
       - name: Validate bundle
         # Catches the v0.26.25-28 missing-modules bug BEFORE any release is cut.
