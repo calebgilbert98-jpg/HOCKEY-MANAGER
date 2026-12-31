@@ -311,11 +311,11 @@ def review_trades(league, today: str, boards=None) -> int:
                 ("It worked out. " if sign > 0 else "It has not worked. ")
                 + f"{audit['verdict']}\n\nThe fans and the board have "
                 + ("warmed to it." if sign > 0 else "cooled on it."))
-        if not is_upset(reactions[loser.team_name]):
+        if reactions[winner.team_name]["ratio"] <= 0.75:
+            # The GM who looked robbed came out ahead: no hard feelings.
+            rs.record_gm_dealing(league, winner, loser, 4, "aged_well")
+        elif not is_upset(reactions[loser.team_name]):
             # Now it is a fleece, not a guess. A club that was upset on
             # the day already holds it against him.
             rs.record_fleece(league, winner, loser)
-        elif reactions[winner.team_name]["ratio"] <= 0.75:
-            # The GM who looked robbed came out ahead.
-            rs.record_gm_dealing(league, winner, loser, 4, "aged_well")
     return done
