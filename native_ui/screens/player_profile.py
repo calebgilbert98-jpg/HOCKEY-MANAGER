@@ -100,15 +100,25 @@ _GOALIE_PHYSICAL = [
     ("Aggression", "aggressiveness"),
 ]
 
-def composites_visible(game):
-    """Composite ratings are never displayed (Caleb, 2026-12-30).
+def composites_visible(game=None):
+    """Display-only composite gate (Caleb, 2026-12-31).
 
-    Kept as the single gate every panel checks; legacy saves and
-    hand-edited settings asking to show them are ignored. The sim
-    still uses composites internally -- they are not a rating the
-    player is shown, sorted by, or compared on.
+    Default hidden. The sole opt-in is Settings > Interface >
+    "Show composite ratings on player cards", persisted in
+    settings.json (ui_preferences.show_composite_ratings). Legacy
+    per-career flags (game.show_composite_ratings /
+    startup_settings) are NOT consulted: they were forced off
+    under the 2026-12-30 ruling and must not override the user's
+    display preference either way. Nothing in sim/AI/scouting
+    reads this gate or the setting -- display only (guard test:
+    tests/test_composites_toggle_display_only.py).
     """
-    return False
+    try:
+        from native_ui.screens.settings import \
+            get_show_composite_ratings
+        return get_show_composite_ratings() is True
+    except Exception:
+        return False  # fail hidden, never fail shown
 
 # Audit2 #8: shown attributes absent from the generator quality-
 # scaling lists (database_generator._R3_QUALITY_ATTRS + flavour) are
@@ -1016,7 +1026,8 @@ class PlayerProfileScreen(BaseScreen):
         pv.addStretch()
         self._ov_top.addWidget(panel, 4)
 
-        # No composite ratings panel (Caleb, 2026-12-30).
+        # Composite panel (opt-in, default hidden) is added
+        # after the attribute columns below.
         _ut = self._user_team()
         _belief_delta = 0.0
         try:
@@ -1108,6 +1119,61 @@ class PlayerProfileScreen(BaseScreen):
         style_text(_note, "faint", 10, None,
                    extra="background: transparent;")
         lay.addWidget(_note)
+        if composites_visible():
+            lay.addWidget(self._composite_panel(p))
+
+    def _composite_panel(self, p):
+        """Opt-in composite bars, scout-belief values only.
+
+        perceived_composites_for_team is fog-safe: exact for own
+        players, the user club's scout read for others, {} (fail
+        closed) with no scout read -- never true attributes.
+        Display only: nothing here feeds sim/AI/scouting, and the
+        values are not sortable/comparable anywhere.
+        """
+        panel = QFrame()
+        panel.setObjectName("tile")
+        v = QVBoxLayout(panel)
+        v.setContentsMargins(16, 8, 16, 10)
+        v.setSpacing(2)
+        v.addWidget(self._section_title(
+            "Composite Ratings (display only)"))
+        vals = {}
+        try:
+            from scout_perception import \
+                perceived_composites_for_team, composite_label
+            vals = perceived_composites_for_team(
+                p, self._user_team()) or {}
+        except Exception:
+            vals = {}
+            composite_label = lambda k: k.replace("_", " ").title()
+        if not vals:
+            lab = QLabel("No scout read on this player, so no "
+                         "composites are shown (fog of war).")
+            style_text(lab, "muted", 12, None,
+                       extra="background: transparent;")
+            lab.setWordWrap(True)
+            v.addWidget(lab)
+            return panel
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(28)
+        grid.setVerticalSpacing(1)
+        items = sorted(vals.items(), key=lambda kv: -float(kv[1]))
+        half = (len(items) + 1) // 2
+        for i, (key, val) in enumerate(items):
+            bar = AttributeBar(composite_label(key),
+                               _to100(float(val)), card=True)
+            grid.addWidget(bar, i % half, i // half)
+        v.addLayout(grid)
+        note = QLabel("Scout-belief blends of the attributes above. "
+                      "Display only -- toggling this in Settings > "
+                      "Interface changes nothing in the sim, AI, "
+                      "or scouting.")
+        style_text(note, "faint", 10, None,
+                   extra="background: transparent;")
+        note.setWordWrap(True)
+        v.addWidget(note)
+        return panel
 
     # -- health --------------------------------------------------------------------
 

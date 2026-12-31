@@ -2059,7 +2059,8 @@ class LinesScreen(BaseScreen):
                 from roster_limits import ensure_all_teams_lines
                 ensure_all_teams_lines(
                     getattr(getattr(self.game, "league", None),
-                            "teams", None) or [user_team])
+                            "teams", None) or [user_team],
+                    user_team=user_team)
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
             self._auto_populated = auto_populate_team_lines(user_team)
@@ -2070,7 +2071,7 @@ class LinesScreen(BaseScreen):
             # GM-held lines are untouched inside the scrub.
             try:
                 from roster_limits import scrub_team_lineup
-                scrub_team_lineup(user_team)
+                scrub_team_lineup(user_team, injured_fill=False)
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
             lineup = getattr(user_team, "lineup", None)

@@ -26,6 +26,11 @@ the 2026-12-29 screens/updater additions (generation_diversity,
 host_rulings, position_utils, native_ui.app_icon/updater/
 update_dialog, native_ui.screens.availability_rows/
 lineup_source/spice); the spec allowlist must match exactly.
+Update 2026-12-31 (v102 integrator): census had drifted to 359
+(v94-v101 modules; this file still asserted 340, a known red);
+closure == allowlist at 359 before lane E, then 360 after lane E
+added prospect_world (spec allowlist +1). Count updated only;
+closure == allowlist remains exact.
 
 Modal truth (beta24 footage: Continue modal stuck at 0% -- the
 single-day worker reports no fraction): SimProgressDialog starts
@@ -170,14 +175,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_340(self):
+    def test_closure_equals_allowlist_360(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 340)  # see header census
+        self.assertEqual(len(closure), 360)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

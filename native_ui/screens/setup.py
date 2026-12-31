@@ -2130,7 +2130,8 @@ class SetupScreen(BaseScreen):
                 ensure_all_teams_lines(
                     getattr(getattr(self.game, "league", None),
                             "teams", None) or
-                    [getattr(self.game, "user_team", None)])
+                    [getattr(self.game, "user_team", None)],
+                    user_team=getattr(self.game, "user_team", None))
             except Exception as e:
                 print(f"[setup] pack auto-populate lines failed: {e}")
             # Same lane-J persist as a normal career: save immediately
@@ -2432,7 +2433,8 @@ class SetupScreen(BaseScreen):
                 ensure_all_teams_lines(
                     getattr(getattr(self.game, "league", None),
                             "teams", None) or
-                    [getattr(self.game, "user_team", None)])
+                    [getattr(self.game, "user_team", None)],
+                    user_team=getattr(self.game, "user_team", None))
             except Exception as e:
                 print(f"[setup] auto-populate lines failed: {e}")
             # Season start date: NEVER teleport current_date (that

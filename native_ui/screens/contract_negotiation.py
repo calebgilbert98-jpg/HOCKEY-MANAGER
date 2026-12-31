@@ -408,8 +408,9 @@ class ContractNegotiationScreen(BaseScreen):
             self._picker_list.addWidget(lab)
             return
         for p in pool[:60]:
-            from .base import draft_people_row, people_dict
-            row = draft_people_row(people_dict(p),
+            from .base import draft_people_row, people_dict, user_team
+            row = draft_people_row(
+                people_dict(p, team=user_team(self.game)),
                                    selected=self._player is p)
             h = row.layout()
             c = getattr(p, "contract", None)

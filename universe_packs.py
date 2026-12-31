@@ -1035,10 +1035,9 @@ def apply_pack_to_game(game, pack, user_team_name, gm_name="General Manager",
     except Exception:
         pass
     game.current_date = date(int(pack["era"]["start_year"]), 9, 1)
-    # PD-10: the Advanced Setup composite toggle must survive a
-    # universe start -- it was dropped here, so composites OFF in
-    # setup still showed Composite Ratings in a universe career.
-    # No composite ratings displayed (Caleb, 2026-12-30): ignore opt-in.
+    # Composite display is the settings.json display-only pref
+    # (default hidden, Caleb 2026-12-31); this legacy per-career
+    # record stays False and is read by nothing.
     game.show_composite_ratings = False
     game.startup_settings = {
         "universe_pack": pack["manifest"]["id"],

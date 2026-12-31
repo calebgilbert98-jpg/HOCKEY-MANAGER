@@ -846,6 +846,24 @@ class DatabaseGenerator:
         prospects = self._generate_prospects_pool(self.config.prospects_per_draft * 3)
         main_league.draft_prospects.extend(prospects)
         players_created += len(prospects)
+
+        # Lane E v102: seed the living prospect world (junior/Euro/
+        # minor pyramid depth cohorts + core top-ups, clubs assigned)
+        # so draft classes are produced by leagues, EHM-style, instead
+        # of dealt fresh each summer. Guarded: a seed failure must not
+        # break database generation (build_draft_pool falls back to
+        # fresh classes and re-seeds).
+        try:
+            import prospect_world as _pw
+            _seed = _pw.seed_initial(
+                main_league,
+                season_year=int(getattr(main_league, "season_year",
+                                        2026) or 2026))
+            players_created += int(_seed.get("pool", 0))
+            print(f"Prospect world seeded: {_seed.get('pool', 0)} "
+                  f"depth/core players across the league pyramid")
+        except Exception as _pwe:
+            print(f"Prospect world seed skipped (non-fatal): {_pwe}")
         
         update_progress(95, "Finalizing database...", f"{len(prospects)} prospects created")
         
@@ -2461,10 +2479,15 @@ class DatabaseGenerator:
             age = random.choices([16, 17, 18, 19, 20],
                                  weights=[1, 6, 10, 7, 3])[0]
             position = self._get_weighted_position(goalie_share=0.06)
-            # Draft year he turns 18 for (next June is 2027 on day one).
-            draft_year = 2027 + max(0, 18 - age)
+            # Lane E v102 anchor fix: create_prospect's draft_year is
+            # the year the player is `age` on Sept 15 (birthdate
+            # anchor), NOT his first eligible draft. Passing the
+            # eligibility year dealt 16-year-olds born three years
+            # late (13 on day one, ineligible until 2031). Anchor at
+            # day one (fall 2026), then stamp the eligibility year.
             player = create_prospect(age=age, position=position,
-                                     draft_year=draft_year)
+                                     draft_year=2026)
+            player.draft_year = 2027 + max(0, 18 - age)
             if age >= 18:
                 player.contract = self._generate_contract(player, age)
             prospects.append(player)

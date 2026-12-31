@@ -143,7 +143,31 @@ _SEALED_RESETS = {
     "offseason_program": None,
     "scout_tier": None,
     "scout_tier_by": None,
+    # v102 lane D adversarial pass: exact private row state that
+    # rode the whole-__dict__ serialization unscrubbed.
+    # position_familiarity is shown only on the owning club's
+    # development screen; controversy/reputation histories are
+    # trails of sealed numerics; season_goal/goalie_temperament
+    # are own-card private state.
+    "position_familiarity": {},
+    "controversy_history": [],
+    "reputation_history": [],
+    "season_goal": None,
+    "goalie_temperament": "",
 }
+
+#: Dynamic sealed keys a system may have stamped onto a player row
+#: (whole __dict__ rides the save). fog_integrity.SEALED_KEYS names
+#: the same truth for decision logs; true_potential_grade and
+#: peak_rating are belief-replaced in _redact_row, the rest must
+#: not ride a rival view at all. Deleted, not zeroed: absence is
+#: the pre-stamp state every consumer already handles via getattr.
+_SEALED_DELETE_KEYS = (
+    "true_overall", "true_ovr", "sealed_overall", "overall_rating",
+    "true_potential", "hidden_potential", "true_attributes",
+    "sealed_attributes", "potential_cap", "true_ceiling",
+    "ceiling_rating", "floor_rating", "_true_attr",
+)
 
 _TEAM_PRIVATE_KEYS = ("scout_synthesis", "scout_shortlist",
                       "scout_watches")
@@ -202,13 +226,24 @@ class FogRedactError(ValueError):
 
 
 def _is_player_row(node: Any) -> bool:
-    return (isinstance(node, dict)
+    if not (isinstance(node, dict)
             and "id" in node
             and "first_name" in node
             and "last_name" in node
-            and "primary_position" in node
-            and ("potential_grade" in node
-                 or "true_potential_grade" in node))
+            and "primary_position" in node):
+        return False
+    if "potential_grade" in node or "true_potential_grade" in node:
+        return True
+    # Adversarial (v102): a trimmed embedded copy carrying exact
+    # attributes but no grade keys must not escape the walk.
+    # Attribute-bearing identity rows are player rows; staff rows
+    # carry role, not primary_position, so this cannot misfire on
+    # them.
+    attrs = sum(1 for k in ATTRIBUTE_FIELDS
+                if isinstance(node.get(k), (int, float))
+                and not isinstance(node.get(k), bool))
+    return attrs >= 3 or "potential" in node \
+        or "peak_rating" in node or "potential_band" in node
 
 
 def _row_shim(row: Dict[str, Any]):
@@ -314,9 +349,17 @@ def _redact_row(row: Dict[str, Any], viewer_team, viewer_name: str):
     grade_for_cap = perceived or consensus or "C"
     row["true_potential_grade"] = grade_for_cap
     cap = int(round(pb.grade_cap(grade_for_cap)))
-    if "potential" in row and isinstance(
-            row["potential"], (int, float)):
+    if row.get("potential") is not None:
+        # Numeric potential -> grade cap. Dict-form potential is a
+        # serialized PlayerPotential: per-attribute exact ceilings
+        # (skating_potential etc., set by player_development_system
+        # on real players). It rode verbatim before v102 -- the
+        # single largest sealed leak in the prototype. Collapse
+        # to the same cap int; restore treats int as the common
+        # case.
         row["potential"] = cap
+    for key in _SEALED_DELETE_KEYS:
+        row.pop(key, None)
     if "peak_rating" in row:
         row["peak_rating"] = max(cap, int(round(belief_ovr)))
 
@@ -357,7 +400,7 @@ def _redact_row(row: Dict[str, Any], viewer_team, viewer_name: str):
             row[key] = copy.deepcopy(value)
     if "intended_archetype" in row:
         row["intended_archetype"] = row.get("archetype", "")
-    for key in ("morale", "happiness"):
+    for key in ("morale", "happiness", "reputation"):
         if key in row and isinstance(row[key], (int, float)):
             row[key] = _morale_band_centre(row[key])
 
@@ -365,6 +408,10 @@ def _redact_row(row: Dict[str, Any], viewer_team, viewer_name: str):
     if isinstance(contract, dict):
         if contract.get("no_trade_list"):
             contract["no_trade_list"] = []
+        # One-transaction NTC waiver destination is a private
+        # approval between player and owning club.
+        if contract.get("ntc_waiver_for"):
+            contract["ntc_waiver_for"] = ""
         for key in ("pending_extension_salary",
                     "pending_extension_years",
                     "pending_extension_base_salary"):
@@ -524,6 +571,11 @@ DERIVED_INVENTORY = {
     # player rows (whole __dict__ rides; see ATTRIBUTE_FIELDS/_SEALED_RESETS)
     "player_row.attributes+potential+band": "scrubbed: belief-materialized",
     "player_row.camp_ratings/camp_avg/draft_ranking": "scrubbed: blank/belief",
+    "player_row.potential dict-form (PlayerPotential ceilings)": "scrubbed: collapsed to perceived-grade cap int (v102; rode verbatim before)",
+    "player_row dynamic sealed keys (true_overall/ceiling_rating/...)": "scrubbed: deleted if present (v102)",
+    "player_row.position_familiarity/controversy+reputation history/season_goal": "scrubbed: blank (v102)",
+    "player_row.contract.ntc_waiver_for": "scrubbed: blank (v102)",
+    "embedded gradeless attribute row": "scrubbed: _is_player_row widened to attribute-bearing rows (v102)",
     "player_row.loyalty/selfishness/controversy/puck_control": "scrubbed: belief noise",
     "player_row.ambition/personality_blend/traits/clutch_tags": "public: UI labels",
     "player_row.stats/season_history/recent_game_grades": "public: performance record",
@@ -559,6 +611,7 @@ DERIVED_INVENTORY = {
     "league.rivalries/media_*/news": "public: narrative surface",
     "league.salary_cap_system": "residual: market comps are league aggregates; per-player comp rows, if added, would need belief pricing",
     "league.universe_pack": "public: provenance manifest",
+    "league.prospect_world_pool": "scrubbed: unowned prospect rows belief-redacted by graph walk (lane E v102), same as draft/undrafted pools",
     # top-level (host-club private unless noted)
     "scouting_reports/scout_region_assignments": "scrubbed: host/viewer only (prototype)",
     "career_data/contract_negotiations/trade_negotiations": "scrubbed: {} / [] (host-private; viewer==host keeps)",
@@ -786,6 +839,21 @@ def sealed_audit(view, viewer_team_name):
                                  % (node.get("id"),))
                 if node.get("potential_info") is not None:
                     leaks.append("potential_info present id=%r"
+                                 % (node.get("id"),))
+                if isinstance(node.get("potential"), dict):
+                    leaks.append("dict-form potential ceilings "
+                                 "present id=%r" % (node.get("id"),))
+                for key in _SEALED_DELETE_KEYS:
+                    if key in node:
+                        leaks.append("sealed key %s present id=%r"
+                                     % (key, node.get("id")))
+                if node.get("position_familiarity"):
+                    leaks.append("position_familiarity present "
+                                 "id=%r" % (node.get("id"),))
+                contract = node.get("contract")
+                if isinstance(contract, dict) \
+                        and contract.get("ntc_waiver_for"):
+                    leaks.append("ntc_waiver_for present id=%r"
                                  % (node.get("id"),))
                 band = node.get("potential_band")
                 if isinstance(band, dict) and band.get("history"):

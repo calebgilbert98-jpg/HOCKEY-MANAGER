@@ -2192,7 +2192,8 @@ def _injured_fillable(p):
             and not (getattr(p, "suspension_games_remaining", 0) or 0))
 
 
-def scrub_team_lineup(team, lineup=None, write_back=True):
+def scrub_team_lineup(team, lineup=None, write_back=True,
+                      injured_fill=True):
     """Replace invalid dressed slots in a stored lineup; return (lineup, fixed).
 
     Followup root (2026-12-24): a lineup built once was dressed all season
@@ -2203,7 +2204,12 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
     Valid slots keep their order (GM lines are law where legal); invalid
     slots take the best available undressed roster player from the same
     position group; only when no healthy body remains does an injured
-    (not IR/suspended/ineligible) player dress last, else None. PP/PK
+    (not IR/suspended/ineligible) player dress last, else None.
+    injured_fill=False (the human club): never auto-dress an injured
+    player -- the slot stays honestly empty for the GM to fill, since
+    an auto-dressed injured man is unsaveable in Lines and blocks
+    Continue (ineligible_dressed). AI clubs keep the tier-2 fill so
+    their stored lineup stays complete. PP/PK
     duplicates vs EV are legal; duplicates within a unit are not.
     Nested is the working representation; flatten_lineup syncs the
     sim-flat and native editor keys from it before returning, so all
@@ -2325,7 +2331,8 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
         # Tier 2: injured-but-not-hard-ineligible, dressed only into
         # slots the healthy pool cannot fill (healthy first, always).
         hurt_pool = [p for p in roster
-                     if id(p) not in seen and _injured_fillable(p)]
+                     if injured_fill and id(p) not in seen
+                     and _injured_fillable(p)]
         hurt_pool.sort(key=lambda p: -_overall(p))
 
         def _take_from(cands, group):
@@ -2437,16 +2444,57 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                 fixed += 1
 
         # Special teams: valid = on roster + available, unique in unit.
+        # Lane C v102 (G13): repair must never CREATE a PP1+PP2 or
+        # PK1+PK2 double-designation -- the old best-dressed backfill
+        # put the PP1 star into every PP2 hole (32/32 generated teams),
+        # stacking him on ~100% of PP deployment. A pre-existing
+        # (human-designated) overlap is kept -- GM lines are law where
+        # legal, and deployment share-accounts it (bulk PD-18 de-stack,
+        # GameSim st_destack_excluded_ids). Backfill is role-weighted
+        # like the constructed units (PP offensive blend, PK defensive
+        # blend), not pure overall. Degenerate short bench: if no
+        # exclusive candidate exists, skate the full unit over
+        # exclusivity rather than dressing short.
         dressed = [p for _k, units in groups for row in units for p in row if p]
+
+        def _st_ids(key):
+            unit = lineup.get(key)
+            out = set()
+            if isinstance(unit, dict):
+                for grp in ("Forwards", "Defense"):
+                    for p in (unit.get(grp) or []):
+                        rp = by_id.get(getattr(p, "id", None)) \
+                            if p is not None else None
+                        if rp is not None:
+                            out.add(id(rp))
+            return out
+
+        def _st_score(q, kind):
+            def _a(name):
+                v = getattr(q, name, None)
+                return float(v) if isinstance(v, (int, float)) else 0.0
+            if kind == "PP":
+                return (_a("offensive_awareness") * 0.4
+                        + _a("shooting") * 0.3 + _a("passing") * 0.3)
+            return (_a("defensive_awareness") * 0.4
+                    + _a("shot_blocking") * 0.3 + _a("work_rate") * 0.3)
+
+        _st_final = {}
         for unit_key in ("PP1", "PP2", "PK1", "PK2"):
             unit = lineup.get(unit_key)
             if not isinstance(unit, dict):
                 continue
+            sibling = unit_key[:2] + ("2" if unit_key[2] == "1" else "1")
+            # Sibling already repaired -> its final members; not yet
+            # repaired -> its designated members as stored.
+            sibling_ids = _st_final.get(sibling)
+            if sibling_ids is None:
+                sibling_ids = _st_ids(sibling)
+            useen = set()  # unique across F and D slots of the unit
             for grp in ("Forwards", "Defense"):
                 lst = unit.get(grp)
                 if not isinstance(lst, list):
                     continue
-                useen = set()
                 for j, p in enumerate(lst):
                     rp = _valid(p, useen)
                     if rp is not None:
@@ -2461,10 +2509,14 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
                     cands = [q for q in dressed
                              if id(q) not in useen and _pos_group(q) == want
                              and _lineup_available(q)]
-                    cands.sort(key=lambda q: -_overall(q))
-                    lst[j] = cands[0] if cands else None
+                    exclusive = [q for q in cands
+                                 if id(q) not in sibling_ids]
+                    pool = exclusive or cands
+                    pool.sort(key=lambda q: -_st_score(q, unit_key[:2]))
+                    lst[j] = pool[0] if pool else None
                     if lst[j] is not None:
                         useen.add(id(lst[j]))
+            _st_final[unit_key] = useen
         try:
             from quick_sim import flatten_lineup
             flatten_lineup(lineup)
@@ -2477,7 +2529,7 @@ def scrub_team_lineup(team, lineup=None, write_back=True):
     return lineup, fixed
 
 
-def ensure_team_lines_populated(team):
+def ensure_team_lines_populated(team, injured_fill=True):
     """Dress a club whose lineup is completely empty; scrub the rest.
 
     Root: auto_populate_team_lines was only ever called for the user
@@ -2508,7 +2560,9 @@ def ensure_team_lines_populated(team):
                 # him anyway, but the builder must not pick him).
                 roster = [p for p in _unique_players(
                     getattr(team, "roster", None) or [])
-                    if not bool(getattr(p, "on_waivers", False))]
+                    if not bool(getattr(p, "on_waivers", False))
+                    and (injured_fill
+                         or not bool(getattr(p, "is_injured", False)))]
                 # Healthy first, then overall: injured dress last.
                 roster.sort(key=lambda p: (not _lineup_available(p),
                                            -_overall(p)))
@@ -2539,18 +2593,24 @@ def ensure_team_lines_populated(team):
                     populated = True
         # Coach upgrade / invalid-slot scrub (GM lines untouched
         # beyond invalid slots inside scrub_team_lineup).
-        scrub_team_lineup(team)
+        scrub_team_lineup(team, injured_fill=injured_fill)
         return populated
     except Exception:
         return False
 
 
-def ensure_all_teams_lines(teams):
-    """ensure_team_lines_populated for every club; returns count filled."""
+def ensure_all_teams_lines(teams, user_team=None):
+    """ensure_team_lines_populated for every club; returns count filled.
+
+    The human club (user_team, when known) never gets the tier-2
+    injured fill: an auto-dressed injured man blocks Continue and
+    cannot be saved in Lines, so his slot stays empty for the GM.
+    """
     filled = 0
     for team in (teams or []):
         try:
-            if ensure_team_lines_populated(team):
+            if ensure_team_lines_populated(
+                    team, injured_fill=team is not user_team):
                 filled += 1
         except Exception:
             pass

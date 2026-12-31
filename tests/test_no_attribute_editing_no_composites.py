@@ -1,8 +1,10 @@
-"""No attribute editing, no composite ratings (Caleb, 2026-12-30).
+"""No attribute editing; composites default-hidden, display-only.
 
-Guards the removals: live Player Editor tab, live-league CSV export,
-composite opt-in/defaults, comp: view columns, circumstance debug
-decomposition. Run: python3 tests/test_no_attribute_editing_no_composites.py
+2026-12-30 removals (Player Editor, live-league CSV export, comp:
+view columns, circumstance debug) stand. Composite display was
+re-ruled 2026-12-31: opt-in toggle, default hidden, display only
+-- see test_composites_toggle_display_only.py for the full guard.
+Run: python3 tests/test_no_attribute_editing_no_composites.py
 """
 import os
 import sys
@@ -39,20 +41,32 @@ def test_no_staff_attribute_editor():
         assert "_attr_spins" not in src
 
 
-def test_composites_never_visible():
-    # Import may need Qt; fall back to source gate if unavailable.
+def test_composites_default_hidden():
+    # Default hidden; legacy per-career flags never opt in. The
+    # only opt-in is the settings.json display pref (isolated in
+    # test_composites_toggle_display_only.py).
+    src = _src("native_ui/screens/player_profile.py")
+    assert "def composites_visible(game=None):" in src
+    assert "get_show_composite_ratings" in src
     try:
         from native_ui.screens.player_profile import composites_visible
     except Exception:
-        src = _src("native_ui/screens/player_profile.py")
-        assert "def composites_visible(game):" in src
-        assert "return False" in src.split(
-            "def composites_visible(game):")[1][:600]
         return
-    for game in (None, NS(), NS(show_composite_ratings=True),
-                 NS(startup_settings={"show_composite_ratings": True}),
-                 NS(game_manager=NS(show_composite_ratings=True))):
-        assert composites_visible(game) is False
+    # Point settings at an empty user dir: default must be hidden.
+    import tempfile
+    old = os.environ.get("PD_USER_DATA")
+    os.environ["PD_USER_DATA"] = tempfile.mkdtemp()
+    try:
+        for game in (None, NS(), NS(show_composite_ratings=True),
+                     NS(startup_settings={
+                         "show_composite_ratings": True}),
+                     NS(game_manager=NS(show_composite_ratings=True))):
+            assert composites_visible(game) is False
+    finally:
+        if old is None:
+            os.environ.pop("PD_USER_DATA", None)
+        else:
+            os.environ["PD_USER_DATA"] = old
 
 
 def test_composite_setting_forced_off():
@@ -104,11 +118,12 @@ def test_circumstance_screen_no_composite_debug():
     assert "Applied shifts" not in src
 
 
-def test_profile_no_composite_panels():
+def test_profile_composite_panel_gated_display_only():
     src = _src("native_ui/screens/player_profile.py")
-    assert "Composite Ratings" not in src
-    assert "Perceived Composites" not in src
-    assert "perceived_composites_for_team" not in src
+    # Panel exists only behind the default-hidden toggle, fog-safe.
+    assert "if composites_visible():" in src
+    assert "perceived_composites_for_team" in src
+    assert "get_composite_ratings" not in src
 
 
 def test_save_fingerprint_binds_attributes():

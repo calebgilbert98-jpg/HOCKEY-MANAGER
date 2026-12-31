@@ -1123,9 +1123,12 @@ def set_draft_row_selected(frame, selected):
     frame.style().unpolish(frame); frame.style().polish(frame)
 
 
-def people_dict(player, team_name="", badge="", ovr_override=None):
+def people_dict(player, team_name="", badge="", ovr_override=None,
+                team=None):
     """Player object -> fog-safe dict for draft_people_row. Retains
-    identity/contract; POT is scout band, never sealed ceiling."""
+    identity/contract; POT is scout band, never sealed ceiling.
+    team is the perceiving (user) club: its filed beliefs centre the
+    POT band; None reads the public-consensus band."""
     if isinstance(player, dict):
         d=dict(player)
     else:
@@ -1143,7 +1146,7 @@ def people_dict(player, team_name="", badge="", ovr_override=None):
             _logger.debug("people_dict identity/contract failed",
                           exc_info=True)
         try:
-            txt,_sort,_tip=pot_text(player)
+            txt,_sort,_tip=pot_text(player, team=team)
             d["pot_text"]=txt
             # grade letter drives POT bar; band text stays visible
             d["potential_grade"]=str(txt).split()[0] if txt else ""
@@ -1159,7 +1162,7 @@ def people_dict(player, team_name="", badge="", ovr_override=None):
 
 
 def add_people_item(list_widget, item, player, team_name="", badge="",
-                    on_name=None, ovr_override=None):
+                    on_name=None, ovr_override=None, team=None):
     """Add QListWidgetItem as a people-row widget, preserving its
     data/flags/check state. Selection paints the row accent."""
     from PySide6.QtWidgets import QListWidgetItem as _Item
@@ -1168,7 +1171,8 @@ def add_people_item(list_widget, item, player, team_name="", badge="",
     if item.text() and not item.toolTip():
         item.setToolTip(item.text())
     list_widget.addItem(item)
-    row=draft_people_row(people_dict(player, team_name, badge, ovr_override),
+    row=draft_people_row(people_dict(player, team_name, badge, ovr_override,
+                                     team=team),
                          team_name=team_name, on_name=on_name,
                          selected=item.isSelected(), badge=badge)
     # checkable pickers: real checkbox synced to item state
@@ -1395,7 +1399,7 @@ def _open_panel_target(widget, target):
         if fn: fn(getattr(target, "team_name", ""))
 
 
-def make_panel(title, rows, accent=TOKENS["accent"]):
+def make_panel(title, rows, accent=TOKENS["accent"], team=None):
     """rows: [(left, right)] / [(left, right, target)] / [str].
     Player/team targets render as clickable names. Dense card."""
     frame = QFrame()
@@ -1419,7 +1423,7 @@ def make_panel(title, rows, accent=TOKENS["accent"]):
             # retained player object -> people-row, badge = right,
             # name clickable to the card (was dead text).
             lay.addWidget(draft_people_row(
-                people_dict(left), badge=str(right or ""),
+                people_dict(left, team=team), badge=str(right or ""),
                 on_name=lambda p=left: _open_panel_target(frame, p)))
             continue
         if target is None and hasattr(left, "team_name"):

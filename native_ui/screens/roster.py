@@ -227,7 +227,7 @@ def synced_lineup(team):
         return {}
     try:
         from roster_limits import ensure_team_lines_populated
-        ensure_team_lines_populated(team)
+        ensure_team_lines_populated(team, injured_fill=False)
     except Exception:
         pass
     lineup = safe_call(lambda: getattr(team, "lineup", None), None,

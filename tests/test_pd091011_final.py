@@ -89,7 +89,18 @@ def test_pd10_universe_composites_off_survives():
     assert game.startup_settings["show_composite_ratings"] is False
     assert game.startup_settings["fantasy_draft"] is False
     from native_ui.screens.player_profile import composites_visible
-    assert composites_visible(game) is False
+    # 2026-12-31: display pref lives in settings.json, default
+    # hidden; isolate from any dev-tree settings.json.
+    import tempfile
+    _old = os.environ.get("PD_USER_DATA")
+    os.environ["PD_USER_DATA"] = tempfile.mkdtemp()
+    try:
+        assert composites_visible(game) is False
+    finally:
+        if _old is None:
+            os.environ.pop("PD_USER_DATA", None)
+        else:
+            os.environ["PD_USER_DATA"] = _old
     setup = _src("native_ui/screens/setup.py")
     assert "show_composite_ratings=False" in setup
     assert "_opt_composite" not in setup

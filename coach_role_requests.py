@@ -243,6 +243,7 @@ def apply_role_requests(team: Any, lineup: Dict[str, Any]) -> Dict[str, Any]:
                     if any(q is player for q in unit):
                         done = True
                         break
+                displaced = None
                 if not done:
                     key = keys[0]
                     f_u, d_u = _st_units(lineup, key)
@@ -251,8 +252,32 @@ def apply_role_requests(team: Any, lineup: Dict[str, Any]) -> Dict[str, Any]:
                         j = min(range(len(unit)),
                                 key=lambda t: _ovr(unit[t])
                                 if unit[t] is not None else -1)
+                        displaced = unit[j]
                         unit[j] = player
                         _set_st(lineup, key, f_u, d_u)
+                if role in ("pp1", "pp2"):
+                    # Lane C v102 (G13): a PP role request is a MOVE,
+                    # not a stack -- a PP1 man granted pp2 (or vice
+                    # versa) left both designations in place, putting
+                    # him on ~100% of PP deployment. Vacate the sibling
+                    # unit; the displaced target member takes the
+                    # vacated slot when there is one (swap), else the
+                    # slot is left for scrub/top-up like shelter.
+                    sibling = "PP2" if role == "pp1" else "PP1"
+                    f_u, d_u = _st_units(lineup, sibling)
+                    if displaced is not None and any(
+                            q is displaced for unit in (f_u, d_u)
+                            for q in unit):
+                        displaced = None  # already there; don't duplicate
+                    changed = False
+                    for unit in (f_u, d_u):
+                        for j, q in enumerate(unit):
+                            if q is player:
+                                unit[j] = displaced
+                                displaced = None
+                                changed = True
+                    if changed:
+                        _set_st(lineup, sibling, f_u, d_u)
                 # PP/PK duty implies dressing: ensure an ES slot too.
                 if _find(es, player) is None:
                     _swap_into(es, player, len(es) - 1, roster)

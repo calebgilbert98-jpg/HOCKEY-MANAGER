@@ -34,7 +34,11 @@ def default_settings():
             'theme': 'Dark (Current)',
             'font_size': 'Default',
             'auto_close_settings': False,
-            'remember_window_positions': True
+            'remember_window_positions': True,
+            # Display-only composite ratings on the player card.
+            # Default hidden (Caleb, 2026-12-31); toggling changes
+            # nothing in sim/AI/scouting -- see player_profile.
+            'show_composite_ratings': False
         },
         'simulation': {
             'simulation_speed': 'Fast (Current)',

@@ -624,6 +624,58 @@ def _micro_summary(sim):
         return {"counts": {}, "teams": {}, "players": {}, "log_tail": []}
 
 
+def st_destack_excluded_ids(lineup, special_unit):
+    """Player ids that must not dress in this PP/PK unit phase.
+
+    Lane C v102 (G13): a player designated on both PP units (or both
+    PK units) dressed in both phases -- ~100% of special-teams
+    deployment, the leader-inflation pattern bulk de-stacks since
+    PD-18. Share-account it the same way: unit 1 has priority, so in
+    the unit-2 phase unit-1 members are excluded outright; in the
+    unit-1 phase, unit-2-only members are excluded from top-up/fill
+    (a stacked star still dresses with unit 1). The stored lineup is
+    never mutated -- human designation stays, deployment accounts it.
+    Reads canonical slots (flat + nested spellings). Never raises.
+    """
+    try:
+        if not special_unit or len(special_unit) != 3:
+            return set()
+        kind, idx = special_unit[:2], special_unit[2]
+        if kind not in ("PP", "PK") or idx not in ("1", "2"):
+            return set()
+        sibling = kind + ("2" if idx == "1" else "1")
+
+        def _ids(unit_key):
+            out = set()
+            try:
+                from position_training import canonical_lineup_slots
+                slots = canonical_lineup_slots(lineup or {})
+                keys = ([f"{unit_key}_{k}" for k in
+                         ("LW", "C", "RW", "D1", "D2")]
+                        if kind == "PP" else
+                        [f"{unit_key}_{k}" for k in
+                         ("F1", "F2", "D1", "D2")])
+                for k in keys:
+                    p = slots.get(k)
+                    if p is not None:
+                        out.add(getattr(p, "id", id(p)))
+            except Exception:
+                unit = (lineup or {}).get(unit_key) or {}
+                if isinstance(unit, dict):
+                    for grp in ("Forwards", "Defense"):
+                        for p in (unit.get(grp) or []):
+                            if p is not None:
+                                out.add(getattr(p, "id", id(p)))
+            return out
+
+        sibling_ids = _ids(sibling)
+        if idx == "2":
+            return sibling_ids
+        return sibling_ids - _ids(special_unit)
+    except Exception:
+        return set()
+
+
 class GameSim:
     """
     Manages the state and logic for simulating a single hockey game.
@@ -11114,6 +11166,11 @@ class GameSim:
                     special_unit = "PP1"
                 elif len(penalized_skaters) > len(opp_mp_skaters):
                     special_unit = "PK1"
+        # Lane C v102 (G13): de-stack double designation at
+        # deployment (unit-1 priority, see st_destack_excluded_ids).
+        _st_excluded = (st_destack_excluded_ids(
+            getattr(team, 'lineup', None), special_unit)
+            if special_unit else set())
         if special_unit:
             # Canonical ST slots: a user PP/PK unit saved as flat
             # editor/sim keys (PP1_LW/PP1_F_LW) used to be invisible
@@ -11146,7 +11203,8 @@ class GameSim:
                         and not getattr(p, 'season_ineligible', False) \
                         and str(getattr(p, 'ir_status', 'None') or 'None') \
                         not in ('IR', 'LTIR') \
-                        and p.id not in penalized_ids and p.id not in on_ice_ids:
+                        and p.id not in penalized_ids and p.id not in on_ice_ids \
+                        and p.id not in _st_excluded:
                     on_ice.append(p)
                     on_ice_ids.add(p.id)
 
@@ -11164,7 +11222,8 @@ class GameSim:
                 pos_enum = PlayerPosition.RIGHT_WING
 
             player = self._lineup_player(team, f"F{current_line}_{pos}")
-            if player and player.id not in penalized_ids and player.id not in on_ice_ids:
+            if player and player.id not in penalized_ids and player.id not in on_ice_ids \
+                    and player.id not in _st_excluded:
                 on_ice.append(player)
                 on_ice_ids.add(player.id)
 
@@ -11179,7 +11238,8 @@ class GameSim:
                 pos_enum = PlayerPosition.RIGHT_DEFENSE
 
             player = self._lineup_player(team, f"D{current_d_pair}_{pos}")
-            if player and player.id not in penalized_ids and player.id not in on_ice_ids:
+            if player and player.id not in penalized_ids and player.id not in on_ice_ids \
+                    and player.id not in _st_excluded:
                 on_ice.append(player)
                 on_ice_ids.add(player.id)
         
@@ -11202,7 +11262,13 @@ class GameSim:
                     not in ('IR', 'LTIR')]
             best_available = sorted(pool, key=lambda pl: pl.overall_rating(),
                                     reverse=True)
-            on_ice.extend(best_available[:num_skaters - len(on_ice)])
+            # De-stack first; only a degenerate short bench may dress
+            # an excluded (sibling-unit) man rather than skate short.
+            fill = [pl for pl in best_available
+                    if pl.id not in _st_excluded]
+            fill += [pl for pl in best_available
+                     if pl.id in _st_excluded]
+            on_ice.extend(fill[:num_skaters - len(on_ice)])
 
         if pulled:
             if _cache is not None and _key is not None:

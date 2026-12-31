@@ -577,7 +577,8 @@ class _AddPlayersDialog(QDialog):
             item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
             item.setCheckState(Qt.Unchecked)
             from .base import add_people_item
-            add_people_item(self._list, item, p)
+            add_people_item(self._list, item, p,
+                                team=_user_team(self.game))
         self._list.blockSignals(False)
 
     def _on_check(self, item):
@@ -795,7 +796,8 @@ class TradeBlockScreen(BaseScreen):
             item.setData(Qt.UserRole, _pid(p))
             from .base import add_people_item
             add_people_item(self._block_list, item, p,
-                            badge=_fmt_money(sal))
+                            badge=_fmt_money(sal),
+                            team=_user_team(self.game))
         # Empty block: cap the list so context panels take the space
         # instead of a 70% void under one hint row.
         self._block_list.setMaximumHeight(
@@ -1346,7 +1348,8 @@ class TradeBlockScreen(BaseScreen):
             if _pl is not None:
                 from .base import add_people_item
                 add_people_item(self._interest_list, item, _pl,
-                                badge=f"{r.get('team','')} wants him")
+                                badge=f"{r.get('team','')} wants him",
+                                team=_user_team(self.game))
             else:
                 self._interest_list.addItem(item)
 
@@ -1481,7 +1484,8 @@ class TradeBlockScreen(BaseScreen):
             if _pl is not None:
                 from .base import add_people_item
                 add_people_item(self._others_list, item, _pl,
-                                team_name=d.get("team", ""))
+                                team_name=d.get("team", ""),
+                                team=_user_team(self.game))
             else:
                 self._others_list.addItem(item)
 

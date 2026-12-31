@@ -1,3 +1,11 @@
+What's new in Puck Dynasty 0.26.102
+==================================
+0.26.102 (2026-12-31)
+- Composite ratings are now a show/hide setting (Settings > Interface), hidden by default; when shown they are display-only scout-belief values on the player card -- no sim/AI effect, no attribute editing.
+- Prospect world: 23 prospect leagues (CHL/USHL/NCAA/CJHL/NAHL, Euro junior and pro, ECHL) with a living unowned population feeding the draft; per-league EHM-style detail levels (Enhanced / View Only default / Background) in Settings.
+- Fixes: injured players no longer auto-dressed on your club into an unsaveable lineup; HOME button hidden before a career exists; PP/PK units can no longer double-designate the same skater via repair/role requests; multiplayer fog-redact prototype hardened (still off by default, decision pending).
+- Beta gate: ledger v4 records the composites ruling in G22; still HOLD, late-alpha/playtest, not beta. G00 re-verifies on this head (CI + release).
+
 What's new in Puck Dynasty 0.26.101
 ==================================
 0.26.101 (2026-12-31)

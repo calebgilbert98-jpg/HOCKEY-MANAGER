@@ -440,6 +440,9 @@ class DraftCentralScreen(BaseScreen):
             "The entry draft runs June 23–25. Until then: your needs "
             "board, your pick capital, and the class to scout.",
             [("Draft class", f"{len(cls)} prospects" if cls else "—"),
+             ("Prospect world",
+              f"{len(getattr(getattr(gm, 'league', None), 'prospect_world_pool', None) or [])} "
+              "in junior/Euro/minor leagues"),
              ("Your picks", str(n_picks)),
              ("Top of class", cls[0]["name"] if cls else "—"),
              ("Draft day", "June 23–25")], accent))

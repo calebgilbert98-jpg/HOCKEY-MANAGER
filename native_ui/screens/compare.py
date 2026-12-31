@@ -461,7 +461,7 @@ class CompareScreen(BaseScreen):
             for _i, p in enumerate(roster[:12]):
                 from .base import draft_people_row, people_dict
                 chip = draft_people_row(
-                    people_dict(p), on_name=lambda q=p: self._add_player(q))
+                    people_dict(p, team=self._user_team()), on_name=lambda q=p: self._add_player(q))
                 chip.setCursor(Qt.PointingHandCursor)
                 row.addWidget(chip, _i // 2, _i % 2)
             for _c in range(2):
@@ -576,7 +576,8 @@ class CompareScreen(BaseScreen):
             if pid in added_ids:
                 item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
             from .base import add_people_item
-            add_people_item(self._results, item, p, team_name=tname)
+            add_people_item(self._results, item, p, team_name=tname,
+                            team=self._user_team())
             shown += 1
         if shown == 0:
             self._results.addItem(QListWidgetItem("No matches"))

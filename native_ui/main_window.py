@@ -761,6 +761,12 @@ class TopBar(QWidget):
                 self.inbox_btn, self.save_btn, self.game_btn,
                 self.back_btn, self.fwd_btn]:
             btn.setVisible(show)
+        # HOME differs from the section chrome: with a career it is
+        # reachable from every screen incl. the main menu; without
+        # one (or over loading) it promises a hub that does not
+        # exist. It was omitted here, so it showed pre-career.
+        self.home_btn.setVisible(
+            bool(self._has_career and not self._loading))
 
     def set_main_menu_mode(self, on_main_menu):
         """Main menu only: SAVE/GAME/INBOX duplicate the menu's own

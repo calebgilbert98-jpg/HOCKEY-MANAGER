@@ -2034,6 +2034,11 @@ class GameSaveManager:
             # Same never-serialized bug class as undrafted_pool.
             'draft_reentries': [self._serialize_player(p)
                                 for p in (getattr(league, 'draft_reentries', None) or [])],
+            # Lane E v102 prospect world pool (junior/Euro/minor
+            # pyramid population). Missing key = old save -> empty;
+            # build_draft_pool re-seeds future cohorts.
+            'prospect_world_pool': [self._serialize_player(p)
+                                for p in (getattr(league, 'prospect_world_pool', None) or [])],
             'free_agent_staff': [self._serialize_staff(s)
                                  for s in (getattr(league, 'free_agent_staff', None) or [])],
             # Overseas coaching talent. Absent in old saves -> [].
@@ -4405,6 +4410,13 @@ class GameSaveManager:
                     if p is not None]
             except Exception:
                 league.draft_reentries = []
+            try:
+                league.prospect_world_pool = [
+                    p for p in (self._restore_player(d)
+                                for d in (league_data.get('prospect_world_pool', None) or []))
+                    if p is not None]
+            except Exception:
+                league.prospect_world_pool = []
             try:
                 league.free_agent_staff = [
                     s for s in (self._restore_staff(d)

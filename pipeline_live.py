@@ -105,16 +105,21 @@ MOVE_COOLDOWN_DAYS = 14
 LOAN_MIN_DAYS = 30
 
 ROUTE_LEAGUES = {
-    "juniors": ("OHL", "WHL", "QMJHL", "USHL"),
+    # Lane E v102: full prospect pyramid (prospect_world population).
+    "juniors": ("OHL", "WHL", "QMJHL", "USHL", "CJHL", "NAHL",
+                "J20", "U20FIN", "MHL", "CZE-U20"),
     "college": ("NCAA",),
-    "europe": ("SHL", "Liiga", "KHL", "NL", "DEL"),
+    "europe": ("SHL", "Liiga", "KHL", "NL", "DEL", "CZE", "SVK",
+               "ICEHL", "Allsvenskan", "Mestis", "VHL"),
+    "minor": ("ECHL",),
     "ahl": ("AHL",),
     "nhl": ("NHL",),
 }
 _LEAGUE_ROUTE = {lg: route for route, lgs in ROUTE_LEAGUES.items()
                  for lg in lgs}
 # DEL has no prospect_development environment; price it like NL.
-_ENV_ALIAS = {"DEL": "NL", "ECHL": "AHL"}
+# DEL/ECHL have their own prospect_development environments now.
+_ENV_ALIAS = {}
 # (window start (m,d), window end (m,d), scheduled games) per league.
 _LEAGUE_WINDOW = {
     "OHL": ((9, 25), (3, 25), 68), "WHL": ((9, 25), (3, 25), 68),
@@ -122,6 +127,14 @@ _LEAGUE_WINDOW = {
     "NCAA": ((10, 10), (3, 15), 40), "SHL": ((9, 15), (3, 15), 52),
     "Liiga": ((9, 10), (3, 15), 60), "KHL": ((9, 1), (3, 20), 68),
     "NL": ((9, 15), (3, 5), 52), "DEL": ((9, 15), (3, 10), 52),
+    "CJHL": ((9, 15), (3, 10), 58), "NAHL": ((9, 15), (4, 1), 60),
+    "J20": ((9, 15), (3, 10), 45), "U20FIN": ((9, 10), (3, 10), 50),
+    "MHL": ((9, 5), (3, 10), 54), "CZE-U20": ((9, 10), (3, 10), 52),
+    "CZE": ((9, 15), (3, 5), 52), "SVK": ((9, 15), (3, 5), 50),
+    "ICEHL": ((9, 15), (3, 5), 48),
+    "Allsvenskan": ((9, 20), (3, 10), 52),
+    "Mestis": ((9, 15), (3, 10), 52), "VHL": ((9, 5), (3, 15), 56),
+    "ECHL": ((10, 15), (4, 15), 72),
     "AHL": ((10, 1), (4, 20), 72),
 }
 _ROLE_LADDER = ["scratch", "depth", "middle", "top", "star"]
@@ -402,8 +415,8 @@ def _prospect_route(player, rng: random.Random) -> Tuple[str, str]:
     where = str(getattr(player, "playing_where", "") or "").strip()
     route = _LEAGUE_ROUTE.get(where) or _LEAGUE_ROUTE.get(where.upper())
     age = int(getattr(player, "age", 19) or 19)
-    if route == "ahl" and not _signed(player):
-        route = None  # unsigned "AHL" label is aspirational, not real
+    if route in ("ahl", "minor") and not _signed(player):
+        route = None  # unsigned "AHL"/"ECHL" label is aspirational
     if route is None:
         try:
             from prospect_development import assign_prospect_league
@@ -585,6 +598,10 @@ def validate_assignment(player, route: str) -> Tuple[bool, str]:
             return False, "he has aged out of college hockey"
         return True, ""
     if route == "europe":
+        return True, ""
+    if route == "minor":
+        if not signed:
+            return False, "the ECHL requires a signed contract"
         return True, ""
     return False, f"unknown pipeline route {route!r}"
 
@@ -1100,7 +1117,7 @@ def _weekly_development(rng, player, st, state, report):
     # Club context (pipeline_leagues): form/strength/honours, bounded.
     # External routes only -- AHL context is the farm system itself.
     context_mult = 1.0
-    if route in ("juniors", "college", "europe"):
+    if route in ("juniors", "college", "europe", "minor"):
         try:
             context_mult = max(0.92, min(1.10, float(
                 st.get("context_factor", 1.0) or 1.0)))
@@ -1451,6 +1468,22 @@ def weekly_tick(league, current_date: date, app=None,
                         elif ratio is not None and ratio <= 0.55:
                             idx = max(0, idx - 1)
                         _stamp_role(p, st, _ROLE_LADDER[idx])
+                    # Detail levels: view-only/background leagues
+                    # accrue stats in the weekly aggregate batch
+                    # (same production model, no daily fixtures);
+                    # enhanced leagues already played game-by-game.
+                    if st["route"] in ("juniors", "college", "europe",
+                                       "minor"):
+                        try:
+                            import pipeline_leagues as _plg_w
+                            if _plg_w.detail_for(
+                                    league, st["league"], app) \
+                                    != "enhanced":
+                                import prospect_world as _pw_w
+                                _pw_w.weekly_batch_player(
+                                    rng, p, st, current_date)
+                        except Exception:
+                            pass
                     _weekly_development(rng, p, st, state, report)
                     # Morale texture for external routes only (AHL
                     # morale is weekly_farm_confidence's job).
@@ -1804,8 +1837,16 @@ def _one_day(league, current_date, state, app, report):
                         continue
                     role = st.get("role", "middle")
                     ctx = None
+                    # Detail levels (lane E): only enhanced leagues
+                    # play game-by-game. View-only/background stats
+                    # accrue in weekly_tick's aggregate batch.
+                    if leagues_live and route in (
+                            "juniors", "college", "europe", "minor") \
+                            and plg.detail_for(league, lg, app) \
+                            != "enhanced":
+                        continue
                     if leagues_live and route in ("juniors", "college",
-                                                  "europe"):
+                                                  "europe", "minor"):
                         ctx = plg.player_game_context(
                             league, player, st, current_date)
                         if ctx is None:
@@ -1924,6 +1965,18 @@ def daily_tick(league, current_date: date, app=None,
                 report["moves"].extend(weekly.get("moves", []))
                 report["dev_bumps"] += weekly.get("dev_bumps", 0)
                 report["weekly"] = True
+            # Prospect world (lane E): unowned junior/Euro/minor pool
+            # lives on the same cadence -- enhanced leagues daily,
+            # view-only/background weekly aggregate.
+            try:
+                import prospect_world as _pw
+                _pwr = _pw.tick_day(league, d, app=app)
+                report["prospect_world"] = _pwr
+                if isinstance(_pwr.get("weekly"), dict):
+                    report["dev_bumps"] += int(
+                        _pwr["weekly"].get("dev_bumps", 0))
+            except Exception:
+                pass
         state["last_tick"] = current_date.isoformat()
         state["season"] = _season_of(current_date)
         report["metrics"] = dict(state.get("metrics") or {})

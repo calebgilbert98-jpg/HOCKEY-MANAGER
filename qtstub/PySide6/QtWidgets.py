@@ -84,6 +84,15 @@ class QWidget:
     def setToolTip(self, t):
         self._tooltip = str(t)
 
+    def setAccessibleName(self, n):
+        self._accessible_name = str(n)
+
+    def accessibleName(self):
+        return getattr(self, "_accessible_name", "")
+
+    def setAccessibleDescription(self, d):
+        self._accessible_desc = str(d)
+
     def toolTip(self):
         return getattr(self, "_tooltip", "")
 
@@ -126,6 +135,15 @@ class QWidget:
     def setCursor(self, *a):
         pass
 
+    def setIconSize(self, *a):
+        pass
+
+    def setHorizontalScrollBarPolicy(self, *a):
+        pass
+
+    def setVerticalScrollBarPolicy(self, *a):
+        pass
+
     def setFocus(self, *a):
         pass
 
@@ -143,6 +161,15 @@ class QWidget:
 
     def window(self):
         return self
+
+    def viewport(self):
+        return self
+
+    def installEventFilter(self, f):
+        pass
+
+    def removeEventFilter(self, f):
+        pass
 
 
 class _BoxLayout:
@@ -234,6 +261,10 @@ class QComboBox(QWidget):
 
     def addItem(self, text, data=None):
         self._items.append((str(text), data))
+        if self._idx < 0:
+            # Real QComboBox selects the first item added; without
+            # this currentData() read None and filters dropped all.
+            self._idx = 0
 
     def count(self):
         return len(self._items)
@@ -289,6 +320,15 @@ class QTableWidgetItem:
 
 class _Header:
     def setVisible(self, b):
+        pass
+
+    def defaultSectionSize(self):
+        return self.__dict__.get("_default_size", 30)
+
+    def setDefaultSectionSize(self, n):
+        self._default_size = int(n)
+
+    def setStretchLastSection(self, b):
         pass
 
     def setSectionResizeMode(self, *a):
@@ -354,6 +394,27 @@ class QTableWidget(QWidget):
     def setSortingEnabled(self, b):
         pass
 
+    def setItemDelegate(self, d):
+        self._delegate = d
+
+    def setItemDelegateForColumn(self, c, d):
+        pass
+
+    def setSelectionMode(self, *a):
+        pass
+
+    def setWordWrap(self, b):
+        pass
+
+    def setColumnWidth(self, c, w):
+        pass
+
+    def setRowHeight(self, r, h):
+        pass
+
+    def columnWidth(self, c):
+        return 100
+
     def setHorizontalHeaderItem(self, c, item):
         pass
 
@@ -374,8 +435,10 @@ class QAbstractItemView:
 
 
 class QHeaderView:
+    Interactive = 0
     Stretch = 1
     ResizeToContents = 3
+    Fixed = 2
 
 
 class QFrame(QWidget):
@@ -426,6 +489,12 @@ class QPushButton(QWidget):
 
     def isChecked(self):
         return self._checked
+
+    def setFlat(self, b):
+        self._flat = bool(b)
+
+    def isFlat(self):
+        return getattr(self, "_flat", False)
 
 
 class QTabWidget(QWidget):
@@ -606,10 +675,13 @@ class QCheckBox(QWidget):
         self._text = str(text)
         self._checked = False
         self.stateChanged = _Signal()
+        self.toggled = _Signal()
+        self.clicked = _Signal()
 
     def setChecked(self, b):
         self._checked = bool(b)
         self.stateChanged.emit(2 if b else 0)
+        self.toggled.emit(bool(b))
 
     def isChecked(self):
         return self._checked
@@ -659,7 +731,24 @@ class QFormLayout(_BoxLayout):
 
 
 class QSizePolicy:
-    Expanding = 1
+    Fixed = 0
+    Minimum = 1
+    Maximum = 4
+    Preferred = 5
+    Expanding = 7
+    MinimumExpanding = 3
+    Ignored = 13
+
+
+class QStyledItemDelegate(QWidget):
+    # base.py/roster.py pill delegates subclass this; headless stub
+    # only needs construction + paint/sizeHint no-ops.
+    def paint(self, *a, **k):
+        return None
+
+    def sizeHint(self, *a, **k):
+        from PySide6.QtCore import QSize
+        return QSize(0, 0)
 
 
 class QMenu(QWidget):

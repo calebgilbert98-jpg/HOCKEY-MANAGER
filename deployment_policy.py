@@ -841,6 +841,19 @@ def _unit_players(lineup: Dict[str, Any], kind: str,
             for p in (unit.get("Forwards") or []) + (unit.get("Defense") or []):
                 if p is not None:
                     out.append(p)
+            if idx == 2:
+                # Lane C v102 (G13): share-account a double
+                # designation -- unit 1 has priority (bulk PD-18
+                # de-stack), so a PP1+PP2/PK1+PK2 man is not credited
+                # (or talent-priced) as a unit-2 member. Matches
+                # GameSim dressing (st_destack_excluded_ids).
+                first = lu.get(f"{kind}1") or {}
+                first_ids = {getattr(p, "id", id(p))
+                             for p in (first.get("Forwards") or [])
+                             + (first.get("Defense") or [])
+                             if p is not None}
+                out = [p for p in out
+                       if getattr(p, "id", id(p)) not in first_ids]
     except Exception:
         pass
     return out

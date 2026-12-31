@@ -233,9 +233,9 @@ class FaFrenzyScreen(BaseScreen):
             return
         for c in cards:
             from .base import draft_people_row
-            from .base import people_dict
+            from .base import people_dict, user_team
             _pl = c.get("player")
-            _d = people_dict(_pl) if _pl is not None else {
+            _d = people_dict(_pl, team=user_team(self.game)) if _pl is not None else {
                 "name": c.get("name", "?"), "id": c.get("id", ""),
                 "position": c.get("position", ""), "age": c.get("age", "")}
             # fog: scout belief, never true OVR

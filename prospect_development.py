@@ -66,6 +66,27 @@ LEAGUE_ENVIRONMENTS: Dict[str, Dict[str, float]] = {
     # below rise to meet it; press-box penalty is unchanged.
     "AHL":   {"nhle": 0.44, "par": 67, "games": 72, "dev_junior": 0.90, "dev_pro": 1.15},
     "NL":    {"nhle": 0.50, "par": 65, "games": 52, "dev_junior": 0.90, "dev_pro": 1.00},
+    # Lane E v102 prospect-depth pyramid. NHLe/par on the same
+    # re-anchored scale as above (par = overall scoring ~1.00 PPG;
+    # CHL par 58 is the junior anchor, AHL 67 the pro anchor):
+    # second-tier junior sits 5-8 below CHL, Euro junior below its
+    # men's league, Euro second divisions between junior and top pro,
+    # ECHL below AHL. dev_junior rewards the leagues that actually
+    # play teenagers (CJHL/NAHL/J20), dev_pro the men's leagues.
+    "CJHL":  {"nhle": 0.22, "par": 52, "games": 58, "dev_junior": 1.15, "dev_pro": 0.70},
+    "NAHL":  {"nhle": 0.21, "par": 51, "games": 60, "dev_junior": 1.12, "dev_pro": 0.70},
+    "J20":   {"nhle": 0.24, "par": 52, "games": 45, "dev_junior": 1.18, "dev_pro": 0.75},
+    "U20FIN": {"nhle": 0.23, "par": 51, "games": 50, "dev_junior": 1.15, "dev_pro": 0.75},
+    "MHL":   {"nhle": 0.25, "par": 53, "games": 54, "dev_junior": 1.12, "dev_pro": 0.75},
+    "CZE-U20": {"nhle": 0.20, "par": 50, "games": 52, "dev_junior": 1.10, "dev_pro": 0.70},
+    "CZE":   {"nhle": 0.45, "par": 62, "games": 52, "dev_junior": 0.95, "dev_pro": 1.05},
+    "SVK":   {"nhle": 0.38, "par": 60, "games": 50, "dev_junior": 0.95, "dev_pro": 1.00},
+    "ICEHL": {"nhle": 0.38, "par": 60, "games": 48, "dev_junior": 0.90, "dev_pro": 1.00},
+    "Allsvenskan": {"nhle": 0.42, "par": 58, "games": 52, "dev_junior": 1.00, "dev_pro": 1.05},
+    "Mestis": {"nhle": 0.34, "par": 56, "games": 52, "dev_junior": 1.00, "dev_pro": 0.95},
+    "VHL":   {"nhle": 0.40, "par": 59, "games": 56, "dev_junior": 0.90, "dev_pro": 1.05},
+    "ECHL":  {"nhle": 0.30, "par": 56, "games": 72, "dev_junior": 0.80, "dev_pro": 0.95},
+    "DEL":   {"nhle": 0.48, "par": 64, "games": 52, "dev_junior": 0.90, "dev_pro": 1.05},
 }
 NHL_PAR_OVERALL = 73.0  # rough NHL mean, for the role/opportunity leg
 
@@ -178,7 +199,8 @@ def _sticky_league(player: Any) -> Optional[str]:
     if not last or last not in LEAGUE_ENVIRONMENTS:
         return None
     age = getattr(player, "age", 19) or 19
-    junior_leagues = {"OHL", "WHL", "QMJHL", "USHL", "NCAA"}
+    junior_leagues = {"OHL", "WHL", "QMJHL", "USHL", "NCAA", "CJHL",
+                      "NAHL", "J20", "U20FIN", "MHL", "CZE-U20"}
     if age <= 20 and last in junior_leagues:
         # USHL is a pre-college league; everyone else stays through 20.
         if last == "USHL" and age >= 19:
@@ -208,13 +230,24 @@ def assign_prospect_league(player: Any, current_assignment: Optional[str] = None
         if "usa" in nat or "united states" in nat or "american" in nat:
             return "USHL" if age <= 18 else "NCAA"
         if "russia" in nat:
-            return "KHL" if age >= 20 else rng.choice(["OHL", "WHL"])
+            # Lane E: Russian kids develop in the MHL now, not by
+            # teleporting to the CHL; KHL at 20, VHL is the fallback
+            # the world pool assigns by quality.
+            return "KHL" if age >= 20 else "MHL"
         if "sweden" in nat or "swed" in nat:
-            return "SHL"
+            return "J20" if age <= 17 else "SHL"
         if "finland" in nat or "finn" in nat:
-            return "Liiga"
+            return "U20FIN" if age <= 17 else "Liiga"
         if "czech" in nat:
+            return "CZE-U20" if age <= 17 else "CZE"
+        if "slovak" in nat:
+            return "SVK"
+        if "german" in nat:
+            return "DEL"
+        if "switz" in nat:
             return "NL"
+        if "austria" in nat or "sloven" in nat or "hungar" in nat:
+            return "ICEHL"
         return rng.choice(["OHL", "WHL", "QMJHL", "USHL"])
     # 21+: pro hockey
     if "russia" in nat:
@@ -223,6 +256,14 @@ def assign_prospect_league(player: Any, current_assignment: Optional[str] = None
         return "SHL"
     if "finland" in nat:
         return "Liiga"
+    if "czech" in nat:
+        return "CZE"
+    if "slovak" in nat:
+        return "SVK"
+    if "german" in nat:
+        return "DEL"
+    if "switz" in nat:
+        return "NL"
     return "AHL"
 
 

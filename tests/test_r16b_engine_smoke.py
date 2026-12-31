@@ -354,10 +354,9 @@ def _i3_expected_hit(p):
 def _i3_expected_minor(p):
     """Independent minor-league charge (burial rule), reimplemented from
     the CBA rule rather than calling minor_league_cap_charge: hit minus
-    the burial exemption counts, two-way or not (CBA 50.5; v0.26.92
-    removed the blanket two-way $0 -- a typical two-way NHL salary sits
-    under the exemption and still counts $0, a high salary parked on a
-    stale two_way flag no longer buries for free)."""
+    the burial exemption, two-way or not (a typical two-way NHL salary
+    sits under the exemption and still charges $0; a high salary on a
+    stale two_way flag does not bury for free)."""
     c = getattr(p, "contract", None)
     if c is None:
         return 0
@@ -380,7 +379,7 @@ def _i3_expected_wire(p):
     """Independent expected waiver-wire charge (post-clearing):
     contractless -> 0; otherwise AAV (salary + signing bonus - retained,
     expired deal -> 0) - burial, two-way or not, mirroring
-    _expected_wire_charge (v0.26.92 burial rule)."""
+    _expected_wire_charge."""
     c = getattr(p, "contract", None)
     if c is None:
         return 0
@@ -460,8 +459,7 @@ def test_cap_breakdown_decomposes(cap_teams):
 def test_roster_charge_decomposes_to_player_hits(cap_teams):
     """I5 'roster charge decomposition': roster_cap_charge == sum of
     per-player active hits + per-player minor-league burial charges, with
-    the burial rule independently reimplemented (hit - burial
-    exemption, two-way or not)."""
+    the burial rule independently reimplemented (two-way -> 0)."""
     for t in cap_teams:
         expected = (sum(_i3_expected_hit(p) for p in t.roster)
                     + sum(_i3_expected_minor(p) for p in t.ahl_roster))

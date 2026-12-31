@@ -356,6 +356,17 @@ def pipeline_summary(league, team=None):
         return {"counts": {}, "urgent_rights": [], "metrics": {}}
 
 
+def prospect_world_summary(league, app=None):
+    """Prospect-world depth by league/age/track + detail levels
+    (lane E v102), plain dicts for UI/hub display. Read-only."""
+    try:
+        import prospect_world as pw
+        return pw.summary(league, app=app)
+    except Exception as exc:
+        return {"pool": 0, "unowned": 0, "by_league": {},
+                "error": str(exc)}
+
+
 def pipeline_leagues_tables(league, code=None):
     """Junior/college/Europe standings, results, brackets, awards
     (pipeline_leagues) as plain dicts for UI/hub display. The tables

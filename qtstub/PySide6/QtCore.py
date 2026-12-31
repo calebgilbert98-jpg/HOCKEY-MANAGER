@@ -76,6 +76,23 @@ class Qt:
     AlignCenter = 0x84
     UserRole = 0x0100
     DisplayRole = 0x00
+    PointingHandCursor = 13
+    ArrowCursor = 0
+    WaitCursor = 3
+    Key_Escape = 0x01000000
+    LeftButton = 1
+    RightButton = 2
+    NoButton = 0
+    ScrollBarAlwaysOff = 1
+    ScrollBarAlwaysOn = 2
+    ScrollBarAsNeeded = 0
+    Checked = 2
+    Unchecked = 0
+    ItemIsUserCheckable = 16
+    KeepAspectRatio = 1
+    NoPen = 0
+    SmoothTransformation = 1
+    transparent = 19
 
 
 class QTimer:

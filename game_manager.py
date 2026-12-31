@@ -1161,9 +1161,11 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         self.morale_system_enabled = settings.get('morale_system', True)
         self.player_personalities_enabled = settings.get('player_personalities', True)
         self.media_pressure_enabled = settings.get('media_pressure', True)
-        # No composite ratings displayed anywhere (Caleb, 2026-12-30).
-        # The sim still uses composites internally; any legacy/hand-
-        # edited setting asking to show them is ignored.
+        # Composite display is a display-only user preference in
+        # settings.json (default hidden, Caleb 2026-12-31), read
+        # only by the player-profile panel. This per-career field
+        # is a legacy record, not a consumer: nothing in sim/AI/
+        # scouting reads it, and it does not override the pref.
         self.show_composite_ratings = False
         
         # Media System Configuration
@@ -1459,7 +1461,8 @@ NHL League Office""",
             from roster_limits import ensure_all_teams_lines
             ensure_all_teams_lines(
                 [t for t in self.league.teams
-                 if getattr(t, "league_name", "") == "National Hockey League"])
+                 if getattr(t, "league_name", "") == "National Hockey League"],
+                user_team=getattr(self, "user_team", None))
         except Exception as e:
             print(f"League lines populate skipped: {e}")
 
@@ -3765,7 +3768,8 @@ NHL League Office""",
                         sims have no Lines screen -- without this the day
                         soft-locks forever (R16b determinism boot)."""
                         from roster_limits import scrub_team_lineup
-                        _lu, _fixed = scrub_team_lineup(_t)
+                        _lu, _fixed = scrub_team_lineup(
+                            _t, injured_fill=False)
                         return _fixed > 0
                     blockers.append({
                         'id': 'injured_dressed',
@@ -11002,18 +11006,29 @@ NHL League Office""",
             # league.draft_reentries after consuming them -- so this call must NOT
             # clear the list.
             draft_quality = self.get_settings().get('simulation', {}).get('draft_class_quality', 'Normal')
-            from draft_generator import generate_draft_class
-            _gen_kwargs = {"num_prospects": 336, "quality": draft_quality}  # 7 rounds x 32 = 224 picks + ~112 undrafted (Eastside-style)
+            # Lane E v102: age/intake the prospect world, then promote
+            # the draft class out of the living league pyramid (top
+            # 336 eligible; 224 picks + ~112 undrafted who re-enter).
+            # Old saves with no world pool fall back to fresh classes
+            # inside build_draft_pool and seed future cohorts.
             try:
-                import inspect as _inspect
-                _params = _inspect.signature(generate_draft_class).parameters
-                if "draft_year" in _params:
-                    _gen_kwargs["draft_year"] = self.league.season_year + 1
-                if "reentries" in _params:
-                    _gen_kwargs["reentries"] = getattr(self.league, "draft_reentries", None) or []
+                import prospect_world as _pw
+                _pw.offseason(self.league, self.league.season_year,
+                              quality=draft_quality)
+                self.league.draft_prospects = _pw.build_draft_pool(
+                    self.league, self.league.season_year + 1,
+                    quality=draft_quality,
+                    reentries=getattr(self.league, "draft_reentries",
+                                      None) or [])
             except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            self.league.draft_prospects = generate_draft_class(**_gen_kwargs)  # 336 = 224 picks + ~112 undrafted
+                _log.debug("prospect world rollover failed; fresh class",
+                           exc_info=True)
+                from draft_generator import generate_draft_class
+                self.league.draft_prospects = generate_draft_class(
+                    num_prospects=336, quality=draft_quality,
+                    draft_year=self.league.season_year + 1,
+                    reentries=getattr(self.league, "draft_reentries",
+                                      None) or [])
             # Stamp the class year (comment above promised it; code
             # didn't): prune_long_run/invariant stale-pool checks key
             # on draft_prospects_year, so a lagging stamp could clear
@@ -13595,17 +13610,22 @@ NHL League Office""",
             # draft_year / reentries params land with the draft_worker pass;
             # only pass what the installed signature accepts so un-patched
             # generators (and old saves) keep working.
-            _gen_kwargs = {"num_prospects": 336, "quality": draft_quality}
+            # Lane E v102: promote from the prospect world (fresh
+            # fallback inside build_draft_pool for old saves).
             try:
-                import inspect as _inspect
-                _params = _inspect.signature(generate_draft_class).parameters
-                if "draft_year" in _params:
-                    _gen_kwargs["draft_year"] = year
-                if "reentries" in _params:
-                    _gen_kwargs["reentries"] = getattr(self.league, "draft_reentries", None)
+                import prospect_world as _pw
+                self.league.draft_prospects = _pw.build_draft_pool(
+                    self.league, year, quality=draft_quality,
+                    reentries=getattr(self.league, "draft_reentries",
+                                      None) or [])
             except Exception:
-                _log.debug("suppressed exception", exc_info=True)
-            self.league.draft_prospects = generate_draft_class(**_gen_kwargs)
+                _log.debug("prospect world draft pool failed; fresh",
+                           exc_info=True)
+                self.league.draft_prospects = generate_draft_class(
+                    num_prospects=336, quality=draft_quality,
+                    draft_year=year,
+                    reentries=getattr(self.league, "draft_reentries",
+                                      None) or [])
             print(f"Generated {len(self.league.draft_prospects)} draft prospects")
             self.league.draft_prospects_year = year
             # Re-entries were folded into the class above; clear so they are

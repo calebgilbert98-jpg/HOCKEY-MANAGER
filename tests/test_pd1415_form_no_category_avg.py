@@ -144,22 +144,34 @@ def test_no_category_average_any_native_card():
 
 
 def test_composites_off_cannot_be_leveraged():
-    """Both toggle states: composites_visible is False whatever a
-    legacy/hand-edited setting says, so there is no state in
-    which a category average (or any composite) can render."""
+    """Category averages stay banned in BOTH toggle states
+    (2026-12-31: composite panel is opt-in/default-hidden, but a
+    category average header is still not a thing). Legacy flags
+    never opt in; default (empty user dir) is hidden."""
     src = _src("native_ui/screens/player_profile.py")
-    gate = src.split("def composites_visible(game):")[1][:700]
-    assert "return False" in gate
+    assert "def composites_visible(game=None):" in src
+    assert "avg {" not in src
     try:
         from native_ui.screens.player_profile import composites_visible
     except Exception:
         print("SKIP composites_visible import (no Qt); source gate ok")
         return
-    for game in (None, NS(), NS(show_composite_ratings=True),
-                 NS(show_composite_ratings=False),
-                 NS(startup_settings={"show_composite_ratings": True}),
-                 NS(startup_settings={"show_composite_ratings": False})):
-        assert composites_visible(game) is False
+    import tempfile
+    old = os.environ.get("PD_USER_DATA")
+    os.environ["PD_USER_DATA"] = tempfile.mkdtemp()
+    try:
+        for game in (None, NS(), NS(show_composite_ratings=True),
+                     NS(show_composite_ratings=False),
+                     NS(startup_settings={
+                         "show_composite_ratings": True}),
+                     NS(startup_settings={
+                         "show_composite_ratings": False})):
+            assert composites_visible(game) is False
+    finally:
+        if old is None:
+            os.environ.pop("PD_USER_DATA", None)
+        else:
+            os.environ["PD_USER_DATA"] = old
 
 
 def test_rendered_cards_have_no_avg_label():

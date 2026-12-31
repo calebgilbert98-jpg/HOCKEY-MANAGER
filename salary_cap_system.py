@@ -1988,9 +1988,8 @@ def roster_cap_charge(team) -> int:
 
     Only the NHL active roster counts at full salary. Prospects never
     count. Players under NHL contract in the minors follow the burial
-    rule: two-way deals are fully exempt, one-way deals count salary
-    minus the burial exemption (league minimum + $375k, $1.225M in
-    2026-27).
+    rule: hit minus the burial exemption (league minimum + $375k,
+    $1.225M in 2026-27), two-way or not.
 
     Retained salary lowers the charge: a player carrying retained_amount
     (kept by his former club) counts salary - retained here, while the

@@ -1,6 +1,6 @@
 # Puck Dynasty — Beta Release Gate Ledger
 
-**Ledger version:** 3 (candidate-head update only; gate thresholds remain frozen as ledger v1, 2026-12-30 AST) · **Updated:** 2026-12-31 AST · This revision lives in the isolated `puck-v97-merge` copy, **local only, no push** (shipped ledger in v0.26.97 scores the v0.26.96 head; this revision scores v0.26.97)
+**Ledger version:** 4 (2026-12-31 AST; G22 threshold revised for Caleb's composites ruling -- see §14; all other thresholds remain frozen as ledger v1, 2026-12-30 AST) · **Updated:** 2026-12-31 AST (v0.26.102 integrator) · Current head: v0.26.102 on `native-ui` (exact commit + CI recorded post-push by parent; G00 void until then). §§1/7 below are the ledger-v3 record for candidate v0.26.97 and are kept as history; §12-§14 carry the current counts
 **Verdict today: HOLD. Not beta. Strong late-alpha / playtest build.**
 **Estimate to close:** 10–20 dev-days + sim/calendar time (ChatGPT beta-gap report), assuming scope actually freezes.
 
@@ -141,7 +141,7 @@ All balance gates: ≥4 fresh held-out seeds (G02 manifest), full 1,344-game reg
 | **G19 MP Toronto ruling + clean rounds** | **BLOCKED** | Caleb/Chris ruling recorded (compliance deadline / retroactive remedy / grandfathering); Edmonton round 4 **and** one further round complete on candidate head with **0 host-side repairs**; all clubs legal or under recorded ruling. | Toronto 24-man, −$1.946M cap, illegal-by-design, **ruling pending**, Edmonton round 4 held (league at Oct 30 in-game). → Ruling text + two clean round reports. [Acceptance PD-13](puck-acceptance-pack-20261230.md); [audit Lane 4 §2](puck-dynasty-state-of-the-game-20261230.md) | Caleb + Chris (ruling); Muckio/Muckster (rounds) |
 | **G20 MP remote-club decisions end-to-end** | **BLOCKED** | One witnessed live round exercising **each** remote-club decision type (arbitration, RFA qualify, staff re-sign, buyout Keep/Buy, press/team-talk, AI trade offer, media fine): each generates host-side, executes **exactly once**, forged/spent/duplicate mutates nothing (**0 silent no-ops**). | One-shot guards shipped v93, but remote-club message *generation* never witnessed; **media-fine has no MP handler** (known dead path). → Witnessed round report per decision type. [Audit Lane 4 §7–§8](puck-dynasty-state-of-the-game-20261230.md) | Lead dev + Muckio/Muckster |
 | **G21 Exploit residuals ruled & guarded** | **BLOCKED** | Each named residual — claim-and-bury re-waive, three-team dump-buyback/laundering, owner-meeting verb farming, fantasy undo limit, under_floor timing — has a recorded Caleb/Chris ruling **and** a guard test, or a named beta waiver (→ playtest label). **0 unruled known exploit classes.** | Major classes closed+guarded (pick dup, NTC reroll, waiver sweep, morale farms); the five residuals above are open decisions. → Decision-session record + guard tests in G23 suite. [Acceptance PD-21](puck-acceptance-pack-20261230.md); [audit Lane 6 §6](puck-dynasty-state-of-the-game-20261230.md) | Caleb + Chris (rulings); lead dev (guards) |
-| **G22 Hard rules: no editing / no composites / visible-info** | UNPROVEN | On candidate head: no live attribute editor or live-league export path; composites displayed **nowhere** (incl. hand-edited settings, legacy saves); MP snapshots strip tokens/RNG; guard suite green. Pre-career CSV/pack authoring boundary stated in docs (G31). | Guard tests 14/14 at v92/v93 and editor deletion verified in code — supporting evidence only; no guard run recorded on candidate `91d1955e`, so no PASS here (CI 334 curated subset ≠ this guard suite). **Lane D PD-25 (2026-12-31):** fog-redact prototype verified flag-OFF by default (env parsing, embedded-copy/private-container/integrity-drop extensions, 12 tests green); no fog decision made — Caleb/Chris ruling still owed, prototype known-limits (derived containers unscrubbed) stand. → Guard run on candidate head. **PD-34 conflict (2026-12-31):** Chris's retest flagged composite ratings missing; Caleb's standing rule is **no composites / no category averages**, so their absence in v96/v97 is intentional, not a defect. Ruling owed by Caleb; Chris is not being asked to approve/waive. Adding composites without a Caleb rule change would fail this gate. [Audit Lane 4 §5](puck-dynasty-state-of-the-game-20261230.md) | Lead dev; Caleb owns rule scope |
+| **G22 Hard rules: no editing / composites display-only / visible-info** | UNPROVEN | On candidate head: no live attribute editor or live-league export path; composites **hidden by default** (fresh install, reset, hand-edited/legacy settings cannot force-show), opt-in display-only player-card panel with fog-safe scout-belief values, **no sim/AI/scouting consumer**, category averages banned in both states (ledger v4 wording, Caleb ruling 2026-12-31, §14; supersedes ledger-v1 "displayed nowhere"); MP snapshots strip tokens/RNG; guard suite green. Pre-career CSV/pack authoring boundary stated in docs (G31). | Guard tests 14/14 at v92/v93 and editor deletion verified in code — supporting evidence only; no guard run recorded on candidate `91d1955e`, so no PASS here (CI 334 curated subset ≠ this guard suite). **Lane D PD-25 (2026-12-31):** fog-redact prototype verified flag-OFF by default (env parsing, embedded-copy/private-container/integrity-drop extensions, 12 tests green); no fog decision made — Caleb/Chris ruling still owed, prototype known-limits (derived containers unscrubbed) stand. → Guard run on candidate head. **PD-34 conflict (2026-12-31):** Chris's retest flagged composite ratings missing; Caleb's standing rule is **no composites / no category averages**, so their absence in v96/v97 is intentional, not a defect. Ruling owed by Caleb; Chris is not being asked to approve/waive. Adding composites without a Caleb rule change would fail this gate. **Resolved 2026-12-31 (ledger v4, §14):** Caleb approved show/hide toggle, default hidden, display only; implemented v0.26.102 lane A with guard `test_composites_toggle_display_only` (default hidden, persistence/reset, legacy flags ignored, no-consumer walk, fog-safe panel). G22 stays UNPROVEN: guard run on the exact v102 candidate head + MP token/RNG strip evidence still owed; no PASS claimed on lane/integrator evidence. [Audit Lane 4 §5](puck-dynasty-state-of-the-game-20261230.md) | Lead dev; Caleb owns rule scope |
 
 ### Phase 6 — Regression / packaging
 
@@ -327,3 +327,141 @@ the v96 retest packet; PD-34 note unchanged, not a retest item).
 
 ## 12. v0.26.100 candidate update + v0.26.101 head (2026-12-31)
 Candidate v0.26.97 `91d1955e` -> v0.26.100 `41dc3a437a7cdb80a612fe916b2a10c7420157fd`, CI 337 PASS, release `native-v0.26.100` Latest, Setup 30.3 MB SHA-256 `cefebabf3ea6a3fdcce40c621d0e41338584367392f2e9662252978abeb82fc5`, update.zip SHA-256 `c2072df4125b1cce695b09c317797f122ae03e4d68170ffca7afbc4b6f6fdf0d`. G00 voided by v98/v99 heads then re-earned PASS on v100; G24 held UNPROVEN (update.json value-vs-payload + Setup launcher-v2 identity owed); counts on v100 **13 BLOCKED / 16 UNPROVEN / 1 PASS / 3 WAIVED**. **v0.26.101 head voids G00 again** until its exact-head CI green + release Latest are recorded here: pending counts **13/16/0/3**. No composites implemented (PD-34 Caleb ruling pending). Chris packet/films: `puck-v101-chris-packet.md`, `puck-v101-films-manifest.md` (parent upload/send).
+
+
+## 13. Beta freeze prep checklist + v102 lane A note (2026-12-31)
+
+**No gate flips in this section. No PASS is claimed here.** Counts
+remain as last recorded for the v0.26.101 head (G00 voided pending
+exact-head CI + release record): **13 BLOCKED / 16 UNPROVEN /
+0 PASS / 3 WAIVED**. This section is prep so a freeze can be
+declared cleanly; it is not the freeze (G01 stays BLOCKED until
+Caleb + Chris declare it in writing).
+
+### Composites ruling implemented locally (v102 lane A, not a candidate head)
+
+Caleb approved 2026-12-31: composite ratings show/hide toggle,
+**default hidden/off, display only**. Implemented in an isolated
+lane-A tree on top of v0.26.101 (not pushed, not a candidate head):
+Settings > Interface toggle persisted in `settings.json`
+(`ui_preferences.show_composite_ratings`, default `False`), player
+profile panel gated on it, fog-safe scout-belief values
+(`perceived_composites_for_team`, fail-closed), guard test
+`tests/test_composites_toggle_display_only.py` proving default
+hidden, persistence, and no consumer outside display (sim/AI/
+scouting modules named clean). No attribute editing; category
+averages stay banned.
+
+**Ledger consequence (integrator action, not done here):** G22's
+frozen threshold still says composites displayed "nowhere". That
+text is now stale against Caleb's ruling. Per §3, changing it
+needs a named Caleb/Chris decision recorded as a new ledger
+version (suggested G22 wording: "composites hidden by default;
+opt-in display-only panel; no sim/AI/scouting consumer; guard
+suite green") and G22 stays UNPROVEN until that guard run is
+recorded on the exact candidate head. Do not silently edit the
+threshold or flip G22 on lane-A evidence.
+
+### Freeze checklist (all boxes unchecked = not frozen)
+
+Freeze declaration:
+- [ ] Caleb + Chris written scope freeze recorded here (G01):
+      P0 gate fixes only, no new features/screens/widgets,
+      PD-26 coach mode deferred (G32), freeze date + head named.
+- [ ] Candidate head frozen and named in §1: exact commit,
+      branch, VERSION/BUILD stamp; any later code/workflow/
+      packaging change creates a new head and voids PASSes.
+- [ ] Threshold/seed preregistration sealed (G02): held-out seed
+      manifest linked, tuning seeds excluded, no post-hoc bands.
+
+Evidence on the frozen head (each row linked in its gate row):
+- [ ] CI green + release assets + `update.json` SHA-256 verified
+      against the actual payload; Setup identity/size recorded
+      (G00/G24).
+- [ ] Spatial completion + invariants + determinism reports
+      (G03-G05); watched exactly-once + reconciliation + coaching
+      intervention reports (G06-G08).
+- [ ] Balance/parity on held-out seeds (G09-G13, waivers as
+      recorded); soak + census + quiet-host perf (G14-G16).
+- [ ] Save atomicity/integrity fault-injection + migration
+      reports (G17-G18).
+- [ ] MP rulings recorded + clean rounds + remote-decision
+      witness + exploit residuals ruled/guarded (G19-G21).
+- [ ] Hard-rules guard suite green on candidate head (G22, with
+      the composites threshold revision above recorded first).
+- [ ] One-command regression `--full` 0 failures on clean
+      checkout of candidate head (G23); quarantine empty or
+      owner+expiry named.
+- [ ] Real-PC install -> update -> rollback -> uninstall filmed,
+      saves/settings preserved (G25); signing/SmartScreen
+      decision recorded (G26).
+
+Acceptance + docs:
+- [ ] Whiteboard items final on Caleb + Chris acceptance or
+      waived by name (G27); Caleb real-PC verdict in his words
+      (G28); Chris retest/QA acceptance (G29).
+- [ ] >=3 film -> self-review cycles on the frozen head, final
+      bad list empty or waived by name, first frame vs approved
+      menu/hub reference (G30).
+- [ ] KNOWN_ISSUES rewritten for candidate head (not just
+      re-stamped), player-facing text drift fixed, trust/authoring
+      boundaries stated (G31).
+- [ ] CHANGELOG entry for the frozen head; version stamps agree
+      (VERSION, native_ui/VERSION, docs); tester packet current.
+- [ ] Beta declaration only when every beta-required gate is
+      PASS on the same named head (G26 PASS or WAIVED), per §7.
+      Anything else ships labelled playtest, not beta.
+
+## 14. Ledger v4 + v0.26.102 integrator update (2026-12-31)
+
+**Threshold change (the only one in ledger v4):** G22 composites
+wording revised per §3 preregistration rule 1 -- named decision:
+**Caleb, 2026-12-31**: composite ratings show/hide toggle,
+**default hidden/off, display only** (supersedes his 2026-12-30
+"never displayed" rule and ledger-v1 G22 "displayed nowhere").
+New G22 threshold is in the G22 row above. Per §3, affected
+evidence reruns from scratch on the candidate head: G22 guard
+suite must run green on the exact v102 head before any PASS;
+lane-A/integrator local runs are supporting evidence only.
+No other threshold, waiver, or gate status changed in ledger v4.
+Prospect EHM view-only/enhanced detail (lane E) was likewise
+Caleb-approved 2026-12-31; it changes no gate threshold.
+
+**Head/counts:** v0.26.101 head `16a59e60` was pending exact-head
+CI/release record (counts **13 BLOCKED / 16 UNPROVEN / 0 PASS /
+3 WAIVED**, G00 void -- §12/§13). **v0.26.102 is a new head and
+voids G00 again** until its exact commit, green CI, and release
+Latest are recorded here (parent verify post-push; this ledger
+ships inside the v102 tree so it cannot name its own commit).
+Counts carried unchanged: **13/16/0/3** (+ G00 void/pending =
+33 gates; G00 is the 33rd, counted in none of the four buckets
+while void, per §12 convention). **No gate flipped to PASS in
+v102** -- lane evidence below is supporting only:
+
+- G22 support: composites guard suite green locally (lane A +
+  integrator merged run); exact-head run owed.
+- G03/G06 support: 500/500 shootouts, 100/100 spatial games,
+  exactly-once double-fire/replay held (lane C); >=500 spatial
+  games + real save/load straddle still owed. G10/G12 remain
+  BLOCKED (balance tails / parity deltas out of band, lane C).
+  G13 guard shipped (PP/PK de-stack 32/32 -> 0/32 overlap);
+  gate not self-certified.
+- G14/G15 support: soak +421 seed-days, 0 errors (lane D);
+  save/RSS growth continues, 10-year soaks still owed.
+  G19: MP round-4 dry-run on copy only, canonical SHA
+  unchanged; Edmonton submission + Toronto ruling still owed.
+  Fog-redact adversarial holes closed, flag OFF; trusted-vs-
+  redact ruling still Caleb's (no G22 flip).
+- G23 support: QA battery 19/19 non-pytest steps PASS; full
+  per-file suite catalogued -- **79 pre-existing red tests in
+  50 files remain**, each verified red with identical counts on
+  pristine v0.26.101 (lane B). G23 stays BLOCKED until 0
+  failures on a clean checkout of the candidate head.
+- Struct census 359 -> 360 (lane E `prospect_world` in spec
+  allowlist; struct5 stale 340 assert corrected to 360,
+  closure == allowlist exact).
+
+**Verdict unchanged: HOLD. Late-alpha / playtest, not beta.**
+Blockers proceed without Caleb/Chris live input where possible;
+G01 freeze, G25 real-PC, G26 signing, G27-G29 acceptance remain
+human-gated.

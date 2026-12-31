@@ -1252,7 +1252,8 @@ class ScoutingScreen(BaseScreen):
                         self._suggest_list,
                         QListWidgetItem(f"{name} — {notes}" if notes else name),
                         _pl, badge=notes[:28],
-                        ovr_override=(_bel, _est))
+                        ovr_override=(_bel, _est),
+                        team=_user_team(self.game))
                 else:
                     self._suggest_list.addItem(
                         f"{name} — {notes}" if notes else name)
@@ -1308,7 +1309,7 @@ class ScoutingScreen(BaseScreen):
                             self._suggest_list, QListWidgetItem(
                                 f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
                             p, badge="unscouted",
-                            ovr_override=(_bel, _est))
+                            ovr_override=(_bel, _est), team=team)
             except Exception:
                 pass
 
@@ -1969,7 +1970,7 @@ class ScoutingScreen(BaseScreen):
             _est, _bel, _h, _x = ovr_estimate(player, team)
             add_people_item(self._assign_list, item, player,
                             badge=f"{_humanize(sname)} · ETA {eta}",
-                            ovr_override=(_bel, _est))
+                            ovr_override=(_bel, _est), team=team)
         if getattr(self, "_assign_box", None) is not None:
             self._assign_box.setTitle(
                 f"Active Assignments "
@@ -1995,7 +1996,7 @@ class ScoutingScreen(BaseScreen):
                     add_people_item(
                         self._assign_list, QListWidgetItem(
                             f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
-                        p, badge="target", ovr_override=(_bel, _est))
+                        p, badge="target", ovr_override=(_bel, _est), team=team)
             except Exception:
                 pass
         # Communicate the 30-assignment cap up front (D-13).
@@ -2065,7 +2066,7 @@ class ScoutingScreen(BaseScreen):
                 add_people_item(
                     self._report_list, item, player,
                     badge=f"{_humanize(acc)} · {viewings} viewings",
-                    ovr_override=(_bel, _est))
+                    ovr_override=(_bel, _est), team=team)
             else:
                 self._report_list.addItem(item)
         if getattr(self, "_report_box", None) is not None:
@@ -2096,7 +2097,7 @@ class ScoutingScreen(BaseScreen):
                     add_people_item(
                         self._report_list, QListWidgetItem(
                             f"{getattr(p, 'full_name', '?')} OVR est. {_est}"),
-                        p, badge="no report", ovr_override=(_bel, _est))
+                        p, badge="no report", ovr_override=(_bel, _est), team=team)
             except Exception:
                 pass
 

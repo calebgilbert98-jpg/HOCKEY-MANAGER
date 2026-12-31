@@ -79,7 +79,7 @@ __all__ = [
 ]
 
 VERSION = 1
-EXTERNAL_ROUTES = ("juniors", "college", "europe")
+EXTERNAL_ROUTES = ("juniors", "college", "europe", "minor")
 _RESULTS_CAP = 140          # recent results kept per league
 _HISTORY_CAP = 60           # champion/award records kept
 _CATCHUP_CAP_DAYS = 400
@@ -213,6 +213,184 @@ LEAGUES: Dict[str, Dict[str, Any]] = {
                     ("Iserlohn", "Roosters", "ISE"), ("Augsburg", "Panthers", "AUG"),
                     ("Schwenningen", "Wild Wings", "SCH"), ("Frankfurt", "Lions", "FRA"))),
 }
+# --- Lane E v102: prospect-depth leagues -----------------------------------
+# EHM produces prospects from a deep league pyramid; until now only the
+# top junior/college/Euro leagues existed here, so every depth kid was
+# either in a top league or nowhere. These second-tier/junior/minor
+# leagues are where the prospect_world depth cohorts actually play.
+# Clubs are fictional city/name stand-ins (same licensing stance as the
+# leagues above), generated deterministically from city pools so the
+# catalogue stays compact. par mirrors prospect_development
+# LEAGUE_ENVIRONMENTS for the same codes. All default to view-only
+# detail (sim_detail_levels); enhanced is a per-league user upgrade.
+def _gen_clubs(cities, names):
+    rows = []
+    used = set()
+    for i, city in enumerate(cities):
+        abbr = "".join(w[0] for w in city.replace("-", " ").split())[:3].upper()
+        if len(abbr) < 3:
+            abbr = (city.replace(" ", "")[:3]).upper()
+        base, n = abbr, 2
+        while abbr in used:
+            abbr = f"{base[:2]}{n}"
+            n += 1
+        used.add(abbr)
+        rows.append((city, names[i % len(names)], abbr))
+    return _clubs(*rows)
+
+
+_LEAGUE_EXTRA = {
+    "CJHL": dict(route="juniors", name="Canadian Junior Hockey League",
+                 games=58, window=((9, 15), (3, 10)), points="2pt",
+                 series_wins=4, par=58, goals=3.40, trophy="Centennial Cup",
+                 clubs=_gen_clubs(
+                     ["Penticton", "Brooks", "Estevan", "Truro", "Collingwood",
+                      "Salmon Arm", "Flin Flon", "Yarmouth", "Oakville",
+                      "Nanaimo", "Humboldt", "Summerside", "Grande Prairie",
+                      "Melfort", "Trenton", "Camrose"],
+                     ["Vees", "Bandits", "Bruins", "Bearcats", "Blues",
+                      "Silverbacks", "Bombers", "Mariners", "Blades",
+                      "Clippers", "Broncos", "Capitals", "Storm",
+                      "Mustangs", "Golden Hawks", "Kodiaks"])),
+    "NAHL": dict(route="juniors", name="North American Hockey League",
+                 games=60, window=((9, 15), (4, 1)), points="2pt",
+                 series_wins=3, par=57, goals=3.20, trophy="Robertson Cup",
+                 clubs=_gen_clubs(
+                     ["Fairbanks", "Anchorage", "Austin", "Bismarck",
+                      "Amarillo", "Odessa", "Shreveport", "Corpus Christi",
+                      "Janesville", "Springfield", "Aberdeen", "Minot",
+                      "Topeka", "Johnstown", "Maine", "New Jersey"],
+                     ["Ice Dogs", "Wolverines", "Bruins", "Bobcats",
+                      "Wranglers", "Jackalopes", "Mudbugs", "IceRays",
+                      "Jets", "Jr. Blues", "Wings", "Minotauros",
+                      "Pilots", "Tomahawks", "Nordiques", "Titans"])),
+    "J20": dict(route="juniors", name="J20 Nationell (Sweden)",
+                games=45, window=((9, 15), (3, 10)), points="3pt",
+                series_wins=3, par=58, goals=3.30, trophy="J20 Championship",
+                clubs=_gen_clubs(
+                    ["Stockholm", "Gothenburg", "Malmo", "Linkoping",
+                     "Jonkoping", "Karlstad", "Orebro", "Lulea",
+                     "Skelleftea", "Vaxjo", "Rogle", "Farjestad",
+                     "Brynäs", "Timra", "Modo", "Leksand"],
+                    ["Juniors"] * 16)),
+    "U20FIN": dict(route="juniors", name="U20 SM-sarja (Finland)",
+                   games=50, window=((9, 10), (3, 10)), points="3pt",
+                   series_wins=3, par=57, goals=3.25,
+                   trophy="U20 Championship",
+                   clubs=_gen_clubs(
+                       ["Helsinki", "Tampere", "Turku", "Oulu", "Jyvaskyla",
+                        "Kuopio", "Lahti", "Rauma", "Pori", "Vaasa",
+                        "Lappeenranta", "Hameenlinna", "Espoo", "Mikkeli",
+                        "Kouvola", "Joensuu"],
+                       ["Juniors"] * 16)),
+    "MHL": dict(route="juniors", name="MHL (Russia junior)",
+                games=54, window=((9, 5), (3, 10)), points="2pt",
+                series_wins=4, par=59, goals=3.10, trophy="Kharlamov Cup",
+                clubs=_gen_clubs(
+                    ["Moscow", "St. Petersburg", "Kazan", "Ufa",
+                     "Magnitogorsk", "Omsk", "Novosibirsk", "Yaroslavl",
+                     "Chelyabinsk", "Yekaterinburg", "Nizhny Novgorod",
+                     "Minsk", "Astana", "Khabarovsk", "Vladivostok",
+                     "Tolyatti"],
+                    ["Juniors"] * 16)),
+    "CZE-U20": dict(route="juniors", name="Czech U20 Extraliga",
+                    games=52, window=((9, 10), (3, 10)), points="3pt",
+                    series_wins=3, par=56, goals=3.20,
+                    trophy="U20 Championship",
+                    clubs=_gen_clubs(
+                        ["Prague", "Brno", "Ostrava", "Plzen", "Liberec",
+                         "Pardubice", "Hradec Kralove", "Ceske Budejovice",
+                         "Karlovy Vary", "Olomouc", "Zlin", "Kladno",
+                         "Litvinov", "Trinec"],
+                        ["Juniors"] * 14)),
+    "CZE": dict(route="europe", name="Czech Extraliga",
+                games=52, window=((9, 15), (3, 5)), points="3pt",
+                series_wins=4, par=68, goals=2.90, trophy="Masaryk Cup",
+                clubs=_gen_clubs(
+                    ["Prague", "Brno", "Ostrava", "Plzen", "Liberec",
+                     "Pardubice", "Hradec Kralove", "Ceske Budejovice",
+                     "Karlovy Vary", "Olomouc", "Zlin", "Kladno",
+                     "Litvinov", "Trinec"],
+                    ["Spartans", "Comets", "Riders", "Indians", "Tigers",
+                     "Dynamo", "Mountfield", "Motors", "Energy", "Roosters",
+                     "Berani", "Knights", "Chemists", "Steelers"])),
+    "SVK": dict(route="europe", name="Slovak Extraliga",
+                games=50, window=((9, 15), (3, 5)), points="3pt",
+                series_wins=4, par=66, goals=3.00, trophy="Slovak Championship",
+                clubs=_gen_clubs(
+                    ["Bratislava", "Kosice", "Banska Bystrica", "Zvolen",
+                     "Nitra", "Trencin", "Poprad", "Zilina", "Michalovce",
+                     "Nove Zamky", "Liptovsky Mikulas", "Spisska Nova Ves"],
+                    ["Eagles", "Steelers", "Barons", "Knights", "Corgons",
+                     "Dukla", "Kamzici", "Wolves", "Dukla", "Bulls",
+                     "Liptaci", "Rysy"])),
+    "ICEHL": dict(route="europe", name="ICE Hockey League",
+                  games=48, window=((9, 15), (3, 5)), points="3pt",
+                  series_wins=4, par=66, goals=3.10, trophy="ICEHL Championship",
+                  clubs=_gen_clubs(
+                      ["Vienna", "Salzburg", "Klagenfurt", "Linz",
+                       "Innsbruck", "Graz", "Villach", "Dornbirn",
+                       "Bolzano", "Bruneck", "Ljubljana", "Budapest",
+                       "Bratislava", "Fehervar"],
+                      ["Capitals", "Red Bulls", "Athletic", "Black Wings",
+                       "Sharks", "99ers", "Eagles", "Bulldogs", "Foxes",
+                       "Wolves", "Olimpija", "Academy", "Capitals",
+                       "Devils"])),
+    "Allsvenskan": dict(route="europe", name="HockeyAllsvenskan (Sweden 2)",
+                        games=52, window=((9, 20), (3, 10)), points="3pt",
+                        series_wins=4, par=64, goals=2.90,
+                        trophy="Allsvenskan Championship",
+                        clubs=_gen_clubs(
+                            ["Stockholm", "Sodertalje", "Vasteras", "Uppsala",
+                             "Karlskoga", "Ostersund", "Tingsryd", "Vimmerby",
+                             "Kalmar", "Nybro", "Mora", "Oskarshamn",
+                             "Bjorkloven", "Modo"],
+                            ["AIK", "SSK", "VIK", "Almtuna", "BIK", "OIK",
+                             "TAIF", "VH", "KHC", "Vikings", "Mora", "IKO",
+                             "Loven", "Modo"])),
+    "Mestis": dict(route="europe", name="Mestis (Finland 2)",
+                   games=52, window=((9, 15), (3, 10)), points="3pt",
+                   series_wins=4, par=62, goals=3.05,
+                   trophy="Mestis Championship",
+                   clubs=_gen_clubs(
+                       ["Vantaa", "Imatra", "Joensuu", "Kajaani", "Rovaniemi",
+                        "Helsinki", "Turku", "Kokkolan", "Iisalmi", "Forssa",
+                        "Heinola", "Keuruu"],
+                       ["Kiekko", "Kettera", "Kiekko-Pojat", "Hokki",
+                        "RoKi", "Jokerit", "TuTo", "Hermes", "IPK", "FPS",
+                        "Peliitat", "KeuPa"])),
+    "VHL": dict(route="europe", name="VHL (Russia 2)",
+                games=56, window=((9, 5), (3, 15)), points="2pt",
+                series_wins=4, par=65, goals=2.85, trophy="Petrov Cup",
+                clubs=_gen_clubs(
+                    ["St. Petersburg", "Moscow", "Tolyatti", "Krasnoyarsk",
+                     "Novokuznetsk", "Tyumen", "Khanty-Mansiysk", "Penza",
+                     "Voronezh", "Chelyabinsk", "Almetyevsk", "Neftokamsk",
+                     "Perm", "Ryazan", "Tambov", "Barnaul"],
+                    ["SKA-Neva", "Zvezda", "Lada", "Sokol", "Metallurg",
+                     "Rubin", "Yugra", "Dizel", "Buran", "Chelmet",
+                     "Neftyanik", "Toros", "Molot", "Ryazan", "Tambov",
+                     "Dynamo"])),
+    "ECHL": dict(route="minor", name="ECHL",
+                 games=72, window=((10, 15), (4, 15)), points="2pt",
+                 series_wins=4, par=62, goals=3.25, trophy="Kelly Cup",
+                 clubs=_gen_clubs(
+                     ["Toledo", "Fort Wayne", "Kalamazoo", "Cincinnati",
+                      "Indy", "Wheeling", "Reading", "Maine", "Norfolk",
+                      "Greenville", "Jacksonville", "Orlando", "Florida",
+                      "Atlanta", "Kansas City", "Allen", "Tulsa",
+                      "Wichita", "Rapid City", "Utah", "Idaho", "Tahoe",
+                      "Savannah", "Bloomington"],
+                     ["Walleye", "Komets", "Wings", "Cyclones", "Fuel",
+                      "Nailers", "Royals", "Mariners", "Admirals", "Swamp Rabbits",
+                      "Icemen", "Solar Bears", "Everblades", "Gladiators",
+                      "Mavericks", "Americans", "Oilers", "Thunder",
+                      "Rush", "Grizzlies", "Steelheads", "Knight Monsters",
+                      "Ghost Pirates", "Bison"])),
+}
+LEAGUES.update(_LEAGUE_EXTRA)
+del _LEAGUE_EXTRA
+
 _CHL = ("OHL", "WHL", "QMJHL")
 _CLUB_INDEX = {code: {c["id"]: c for c in spec["clubs"]}
                for code, spec in LEAGUES.items()}
@@ -511,11 +689,85 @@ _ROLE_WEIGHT = {"star": 1.0, "top": 0.85, "middle": 0.6,
                 "depth": 0.35, "scratch": 0.15}
 
 
+def detail_for(league, code: str, app=None) -> str:
+    """EHM detail level for a prospect league (sim_detail_levels).
+
+    Resolution: gm.sim_detail (user setting, saved with the career;
+    app is the GameManager in the live tick, or carries one) >
+    revolutionary_state['league_detail'] override (headless/MP host)
+    > view_only default. Never raises.
+    """
+    try:
+        from sim_detail_levels import prospect_detail_for
+        sim_detail = None
+        for holder in (app, getattr(app, "game_manager", None)):
+            sd = getattr(holder, "sim_detail", None)
+            if isinstance(sd, dict) and sd:
+                sim_detail = sd
+                break
+        overrides = None
+        root = getattr(league, "revolutionary_state", None)
+        if isinstance(root, dict):
+            ov = root.get("league_detail")
+            if isinstance(ov, dict):
+                overrides = ov
+        return prospect_detail_for(code, sim_detail, overrides)
+    except Exception:
+        return "view_only"
+
+
+def set_detail_override(league, code: str, level: str) -> str:
+    """Persist a per-league detail override in revolutionary_state
+    (rides the save + MP host snapshot). Returns the normalized level.
+    The Settings UI writes gm.sim_detail instead; this is the
+    headless/host path and the fallback when no gm is attached."""
+    from sim_detail_levels import normalize_prospect_level
+    lvl = normalize_prospect_level(level)
+    try:
+        import revolutionary_systems as _rs
+        root = _rs.ensure_state(league)
+    except Exception:
+        root = getattr(league, "revolutionary_state", None)
+        if not isinstance(root, dict):
+            root = {}
+            league.revolutionary_state = root
+    ov = root.get("league_detail")
+    if not isinstance(ov, dict):
+        ov = {}
+        root["league_detail"] = ov
+    ov[code] = lvl
+    return lvl
+
+
+_TRACKED_CACHE: Dict[int, Any] = {}
+
+
 def _tracked_players(league) -> List[Tuple[Any, Any, Dict[str, Any]]]:
     """(team, player, pipeline_state) on external routes, sorted so
-    assignment order is identical day-by-day and in catch-up."""
+    assignment order is identical day-by-day and in catch-up.
+
+    Lane E v102: unowned prospect-world players (world pool, draft
+    pool, undrafted pool) are tracked too, with team=None -- in EHM
+    the junior/Euro clubs' rosters are mostly unowned kids, and club
+    strength/awards/tables must see them, not just NHL-owned rights.
+    """
+    # Cache: weekly refreshes + daily assign_clubs iterate the whole
+    # world; rebuilding+sorting 4k rows each time dominated view-only
+    # cost. Fingerprint = pool/team list sizes (moves change sizes;
+    # same-size swaps re-derive on next size change or season).
+    teams = _nhl_teams(league)
+    fingerprint = (
+        len(getattr(league, "prospect_world_pool", None) or []),
+        len(getattr(league, "draft_prospects", None) or []),
+        len(getattr(league, "undrafted_pool", None) or []),
+        sum(len(getattr(t, "ahl_roster", None) or [])
+            + len(getattr(t, "prospects", None) or []) for t in teams))
+    cached = _TRACKED_CACHE.get(id(league))
+    if cached is not None and cached[0] == fingerprint:
+        return cached[1]
     rows = []
-    for team in _nhl_teams(league):
+    seen = set()
+    for team in teams:
         for list_name in ("ahl_roster", "prospects"):
             for p in list(getattr(team, list_name, []) or []):
                 st = getattr(p, "pipeline_state", None)
@@ -524,8 +776,23 @@ def _tracked_players(league) -> List[Tuple[Any, Any, Dict[str, Any]]]:
                 if st.get("route") in EXTERNAL_ROUTES \
                         and st.get("league") in LEAGUES:
                     rows.append((team, p, st))
-    rows.sort(key=lambda r: (str(getattr(r[0], "team_name", "")),
+                    seen.add(id(p))
+    for attr in ("prospect_world_pool", "draft_prospects",
+                 "undrafted_pool"):
+        for p in list(getattr(league, attr, None) or []):
+            if id(p) in seen:
+                continue
+            st = getattr(p, "pipeline_state", None)
+            if not isinstance(st, dict):
+                continue
+            if st.get("route") in EXTERNAL_ROUTES \
+                    and st.get("league") in LEAGUES:
+                rows.append((None, p, st))
+                seen.add(id(p))
+    rows.sort(key=lambda r: (str(getattr(r[0], "team_name", "") or ""),
                              str(getattr(r[1], "id", ""))))
+    _TRACKED_CACHE.clear()
+    _TRACKED_CACHE[id(league)] = (fingerprint, rows)
     return rows
 
 
@@ -553,6 +820,11 @@ def assign_club(league, player, st: Dict[str, Any]) -> Optional[str]:
     code = st.get("league")
     if code not in LEAGUES or st.get("route") not in EXTERNAL_ROUTES:
         return None
+    _club = st.get("club")
+    _by = st.get("club_by_league")
+    if _club and isinstance(_by, dict) and _by.get(code) == _club \
+            and _club in _CLUB_INDEX[code]:
+        return _club
     by_league = st.get("club_by_league")
     if not isinstance(by_league, dict):
         by_league = {}
@@ -610,17 +882,32 @@ def club_for_player(league, player) -> Optional[Dict[str, Any]]:
 # Strength / form / context
 # ---------------------------------------------------------------------------
 
-def _refresh_strengths(league, bucket, season: int, epoch: int):
+def _refresh_strengths(league, bucket, season: int, epoch: int,
+                       codes=None):
     """Weekly strength snapshot: seeded base + capped pool contribution."""
     state = ensure_state(league)
+    wanted = set(codes) if codes is not None else None
     contrib: Dict[Tuple[str, str], float] = {}
     for _team, p, st in _tracked_players(league):
         code = st.get("league")
+        if wanted is not None and code not in wanted:
+            continue
         club = assign_club(league, p, st)
         if not club:
             continue
         par = float(LEAGUES[code]["par"])
-        edge = max(-6.0, min(10.0, _overall(p) - par))
+        if _team is None and getattr(p, "world_track", "") == "depth":
+            # Depth rank-and-file: grade/age approximation instead of
+            # overall_rating() per player (world-scale perf; their
+            # capped contribution is small either way).
+            approx = {"A+": 68, "A": 65, "A-": 62, "B+": 60, "B": 57,
+                      "B-": 54, "C+": 51, "C": 48, "C-": 45, "D": 40,
+                      "F": 36}.get(
+                          str(getattr(p, "potential_grade", "C")), 48)
+            approx += max(0, int(getattr(p, "age", 18) or 18) - 18) * 2
+            edge = max(-6.0, min(10.0, approx - par))
+        else:
+            edge = max(-6.0, min(10.0, _overall(p) - par))
         weight = _ROLE_WEIGHT.get(st.get("role"), 0.6)
         if _is_goalie(p):
             weight *= 1.6
@@ -628,7 +915,7 @@ def _refresh_strengths(league, bucket, season: int, epoch: int):
             weight *= 0.25
         key = (code, club)
         contrib[key] = contrib.get(key, 0.0) + edge * weight * 0.16
-    for code in LEAGUES:
+    for code in (codes if codes is not None else LEAGUES):
         ls = bucket["leagues"][code]
         if ls.get("strength_epoch") == epoch:
             continue
@@ -673,10 +960,18 @@ def _context_factor(ls, code: str, club: str, st, on_date: date) -> float:
     return round(max(0.92, min(1.10, factor)), 3)
 
 
-def _refresh_contexts(league, bucket, season: int, on_date: date):
+def _refresh_contexts(league, bucket, season: int, on_date: date,
+                      codes=None):
     """Stamp context_factor + small morale drift, weekly epoch only."""
+    wanted = set(codes) if codes is not None else None
     for team, p, st in _tracked_players(league):
         code = st.get("league")
+        if team is None and getattr(p, "world_track", "") == "depth":
+            continue  # neutral context; morale drift is core/org only
+        if wanted is not None and code not in wanted:
+            # Background league: neutral context, no form/morale drift.
+            st["context_factor"] = 1.0
+            continue
         club = assign_club(league, p, st)
         if not club:
             continue
@@ -1284,14 +1579,28 @@ def _advance_memorial(league, state, bucket, season: int,
 def _advance_one_date(league, state, bucket, season: int,
                       on_date: date, app, report):
     epoch = on_date.toordinal() // 7
+    # Detail levels (lane E v102): only ENHANCED leagues sim fixtures/
+    # playoffs/awards game-by-game. View-only leagues maintain a
+    # strength snapshot (weekly epoch, for the on-read table) and
+    # club context; background leagues maintain neither. Player
+    # stats/development for view-only/background accrue weekly in
+    # pipeline_live/prospect_world -- never daily here.
+    detail = {c: detail_for(league, c, app) for c in LEAGUES}
+    report.setdefault("detail", detail)
+    live_codes = [c for c in LEAGUES if detail[c] != "background"]
     # Weekly epoch: strength snapshot + context/morale refresh. Fixed
     # epoch boundaries (not "7 days since last tick") are what make a
     # catch-up jump land on the same tables as day-by-day play.
-    if any(bucket["leagues"][c].get("strength_epoch") != epoch
-           for c in LEAGUES):
-        _refresh_strengths(league, bucket, season, epoch)
-        _refresh_contexts(league, bucket, season, on_date)
+    if live_codes and any(
+            bucket["leagues"][c].get("strength_epoch") != epoch
+            for c in live_codes):
+        _refresh_strengths(league, bucket, season, epoch,
+                           codes=live_codes)
+        _refresh_contexts(league, bucket, season, on_date,
+                          codes=live_codes)
     for code in LEAGUES:
+        if detail[code] != "enhanced":
+            continue
         ls = bucket["leagues"][code]
         start, end = _window_dates(code, season)
         if start <= on_date <= end and not ls.get("reg_done"):
@@ -1323,7 +1632,12 @@ def _advance_one_date(league, state, bucket, season: int,
             report["reg_seasons_done"].append(code)
         _advance_playoffs(league, state, bucket, code, season,
                           on_date, app, report)
-    _advance_memorial(league, state, bucket, season, on_date, app, report)
+    # Memorial Cup needs real CHL champions: enhanced CHL only. A
+    # view-only CHL still crowns league champions (snapshot), but no
+    # Memorial Cup bracket is fabricated from snapshots.
+    if all(detail[c] == "enhanced" for c in _CHL):
+        _advance_memorial(league, state, bucket, season, on_date, app,
+                          report)
 
 
 def _rebuild_table(state, ls, code: str, season: int):
@@ -1439,6 +1753,10 @@ def player_game_context(league, player, st: Dict[str, Any],
         code = st.get("league")
         if code not in LEAGUES:
             return None
+        # View-only/background leagues sim no fixtures: no club game
+        # context exists. Callers fall back to the weekly aggregate.
+        if detail_for(league, code) != "enhanced":
+            return None
         club = assign_club(league, player, st)
         if not club:
             return None
@@ -1507,11 +1825,114 @@ def player_game_context(league, player, st: Dict[str, Any],
 # Tables / UI data
 # ---------------------------------------------------------------------------
 
+def _view_only_rows(league, code: str, season: int,
+                    as_of: Optional[date] = None) -> List[Dict[str, Any]]:
+    """Deterministic strength-based table snapshot (view-only detail).
+
+    No fixtures were simmed: games played follows the league window,
+    each club's record is its seeded strength priced over those games
+    with a seeded weekly-epoch jitter, so the table moves week to
+    week, is identical on re-read, and lands on a plausible final
+    table + champion. This is the EHM View Only contract: browsable
+    standings without paying for game-by-game simulation.
+    """
+    state, _bucket, ls = _league_state(league, code, season)
+    spec = LEAGUES[code]
+    if as_of is None:
+        last = state.get("last_advance")
+        try:
+            as_of = date.fromisoformat(str(last)) if last else date.today()
+        except Exception:
+            as_of = date.today()
+    start, end = _window_dates(code, season)
+    total_games = int(spec["games"])
+    if as_of < start:
+        gp = 0
+    elif as_of >= end:
+        gp = total_games
+    else:
+        frac = (as_of - start).days / max(1, (end - start).days)
+        gp = int(round(total_games * frac))
+    epoch = as_of.toordinal() // 7
+    par = float(spec["par"])
+    three_pt = spec["points"] == "3pt"
+    rows = []
+    for club in spec["clubs"]:
+        cid = club["id"]
+        strength = float((ls.get("strengths") or {}).get(
+            cid, _base_strength(state, code, season, cid)))
+        rng = random.Random(
+            f"pipeline-viewonly-{state['base_seed']}-{season}-{code}-"
+            f"{cid}-{epoch}")
+        # Win share from strength edge; OT share ~22% of games.
+        win_share = max(0.18, min(0.82,
+                                  0.5 + (strength - par) * 0.045
+                                  + rng.gauss(0, 0.03)))
+        wins = int(round(gp * win_share))
+        ot_games = int(round(gp * 0.22))
+        otw = int(round(ot_games * win_share))
+        otl = max(0, ot_games - otw)
+        rw = max(0, wins - otw)
+        losses = max(0, gp - wins - otl)
+        if three_pt:
+            pts = rw * 3 + otw * 2 + otl
+        else:
+            pts = wins * 2 + otl
+        gf = int(round(gp * float(spec["goals"])
+                       * (1.0 + (strength - par) * 0.03)
+                       + rng.gauss(0, max(1.0, gp * 0.08))))
+        ga = int(round(gp * float(spec["goals"])
+                       * (1.0 - (strength - par) * 0.03)
+                       + rng.gauss(0, max(1.0, gp * 0.08))))
+        rows.append({
+            "club": cid, "city": club["city"], "name": club["name"],
+            "full": club["full"], "gp": gp, "w": rw, "otw": otw,
+            "l": losses, "otl": otl, "rw": rw, "pts": pts,
+            "gf": max(0, gf), "ga": max(0, ga),
+            "gd": max(0, gf) - max(0, ga),
+            "home": "", "away": "", "last10": "",
+            "form_pct": round(pts / max(1, (3 if three_pt else 2) * gp), 3)
+            if gp else 0.5,
+            "streak": "", "strength": strength,
+            "detail": "view_only",
+        })
+    rows.sort(key=lambda r: (-r["pts"], -r["rw"], -r["gd"], -r["gf"],
+                             r["club"]))
+    # Champion once the regular season is complete: seeded pick among
+    # the top 8 weighted by strength (playoffs happened, off-screen).
+    champion = None
+    if gp >= total_games and rows:
+        rng = random.Random(
+            f"pipeline-viewonly-champ-{state['base_seed']}-{season}-{code}")
+        top = rows[:8]
+        weights = [max(0.2, 1.0 + (r["strength"] - par) * 0.25)
+                   * (1.25 - 0.05 * i) for i, r in enumerate(top)]
+        champion = rng.choices(top, weights=weights, k=1)[0]["club"]
+    for rank, r in enumerate(rows, start=1):
+        r["rank"] = rank
+        r["playoff_cut"] = rank <= 8
+        r["champion"] = champion is not None and r["club"] == champion
+    return rows
+
+
 def standings_table(league, code: str,
-                    season: Optional[int] = None) -> List[Dict[str, Any]]:
-    """Sorted table rows for one league (UI-ready plain dicts)."""
+                    season: Optional[int] = None,
+                    app=None) -> List[Dict[str, Any]]:
+    """Sorted table rows for one league (UI-ready plain dicts).
+
+    Detail-aware: enhanced = simmed table, view_only = strength
+    snapshot, background = [] (no table maintained, by design).
+    """
     if code not in LEAGUES:
         return []
+    detail = detail_for(league, code, app)
+    if detail == "background":
+        return []
+    if detail == "view_only":
+        state = ensure_state(league)
+        if season is None:
+            season = state.get("season") or _season_of(date.today())
+        return _view_only_rows(league, code, int(season))
     _state, _bucket, ls = _league_state(league, code, season)
     rows = []
     for rank, cid in enumerate(_sorted_clubs(ls, code), start=1):
@@ -1660,7 +2081,7 @@ def tracked_prospects(league, code: Optional[str] = None,
     return rows
 
 
-def summary(league) -> Dict[str, Any]:
+def summary(league, app=None) -> Dict[str, Any]:
     """One-glance state for hubs: leaders, champions, metrics."""
     state = ensure_state(league)
     season = state.get("season")
@@ -1668,13 +2089,16 @@ def summary(league) -> Dict[str, Any]:
     if season is not None:
         bucket = ensure_season(league, int(season))
         for code in LEAGUES:
-            table = standings_table(league, code, int(season))
+            table = standings_table(league, code, int(season), app=app)
             if table and table[0]["gp"]:
                 leaders[code] = {"club": table[0]["club"],
                                  "full": table[0]["full"],
                                  "pts": table[0]["pts"],
                                  "gp": table[0]["gp"]}
             champ = bucket["leagues"][code].get("champion")
+            if not champ:
+                champ = next((r["club"] for r in table
+                              if r.get("champion")), None)
             if champ:
                 champions[code] = _CLUB_INDEX[code][champ]["full"]
         mem = bucket.get("memorial")
@@ -1688,22 +2112,37 @@ def summary(league) -> Dict[str, Any]:
             "history": champions_history(league, 10)}
 
 
-def tables_data(league, code: Optional[str] = None) -> Dict[str, Any]:
-    """Everything a tables UI needs, per league, in plain dicts."""
+def tables_data(league, code: Optional[str] = None,
+                app=None) -> Dict[str, Any]:
+    """Everything a tables UI needs, per league, in plain dicts.
+
+    Detail-aware: view-only leagues carry a snapshot table and
+    tracked prospects but no results/fixtures/bracket/awards (none
+    were simmed); background leagues carry prospects only.
+    """
     codes = [code] if code in LEAGUES else list(LEAGUES)
-    out: Dict[str, Any] = {"summary": summary(league), "leagues": {}}
+    out: Dict[str, Any] = {"summary": summary(league, app=app),
+                           "leagues": {}}
     for c in codes:
         _s, _b, ls = _league_state(league, c)
+        detail = detail_for(league, c, app)
+        enhanced = detail == "enhanced"
+        table = standings_table(league, c, app=app)
+        champion = ls.get("champion") if enhanced else next(
+            (r["club"] for r in table if r.get("champion")), None)
         out["leagues"][c] = {
             "code": c, "name": LEAGUES[c]["name"],
             "route": LEAGUES[c]["route"], "trophy": LEAGUES[c]["trophy"],
             "points_system": LEAGUES[c]["points"],
-            "standings": standings_table(league, c),
-            "recent": recent_results(league, c, 20),
-            "upcoming": upcoming_fixtures(league, c, n=20),
-            "bracket": playoff_bracket(league, c),
-            "awards": [dict(a) for a in ls.get("awards") or []],
-            "champion": ls.get("champion"),
+            "detail": detail,
+            "standings": table,
+            "recent": recent_results(league, c, 20) if enhanced else [],
+            "upcoming": upcoming_fixtures(league, c, n=20)
+            if enhanced else [],
+            "bracket": playoff_bracket(league, c) if enhanced else None,
+            "awards": [dict(a) for a in ls.get("awards") or []]
+            if enhanced else [],
+            "champion": champion,
             "prospects": tracked_prospects(league, c),
         }
     return out

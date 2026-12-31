@@ -462,7 +462,8 @@ CANONICAL_EVENT_TYPES = frozenset((
     # must equal team_stats power_play_opportunities.
     "power_play_start",
     "penalty_expired", "penalty_shot", "fight", "brawl",
-    "offside", "icing", "puck_over_glass", "goalie_freeze",
+    "offside", "delayed_offside_tagup", "icing", "puck_over_glass",
+    "goalie_freeze",
     "goalie_pulled", "goalie_back", "goalie_change",
     "line_change", "timeout", "tactics_change", "coach_order",
     "zone_entry", "dump_in", "clear", "chip_out", "regroup",

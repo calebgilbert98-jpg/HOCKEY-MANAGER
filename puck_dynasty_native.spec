@@ -376,6 +376,7 @@ _ENGINE_ALLOWLIST = [
     "progress_window",
     "prospect_accolades",
     "prospect_development",
+    "prospect_world",  # v102 lane E prospect pyramid (2026-12-31)
     "quick_sim",
     "real_cap_data",
     "real_ntc_data",

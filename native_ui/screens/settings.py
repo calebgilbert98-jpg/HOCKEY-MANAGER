@@ -62,6 +62,11 @@ _FIELDS = {
          "fixed panels resize on next visit."),
         ("Remember window positions and sizes", "remember_window_positions",
          "bool", None, ""),
+        ("Show composite ratings on player cards",
+         "show_composite_ratings", "bool", None,
+         "Off by default. Display only: shows scout-belief composite "
+         "bars on the player profile. Changes nothing in the sim, "
+         "AI, or scouting."),
         ("Colour vision", "colour_vision", "select",
          ["Standard", "Colourblind-safe"],
          "Colourblind-safe swaps red/green good/bad colours for a "
@@ -155,6 +160,7 @@ def _local_defaults():
             'auto_fit_ui': False,
             'auto_close_settings': False,
             'remember_window_positions': True,
+            'show_composite_ratings': False,
             'ui_scale': '100%',
             'colour_vision': 'Standard',
         },
@@ -236,7 +242,8 @@ def _read_settings():
             if sim.get(k) is not None:
                 settings.setdefault("simulation", {})[k] = sim[k]
         ui = (raw or {}).get("ui_preferences") or {}
-        for k in ("ui_scale", "colour_vision"):
+        for k in ("ui_scale", "colour_vision",
+                  "show_composite_ratings"):
             if ui.get(k) is not None:
                 settings.setdefault("ui_preferences", {})[k] = ui[k]
         notif = (raw or {}).get("notifications") or {}
@@ -266,6 +273,8 @@ def _defaults():
     d.setdefault("ui_preferences", {}).setdefault("ui_scale", "100%")
     d.setdefault("ui_preferences", {}).setdefault(
         "colour_vision", "Standard")
+    d.setdefault("ui_preferences", {}).setdefault(
+        "show_composite_ratings", False)
     d.setdefault("notifications", {}).setdefault("enable_sounds", True)
     d.setdefault("notifications", {}).setdefault(
         "sound_volume", "Medium")
@@ -393,6 +402,14 @@ def get_ui_scale():
         return max(0.8, min(2.0, float(v.rstrip("%")) / 100.0))
     except Exception:
         return 1.0
+
+
+def get_show_composite_ratings():
+    """Display-only composite toggle (default hidden). The ONLY
+    reader is the player-profile panel; no sim/AI/scouting code
+    may consult this (guard: test_composites_toggle_display_only)."""
+    return get_setting("ui_preferences", "show_composite_ratings",
+                       False) is True
 
 
 def get_setting(tab, key, default=None):
@@ -773,10 +790,18 @@ class SettingsScreen(BaseScreen):
             return
         self._detail_note.setText(
             "Applies from the next sim day and is saved with your "
-            "career. " + estimate_note())
+            "career. Prospect leagues (junior/college/Europe/minors) "
+            "default to View Only — standings and prospect "
+            "stats/development update weekly; upgrade any league to "
+            "Enhanced for the full daily sim. " + estimate_note())
         detail = getattr(gm, "sim_detail", None) or {}
+        try:
+            from sim_detail_levels import PROSPECT_LEAGUES as _PL
+        except Exception:
+            _PL = ()
         leagues = ["NHL", "AHL"] + [k for k in detail
-                                    if k not in ("NHL", "AHL")]
+                                    if k not in ("NHL", "AHL")
+                                    and k not in _PL]
         for lg in leagues:
             row = QHBoxLayout()
             lab = QLabel(lg)
@@ -798,14 +823,49 @@ class SettingsScreen(BaseScreen):
             wrap.setLayout(row)
             self._detail_rows.addWidget(wrap)
             self._detail_combos[lg] = combo
+        # Lane E v102: per-prospect-league EHM detail levels.
+        try:
+            from sim_detail_levels import (PROSPECT_LEAGUES,
+                                           PROSPECT_LEVELS,
+                                           normalize_prospect_level,
+                                           prospect_picker_label)
+            head = QLabel("PROSPECT LEAGUES — VIEW ONLY / ENHANCED")
+            style_text(head, "muted", 12)
+            self._detail_rows.addWidget(head)
+            for lg in PROSPECT_LEAGUES:
+                row = QHBoxLayout()
+                lab = QLabel(lg)
+                style_text(lab, "muted_blue", 13)
+                lab.setMinimumWidth(60)
+                row.addWidget(lab)
+                combo = QComboBox()
+                for val, _l, _d, _s in PROSPECT_LEVELS:
+                    combo.addItem(prospect_picker_label(val), val)
+                cur = normalize_prospect_level(detail.get(lg))
+                combo.setCurrentIndex(max(0, combo.findData(cur)))
+                combo.currentIndexChanged.connect(
+                    lambda _i, league=lg, c=combo:
+                        self._on_detail_changed(league,
+                                                c.currentData()))
+                row.addWidget(combo, 1)
+                wrap = QWidget()
+                wrap.setLayout(row)
+                self._detail_rows.addWidget(wrap)
+                self._detail_combos[lg] = combo
+        except Exception:
+            pass
 
     def _on_detail_changed(self, league, value):
         gm = self._career_gm()
         if gm is None or not value:
             return
         try:
-            from sim_detail_levels import normalize_level
-            value = normalize_level(value)
+            from sim_detail_levels import (PROSPECT_LEAGUES,
+                                           normalize_level,
+                                           normalize_prospect_level)
+            value = (normalize_prospect_level(value)
+                     if league in PROSPECT_LEAGUES
+                     else normalize_level(value))
         except Exception:
             pass
         detail = dict(getattr(gm, "sim_detail", None) or {})

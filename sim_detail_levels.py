@@ -42,10 +42,114 @@ def normalize_level(value):
 
 
 def normalize_detail(detail):
-    """Normalize a {league: level} dict; non-dict -> {}."""
+    """Normalize a {league: level} dict; non-dict -> {}.
+
+    Playable leagues (NHL/AHL/ECHL/KHL) use full/quick; prospect
+    leagues (below) use enhanced/view_only/background and must NOT be
+    clobbered to 'quick' by the playable normalizer -- that was the
+    lying-choice bug class this module exists to prevent.
+    """
     if not isinstance(detail, dict):
         return {}
-    return {str(k): normalize_level(v) for k, v in detail.items()}
+    out = {}
+    for k, v in detail.items():
+        key = str(k)
+        out[key] = (normalize_prospect_level(v)
+                    if key in PROSPECT_LEAGUES else normalize_level(v))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Prospect-league detail (EHM-style, lane E v102; Caleb: "Yeah do it
+# that style"). The junior/college/European/minor leagues that produce
+# prospects run at one of three detail levels, per league:
+#
+#   enhanced   -- full sim: daily fixtures, game-by-game results,
+#                 standings, playoffs/brackets, awards, Memorial Cup,
+#                 club-form context into development, and per-game
+#                 stat lines for every tracked prospect in the league
+#                 (pipeline_leagues + pipeline_live daily paths).
+#   view_only  -- EHM "View Only": the league is alive and browsable
+#                 (standings snapshot, champion, tracked-prospect
+#                 stats) but nothing is simmed game-by-game. Player
+#                 stats/development accrue in one weekly aggregate
+#                 batch; the table is a deterministic strength-based
+#                 snapshot recomputed on read. Default for every
+#                 prospect league.
+#   background -- stats/development still accrue weekly (prospects
+#                 must develop), but no table is maintained or shown
+#                 and club context is neutral. Cheapest.
+#
+# Values live in the same gm.sim_detail dict as NHL/AHL full/quick
+# (setup wizard + Settings > Simulation write it; the career save
+# persists it). Resolution order in prospect_detail_for(): explicit
+# sim_detail entry > league revolutionary_state override (headless /
+# MP host) > view_only default.
+# ---------------------------------------------------------------------------
+
+PROSPECT_LEVELS = [
+    ("enhanced", "Enhanced",
+     "Full sim: daily fixtures, results, playoffs, awards, "
+     "game-by-game prospect stats",
+     "slowest — richest league"),
+    ("view_only", "View Only",
+     "Standings + prospect stats/development, updated weekly; "
+     "no game-by-game sim",
+     "fast — recommended default"),
+    ("background", "Background",
+     "Prospect stats/development only; no standings maintained",
+     "fastest"),
+]
+
+PROSPECT_VALUES = [v for v, _l, _d, _s in PROSPECT_LEVELS]
+
+# Every league pipeline_leagues can run. Keep in sync with
+# pipeline_leagues.LEAGUES (test_prospect_world_laneE pins the sync).
+PROSPECT_LEAGUES = (
+    "OHL", "WHL", "QMJHL", "USHL", "CJHL", "NAHL",          # junior NA
+    "NCAA",                                                  # college
+    "J20", "U20FIN", "MHL", "CZE-U20",                       # junior Euro
+    "SHL", "Liiga", "KHL", "NL", "DEL", "CZE", "SVK", "ICEHL",
+    "Allsvenskan", "Mestis", "VHL",                          # pro Euro
+    "ECHL",                                                  # minor NA
+)
+
+PROSPECT_DEFAULT = "view_only"
+
+_PROSPECT_ALIASES = {
+    "enhanced": "enhanced", "full": "enhanced",
+    "view_only": "view_only", "view only": "view_only",
+    "view-only": "view_only", "quick": "view_only",
+    "scores": "view_only",
+    "background": "background", "off": "background",
+    "none": "background",
+}
+
+
+def normalize_prospect_level(value):
+    """Map any stored/configured value to a prospect detail level."""
+    v = str(value or "").strip().lower()
+    return _PROSPECT_ALIASES.get(v, PROSPECT_DEFAULT)
+
+
+def prospect_detail_for(code, sim_detail=None, overrides=None):
+    """Effective detail level for one prospect league.
+
+    sim_detail: gm.sim_detail dict (user setting, saved with career).
+    overrides: league revolutionary_state['league_detail'] dict
+    (headless/MP-host fallback). Default: view_only.
+    """
+    for source in (sim_detail, overrides):
+        if isinstance(source, dict) and code in source:
+            return normalize_prospect_level(source.get(code))
+    return PROSPECT_DEFAULT
+
+
+def prospect_picker_label(value):
+    short = {"enhanced": "Enhanced — full daily sim (slowest)",
+             "view_only": "View Only — weekly stats/table (fast)",
+             "background": "Background — stats only (fastest)"}
+    return short.get(normalize_prospect_level(value), str(value))
 
 
 def picker_label(value):

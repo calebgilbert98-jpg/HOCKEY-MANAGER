@@ -29,18 +29,30 @@ def _exec_fn(rel, name, globs):
 
 
 def test_composites_off_gate():
-    vis = _exec_fn("native_ui/screens/player_profile.py",
-                   "composites_visible", {})
-    # No composite ratings anywhere (Caleb, 2026-12-30): every
-    # legacy/opt-in/hand-edited setting is ignored.
-    assert vis(NS(show_composite_ratings=False)) is False
-    assert vis(NS(show_composite_ratings=True)) is False
-    assert vis(NS(game_manager=NS(show_composite_ratings=True))) is False
-    assert vis(NS(startup_settings={"show_composite_ratings": True})) is False
-    assert vis(NS()) is False  # old saves
+    # 2026-12-31 ruling: default hidden, display-only opt-in via
+    # settings.json pref only. Legacy per-career flags (incl.
+    # hand-edited True) never show composites; with no pref set
+    # (empty user dir) the gate is False for every legacy shape.
+    import tempfile
+    old = os.environ.get("PD_USER_DATA")
+    os.environ["PD_USER_DATA"] = tempfile.mkdtemp()
+    try:
+        vis = _exec_fn("native_ui/screens/player_profile.py",
+                       "composites_visible", {})
+        assert vis(NS(show_composite_ratings=False)) is False
+        assert vis(NS(show_composite_ratings=True)) is False
+        assert vis(NS(game_manager=NS(
+            show_composite_ratings=True))) is False
+        assert vis(NS(startup_settings={
+            "show_composite_ratings": True})) is False
+        assert vis(NS()) is False  # old saves
+    finally:
+        if old is None:
+            os.environ.pop("PD_USER_DATA", None)
+        else:
+            os.environ["PD_USER_DATA"] = old
     src = _src("native_ui/screens/player_profile.py")
-    assert "Composite Ratings" not in src
-    assert "Perceived Composites" not in src
+    assert "if composites_visible():" in src
 
 
 def test_top5_attributes():
