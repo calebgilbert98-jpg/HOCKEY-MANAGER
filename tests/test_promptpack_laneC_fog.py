@@ -96,19 +96,21 @@ def test_decision_log_visible_fields_only():
     assert fi.audit_decision_log([d]) == []
 
 
-def test_generation_salary_idiosyncrasy_preserves_payroll():
+def test_generation_repricing_keeps_payroll_under_the_cap():
+    # The old pass shuffled money inside a fixed payroll. It was replaced
+    # by perceived pricing, which sets each deal and fits the total to the
+    # cap; day-one targets are pinned in test_hub_footage_lane_c.
     import salary_cap_system as scs
     players = [_player(id=f"p{i}", full_name=f"Player {i}",
                        salary=1_000_000 + i * 700_000)
                for i in range(23)]
     team = SimpleNamespace(league_name="National Hockey League",
                            roster=players)
-    before = sum(p.contract.salary for p in players)
-    scs.apply_generation_salary_idiosyncrasy([team], [])
+    scs.apply_generation_perceived_salaries([team], [])
     after = sum(p.contract.salary for p in players)
-    assert after == before
+    assert after <= scs.DEFAULT_CAP
     assert all(850_000 <= p.contract.salary <= 20_800_000
                for p in players)
-    # Idiosyncrasy actually moved money (not a no-op).
+    # It really repriced (not a no-op).
     assert any(p.contract.salary != 1_000_000 + i * 700_000
                for i, p in enumerate(players))

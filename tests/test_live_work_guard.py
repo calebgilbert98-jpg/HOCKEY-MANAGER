@@ -144,3 +144,13 @@ def test_restored_work_still_present():
                 missing.append(f"{rel}: {what}")
     assert not missing, (
         "live work was overwritten (stale tree pushed?): %s" % missing)
+
+
+def test_no_retired_file_is_back_in_the_root():
+    """Old-copy pushes bring these back; the release build checks too."""
+    import importlib.util
+    path = os.path.join(ROOT, "packaging", "check_legacy_root.py")
+    spec = importlib.util.spec_from_file_location("check_legacy_root", path)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    assert guard.returned() == []

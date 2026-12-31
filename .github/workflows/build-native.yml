@@ -32,6 +32,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: Legacy quarantine guard
+        # A push from an old copy of the project brings retired files back
+        # and undoes finished work. Stop here, before anything is built.
+        run: python packaging/check_legacy_root.py
+
       - name: Read version
         id: version
         shell: bash

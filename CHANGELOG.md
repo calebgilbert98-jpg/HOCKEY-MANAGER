@@ -3,6 +3,12 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.106] - 2026-12-31
+- Merged Claude B's PRs #43-#48: audit wiring fixes, relationships (PD-50), invented prospect leagues and clubs in fictional universes (PD-45), shot danger in watched games (PD-18), 11 old test failures, trade reactions (PD-52).
+- Career isolation: five module caches survived a career, keyed by league address or team name. A second career in one session could be handed the first one's tracked prospects, and always inherited its clubs' buyer/seller stance. Creating a league now clears them.
+- Releases wait for the full test suite. The "Legacy quarantine guard" build step, lost in an old-copy push, is back, and 22 unused Tk files that were still in the root are gone (copies stay in `archive/`).
+- Tests: 2,016 passed before the last fixes; known failures 40 -> 25.
+
 ## [0.26.105] - 2026-12-31
 - Rookies: the July roster backfill promoted any prospect. 170 of 224 new draftees (all seven rounds, 57 overall on average) opened July on NHL rosters; now only NHL-ready ones go up (16 on the same seed, 18 in November).
 - Free agency: on the first market day AI clubs' upgrade, depth and emergency passes signed all 47 free agents rated 70+ without bidding. Jul 1-14 is now bidding only for good or expensive players (extends PD-21 ruling 4); 36 of 47 were still unsigned on Jul 15 on the same seed. AI clubs also bid on the best player they can afford at a need instead of the best rating per dollar.
