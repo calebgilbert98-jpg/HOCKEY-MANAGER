@@ -3,24 +3,31 @@ name: Build Puck Dynasty Native
 # Native Qt build for the Steam-target application.
 # Triggers on push to native-ui branch.
 #
-# Pipeline: build -> zip -> VALIDATE -> upload -> release -> discord.
-# If validation fails, no artifact is uploaded and no release is created.
+# Pipeline: tests -> build -> validate -> selftest -> prerelease. Releases are prereleases only; promotion to a full release is manual.
+# If tests or validation fail, no artifact is uploaded and no release is created.
 
 on:
   push:
     branches: [native-ui]
   workflow_dispatch:
+    inputs:
+      announce:
+        description: Announce this build
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   build-windows-native:
+    needs: engine-smoke-tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: native-ui
+          ref: ${{ github.sha }}
 
       - name: Read version
         id: version
@@ -277,7 +284,8 @@ jobs:
             dist/update.json
             dist/PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip
           draft: false
-          prerelease: false
+          prerelease: true
+          target_commitish: ${{ github.sha }}
 
       - name: Post to Discord
         # Announces the release in the Quickmuck #dev-updates forum:
