@@ -14,6 +14,9 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# make_update_manifest refuses any version but the tree's own.
+with open(os.path.join(ROOT, "VERSION")) as _f:
+    VERSION = _f.read().strip()
 
 
 def test_manifest_payload_version_exact_and_hashed(tmp_path):
@@ -28,11 +31,11 @@ def test_manifest_payload_version_exact_and_hashed(tmp_path):
     subprocess.run(
         [sys.executable,
          os.path.join(ROOT, "packaging", "make_update_manifest.py"),
-         "0.26.80", str(tmp_path / "dist")],
+         VERSION, str(tmp_path / "dist")],
         cwd=ROOT, check=True, capture_output=True, text=True)
-    payload = tmp_path / "dist" / "PuckDynasty-v0.26.80-update.zip"
+    payload = tmp_path / "dist" / f"PuckDynasty-v{VERSION}-update.zip"
     manifest = json.loads((tmp_path / "dist" / "update.json").read_text())
-    assert manifest["version"] == "0.26.80"
+    assert manifest["version"] == VERSION
     assert manifest["payload_name"] == payload.name
     assert manifest["size"] == payload.stat().st_size
     assert manifest["sha256"] == hashlib.sha256(
@@ -41,7 +44,7 @@ def test_manifest_payload_version_exact_and_hashed(tmp_path):
         names = z.namelist()
         assert [n for n, c in collections.Counter(names).items()
                 if c > 1] == []
-        assert z.read("VERSION") == b"0.26.80\n"
+        assert z.read("VERSION") == f"{VERSION}\n".encode()
         assert "PuckDynasty.exe" in names
         assert "_internal/lib.txt" in names
         assert not any(n.startswith("saves/") for n in names)

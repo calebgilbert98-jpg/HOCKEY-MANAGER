@@ -3,7 +3,7 @@
 No telemetry — nothing leaves your machine.
 
 On an unhandled crash (main thread, worker thread, or native fault)
-the game writes a report to the logs folder
+the game writes `crash_<timestamp>_<pid>.txt` to the logs folder
 (`%LOCALAPPDATA%\PuckDynasty\logs` in the installed build,
 `logs/` in a source checkout) and shows a dialog with an
 **Export report bundle** button. The bundle zip contains the recent

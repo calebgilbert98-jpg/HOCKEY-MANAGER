@@ -179,20 +179,19 @@ def test_max_quality_rolls_reach_93():
 
 
 def test_draft_class_not_inflated():
-    """R3 acceptance (2): the age-18 draft class must not inflate.
+    """R3 acceptance (2): the age-18 class must not inflate.
 
-    Bound is 60 (measured 59-60 across seeds at this deterministic seed;
-    pre-R3 it was 66-68). The spec's "~54" is a stale number; the intent
-    is no inflation, enforced tightly here.
+    Judged on its middle. The old cap on the single best 18-year-old was
+    retired by Caleb (2026-12-31): stars have no ceiling.
     """
     random.seed(20261013)
     cfg = dg.DATABASE_CONFIGURATIONS["Small"]
     gen = dg.DatabaseGenerator(cfg)
     prospects = gen._generate_prospects_pool(336)
-    age18 = [p for p in prospects if p.age == 18]
+    age18 = sorted(p.overall_rating() for p in prospects if p.age == 18)
     assert age18, "no age-18 prospects generated"
-    m = max(p.overall_rating() for p in age18)
-    assert m <= 60, f"age-18 draft class inflated to {m}"
+    m = age18[len(age18) // 2]
+    assert 46 <= m <= 51, f"median age-18 prospect is {m}"
 
 
 def test_generated_elite_has_truthful_grade():

@@ -71,7 +71,7 @@ def test_csv_player_editor_documented_missing():
     assert "ROSTER_SOURCE_OPTIONS.md" in known
     assert "CSV Roster" in _read("README.md")
     assert "Player Editor & CSV Import" not in _read("README.md")
-    assert "Player" in _read("QUICKSTART.md")
+    assert "Player Editor" not in _read("QUICKSTART.md")
 
 
 # ------------------------------------------------------------ save repair

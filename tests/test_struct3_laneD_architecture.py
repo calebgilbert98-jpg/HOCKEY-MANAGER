@@ -205,6 +205,16 @@ class TestScreenRegistryCensus(unittest.TestCase):
             with open(f, errors="ignore") as fh:
                 called |= set(re.findall(
                     r'show_screen\(\s*["\']([a-z_]+)["\']', fh.read()))
+        # Names MainWindow.show_screen redirects are reachable only if the
+        # landing screen still has the page. v0.26.95 dropped this one and
+        # the menu entry quietly opened Player Analytics instead.
+        with open(os.path.join(ROOT, "native_ui/main_window.py")) as fh:
+            window = fh.read()
+        with open(os.path.join(ROOT, "native_ui/screens/analytics.py")) as fh:
+            analytics = fh.read()
+        if 'if name == "team_analytics":' in window \
+                and "def show_team_page(self):" in analytics:
+            called.add("team_analytics")
         unreachable = set(reg) - called - depth
         self.assertEqual(unreachable, set(),
                          f"registered but unreachable: {unreachable}")

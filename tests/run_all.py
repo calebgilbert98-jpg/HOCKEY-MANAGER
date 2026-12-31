@@ -1,0 +1,71 @@
+"""Run each test file in its own process and compare with the known list.
+
+    python tests/run_all.py [--out DIR] [--jobs N]
+
+Files are isolated because several install fake Qt modules or change
+global state. Exit 1 on any failure not in tests/known_failures.txt.
+A known failure that now passes is reported so it can be removed.
+"""
+import argparse
+import concurrent.futures as cf
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+RESULT = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
+
+
+def run(name, out):
+    env = dict(os.environ, COLUMNS="300", QT_QPA_PLATFORM="offscreen")
+    cmd = [sys.executable, "-m", "pytest", f"tests/{name}", "-q",
+           "-rfEs", "--tb=short", "-p", "no:cacheprovider"]
+    try:
+        p = subprocess.run(cmd, cwd=ROOT, env=env, text=True, timeout=900,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           encoding="utf-8", errors="replace")
+        text, code = p.stdout, p.returncode
+    except subprocess.TimeoutExpired as e:
+        text, code = f"TIMEOUT\n{e.stdout or ''}", -1
+    if out:
+        with open(os.path.join(out, name[:-3] + ".log"), "w",
+                  encoding="utf-8") as f:
+            f.write(text)
+    bad = set(RESULT.findall(text))
+    if code not in (0, 5) and not bad:      # crash, timeout, bad exit
+        bad = {f"tests/{name}"}
+    passed = re.findall(r"(\d+) passed", text[-400:])
+    return bad, int(passed[-1]) if passed else 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
+    a = ap.parse_args()
+    if a.out:
+        os.makedirs(a.out, exist_ok=True)
+    names = sorted(n for n in os.listdir(HERE)
+                   if n.startswith("test_") and n.endswith(".py"))
+    failed, passed = set(), 0
+    with cf.ThreadPoolExecutor(a.jobs) as ex:
+        for bad, ok in ex.map(lambda n: run(n, a.out), names):
+            failed |= bad
+            passed += ok
+    with open(os.path.join(HERE, "known_failures.txt")) as f:
+        known = {ln.split("#")[0].strip() for ln in f} - {""}
+    new, fixed = sorted(failed - known), sorted(known - failed)
+    print(f"{passed} passed, {len(failed)} failed "
+          f"({len(failed & known)} known) in {len(names)} files")
+    for title, rows in (("NEW FAILURES", new),
+                        ("known failures that now pass", fixed)):
+        if rows:
+            print(f"\n{title}:")
+            print("\n".join("  " + r for r in rows))
+    return 1 if new else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

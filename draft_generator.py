@@ -1085,7 +1085,23 @@ def _prospect_current_target(potential, age, position) -> float:
     if position == PlayerPosition.GOALIE:
         base -= 3.0  # goalies resolve later (GOALIE_RAWNESS_RANGE)
     target = random.gauss(base, 2.2)
-    return max(30.0, min(70.0, target))
+    return max(30.0, target)       # no ceiling (Caleb, 2026-12-31)
+
+
+# Every attribute a skater's overall can read.
+_SKATER_SCALE_ATTRS = [
+    'skating', 'shooting', 'passing', 'checking', 'faceoffs', 'faceoff_wins',
+    'determination', 'teamwork', 'leadership', 'discipline', 'flair',
+    'offensive_awareness', 'defensive_awareness', 'deking', 'strength',
+    'vision', 'stickhandling', 'shooting_accuracy', 'shooting_power',
+    'passing_accuracy', 'passing_creativity', 'puck_protection', 'stamina',
+    'shot_blocking', 'hockey_iq', 'composure', 'aggressiveness', 'work_rate',
+    'anticipation', 'decision_making', 'focus', 'confidence', 'acceleration',
+    'balance', 'endurance', 'agility', 'speed', 'durability', 'off_the_puck',
+    'wristshot', 'slapshot', 'pokecheck', 'bodycheck', 'one_timer',
+    'backhand', 'screen_shots', 'loose_puck', 'creativity', 'pressure_player',
+    'puck_control',
+]
 
 
 def _scale_prospect_to_target(player, target, attrs) -> None:
@@ -1254,19 +1270,7 @@ def create_prospect(age: int = 18,
     # Set EVERY overall-relevant attribute explicitly at prospect range.
     # (Dataclass defaults are valid 100-scale adult fallbacks; prospects must
     # never inherit them — an 18-year-old is not an NHL-average player.)
-    _PROSPECT_BASE_ATTRS = [
-        'skating', 'shooting', 'passing', 'checking', 'faceoffs', 'faceoff_wins',
-        'determination', 'teamwork', 'leadership', 'discipline', 'flair',
-        'offensive_awareness', 'defensive_awareness', 'deking', 'strength',
-        'vision', 'stickhandling', 'shooting_accuracy', 'shooting_power',
-        'passing_accuracy', 'passing_creativity', 'puck_protection', 'stamina',
-        'shot_blocking', 'hockey_iq', 'composure', 'aggressiveness', 'work_rate',
-        'anticipation', 'decision_making', 'focus', 'confidence', 'acceleration',
-        'balance', 'endurance', 'agility', 'speed', 'durability', 'off_the_puck',
-        'wristshot', 'slapshot', 'pokecheck', 'bodycheck', 'one_timer',
-        'backhand', 'screen_shots', 'loose_puck', 'creativity', 'pressure_player',
-        'puck_control',
-    ]
+    _PROSPECT_BASE_ATTRS = _SKATER_SCALE_ATTRS
     for attr in _PROSPECT_BASE_ATTRS:
         setattr(player, attr, get_base_attribute_value(24, 60))
 
@@ -1403,6 +1407,47 @@ def create_prospect(age: int = 18,
     player.hidden_gem = False
 
     return player
+
+# Share of A+ consensus #1s who are the real thing. About 45% of classes
+# drawn from the prospect world have one (120 classes, 12 seeds), so this
+# lands near one generational player every seven drafts. Pure
+# probability: some decades get two, some none.
+GENERATIONAL_CHANCE = 0.31
+# Current ability on draft day: a star in the NHL the next October, the
+# way Crosby and McDavid were (Caleb, 2026-12-31: "Generational guys
+# should be generational").
+GENERATIONAL_OVERALL = (86.0, 1.5)
+
+
+def crown_generational(prospects, rng=random, chance=None):
+    """Flag, and lift, the rare obvious #1. Returns him or None.
+
+    ``prospects`` is in consensus order. Every path that builds a draft
+    class must call this once, or the league never sees one.
+    """
+    for p in prospects:
+        p.generational = False
+    if not prospects:
+        return None
+    star = prospects[0]
+    if star.primary_position == PlayerPosition.GOALIE \
+            or str(star.potential_grade or "").strip() != "A+" \
+            or rng.random() >= (GENERATIONAL_CHANCE if chance is None
+                                else chance):
+        return None
+    star.generational = True
+    star.draft_hype = 100
+    star.true_potential_grade = "A+"
+    star.potential = max(int(getattr(star, "potential", 0) or 0), 97)
+    star.peak_rating = max(int(getattr(star, "peak_rating", 0) or 0), 97)
+    target = rng.gauss(*GENERATIONAL_OVERALL)
+    if star.overall_rating() < target:
+        attrs = [a for a in _SKATER_SCALE_ATTRS
+                 if star.primary_position == PlayerPosition.CENTER
+                 or a not in ("faceoffs", "faceoff_wins")]
+        _scale_prospect_to_target(star, target, attrs)
+    return star
+
 
 def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
                         draft_year: Optional[int] = None,
@@ -1698,15 +1743,7 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
     # wall-to-wall headline treatment. Everyone else -- even elite A+ names --
     # is rankable 1st..15th by any team's scouts (awareness floor, order
     # freedom).
-    try:
-        for _p in prospects:
-            _p.generational = False
-        if (prospects and random.random() < 0.50
-                and (prospects[0].potential_grade or "").strip() == "A+"):
-            prospects[0].generational = True
-            prospects[0].draft_hype = 100
-    except Exception:
-        pass
+    crown_generational(prospects)
 
     print(f"Generated a new draft class with {len(prospects)} prospects (quality: {quality}, draft year: {draft_year}).")
     print(f"Potential distribution: {potential_counts}")

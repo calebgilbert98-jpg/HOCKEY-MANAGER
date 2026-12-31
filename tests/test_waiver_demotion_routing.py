@@ -38,7 +38,10 @@ def test_eligible_vet_goes_on_wire_not_ahl():
     league = NS(waiver_list=[], teams=[])
     rl.ai_roster_compliance(t, league=league)
     assert vet.on_waivers and vet.waiver_days == 2
-    assert vet in league.waiver_list and vet not in t.ahl_roster
+    # On the wire, held on the farm list until he clears or is claimed
+    # (waiver_system.place_on_waivers), and off the NHL roster.
+    assert vet in league.waiver_list
+    assert vet in t.ahl_roster and vet not in t.roster
     assert rl.active_roster_count(t) == 23
 
 def test_exempt_kid_assigns_straight_to_ahl():

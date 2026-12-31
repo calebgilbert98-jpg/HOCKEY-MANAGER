@@ -24,8 +24,21 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from types import SimpleNamespace
 
+import pytest
+
 from game_classes import Player, PlayerPosition, Contract, Team, DraftPick
 import trade_engine as te
+
+
+@pytest.fixture(autouse=True)
+def _exact_scouting():
+    """These tests price a stated overall. With fog on, value follows the
+    scouts' belief, which is seeded by player id and moves it +-40%."""
+    import scouting_profiles as sp
+    previous = sp.FOG_OF_WAR_OVERRIDE
+    sp.FOG_OF_WAR_OVERRIDE = False
+    yield
+    sp.FOG_OF_WAR_OVERRIDE = previous
 
 
 # ---------------------------------------------------------------------------

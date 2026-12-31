@@ -896,6 +896,9 @@ def build_draft_pool(league, draft_year: int, quality: str = "Normal",
         if pd is not None and not getattr(p, "true_potential_grade", ""):
             pd.seed_true_potential(p, draft_round=i // 32 + 1, rng=rng)
         stamp_player(league, p, rng=rng)
+    # The world pool replaced generate_draft_class, which used to do this.
+    from draft_generator import crown_generational
+    crown_generational(out, rng=rng)
     state["metrics"]["promoted"] = int(
         state["metrics"].get("promoted", 0)) + len(promoted)
     for k in ("released", "to_free_agency"):

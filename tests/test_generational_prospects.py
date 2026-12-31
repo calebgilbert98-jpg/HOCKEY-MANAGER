@@ -1,0 +1,69 @@
+"""Generational talents exist and look it (Caleb, 2026-12-31)."""
+import os
+import random
+import sys
+from types import SimpleNamespace as NS
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import draft_generator as dg  # noqa: E402
+from game_classes import PlayerPosition as P  # noqa: E402
+
+
+def _star(grade="A+", pos=P.CENTER, seed=1):
+    random.seed(seed)
+    return dg.create_prospect(age=18, position=pos, potential=grade,
+                              draft_year=2030)
+
+
+def test_generational_prospect_is_an_nhl_star_at_18():
+    for seed in range(12):
+        pos = (P.CENTER, P.LEFT_WING, P.RIGHT_DEFENSE)[seed % 3]
+        kid = _star(pos=pos, seed=seed)
+        assert dg.crown_generational([kid], chance=1.0) is kid
+        assert kid.generational and kid.true_potential_grade == "A+"
+        assert 81 <= kid.overall_rating() <= 92
+        assert kid.potential >= 97
+
+
+def test_only_an_a_plus_skater_at_number_one():
+    for kid in (_star("A"), _star(pos=P.GOALIE)):
+        before = kid.overall_rating()
+        assert dg.crown_generational([kid], chance=1.0) is None
+        assert not kid.generational and kid.overall_rating() == before
+    first, second = _star("A"), _star("A+")
+    assert dg.crown_generational([first, second], chance=1.0) is None
+
+
+def test_the_prospect_world_produces_them():
+    """v0.26.102's world pool skipped this step: 0 in 60 classes."""
+    import prospect_world as pw
+    seen = 0
+    for seed in range(4):
+        random.seed(seed)
+        lg = NS(teams=[], free_agents=[], undrafted_pool=[],
+                draft_reentries=[], season_year=2026,
+                revolutionary_state={}, draft_prospects_year=2027,
+                prospect_world_pool=[],
+                draft_prospects=dg.generate_draft_class(
+                    336, draft_year=2027))
+        chance, dg.GENERATIONAL_CHANCE = dg.GENERATIONAL_CHANCE, 1.0
+        try:
+            cls = pw.build_draft_pool(lg, 2027)
+        finally:
+            dg.GENERATIONAL_CHANCE = chance
+        flagged = [p for p in cls if p.generational]
+        assert len(flagged) == (1 if cls[0].potential_grade == "A+"
+                                and cls[0].primary_position != P.GOALIE
+                                else 0)
+        seen += len(flagged)
+    assert 0 < dg.GENERATIONAL_CHANCE < 0.5
+
+
+def test_class_as_a_whole_is_not_inflated():
+    """No cap on stars; the middle of the class is what must not drift."""
+    random.seed(20261013)
+    cls = dg.generate_draft_class(336, draft_year=2030)
+    kids = sorted(p.overall_rating() for p in cls if p.age == 18)
+    assert 46 <= kids[len(kids) // 2] <= 51
+    assert kids[int(len(kids) * .9)] <= 62

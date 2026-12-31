@@ -126,11 +126,13 @@ def test_waivers_clause_and_injury_block_reasons():
     team = _team(roster=_waiver_roster())
     game = _game(team)
     rows = {d["player"].id: d for d in _eligible(game)}
-    for pid in ("nmc", "ntc", "mntc", "hurt"):
+    # A no-trade clause does not stop waivers; a no-move clause does.
+    for pid in ("nmc", "hurt"):
         assert rows[pid]["block_reason"], pid
-    assert "NTC" in rows["ntc"]["block_reason"]
+    for pid in ("ntc", "mntc"):
+        assert rows[pid]["block_reason"] == "", pid
     assert rows["free"]["block_reason"] == ""
-    for pid in ("nmc", "ntc", "mntc", "hurt"):
+    for pid in ("nmc", "hurt"):
         ok, msg = _place_on_waivers(game, rows[pid]["player"])
         assert not ok and msg, pid
         assert not rows[pid]["player"].on_waivers

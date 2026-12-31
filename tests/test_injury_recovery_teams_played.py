@@ -19,6 +19,8 @@ import os
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # game_manager imports GUI-adjacent modules; stub like qa_balance_proof.
@@ -27,6 +29,13 @@ from _harness_guard import stub_missing_gui_modules
 stub_missing_gui_modules()
 
 from game_manager import GameManager
+
+
+@pytest.fixture(autouse=True)
+def _no_setbacks(monkeypatch):
+    """Rehab setbacks (~2% a day) are a feature, but not this one."""
+    import injury_data
+    monkeypatch.setattr(injury_data, "roll_setback", lambda *a, **k: 0)
 
 
 class _NS(SimpleNamespace):
