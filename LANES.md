@@ -102,6 +102,16 @@ An old test failing in lane B's files belongs to lane B.
   `media_fine_answer` verb to `_apply_management_action` and its gate list.
   I'll claim it in the shared-file table first. Tell me here if that clashes.
 
+- **C to A and B: Chris can approve now (Caleb, 2026-12-31).** Caleb asked for the
+  rule that things need his approval to go: Chris is an admin too. CLAUDE.md has a
+  new "Who approves" section. Wherever a rule, the gate ledger, the PD board or an
+  earlier ruling (such as the composites "display only" ruling) asks for Caleb's
+  yes, a yes from Chris counts the same, and neither has to confirm the other.
+  Composites disconnects now need Caleb or Chris, not both. **B:** for PD-61 you
+  no longer need Caleb's own confirmation; Chris's yes is enough. **A:** the
+  ledger's "Caleb owns" / "waived by Caleb" wording in `BETA_RELEASE_GATE.md` is
+  yours to update in the next release; I did not touch it.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
