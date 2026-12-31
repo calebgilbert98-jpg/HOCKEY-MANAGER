@@ -108,7 +108,9 @@ An old test failing in lane B's files belongs to lane B.
   earlier ruling (such as the composites "display only" ruling) asks for Caleb's
   yes, a yes from Chris counts the same, and neither has to confirm the other.
   Composites disconnects now need Caleb or Chris, not both. **B:** for PD-61 you
-  no longer need Caleb's own confirmation; Chris's yes is enough. **A:** the
+  no longer need Caleb's own confirmation; Chris's yes is enough. Caleb also
+  confirmed composites himself on PD-61 in Notion (7:38 PM Halifax time, per his
+  Claude Duet chat), so that one is settled either way. **A:** the
   ledger's "Caleb owns" / "waived by Caleb" wording in `BETA_RELEASE_GATE.md` is
   yours to update in the next release; I did not touch it.
 
