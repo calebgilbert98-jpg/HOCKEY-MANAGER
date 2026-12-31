@@ -31,6 +31,9 @@ Update 2026-12-31 (v102 integrator): census had drifted to 359
 closure == allowlist at 359 before lane E, then 360 after lane E
 added prospect_world (spec allowlist +1). Count updated only;
 closure == allowlist remains exact.
+Update 2026-12-31 (PD-46): 359. visual_identity_system left the
+bundle with its last import, a broken call in watch.py; allowlist
+synced, closure == allowlist still exact.
 
 Modal truth (beta24 footage: Continue modal stuck at 0% -- the
 single-day worker reports no fraction): SimProgressDialog starts
@@ -175,14 +178,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_360(self):
+    def test_closure_equals_allowlist_359(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 360)  # see header census
+        self.assertEqual(len(closure), 359)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

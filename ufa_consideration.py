@@ -386,7 +386,11 @@ def _score_offer(player, offer, league, app):
             int(offer.get("years", 1) or 1),
             league=league, app=app,
             signing_bonus=int(offer.get("signing_bonus", 0) or 0))
-        return max(0.0, min(1.0, float(score or 0.0))), list(reasons or [])
+        # Stars weigh who runs the club: at most 0.05 either way.
+        from reputation_system import gm_fa_accept_delta
+        score = float(score or 0.0) + gm_fa_accept_delta(
+            offer.get("team"), player)
+        return max(0.0, min(1.0, score)), list(reasons or [])
     except Exception:
         pass
     try:

@@ -9069,7 +9069,9 @@ class GameSim:
         if team is not self.home_team:
             sd = -sd
         return {"score_diff": sd, "period": getattr(self, "period", 1),
-                "is_playoff": self.is_playoff, "tension": self._live_tension()}
+                "is_playoff": self.is_playoff, "tension": self._live_tension(),
+                "opponent": (self.away_team if team is self.home_team
+                             else self.home_team)}
 
     def _evaluate_punishment_orders(self):
         """Pre-game: does either coach send his guys out? Score is 0-0, so
@@ -9900,14 +9902,16 @@ class GameSim:
         return self.shot_log, self.zone_entry_log
 
     def _analytics_line_of(self, player, team):
-        """Forward line number of a player (L1..L4), '-' if unknown."""
-        try:
-            fw = [p for p in team.roster if p.primary_position in
-                  (PlayerPosition.CENTER, PlayerPosition.LEFT_WING,
-                   PlayerPosition.RIGHT_WING)]
-            return f"L{fw.index(player) // 3 + 1}"
-        except Exception:
-            return "-"
+        """Forward line the player dresses on (L1..L4), '-' if none.
+
+        Reads the lineup. Counting down the roster list named the
+        wrong line for about half of all forwards."""
+        from deployment_policy import _game_lineup_for, _unit_players
+        lineup = _game_lineup_for(self, team)
+        for idx in range(1, 5):
+            if any(p is player for p in _unit_players(lineup, "F", idx)):
+                return f"L{idx}"
+        return "-"
 
     def _analytics_record_shot(self, shooter, attacking_team, defending_team,
                                location, distance, shot_type, xg, grade=None):

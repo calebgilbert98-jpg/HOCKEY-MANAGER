@@ -198,6 +198,7 @@ class ScoutingPanelsTest(unittest.TestCase):
     def test_work_panels_capped_and_counted(self):
         scr = scouting_screen.ScoutingScreen.__new__(
             scouting_screen.ScoutingScreen)
+        scr.game = SimpleNamespace(scout_region_assignments={})
         scr._work_tab_widget = scr._build_work_tab()
         for lst in (scr._assign_list, scr._beat_list,
                     scr._suggest_list, scr._report_list):
@@ -216,6 +217,12 @@ class ScoutingPanelsTest(unittest.TestCase):
         self.assertTrue(any(r.startswith("Regions:") for r in rows))
         for r in rows:
             self.assertNotIn("_", r)
+        # The panel shows the beat the engine is scouting (PD-44).
+        staff[0].id = "s1"
+        scr.game.scout_region_assignments["s1"] = "Europe"
+        scr._refresh_beats(staff)
+        self.assertIn("(1)", scr._beat_box.title())
+        self.assertIn("Sam Scout: Europe", scr._beat_list.item(0).text())
 
     def test_staff_tab_builds_and_summary_fills(self):
         scr = scouting_screen.ScoutingScreen.__new__(

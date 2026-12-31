@@ -390,6 +390,30 @@ def _restore_rollback(target):
     shutil.rmtree(rollback, ignore_errors=True)
 
 
+_TEMP_PREFIXES = ("puckdynasty-update-", "pd-helper-", "pd-download-",
+                  "pd-launcher-")
+
+
+def clean_update_temp(min_age=3600.0):
+    """Delete folders earlier updates left in the temp directory: the
+    download, the unpacked payload and the helper's copy of the game.
+    The helper cannot delete itself while running, so the next launch
+    does it. Anything touched in the last hour may belong to an update
+    in progress and is left alone."""
+    root = tempfile.gettempdir()
+    removed = 0
+    for name in os.listdir(root):
+        path = os.path.join(root, name)
+        if (not name.startswith(_TEMP_PREFIXES) or os.path.islink(path)
+                or not os.path.isdir(path)):
+            continue
+        if time.time() - os.path.getmtime(path) < min_age:
+            continue
+        shutil.rmtree(path, ignore_errors=True)
+        removed += not os.path.exists(path)
+    return removed
+
+
 def write_update_marker(target, status, version=None):
     """Best-effort note for the relaunched game: how the update went.
     Never raises -- a missing note must not break the update itself."""
