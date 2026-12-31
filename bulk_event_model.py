@@ -58,11 +58,42 @@ INJURY_P_PER_HIT = 0.011           # ~20 hits -> ~0.26/team-game
 EXPECTED_SOG = 29.5
 # 2.3 -> 2.24: PP% ran 22.4/23.4 (NHL ~21); with the base cut
 # below, PP conversion nets ~-8% after minor-ends feedback.
-PP_CONVERSION_MULT = 2.24
+# 2.24 -> 2.14 (PD-18, 2026-12-30): confirmation years still ran
+# PP 21.6/22.3%; the held star-flatten patch validated 2.14 at
+# PP 20.7/20.7 with GPG 2.975/3.052 and SV .9018/.9030 held, so
+# the composition cut is adopted without its Ross-down levers
+# (Ross 119 ruled not a problem, Caleb 2026-12-30). PD-18 fresh
+# seeds 20270102/03 at 2.14 ran PP 21.2/22.5 -- seed variance in
+# PP% is ~+/-0.9pt, so 2.14 centres too high; 2.05 centres the
+# distribution near 20.5-21 (fixture: -0.09 mult ~ -0.9pt PP).
+PP_CONVERSION_MULT = 2.05
 SH_CONVERSION_MULT = 0.70
+# D-goal correction at source (PD-18): top D scored 41/42 in the
+# v92 confirmation years (modern NHL max ~30, Burns 29/Makar 30)
+# and D goal share ran 21.4/19.9% (NHL ~19). Two channels, neither
+# a cosmetic cap: (1) D shot-share weight in shooter selection
+# 0.78 -> 0.62 -- point shots are the release valve, not a
+# co-equal option (role-weighted selection: point << flanks).
+# Fixture diagnostics (paired, confirm rosters): top-D PP goals
+# only ~15-25% of their total and SH% mostly <12% (normal), but
+# top-D shot volume 480-520/season at ~30 TOI min/gm in-fixture
+# -- volume, not finishing or PP assignment, is the channel;
+# 0.70 moved fixture top-D goals only 41.8 -> 40.5, too weak
+# against the ~30 modern max. (2) D finishing slope /150 ->
+# /300 -- point-shot conversion is screen/tip driven, but
+# elite-D shooting attrs (88-95 in the confirm rosters,
+# forward-grade) converted like slot shots.
+D_GOAL_WEIGHT = 0.62
+FINISHING_SLOPE = 150.0
+D_FINISHING_SLOPE = 300.0
 # PP/EN composition uplift is inside the caller's total expectation;
 # divide it back out of the base conversion so totals stay anchored.
-_COMPOSITION_DIVISOR = 1.21  # was 1.15; see volume note above
+_COMPOSITION_DIVISOR = 1.24  # was 1.15, then 1.21; PD-18 fresh
+# seeds ran GPG 3.058-3.156 (mean 3.105 vs 3.02 anchor) at SV
+# .9004-.9030 -- conversion, not volume, carries the excess, so
+# the divisor (the GPG anchor dial) rises 1.21 -> 1.24 (-2.4%
+# base conversion; PP% and leader totals trim ~2% as composition
+# side-effects, Ross not targeted).
 
 _FWD = ("LEFT_WING", "RIGHT_WING", "CENTER")
 _DEF = ("LEFT_DEFENSE", "RIGHT_DEFENSE", "DEFENSE")
@@ -301,7 +332,7 @@ def _weights(players, kind):
         if kind == "goal" and _pos(p) in _DEF:
             # D shot share ~29% vs NHL ~24%: point shots are the
             # release valve, not a co-equal option in-unit.
-            w *= 0.78  # 0.85 -> 0.78 offsets shooter flattening below
+            w *= D_GOAL_WEIGHT  # PD-18: 0.78 -> 0.62 (see dials)
         if kind == "assist" and _pos(p) in _DEF:
             # D touches are breakout/point distribution, rarely the
             # final two touches: D assist share was ~35% (NHL ~32%
@@ -416,6 +447,64 @@ class _Side:
             self.pp_units = (self._pp_designated
                              + self.pp_units)[:2]
         self.pk_units = self._pk_designated or [self.pk_unit]
+        self.pk_unit = self.pk_units[0]
+        # ST de-stack guard (PD-18): designated units dress as
+        # designated, but a player designated PP1+PP2+PK1+PK2 (the
+        # star-lane leader pattern) is on ice for ~100% of PP
+        # episodes -- no PP-share dial can touch his PP time, and
+        # touch/assist concentration stacks on deployment. Bulk
+        # unit selection therefore de-stacks, priority PP1 > PK1 >
+        # PP2 > PK2: never both PP units, never both PK units, at
+        # most two ST units per player (a PP1+PK1 two-way star
+        # stays legal -- real NHL deployment). Vacated slots
+        # backfill from dressed skaters, group-preferred, PP by
+        # offensive blend and PK by defensive awareness, under the
+        # same cap. The stored lineup is never mutated; this is
+        # bulk deployment only, like the constructed fallback
+        # (already disjoint) it also normalizes.
+        _def_order = sorted(self.skaters, key=lambda p: -_attr(
+            p, "defensive_awareness"))
+        _st_count = {}
+        _kept = []
+        for _kind, _unit, _size, _order in (
+                ("pp", self.pp_units[0], 5, blend),
+                ("pk", self.pk_units[0], 4, _def_order),
+                ("pp", self.pp_units[1] if len(self.pp_units) > 1
+                 else [], 5, blend),
+                ("pk", self.pk_units[1] if len(self.pk_units) > 1
+                 else [], 4, _def_order)):
+            _seen_kind = set()
+            for _prev_kind, _prev in _kept:
+                if _prev_kind == _kind:
+                    _seen_kind.update(q.id for q in _prev)
+            _had_unit = bool(_unit)
+            _unit = [p for p in _unit
+                     if p.id not in _seen_kind
+                     and _st_count.get(p.id, 0) < 2]
+            _in_unit = {p.id for p in _unit}
+            if _had_unit:
+                for _want_def in (True, False):
+                    for _cand in _order:
+                        if len(_unit) >= _size:
+                            break
+                        if (_cand.id in _in_unit
+                                or _cand.id in _seen_kind
+                                or _st_count.get(_cand.id, 0) >= 2):
+                            continue
+                        if _want_def and (
+                                (_pos(_cand) in _DEF)
+                                != (sum(1 for p in _unit
+                                        if _pos(p) in _DEF)
+                                    < (1 if _kind == "pp" else 2))):
+                            continue
+                        _unit.append(_cand)
+                        _in_unit.add(_cand.id)
+            for p in _unit:
+                _st_count[p.id] = _st_count.get(p.id, 0) + 1
+            _kept.append((_kind, _unit))
+        self.pp_units = [_kept[0][1], _kept[2][1]]
+        self.pk_units = [u for u in (_kept[1][1], _kept[3][1]) if u] \
+            or [self.pk_unit]
         self.pk_unit = self.pk_units[0]
         sk = [p for p in self.skaters]
         self.discipline = (sum(_attr(p, "discipline", 73) for p in sk)
@@ -823,8 +912,10 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         # it in conversion -- star goals overshot while star
         # assists/points were right. Flattening is mean-preserving
         # against the gw-weighted mean_shooting normalization.
+        _slope = (D_FINISHING_SLOPE if _pos(shooter) in _DEF
+                  else FINISHING_SLOPE)
         p_goal *= max(0.87, min(1.15, 2.718281828 ** (
-            (_attr(shooter, "shooting") - atk.mean_shooting) / 150.0)))
+            (_attr(shooter, "shooting") - atk.mean_shooting) / _slope)))
         # OOP consumed: shooter at his slot rate, defending unit
         # leaking at the inverse sqrt of its mean rate, and the
         # designated/rotation goalie gap (see _Side).  All exactly

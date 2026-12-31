@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, soul_hero, team_accent
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -612,35 +612,18 @@ class MomentumWidget(QWidget):
 
 
 class AnalyticsScreen(BaseScreen):
-    """Analytics (twin-screen merge, P7): one screen, two lenses.
+    """Analytics Hub: shot/xG maps, momentum graphs, zone entries,
+    line trends, and Ask the Analyst."""
 
-    Player Hub -- shot/xG maps, momentum graphs, zone entries, line
-    trends, Ask the Analyst. Team -- the former Team Analytics twin
-    (season aggregates, league/division comparison), embedded as the
-    second outer tab instead of a second nav entry nobody could tell
-    apart. The team_analytics route redirects here (main_window),
-    same precedent as Records -> Stats."""
-
-    title = "Analytics"
+    title = "Analytics Hub"
 
     def _build_body(self):
-        # Outer twin tabs: Player Hub | Team.
-        self._outer_tabs = QTabWidget()
-        self._layout.addWidget(self._outer_tabs, 1)
-        hub_page = QWidget()
-        hub_lay = QVBoxLayout(hub_page)
-        hub_lay.setContentsMargins(0, 0, 0, 0)
-        hub_lay.setSpacing(8)
-        self._outer_tabs.addTab(hub_page, "Player Hub")
-        self._team_page = QWidget()
-        self._team_page_lay = QVBoxLayout(self._team_page)
-        self._team_page_lay.setContentsMargins(0, 0, 0, 0)
-        self._team_screen = None
-        self._outer_tabs.addTab(self._team_page, "Team")
-        self._outer_tabs.currentChanged.connect(self._on_outer_tab)
+        self._hero = QVBoxLayout()
+        self._hero.setContentsMargins(0, 0, 0, 0)
+        self._layout.addLayout(self._hero)
         # Top bar: game selector + summary
         top = QHBoxLayout()
-        hub_lay.addLayout(top)
+        self._layout.addLayout(top)
 
         self._game_label = QLabel("No games recorded yet")
         self._game_label.setObjectName("sub-header")
@@ -654,7 +637,7 @@ class AnalyticsScreen(BaseScreen):
 
         # Tabs
         self._tabs = QTabWidget()
-        hub_lay.addWidget(self._tabs, 1)
+        self._layout.addWidget(self._tabs, 1)
 
         self._tab_names = ["Shots & xG", "Momentum", "Zone Entries",
                            "Lines", "Ask the Analyst"]
@@ -680,42 +663,6 @@ class AnalyticsScreen(BaseScreen):
     @staticmethod
     def _tab_key(name):
         return name.lower().replace(" & ", "_").replace(" ", "_")
-
-    def _on_outer_tab(self, index):
-        """Lazy-build the embedded Team lens on first visit, then
-        refresh it on every visit (its data is season aggregates --
-        stale numbers here would be lying UI)."""
-        if index != 1:
-            return
-        if self._team_screen is None:
-            try:
-                from native_ui.screens.team_analytics import (
-                    TeamAnalyticsScreen)
-                self._team_screen = TeamAnalyticsScreen(
-                    self.game, self.main_window)
-                # Embedded: the outer screen already carries the
-                # identity band; a second one reads as a twin again.
-                band = getattr(self._team_screen, "_identity_band", None)
-                if band is not None:
-                    band.setVisible(False)
-                self._team_page_lay.addWidget(self._team_screen)
-            except Exception:
-                _logger.exception("embedded Team Analytics failed")
-                self._team_page_lay.addWidget(QLabel(
-                    "Team analytics failed to load -- see log."))
-                return
-        try:
-            self._team_screen.refresh()
-        except Exception:
-            _logger.exception("embedded Team Analytics refresh failed")
-
-    def show_team_page(self):
-        """Route target for the old team_analytics screen name."""
-        self._outer_tabs.setCurrentIndex(1)
-        self._on_outer_tab(1)
-
-    def show_player_page(self):
-        self._outer_tabs.setCurrentIndex(0)
 
     def _team(self):
         # Inner GM wins, wrapper mirror second (same resolution as
@@ -755,6 +702,19 @@ class AnalyticsScreen(BaseScreen):
 
         self._dirty_tabs = set(range(len(self._tab_names)))
         self._empty_data = None
+        clear_layout(self._hero)
+        self._hero.addWidget(soul_hero(
+            f"Analytics — {name}" if games else "Analytics Hub",
+            (f"{len(games)} game(s) tracked. Shot map, xG, momentum "
+             "and zone entries from the engine's own tracking — "
+             "nothing invented to fill space.") if games else
+            "No games tracked yet — the shot map, xG tables and "
+            "momentum chart light up after game one. Play or sim "
+            "a game from the hub.",
+            [("Games tracked", len(games)),
+             ("Latest", _game_label(games[-1], name) if games else "—"),
+             ("Tabs", "Shots · Momentum · Entries · Lines")],
+            team_accent(self.game)))
         if not games:
             self._game_idx = -1
             self._rec = None
@@ -943,12 +903,41 @@ class AnalyticsScreen(BaseScreen):
         table.verticalHeader().setVisible(False)
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         table.setSelectionBehavior(QTableWidget.SelectRows)
+        from .base import apply_table_layout, people_table_style
+        people_table_style(table)
+        table.verticalHeader().setDefaultSectionSize(30)
+        from PySide6.QtGui import QFont
         for i, row in enumerate(rows):
             for j, val in enumerate(row):
                 item = QTableWidgetItem(str(val))
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                head = str(headers[j]).upper() if j < len(headers) else ""
+                if j == 0:
+                    _f = QFont(); _f.setBold(True); item.setFont(_f)
+                else:
+                    item.setTextAlignment(Qt.AlignCenter)
+                # Signed diffs and grades carry colour + sign/letter
+                # (never colour alone, never light blue).
+                if head in ("G-XG", "DIFF") or str(val).startswith(
+                        ("+", "-")) and head not in ("LINE",):
+                    try:
+                        _v = float(str(val))
+                        item.setForeground(QColor(
+                            "#22c55e" if _v > 0 else
+                            "#ef4444" if _v < 0 else "#f1f5f9"))
+                        _f = QFont(); _f.setBold(True); item.setFont(_f)
+                    except (ValueError, TypeError):
+                        pass
+                if head == "GRADE" and str(val) in ("A", "B", "C"):
+                    _bg, _fg = {"A": ("#e8b34b", "#1a1205"),
+                                "B": ("#14532d", "#bbf7d0"),
+                                "C": ("#263449", "#f1f5f9")}[str(val)]
+                    item.setData(Qt.UserRole + 2, _bg)
+                    item.setData(Qt.UserRole + 3, _fg)
+                if head in ("XG", "GOALS", "PTS"):
+                    _f = QFont(); _f.setBold(True); item.setFont(_f)
                 table.setItem(i, j, item)
-        table.resizeColumnsToContents()
+        apply_table_layout(table)
         return table
 
     # -- Shots & xG ------------------------------------------------------------

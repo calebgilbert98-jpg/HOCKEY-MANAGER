@@ -37,7 +37,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor
 
-from .base import BaseScreen, clear_layout, SortItem, make_table, cross_link_row, decorate_player_row, pill_label
+from .base import (BaseScreen, clear_layout, SortItem, make_table,
+                   cross_link_row, decorate_player_row, pill_label,
+                   designed_empty_state)
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -1086,7 +1088,12 @@ class MoraleScreen(BaseScreen):
                 f"{icons.get(e.get('tone'), '•')} {e.get('date', '')} {e.get('text', '')}"
                 for e in feed))
         else:
-            self._feed_body.setText("No dynamics yet this season.")
+            self._feed_body.setText(
+                "🏒 No dynamics yet this season.\n"
+                "The room writes this feed itself — wins, "
+                "scratches, speeches and slumps land here once "
+                "games count. Next move: set lines, name your "
+                "letters, then Continue.")
 
         # Hierarchy
         hier_lines = []
@@ -1369,9 +1376,14 @@ class MoraleScreen(BaseScreen):
                 card_layout.addWidget(mem_lbl)
                 self._clique_container.addWidget(card)
         else:
-            empty = QLabel("No circles formed yet — the room is all floaters.")
-            style_text(empty, "muted")
-            self._clique_container.addWidget(empty)
+            self._clique_container.addWidget(designed_empty_state(
+                "🧢", "No circles formed yet",
+                "The room is all floaters — cliques crystallise "
+                "around lines, letters and road trips once the "
+                "season rolls.",
+                actions=(("Set lines ›",
+                          lambda: self.navigate_to("lines")),),
+                compact=True))
         if floaters:
             self._floaters_body.setText(
                 ", ".join(f.get("name", "?") for f in floaters))

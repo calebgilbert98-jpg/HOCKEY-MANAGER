@@ -17,9 +17,10 @@ by the sender. ``ts`` is time.time() at send.
 Message types
 -------------
 Handshake / lobby:
-    HELLO          client -> host   {name, version}
+    HELLO          client -> host   {name, version, app_version,
+                                    build_commit}  (PD-29 build pin)
     WELCOME        host -> client   {session_id, game_date, teams_taken,
-                                    your_team}
+                                    your_team, app_version, build_commit}
     CLAIM_TEAM     client -> host   {team_id}
     TEAM_CLAIMED   host -> all      {team_id, manager_name}
     LOBBY_STATE    host -> all      {managers: [{name, team_id}], can_start}
@@ -68,8 +69,11 @@ Design notes (from the SI playbook):
 from __future__ import annotations
 
 import io
+import json
+import os
 import pickle
 import struct
+import sys
 import time
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -406,6 +410,118 @@ class MessageReader:
 
 
 # ---------------------------------------------------------------------------
+# PD-29 build pin: app version + commit SHA exchanged in HELLO/WELCOME.
+# A league only runs when every peer is on the exact same build -- a
+# version or commit mismatch is refused at the handshake with plain
+# instructions, instead of desyncing a career days later. Release
+# builds carry a real SHA (spec stamps BUILD from $GITHUB_SHA /
+# $PD_BUILD_COMMIT; update payloads stamp BUILD/BUILD.json). Source
+# runs carry the "dev" placeholder on both sides and stay joinable;
+# a pinned build refuses an unpinned/old peer and vice versa.
+# ---------------------------------------------------------------------------
+
+_UNPINNED = {"", "dev", "unknown"}
+
+
+def normalize_build_identity(identity=None) -> Dict[str, str]:
+    """Coerce a dict / None into {app_version, build_commit} strings."""
+    identity = identity if isinstance(identity, dict) else {}
+    return {
+        "app_version": str(identity.get("app_version") or "").strip(),
+        "build_commit": str(
+            identity.get("build_commit") or "").strip().lower(),
+    }
+
+
+def local_build_identity(roots=None) -> Dict[str, str]:
+    """This build's {app_version, build_commit} from VERSION + BUILD /
+    BUILD.json beside the code, in the frozen bundle (_MEIPASS), beside
+    the exe, or in the cwd (each also checked one level up, where the
+    updater stamps them at the install root). Never guessed: missing
+    stamps yield "" / "dev", which the pin treats as unpinned."""
+    if roots is None:
+        roots = [getattr(sys, "_MEIPASS", ""),
+                 os.path.dirname(os.path.dirname(
+                     os.path.abspath(__file__))),
+                 os.path.dirname(os.path.abspath(
+                     sys.executable or "")),
+                 os.getcwd()]
+    version = ""
+    commit = ""
+    for root in roots:
+        if not root:
+            continue
+        for base in (root, os.path.join(root, "..")):
+            if not version:
+                try:
+                    version = open(os.path.join(
+                        base, "VERSION")).read().strip()
+                except OSError:
+                    pass
+            candidates = []
+            try:
+                candidates.append(open(os.path.join(
+                    base, "BUILD")).read().strip())
+            except OSError:
+                pass
+            try:
+                with open(os.path.join(base, "BUILD.json")) as f:
+                    candidates.append(str(
+                        json.load(f).get("commit") or "").strip())
+            except (OSError, ValueError, AttributeError):
+                pass
+            for cand in candidates:
+                if cand.lower() not in _UNPINNED:
+                    commit = cand.lower()
+                    break
+                commit = commit or cand.lower()
+            if version and commit not in _UNPINNED:
+                return {"app_version": version, "build_commit": commit}
+    return {"app_version": version, "build_commit": commit or "dev"}
+
+
+def _short(commit: str) -> str:
+    return commit[:12] if commit else "(none)"
+
+
+def build_pin_mismatch(local, remote) -> Optional[str]:
+    """None when the two build identities may play together, else a
+    plain-English reason naming both builds. Symmetric: host checks
+    the client's HELLO, client checks the host's WELCOME."""
+    local = normalize_build_identity(local)
+    remote = normalize_build_identity(remote)
+    lv, rv = local["app_version"], remote["app_version"]
+    if lv != rv:
+        return (f"version mismatch: this build is "
+                f"{lv or '(unknown)'}, the other build is "
+                f"{rv or '(unknown - old build)'}. Everyone in the "
+                f"league must run the exact same Puck Dynasty build; "
+                f"update to the host's build and reconnect. "
+                f"No team was claimed.")
+    lc, rc = local["build_commit"], remote["build_commit"]
+    l_real, r_real = lc not in _UNPINNED, rc not in _UNPINNED
+    if l_real and r_real:
+        # A short SHA and its full form are the same build.
+        if lc != rc and not (min(len(lc), len(rc)) >= 7
+                             and (lc.startswith(rc)
+                                  or rc.startswith(lc))):
+            return (f"build mismatch: both builds say version "
+                    f"{lv or '(unknown)'} but they are different "
+                    f"builds ({_short(lc)} here, {_short(rc)} there). "
+                    f"Everyone in the league must run the exact same "
+                    f"Puck Dynasty build; update to the host's build "
+                    f"and reconnect. No team was claimed.")
+    elif l_real != r_real:
+        return (f"build mismatch: one side is a pinned release build "
+                f"({_short(lc if l_real else rc)}) and the other is "
+                f"an unpinned/old build with no build stamp. Everyone "
+                f"in the league must run the exact same Puck Dynasty "
+                f"build; update to the host's build and reconnect. "
+                f"No team was claimed.")
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Message constructors (keeps call sites honest about required fields)
 # ---------------------------------------------------------------------------
 
@@ -414,14 +530,21 @@ def hello(name: str, version: int,
           auth_nonce: str = "",
           client_proof: str = "",
           known_lineage_id: str = "",
-          known_host_epoch: int = 0) -> Dict[str, Any]:
+          known_host_epoch: int = 0,
+          build_identity: Optional[Dict[str, str]] = None
+          ) -> Dict[str, Any]:
     """HELLO payload. ``rejoin_token`` is the client's stable identity
     (persisted locally across sessions); a host that remembers it
     restores the client's team claim instead of requiring a re-claim.
     With a join secret configured the token is withheld here and sent
     via REJOIN_TOKEN after the host's WELCOME proof verifies;
     ``auth_nonce``/``client_proof`` carry the join-secret handshake."""
+    _ident = normalize_build_identity(
+        build_identity if build_identity is not None
+        else local_build_identity())
     return {"type": HELLO, "name": name, "version": version,
+            "app_version": _ident["app_version"],
+            "build_commit": _ident["build_commit"],
             "rejoin_token": rejoin_token or "",
             "auth_nonce": auth_nonce or "",
             "client_proof": client_proof or "",
@@ -439,14 +562,20 @@ def welcome(session_id: str, game_date: str, teams_taken: Dict[str, str],
             lineage_id: str = "", host_epoch: int = 1,
             host_team_id: str = "", game_started: bool = False,
             endpoint_port: int = 0,
-            successor_order: Optional[List[str]] = None
+            successor_order: Optional[List[str]] = None,
+            build_identity: Optional[Dict[str, str]] = None
             ) -> Dict[str, Any]:
     """WELCOME payload. ``teams`` is the full claimable roster
     (additive optional field -- older hosts simply omit it).
     ``host_proof`` proves join-secret knowledge to the client.
     Lineage/epoch identify this host incarnation (acting-host
     recovery); clients refuse a lower epoch than one already seen."""
+    _ident = normalize_build_identity(
+        build_identity if build_identity is not None
+        else local_build_identity())
     return {"type": WELCOME, "session_id": session_id,
+            "app_version": _ident["app_version"],
+            "build_commit": _ident["build_commit"],
             "game_date": game_date, "teams_taken": teams_taken,
             "teams": teams or [], "host_proof": host_proof or "",
             "lineage_id": lineage_id or "",

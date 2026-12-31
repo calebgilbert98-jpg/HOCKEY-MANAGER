@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, QSettings, QEvent
 from PySide6.QtGui import QKeySequence, QShortcut
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, designed_empty_state
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -884,23 +884,22 @@ class InboxScreen(BaseScreen):
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(10)
 
-        # Empty state (no message open): soul, not a blank pane.
+        # Empty state (no message open): designed card with the
+        # next move, not a blank pane (polish lane 3).
         self._r_empty = QWidget()
         ev = QVBoxLayout(self._r_empty)
+        ev.setContentsMargins(40, 0, 40, 0)
         ev.addStretch()
-        big = QLabel("✉")
-        big.setAlignment(Qt.AlignCenter)
-        style_text(big, "faint", 44)
-        ev.addWidget(big)
-        et = QLabel("Select a message to read it here.")
-        et.setAlignment(Qt.AlignCenter)
-        style_text(et, "muted", 14, "bold")
-        ev.addWidget(et)
-        es = QLabel("↑ ↓ or j / k moves through mail · decisions and "
-                    "blockers are badged in the list")
-        es.setAlignment(Qt.AlignCenter)
-        style_text(es, "muted2", 12)
-        ev.addWidget(es)
+        ev.addWidget(designed_empty_state(
+            "✉️", "Select a message to read it here.",
+            "↑ ↓ or j / k moves through mail · decisions and "
+            "blockers are badged in the list. Quiet inbox? "
+            "Set your lines or check the schedule while camp "
+            "rolls on.",
+            actions=(("Set lines ›",
+                      lambda: self.navigate_to("lines")),
+                     ("View schedule ›",
+                      lambda: self.navigate_to("schedule")))))
         ev.addStretch()
         layout.addWidget(self._r_empty, 1)
 
@@ -1311,6 +1310,33 @@ class InboxScreen(BaseScreen):
             item.setSizeHint(_hint)
             self._list.addItem(item)
             self._list.setItemWidget(item, row)
+        if len(tasks) + len(pairs) <= 4 and not self._search.strip():
+            # Short pile (preseason: two blockers, then half a screen
+            # of blank list): designed next-step card fills the
+            # bottom instead of a void (polish lane 3).
+            card = designed_empty_state(
+                "🏒", "That's the whole pile — for now",
+                "Camp mail is light until games start. Clear any "
+                "blockers above, set your lines, then Continue "
+                "from the hub — offers, reports and pressers "
+                "land here as days pass.",
+                actions=(("Set lines ›",
+                          lambda: self.navigate_to("lines")),
+                         ("Back to hub ›",
+                          lambda: self.navigate_to("hub"))),
+                compact=True)
+            card.setProperty("inbox_list_filler", True)
+            item = QListWidgetItem()
+            item.setFlags(item.flags() & ~Qt.ItemIsSelectable)
+            _used = sum(self._list.item(i).sizeHint().height()
+                        for i in range(self._list.count()))
+            _remain = self._list.viewport().height() - _used - 8
+            _hint = card.sizeHint()
+            if _remain > _hint.height():
+                _hint.setHeight(_remain)
+            item.setSizeHint(_hint)
+            self._list.addItem(item)
+            self._list.setItemWidget(item, card)
 
     def _make_row(self, m, dup_n=1):
         """Email row: avatar, sender+date, subject, snippet, badges.
@@ -2207,10 +2233,14 @@ class InboxScreen(BaseScreen):
                 cl.addWidget(desc)
                 self._story_layout.addWidget(card)
         else:
-            empty = QLabel("No storylines yet — check back as the season "
-                           "develops.")
-            style_text(empty, "muted2", 13)
-            self._story_layout.addWidget(empty)
+            self._story_layout.addWidget(designed_empty_state(
+                "📰", "No storylines yet",
+                "Check back as the season develops — rivalries, "
+                "streaks and dressing-room drama write themselves "
+                "once games count.",
+                actions=(("View schedule ›",
+                          lambda: self.navigate_to("schedule")),),
+                compact=True))
 
         h2 = QLabel("STORY FEED")
         h2.setObjectName("section-header")
@@ -2265,9 +2295,14 @@ class InboxScreen(BaseScreen):
                 rv.addLayout(foot)
                 self._story_layout.addWidget(row)
         else:
-            empty = QLabel("No media or league messages yet.")
-            style_text(empty, "muted2", 13)
-            self._story_layout.addWidget(empty)
+            self._story_layout.addWidget(designed_empty_state(
+                "🎙️", "No media or league messages yet",
+                "Pressers and league notices land here once the "
+                "season is rolling. Continue from the hub to "
+                "advance a day.",
+                actions=(("Back to hub ›",
+                          lambda: self.navigate_to("hub")),),
+                compact=True))
         self._story_layout.addStretch()
 
     def _open_story_message(self, mid):

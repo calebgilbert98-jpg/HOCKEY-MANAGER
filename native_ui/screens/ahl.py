@@ -9,9 +9,9 @@ defaulting to the user's affiliate.
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox, QTabWidget,
     QTableWidget, QTableWidgetItem, QScrollArea, QFrame,
-    QAbstractItemView, QHeaderView, QProgressBar,
+    QAbstractItemView, QHeaderView, QProgressBar, QSizePolicy,
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 
 from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
@@ -867,6 +867,10 @@ class AhIScreen(BaseScreen):
         rh.setObjectName("section-subheader")
         self._team_body_layout.addWidget(rh)
         rtable = QTableWidget()
+        # Lane6: fill the column -- the AlignTop body layout left
+        # tables at their ~660px sizeHint in a full-width column.
+        rtable.setSizePolicy(QSizePolicy.Expanding,
+                             QSizePolicy.Preferred)
         rtable.setColumnCount(8)
         rtable.setHorizontalHeaderLabels(
             ["Player", "Pos", "Age", "OVR", "GP", "G", "A", "PTS"])
@@ -898,6 +902,8 @@ class AhIScreen(BaseScreen):
         except Exception:
             pass
         stable = QTableWidget()
+        stable.setSizePolicy(QSizePolicy.Expanding,
+                             QSizePolicy.Preferred)
         stable.setColumnCount(3)
         stable.setHorizontalHeaderLabels(["Date", "Opponent", ""])
         stable.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -916,6 +922,14 @@ class AhIScreen(BaseScreen):
             item.setTextAlignment(Qt.AlignCenter)
             stable.setItem(0, 0, item)
         self._team_body_layout.addWidget(stable)
+        # Lane6: the weighted fit ran before the scroll host gave
+        # the tables their full width (columns summed to ~660px in
+        # a 1,440px column on first frame); refit once layout has
+        # settled, same weights.
+        QTimer.singleShot(0, lambda: (
+            fit_table_weights(rtable,
+                              [3.4, 0.7, 0.6, 0.7, 0.7, 0.7, 0.7, 0.8]),
+            fit_table_weights(stable, [1.2, 4.0, 1.0])))
 
     # --- Prospects ------------------------------------------------------
     def _make_prospects_page(self):

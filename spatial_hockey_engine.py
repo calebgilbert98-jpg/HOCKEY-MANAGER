@@ -3219,8 +3219,13 @@ class SpatialHockeySim:
             pool = [a for a in self.agents if a.side == side and a.role != "G"]
             shooters[side] = sorted(
                 pool, key=lambda a: -_attr(a.player, "shooting", "overall"))
+        # PD-27: idempotent -- a second finalize/run must never
+        # re-shoot (extra attempts, stats, or a second +1 goal).
+        if getattr(self, "_so_winner", None) is not None:
+            return
         goals = {"home": 0, "away": 0}; taken = {"home": 0, "away": 0}
         rnd = 0
+        clinched = False
         while True:
             rnd += 1
             for side in ("home", "away"):
@@ -3243,16 +3248,25 @@ class SpatialHockeySim:
                            goalie=goalie.player if goalie else None,
                            team=self._team_name(side), scored=scored,
                            round=rnd)
-                # Early clinch in the first three rounds.
+                # Early clinch in the first three rounds: decided is
+                # decided -- stop the WHOLE shootout, not just this
+                # round. (The old bare break fell through to another
+                # round: 20/200 probed shootouts took an attempt
+                # after the result was mathematically final, crediting
+                # extra shooter/goalie stats.)
                 if rnd <= 3:
                     rem_h = 3 - taken["home"]; rem_a = 3 - taken["away"]
                     if goals["home"] > goals["away"] + rem_a or \
                             goals["away"] > goals["home"] + rem_h:
+                        clinched = True
                         break
+            if clinched:
+                break
             if rnd >= 3 and goals["home"] != goals["away"]:
                 break
-            if rnd > 20:
-                break
+            # PD-27: sudden death is unlimited (NHL). The old
+            # rnd>20 cap truncated a still-tied shootout and
+            # awarded it to "away" by default (home>away else away).
         winner = "home" if goals["home"] > goals["away"] else "away"
         self._so_winner = winner
         if winner == "home": self.home_score += 1
@@ -3347,7 +3361,9 @@ class SpatialHockeySim:
         no winner). Shootout (period 5) only exists post-completion.
         """
         if self.period >= 5:
-            return True
+            # Period 5 exists only after a decided shootout; a tied
+            # period-5 state (hand-set/probe) is not a final.
+            return self.home_score != self.away_score
         tied = self.home_score == self.away_score
         if self.period >= 4:
             # OT goal ends it (regular or playoff sudden death);
@@ -3367,6 +3383,13 @@ class SpatialHockeySim:
         incomplete (truncated/aborted) game is left resumable:
         ``done`` cleared, no shootout, no injury roll.
         """
+        if self.period >= 5 and self.home_score == self.away_score \
+                and not self.is_playoff:
+            # Tied period-5 (unreachable in normal flow -- the
+            # shootout unties before setting period 5): resolve it
+            # with the shootout rather than stranding it incomplete
+            # or, worse, recording a tied final.
+            self._shootout()
         if not self.is_complete():
             self.done = False
             return False

@@ -33,6 +33,7 @@ class _NoWheelCombo(QComboBox):
         event.ignore()
 
 from native_ui.dialogs import modal
+from native_ui.user_errors import clean_engine_message, log_and_friendly
 from native_ui.theme import TOKENS, style_text
 
 
@@ -230,20 +231,19 @@ class _RinkAccent(QFrame):
         p.end()
 
 
-def _save_off_ui_thread(save_manager, filename):
-    """Run the initial career save off the UI thread, pumping events
-    so the overlay's spinner/elapsed/indeterminate bar stay alive.
-    The overlay covers the screen and Cancel is disabled during
-    Saving, so nothing else can touch game state meanwhile (the
-    autosave thread already saves this way). Returns save_game's
-    bool; re-raises its exception on this thread."""
+def _run_off_ui_thread(fn):
+    """Run fn() off the UI thread, pumping events so the overlay's
+    spinner/elapsed/indeterminate bar stay alive. Returns fn()'s
+    value; re-raises its exception on this thread. Callers must
+    cover the screen (overlay) so nothing else touches game state
+    meanwhile, and fn must not touch widgets."""
     import threading
     box = {}
 
     def _run():
         try:
-            box["ok"] = bool(save_manager.save_game(filename))
-        except Exception as e:  # surfaced below, same as inline save
+            box["ok"] = fn()
+        except Exception as e:  # surfaced below, same as inline
             box["err"] = e
 
     t = threading.Thread(target=_run, daemon=True)
@@ -253,7 +253,18 @@ def _save_off_ui_thread(save_manager, filename):
         t.join(0.03)
     if "err" in box:
         raise box["err"]
-    return box.get("ok", False)
+    return box.get("ok")
+
+
+def _save_off_ui_thread(save_manager, filename):
+    """Run the initial career save off the UI thread, pumping events
+    so the overlay's spinner/elapsed/indeterminate bar stay alive.
+    The overlay covers the screen and Cancel is disabled during
+    Saving, so nothing else can touch game state meanwhile (the
+    autosave thread already saves this way). Returns save_game's
+    bool; re-raises its exception on this thread."""
+    return bool(_run_off_ui_thread(
+        lambda: save_manager.save_game(filename)))
 
 
 class CareerProgressOverlay(QFrame):
@@ -324,12 +335,11 @@ class CareerProgressOverlay(QFrame):
         style_text(self._elapsed, "faint", 12)
         self._elapsed.setAlignment(Qt.AlignCenter)
         lay.addWidget(self._elapsed)
-        note = QLabel("Building the full league database — usually under a minute. "
-                      "Your career is saved automatically when it opens.")
-        style_text(note, "faint", 12)
-        note.setAlignment(Qt.AlignCenter)
-        note.setWordWrap(True)
-        lay.addWidget(note)
+        self._note = QLabel("")
+        style_text(self._note, "faint", 12)
+        self._note.setAlignment(Qt.AlignCenter)
+        self._note.setWordWrap(True)
+        lay.addWidget(self._note)
         # Cancel lives on the single progress surface (was the
         # modal QProgressDialog's Cancel button).
         self.cancelled = False
@@ -395,8 +405,16 @@ class CareerProgressOverlay(QFrame):
         self._cancel_btn.setText("Cancelling\u2026")
         self._cancel_btn.setEnabled(False)
 
+    _DEFAULT_NOTE = ("Building the full league database — usually "
+                     "under a minute. Your career is saved "
+                     "automatically when it opens.")
+
     def start(self, title="Building your dynasty\u2026",
-              show_cancel=True, team_name=None):
+              show_cancel=True, team_name=None, note=None):
+        # The note must describe THIS job: the load path used to
+        # inherit the new-career text ("Building the full league
+        # database… saved automatically") while loading a save.
+        self._note.setText(self._DEFAULT_NOTE if note is None else note)
         self.cancelled = False
         self._saving = False
         self._cancel_btn.setText("Cancel")
@@ -467,9 +485,24 @@ class CareerProgressOverlay(QFrame):
             value = floor + (ceil - floor) * pct // 100
         return max(self._value, min(99, value))
 
+    def _known_stage(self, stage):
+        return any(str(stage or "").startswith(n)
+                   for n in self._STAGE_SPAN)
+
     def set_progress(self, pct, stage, detail=""):
         self._value = self._overall_value(pct, stage)
-        if str(stage or "").startswith("Saving") and pct is None:
+        stage_s = str(stage or "")
+        if pct is None and stage_s and not stage_s.startswith("Starting") \
+                and not self._known_stage(stage_s):
+            # Single monolithic job with no measurable fraction
+            # (loading a save, applying a universe pack): the bar
+            # used to sit determinate at a frozen 0% for the whole
+            # load -- a stall lie. Claim no percent: indeterminate
+            # bar + elapsed clock (the work runs off the UI thread
+            # so both keep moving).
+            self._bar.setRange(0, 0)
+            self._bar.setFormat(stage_s.rstrip("…") + "…")
+        elif stage_s.startswith("Saving") and pct is None:
             # The save is one monolithic write with no measurable
             # fraction: a determinate bar sat frozen at the 94%
             # stage floor for the whole write (stall lie). Claim
@@ -500,6 +533,14 @@ class CareerProgressOverlay(QFrame):
                 self._cancel_btn.setText("Cancel")
                 self._cancel_btn.setToolTip("")
         cur = str(stage or "")
+        if cur and not cur.startswith("Starting") \
+                and not self._known_stage(cur):
+            # Not a new-career stage: don't pretend "Generating
+            # league database" is the current step of a load.
+            self._checklist.setText("")
+            self._tick()
+            QApplication.processEvents()
+            return
         lines = []
         for st in self.STAGES:
             mark = "\u2713" if self.STAGES.index(st) < self._stage_idx(cur) \
@@ -1469,7 +1510,9 @@ class SetupScreen(BaseScreen):
                 self._save_list.addItem(label)
                 self._save_rows.append(f)
         except Exception as e:
-            err = f"Could not read saves: {e}"
+            err = log_and_friendly(
+                e, "Couldn't read the saves folder",
+                "setup/list-saves").split("\n")[0]
         try:
             self._saves_dir_label.setText(
                 f"Saves folder: {base}" if base else "")
@@ -1534,8 +1577,10 @@ class SetupScreen(BaseScreen):
         try:
             self._load_selected_save_inner(row)
         except Exception as e:
-            self._load_note(f"Load failed: {e}")
-            modal.warning(self, "Load Game", f"Load failed: {e}")
+            msg = log_and_friendly(e, "Couldn't load that save",
+                                   "setup/load")
+            self._load_note(msg.split("\n")[0])
+            modal.warning(self, "Load Game", msg)
 
     def _load_selected_save_inner(self, row=None):
         s = self._selected_save_row(row)
@@ -1568,19 +1613,29 @@ class SetupScreen(BaseScreen):
             self._load_note("Load cancelled.")
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
-        err = ""
+        err_msg = ""
         try:
-            self._progress.start("Loading your career\u2026",
-                                 show_cancel=False)
+            self._progress.start(
+                "Loading your career\u2026", show_cancel=False,
+                note="Reading your save — no percentage is shown "
+                     "because loading is one step with no "
+                     "measurable halfway point. The elapsed clock "
+                     "shows it is still working.")
             self._progress.set_progress(
                 None, "Loading game",
-                "Rebuilding the league from your save \u2014 "
+                f"{name} — rebuilding the league from your save; "
                 "this can take half a minute.")
-            with _suppress_tk_popups():
-                ok = bool(sm.load_game(path))
+            # Off the UI thread (overlay covers the screen, no
+            # cancel): inline, the spinner/elapsed/indeterminate
+            # bar all froze for the whole load and read as a hang.
+            def _load():
+                with _suppress_tk_popups():
+                    return bool(sm.load_game(path))
+            ok = bool(_run_off_ui_thread(_load))
         except Exception as e:
             ok = False
-            err = str(e)
+            err_msg = log_and_friendly(
+                e, f"Couldn't load {name}", "setup/load")
         finally:
             try:
                 self._progress.stop()
@@ -1588,13 +1643,34 @@ class SetupScreen(BaseScreen):
                 pass
             QApplication.restoreOverrideCursor()
         if not ok:
-            detail = f" ({err})" if err else ""
-            self._load_note(f"Load failed: {name}{detail}")
-            modal.warning(self, "Load Game",
-                               "Load failed \u2014 the save may be from an "
-                               f"incompatible version.{detail}")
+            # The engine names the real cause (integrity check,
+            # rollback, advance still running) in _last_load_error;
+            # guessing "incompatible version" misled players and
+            # hid the actionable reason.
+            if not err_msg:
+                err_msg = clean_engine_message(
+                    getattr(sm, "_last_load_error", ""),
+                    f"Couldn't load {name}") or (
+                    f"Couldn't load {name}. The save could not be "
+                    "read — it may be damaged or from a much older "
+                    "version. Try another save; this file was not "
+                    "changed.")
+            self._load_note(err_msg.split("\n")[0])
+            modal.warning(self, "Load Game", err_msg)
             return
         self._load_note(f"Loaded {name}.")
+        # Load warnings used to go to a Tk popup this screen
+        # suppresses, so "some state may be missing" never reached
+        # the player. Surface them in Qt.
+        _warns = [str(w) for w in
+                  (getattr(sm, "_last_load_warnings", None) or [])]
+        if _warns:
+            modal.warning(
+                self, "Loaded with warnings",
+                f"{name} loaded, but some state may be missing:\n"
+                + "\n".join(f"- {w}" for w in _warns[:8])
+                + ("\n… and more (see the app log)."
+                   if len(_warns) > 8 else ""))
         try:
             hook = getattr(self.game, "on_game_loaded", None)
             if callable(hook):
@@ -1634,8 +1710,10 @@ class SetupScreen(BaseScreen):
             self._load_note(f"Deleted {name}.")
             self._refresh_save_list()
         except Exception as e:
-            self._load_note(f"Delete failed: {e}")
-            modal.warning(self, "Delete save", f"Delete failed: {e}")
+            msg = log_and_friendly(e, "Couldn't delete that save",
+                                   "setup/delete-save")
+            self._load_note(msg.split("\n")[0])
+            modal.warning(self, "Delete save", msg)
 
     def _import_save(self):
         from .save import _save_manager, _saves_dir
@@ -1654,7 +1732,8 @@ class SetupScreen(BaseScreen):
             dest = os.path.join(dest_dir, os.path.basename(path))
             shutil.copy2(path, dest)
         except Exception as e:
-            modal.warning(self, "Import Save", f"Import failed: {e}")
+            modal.warning(self, "Import Save", log_and_friendly(
+                e, "Couldn't import that save", "setup/import-save"))
             return
         self._refresh_save_list()
         modal.information(self, "Import Save", "Save imported.")
@@ -1843,11 +1922,13 @@ class SetupScreen(BaseScreen):
                 f"League started — welcome, Commissioner.\n"
                 f"Hosting on {', '.join(self._local_ips())}:{cfg['port']}")
         except OSError as e:
-            modal.warning(self, "Multiplayer",
-                               f"Could not bind port {cfg['port']}: {e}")
+            modal.warning(self, "Multiplayer", log_and_friendly(
+                e, f"Couldn't host on port {cfg['port']}",
+                "setup/mp-host"))
             return
         except Exception as e:
-            modal.warning(self, "Multiplayer", f"Host failed: {e}")
+            modal.warning(self, "Multiplayer", log_and_friendly(
+                e, "Couldn't start hosting", "setup/mp-host"))
             return
         self.main_window.refresh()
         self.main_window.show_screen("hub")
@@ -1869,7 +1950,8 @@ class SetupScreen(BaseScreen):
             self._mp_client = MultiplayerClient(name)
             self._mp_client.connect(ip, port)
         except Exception as e:
-            self._mp_join_status.setText(f"Failed: {e}")
+            self._mp_join_status.setText(log_and_friendly(
+                e, "Couldn't join that game", "setup/mp-join"))
             self._mp_client = None
             return
         self._mp_join_status.setText("Connected — waiting for lobby…")
@@ -1887,7 +1969,8 @@ class SetupScreen(BaseScreen):
             self._mp_join_status.setText(
                 "Team claimed! Waiting for host to start…")
         except Exception as e:
-            self._mp_join_status.setText(f"Claim failed: {e}")
+            self._mp_join_status.setText(log_and_friendly(
+                e, "Couldn't claim that team", "setup/mp-claim"))
 
     def _mp_spectate(self):
         self._mp_join_status.setText(
@@ -1957,7 +2040,8 @@ class SetupScreen(BaseScreen):
             from save_load_system import decode_save_bytes
             data = decode_save_bytes(bytes(save_bytes))
         except Exception as e:
-            self._mp_join_status.setText(f"Sync failed: {e}")
+            self._mp_join_status.setText(log_and_friendly(
+                e, "Couldn't sync with the host", "setup/mp-sync"))
             return
         try:
             from .save import _save_manager
@@ -1982,7 +2066,8 @@ class SetupScreen(BaseScreen):
             except Exception:
                 pass
         except Exception as e:
-            self._mp_join_status.setText(f"Failed: {e}")
+            self._mp_join_status.setText(log_and_friendly(
+                e, "Couldn't join that game", "setup/mp-join"))
             return
         self._mp_join_status.setText("Synced — entering the league…")
         self._stop_mp()
@@ -2019,8 +2104,11 @@ class SetupScreen(BaseScreen):
         import universe_packs as _up
         manifest = pack.get("manifest") or {}
         try:
-            self._progress.start(title="Building your universe…",
-                                 team_name=team_name)
+            self._progress.start(
+                title="Building your universe…", team_name=team_name,
+                note="Applying the universe pack — no percentage is "
+                     "shown because this is one step with no "
+                     "measurable halfway point.")
             self._progress.set_progress(
                 None, "Loading universe pack",
                 f"{manifest.get('name', '')} · {team_name}")
@@ -2048,12 +2136,20 @@ class SetupScreen(BaseScreen):
                     _tname = self.game.user_team.team_name.replace(" ", "_")
                     _save_off_ui_thread(sm, f"{_tname}_career.hm")
             except Exception as e:
-                print(f"[setup] pack initial save failed: {e}")
+                # Was print-only: the career opened unsaved and
+                # vanished on next launch with no explanation.
+                _pack_save_err = log_and_friendly(
+                    e, "Your career started, but its first save "
+                    "failed", "setup/pack-initial-save")
+                modal.warning(
+                    self, "Universe Packs",
+                    _pack_save_err + "\n\nSave manually from the "
+                    "Save screen before you quit, or this career "
+                    "won't be there next launch.")
         except Exception as e:
-            import traceback
-            traceback.print_exc()
-            modal.warning(self, "Universe Packs",
-                          f"Failed to start career in this pack:\n{e}")
+            modal.warning(self, "Universe Packs", log_and_friendly(
+                e, "Couldn't start a career in this pack",
+                "setup/pack-career"))
             return
         finally:
             try:
@@ -2297,7 +2393,11 @@ class SetupScreen(BaseScreen):
                     "show_composite_ratings": False,
                 })
             except Exception as e:
-                print(f"[setup] apply_all_game_settings failed: {e}")
+                # Was print-only: difficulty/cap/injury choices
+                # silently didn't apply.
+                self._settings_apply_err = log_and_friendly(
+                    e, "Some of your setup choices couldn't be "
+                    "applied", "setup/apply-settings")
             self._progress.set_progress(None, "Setting up your team",
                                         str(team))
             QApplication.processEvents()
@@ -2362,18 +2462,30 @@ class SetupScreen(BaseScreen):
                         print(f"[setup] initial career save: "
                               f"{_tname}_career.hm")
                     else:
-                        print("[setup] initial career save FAILED")
+                        self._initial_save_err = clean_engine_message(
+                            getattr(sm, "_last_save_error", ""),
+                            "Your career started, but its first "
+                            "save failed") or (
+                            "Your career started, but its first "
+                            "save failed. Save manually from the "
+                            "Save screen before you quit.")
             except Exception as e:
-                print(f"[setup] initial career save failed: {e}")
+                self._initial_save_err = log_and_friendly(
+                    e, "Your career started, but its first save "
+                    "failed", "setup/initial-save")
         except Exception as e:
-            import traceback
-            traceback.print_exc()
             try:
                 self._progress.stop()
             except Exception:
                 pass
-            modal.warning(self, "New Career",
-                               f"Failed to start career:\n{e}")
+            if getattr(self._progress, "cancelled", False):
+                modal.information(
+                    self, "New Career",
+                    "Career creation cancelled. Nothing was saved.")
+            else:
+                modal.warning(self, "New Career", log_and_friendly(
+                    e, "Couldn't start your career",
+                    "setup/new-career"))
             return False
         finally:
             _install_overlay(None)
@@ -2388,6 +2500,12 @@ class SetupScreen(BaseScreen):
                 self, "New Career",
                 "The selected team was not found after league generation.")
             return False
+        for _attr, _title in (("_settings_apply_err", "New Career"),
+                              ("_initial_save_err", "New Career")):
+            _msg = getattr(self, _attr, "")
+            if _msg:
+                setattr(self, _attr, "")
+                modal.warning(self, _title, _msg)
         _rep = getattr(self, "_ff_report", None) or {}
         if _rep and not _rep.get("reached"):
             modal.warning(

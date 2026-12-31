@@ -1231,6 +1231,10 @@ class GameSaveManager:
         self._restore_warnings = []
         self._last_load_warnings = []
         self._last_load_error = ""
+        # Mirror for saves: the Qt UI reads this instead of
+        # guessing why save_game returned False (disk full vs
+        # advance-running vs permission read very differently).
+        self._last_save_error = ""
         self.load_autosave_settings()
     
     @property
@@ -2995,11 +2999,15 @@ class GameSaveManager:
         out of order, older data replacing newer.
         """
         if self._advance_in_progress_elsewhere():
-            print("Save refused: a day advance is still running; "
-                  "wait for it to finish.")
+            self._last_save_error = (
+                "Save refused: a day advance is still running; "
+                "wait for it to finish, then save again.")
+            print(self._last_save_error)
             return False
         with _SAVE_SERIALIZE_LOCK:
             _ok = self._save_game_impl(filename, compress=compress)
+        if _ok:
+            self._last_save_error = ""
         # Lane B RSS: create_save_data builds a full graph copy;
         # without this the allocator keeps those arenas and RSS
         # ratchets up at every save (~+50-110MB measured at S10).
@@ -3047,6 +3055,7 @@ class GameSaveManager:
                     _tb.print_exc(file=_f)
             except Exception:
                 pass
+            self._last_save_error = f"Failed to save game: {e}"
             print(f"Error saving game: {e}")
             _show_save_error("Save Error", f"Failed to save game: {str(e)}")
             return False
@@ -3054,13 +3063,19 @@ class GameSaveManager:
     def save_enhanced_game(self, filename: str, compress: bool = True, enhanced_data: dict = None, custom_filepath: str = None) -> bool:
         """Save with enhanced metadata (atomic, serialized; see save_game)."""
         if self._advance_in_progress_elsewhere():
-            print("Save refused: a day advance is still running.")
+            self._last_save_error = (
+                "Save refused: a day advance is still running; "
+                "wait for it to finish, then save again.")
+            print(self._last_save_error)
             return False
         with _SAVE_SERIALIZE_LOCK:
-            return self._save_enhanced_game_impl(
+            _ok = self._save_enhanced_game_impl(
                 filename, compress=compress,
                 enhanced_data=enhanced_data,
                 custom_filepath=custom_filepath)
+        if _ok:
+            self._last_save_error = ""
+        return _ok
 
     def _save_enhanced_game_impl(self, filename: str, compress: bool = True, enhanced_data: dict = None, custom_filepath: str = None) -> bool:
         try:
@@ -3091,6 +3106,7 @@ class GameSaveManager:
             return True
             
         except Exception as e:
+            self._last_save_error = f"Failed to save game: {e}"
             print(f"Error saving enhanced game: {e}")
             _show_save_error("Save Error", f"Failed to save game: {str(e)}")
             return False

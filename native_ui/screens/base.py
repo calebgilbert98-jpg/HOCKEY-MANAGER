@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QCheckBox, QRadioButton, QSpinBox,
                                QDoubleSpinBox, QSlider, QTabWidget,
                                QTextEdit, QPlainTextEdit,
-                               QStyledItemDelegate)
+                               QStyledItemDelegate, QSizePolicy)
 from PySide6.QtCore import Qt, QRect, QSize, QPoint
 from PySide6.QtWidgets import QLayout
 from native_ui.theme import (TOKENS, style_text, TYPE, SPACE,
@@ -254,6 +254,127 @@ def make_button(text, kind="secondary", tooltip=""):
     if tooltip:
         btn.setToolTip(tooltip)
     return btn
+
+
+class _EmptyStateRing(QLabel):
+    """Icon ring with a hard size hint: stylesheet polish resets
+    min/max size on plain QLabels, squeezing the ring to emoji
+    text width inside hub panels (film-verified)."""
+
+    def __init__(self, icon, size):
+        super().__init__(str(icon or "🏒"))
+        self._ring_size = int(size)
+
+    def sizeHint(self):
+        return QSize(self._ring_size, self._ring_size)
+
+    def minimumSizeHint(self):
+        return QSize(self._ring_size, self._ring_size)
+
+
+def designed_empty_state(icon="🏒", title="", body="", actions=(),
+                         compact=False):
+    """Designed empty state: icon ring, headline, honest body copy and
+    a next-action button -- never a lone grey line in a blank box
+    (polish lane 3). Navy/gold house style; ``actions`` is a sequence
+    of (label, callable) pairs, first one styled primary. Pure UI:
+    callers pass navigation callbacks, no game state is touched."""
+    card = QFrame()
+    card.setObjectName("designed-empty-state")
+    card.setAccessibleName(str(title or "Nothing here yet"))
+    card.setStyleSheet(
+        "QFrame#designed-empty-state {"
+        " background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
+        f" stop:0 {TOKENS['panel_alt']}, stop:1 {TOKENS['panel']});"
+        f" border: 1px solid {TOKENS['border_strong']};"
+        f" border-left: 3px solid {TOKENS['gold']};"
+        " border-radius: 8px; }")
+    acts = [(str(lbl), fn) for lbl, fn in (actions or ())
+            if lbl and callable(fn)]
+
+    def _ring(size):
+        ring = _EmptyStateRing(icon, size)
+        ring.setAlignment(Qt.AlignCenter)
+        # Stylesheet first: polish resets min/max size from the
+        # stylesheet box, clobbering an earlier setFixedSize and
+        # squeezing the ring to emoji-text width in hub panels.
+        ring.setStyleSheet(
+            f"background: {TOKENS['surface']};"
+            f" border: 2px solid {TOKENS['gold']};"
+            f" border-radius: {size // 2}px;"
+            f" font-size: {max(15, size * 2 // 5)}px;")
+        ring.setFixedSize(size, size)
+        ring.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        return ring
+
+    def _head(align):
+        head = QLabel(str(title))
+        head.setObjectName("designed-empty-title")
+        head.setAlignment(align)
+        head.setWordWrap(True)
+        head.setMinimumWidth(0)
+        style_text(head, "text_strong", 13.5 if compact else 16,
+                   "bold", extra="background: transparent;")
+        return head
+
+    def _body(align):
+        sub = QLabel(str(body))
+        sub.setObjectName("designed-empty-body")
+        sub.setAlignment(align)
+        sub.setWordWrap(True)
+        sub.setMinimumWidth(0)
+        style_text(sub, "muted", 11.5 if compact else 12, None,
+                   extra="background: transparent;")
+        return sub
+
+    def _buttons(centre):
+        brow = QHBoxLayout()
+        brow.setSpacing(8)
+        if centre:
+            brow.addStretch()
+        for i, (lbl, fn) in enumerate(acts):
+            btn = make_button(lbl, "primary" if i == 0 else "secondary")
+            btn.setProperty("empty_state_action", True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, f=fn: f())
+            brow.addWidget(btn)
+        if centre:
+            brow.addStretch()
+        return brow
+
+    if compact:
+        # Horizontal: icon ring left, headline/body/action right.
+        # Hub panels are short; a stacked card inflated every
+        # empty widget's minimum height and broke one-screen fit.
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(10)
+        lay.addWidget(_ring(40), 0, Qt.AlignVCenter)
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        col.addStretch()
+        if title:
+            col.addWidget(_head(Qt.AlignLeft))
+        if body:
+            col.addWidget(_body(Qt.AlignLeft))
+        if acts:
+            col.addLayout(_buttons(centre=False))
+        col.addStretch()
+        lay.addLayout(col, 1)
+        return card
+    lay = QVBoxLayout(card)
+    lay.setContentsMargins(16, 18, 16, 18)
+    lay.setSpacing(6)
+    lay.addStretch()
+    lay.addWidget(_ring(56), 0, Qt.AlignCenter)
+    if title:
+        lay.addWidget(_head(Qt.AlignCenter))
+    if body:
+        lay.addWidget(_body(Qt.AlignCenter))
+    if acts:
+        lay.addLayout(_buttons(centre=True))
+    lay.addStretch()
+    return card
 
 
 def make_home_button(screen):
@@ -594,6 +715,13 @@ def team_accent(game):
 # get the same people-rows. These are roster.py's pill/avatar/status
 # language lifted into base so every screen renders players identically
 # instead of copying hex per screen.
+# Archetype chip: bold white on slate. Caleb 2026-12-29/30: rating
+# language is red/white/green/gold, NO light blue -- the old
+# #164e7e/#bfe3ff archetype pill read as a rating tier and drowned
+# the pos pill beside it. One constant so roster/camp/draft/people
+# rows cannot drift apart again.
+ARCHETYPE_PILL = ("#334155", "#ffffff")
+
 POS_PILL = {
     "C": ("#164e7e", "#bfe3ff"), "LW": ("#14532d", "#bbf7d0"),
     "RW": ("#4c1d95", "#ddd6fe"), "LD": ("#713f12", "#fde68a"),
@@ -947,7 +1075,7 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
         ml=QLabel(meta); style_text(ml,"muted",11,600); top.addWidget(ml)
     top.addStretch(1); info.addLayout(top)
     chips=QHBoxLayout(); chips.setSpacing(5)
-    chip_specs=[(d.get("archetype"),"#164e7e","#bfe3ff"),(d.get("personality"),"#4c1d95","#ddd6fe"),
+    chip_specs=[(d.get("archetype"),ARCHETYPE_PILL[0],ARCHETYPE_PILL[1]),(d.get("personality"),"#4c1d95","#ddd6fe"),
                 ((f"wants {d['ambition']}" if d.get("ambition") else ""),"#713f12","#fde68a"),
                 (d.get("junior_league") if not d.get("former_team") else "","#14532d","#bbf7d0")]
     for text,bg,fg in chip_specs:
@@ -1151,7 +1279,7 @@ def fill_people_table(table, rows):
                      "ROLE", "TYPE"):
                 it = table.item(r, c)
                 if it is not None and it.text() and it.text() != "—":
-                    bg, fg = {"ARCHETYPE": ("#164e7e", "#bfe3ff"),
+                    bg, fg = {"ARCHETYPE": ARCHETYPE_PILL,
                               "PERSONALITY": ("#4c1d95", "#ddd6fe"),
                               }.get(h, ("#263449", "#c7d0e0"))
                     it.setData(Qt.UserRole + 2, bg)
@@ -1369,7 +1497,7 @@ def people_panel(title, entries, accent=TOKENS["accent"], team_colours=None,
                                   on_click=on_click, show_pot=False)
         # archetype + badge appended into the row layout
         rl = row_w.layout()
-        arch = QLabel(archetype_label(player)); style_text(arch, "muted_blue", 11, 700)
+        arch = QLabel(archetype_label(player)); style_text(arch, "gold", 11, 800)
         rl.insertWidget(rl.count() - 3, arch)
         if badge:
             rl.addWidget(pill_label(str(badge), TOKENS["surface_alt"], TOKENS["muted_blue"]))
@@ -1392,7 +1520,11 @@ def bar_panel(title, rows, accent=TOKENS["accent"]):
         track.setStyleSheet(f"background:{TOKENS['surface_alt']}; border-radius:5px;")
         fill = QFrame(track); fill.setFixedHeight(10)
         frac = max(0.0, min(1.0, float(value) / float(vmax))) if vmax else 0.0
-        fill.setStyleSheet(f"background:{TOKENS['accent']}; border-radius:5px;")
+        # Ramp by share (red/white/green/gold, no light-blue bar):
+        # identical blue bars read as decoration, not data.
+        _bc = ("#e8b34b" if frac >= 0.92 else "#22c55e" if frac >= 0.78
+               else "#f1f5f9" if frac >= 0.55 else "#ef4444")
+        fill.setStyleSheet(f"background:{_bc}; border-radius:5px;")
         # width set on resize via stretch trick: use layout proportions
         th = QHBoxLayout(track); th.setContentsMargins(0, 0, 0, 0); th.setSpacing(0)
         th.addWidget(fill, max(1, int(frac * 100))); th.addStretch(max(1, int((1 - frac) * 100)))
@@ -1788,15 +1920,17 @@ def empty_state_panels(game, note="", _data=None, context="", title="",
                            i // 3, i % 3)
         for c in range(3):
             grid.setColumnStretch(c, 1)
-        for r in range((len(spec) + 2) // 3):
-            grid.setRowStretch(r, 1)
-        lay.addLayout(grid, 1)
+        # Panels hug their rows: stretching rows turned 1-line
+        # empty panels into giant void cards (analytics/history
+        # film). Slack goes below the grid, not inside the cards.
+        lay.addLayout(grid)
     else:
         row = QHBoxLayout()
         row.setSpacing(8)
         for panel_title, rows in spec:
             row.addWidget(make_panel(panel_title, rows, accent), 1)
-        lay.addLayout(row, 1)
+        lay.addLayout(row)
+    lay.addStretch(1)
     return wrap
 
 

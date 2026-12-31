@@ -91,7 +91,7 @@ class SystemsConditionScreen(BaseScreen):
                 bits.append((tier, n, self._TIER_TONES[tier]))
         crow = QHBoxLayout()
         _tier_pill = {"FRESH": ("#14532d", "#bbf7d0"),
-                      "GOOD": ("#164e7e", "#bfe3ff"),
+                      "GOOD": ("#263449", "#f1f5f9"),
                       "WORN": ("#713f12", "#fde68a"),
                       "GASSED": ("#7f1d1d", "#fecaca")}
         for tier, n, tone in bits:
@@ -117,17 +117,12 @@ class SystemsConditionScreen(BaseScreen):
             "pool. Injury risk = engine multiplier right now "
             "(1.00 = fresh)."))
 
-        # P8 clipping film: 734px of columns in a 1600px window --
-        # table hugged the left 40% and names truncated. Wider
-        # PLAYER column + a real minimum width; _fit_tables then
-        # distributes the remaining slack.
         table = make_table(
             ["PLAYER", "POS", "COND", "TIER", "ENERGY", "RISK", "LAST TOI"],
-            [420, 72, 96, 140, 110, 96, 120], sortable=False)
-        table.setMinimumWidth(1054)
+            [248, 56, 72, 110, 84, 72, 92], sortable=False)
         from PySide6.QtCore import Qt as _Qt
         _tier_pill = {"FRESH": ("#14532d", "#bbf7d0"),
-                      "GOOD": ("#164e7e", "#bfe3ff"),
+                      "GOOD": ("#263449", "#f1f5f9"),
                       "WORN": ("#713f12", "#fde68a"),
                       "GASSED": ("#7f1d1d", "#fecaca")}
         try:

@@ -12,7 +12,10 @@ Run these locally on the `native-ui` branch before `git push`:
       `collect_submodules('native_ui.widgets')` — **this is what broke v0.26.25–27**
       (PyInstaller can't see dynamic `__import__` calls; without this, the exe
       ships with zero screens and the setup wizard never appears)
-- [ ] `VERSION` file bumped (e.g. `0.26.28`)
+- [ ] `VERSION`, `native_ui/VERSION`, `packaging/version_info.txt`,
+      `packaging/installer.iss`, `installer.nsi`, README and the
+      CHANGELOG top entry all agree (grep the old version string
+      in user-facing files; historical closure/audit docs keep theirs)
 - [ ] No `git add -A` used; `ARTIFACT_TARGET.jpg`, `PORT_GAP_AUDIT_2026-10-06.md`,
       and `telemetry/games.jsonl` are NOT staged
 - [ ] Quick smoke: `python3 validate_release.py --smoke-only` passes
@@ -24,7 +27,7 @@ validation passes.** Run:
 
 ```bash
 cd ~/workspace/hockey-manager
-python3 validate_release.py native-v0.26.28
+python3 validate_release.py native-v<VERSION>
 ```
 
 This checks, in order:
@@ -42,7 +45,7 @@ Exit code 0 = safe to announce. Non-zero = do NOT send the link; fix and rebuild
 To reuse a downloaded zip (faster re-runs):
 
 ```bash
-python3 validate_release.py native-v0.26.28 --skip-download
+python3 validate_release.py native-v<VERSION> --skip-download
 ```
 
 ## Common failure modes

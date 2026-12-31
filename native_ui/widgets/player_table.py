@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QMenu
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont
 
-from native_ui.screens.base import (SortItem, POS_PILL, ovr_pill,
+from native_ui.screens.base import (SortItem, POS_PILL, ARCHETYPE_PILL, ovr_pill,
                                     avatar_icon, apply_table_layout,
                                     player_pos, PillDelegate as _PillDelegate, pot_text,
                                     morale_text, health_text, form_text)
@@ -160,8 +160,8 @@ class PlayerTable(QTableWidget):
                 item.setData(Qt.UserRole + 3, fg)
                 item.setTextAlignment(Qt.AlignCenter)
             elif key == "archetype":
-                item.setData(Qt.UserRole + 2, TOKENS["panel_alt"])
-                item.setData(Qt.UserRole + 3, TOKENS["accent_light"])
+                item.setData(Qt.UserRole + 2, ARCHETYPE_PILL[0])
+                item.setData(Qt.UserRole + 3, ARCHETYPE_PILL[1])
                 item.setToolTip(f"Archetype: {vals[key]} — how he plays")
                 f = QFont(); f.setBold(True); f.setPixelSize(13)
                 item.setFont(f)

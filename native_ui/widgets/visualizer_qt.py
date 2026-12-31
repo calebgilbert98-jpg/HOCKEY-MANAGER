@@ -289,6 +289,96 @@ def authoritative_ring_pid(snapshot):
     return str(pid) if str(pid) in positions or pid in positions else None
 
 
+# --- Polish lane 4: goalie-token / empty-net presentation helpers ---
+# Display-only and Qt-free (unit-tested).  The spatial snapshot never
+# carries goalie_pulled_* flags and feed() drops them, so net-empty is
+# DERIVED here from on-ice membership + id_meta -- no sim/snapshot
+# contract change, zero sim outcome change.
+GOALIE_TOKEN_R = 3.1
+SKATER_TOKEN_R = 2.45
+
+
+def token_radius(goalie):
+    """Token disc radius (ft) for a goalie / skater."""
+    return GOALIE_TOKEN_R if goalie else SKATER_TOKEN_R
+
+
+def _side_net_empty(side, positions, on_ice_ids, id_meta):
+    meta = id_meta or {}
+    pos_ids = {str(p) for p in (positions or {})}
+    if on_ice_ids:
+        ids = [str(i) for i in on_ice_ids if str(i) in pos_ids]
+    else:
+        ids = [p for p in pos_ids
+               if (meta.get(p) or {}).get("team") == side]
+    # A goalie token anywhere on the ice for this side = net occupied,
+    # even if the on-ice list lags the positions.
+    for p in pos_ids:
+        m = meta.get(p) or {}
+        if m.get("team") == side and m.get("goalie"):
+            return False
+    # Need a real unit of KNOWN skaters: partial/transient membership
+    # or unknown meta (an unidentified token could be the goalie)
+    # must never flash EN.
+    if len(ids) < 4:
+        return False
+    for p in ids:
+        m = meta.get(p)
+        if not m or m.get("team") != side or m.get("goalie"):
+            return False
+    return True
+
+
+def derive_net_empty(positions, on_ice_home, on_ice_away, id_meta):
+    """(home_empty, away_empty) from membership + id_meta only.
+
+    True for a side with >=4 known skaters on the ice and no goalie
+    token in positions (pulled goalie / delayed-penalty extra man).
+    Meta-missing or partial snapshots return False, never a guess.
+    """
+    return (_side_net_empty(0, positions, on_ice_home, id_meta),
+            _side_net_empty(1, positions, on_ice_away, id_meta))
+
+
+def strength_pill_text(home_skaters, away_skaters, home_abbr,
+                       away_abbr, en_home=False, en_away=False):
+    """Scorebug strength pill.  EN takes precedence over PP (a pulled
+    goalie makes it 6v5, so the old PP-first elif hid EN forever);
+    the skater count rides along so 6v5/6v4 still reads."""
+    hs, aws = int(home_skaters or 0), int(away_skaters or 0)
+    ha, aa = home_abbr or "HOM", away_abbr or "AWY"
+    if en_home and en_away:
+        return f"EN {ha}+{aa} nets empty · {hs}v{aws}"
+    if en_home:
+        return f"EN {ha} net empty · {hs}v{aws}"
+    if en_away:
+        return f"EN {aa} net empty · {aws}v{hs}"
+    if hs <= 0 or aws <= 0 or (hs, aws) == (5, 5):
+        return ""
+    if hs > aws:
+        return f"PP {ha} {hs}v{aws}"
+    if aws > hs:
+        return f"PP {aa} {aws}v{hs}"
+    return f"{hs}v{aws}"
+
+
+def separation_distance(radius_i, radius_j, corner=False):
+    """Wanted centre distance in the readability pass: the pair's
+    actual radii sum + a small gap (goalie+skater 3.1+2.45+0.35=5.9,
+    vs the old flat 4.9 that overlapped goalies by construction).
+    Corner piles keep their wider 5.7 floor."""
+    want = float(radius_i) + float(radius_j) + 0.35
+    return max(5.7, want) if corner else want
+
+
+def bob_amplitude(goalie, wall_speed):
+    """Stride-bob sway amplitude (ft).  Goalies never bob -- a
+    shuffling/pulling goalie swaying like a skater read wrong."""
+    if goalie:
+        return 0.0
+    return min(0.55, max(0.0, float(wall_speed or 0.0)) * 0.02)
+
+
 class PhysicsVisualizer:
     """Live/replay physics presentation for one game."""
 

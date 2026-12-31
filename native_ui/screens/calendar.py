@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, Signal
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, designed_empty_state
 from native_ui.theme import TOKENS, style_text
 from .schedule import _game_played_state, _results_by_date
 from native_ui.safe import safe_call
@@ -182,9 +182,12 @@ class _DayDetailDialog(QDialog):
         scroll.setWidget(games_widget)
 
         if not games:
-            self._empty_label = QLabel("No games scheduled")
-            self._empty_label.setAlignment(Qt.AlignCenter)
-            style_text(self._empty_label, "faint", 14)
+            self._empty_label = designed_empty_state(
+                "📅", "No games scheduled",
+                "A quiet day on the calendar — use it for "
+                "practice, lines or a look at the trade block "
+                "before the next puck drop.",
+                compact=True)
             games_layout.addWidget(self._empty_label)
         else:
             for g in games:

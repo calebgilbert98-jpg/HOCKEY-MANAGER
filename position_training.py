@@ -244,6 +244,28 @@ PK_SLOTS = tuple(
 ALL_SLOTS = ES_SLOTS + PP_SLOTS + PK_SLOTS
 
 
+# Precompiled slot-spelling patterns (lane7 perf): slot_position /
+# _nested_slot / _sim_flat_key ran re.match with a literal pattern on
+# every call -- 95.5M re.match calls in a 10-day regular-season
+# profile, ~50% of day-advance CPU via canonical_lineup_slots.
+_RE_SLOT_ST_F = re.compile(r"^(?:PP|PK)\d+_(?:F_)?(LW|C|RW)$")
+_RE_SLOT_ST_GENERIC_F = re.compile(r"^(?:PP|PK)\d+_F\d+$")
+_RE_SLOT_ST_D = re.compile(r"^(?:PP|PK)\d+_D(?:(\d+)|_([LR]))$")
+_RE_SLOT_FLAT_F = re.compile(r"^F\d+_(LW|C|RW)$")
+_RE_SLOT_FLAT_D = re.compile(r"^D\d+_([LR])$")
+_RE_SLOT_ES_F = re.compile(r"^(LW|C|RW)\d+$")
+_RE_SLOT_ES_D = re.compile(r"^D(\d+)$")
+_RE_SLOT_G = re.compile(r"^G\d+$")
+_RE_NESTED_F = re.compile(r"^(LW|C|RW)(\d)$")
+_RE_NESTED_D = re.compile(r"^D(\d)$")
+_RE_NESTED_G = re.compile(r"^G(\d)$")
+_RE_NESTED_ST = re.compile(r"^(PP|PK)(\d)_(.+)$")
+_RE_FLAT_F = re.compile(r"^(LW|C|RW)(\d)$")
+_RE_FLAT_D = re.compile(r"^D(\d)$")
+_RE_FLAT_PP_F = re.compile(r"^(PP\d)_(LW|C|RW)$")
+_RE_FLAT_ST_D = re.compile(r"^((?:PP|PK)\d)_D(\d)$")
+
+
 def slot_position(slot_id):
     """Position key for any slot spelling, or None if unrecognized.
 
@@ -251,30 +273,30 @@ def slot_position(slot_id):
     -> 'LD' (odd = left side), 'D4'/'PP1_D2' -> 'RD'; 'PK1_F1' -> 'F'
     (generic forward); 'G1' -> 'G'."""
     s = str(slot_id or "").strip().upper()
-    m = re.match(r"^(?:PP|PK)\d+_(?:F_)?(LW|C|RW)$", s)
+    m = _RE_SLOT_ST_F.match(s)
     if m:
         return m.group(1)
-    m = re.match(r"^(?:PP|PK)\d+_F\d+$", s)
+    m = _RE_SLOT_ST_GENERIC_F.match(s)
     if m:
         return "F"
-    m = re.match(r"^(?:PP|PK)\d+_D(?:(\d+)|_([LR]))$", s)
+    m = _RE_SLOT_ST_D.match(s)
     if m:
         if m.group(2):
             return "LD" if m.group(2) == "L" else "RD"
         return "LD" if int(m.group(1)) % 2 else "RD"
-    m = re.match(r"^F\d+_(LW|C|RW)$", s)
+    m = _RE_SLOT_FLAT_F.match(s)
     if m:
         return m.group(1)
-    m = re.match(r"^D\d+_([LR])$", s)
+    m = _RE_SLOT_FLAT_D.match(s)
     if m:
         return "LD" if m.group(1) == "L" else "RD"
-    m = re.match(r"^(LW|C|RW)\d+$", s)
+    m = _RE_SLOT_ES_F.match(s)
     if m:
         return m.group(1)
-    m = re.match(r"^D(\d+)$", s)
+    m = _RE_SLOT_ES_D.match(s)
     if m:
         return "LD" if int(m.group(1)) % 2 else "RD"
-    if re.match(r"^G\d+$", s):
+    if _RE_SLOT_G.match(s):
         return "G"
     if s in ("LW", "C", "RW", "LD", "RD", "D", "F", "G"):
         return s
@@ -283,23 +305,30 @@ def slot_position(slot_id):
 
 def _nested_slot(lineup, slot):
     """Player for a canonical slot from the nested spelling, or None."""
+    # Fast path (lane7 perf): canonical slots resolve through the
+    # static _SLOT_PLAN table -- no regex. Non-canonical spellings
+    # keep the original regex path below, byte-for-byte semantics.
+    if isinstance(slot, str):
+        entry = _SLOT_PLAN.get(slot)
+        if entry is not None:
+            return _nested_from_plan(lineup, entry[2])
     try:
-        m = re.match(r"^(LW|C|RW)(\d)$", slot)
+        m = _RE_NESTED_F.match(slot)
         if m:
             rows = lineup.get("Forwards") or lineup.get("forwards") or []
             row = rows[int(m.group(2)) - 1]
             return row[("LW", "C", "RW").index(m.group(1))]
-        m = re.match(r"^D(\d)$", slot)
+        m = _RE_NESTED_D.match(slot)
         if m:
             rows = (lineup.get("Defense") or lineup.get("Defence")
                     or lineup.get("defense") or [])
             n = int(m.group(1))
             return rows[(n - 1) // 2][(n - 1) % 2]
-        m = re.match(r"^G(\d)$", slot)
+        m = _RE_NESTED_G.match(slot)
         if m:
             rows = lineup.get("Goalies") or lineup.get("goalies") or []
             return rows[int(m.group(1)) - 1]
-        m = re.match(r"^(PP|PK)(\d)_(.+)$", slot)
+        m = _RE_NESTED_ST.match(slot)
         if m:
             unit = lineup.get(m.group(1) + m.group(2))
             if not isinstance(unit, dict):
@@ -320,20 +349,116 @@ def _nested_slot(lineup, slot):
 
 def _sim_flat_key(slot):
     """Sim-flat spelling of a canonical slot (None if identical)."""
-    m = re.match(r"^(LW|C|RW)(\d)$", slot)
+    if isinstance(slot, str):
+        entry = _SLOT_PLAN.get(slot)
+        if entry is not None:
+            return entry[0]
+    m = _RE_FLAT_F.match(slot)
     if m:
         return f"F{m.group(2)}_{m.group(1)}"
-    m = re.match(r"^D(\d)$", slot)
+    m = _RE_FLAT_D.match(slot)
     if m:
         n = int(m.group(1))
         return f"D{(n + 1) // 2}_{'L' if n % 2 else 'R'}"
-    m = re.match(r"^(PP\d)_(LW|C|RW)$", slot)
+    m = _RE_FLAT_PP_F.match(slot)
     if m:
         return f"{m.group(1)}_F_{m.group(2)}"
-    m = re.match(r"^((?:PP|PK)\d)_D(\d)$", slot)
+    m = _RE_FLAT_ST_D.match(slot)
     if m:
         return f"{m.group(1)}_D_{'L' if int(m.group(2)) % 2 else 'R'}"
     return None
+
+
+def _nested_plan_for(slot):
+    """Static nested-lookup descriptor for a canonical slot.
+
+    Derived with the same regexes _nested_slot's fallback uses, so
+    the table cannot disagree with the regex path for ALL_SLOTS.
+    ('F', row, col) / ('D', pair, side) / ('G', idx) /
+    ('ST', unit_key, 'F'|'D', idx)."""
+    m = _RE_NESTED_F.match(slot)
+    if m:
+        return ("F", int(m.group(2)) - 1,
+                ("LW", "C", "RW").index(m.group(1)))
+    m = _RE_NESTED_D.match(slot)
+    if m:
+        n = int(m.group(1))
+        return ("D", (n - 1) // 2, (n - 1) % 2)
+    m = _RE_NESTED_G.match(slot)
+    if m:
+        return ("G", int(m.group(1)) - 1)
+    m = _RE_NESTED_ST.match(slot)
+    if m:
+        tail = m.group(3)
+        if tail in ("LW", "C", "RW"):
+            return ("ST", m.group(1) + m.group(2), "F",
+                    ("LW", "C", "RW").index(tail))
+        if tail.startswith("F"):
+            return ("ST", m.group(1) + m.group(2), "F",
+                    int(tail[1:]) - 1)
+        return ("ST", m.group(1) + m.group(2), "D", int(tail[1:]) - 1)
+    return None
+
+
+def _nested_from_plan(lineup, plan):
+    """_nested_slot via a static plan; same reads, same
+    exception-to-None contract as the regex path."""
+    try:
+        kind = plan[0]
+        if kind == "F":
+            rows = lineup.get("Forwards") or lineup.get("forwards") or []
+            return rows[plan[1]][plan[2]]
+        if kind == "D":
+            rows = (lineup.get("Defense") or lineup.get("Defence")
+                    or lineup.get("defense") or [])
+            return rows[plan[1]][plan[2]]
+        if kind == "G":
+            rows = lineup.get("Goalies") or lineup.get("goalies") or []
+            return rows[plan[1]]
+        unit = lineup.get(plan[1])
+        if not isinstance(unit, dict):
+            return None
+        fw = unit.get("Forwards") or []
+        df = unit.get("Defense") or unit.get("Defence") or []
+        return fw[plan[3]] if plan[2] == "F" else df[plan[3]]
+    except Exception:
+        return None
+
+
+# Static per-slot plan (lane7 perf): slot -> (sim_flat_key, is_st,
+# nested_plan). Built once at import from the regex definitions
+# above; canonical_lineup_slots previously re-derived the flat key
+# and nested lookup with up to 8 re.match calls per slot per call
+# (38 slots x ~474k calls in 10 sim days). _SLOT_PLAN is referenced
+# by _nested_slot/_sim_flat_key fast paths defined above it -- they
+# only run after module load completes.
+_SLOT_PLAN = {}
+for _slot in ALL_SLOTS:
+    _flat = None
+    _m = _RE_FLAT_F.match(_slot)
+    if _m:
+        _flat = f"F{_m.group(2)}_{_m.group(1)}"
+    else:
+        _m = _RE_FLAT_D.match(_slot)
+        if _m:
+            _n = int(_m.group(1))
+            _flat = f"D{(_n + 1) // 2}_{'L' if _n % 2 else 'R'}"
+        else:
+            _m = _RE_FLAT_PP_F.match(_slot)
+            if _m:
+                _flat = f"{_m.group(1)}_F_{_m.group(2)}"
+            else:
+                _m = _RE_FLAT_ST_D.match(_slot)
+                if _m:
+                    _flat = (f"{_m.group(1)}_D_"
+                             f"{'L' if int(_m.group(2)) % 2 else 'R'}")
+    _SLOT_PLAN[_slot] = (_flat, _slot.startswith(("PP", "PK")),
+                         _nested_plan_for(_slot))
+_SLOT_PLAN_ITEMS = tuple(
+    (slot, _SLOT_PLAN[slot][0], _SLOT_PLAN[slot][1],
+     _SLOT_PLAN[slot][2]) for slot in ALL_SLOTS)
+ALL_SLOTS_SET = frozenset(ALL_SLOTS)
+del _slot, _flat, _m, _n
 
 
 def canonical_lineup_slots(lineup):
@@ -341,21 +466,21 @@ def canonical_lineup_slots(lineup):
     if not isinstance(lineup, dict) or not lineup:
         return {}
     out = {}
-    for slot in ALL_SLOTS:
+    get = lineup.get
+    for slot, flat, is_st, plan in _SLOT_PLAN_ITEMS:
         player = None
-        flat = _sim_flat_key(slot)
-        if slot.startswith(("PP", "PK")):
+        if is_st:
             # GameSim dressed the nested ST unit; editor flat keys
             # (native + sim) agree with each other when nested absent.
-            candidates = (_nested_slot(lineup, slot),
-                          lineup.get(flat) if flat else None,
-                          lineup.get(slot))
+            candidates = (_nested_from_plan(lineup, plan),
+                          get(flat) if flat else None,
+                          get(slot))
         else:
             # Engines dressed sim-flat first, nested second; the
             # native editor keys are display/load-back spelling.
-            candidates = (lineup.get(flat) if flat else None,
-                          _nested_slot(lineup, slot),
-                          lineup.get(slot))
+            candidates = (get(flat) if flat else None,
+                          _nested_from_plan(lineup, plan),
+                          get(slot))
         for cand in candidates:
             if cand is not None:
                 player = cand
@@ -363,6 +488,34 @@ def canonical_lineup_slots(lineup):
         if player is not None:
             out[slot] = player
     return out
+
+
+def canonical_slot_player(lineup, slot):
+    """Player at one canonical slot, or None.
+
+    Exactly ``canonical_lineup_slots(lineup).get(slot)`` -- same
+    spelling precedence, same candidate evaluation order -- without
+    resolving the other 37 slots. The sim's _lineup_player read one
+    slot per call and paid the full 38-slot rebuild (~369k calls in
+    10 sim days). Non-canonical slots fall back to the full map."""
+    if not isinstance(lineup, dict) or not lineup:
+        return None
+    entry = _SLOT_PLAN.get(slot) if isinstance(slot, str) else None
+    if entry is None:
+        return canonical_lineup_slots(lineup).get(slot)
+    flat, is_st, plan = entry
+    if is_st:
+        candidates = (_nested_from_plan(lineup, plan),
+                      lineup.get(flat) if flat else None,
+                      lineup.get(slot))
+    else:
+        candidates = (lineup.get(flat) if flat else None,
+                      _nested_from_plan(lineup, plan),
+                      lineup.get(slot))
+    for cand in candidates:
+        if cand is not None:
+            return cand
+    return None
 
 
 def _same_player(a, b):

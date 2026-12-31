@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, make_tiles, make_section_header
+from .base import (BaseScreen, clear_layout, make_tiles,
+                   make_section_header, soul_hero, team_accent)
 from .depth_common import (history_of, all_players, pos_label, make_table,
                            fill_table, user_team_of)
 
@@ -57,6 +58,9 @@ class AlmanacScreen(BaseScreen):
     title = "Almanac"
 
     def _build_body(self):
+        self._hero = QVBoxLayout()
+        self._hero.setContentsMargins(0, 0, 0, 0)
+        self._layout.addLayout(self._hero)
         self._tabs = QTabWidget()
         self._tabs.setToolTip(
             "Season pages, champions roll, franchise record book and "
@@ -503,6 +507,21 @@ class AlmanacScreen(BaseScreen):
             if idx >= 0:
                 self.records_team.setCurrentIndex(idx)
         self.records_team.blockSignals(False)
+        clear_layout(self._hero)
+        _latest = seasons[0] if seasons else {}
+        _hof = list(getattr(hist, "hall_of_fame", None) or []) \
+            if hist else []
+        self._hero.addWidget(soul_hero(
+            "Almanac — the permanent record",
+            "Every completed season, champion, award and franchise "
+            "record in this career. The current season joins when "
+            "the Cup is decided; the Record Book and Career tabs "
+            "already have data today.",
+            [("Seasons archived", len(seasons)),
+             ("Latest champion", _latest.get("champion") or "—"),
+             ("Record-book franchises", len(names)),
+             ("Hall of Fame", len(_hof))],
+            team_accent(self.game)))
         self._load_season()
         self._load_roll()
         self._load_records()

@@ -34,7 +34,7 @@ SEVERITY = {
     "warn": ("#713f12", "#fde68a"),
     "bad": ("#7f1d1d", "#fecaca"),
     "gold": ("#e8b34b", "#1a1205"),
-    "info": ("#164e7e", "#bfe3ff"),
+    "info": ("#263449", "#f1f5f9"),  # white/neutral, no light blue
     "violet": ("#4c1d95", "#ddd6fe"),
     "neutral": ("#263449", "#c7d0e0"),
 }
@@ -231,11 +231,8 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
             label.setText(f"{r.get('label', '')}  "
                           f"<span style='color:{TOKENS['muted2']}'>"
                           f"{_html.escape(str(r['sub']))}</span>")
-        # Fixed label column: variable name lengths made bar starts
-        # ragged (Shortlist prospects film).
-        label.setMinimumWidth(230 if player else
-                              0 if (r.get("pos") or r.get("team"))
-                              else 110)
+        label.setMinimumWidth(0 if (player or r.get("pos")
+                                    or r.get("team")) else 110)
         h.addWidget(label)
         vmax = float(r.get("max") or 0)
         frac = (max(0.0, min(1.0, float(r.get("value") or 0) / vmax))

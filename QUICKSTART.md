@@ -1,8 +1,28 @@
 # Puck Dynasty — Quickstart (native beta)
 
 ## Run it
-The current beta zip is a **source build — there is no `.exe` or
-installer inside it**, so don't hunt for one. To run it:
+**Got the Setup download?** Run `Puck-Dynasty-Setup-v<version>.exe`
+and press **Install** in the launcher — no Python needed, no admin
+needed. First install downloads the game (internet required);
+playing afterwards works offline.
+
+**Windows SmartScreen warning (expected).** Puck Dynasty is not
+code-signed yet — no signing certificate has been bought — so the
+first time you run the Setup download, Windows SmartScreen may say
+"Windows protected your PC" / "unknown publisher". That means
+Windows doesn't recognise the publisher yet; it is not a virus
+detection. Only continue if you downloaded it from the official
+releases page on GitHub: click **More info**, check the app name
+is Puck Dynasty, then click **Run anyway**. If the name or source
+looks wrong, click **Don't run** and re-download from the releases
+page. To verify a download yourself, each release publishes
+`update.json` with the SHA-256 hash of the update file
+(`Get-FileHash <file> -Algorithm SHA256` in PowerShell); the
+launcher also checks that hash itself and refuses — installs
+nothing from — any download that doesn't match.
+
+**Got the source zip instead?** It is a **source build — there is
+no `.exe` or installer inside it**, so don't hunt for one. To run it:
 1. Install Python 3.11+ from python.org (tick
    "Add python.exe to PATH").
 2. Unzip, then double-click `Puck Dynasty.bat`.
@@ -12,7 +32,18 @@ installer inside it**, so don't hunt for one. To run it:
    Manual equivalent: `pip install -r requirements.txt` then
    `python puck_dynasty_native.py`.
 3. Your version is in the `VERSION` file beside the `.bat`
-   (the window title just says "Puck Dynasty").
+   (the window title just says "Puck Dynasty"). Installed builds
+   show the version in the launcher and under
+   **Updates & Community**.
+
+## Updates and going back a version
+The launcher offers updates in plain language; you choose when.
+Downloads are verified before anything is installed, your careers
+and settings are kept (they live outside the game folder), and
+your current version is backed up first — if an update doesn't
+finish, the previous version comes back automatically and you can
+press **Try Again**. To go back yourself, run
+`PuckDynasty.exe --rollback` from the install folder.
 
 ## Start a career (under 5 minutes)
 1. **New Career** → pick your team. Set the **Scoring rate** slider

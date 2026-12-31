@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import BaseScreen, clear_layout, SortItem
+from .base import (BaseScreen, clear_layout, soul_hero, SortItem,
+                   team_accent)
 from native_ui.safe import safe_call
 from native_ui.theme import style_text
 
@@ -75,6 +76,9 @@ class HistoryScreen(BaseScreen):
         self._tabs.addTab(self._reviews_page, "Reviews")
         self._tabs.addTab(self._records_page, "Records")
 
+        self._hero = QVBoxLayout()
+        self._hero.setContentsMargins(0, 0, 0, 0)
+        self._layout.addLayout(self._hero)
         self._layout.addWidget(self._tabs, 1)
 
     # ------------------------------------------------------------------
@@ -273,6 +277,8 @@ class HistoryScreen(BaseScreen):
         hdr = self._leaders_table.horizontalHeader()
         hdr.setSectionResizeMode(1, QHeaderView.Stretch)
         self._leaders_table.setAlternatingRowColors(True)
+        from .base import people_table_style
+        people_table_style(self._leaders_table)
         self._leaders_layout = layout
         self._leaders_note = QLabel("")
         style_text(self._leaders_note, "muted", 13)
@@ -754,6 +760,27 @@ class HistoryScreen(BaseScreen):
             layout.addItem(i)
 
     def refresh(self):
+        clear_layout(self._hero)
+        hist = _hist(self.game)
+        seasons = []
+        try:
+            seasons = (hist.champions_list()
+                       if hist is not None else []) or []
+        except Exception:
+            seasons = []
+        hof = list(getattr(hist, "hall_of_fame", None) or []) \
+            if hist else []
+        latest = seasons[-1] if seasons else {}
+        self._hero.addWidget(soul_hero(
+            "League History",
+            "Champions, awards, career leaders and the Hall of Fame "
+            "— read-only, from the career's own record. A fresh "
+            "league starts writing history in season one.",
+            [("Champions on file", len(seasons)),
+             ("Latest champion", latest.get("champion") or "—"),
+             ("Hall of Fame", len(hof)),
+             ("Tabs", "Champions · Awards · Leaders · HoF")],
+            team_accent(self.game)))
         # invalidate loaded state for the current tab so nav-returns refresh
         idx = self._tabs.currentIndex()
         name = ["champions", "awards", "leaders", "hof", "advanced",

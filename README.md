@@ -5,7 +5,7 @@ Football Manager. Take over an NHL franchise: manage the roster, set
 tactics and lines, develop prospects, work the trade market, and watch
 every game unfold in a broadcast-style visualizer.
 
-**Version:** 0.26.94 (the `VERSION` file is the source of
+**Version:** 0.26.95 (the `VERSION` file is the source of
 truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
 
 ## Features
@@ -44,8 +44,33 @@ truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
 
 ## How to run
 
-The current beta zip is a source build — there is no `.exe` or
-installer inside it.
+Two ways in, depending on what you downloaded:
+
+**Setup download (the normal route).** Run
+`Puck-Dynasty-Setup-v<version>.exe` from the
+[releases page](https://github.com/calebgilbert98-jpg/HOCKEY-MANAGER/releases).
+It opens the launcher, which downloads the game, verifies it,
+installs per-user (no admin needed), and from then on is your
+Play / Update / patch-notes window. First install needs an internet
+connection; playing afterwards works fully offline.
+
+**Windows SmartScreen warning (expected).** Puck Dynasty is not
+code-signed yet — no signing certificate has been bought — so the
+first time you run the Setup download, Windows SmartScreen may say
+"Windows protected your PC" / "unknown publisher". That means
+Windows doesn't recognise the publisher yet; it is not a virus
+detection. Only continue if you downloaded it from the official
+releases page linked above: click **More info**, check the app name
+is Puck Dynasty, then click **Run anyway**. If the name or source
+looks wrong, click **Don't run** and re-download from the releases
+page. To verify a download yourself, each release publishes
+`update.json` with the SHA-256 hash of the update file
+(`Get-FileHash <file> -Algorithm SHA256` in PowerShell); the
+launcher also checks that hash itself and refuses — installs
+nothing from — any download that doesn't match.
+
+**Source zip (testers/developers).** The beta source zip has
+no `.exe` or installer inside it — don't hunt for one.
 
 1. **Prerequisites:** Python 3.11+ (tick "Add python.exe to PATH"
    on Windows).
@@ -55,7 +80,23 @@ installer inside it.
 3. **New game:** New Career, pick your team, set the scoring-rate
    slider, and drop the puck. See `QUICKSTART.md`.
 
-Save files live in `saves/`. Settings are stored automatically.
+Installed builds keep careers/settings/logs in
+`%LOCALAPPDATA%\PuckDynasty`, outside the game folder, so they
+survive updates, reinstalls and uninstall. Source builds use
+`saves/` beside the code.
+
+## Updates and going back a version
+
+The launcher (and **Updates & Community** in-game) checks for a new
+version and offers it in plain language — you choose when to
+update. The download is verified against its published SHA-256
+hash before anything is installed; a download that fails the check
+is refused and nothing changes. Before the swap, your current
+version is backed up: if an update doesn't finish, the previous
+version is restored automatically and you can press **Try Again**.
+To go back to the previous version yourself, run
+`PuckDynasty.exe --rollback` from the install folder. Updating
+never touches your saved careers or settings.
 
 ## Project layout
 
@@ -94,9 +135,13 @@ PySide6 must be present — Qt tests do not stub it):
 ```
 python -m pytest tests --collect-only -q   # must collect clean, RC 0
 python -m pytest tests -q -rs              # full suite; -rs shows skips
+python run_regression.py --full            # one-command battery:
+                                           # QA scripts + full suite
 ```
 
 Tests whose `qa_*` harness is not in the tree skip explicitly at
 module level with a `QUARANTINED (lane I)` reason (see
 `tests/_harness_guard.py`) — they are listed by `-rs`, never
 silently dropped, and re-enable when the harness is restored.
+The quarantine list (module, missing harness, owner, review date)
+is `REGRESSION_QUARANTINE.md`.

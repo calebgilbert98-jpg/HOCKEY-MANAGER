@@ -127,7 +127,8 @@ class MultiplayerClient:
                  join_secret=None,
                  allow_legacy_pickle: Optional[bool] = None,
                  expose_save_data: bool = False,
-                 handoff_path: str = AH.HANDOFF_PATH):
+                 handoff_path: str = AH.HANDOFF_PATH,
+                 build_identity: Optional[Dict[str, str]] = None):
         """``join_secret`` (or env PUCK_MP_JOIN_SECRET) is the league
         pairing code: REQUIRED. Hosts generate one by default and
         show it in their lobby; with no code configured connect()
@@ -139,6 +140,12 @@ class MultiplayerClient:
         events so the game layer can skip unpickling save_bytes
         (integrator hook; off by default to avoid holding both)."""
         self.name = (name or "Player")[:32]
+        #: PD-29: this client's pinned build, sent in HELLO and
+        #: checked against the host's WELCOME before the rejoin
+        #: token is presented.
+        self.build_identity = P.normalize_build_identity(
+            build_identity if build_identity is not None
+            else P.local_build_identity())
         self._join_secret = SNAP._secret_bytes(join_secret)
         self._allow_legacy_pickle = False
         self._handoff_path = handoff_path
@@ -298,7 +305,8 @@ class MultiplayerClient:
             P.hello(self.name, PROTOCOL_VERSION, "",
                     auth_nonce=nonce, client_proof=proof,
                     known_lineage_id=self.lineage_id,
-                    known_host_epoch=self.host_epoch)))
+                    known_host_epoch=self.host_epoch,
+                    build_identity=self.build_identity)))
         deadline = time.time() + WELCOME_TIMEOUT
         while time.time() < deadline:
             batch = self._drain_nowait()
@@ -336,6 +344,16 @@ class MultiplayerClient:
                             "matches the host lobby exactly; if it "
                             "does, this may not be your league host "
                             "(or the host runs an old build).")
+                    # PD-29 build pin (client side): refuse a host on
+                    # any other version/commit BEFORE presenting the
+                    # rejoin token or trusting its state.
+                    mismatch = P.build_pin_mismatch(
+                        self.build_identity,
+                        {"app_version": payload.get("app_version"),
+                         "build_commit": payload.get("build_commit")})
+                    if mismatch:
+                        self.disconnect()
+                        raise ConnectionError(mismatch)
                     if w_lineage:
                         if w_lineage != self.lineage_id:
                             self.host_epoch = 0
@@ -744,6 +762,11 @@ class MultiplayerClient:
             except (TypeError, ValueError):
                 pass
             self.host_team_id = str(msg.get("host_team_id") or "")
+            #: PD-29 host build identity from WELCOME (pin-checked in
+            #: connect() before the rejoin token is presented).
+            self.host_build_identity = P.normalize_build_identity(
+                {"app_version": msg.get("app_version"),
+                 "build_commit": msg.get("build_commit")})
             if isinstance(msg.get("successor_order"), list):
                 self.successor_order = [
                     str(t) for t in msg["successor_order"]]
@@ -761,6 +784,8 @@ class MultiplayerClient:
                 "game_started": bool(msg.get("game_started")),
                 "endpoint_port": msg.get("endpoint_port", 0),
                 "successor_order": list(self.successor_order),
+                "app_version": self.host_build_identity["app_version"],
+                "build_commit": self.host_build_identity["build_commit"],
             }))
             if not self.async_supported and not self._async_warned:
                 self._async_warned = True

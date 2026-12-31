@@ -38,7 +38,7 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QIntValidator
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, designed_empty_state
 from .contract_negotiation import offer_outcome_text
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
@@ -1653,9 +1653,18 @@ class FreeAgentsScreen(BaseScreen):
             f"{n} player{'s' if n != 1 else ''} available"
             + (f" (showing {len(shown)})" if n > len(shown) else ""))
         if not rows:
-            empty = QLabel("No free agents match the current filters.")
-            style_text(empty, "muted2")
-            self._fa_list.addWidget(empty)
+            # Whole-screen blank box in preseason (market empty):
+            # designed state + next move, not a lone grey line.
+            self._fa_list.addWidget(designed_empty_state(
+                "🧊", "The market is frozen — for now",
+                "No free agents match the current filters. In "
+                "camp the pool is thin; it thaws as cuts, "
+                "buyouts and expiring deals shake names loose. "
+                "Loosen the filters, or shop the trade block.",
+                actions=(("Open trades ›",
+                          lambda: self.navigate_to("trades")),
+                         ("Back to hub ›",
+                          lambda: self.navigate_to("hub")))), 1)
         for r in shown:
             self._fa_list.addWidget(self._player_card(r))
         if n > len(shown):
@@ -1750,9 +1759,16 @@ class FreeAgentsScreen(BaseScreen):
             rows.append(s)
         rows = rows[:60]  # paginate (widget-storm class)
         if not rows:
-            empty = QLabel("No free-agent staff found.")
-            style_text(empty, "muted2")
-            self._staff_list.addWidget(empty)
+            self._staff_list.addWidget(designed_empty_state(
+                "🧢", "No staff on the market",
+                "No free-agent staff match that search. Clear "
+                "the department filter, or check your current "
+                "bench in Staff.",
+                actions=(("Open staff ›",
+                          lambda: self.navigate_to("staff")),
+                         ("Back to hub ›",
+                          lambda: self.navigate_to("hub"))),
+                compact=True))
         for s in rows:
             card = QWidget()
             card.setObjectName("tile")

@@ -292,10 +292,15 @@ QTableWidget {
     border-radius: 8px;
     selection-background-color: #1e3a5f;
     font-size: 12.5px;
+    /* Default cell colour lives on the WIDGET, not ::item: a colour
+       on ::item overrides every item's ForegroundRole, which silently
+       painted all ramp/form/morale cell colours white (camp grades,
+       roster form/morale/health). Widget colour is the default;
+       explicit item foregrounds win. */
+    color: #e8edf5;
 }
 QTableWidget::item {
     padding: 2px 6px;
-    color: #e8edf5;
 }
 QHeaderView::section {
     background-color: #162032;

@@ -356,6 +356,48 @@ class DatabaseManager:
                     break
                 team.add_player(_depth_g, "ahl")
                 self.all_players[_depth_g.id] = _depth_g
+        # Farm slate guarantee (PD-08 AHL slate, lane6): the classic
+        # pool is 800 NHL players for 32 orgs, so after the 20-man
+        # NHL draft each farm held only the leftovers (measured
+        # min 3 / mean 6.4 / max 8, 0/32 dressable). Top every farm
+        # up to a dressable 12F/6D/2G slate with AHL-tier players
+        # on minor-league deals at the missing positions -- the
+        # same slate the comprehensive generator deals.
+        _slate = {PlayerPosition.CENTER: 4,
+                  PlayerPosition.LEFT_WING: 4,
+                  PlayerPosition.RIGHT_WING: 4,
+                  PlayerPosition.LEFT_DEFENSE: 3,
+                  PlayerPosition.RIGHT_DEFENSE: 3,
+                  PlayerPosition.GOALIE: 2}
+        for team in teams:
+            for _pos, _want in _slate.items():
+                _have = sum(
+                    1 for p in (getattr(team, "ahl_roster", []) or [])
+                    if p.primary_position == _pos)
+                for _ in range(max(0, _want - _have)):
+                    try:
+                        _depth = _gen.create_player(
+                            skill_tier=random.choice(
+                                ["AHL_VETERAN", "AHL_VETERAN",
+                                 "AHL_PROSPECT"]),
+                            age_category=random.choice(
+                                ["YOUNG", "PRIME", "PRIME"]),
+                            position=_pos,
+                            team_name=team.team_name)
+                    except Exception:
+                        break
+                    _sal, _yrs, _tw, _ahl_sal = \
+                        contract_gen.determine_contract_info(
+                            _depth, "AHL_VETERAN")
+                    _depth.contract.salary = _sal
+                    from player_generator import \
+                        aged_years_remaining as _aged2
+                    _depth.contract.years_remaining = _aged2(
+                        _yrs, _depth.age, _sal)
+                    _depth.contract.two_way = _tw
+                    _depth.contract.ahl_salary = _ahl_sal
+                    team.add_player(_depth, "ahl")
+                    self.all_players[_depth.id] = _depth
         self._print_roster_summary(teams)
     
     def populate_ahl_teams(self, ahl_teams: List[Team]) -> None:

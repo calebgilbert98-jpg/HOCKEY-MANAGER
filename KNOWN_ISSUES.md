@@ -1,6 +1,11 @@
-# Known issues (native beta, 0.26.48)
+# Known issues (native beta)
 
-Honest list as of 2026-12-26 (beta8; BETA8_AUDIT_20261226.md). If it's here, we know;
+Current version is **0.26.95** (the `VERSION` file is the source of
+truth). This list was last fully audited at 0.26.48 on 2026-12-26
+(beta8; BETA8_AUDIT_20261226.md) and has **not** been re-audited
+line by line since — some items below may already be fixed, and
+newer issues live in `CHANGELOG.md`. Treat it as a floor, not the
+whole truth. If it's here, we know;
 "me too + version" still helps. Detail/evidence:
 BETA_CLOSURE_20261225.md, NUMBERS_LEDGER.md, AUDIT_EVIDENCE_PACK.md.
 

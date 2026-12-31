@@ -2188,7 +2188,16 @@ class DatabaseGenerator:
         # For NHL teams, distribute between NHL roster (23) and AHL/prospects (27)
         if hasattr(team, 'league_name') and team.league_name == "National Hockey League":
             nhl_roster_size = 23
-            ahl_prospects_size = actual_target - nhl_roster_size
+            # PD-08 AHL slate (lane6): the org floor is 49 (23 NHL +
+            # 20 dressable farm + 6 prospects) no matter what
+            # players_per_team the size preset dealt. The wizard
+            # Small preset (2,000 players / 64 teams = 31 per team)
+            # left an 8-man AHL/prospects pool -> farm of 5
+            # (3F/2D/0G), and Small with every league selected
+            # (17/team) left a farm of 2. Database size shrinks the
+            # wider world (FA pool, other leagues), never an NHL
+            # club's own farm slate.
+            ahl_prospects_size = max(actual_target - nhl_roster_size, 26)
 
             # Generate NHL roster first -- against this club's real 2026-27
             # payroll target so day-one cap situations mirror real life

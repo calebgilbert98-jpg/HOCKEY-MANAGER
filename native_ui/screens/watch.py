@@ -92,12 +92,24 @@ try:
         TrailBuffer as _TrailBuffer,
         authoritative_ring_pid as _authoritative_ring_pid,
         clamp_goalie_out_of_net as _clamp_goalie_out_of_net,
+        derive_net_empty as _derive_net_empty,
+        strength_pill_text as _strength_pill_text,
+        separation_distance as _separation_distance,
+        bob_amplitude as _bob_amplitude,
+        token_radius as _token_radius,
         NET_BOXES as _NET_BOXES,
         STOPPAGE_TYPES as _STOPPAGE_TYPES)
 except Exception:  # adapter unavailable: trail/ring degrade to off
     _TrailBuffer = None
     _authoritative_ring_pid = lambda snap: None
     _clamp_goalie_out_of_net = lambda x, y: (x, y)
+    _derive_net_empty = lambda *a: (False, False)
+    _strength_pill_text = lambda *a, **k: ""
+    _separation_distance = lambda ri, rj, corner=False: 5.7 if corner \
+        else ri + rj + 0.35
+    _bob_amplitude = lambda goalie, spd: 0.0 if goalie else \
+        min(0.55, max(0.0, spd or 0.0) * 0.02)
+    _token_radius = lambda goalie: 3.1 if goalie else 2.45
     _NET_BOXES = ((8.6, 39.5, 11.0, 45.5), (189.0, 39.5, 191.4, 45.5))
     _STOPPAGE_TYPES = frozenset({"faceoff", "period_start"})
 PRESENT_RATE = 5.0   # must match visualizer_engine.PRESENT_BASE_RATE
@@ -512,6 +524,9 @@ def draw_rink(scene):
 # ----------------------------------------------------------------------
 
 _watch_lock = threading.Lock()
+# PD-27: serializes _finish_sim so a double-fire (sim thread finally
+# + any retry) cannot interleave two recordings of one watched game.
+_finish_lock = threading.Lock()
 _watch = {
     "thread": None, "queue": None, "sim": None,
     "events": [], "done": False, "error": None,
@@ -935,9 +950,10 @@ def _finish_sim(game, sim, home_team, away_team, hs, aws, period,
     (marked-watched but never recorded) is impossible by construction.
     """
     try:
-        _finish_sim_impl(game, sim, home_team, away_team, hs, aws,
-                         period, game_date, run_result,
-                         preseason=preseason)
+        with _finish_lock:
+            _finish_sim_impl(game, sim, home_team, away_team, hs, aws,
+                             period, game_date, run_result,
+                             preseason=preseason)
     except Exception as e:
         _set_finish_alert(
             "⚠️ The watched game could not be recorded "
@@ -981,17 +997,33 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
     # Lane I: an incomplete watched game must never be recorded as
     # final. Raising here is caught by _finish_sim (fail-closed):
     # the entry stays un-watched and the day sim re-processes it.
+    gm = _resolve_gm(game)
+    today = game_date or safe_call(
+        lambda: getattr(gm, "current_date", None),
+        context="watch/finish_sim:resolve_date")
+    hn, an = _team_name(home_team), _team_name(away_team)
+    # PD-27 exactly-once: this watched result was already recorded
+    # (in-process token, set the moment a record lands -- including
+    # a partial fallback record) or the schedule entry is already
+    # flagged watched (save/load or replay straddling the horn).
+    # Either way a second finish is a no-op: no second record, GP
+    # credit, narrative hook, or standings update. A FAILED record
+    # sets neither, so the fail-closed re-sim path still works.
+    if getattr(sim, "_watched_result_recorded", False):
+        return
+    if _date_key(today) is not None and \
+            _schedule_entry_watched(gm, today, hn, an):
+        try:
+            sim._watched_result_recorded = True
+        except Exception:
+            pass
+        return
     _is_complete = getattr(sim, "is_complete", None)
     if callable(_is_complete) and not _is_complete():
         raise RuntimeError(
             "watched game incomplete "
             f"(period {getattr(sim, 'period', '?')}, "
             f"{hs}-{aws}); not recording as final")
-    gm = _resolve_gm(game)
-    today = game_date or safe_call(
-        lambda: getattr(gm, "current_date", None),
-        context="watch/finish_sim:resolve_date")
-    hn, an = _team_name(home_team), _team_name(away_team)
     # NOTE (OBS-3): the schedule entry is NOT flagged here. It is marked
     # watched only at the very end, after the result is confirmed
     # recorded -- see _mark_schedule_watched below.
@@ -1110,6 +1142,12 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
             recorded = _fallback_recorded
         except Exception as e:
             if _fallback_recorded:
+                # PD-27: a record DID land; a retry must not add a
+                # second one on top of the standings gap.
+                try:
+                    sim._watched_result_recorded = True
+                except Exception:
+                    pass
                 # Partial record: the game IS in game_results but the
                 # standings were never updated. Left un-watched on
                 # purpose, but re-processing would double-count -- the
@@ -1138,6 +1176,12 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
     #    correct option is to hold them until the record is confirmed --
     #    the docstring's "result is processed FIRST" claim is now true.
     if recorded:
+        # PD-27: claim exactly-once BEFORE the non-idempotent GP /
+        # narrative hooks, so any re-entry from here is a no-op.
+        try:
+            sim._watched_result_recorded = True
+        except Exception:
+            pass
         try:
             _credit = getattr(gm, "_credit_nhl_games_played", None)
             if callable(_credit):
@@ -3152,6 +3196,20 @@ class WatchScreen(BaseScreen):
                     f"{_gtag}")
             else:
                 lines.append(f"&nbsp;&nbsp;{num} {surname}{_gtag}")
+        # Polish lane 4: pulled goalie used to vanish silently (6
+        # skaters, no goalie row).  Same derived net-empty state as
+        # the scorebug pill, so panel/pill/tokens always agree.
+        _en = _derive_net_empty(
+            positions, snap.get("on_ice_home") or [],
+            snap.get("on_ice_away") or [], meta)[side]
+        _en = _en or bool(snap.get(
+            "goalie_pulled_home" if side == 0 else "goalie_pulled_away"))
+        if _en and not any(r[0] for r in rows):
+            from .spice import html_pill
+            lines.append(
+                f"{html_pill('EN', '#b91c1c', '#ffffff')} "
+                f"<b style='color:{TOKENS['danger']}'>"
+                f"net empty — goalie pulled</b>")
         return "<br>".join(lines)
 
     def _fill_side_panel(self, panel, team, name, live_stats="",
@@ -3383,8 +3441,10 @@ class WatchScreen(BaseScreen):
                             # instead of gliding like a chess piece.
                             # Phase advances with distance travelled,
                             # amplitude scales with speed and vanishes
-                            # at rest, so parked men and goalies stay
-                            # put.  Engine positions are untouched;
+                            # at rest, so parked men stay put.  Goalies
+                            # never bob (polish lane 4: a shuffling /
+                            # pulling goalie swayed like a skater).
+                            # Engine positions are untouched;
                             # readability pass still runs after this.
                             # Beta13: beta12 amp was tied to per-tick
                             # distance (0.34ft cap ~2px at footage
@@ -3394,7 +3454,8 @@ class WatchScreen(BaseScreen):
                             # 6 -> 5.2 ft (quicker steps at 4.6x clock).
                             spid = str(pid)
                             prev = self._prev_disp.get(spid)
-                            if prev is not None:
+                            if prev is not None and not getattr(
+                                    item, "_goalie", False):
                                 dx, dy = x - prev[0], y - prev[1]
                                 dist = math.hypot(dx, dy)
                                 if 0.02 < dist < 3.0:
@@ -3403,7 +3464,8 @@ class WatchScreen(BaseScreen):
                                     self._bob_phase[spid] = phase
                                     wall_speed = dist / max(dt, 1e-3) \
                                         if dt > 0 else 0.0
-                                    amp = min(0.55, wall_speed * 0.02)
+                                    amp = _bob_amplitude(
+                                        False, wall_speed)
                                     x += -dy / dist * math.sin(phase) * amp
                                     y += dx / dist * math.sin(phase) * amp
                             self._prev_disp[spid] = (float(xy[0]),
@@ -3490,21 +3552,24 @@ class WatchScreen(BaseScreen):
                    if getattr(it, "_goalie", False)}
         fixed = {pid for pid, _it in items
                  if pid == self._carrier_pid} | goalies
-        min_d = 4.9
         for _ in range(4):
             for i in range(len(items)):
-                pi, _ = items[i]
+                pi, iti = items[i]
                 for j in range(i + 1, len(items)):
-                    pj, _ = items[j]
+                    pj, itj = items[j]
                     ax, ay = pos[pi]
                     bx, by = pos[pj]
                     # Beta15 lane B: wider wanted gap in a corner so
                     # the display pile spreads along the boards.
+                    # Polish lane 4: wanted distance from the pair's
+                    # actual radii (goalie+skater 5.9) -- the old flat
+                    # 4.9 overlapped the bigger goalie disc by design.
                     mx, my = (ax + bx) * 0.5, (ay + by) * 0.5
-                    want_d = 5.7 if ((mx < 34.0 or mx > RINK_L - 34.0)
-                                     and (my < 30.0
-                                          or my > RINK_W - 30.0)) \
-                        else min_d
+                    corner = ((mx < 34.0 or mx > RINK_L - 34.0)
+                              and (my < 30.0 or my > RINK_W - 30.0))
+                    want_d = _separation_distance(
+                        getattr(iti, "_radius", 2.45),
+                        getattr(itj, "_radius", 2.45), corner=corner)
                     dx, dy = bx - ax, by - ay
                     d2 = dx * dx + dy * dy
                     if d2 >= want_d * want_d:
@@ -3595,30 +3660,38 @@ class WatchScreen(BaseScreen):
             self._carrier_pid = str(poss) if poss is not None else None
             self._ring_pid = _authoritative_ring_pid(snap)
             home_fill, away_ring = self._team_token_colors()
-            # strength pill for scorebug (skaters = on-ice minus goalie)
+            with _watch_lock:
+                ha = _watch["home_abbr"] or "HOM"
+                aa = _watch["away_abbr"] or "AWY"
+            # Membership fallback: some snapshots carry positions but
+            # no on-ice lists; id_meta team splits them exactly.
+            _need_home, _need_away = not home_ids, not away_ids
+            if _need_home or _need_away:
+                for _pid in positions:
+                    _m = meta.get(str(_pid), {})
+                    if _m.get("team") == 0 and _need_home:
+                        home_ids.add(str(_pid))
+                    elif _m.get("team") == 1 and _need_away:
+                        away_ids.add(str(_pid))
+            # Strength pill for scorebug (skaters = on-ice minus
+            # goalie).  Polish lane 4: EN was dead twice over -- the
+            # spatial snapshot never emits goalie_pulled_* (and feed()
+            # drops them), and the old PP-first elif hid it at 6v5
+            # anyway.  Derive net-empty in the render layer from
+            # membership + id_meta (no sim edit); explicit flags from
+            # the non-spatial path still count.  EN beats PP.
             def _skaters(ids):
                 return max(0, len(ids) - sum(
                     1 for i in ids if meta.get(i, {}).get("goalie")))
             hs, aws = _skaters(home_ids), _skaters(away_ids)
-            if home_ids and away_ids and (hs, aws) != (5, 5):
-                with _watch_lock:
-                    ha = _watch["home_abbr"] or "HOM"
-                    aa = _watch["away_abbr"] or "AWY"
-                if hs > aws:
-                    self._strength = f"PP {ha} {hs}v{aws}"
-                elif aws > hs:
-                    self._strength = f"PP {aa} {aws}v{hs}"
-                else:
-                    self._strength = f"{hs}v{aws}"
-            elif snap.get("goalie_pulled_home") or snap.get(
-                    "goalie_pulled_away"):
-                with _watch_lock:
-                    ha = _watch["home_abbr"] or "HOM"
-                    aa = _watch["away_abbr"] or "AWY"
-                pulled = ha if snap.get("goalie_pulled_home") else aa
-                self._strength = f"EN {pulled} net empty"
-            else:
-                self._strength = ""
+            en_home, en_away = _derive_net_empty(
+                positions, home_ids, away_ids, meta)
+            en_home = en_home or bool(snap.get("goalie_pulled_home"))
+            en_away = en_away or bool(snap.get("goalie_pulled_away"))
+            self._net_empty = (en_home, en_away)
+            self._strength = _strength_pill_text(
+                hs, aws, ha, aa, en_home=en_home, en_away=en_away) \
+                if (home_ids and away_ids) else ""
             for pid, xy in positions.items():
                 try:
                     x, y = float(xy[0]), float(xy[1])
@@ -3634,41 +3707,26 @@ class WatchScreen(BaseScreen):
                 goalie = bool(m.get("goalie"))
                 if pids not in self._dots:
                     # Lane I: skater slightly smaller (less merging at
-                    # boards), goalie clearly bigger.
-                    r = 3.1 if goalie else 2.45
+                    # boards), goalie clearly bigger.  Polish lane 4:
+                    # goalie z=3 (above skaters in a crease pile,
+                    # below carrier ring 4 / puck 5) + inner team ring
+                    # and a G badge shown in EVERY label mode (the old
+                    # black pen erased the away team ring and names/off
+                    # modes had no goalie marker at all).
+                    r = _token_radius(goalie)
                     item = QGraphicsEllipseItem(-r, -r, 2 * r, 2 * r)
                     item.setPos(x, y)
-                    item.setZValue(2)
+                    item.setZValue(3 if goalie else 2)
                     name = m.get("name", "")
-                    if name:
-                        item.setToolTip(name)
                     # jersey number on token (EHM identity at a glance)
                     num = str(m.get("jersey") or "")
                     item._jersey = num
                     item._surname = (name.split()[-1] if name else "")
+                    item._full_name = name
                     item._team_side = team
                     item._goalie = goalie
                     item._radius = r
-                    if True:
-                        lbl = QGraphicsTextItem(num, item)
-                        lbl.setDefaultTextColor(
-                            QColor(TOKENS["text_strong"]) if team == 0
-                            else QColor(TOKENS["surface_alt"]))
-                        f = lbl.font(); f.setPointSizeF(3.4); f.setBold(True)
-                        lbl.setFont(f)
-                        br = lbl.boundingRect()
-                        lbl.setPos(-br.width() / 2, -br.height() / 2)
-                        item._label = lbl  # keep Python ref or GC eats it
-                    self._scene.addItem(item)
-                    self._dots[pids] = item
-                item = self._dots[pids]
-                # token may predate meta (empty first snapshot): add number
-                if not item.childItems():
-                    item._jersey = str(m.get("jersey") or "")
-                    _nm = m.get("name", "")
-                    item._surname = (_nm.split()[-1] if _nm else "")
-                    item._team_side = team
-                    lbl = QGraphicsTextItem(item._jersey, item)
+                    lbl = QGraphicsTextItem(num, item)
                     lbl.setDefaultTextColor(
                         QColor(TOKENS["text_strong"]) if team == 0
                         else QColor(TOKENS["surface_alt"]))
@@ -3676,7 +3734,61 @@ class WatchScreen(BaseScreen):
                     lbl.setFont(f)
                     br = lbl.boundingRect()
                     lbl.setPos(-br.width() / 2, -br.height() / 2)
+                    item._label = lbl  # keep Python ref or GC eats it
+                    # Goalie inner ring (double-ring in team/contrast
+                    # colour) + G badge at the token edge.
+                    ir = r - 0.85
+                    ring = QGraphicsEllipseItem(-ir, -ir, 2 * ir, 2 * ir,
+                                                item)
+                    ring.setBrush(QBrush(Qt.NoBrush))
+                    ring.setZValue(1)
+                    item._goalie_ring = ring
+                    badge = QGraphicsEllipseItem(-1.25, -1.25, 2.5, 2.5,
+                                                 item)
+                    badge.setBrush(QBrush(QColor(TOKENS["gold"])))
+                    badge.setPen(QPen(QColor("#10131c"), 0.35))
+                    badge.setPos(r * 0.72, -r * 0.72)
+                    badge.setZValue(2)
+                    gtxt = QGraphicsTextItem("G", badge)
+                    gtxt.setDefaultTextColor(QColor("#10131c"))
+                    gf = gtxt.font(); gf.setPointSizeF(2.3)
+                    gf.setBold(True); gtxt.setFont(gf)
+                    gbr = gtxt.boundingRect()
+                    gtxt.setPos(-gbr.width() / 2, -gbr.height() / 2)
+                    item._goalie_badge = badge
+                    item._goalie_badge_text = gtxt
+                    ring.setVisible(goalie)
+                    badge.setVisible(goalie)
+                    self._scene.addItem(item)
+                    self._dots[pids] = item
+                item = self._dots[pids]
+                # Token may predate meta (empty first snapshot): refresh
+                # identity when meta arrives/changes, not just style.
+                _name = m.get("name", "") or ""
+                _num = str(m.get("jersey") or "")
+                if (_name and _name != getattr(item, "_full_name", "")) \
+                        or (_num and _num != getattr(item, "_jersey", "")):
+                    item._full_name = _name or getattr(
+                        item, "_full_name", "")
+                    item._surname = (item._full_name.split()[-1]
+                                     if item._full_name else "")
+                    if _num:
+                        item._jersey = _num
+                    item._label_key = None
+                item._team_side = team
+                if getattr(item, "_label", None) is None:
+                    lbl = QGraphicsTextItem(item._jersey, item)
+                    f = lbl.font(); f.setPointSizeF(3.4); f.setBold(True)
+                    lbl.setFont(f)
                     item._label = lbl
+                    item._label_key = None
+                # Tooltip: name + team, goalies flagged (was name only).
+                _tip = getattr(item, "_full_name", "") or _name
+                if _tip:
+                    _tip = f"{_tip} · {ha if team == 0 else aa}" + \
+                        (" · G" if goalie else "")
+                    if item.toolTip() != _tip:
+                        item.setToolTip(_tip)
                 # Beta9 perf: brush/pen/label were rebuilt for every
                 # token on every pump. They only depend on
                 # (team, goalie, token colours, label mode/text).
@@ -3685,18 +3797,40 @@ class WatchScreen(BaseScreen):
                 item._goalie = goalie
                 if getattr(item, "_style_key", None) != style_key:
                     item._style_key = style_key
+                    # Polish lane 4: resize + re-z on a goalie flip --
+                    # radius was creation-only, so a token created
+                    # before meta arrived stayed skater-sized forever
+                    # (and the readability clamp used the wrong r).
+                    r = _token_radius(goalie)
+                    item.setRect(-r, -r, 2 * r, 2 * r)
+                    item._radius = r
+                    item.setZValue(3 if goalie else 2)
                     if team == 0:
                         item.setBrush(QBrush(home_fill))
                         # Dark outline: token edge reads on white ice
-                        # even when the team colour is pale.
-                        item.setPen(QPen(QColor("#10131c"), 0.85))
+                        # even when the team colour is pale.  Goalie
+                        # keeps the team fill, thicker dark edge.
+                        item.setPen(QPen(QColor("#10131c"),
+                                         1.5 if goalie else 0.85))
                         item._num_color = _readable_on(home_fill)
+                        _ring_col = _readable_on(home_fill)
                     else:
                         item.setBrush(QBrush(QColor("#ffffff")))
+                        # Away goalie KEEPS the team-colour ring (the
+                        # old black overwrite erased team identity).
                         item.setPen(QPen(away_ring, 1.5))
                         item._num_color = QColor("#10131c")
-                    if goalie:
-                        item.setPen(QPen(QColor("#10131c"), 1.5))
+                        _ring_col = away_ring
+                    _ring = getattr(item, "_goalie_ring", None)
+                    if _ring is not None:
+                        ir = r - 0.85
+                        _ring.setRect(-ir, -ir, 2 * ir, 2 * ir)
+                        _ring.setPen(QPen(_ring_col, 0.55))
+                        _ring.setVisible(goalie)
+                    _badge = getattr(item, "_goalie_badge", None)
+                    if _badge is not None:
+                        _badge.setPos(r * 0.72, -r * 0.72)
+                        _badge.setVisible(goalie)
                     item._label_key = None  # force label recolour
                 self._apply_label(item)
             for pids in [k for k in self._dots if k not in seen]:
@@ -3711,6 +3845,8 @@ class WatchScreen(BaseScreen):
                 ring.setBrush(QBrush(Qt.NoBrush))
                 ring.setPen(QPen(QColor(TOKENS["gold"]), 1.25))
                 ring.setZValue(4)
+                ring.hide()  # interp tick shows it on the carrier;
+                # unhidden it sat at scene origin (0,0) first frame
                 self._scene.addItem(ring)
                 self._carrier_ring = ring
             # Puck: bigger, white outline so it reads on any ice tint
@@ -3741,13 +3877,16 @@ class WatchScreen(BaseScreen):
         if lbl is None:
             return
         mode = getattr(self, "_label_mode", "numbers")
+        goalie = bool(getattr(item, "_goalie", False))
         text = (getattr(item, "_surname", "") if mode == "names"
                 else getattr(item, "_jersey", ""))
-        key = (mode, text, getattr(item, "_team_side", 0))
+        key = (mode, text, getattr(item, "_team_side", 0), goalie)
         if getattr(item, "_label_key", None) == key:
             return
         item._label_key = key
         if mode == "off":
+            # G badge is a separate child: goalies stay marked in
+            # off/names modes (polish lane 4).
             lbl.hide(); return
         if not text:
             lbl.hide(); return
@@ -3755,12 +3894,16 @@ class WatchScreen(BaseScreen):
         lbl.setDefaultTextColor(getattr(
             item, "_num_color", QColor("#ffffff")))
         f = lbl.font()
-        f.setPointSizeF(2.6 if mode == "names" else 3.4)
+        # Bigger goalie disc carries a bigger number.
+        f.setPointSizeF(2.6 if mode == "names"
+                        else 3.9 if goalie else 3.4)
         f.setBold(True); lbl.setFont(f)
         br = lbl.boundingRect()
         # Fit the label inside the token: two-digit numbers wider than
         # the disc merged with neighbours at the boards (defect 3).
-        max_w = 3.7 if mode != "names" else 7.5
+        # Goalie disc (r=3.1) fits a wider number than a skater's.
+        max_w = (8.5 if goalie else 7.5) if mode == "names" else \
+            (4.7 if goalie else 3.7)
         scale = min(1.0, max_w / br.width()) if br.width() > 0 else 1.0
         lbl.setScale(scale)
         lbl.setPos(-br.width() * scale / 2, -br.height() * scale / 2)

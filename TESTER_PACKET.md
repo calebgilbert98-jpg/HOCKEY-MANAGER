@@ -5,8 +5,22 @@ about them, and keep a backup of your save (SAVE_COMPATIBILITY.md).
 
 ## Install & first career (target: under 5 minutes)
 
-1. Unzip the build. The current beta zip is a source build —
-   there is no `.exe` or installer inside it. Install
+1. **Setup download:** run `Puck-Dynasty-Setup-v<version>.exe`,
+   press **Install** in the launcher (no Python, no admin; first
+   install needs internet, play is offline after). It is not
+   code-signed yet, so Windows SmartScreen may warn "unknown
+   publisher" on first run — that is expected, not a virus
+   detection: **More info → Run anyway**, but only for a download
+   from the official releases page; if the name/source looks
+   wrong, **Don't run**. Each release's `update.json` carries the
+   SHA-256 hash if you want to verify the file yourself
+   (`Get-FileHash <file> -Algorithm SHA256`); the launcher checks
+   it too and refuses a mismatch. Updates keep your careers and
+   settings, back up the current version first, and restore it
+   automatically if an update doesn't finish
+   (`PuckDynasty.exe --rollback` goes back manually).
+   **Source zip instead:** it is a source build — there is
+   no `.exe` or installer inside it. Install
    Python 3.11+ (tick "Add python.exe to PATH"), then double-click
    `Puck Dynasty.bat`; first run installs `requirements.txt`
    (PySide6, Pillow, Flask, customtkinter). Details:
@@ -36,7 +50,8 @@ about them, and keep a backup of your save (SAVE_COMPATIBILITY.md).
 Use the template in `.github/ISSUE_TEMPLATE/bug_report.md`, or just
 send the same fields in a message:
 
-1. **Version** (the `VERSION` file beside the `.bat` — the
+1. **Version** (launcher / **Updates & Community**, or the
+   `VERSION` file beside the `.bat` in a source build — the game
    window title does not carry it) and Windows scaling %.
 2. **What you clicked**, step by step, right before it broke.
 3. **What you expected vs what happened.** Screenshot if visual.

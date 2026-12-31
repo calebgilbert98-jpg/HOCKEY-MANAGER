@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt
 
-from .base import (BaseScreen, clear_layout, SortItem, soul_hero,
+from .base import (ARCHETYPE_PILL, BaseScreen, apply_table_layout,
+                   clear_layout, ovr_pill, SortItem, soul_hero,
                    people_panel, make_panel, team_accent)
 from .spice import frac_colour, heatmap_panel
 from native_ui.theme import style_text
@@ -129,9 +130,12 @@ class CampScreen(BaseScreen):
         rt_layout = QVBoxLayout(ratings_page)
         rt_layout.setContentsMargins(0, 8, 0, 0)
 
-        self._ratings_status = QLabel("")
-        style_text(self._ratings_status, "muted", 13)
-        rt_layout.addWidget(self._ratings_status)
+        # Soul header (hero + tiles) rebuilt per refresh; the old
+        # bare muted status line over a narrow text table was the
+        # lifeless page Caleb flagged.
+        self._ratings_hero = QVBoxLayout()
+        self._ratings_hero.setContentsMargins(0, 0, 0, 0)
+        rt_layout.addLayout(self._ratings_hero)
 
         self._ratings_table = QTableWidget()
         self._ratings_table.setAlternatingRowColors(True)
@@ -155,14 +159,14 @@ class CampScreen(BaseScreen):
         sc_layout = QVBoxLayout(scrims_page)
         sc_layout.setContentsMargins(0, 8, 0, 0)
 
-        self._scrims_status = QLabel("")
-        style_text(self._scrims_status, "muted", 13)
-        sc_layout.addWidget(self._scrims_status)
+        self._scrims_hero = QVBoxLayout()
+        self._scrims_hero.setContentsMargins(0, 0, 0, 0)
+        sc_layout.addLayout(self._scrims_hero)
 
         self._scrims_table = QTableWidget()
-        self._scrims_table.setColumnCount(3)
+        self._scrims_table.setColumnCount(4)
         self._scrims_table.setHorizontalHeaderLabels(
-            ["Date", "Red – White", "3 Stars"])
+            ["Date", "Red – White", "Result", "3 Stars"])
         self._scrims_table.setAlternatingRowColors(True)
         self._scrims_table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows)
@@ -170,10 +174,10 @@ class CampScreen(BaseScreen):
             QTableWidget.EditTrigger.NoEditTriggers)
         self._scrims_table.setSortingEnabled(True)
         self._scrims_table.verticalHeader().setVisible(False)
-        header = self._scrims_table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        apply_table_layout(self._scrims_table, [120, 150, 150, 640])
+        from .base import people_table_style
+        people_table_style(self._scrims_table)
+        self._scrims_table.verticalHeader().setDefaultSectionSize(38)
         sc_layout.addWidget(self._scrims_table, 1)
 
         # --- Refresh button ---
@@ -276,6 +280,9 @@ class CampScreen(BaseScreen):
     def _story_card(self, date_str, text):
         card = QFrame()
         card.setObjectName("tile")
+        card.setStyleSheet(
+            f"QFrame#tile {{ border-left: 5px solid "
+            f"{team_accent(self.game)}; }}")
         layout = QVBoxLayout(card)
         layout.setContentsMargins(14, 10, 14, 10)
         date_lbl = QLabel(date_str)
@@ -513,7 +520,25 @@ class CampScreen(BaseScreen):
                 status = "Camp opens September 12."
         except Exception:
             status = ""
-        self._ratings_status.setText(status)
+        clear_layout(self._ratings_hero)
+        _avgs = [(float(a), p) for p, _r, a, _s in rows if a]
+        _top = max(_avgs, default=(0.0, None))
+        _standouts = sum(1 for *_x, s in rows if s)
+        _pushing = sum(1 for p, r, a, s in rows
+                       if self._note_for(p, r, a, s)
+                       == "Pushing for a spot")
+        self._ratings_hero.addWidget(soul_hero(
+            "Camp Ratings — Red vs White",
+            status or "Per-scrimmage 1–10 grades. Gold 8.5+, green "
+                      "7.5+, white 6.0+, red below — same ramp as "
+                      "every attribute bar. Double-click a player "
+                      "for his card; right-click for actions.",
+            [("Rated", len(rows)), ("Scrimmages", len(scrims)),
+             ("Standouts", _standouts), ("Pushing for a spot", _pushing),
+             ("Top average",
+              f"{_top[0]:.1f} {getattr(_top[1], 'full_name', '')}"
+              if _top[1] is not None else "—")],
+            team_accent(self.game)))
 
         cols = (["Player", "Age", "Pos", "Archetype", "Tier"]
                 + [f"S{i + 1}" for i in range(n_games)]
@@ -525,6 +550,9 @@ class CampScreen(BaseScreen):
         table.setRowCount(len(rows) if rows else 1)
         self._ratings_players = []
 
+        from .base import decorate_player_row, people_table_style
+        people_table_style(table)
+        table.verticalHeader().setDefaultSectionSize(36)
         if rows:
             for row, (p, ratings, avg, standout) in enumerate(rows):
                 self._ratings_players.append(p)
@@ -548,6 +576,8 @@ class CampScreen(BaseScreen):
                     vals.append("--")
                 vals.append(self._condition_str(p))
                 vals.append(self._note_for(p, ratings, avg, standout))
+                from PySide6.QtGui import QColor, QFont
+                from native_ui.palette import rating_color
                 for col, v in enumerate(vals):
                     item = SortItem(v)
                     if col == 0:
@@ -559,22 +589,60 @@ class CampScreen(BaseScreen):
                             item.setData(Qt.UserRole, item._sort_key)
                         except (ValueError, TypeError):
                             pass
+                    if col >= 1:
+                        item.setTextAlignment(Qt.AlignCenter)
+                    # Scrimmage grades are 1-10: colour on the shared
+                    # ramp x10 (8.5 gold / 7.5 green / 6.0 white /
+                    # below red), never light blue.
+                    if 5 <= col < 5 + n_games:
+                        try:
+                            _gv = float(v)
+                            item.setForeground(
+                                QColor(rating_color(_gv * 10)))
+                            _f = QFont(); _f.setBold(True)
+                            item.setFont(_f)
+                        except (ValueError, TypeError):
+                            pass
                     table.setItem(row, col, item)
-                from .base import decorate_player_row, people_table_style
-                people_table_style(table)
                 decorate_player_row(table, row, p, 0, 2, None)
                 _arch = table.item(row, 3)
                 if _arch is not None:
-                    _arch.setData(Qt.UserRole + 2, "#164e7e")
-                    _arch.setData(Qt.UserRole + 3, "#bfe3ff")
+                    _arch.setData(Qt.UserRole + 2, ARCHETYPE_PILL[0])
+                    _arch.setData(Qt.UserRole + 3, ARCHETYPE_PILL[1])
                     _arch.setTextAlignment(Qt.AlignCenter)
+                    _arch.setToolTip(
+                        f"Archetype: {_arch.text()} — how he plays")
+                _tier = table.item(row, 4)
+                if _tier is not None and _tier.text():
+                    _tier.setData(Qt.UserRole + 2, "#263449")
+                    _tier.setData(Qt.UserRole + 3, "#c7d0e0")
+                _avg_item = table.item(row, 5 + n_games)
+                if _avg_item is not None:
+                    try:
+                        _bg, _fg = ovr_pill(float(avg) * 10)
+                        _avg_item.setData(Qt.UserRole + 2, _bg)
+                        _avg_item.setData(Qt.UserRole + 3, _fg)
+                    except (ValueError, TypeError):
+                        pass
+                _note = table.item(row, 7 + n_games)
+                if _note is not None and _note.text():
+                    _bg, _fg = {
+                        "Standout": ("#e8b34b", "#1a1205"),
+                        "Pushing for a spot": ("#14532d", "#bbf7d0"),
+                        "Poor camp": ("#7f1d1d", "#fecaca"),
+                    }.get(_note.text(), ("#263449", "#c7d0e0"))
+                    _note.setData(Qt.UserRole + 2, _bg)
+                    _note.setData(Qt.UserRole + 3, _fg)
         else:
             item = QTableWidgetItem(
                 "No camp data yet — camp opens September 12.")
             table.setItem(0, 0, item)
 
-        header = table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        # Fill the page (ResizeToContents left a dead void right of
+        # Note on film); BaseScreen distributes viewport slack.
+        apply_table_layout(
+            table,
+            [250, 54, 58, 176, 112] + [56] * n_games + [68, 116, 176])
         table.setSortingEnabled(True)
 
     def _on_ratings_context_menu(self, pos):
@@ -625,32 +693,77 @@ class CampScreen(BaseScreen):
     # --- scrimmages tab ---------------------------------------------------
     def _refresh_scrimmages(self):
         scrims = self._scrimmages()
-        self._scrims_status.setText(
-            f"{len(scrims)} scrimmage(s) played."
-            if scrims else "No scrimmages played yet — camp opens September 12.")
+        parsed = []
+        for s in scrims:
+            try:
+                if isinstance(s, dict):
+                    parsed.append((str(s.get("date", "")),
+                                   int(s.get("red", 0) or 0),
+                                   int(s.get("white", 0) or 0),
+                                   [str(x) for x in
+                                    (s.get("stars", []) or [])]))
+                else:
+                    parsed.append((str(getattr(s, "date", "")),
+                                   int(getattr(s, "red", 0) or 0),
+                                   int(getattr(s, "white", 0) or 0),
+                                   [str(x) for x in
+                                    (getattr(s, "stars", []) or [])]))
+            except Exception:
+                continue
+        red_wins = sum(1 for _d, r, w, _s in parsed if r > w)
+        white_wins = sum(1 for _d, r, w, _s in parsed if w > r)
+        goals = sum(r + w for _d, r, w, _s in parsed)
+        clear_layout(self._scrims_hero)
+        self._scrims_hero.addWidget(soul_hero(
+            "Scrimmages — Red vs White",
+            f"{len(parsed)} scrimmage(s) played. The 3 stars feed "
+            "the Camp Ratings averages; bubble players win spots "
+            "here, not on paper."
+            if parsed else
+            "No scrimmages played yet — camp opens September 12. "
+            "Red vs White results and the 3 stars land here as "
+            "camp days are played.",
+            [("Played", len(parsed)), ("Red wins", red_wins),
+             ("White wins", white_wins),
+             ("Draws", len(parsed) - red_wins - white_wins),
+             ("Goals", goals)],
+            team_accent(self.game)))
 
         table = self._scrims_table
         table.setSortingEnabled(False)
-        table.setRowCount(len(scrims) if scrims else 1)
-        if scrims:
-            for row, s in enumerate(scrims):
-                try:
-                    if isinstance(s, dict):
-                        date = str(s.get("date", ""))
-                        score = f"{s.get('red', 0)} - {s.get('white', 0)}"
-                        stars = ", ".join(s.get("stars", []) or [])
-                    else:
-                        date = str(getattr(s, "date", ""))
-                        score = (f"{getattr(s, 'red', 0)} - "
-                                 f"{getattr(s, 'white', 0)}")
-                        stars = ", ".join(getattr(s, "stars", []) or [])
-                except Exception:
-                    date, score, stars = "", "", ""
-                table.setItem(row, 0, QTableWidgetItem(date))
-                table.setItem(row, 1, QTableWidgetItem(score))
-                table.setItem(row, 2, QTableWidgetItem(stars))
+        table.setRowCount(len(parsed) if parsed else 1)
+        if parsed:
+            from PySide6.QtGui import QFont
+            for row, (date, red, white, stars) in enumerate(parsed):
+                result, bg, fg = (
+                    ("RED WIN", "#7f1d1d", "#fecaca") if red > white
+                    else ("WHITE WIN", "#f1f5f9", "#111827")
+                    if white > red
+                    else ("DRAW", "#263449", "#c7d0e0"))
+                date_item = QTableWidgetItem(date)
+                date_item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(row, 0, date_item)
+                score_item = QTableWidgetItem(f"RED {red} – {white} WHITE")
+                score_item.setTextAlignment(Qt.AlignCenter)
+                _f = QFont(); _f.setBold(True); _f.setPixelSize(15)
+                score_item.setFont(_f)
+                table.setItem(row, 1, score_item)
+                res_item = QTableWidgetItem(result)
+                res_item.setData(Qt.UserRole + 2, bg)
+                res_item.setData(Qt.UserRole + 3, fg)
+                res_item.setTextAlignment(Qt.AlignCenter)
+                table.setItem(row, 2, res_item)
+                star_item = QTableWidgetItem(
+                    "   ".join(f"★ {x}" for x in stars) or "—")
+                _sf = QFont(); _sf.setBold(True)
+                star_item.setFont(_sf)
+                star_item.setToolTip(", ".join(stars))
+                table.setItem(row, 3, star_item)
         else:
-            table.setItem(0, 0, QTableWidgetItem("No scrimmages played yet."))
+            table.setItem(0, 0, QTableWidgetItem(
+                "No scrimmages played yet — camp opens September 12."))
+            table.setSpan(0, 0, 1, 4)
+        apply_table_layout(table, [120, 190, 150, 640])
         table.setSortingEnabled(True)
 
     # --- refresh ----------------------------------------------------------

@@ -48,6 +48,34 @@ import tempfile as _tempfile
 block_cipher = None
 _spec_dir = _os.path.dirname(_os.path.abspath(SPEC))
 
+# --- PD-29 BUILD stamp begin -------------------------------------------
+# Provenance: a release bundle must name the exact commit it was built
+# from. CI sets $GITHUB_SHA automatically (no workflow edit needed);
+# $PD_BUILD_COMMIT overrides for local release builds. The stamp is
+# written into the repo BUILD file before Analysis collects it as
+# datas, so the full zip, the installer payload and the launcher all
+# carry it (update payloads re-stamp the same SHA in
+# packaging/make_update_manifest.py). Fail loud, never silently ship
+# the "dev" placeholder from CI: a malformed SHA, or a GitHub Actions
+# run with no SHA at all, aborts the build. A plain local build with
+# no env keeps the placeholder and is visibly a dev build.
+import re as _re
+_build_sha = (_os.environ.get("PD_BUILD_COMMIT")
+              or _os.environ.get("GITHUB_SHA") or "").strip().lower()
+if _build_sha:
+    if not _re.fullmatch(r"[0-9a-f]{7,64}", _build_sha):
+        raise RuntimeError(
+            "PD-29: PD_BUILD_COMMIT/GITHUB_SHA is not a commit SHA: "
+            f"{_build_sha!r} -- refusing to stamp a bogus BUILD")
+    with open(_os.path.join(_spec_dir, "BUILD"), "w") as _f:
+        _f.write(_build_sha + "\n")
+    print(f"### PD-29 BUILD stamp: {_build_sha}")
+elif _os.environ.get("GITHUB_ACTIONS") == "true":
+    raise RuntimeError(
+        "PD-29: GitHub Actions build with no GITHUB_SHA -- refusing "
+        "to ship a release bundle stamped 'dev'")
+# --- PD-29 BUILD stamp end ---------------------------------------------
+
 
 def _launcher_logo():
     """512px logo for the bundle; falls back to the master PNG."""
@@ -73,6 +101,7 @@ a = Analysis(
         # when the 1024px master is absent (frozen bootstrap).
         (_launcher_logo(), 'assets'),
         ('VERSION', '.'),
+        ('BUILD', '.'),
         ('CHANGELOG.md', '.'),
     ],
     hiddenimports=[

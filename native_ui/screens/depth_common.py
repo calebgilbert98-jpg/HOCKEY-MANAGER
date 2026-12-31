@@ -81,8 +81,10 @@ def make_table(headers, stretch_col=1, tooltip=""):
     # Lane B: no giant stretch column; shared capped/distributed
     # layout (stretch_col kept for call-site compatibility).
     t._stretch_col = -1
-    from .base import apply_table_layout, PillDelegate
+    from .base import apply_table_layout, people_table_style, PillDelegate
     apply_table_layout(t)
+    people_table_style(t)
+    t.verticalHeader().setDefaultSectionSize(30)
     t.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     t.setVerticalScrollMode(t.__class__.ScrollMode.ScrollPerPixel)
     t.setItemDelegate(PillDelegate(t))
@@ -114,10 +116,33 @@ def fill_table(t, rows):
         cap = 248 if c == 1 else 180
         if t.columnWidth(c) > cap:
             t.setColumnWidth(c, cap)
-    # People identity + pos/OVR pills by header, wherever present.
+    # Identity by header: team discs, bold names, gold champions --
+    # plain text rows were the almanac/history lifeless look.
     headers = [(t.horizontalHeaderItem(c).text().upper()
                 if t.horizontalHeaderItem(c) else "")
                for c in range(t.columnCount())]
+    from PySide6.QtGui import QColor, QFont
+    from .base import team_icon
+    for r in range(t.rowCount()):
+        for c, h in enumerate(headers):
+            it = t.item(r, c)
+            if it is None or not it.text() or it.text() == "—":
+                continue
+            if h in ("TEAM", "CHAMPION", "RUNNER-UP", "CLUB",
+                     "FRANCHISE", "PRESIDENTS' TROPHY"):
+                icon = team_icon(it.text(), 24)
+                if icon is not None:
+                    it.setIcon(icon)
+                _f = QFont(); _f.setBold(True); it.setFont(_f)
+                if h == "CHAMPION":
+                    it.setForeground(QColor("#e8b34b"))
+            elif h in ("PLAYER", "HOLDER", "WINNER", "NAME", "GM",
+                       "CONN SMYTHE", "ART ROSS"):
+                _f = QFont(); _f.setBold(True); it.setFont(_f)
+                if h in ("WINNER", "CONN SMYTHE"):
+                    it.setForeground(QColor("#e8b34b"))
+            elif h in ("PTS", "VALUE", "POINTS"):
+                _f = QFont(); _f.setBold(True); it.setFont(_f)
     pos_c = next((c for c, h in enumerate(headers)
                   if h in ("POS", "POSITION")), None)
     ovr_c = next((c for c, h in enumerate(headers)

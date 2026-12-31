@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- PD-26 coach bench UI MOCK (prep only, not wired). Static film target:
+     open in a browser, screenshot/film each state. States to film are in
+     PD26_COACH_PREP.md sec.5. Navy hub language per Dec 29 calibration:
+     deep navy tiles, team colour mainly top bar/accents, bars
+     red/white/green/gold, no light blue. -->
+<html lang="en"><head><meta charset="utf-8">
+<title>PD-26 Coach Bench — mock</title>
+<style>
+ body{margin:0;background:#0a1428;color:#e8edf5;font-family:system-ui,sans-serif}
+ .topbar{background:#10203f;border-bottom:3px solid #c8102e;padding:10px 16px;
+   display:flex;gap:24px;align-items:baseline}
+ .score{font-size:28px;font-weight:700}.clock{font-size:20px;color:#f2c14e}
+ .lock{margin-left:auto;font-size:12px;color:#9fb2cc}
+ .grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:12px}
+ .tile{background:#12264a;border:1px solid #1e3a66;border-radius:8px;padding:12px}
+ h3{margin:0 0 8px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#9fb2cc}
+ button{background:#1a3560;color:#e8edf5;border:1px solid #2c4d85;border-radius:6px;
+   padding:8px 10px;margin:2px;cursor:pointer;font-size:14px}
+ button.active{background:#c8102e;border-color:#c8102e}
+ button:disabled{opacity:.35;cursor:not-allowed}
+ .cost{font-size:12px;color:#f2c14e}
+ .order{font-size:13px;padding:4px 0;border-bottom:1px solid #1e3a66}
+ .fired{color:#3ddc84}.bar{height:8px;border-radius:4px;background:#1e3a66;margin:3px 0 8px}
+ .bar>i{display:block;height:100%;border-radius:4px}
+ .red{background:#e5484d}.white{background:#e8edf5}.green{background:#3ddc84}.gold{background:#f2c14e}
+ .why{font-size:12px;color:#9fb2cc}
+</style></head><body>
+<div class="topbar">
+  <span class="score">BOS 2 – 3 EDM</span><span class="clock">P3 · 4:12</span>
+  <span>COACH MODE</span>
+  <span class="lock">Mode + orders locked pre-game · host seed committed
+    <code>a91f…c204</code> · league: live coaching ON</span>
+</div>
+<div class="grid">
+  <section class="tile"><h3>Lines (last change: you)</h3>
+    <div>F <button>1</button><button class="active">2</button><button>3</button>
+      <button>4</button><button>Auto</button></div>
+    <div>D <button class="active">1</button><button>2</button><button>3</button>
+      <button>Auto</button></div>
+    <p class="why">Matchup order: checking line vs their 1st — active.
+      Icing: no change available this stoppage.</p>
+    <h3>Unit fatigue</h3>
+    F1 <div class="bar"><i class="gold" style="width:82%"></i></div>
+    F2 <div class="bar"><i class="green" style="width:55%"></i></div>
+    F3 <div class="bar"><i class="white" style="width:34%"></i></div>
+    F4 <div class="bar"><i class="red" style="width:18%"></i></div>
+  </section>
+  <section class="tile"><h3>Tactics</h3>
+    <div>Forecheck <button>−</button><button class="active">1.30</button><button>+</button>
+      <span class="cost">cost: fatigue rate ↑, familiarity 71%</span></div>
+    <div>System <button>1-2-2</button><button class="active">2-1-2</button>
+      <button>Trap</button> <span class="cost">change: −12 familiarity, live</span></div>
+    <div>PP unit <button class="active">PP1</button><button>PP2</button>
+      <span class="why">(needs spatial PP units — audit 9.0)</span></div>
+  </section>
+  <section class="tile"><h3>Bench</h3>
+    <button disabled>Timeout (stoppage only)</button>
+    <button>Pull goalie</button>
+    <button>Swap goalie</button>
+    <p class="why">Pull guard: trailing P3 ✓ · not on PK ✓ ·
+      auto-pull order armed at 1:40 down 1.</p>
+    <h3>Standing orders</h3>
+    <div class="order fired">● Chase forecheck 1.30 — fired P3 10:00
+      <span class="why">(trailing, clock ≤ 10:00)</span></div>
+    <div class="order">○ Shorten bench (F1) — arms at 5:00 down 1</div>
+    <div class="order">○ Protect-lead shell 0.75 — not trailing</div>
+    <div class="order">○ Auto-pull down 1 — arms at 1:40</div>
+  </section>
+</div>
+<p style="padding:0 12px" class="why">Watch mode = same screen, every button
+disabled, orders still fire with the reason shown. That is the whole
+difference: when you decide, not whether you can.</p>
+</body></html>

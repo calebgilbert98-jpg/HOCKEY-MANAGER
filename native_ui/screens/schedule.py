@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont
 
-from .base import BaseScreen, dispose_widget, make_tiles, empty_state_panels
+from .base import (BaseScreen, dispose_widget, make_tiles,
+                   empty_state_panels, designed_empty_state)
 from native_ui.theme import TOKENS, style_text
 from native_ui.team_colors import colors as _team_colors, mix as _mix
 from ..dialogs.boxscore import BoxscoreDialog
@@ -763,9 +764,12 @@ class ScheduleScreen(BaseScreen):
         self._table.cellClicked.connect(self._on_cell_clicked)
         self._layout.addWidget(self._table, 1)
 
-        self._empty = QLabel("No games match this filter.")
-        self._empty.setAlignment(Qt.AlignCenter)
-        style_text(self._empty, TOKENS['faint'], 14)
+        self._empty = designed_empty_state(
+            "📅", "No games match this filter",
+            "Loosen the month/team filter above — the full "
+            "slate, preseason exhibitions included, is one "
+            "click back to All.",
+            compact=True)
         self._empty.hide()
         self._layout.addWidget(self._empty)
         self._empty_panels = QWidget()

@@ -201,7 +201,9 @@ class UpdateDialog(QDialog):
         self._show(
             "failed", "!", _T["warn"], "The update didn't finish",
             message,
-            "✓ Your game and saves are fine — nothing was changed.",
+            "✓ Your game and saves are fine — nothing was lost. "
+            "If the swap had started, your previous version was "
+            "put back automatically.",
             primary="Try again", secondary=True)
 
     # -- input ------------------------------------------------------

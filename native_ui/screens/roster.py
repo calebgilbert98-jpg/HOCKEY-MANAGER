@@ -300,18 +300,12 @@ _GROUP_DEFS = (("F", "FORWARDS"), ("D", "DEFENCE"), ("G", "GOALIES"))
 
 
 def _ovr_pill(ovr):
-    """(bg, fg) tier colours for the OVR pill."""
-    if ovr >= 90:
-        return "#e8b34b", "#1a1205"      # gold: elite
-    if ovr >= 85:
-        return "#166534", "#dcfce7"
-    if ovr >= 80:
-        return "#155e75", "#cffafe"
-    if ovr >= 75:
-        return "#1e3a5f", "#bfdbfe"
-    if ovr >= 70:
-        return "#263449", "#c7d0e0"
-    return "#1a2233", "#8b95ab"
+    """(bg, fg) OVR pill -- the shared ramp, same as base.ovr_pill:
+    gold 85+, green 75-84, white 60-74, red <60. No light-blue tier
+    (the old 75-79 #bfdbfe / 85-89 green copy disagreed with every
+    other screen about what an 87 looks like)."""
+    from .base import ovr_pill
+    return ovr_pill(ovr)
 
 
 def _initials(name):
@@ -901,8 +895,9 @@ class RosterTable(PlayerTable):
             elif key == "archetype":
                 # Caleb: archetype must read at a glance, not hide in
                 # profile. Bold accent chip, neutral fill (colour-fix).
-                item.setData(Qt.UserRole + 2, TOKENS["panel_alt"])
-                item.setData(Qt.UserRole + 3, TOKENS["accent_light"])
+                from .base import ARCHETYPE_PILL
+                item.setData(Qt.UserRole + 2, ARCHETYPE_PILL[0])
+                item.setData(Qt.UserRole + 3, ARCHETYPE_PILL[1])
                 item.setToolTip(f"Archetype: {vals[key]} — how he plays")
                 f = QFont(); f.setBold(True); f.setPixelSize(13)
                 item.setFont(f)

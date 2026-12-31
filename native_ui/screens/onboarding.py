@@ -32,8 +32,12 @@ def onboarding_state():
     done = s.value("onboarding/done", []) or []
     if isinstance(done, str):
         done = [done]
+    # IniFormat round-trips bools as "true"/"false" strings and
+    # bool("false") is True -- parse via the overlay's helper so a
+    # shown-again guide does not read as dismissed forever.
+    from native_ui.onboarding_overlay import _as_bool
     return {"done": list(done),
-            "dismissed": bool(s.value("onboarding/dismissed", False))}
+            "dismissed": _as_bool(s.value("onboarding/dismissed", False))}
 
 
 def set_task_done(task_id, done):
@@ -136,6 +140,12 @@ class OnboardingScreen(BaseScreen):
             "Game > Getting Started.")
         self.dismiss_btn.clicked.connect(self._toggle_dismissed)
         prow.addWidget(self.dismiss_btn)
+        self.replay_btn = QPushButton("Replay welcome")
+        self.replay_btn.setToolTip(
+            "See the first-career welcome card again, over the hub. "
+            "Dismissing it there re-marks it seen.")
+        self.replay_btn.clicked.connect(self._replay_welcome)
+        prow.addWidget(self.replay_btn)
         lay.addLayout(prow)
         self.tasks_host = QVBoxLayout()
         lay.addLayout(self.tasks_host)
@@ -181,6 +191,13 @@ class OnboardingScreen(BaseScreen):
                 "meeting_done": team is not None
                 and "season_meeting" not in ids,
                 "played": gp > 0}
+
+    def _replay_welcome(self):
+        # Explicit replay ignores seen/veteran gates but stays
+        # hub-only (main window routes there first, card after).
+        show = getattr(self.main_window, "show_onboarding_overlay", None)
+        if callable(show):
+            show(force=True)
 
     def _toggle_dismissed(self):
         set_dismissed(not onboarding_state()["dismissed"])

@@ -13,6 +13,7 @@ threading.excepthook, sys.unraisablehook, and faulthandler (native
 segfaults land in logs/faulthandler.log, which the bundle includes).
 """
 import collections
+import logging
 import faulthandler
 import getpass
 import json
@@ -27,6 +28,7 @@ import zipfile
 from datetime import datetime
 
 _RING_MAX = 50
+_log = logging.getLogger(__name__)
 _ring = collections.deque(maxlen=_RING_MAX)
 _ring_lock = threading.Lock()
 _started = time.monotonic()
@@ -253,6 +255,9 @@ def write_crash_report(exc=None, context=""):
             f.write("\n".join(lines))
         return path
     except Exception:
+        # Never mask: a missing report is itself diagnostic.
+        _log.exception("write_crash_report failed")
+        print("[crash] could not write crash report", file=sys.stderr)
         return None
 
 
@@ -273,6 +278,7 @@ def export_report_bundle(dest=None, max_reports=5):
             key=os.path.getmtime, reverse=True)[:max_reports]
         manifest = {
             "version": _version(),
+            "build": _build(),
             "exported": datetime.now().isoformat(timespec="seconds"),
             "platform": platform.platform(),
             "python": sys.version.split()[0],
@@ -292,8 +298,13 @@ def export_report_bundle(dest=None, max_reports=5):
             if tail:
                 z.writestr("puck_dynasty_log_tail.txt", "\n".join(tail))
             z.writestr("manifest.json", json.dumps(manifest, indent=1))
+        if not reports:
+            _log.warning("crash bundle exported with no crash "
+                         "reports in %s", src)
         return dest
     except Exception:
+        _log.exception("export_report_bundle failed")
+        print("[crash] bundle export failed", file=sys.stderr)
         return None
 
 

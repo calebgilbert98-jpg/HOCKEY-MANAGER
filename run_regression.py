@@ -17,9 +17,13 @@ before every package. Balance/factor proofs likewise stay in their
 own lane (qa_balance_proof.py) -- they answer tuning questions, not
 "did we break the build".
 
-No pytest in the VM venv: bundle/syntax tests run through the
-direct-import harness below (their test functions take no fixtures).
-On a machine with pytest, --full also runs the whole tests/ suite.
+PD-28: --quick/--core include a pytest collection step (collection
+errors fail the battery, never pass silently) and --full runs the
+whole tests/ suite as its last step. If pytest is missing from the
+chosen interpreter those steps FAIL loudly -- install the lockfile
+(requirements-lock.txt pins pytest) instead of skipping them.
+Quarantined modules (missing QA harness, loud module-level skip)
+are listed in REGRESSION_QUARANTINE.md.
 """
 import argparse
 import os
@@ -60,6 +64,9 @@ STEPS = [
      "quick core full"),
     ("perf-regression", [PY, "qa_perf_regression.py"], 600,
      "quick core full"),
+    ("pytest-collect", [PY, "-m", "pytest", "tests",
+                        "--collect-only", "-q", "-p", "no:cacheprovider"],
+     600, "quick core full"),
     ("bundle+syntax", [PY, "run_regression.py", "--direct-tests",
                        "tests/test_r18_bundle_hygiene.py",
                        "tests/test_r19_syntax_gate.py"], 900,
@@ -83,6 +90,8 @@ STEPS = [
     ("invariant-cleanup", [PY, "qa_invariant_cleanup.py"], 1200, "full"),
     ("sim-wiring", [PY, "qa_lane_c_sim_wiring.py"], 1200, "full"),
     ("mp-snapshot-trust", [PY, "qa_mp_snapshot_trust.py"], 1200, "full"),
+    ("pytest-suite", [PY, "-m", "pytest", "tests", "-q", "-rs",
+                      "-p", "no:cacheprovider"], 7200, "full"),
 ]
 
 

@@ -173,8 +173,13 @@ class LauncherWindow(QWidget):
                                       self.target, "PuckDynasty.exe"),
                                   "dir": self.target}
             if demo_state == "update_ready":
-                self.manifest = {"version": "0.26.93",
-                                 "size": 61_000_000}
+                # Derived, never hardcoded: a stale demo version
+                # once advertised an older build as the update.
+                major, minor, patch = updater.parse_version(
+                    updater.current_version())
+                self.manifest = {
+                    "version": f"{major}.{minor}.{patch + 1}",
+                    "size": 61_000_000}
         self.state = launcher_core.LauncherState(initial)
         self.entries = launcher_content.load_patch_notes()
         self._drag = None
@@ -451,6 +456,20 @@ class LauncherWindow(QWidget):
         for card_data in launcher_content.COMMUNITY_CARDS:
             grid.addWidget(self._community_card(card_data), 1)
         lay.addLayout(grid)
+        lay.addWidget(_label("FIRST RUN & UPDATES", 13, ICE, 800, 4))
+        trust = _card()
+        tlay = QVBoxLayout(trust)
+        tlay.setContentsMargins(26, 22, 26, 22)
+        tlay.setSpacing(8)
+        tlay.addWidget(_label(launcher_content.SMARTSCREEN_TITLE,
+                              16, TEXT, 800))
+        tlay.addWidget(_label(launcher_content.SMARTSCREEN_GUIDANCE,
+                              13, MUTED))
+        tlay.addWidget(_label(launcher_content.VERIFY_GUIDANCE,
+                              13, MUTED))
+        tlay.addWidget(_label(
+            launcher_content.UPDATE_ROLLBACK_GUIDANCE, 13, MUTED))
+        lay.addWidget(trust)
         lay.addWidget(_label(
             "Your saved careers and settings live outside the game "
             "folder and are kept through installs, updates and "
@@ -537,7 +556,10 @@ class LauncherWindow(QWidget):
             self.status_detail.setText(
                 f"Puck Dynasty {version}"
                 + (f"  •  {size} download" if size else "")
-                + f"\nInstalls to {self.target} — no admin needed.")
+                + f"\nInstalls to {self.target} — no admin needed. "
+                "The download is verified before anything is "
+                "installed, and your careers are kept separate "
+                "from the game folder.")
         elif st == "installing":
             self.primary.setText("INSTALLING…")
             self.primary.setEnabled(False)
@@ -552,8 +574,11 @@ class LauncherWindow(QWidget):
             self.primary.setEnabled(True)
             self.status_head.setText(f"Update ready — version {new}")
             self.status_detail.setText(
-                f"You're on {version}. Updating keeps your saved "
-                "careers and settings.")
+                f"You're on {version}. The download is checked "
+                "before anything is installed, your saved careers "
+                "and settings are kept, and this version is backed "
+                "up first — if the update doesn't finish, it comes "
+                "back automatically.")
         elif st == "error":
             self.primary.setText("TRY AGAIN")
             self.primary.setEnabled(True)
@@ -688,8 +713,9 @@ class LauncherWindow(QWidget):
                 "Cancelled — nothing was changed.")
         except Exception as e:
             self.signals.failed.emit(
-                f"{e} Nothing was changed; press Try Again "
-                "when you're ready.")
+                f"That didn't finish ({e}). Your previous version "
+                "and your saved careers are untouched — press "
+                "Try Again when you're ready.")
 
     def _demo_install(self):
         """Honest fixture: real zip, real hash verify, real install
@@ -732,8 +758,10 @@ class LauncherWindow(QWidget):
         self.state.go("installed")
         self._render_state()
         self.status_detail.setText(
-            f"Installed version {version}. Your careers and "
-            "settings are kept.")
+            f"Installed version {version} — you're up to date. "
+            "Your careers and settings are kept, and the previous "
+            "version stays backed up in case you ever need to "
+            "roll back.")
 
     def _on_failed(self, message):
         self.state.fail(message)

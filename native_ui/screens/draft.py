@@ -567,7 +567,7 @@ def _need_severity(pos, count):
     if count == target - 1:
         return "short", "#713f12", "#fde68a"
     if count >= target + 2:
-        return "surplus", "#164e7e", "#bfe3ff"
+        return "surplus", "#263449", "#f1f5f9"  # white, no light blue
     return "set", "#14532d", "#bbf7d0"
 
 

@@ -4,7 +4,7 @@ about: Something broke, softlocked, or lied to you
 labels: bug
 ---
 
-**Version:** (VERSION file beside the launcher, e.g. 0.26.45)
+**Version:** (copy it exactly from the launcher / Updates & Community, or the VERSION file in a source build)
 **Windows display scaling:** (100/125/150/200%)
 **Severity guess:** blocker / major / minor / idea
 

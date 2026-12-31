@@ -431,6 +431,13 @@ def belief_overall(player, team=None, scout=None, prior_mu=None,
     carries no single scout's persistent bias and reads tighter than
     one scout's first look. Defaults preserve every existing read.
     """
+    # PD-25 prototype: a fog-redacted MP row already carries the
+    # viewer's materialized belief (multiplayer/fog_redact.py, flag
+    # default off). Fogging it again would double-shrink/double-noise
+    # the read the host already computed from truth.
+    if getattr(player, "_fog_redacted", False):
+        return float(getattr(player, "_fog_belief_overall", 70.0)
+                     or 70.0)
     _ovr = player.overall_rating()
     if type(_ovr) is int and 1 <= _ovr <= 100:
         # to_100_scale is a clamp-only passthrough; for an in-range
@@ -467,6 +474,9 @@ def belief_confidence(player, team=None) -> float:
     (own player / fog off), lower = belief pulled toward the mean.
     Valuation uses it to shrink other sealed-ish inputs (potential
     premium) by the same confidence instead of pricing them true."""
+    if getattr(player, "_fog_redacted", False):
+        return float(getattr(player, "_fog_belief_confidence", 0.55)
+                     or 0.55)
     if FOG_OF_WAR_OVERRIDE is False or is_own_player(player, team):
         return 1.0
     jpa, _sid = team_scout(team)
@@ -482,6 +492,9 @@ def fogged_value(player, key: str, scouted: bool, team=None) -> float:
     generic read, no longer exact truth.
     """
     val = attribute_value(player, key)
+    if getattr(player, "_fog_redacted", False):
+        # Already the viewer's belief value (PD-25 prototype).
+        return max(1.0, min(97.0, val))
     if FOG_OF_WAR_OVERRIDE is False or is_own_player(player, team):
         return min(97.0, val)
     jpa, sid = team_scout(team)

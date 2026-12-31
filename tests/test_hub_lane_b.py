@@ -186,7 +186,10 @@ def test_atlantic_compact_all_zero_then_full_table():
     assert "PRESEASON" in hub.panel_stand._head.text()
     texts = _texts(hub.panel_stand)
     assert any("0-0-0" in t and "Oct 8" in t for t in texts)
-    assert "BOS" in texts and "GP" not in texts
+    # Polish lane 3: full club rows (abbr + name + 0-0-0) fill the
+    # stretched preseason panel; chips alone left a void.
+    assert any(t.startswith("BOS") for t in texts)
+    assert "GP" not in texts
     assert hub.panel_stand.minimumHeight() == 0
     rows[0].update(w=3, l=1, pts=6)
     hub._fill_standings(rows, "Boston Bruins", "Atlantic",
@@ -245,7 +248,11 @@ def test_availability_compact_healthy_full_when_hurt():
     texts = _texts(hub.panel_inj)
     assert any("Full roster available" in t for t in texts)
     assert any("no concerns" in t for t in texts)
-    assert hub.panel_inj.maximumHeight() == 96
+    # Polish lane 3: healthy panel stretches with a pinned footer
+    # instead of capping at 96px atop a tall row (blank bottom).
+    assert hub.panel_inj.maximumHeight() > 96
+    assert any("Clean bill of health" in t
+               for t in _texts(hub.panel_inj))
     game.user_team.roster[1].injury = NS(
         description="Upper body", games_remaining=6)
     game.user_team.roster[2].morale = 30
@@ -255,11 +262,15 @@ def test_availability_compact_healthy_full_when_hurt():
     assert any("Poor" in t for t in texts)
 
 
-def test_history_panel_hidden_until_content():
+def test_history_panel_designed_empty_until_content():
     game = _game()
     hub, _main = _hub(game)
     hub._fill_history(game.user_team)
-    assert hub.panel_mile._hub_auto_hidden is True
+    # Polish lane 3: enabled-but-empty panel shows a designed
+    # empty state instead of silently vanishing.
+    assert hub.panel_mile._hub_auto_hidden is False
+    assert any("History starts now" in t
+               for t in _texts(hub.panel_mile))
     game.user_team.iconic_games = [{
         "headline": "Comeback vs Toronto", "date": "2026-11-02",
         "score": "5-4 OT", "starred": True}]

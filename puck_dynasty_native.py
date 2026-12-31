@@ -148,46 +148,14 @@ _configure_logging()
 
 
 def _show_crash_dialog(path):
-    """Tell the player a crash report exists.
+    """Tell the player a crash report exists (native_ui.crash_dialog).
 
     The packaged exe is windowed (console=False), so print() is
     invisible there -- without this the game just vanishes and the
-    tester never finds logs/crash_*.txt to attach. Best-effort: only
-    when a QApplication already exists (never create one here).
+    tester never finds logs/crash_*.txt to attach.
     """
-    try:
-        from PySide6.QtWidgets import QApplication, QMessageBox
-        if QApplication.instance() is None:
-            return
-        box = QMessageBox(None)
-        box.setIcon(QMessageBox.Critical)
-        box.setWindowTitle("Puck Dynasty crashed")
-        box.setText(
-            "Something went wrong and Puck Dynasty has to close.\n\n"
-            + (f"A crash report was saved to:\n{path}\n\n"
-               "Please attach that file to your beta report, with a "
-               "note on what you clicked just before it died."
-               if path else
-               "No crash report could be written. Please note what "
-               "you clicked just before it died in your beta report."))
-        export_btn = box.addButton(
-            "Export report bundle", QMessageBox.ActionRole)
-        box.addButton(QMessageBox.Close)
-        box.exec()
-        if box.clickedButton() is export_btn:
-            try:
-                from crash_report import export_report_bundle
-                bundle = export_report_bundle()
-                QMessageBox.information(
-                    None, "Report bundle",
-                    f"Saved to:\n{bundle}\n\nAttach that zip to "
-                    "your beta report." if bundle else
-                    "Bundle export failed; attach the crash report "
-                    "file instead.")
-            except Exception:
-                pass
-    except Exception:
-        pass
+    from native_ui.crash_dialog import show_crash_dialog
+    show_crash_dialog(path)
 
 
 try:
@@ -325,11 +293,14 @@ def main():
             QMessageBox.critical(
                 None, "Puck Dynasty could not start",
                 "The game engine failed to start, so there is no "
-                "career to set up yet.\n\n"
+                "career to set up yet. Your saves were not "
+                "touched.\n\n"
                 + (f"A crash report was saved to:\n{path}\n\n"
-                   "Please attach it to your beta report."
+                   "Please attach it to your beta report, noting "
+                   "it happened on launch before the setup wizard."
                    if path else
-                   "Please report this, noting that it happened on "
+                   "No crash report could be written. Please "
+                   "report this, noting that it happened on "
                    "launch before the setup wizard."))
         except Exception:
             pass

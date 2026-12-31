@@ -1,16 +1,4 @@
-What's new in Puck Dynasty 0.26.94
+What's new in Puck Dynasty 0.26.95
 
-0.26.94  (2026-12-30)
----------------------
-Your careers are safe through updates: saves, settings and logs now live outside the install folder, and anything an older build left inside it is copied to safety before an update touches the install (never overwritten, never deleted). Updates are stricter: a download that cannot be verified against its hash is refused, update info from the release cannot redirect the download somewhere else, downloads must come over a secure connection, and a tampered update file (paths escaping the install folder, links, oversized contents) is rejected with nothing changed. The launcher download is smaller and the game now writes a proper crash report you can attach to a bug report (version, build, last screens visited, redacted log tail -- no save data, nothing sent anywhere). Player form now shows the last five games properly and the fake category-average ratings are gone. More exploit fixes: trade/waiver/fantasy loopholes closed with written rulings, and multiplayer save data from another player is checked harder before it is loaded. Fixes: a crash on the hub standings panel that broke the last build, truncated shootouts, and watched games now always follow the on-ice simulation.
-
-0.26.93  (2026-12-30)
----------------------
-Hub themes and widgets: theme presets (Dynasty Navy default, My Team, Ice Light, Midnight, Retro Rink, High Contrast), role colour pickers with contrast guardrails, per-widget paint, named themes with export/import codes; new widgets (Cap & Expiring Contracts, Trade Watch, Draft Picks, Key Dates, Goalie Tandem, Special Teams, Injury Timeline, Line Performance, Morale, League Leaders, Playoff Race, Around the League, Rival Watch, Pinned Players, Prospect/Milestone Watch, Trophy Case, Headlines) with configurable options and layout profiles. Launcher v2: Battle.net-style frameless launcher is the installer/update/community front door (Install/Play/Update states, patch notes, community cards); Inno wizard retired as the visible face. Fixes: MP host inbox decisions one-shot (arbitration/RFA/staff/buyout/press/team-talk/AI offers, RFA qualify wire bug); press-conference morale capped +/-3 total; hub Team Leaders truncation fixed (short names, stat width guaranteed); GM respect seeded by club/GM instead of flat +50; duplicate draft picks no longer resurrect traded picks on initialize (restore dedupe by provenance, loud reporting, save fingerprint v4 binds pick inventory). Star-concentration flatten held back: fixture projected Ross ~109/Rocket ~57 but two-seed years missed leader targets (Ross 119/119, Rocket 71/77), aggregates fine -- not shipped unvalidated.
-
-0.26.92  (2026-12-30)
----------------------
-Beta hunt batch: signing-media single-pay, RNG reroll guards, rivalry/captaincy swap guards, inbox one-shot decisions; tactics no-dominant-combo (pp_shots folded into bulk PP, SH-threat risk kept), fantasy undo/cap/fog limits, lines OOP/G1 canonicalization; bulk star concentration (deployment, D shot/assist share, normalized finishing) and GameSim hot-anchor retune (0.93).
-
-Your saved careers and settings are kept through updates and reinstalls.
-Full history: CHANGELOG.md (included with the game) or https://github.com/calebgilbert98-jpg/HOCKEY-MANAGER/releases
+0.26.95  (2026-12-31)
+Polish everywhere: camp and text screens get the roster treatment, empty preseason boxes are designed instead of blank, goalies are readable in watch mode with a proper empty-net pill, loading progress is honest, errors explain themselves, AHL farms always have a full lineup, staff fits one screen, day advance is ~46% faster with identical results, and new GMs get a welcome card. Multiplayer now refuses mismatched builds at join. First-run SmartScreen guidance in the launcher (unsigned build, expected warning).

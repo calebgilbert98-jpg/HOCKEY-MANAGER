@@ -21,6 +21,15 @@ from player_archetypes import (
     ARCHETYPE_FIT, ARCHETYPE_TO_ROLE_NAME, attribute_value as _arch_attr,
 )
 from player_traits import get_sim_bonus as _trait_bonus
+# Lane7 perf: position_training is stdlib-only (math/re), so import
+# once at module load instead of a from-import per sim event
+# (_familiarity_factor/_lineup_player run ~100k-400k times per
+# 10 sim days). Same functions, same try/except at call sites.
+from position_training import (
+    canonical_slot_player as _canonical_slot_player,
+    oop_factor as _oop_factor,
+    slot_position as _slot_position,
+)
 
 # Canonical definitions (definitions_ledger v2, pass2 lane1): bulk is
 # a coarsening of the same event model as spatial, not a separate
@@ -899,11 +908,10 @@ class GameSim:
         1.0 only when the player holds no designated slot.
         """
         try:
-            from position_training import oop_factor
             if situation is None:
                 situation = self._oop_situation(team)
-            return oop_factor(player, getattr(team, "lineup", None),
-                              situation)
+            return _oop_factor(player, getattr(team, "lineup", None),
+                               situation)
         except Exception:
             return 1.0
 
@@ -935,8 +943,7 @@ class GameSim:
     def _slot_to_position(self, slot):
         """Map any lineup slot spelling to its position key."""
         try:
-            from position_training import slot_position
-            return slot_position(slot)
+            return _slot_position(slot)
         except Exception:
             return None
 
@@ -10966,8 +10973,11 @@ class GameSim:
         except Exception:
             canon = flat_key
         try:
-            from position_training import canonical_lineup_slots
-            player = canonical_lineup_slots(lineup).get(canon)
+            # Lane7 perf: resolve only the requested slot (identical
+            # precedence/result to canonical_lineup_slots(lineup)
+            # .get(canon)); the full 38-slot rebuild per call was
+            # ~369k calls / 10 sim days.
+            player = _canonical_slot_player(lineup, canon)
         except Exception:
             player = lineup.get(flat_key)
         return player if _dressable(player) else None

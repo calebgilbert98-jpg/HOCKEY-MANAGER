@@ -27,7 +27,8 @@ from PySide6.QtGui import QAction, QColor, QFont, QShortcut, QKeySequence
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
 from native_ui import hub_theme as _hub_theme
 from native_ui.dialogs import modal as _modal
-from native_ui.screens.base import clear_layout, left_click
+from native_ui.screens.base import (clear_layout, left_click,
+                                    designed_empty_state)
 
 _log = logging.getLogger(__name__)
 
@@ -1318,9 +1319,11 @@ class HubPage(QWidget):
         panels.setColumnStretch(1, 16)
         panels.setColumnStretch(2, 13)
         panels.setColumnStretch(3, 10)
-        self._outer.addLayout(panels)
-
-        self._outer.addStretch()
+        # Panels take the spare height (row stretch in
+        # _relayout_panels distributes it): a bare addStretch here
+        # left the preseason hub's bottom third as dead navy sea
+        # above the ticker (polish lane 3).
+        self._outer.addLayout(panels, 1)
 
 
     def _build_ticker(self):
@@ -1842,7 +1845,7 @@ class HubPage(QWidget):
         body = QVBoxLayout(body_wrap)
         body.setContentsMargins(10, 4, 10, 4)
         body.setSpacing(3)
-        lay.addWidget(body_wrap)
+        lay.addWidget(body_wrap, 1)
         panel._body = body
         self._style_panel(panel, panel._hub_key)
         panel.setMinimumWidth(0)
@@ -3086,6 +3089,26 @@ class HubPage(QWidget):
             if col >= 4:
                 row += 1; col = 0
         for pn in visible:
+            # Distribute short panel content over the stretched
+            # panel height (preseason panels are one row tall at
+            # 1600x1000): stretches between rows spread them
+            # evenly instead of a void under the last row.
+            # Signature-guarded so relayouts don't stack spacers;
+            # _clear_panel wipes them on refill.
+            try:
+                body = pn._body
+                sig = tuple(id(body.itemAt(i).widget()
+                               or body.itemAt(i).layout())
+                            for i in range(body.count())
+                            if body.itemAt(i).spacerItem() is None)
+                if (getattr(pn, "_hub_dist_sig", None) != sig
+                        and 2 <= len(sig) <= 14):
+                    pn._hub_dist_sig = sig
+                    for i in range(body.count() - 1, 0, -1):
+                        if body.itemAt(i).spacerItem() is None:
+                            body.insertStretch(i, 1)
+            except Exception:
+                pass
             try:
                 # Freshly-filled labels report head-only minimums
                 # until polished; force it so row minimums are
@@ -3192,11 +3215,27 @@ class HubPage(QWidget):
         self._refresh_auto_note()
 
     def _on_hub_exit(self):
-        """Save and quit (mirrors web footer Exit button)."""
+        """Save and quit (mirrors web footer Exit button).
+
+        A failed save used to quit anyway, silently losing the
+        session. Now save_game reports + warns, and quitting past
+        a failed save needs an explicit yes.
+        """
+        saved = True
         try:
-            self._main.save_game()
+            saved = bool(self._main.save_game())
         except Exception as e:
+            _log.exception("save before exit failed")
             print("[hub] save before exit failed: %s" % e)
+            saved = False
+        if not saved:
+            from native_ui.dialogs import modal as _m
+            if not _m.confirm(
+                    self, "Save failed",
+                    "Your career could not be saved (see the "
+                    "message just shown). Quit anyway and lose "
+                    "progress since your last save?"):
+                return
         try:
             QApplication.instance().quit()
         except Exception:
@@ -4421,12 +4460,13 @@ class HubPage(QWidget):
             self._fill_next_panel(next_game, team_name, today=today)
         else:
             self._clear_panel(self.panel_next)
-            self.panel_next._body.addWidget(self._hub_empty_label(
-                "No fixture on the calendar yet."))
-            self.panel_next._body.addWidget(self._hub_empty_label(
+            self.panel_next._body.addWidget(self._hub_empty_state(
+                "📅", "No fixture circled yet",
                 "Clear any blockers above, then Continue — the "
-                "schedule fills in as the season approaches. "
-                "Click NEXT GAME to open the schedule."))
+                "schedule fills in as the season approaches.",
+                screen="schedule",
+                action_label="Open schedule ›"))
+            self.panel_next._body.addStretch()
 
     def _refresh_inbox_badge(self, game, gm):
         """Inbox tile badge: blockers shout, unread whispers (Item 7).
@@ -4617,8 +4657,11 @@ class HubPage(QWidget):
             self._clear_panel(panel)
             if builder is None:
                 panel._head.setText(head)
-                panel._body.addWidget(self._hub_empty_label(
-                    "This widget is not available yet."))
+                panel._body.addWidget(self._hub_empty_state(
+                    "🧊", "Widget on ice",
+                    "This widget is not available yet — pick "
+                    "another in Customize Home Screen.",
+                    screen=_screen, action_label="Open ›"))
                 continue
             try:
                 data = builder(
@@ -4640,17 +4683,25 @@ class HubPage(QWidget):
                 data = None
             if not isinstance(data, dict):
                 panel._head.setText(head)
-                panel._body.addWidget(self._hub_empty_label(
-                    "Nothing to show yet — Continue to play on."))
+                panel._body.addWidget(self._hub_empty_state(
+                    "🏒", "Nothing here yet",
+                    "Nothing to show yet — Continue to play on "
+                    "and this panel fills in.",
+                    screen=_screen, action_label="Open ›"))
                 continue
             panel._head.setText(
                 str(data.get("title") or head).upper())
             self._style_panel_head(panel, key)
             rows = data.get("rows") or []
             if not rows:
-                panel._body.addWidget(self._hub_empty_label(
+                _icon, _head2, _act = self._HUB_EMPTY_META.get(
+                    key, ("🏒", "Nothing here yet", "Open ›"))
+                panel._body.addWidget(self._hub_empty_state(
+                    _icon, _head2,
                     str(data.get("empty")
-                        or "Nothing to show yet.")))
+                        or "Nothing to show yet — Continue to "
+                           "play on."),
+                    screen=_screen, action_label=_act + " ›"))
             for row in rows[:limit]:
                 if not isinstance(row, dict):
                     continue
@@ -4779,7 +4830,44 @@ class HubPage(QWidget):
                    extra="background: transparent;")
         _mu.setWordWrap(True)
         panel._body.addWidget(_mu)
-        hint = QLabel("Click NEXT GAME for the full schedule ›")
+        # Opening stretch fills the panel middle in preseason
+        # (real fixtures, exhibitions labelled) instead of void.
+        try:
+            _game = getattr(self._main, "game", None)
+            _league = getattr(_game, "league", None)
+            _today = getattr(_game, "current_date", None)
+            _fx = []
+            for _g in (getattr(_league, "schedule", None) or []):
+                if not self._sched_is_game(_g):
+                    continue
+                _gd = self._sched_date(_g)
+                if _gd is None or (_today and _gd < _today):
+                    continue
+                _home, _away = self._sched_teams(_g)
+                if team_name not in (_home, _away):
+                    continue
+                _fx.append((_gd, _home, _away,
+                            self._entry_is_preseason(_g, _gd)))
+            _fx.sort(key=lambda r: r[0])
+            if len(_fx) > 1:
+                _head = QLabel("OPENING STRETCH")
+                style_text(_head, self._tok("faint"), 11, 800,
+                           extra="letter-spacing: 1px;"
+                                 " background: transparent;"
+                                 " padding-top: 6px;")
+                panel._body.addWidget(_head)
+                for _gd, _home, _away, _pre in _fx[1:5]:
+                    _opp = _away if _home == team_name else _home
+                    panel._body.addLayout(self._hub_row(
+                        _gd.strftime("%a %b %d"),
+                        "%s %s%s" % (
+                            "vs" if _home == team_name else "at",
+                            _team_abbr(_opp),
+                            " · PRE" if _pre else "")))
+        except Exception:
+            _log.debug("suppressed opening stretch", exc_info=True)
+        panel._body.addStretch()
+        hint = QLabel("🏒 Click NEXT GAME for the full schedule ›")
         style_text(hint, self._tok("faint"), 11, None,
                    extra="background: transparent;")
         hint.setWordWrap(True)
@@ -4800,16 +4888,20 @@ class HubPage(QWidget):
         self._clear_panel(panel)
         if not div_rows:
             panel.setMinimumHeight(0)
-            self._compact_panel(panel, True)
-            e = QLabel("No standings yet — Continue to start the season.")
-            style_text(e, self._tok("faint"), 12, None, extra="background: transparent;")
-            panel._body.addWidget(e)
+            self._compact_panel(panel, False)
+            panel._body.addWidget(self._hub_empty_state(
+                "🏒", "Standings haven't opened",
+                "Continue to start the season — every club starts "
+                "0-0-0 and the table sorts itself from game one.",
+                screen="standings",
+                action_label="Open standings ›"))
+            panel._body.addStretch()
             return
         if all((r["w"] + r["l"] + r["otl"]) == 0 for r in div_rows):
             # Preseason all-zero: eight identical 0-0-0 rows are
             # noise.  Collapse to the club list + when it counts.
             panel.setMinimumHeight(0)
-            self._compact_panel(panel, True)
+            self._compact_panel(panel, False)
             panel._head.setText(
                 ("%s DIVISION \u2014 PRESEASON" % division.upper())
                 if division else "DIVISION \u2014 PRESEASON")
@@ -4821,32 +4913,23 @@ class HubPage(QWidget):
                        extra="background: transparent;")
             note.setWordWrap(True)
             panel._body.addWidget(note)
-            chips = QGridLayout()
-            chips.setHorizontalSpacing(6)
-            chips.setVerticalSpacing(3)
-            chips.setContentsMargins(0, 2, 0, 0)
-            for i, r in enumerate(div_rows[:8]):
+            # Full club rows (not chips alone): the panel now
+            # stretches to hub height and chips left a void.
+            for r in div_rows[:8]:
                 tn = r["name"] or "?"
-                lab = QLabel(_team_abbr(tn))
-                lab.setObjectName("hub-stand-cell")
-                lab.setWordWrap(False)
-                lab.setAlignment(Qt.AlignCenter)
-                lab.setToolTip(tn)
                 me = (tn == team_name)
-                lab.setStyleSheet(
-                    "font-size: 12px; font-weight: %d; color: %s;"
-                    " background: %s; border: 1px solid %s;"
-                    " border-radius: 4px; padding: 3px 0;"
-                    % (800 if me else 600,
-                       self._tok("text_strong") if me else self._tok("text"),
-                       _hub_rgba(HUB_POP["gold"], 0.20)
-                       if me else "transparent",
-                       HUB_POP["gold"] if me
-                       else "rgba(255,255,255,0.10)"))
-                chips.addWidget(lab, i // 4, i % 4)
-            for _j in range(4):
-                chips.setColumnStretch(_j, 1)
-            panel._body.addLayout(chips)
+                row = self._hub_row(
+                    "%s  %s%s" % (_team_abbr(tn), tn,
+                                  "  ◀ you" if me else ""),
+                    "0-0-0 · 0 PTS",
+                    left_bold=me,
+                    right_color=HUB_POP["gold"] if me else None)
+                panel._body.addLayout(row)
+            self._hub_panel_footer(
+                panel,
+                "🏒 Exhibitions don't count — first points land "
+                "opening night. Tap for the full table ›",
+                screen="standings")
             return
         panel.setMinimumHeight(182)
         self._compact_panel(panel, False)
@@ -4905,6 +4988,8 @@ class HubPage(QWidget):
                 grid.addWidget(lab, i + 1, j)
         for _j in range(7):
             grid.setColumnStretch(_j, 1)
+        for _r in range(9):
+            grid.setRowStretch(_r, 1)
         for _j, _w in enumerate((16, 44, 30, 22, 22, 34, 36)):
             grid.setColumnMinimumWidth(_j, _w)
         panel._body.addLayout(grid)
@@ -4994,10 +5079,13 @@ class HubPage(QWidget):
                       if not getattr(p, "is_goalie", False)]
             if not roster:
                 panel._head.setText("TEAM LEADERS")
-                self._compact_panel(panel, True)
-                panel._body.addWidget(self._hub_empty_label(
-                    "No skaters rostered — call players up from "
-                    "the AHL (Club > AHL Affiliate)."))
+                self._compact_panel(panel, False)
+                panel._body.addWidget(self._hub_empty_state(
+                    "🧢", "No skaters dressed",
+                    "Call players up from the AHL (Club > AHL "
+                    "Affiliate) and the leaders board has names "
+                    "to chase.",
+                    screen="ahl", action_label="Open AHL ›"))
                 return
             if max((self._pstat(p, "goals") + self._pstat(p, "assists")
                     for p in roster), default=0) == 0:
@@ -5009,12 +5097,12 @@ class HubPage(QWidget):
                 # beat a rating guess when prior lines exist.
                 try:
                     from native_ui.screens.team import preseason_leaders
-                    _mode, _rows = preseason_leaders(team, count=4)
+                    _mode, _rows = preseason_leaders(team, count=6)
                 except Exception:
                     _mode, _rows = "", []
                 if _mode == "last_season" and _rows:
                     panel._head.setText("TEAM LEADERS · LAST SEASON")
-                    self._compact_panel(panel, True)
+                    self._compact_panel(panel, False)
                     note = QLabel("Last season's leaders — this "
                                   "season's board opens after game one.")
                     style_text(note, self._tok("faint"), 11, None,
@@ -5026,9 +5114,14 @@ class HubPage(QWidget):
                             "%s  %s" % (r["name"], r["pos"]),
                             "%s · %s GP" % (r["detail"], r["gp"]),
                             right_color=HUB_POP["gold"]))
+                    self._hub_panel_footer(
+                        panel,
+                        "🏆 This season's race opens after game "
+                        "one — set lines to pick your horses ›",
+                        screen="lines")
                     return
                 panel._head.setText("ONES TO WATCH")
-                self._compact_panel(panel, True)
+                self._compact_panel(panel, False)
                 note = QLabel("Best F, D and G plus a breakout "
                               "watch — leaders board opens after "
                               "game one.")
@@ -5037,7 +5130,7 @@ class HubPage(QWidget):
                 note.setWordWrap(True)
                 panel._body.addWidget(note)
                 everyone = list(getattr(team, "roster", None) or [])
-                for p in self._ones_to_watch(everyone, _ovr):
+                for p in self._ones_to_watch(everyone, _ovr, count=6):
                     age = getattr(p, "age", None)
                     panel._body.addLayout(self._hub_row(
                         "%s  %s" % (
@@ -5049,6 +5142,11 @@ class HubPage(QWidget):
                             " · breakout"
                             if age and age <= 24 else ""),
                         right_color=HUB_POP["violet"]))
+                self._hub_panel_footer(
+                    panel,
+                    "🏆 Leaders board opens after game one — "
+                    "set lines to pick your horses ›",
+                    screen="lines")
                 return
             panel._head.setText("TEAM LEADERS")
             self._compact_panel(panel, False)
@@ -5108,6 +5206,7 @@ class HubPage(QWidget):
                     row.addWidget(nm, 1)
                     row.addWidget(vl)
                     col.addLayout(row)
+                col.addStretch()
                 cols.addLayout(col, 1)
             panel._body.addLayout(cols)
         except Exception as e:
@@ -5128,7 +5227,7 @@ class HubPage(QWidget):
                 # opening stretch (first fixtures) compactly instead
                 # of a dead "no games yet" box.
                 panel._head.setText("OPENING STRETCH")
-                self._compact_panel(panel, True)
+                self._compact_panel(panel, False)
                 team_name = team_name or getattr(
                     team, "team_name", "") or ""
                 league = (getattr(gm, "league", None)
@@ -5158,8 +5257,12 @@ class HubPage(QWidget):
                         continue
                 fixtures.sort(key=lambda r: (r[0] is None, r[0]))
                 if not fixtures:
-                    panel._body.addWidget(self._hub_empty_label(
-                        "No games yet — Continue to play your first."))
+                    panel._body.addWidget(self._hub_empty_state(
+                        "📅", "Opening stretch is blank",
+                        "No games yet — Continue to play your "
+                        "first and form starts tracking here.",
+                        screen="schedule",
+                        action_label="Open schedule ›"))
                     return
                 today = getattr(gm, "current_date", None)
                 first_gd = fixtures[0][0]
@@ -5203,6 +5306,82 @@ class HubPage(QWidget):
             print("[hub] form failed: %s" % e)
 
     # ---------- Batch D panels (HTML hub parity) ----------
+    # key -> (icon, headline, next-action label) for opt-in widgets
+    # with no rows yet: designed empty state, never a grey line in a
+    # blank navy box (polish lane 3). Body copy stays the builder's
+    # honest ``empty`` text; destination is the widget's own screen.
+    _HUB_EMPTY_META = {
+        "cap_expiring": ("💰", "Books are clean", "Open contracts"),
+        "trade_watch": ("🔁", "Phones are quiet", "Open trades"),
+        "draft_picks": ("🎯", "No picks on the board", "Open draft"),
+        "key_dates": ("📅", "Calendar is clear", "Open calendar"),
+        "goalie_tandem": ("🥅", "No goalies dressed", "Open stats"),
+        "special_teams": ("⚡", "Units untested", "Open stats"),
+        "injury_timeline": ("🩹", "Training room is empty",
+                            "Open morale"),
+        "line_performance": ("🏒", "Lines haven't skated yet",
+                             "Set your lines"),
+        "morale_chemistry": ("🧢", "Room is unread", "Open morale"),
+        "league_leaders": ("🏆", "Scoring race hasn't opened",
+                           "Open leaders"),
+        "playoff_race": ("🎟️", "Race opens opening night",
+                         "Open standings"),
+        "around_league": ("📰", "No scores around the league yet",
+                          "Open schedule"),
+        "rival_watch": ("⚔️", "No rival circled", "Open standings"),
+        "pinned_players": ("📌", "Nobody pinned yet", "Open roster"),
+        "prospect_watch": ("🌱", "Pipeline is quiet",
+                           "Open development"),
+        "milestone_watch": ("🎖️", "No round numbers in reach",
+                            "Open history"),
+        "trophy_case": ("🏆", "Case is waiting for silverware",
+                        "Open history"),
+        "headlines": ("🗞️", "Wire is warming up", "Open news"),
+    }
+
+    def _hub_empty_state(self, icon, title, body, screen=None,
+                         action_label=None):
+        """Designed empty state for a hub panel (icon/headline/body/
+        next action), replacing lone faint labels in blank boxes."""
+        actions = ()
+        if screen:
+            actions = ((action_label or "Open ›",
+                        lambda s=screen: self._main.show_screen(s)),)
+        card = designed_empty_state(icon, title, body, actions,
+                                    compact=True)
+        card.setProperty("hub_empty_state", True)
+        card.setSizePolicy(QSizePolicy.Expanding,
+                           QSizePolicy.Expanding)
+        return card
+
+    def _hub_panel_footer(self, panel, text, screen=None):
+        """Next-action footer pinned to a short panel's bottom, so a
+        preseason panel reads as designed instead of half-blank."""
+        panel._body.addStretch()
+        foot = QLabel(text)
+        foot.setWordWrap(True)
+        foot.setMinimumWidth(0)
+        foot.setProperty("hub_panel_footer", True)
+        style_text(foot, HUB_POP["gold"], 11.5, 700,
+                   extra="background: transparent;"
+                         " border-top: 1px solid"
+                         " rgba(232,179,75,0.35);"
+                         " padding-top: 6px;")
+        if screen:
+            foot.setCursor(Qt.PointingHandCursor)
+            foot.mousePressEvent = left_click(
+                lambda s=screen: self._main.show_screen(s))
+        panel._body.addWidget(foot)
+
+    def _hub_action_row(self, panel, label, right, screen):
+        """Clickable next-step row filling a short panel honestly."""
+        row = self._hub_row(label, right)
+        nm = row.itemAt(0).widget()
+        nm.setCursor(Qt.PointingHandCursor)
+        nm.mousePressEvent = left_click(
+            lambda s=screen: self._main.show_screen(s))
+        panel._body.addLayout(row)
+
     def _hub_empty_label(self, text):
         e = QLabel(text)
         e.setWordWrap(True)
@@ -5304,13 +5483,17 @@ class HubPage(QWidget):
                 bands[b] = bands.get(b, 0) + 1
             concerns = bands.get("Poor", 0) + bands.get("Abysmal", 0)
             if not injured and not concerns:
-                self._compact_panel(panel, True, max_h=96)
+                self._compact_panel(panel, False)
                 panel._body.addWidget(self._hub_empty_label(
                     "\u2713 Full roster available \u2014 no injuries."))
                 if avg is not None:
                     panel._body.addLayout(self._hub_row(
                         "Morale", "%.0f \u00b7 %s \u00b7 no concerns"
                         % (avg, self._morale_label(avg))))
+                self._hub_panel_footer(
+                    panel,
+                    "🩹 Clean bill of health — tap for the room ›",
+                    screen="morale")
                 return
             self._compact_panel(panel, False)
             if injured:
@@ -5407,8 +5590,15 @@ class HubPage(QWidget):
                     continue
             scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
             if not scored:
-                panel._hub_auto_hidden = True
-                panel._body.addWidget(self._hub_empty_label("No prospects tracked"))
+                # Designed empty state instead of vanishing: a panel
+                # the GM switched on must not silently disappear.
+                panel._hub_auto_hidden = False
+                panel._body.addWidget(self._hub_empty_state(
+                    "🌱", "Pipeline is quiet",
+                    "No prospects tracked yet — draft, sign or "
+                    "call up a kid and he lands here.",
+                    screen="development",
+                    action_label="Open development ›"))
                 return
             panel._hub_auto_hidden = False
             scored = self._select_prospects(scored, count=5)
@@ -5484,7 +5674,14 @@ class HubPage(QWidget):
             entries.sort(key=lambda e: (not bool(e.get("starred")),
                                         str(e.get("date", ""))))
             if not hits and not entries:
-                panel._hub_auto_hidden = True
+                panel._hub_auto_hidden = False
+                panel._body.addWidget(self._hub_empty_state(
+                    "🎖️", "History starts now",
+                    "No milestones in reach and no iconic games "
+                    "banked yet — round numbers and famous "
+                    "nights land here as the season rolls.",
+                    screen="history",
+                    action_label="Open history ›"))
                 return
             panel._hub_auto_hidden = False
             self._compact_panel(panel, False)
@@ -5526,8 +5723,31 @@ class HubPage(QWidget):
                     right_color=HUB_POP["red"]))
             if not msgs:
                 if not ext:
-                    panel._body.addWidget(self._hub_empty_label(
-                        "Inbox is quiet — Continue; mail lands here."))
+                    panel._body.addWidget(self._hub_empty_state(
+                        "✉️", "Inbox is quiet",
+                        "Continue and mail lands here — offers, "
+                        "reports and pressers, badged by urgency.",
+                        screen="inbox",
+                        action_label="Open inbox ›"))
+                else:
+                    _head = QLabel("WHILE CAMP ROLLS")
+                    style_text(_head, self._tok("faint"), 11, 800,
+                               extra="letter-spacing: 1px;"
+                                     " background: transparent;"
+                                     " padding-top: 6px;")
+                    panel._body.addWidget(_head)
+                    self._hub_action_row(panel, "Set your lines",
+                                         "Lines ›", "lines")
+                    self._hub_action_row(
+                        panel, "Check the schedule",
+                        "Schedule ›", "schedule")
+                    self._hub_action_row(panel, "Review the roster",
+                                         "Roster ›", "roster")
+                    self._hub_panel_footer(
+                        panel,
+                        "⛔ Clear the blockers above and the "
+                        "season can start ›",
+                        screen="inbox")
                 return
             # Count ALL unread, not just the 5 shown; EmailMessage's
             # field is is_read (msg.read defaulted True -> never bold,
@@ -5563,6 +5783,24 @@ class HubPage(QWidget):
             if unread:
                 panel._body.addWidget(
                     self._hub_empty_label("%d unread" % unread))
+            if len(ext) + len(msgs) < 5:
+                _head = QLabel("WHILE CAMP ROLLS")
+                style_text(_head, self._tok("faint"), 11, 800,
+                           extra="letter-spacing: 1px;"
+                                 " background: transparent;"
+                                 " padding-top: 6px;")
+                panel._body.addWidget(_head)
+                self._hub_action_row(panel, "Set your lines",
+                                     "Lines ›", "lines")
+                self._hub_action_row(panel, "Check the schedule",
+                                     "Schedule ›", "schedule")
+                self._hub_action_row(panel, "Review the roster",
+                                     "Roster ›", "roster")
+                self._hub_panel_footer(
+                    panel,
+                    "✉️ Offers, reports and pressers land here "
+                    "as days pass ›",
+                    screen="inbox")
         except Exception as e:
             print("[hub] inbox-recent panel failed: %s" % e)
 
@@ -5753,6 +5991,11 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("Puck Dynasty")
         self.setMinimumSize(1024, 640)  # Lane C: was 1280x800 floor
         self._nav_history = [("main_menu", None)]  # boot root: approved menu, never empty hub
+        # First-career welcome overlay (lane 8): session deferral
+        # only; persisted seen-state lives in QSettings, never in
+        # the save/MP state. See native_ui/onboarding_overlay.py.
+        self._onboarding_overlay = None
+        self._onboarding_deferred = False
         # Lane J: close-save only when the career changed since the
         # last save (full save encode measured ~31s under load --
         # closing an untouched career must not hang on it).
@@ -5889,9 +6132,37 @@ class MainWindow(QMainWindow):
                 elif sm.save_game(fname):
                     print(f"[native] Continue save written: {fname}")
                 else:
-                    print("[native] Continue save on close FAILED")
+                    _close_save_err = (
+                        getattr(sm, "_last_save_error", "")
+                        or "the Continue save could not be written")
+                    print("[native] Continue save on close FAILED: "
+                          + _close_save_err)
+                    _log.error("Continue save on close failed: %s",
+                               _close_save_err)
+                    if not _modal.automation_bypass() and \
+                            not _modal.confirm(
+                                self, "Save failed",
+                                "Your career could not be saved "
+                                "before closing:\n"
+                                + _close_save_err
+                                + "\n\nClose anyway and lose "
+                                "progress since your last save?"):
+                        event.ignore()
+                        return
         except Exception as e:
+            _log.exception("Continue save on close failed")
             print(f"[native] Continue save on close failed: {e}")
+            if not _modal.automation_bypass():
+                from native_ui.user_errors import log_and_friendly
+                if not _modal.confirm(
+                        self, "Save failed",
+                        log_and_friendly(
+                            e, "Your career could not be saved "
+                            "before closing", "main/close-save")
+                        + "\n\nClose anyway and lose progress "
+                        "since your last save?"):
+                    event.ignore()
+                    return
         super().closeEvent(event)
 
     @staticmethod
@@ -6300,6 +6571,10 @@ class MainWindow(QMainWindow):
         # set_active(None) unchecks every button, so a section-less
         # screen never leaves a stale topbar selection behind.
         self._current_screen = name
+        if name != "hub":
+            # The welcome card belongs to the hub only; keyboard
+            # nav must never carry it over another screen.
+            self._hide_onboarding_overlay()
         try:
             if hasattr(self, "topbar"):
                 self.topbar.set_active(self._section_for_screen(name),
@@ -6335,6 +6610,8 @@ class MainWindow(QMainWindow):
                         _nav_error(f"[nav] refresh {name} failed: {e}")
                 if not defer:
                     self._post_refresh(inner)
+                if name == "hub":
+                    self._schedule_onboarding_overlay()
                 return
             # Lazy instantiate (importing the screen module on first use)
             cls = self._resolve_screen_class(name)
@@ -6571,13 +6848,108 @@ class MainWindow(QMainWindow):
         """Executive HOME: hub with a career, approved menu without."""
         self.show_screen("hub" if self._user_team() else "main_menu")
 
-    def save_game(self):
+    # -- first-career welcome overlay (lane 8) --
+    def _schedule_onboarding_overlay(self):
+        """Defer one event-loop turn so the approved hub paints its
+        first frame uncovered; the card then fades over a live hub,
+        never over the main menu and never instead of the hub."""
+        QTimer.singleShot(0, self._maybe_show_onboarding_overlay)
+
+    def _maybe_show_onboarding_overlay(self):
+        if getattr(self, "_current_screen", None) != "hub":
+            return
         try:
-            if self.game and hasattr(self.game, "save_manager"):
-                if self.game.save_manager.save_game():
-                    self._career_dirty = False
+            from native_ui.onboarding_overlay import should_show_overlay
+            show, _reason = should_show_overlay(
+                self.game,
+                session_deferred=getattr(
+                    self, "_onboarding_deferred", False))
+        except Exception:
+            _log.debug("suppressed onboarding check", exc_info=True)
+            return
+        if show:
+            self.show_onboarding_overlay()
+
+    def show_onboarding_overlay(self, force=False):
+        """Show the welcome card over the hub. force=True is the
+        Getting Started replay path (ignores seen/veteran gates,
+        still hub-only so it cannot cover the approved menu)."""
+        if getattr(self, "_current_screen", None) != "hub":
+            # force routes via the hub -- but only with a career:
+            # pre-career "hub" resolves to the main menu, and
+            # retrying from there would loop forever.
+            if force and self._user_team():
+                self.show_screen("hub")
+                QTimer.singleShot(
+                    0, lambda: self.show_onboarding_overlay(force=True))
+            return None
+        overlay = getattr(self, "_onboarding_overlay", None)
+        if overlay is None:
+            from native_ui.onboarding_overlay import OnboardingOverlay
+            overlay = OnboardingOverlay(self.stack)
+            overlay.dismissed.connect(self._onboarding_dismissed)
+            overlay.deferred.connect(self._onboarding_defer)
+            overlay.open_guide.connect(self._onboarding_open_guide)
+            self._onboarding_overlay = overlay
+        team = self._user_team()
+        overlay.set_team_name(
+            getattr(team, "team_name", "") if team else "")
+        overlay.show()
+        overlay.raise_()
+        return overlay
+
+    def _hide_onboarding_overlay(self):
+        overlay = getattr(self, "_onboarding_overlay", None)
+        if overlay is not None:
+            overlay.hide()
+
+    def _onboarding_dismissed(self):
+        try:
+            from native_ui.onboarding_overlay import mark_overlay_seen
+            mark_overlay_seen()
+        except Exception:
+            _log.debug("suppressed onboarding seen", exc_info=True)
+        self._hide_onboarding_overlay()
+
+    def _onboarding_defer(self):
+        # Session only: no persisted write, so the next launch
+        # greets once more; navigating within this session does not.
+        self._onboarding_deferred = True
+        self._hide_onboarding_overlay()
+
+    def _onboarding_open_guide(self):
+        self._onboarding_dismissed()
+        self.show_screen("onboarding")
+
+    def save_game(self):
+        """Ctrl+S / topbar save. Returns True only on a real write;
+        failure is warned with the engine's reason, never a silent
+        print in a windowed build."""
+        from native_ui.user_errors import (clean_engine_message,
+                                           log_and_friendly)
+        sm = getattr(getattr(self, "game", None), "save_manager", None)
+        if sm is None:
+            _modal.warning(self, "Save",
+                           "Save system unavailable — no career "
+                           "is loaded yet.")
+            return False
+        try:
+            if sm.save_game():
+                self._career_dirty = False
+                return True
+            _modal.warning(
+                self, "Save failed",
+                clean_engine_message(
+                    getattr(sm, "_last_save_error", ""),
+                    "Save failed") or
+                "Save failed — your previous save was not "
+                "overwritten. Check disk space and that the saves "
+                "folder isn't read-only, then try again.")
+            return False
         except Exception as e:
-            print(f"[native] save failed: {e}")
+            _modal.warning(self, "Save failed", log_and_friendly(
+                e, "Save failed", "main/save"))
+            return False
 
     def on_tile_click(self, title):
         # Map hub tile titles to screens (titles are uppercase)
@@ -6691,7 +7063,14 @@ class MainWindow(QMainWindow):
                 # the reclaim (silent, no dialogs).
                 self._continue_worker_in_flight = False
                 if error is not None:
-                    print(f"[native] continue failed: {error}")
+                    from native_ui.user_errors import log_and_friendly
+                    _modal.warning(
+                        self, "Continue failed",
+                        log_and_friendly(
+                            error, "The day could not be simulated",
+                            "main/continue")
+                        + "\n\nYour career is still on the date "
+                        "shown; nothing was advanced.")
                     self._pending_daily_results = False
                 elif cancelled:
                     self._pending_daily_results = False

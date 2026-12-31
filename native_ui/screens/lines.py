@@ -643,9 +643,9 @@ class LineSlot(QFrame):
             _arch = archetype_label(player)
             self._arch.setText(f"◆ {_arch.upper()}")
             self._arch.setToolTip(f"Archetype: {_arch} — how he plays")
-            style_text(self._arch, "accent_light", 13, 900,
+            style_text(self._arch, "gold", 13, 900,
                        extra=f"background:{TOKENS['panel_alt']};"
-                             f"border:1px solid {TOKENS['accent']};"
+                             f"border:1px solid {TOKENS['gold']};"
                              "border-radius:4px; padding:2px 7px;")
             self._ovr_big.setText(str(ovr))
             style_text(self._ovr_big, _ovr_color(ovr), 26, 900)

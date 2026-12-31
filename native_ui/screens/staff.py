@@ -1061,6 +1061,40 @@ class StaffScreen(BaseScreen):
         w.setLayout(box)
         return w
 
+    def _org_frame(self, role_lbl, kind, payload, cols=3):
+        """One org-chart role frame, sized by its caller via row
+        stretch. People sit `cols`-across inside the frame."""
+        frame = QFrame()
+        frame.setObjectName("tile")
+        fl = QVBoxLayout(frame)
+        fl.setContentsMargins(10, 6, 10, 6)
+        fl.setSpacing(2)
+        rl = QLabel(_humanize(role_lbl))
+        style_text(rl, "text_soft", 12, 700)
+        fl.addWidget(rl)
+        if kind == "person":
+            if payload is None:
+                vacant = QLabel("Vacant")
+                style_text(vacant, "faint", None, None, italic=True)
+                fl.addWidget(vacant)
+            else:
+                fl.addWidget(self._org_person_widget(payload))
+        else:
+            people = payload or []
+            if not people:
+                fl.addWidget(QLabel("\u2014"))
+            ncols = max(1, min(cols, len(people) or 1))
+            grid = QGridLayout()
+            grid.setSpacing(8)
+            for c in range(ncols):
+                grid.setColumnStretch(c, 1)
+            for i, s in enumerate(people):
+                grid.addWidget(self._org_person_widget(s),
+                               i // ncols, i % ncols)
+            fl.addLayout(grid)
+        fl.addStretch()
+        return frame
+
     def _render_org(self):
         lay = self._org_lay
         self._clear(lay)
@@ -1070,42 +1104,60 @@ class StaffScreen(BaseScreen):
         title.setObjectName("section-subheader")
         lay.addWidget(title)
 
-        for level, reports in self._org_tree():
-            level_lbl = QLabel(level.upper())
-            style_text(level_lbl, "muted2", 13, 800, extra="margin-top: 8px; letter-spacing: 1px;")
-            lay.addWidget(level_lbl)
-            for role_lbl, kind, payload in reports:
-                frame = QFrame()
-                frame.setObjectName("tile")
-                fl = QVBoxLayout(frame)
-                fl.setContentsMargins(10, 6, 10, 6)
-                fl.setSpacing(2)
-                rl = QLabel(_humanize(role_lbl))
-                style_text(rl, "text_soft", 12, 700)
-                fl.addWidget(rl)
-                if kind == "person":
-                    if payload is None:
-                        vacant = QLabel("Vacant")
-                        style_text(vacant, "faint", None, None, italic=True)
-                        fl.addWidget(vacant)
-                    else:
-                        fl.addWidget(self._org_person_widget(payload))
-                else:
-                    people = payload or []
-                    if not people:
-                        fl.addWidget(QLabel("\u2014"))
-                    # People 3-across, filling the frame width --
-                    # a single stacked column left the right half
-                    # of every org frame empty.
-                    grid = QGridLayout()
-                    grid.setSpacing(8)
-                    for c in range(3):
-                        grid.setColumnStretch(c, 1)
-                    for i, s in enumerate(people):
-                        grid.addWidget(self._org_person_widget(s),
-                                       i // 3, i % 3)
-                    fl.addLayout(grid)
-                lay.addWidget(frame)
+        # Lane6: role groups share rows sized to their headcount.
+        # The old layout stacked every group as a full-width frame:
+        # the GM and head coach each sat alone in a ~1,440px row
+        # with ~85% empty space, and the whole chart ran past the
+        # fold. Now Management is GM | AGMs, Coaching is
+        # HC | Assistants over Specialists 4-across, and the
+        # support departments share one row.
+        tree = dict(self._org_tree())
+
+        def level_label(text):
+            lbl = QLabel(text.upper())
+            style_text(lbl, "muted2", 13, 800,
+                       extra="margin-top: 8px; letter-spacing: 1px;")
+            lay.addWidget(lbl)
+
+        def frame_row(specs):
+            """specs: [(role_lbl, kind, payload, cols, stretch)]"""
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            for role_lbl, kind, payload, cols, stretch in specs:
+                row.addWidget(
+                    self._org_frame(role_lbl, kind, payload, cols),
+                    stretch)
+            lay.addLayout(row)
+
+        mgmt = tree.get("Management", [])
+        if mgmt:
+            level_label("Management")
+            frame_row([(lbl, kind, payload, 2 if kind == "people" else 1,
+                        2 if kind == "people" else 1)
+                       for lbl, kind, payload in mgmt])
+        coaching = tree.get("Coaching Staff", [])
+        if coaching:
+            level_label("Coaching Staff")
+            head = [r for r in coaching
+                    if r[0] in ("Head Coach", "Assistant Coaches")]
+            rest = [r for r in coaching if r not in head]
+            if head:
+                frame_row([(lbl, kind, payload,
+                            3 if kind == "people" else 1,
+                            3 if kind == "people" else 1)
+                           for lbl, kind, payload in head])
+            for lbl, kind, payload in rest:
+                frame_row([(lbl, kind, payload, 4, 1)])
+        support = [(dept, tree[dept][0][1], tree[dept][0][2])
+                   for dept in ("Scouting", "Medical", "Analytics",
+                                "Other")
+                   if tree.get(dept)]
+        if support:
+            level_label("Support Departments")
+            frame_row([(lbl, kind, payload,
+                        2 if len(payload or []) > 3 else 1,
+                        2 if len(payload or []) > 3 else 1)
+                       for lbl, kind, payload in support])
         lay.addStretch()
 
     # --- Staff report tab ------------------------------------------------------

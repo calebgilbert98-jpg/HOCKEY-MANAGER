@@ -108,7 +108,7 @@ class _Peer:
                  "team_id", "seq", "last_seen", "send_lock",
                  "handshake_done", "alive", "rejoin_token",
                  "last_state_request", "snapshot_formats",
-                 "legacy_warned", "capabilities", "async_warned",
+                 "legacy_warned", "capabilities", "async_warned", "app_version", "build_commit",
                  "rate_buckets")
 
     def __init__(self, sock: socket.socket, addr):
@@ -134,6 +134,9 @@ class _Peer:
         self.capabilities: List[str] = []
         #: Old-build (no async submissions) warning sent to this peer.
         self.async_warned = False
+        #: PD-29 build pin identity from HELLO.
+        self.app_version = ""
+        self.build_commit = ""
         #: kind -> [tokens, last_refill_monotonic]
         self.rate_buckets: Dict[str, list] = {}
 
@@ -156,7 +159,9 @@ class MultiplayerHost:
                  handoff_provider: Optional[Callable[[], Dict]] = None,
                  discovery: bool = True,
                  bind_host: str = "0.0.0.0",
-                 rebind_attempts: int = 20):
+                 rebind_attempts: int = 20,
+                 fog_redact: Optional[bool] = None,
+                 build_identity: Optional[Dict[str, str]] = None):
         """``state_provider`` (legacy) returns snapshot bytes;
         ``save_data_provider`` (preferred) returns
         ``(save_data_dict, game_date, label)`` with tokens unstripped
@@ -197,6 +202,14 @@ class MultiplayerHost:
         self.host_epoch = max(1, int(host_epoch or 1))
         self._handoff_provider = handoff_provider
         self._handoff_extra: Dict[str, Any] = {}
+        # PD-25 prototype, DEFAULT OFF: per-viewer fog-redacted
+        # snapshots (multiplayer/fog_redact.py). None = env flag
+        # PUCK_MP_FOG_REDACT. Off = today's serialize-once broadcast
+        # of the full-truth save to every client, byte for byte.
+        if fog_redact is None:
+            from . import fog_redact as _fr
+            fog_redact = _fr.enabled_from_env()
+        self.fog_redact = bool(fog_redact)
         self._discovery_enabled = bool(discovery)
         self._bind_host = bind_host
         self._rebind_attempts = max(0, int(rebind_attempts))
@@ -205,6 +218,12 @@ class MultiplayerHost:
         self._snapshot_cache_ttl = max(0.0, float(snapshot_cache_ttl))
         self.host_name = host_name
         self.port = port
+        #: PD-29: this host's pinned build; HELLOs from any other
+        #: version/commit are refused (see protocol.build_pin_mismatch).
+        self.build_identity = P.normalize_build_identity(
+            build_identity if build_identity is not None
+            else P.local_build_identity())
+        self.build_rejections = 0
         # () -> [{"id":..., "name":...}] claimable teams, for the lobby.
         self._get_teams = get_teams
         self.events: "queue.Queue[Tuple[str, Dict]]" = queue.Queue()
@@ -677,16 +696,9 @@ class MultiplayerHost:
         return None
 
     def get_lobby(self) -> List[Dict[str, str]]:
-        # ready is additive (#39 lobby life): the lobby screen shows
-        # claim + ready state per GM instead of name--team only.
-        # Older clients ignore unknown keys.
-        with self._ready_lock:
-            ready_ids = set(self._ready)
         with self._peers_lock:
             return [{"session_id": p.session_id, "name": p.name,
-                     "team_id": p.team_id or "",
-                     "ready": bool(p.session_id in ready_ids
-                                   and p.team_id)}
+                     "team_id": p.team_id or ""}
                     for p in self._peers.values() if p.handshake_done]
 
     def poll_events(self) -> List[Tuple[str, Dict]]:
@@ -711,6 +723,13 @@ class MultiplayerHost:
         so the main thread never freezes; this variant stays for
         tests and one-shot callers that already own their thread.
         """
+        if self.fog_redact:
+            data, game_date, auto_label = \
+                self._produce_snapshot_data(label, checkpoint=False)
+            self._last_game_date = game_date
+            self._broadcast_state_views(data, game_date,
+                                        label or auto_label)
+            return
         save_bytes, game_date, auto_label, fmt = \
             self._produce_snapshot(label, checkpoint=False)
         self._last_game_date = game_date
@@ -779,8 +798,10 @@ class MultiplayerHost:
                 # Broadcast = caller's mutation signal: any cached
                 # snapshot is now potentially stale.
                 self._snapshot_cache = None
-            elif not self._snapshot_busy \
+            elif not self.fog_redact and not self._snapshot_busy \
                     and self._snapshot_cache is not None:
+                # Fog-redacted views are per-viewer: a cached view
+                # must never serve a different club (or a spectator).
                 save_bytes, game_date, cached_label, fmt, stored_at = \
                     self._snapshot_cache
                 if time.monotonic() - stored_at \
@@ -856,8 +877,50 @@ class MultiplayerHost:
             self._snapshot_cache = (save_bytes, game_date, label, fmt,
                                     time.monotonic())
 
-    def _produce_snapshot(self, label: str, checkpoint: bool):
-        """Serialize once -> (wire_bytes, game_date, auto_label, fmt).
+    def _encode_view(self, stripped, viewer_team_id) -> bytes:
+        """Signed envelope for one viewer. Flag off: the shared
+        full-truth view every client receives today. Flag on
+        (PD-25 prototype): that club's belief-materialized view;
+        viewer None = spectator (no own organization)."""
+        data = stripped
+        if self.fog_redact:
+            from . import fog_redact as _fr
+            data = _fr.redact_save_data(stripped, viewer_team_id)
+            self.snapshot_stats["fog_redacted_views"] = \
+                self.snapshot_stats.get("fog_redacted_views", 0) + 1
+        return SNAP.encode_snapshot(data, secret=vars(self).get('_join_secret'))
+
+    def _broadcast_state_views(self, stripped, game_date,
+                               used_label) -> None:
+        """Fog-redacted broadcast: one serialization, one encode per
+        distinct viewer club (spectators share the teamless view).
+        Loses serialize-once/frame-once; that cost is the PD-25
+        measurement, not an accident."""
+        with self._peers_lock:
+            peers = [p for p in self._peers.values()
+                     if p.handshake_done]
+        views: Dict[Optional[str], bytes] = {}
+        for peer in peers:
+            if peer.team_id not in views:
+                views[peer.team_id] = self._encode_view(
+                    stripped, peer.team_id)
+            self._send_state_sync(peer, views[peer.team_id],
+                                  game_date, used_label,
+                                  "pd-snapshot-1")
+        try:
+            self.broadcast_handoff("state_sync")
+        except Exception:
+            pass
+
+    def _produce_snapshot(self, label: str, checkpoint: bool,
+                          viewer_team_id=None):
+        stripped, game_date, auto_label = \
+            self._produce_snapshot_data(label, checkpoint)
+        return (self._encode_view(stripped, viewer_team_id),
+                game_date, auto_label, "pd-snapshot-1")
+
+    def _produce_snapshot_data(self, label: str, checkpoint: bool):
+        """Serialize once -> (stripped_dict, game_date, auto_label).
 
         Wire bytes are ALWAYS a signed data-only envelope with GM
         tokens stripped. There is no legacy-pickle fallback on the
@@ -887,9 +950,7 @@ class MultiplayerHost:
                     game_date)
                 self.snapshot_stats["checkpoints_from_snapshot"] += 1
             stripped = SNAP.strip_mp_tokens(data)
-            return (SNAP.encode_snapshot(stripped,
-                                         secret=self._join_secret),
-                    game_date, auto_label, "pd-snapshot-1")
+            return stripped, game_date, auto_label
         raw, game_date, auto_label = self._state_provider()
         raw = bytes(raw)
         # Host's own provider bytes: decode under the restricted
@@ -902,9 +963,7 @@ class MultiplayerHost:
         else:
             data = SNAP.decode_legacy_restricted(raw)
         stripped = SNAP.strip_mp_tokens(data)
-        return (SNAP.encode_snapshot(stripped,
-                                     secret=self._join_secret),
-                game_date, auto_label, "pd-snapshot-1")
+        return stripped, game_date, auto_label
 
     def _snapshot_worker(self, label: str,
                          pre_broadcast: Optional[Callable[[], None]],
@@ -914,21 +973,38 @@ class MultiplayerHost:
             try:
                 if pre_broadcast is not None:
                     pre_broadcast()
-                save_bytes, game_date, auto_label, fmt = \
-                    self._produce_snapshot(label, checkpoint)
-                self._last_game_date = game_date
-                used_label = label or auto_label
-                if target_session_id is None:
-                    self._store_snapshot_cache(
-                        save_bytes, game_date, used_label, fmt)
-                    self._broadcast_state_sync(
-                        save_bytes, game_date, used_label, fmt)
+                if self.fog_redact:
+                    data, game_date, auto_label = \
+                        self._produce_snapshot_data(label, checkpoint)
+                    self._last_game_date = game_date
+                    used_label = label or auto_label
+                    if target_session_id is None:
+                        self._broadcast_state_views(
+                            data, game_date, used_label)
+                    else:
+                        peer = self._find_peer(target_session_id)
+                        if peer is not None:
+                            self._send_state_sync(
+                                peer,
+                                self._encode_view(data, peer.team_id),
+                                game_date, used_label,
+                                "pd-snapshot-1")
                 else:
-                    peer = self._find_peer(target_session_id)
-                    if peer is not None:
-                        self._send_state_sync(
-                            peer, save_bytes, game_date, used_label,
-                            fmt)
+                    save_bytes, game_date, auto_label, fmt = \
+                        self._produce_snapshot(label, checkpoint)
+                    self._last_game_date = game_date
+                    used_label = label or auto_label
+                    if target_session_id is None:
+                        self._store_snapshot_cache(
+                            save_bytes, game_date, used_label, fmt)
+                        self._broadcast_state_sync(
+                            save_bytes, game_date, used_label, fmt)
+                    else:
+                        peer = self._find_peer(target_session_id)
+                        if peer is not None:
+                            self._send_state_sync(
+                                peer, save_bytes, game_date,
+                                used_label, fmt)
             except Exception as e:
                 self.events.put(("error",
                                  {"message": f"state snapshot failed: {e}"}))
@@ -1563,6 +1639,26 @@ class MultiplayerHost:
                 f"no team was claimed."))
             peer.alive = False
             return
+        # PD-29 build pin: exact same version + commit or no join.
+        # Checked before pairing so a mismatched peer gets the real
+        # reason (update), not a pairing-code error.
+        peer.app_version = str(msg.get("app_version") or "")[:32]
+        peer.build_commit = str(msg.get("build_commit") or "")[:64]
+        mismatch = P.build_pin_mismatch(
+            self.build_identity,
+            {"app_version": peer.app_version,
+             "build_commit": peer.build_commit})
+        if mismatch:
+            self.build_rejections += 1
+            self._warn_handshake_rejected(
+                name, f"build pin mismatch (client "
+                      f"{peer.app_version or '?'} / "
+                      f"{peer.build_commit[:12] or 'unstamped'}, host "
+                      f"{self.build_identity['app_version'] or '?'} / "
+                      f"{self.build_identity['build_commit'][:12]})")
+            self._send(peer, P.ERROR, P.error_msg(mismatch))
+            peer.alive = False
+            return
         # Legacy gate: pre-envelope clients only understand unsigned
         # pickle snapshots, which are never sent or accepted any
         # more. Refuse at HELLO with the fix, not a silent lobby.
@@ -1666,7 +1762,8 @@ class MultiplayerHost:
                              host_team_id=self.host_team_id or "",
                              game_started=self._game_started,
                              endpoint_port=self.endpoint_port,
-                             successor_order=self.successor_order()))
+                             successor_order=self.successor_order(),
+                             build_identity=self.build_identity))
         self._send(peer, P.LOBBY_STATE, self._lobby_payload())
         if self._game_started:
             try:

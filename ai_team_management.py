@@ -1303,6 +1303,14 @@ class AITeamManager:
             except Exception:
                 pass
 
+            # FARM DEPTH (PD-08 lane6): a drained farm refills to a
+            # dressable slate on two-way depth deals; generation
+            # alone cannot hold the slate against expiries/call-ups.
+            try:
+                self._ensure_farm_depth(team, free_agents, current_date)
+            except Exception:
+                pass
+
             decisions.extend(team_decisions)
 
         self.last_decision_date = current_date
@@ -3843,6 +3851,120 @@ class AITeamManager:
             except Exception:
                 continue
         return made + made_recalls
+
+    def _ensure_farm_depth(self, team: Team, free_agents,
+                           current_date) -> int:
+        """Refill a drained farm to a dressable slate (PD-08, lane6).
+
+        Generation deals every org a 20-man farm (12F/6D/2G), but
+        nothing maintained it: expiries, retirements and call-ups
+        only drained it (observed farms of 5-13), and
+        _ensure_roster_depth above only fills the NHL roster --
+        recalling from the farm makes the hole deeper. When a
+        position group is below the dressable slate, sign FA
+        depth on two-way minor-league
+        deals (fully buried, no cap charge) at the missing
+        positions. Bounded: max 2 signings per club per day,
+        depth money only (ask <= $1.25M), perceived talent only
+        (fog parity), SPC limit honoured via make_spc_room.
+        Human clubs never reach here (process_daily_decisions
+        skips them). Returns signings made.
+        """
+        def _group(p):
+            pos = str(getattr(getattr(p, "primary_position", None),
+                              "value", "") or "").upper()
+            if pos == "G":
+                return "G"
+            if pos in ("LD", "RD", "D"):
+                return "D"
+            return "F"
+
+        farm = [p for p in (getattr(team, "ahl_roster", None) or [])
+                if _counts_active(p)]
+        counts = {"F": 0, "D": 0, "G": 0}
+        for p in farm:
+            counts[_group(p)] += 1
+        slate = {"F": 12, "D": 6, "G": 2}
+        needs = {g: slate[g] - counts[g] for g in slate
+                 if counts[g] < slate[g]}
+        if not needs:
+            return 0
+        league = getattr(self, "_league_ref", None)
+        if league is None:
+            return 0
+        fa_pool = getattr(league, "free_agents", None)
+        if not isinstance(fa_pool, list) or not fa_pool:
+            return 0
+        try:
+            import roster_limits as _rl
+        except Exception:
+            return 0
+        _live_bids = _live_bid_ids(league)
+        cands = []
+        for p in list(fa_pool):
+            try:
+                if (getattr(p, "retired", False)
+                        or getattr(p, "is_injured", False)
+                        or getattr(p, "id", None) in _live_bids
+                        or int(getattr(p, "age", 99) or 99) > 33
+                        or _group(p) not in needs):
+                    continue
+                from draft_generator import \
+                    player_locked_by_draft as _locked
+                if _locked(p):
+                    continue
+                perc = float(_rl.perceived_overall(p, team))
+                if perc > 74:  # NHL talent is not farm depth money
+                    continue
+                cands.append((perc, p))
+            except Exception:
+                continue
+        cands.sort(key=lambda cp: cp[0], reverse=True)
+        made = 0
+        # Scarcest group first (goalies, then defence, then forwards).
+        for group in ("G", "D", "F"):
+            while needs.get(group, 0) > 0 and made < 2:
+                pick = None
+                for perc, p in cands:
+                    if _group(p) != group:
+                        continue
+                    if not _contains_identity(fa_pool, p):
+                        continue
+                    try:
+                        ask = int(self._player_ask(
+                            p, league=league) or 0)
+                    except Exception:
+                        ask = 850_000
+                    if ask > 1_250_000:
+                        continue  # depth money only
+                    pick = (perc, p, ask)
+                    break
+                if pick is None:
+                    break
+                perc, p, ask = pick
+                if not _rl.make_spc_room(team, league,
+                                         incoming_ovr=perc):
+                    return made
+                salary = min(max(ask, 850_000), 1_250_000)
+                try:
+                    _remove_identity(fa_pool, p)
+                    _contract = getattr(p, "contract", None)
+                    if _contract is not None:
+                        _contract.salary = salary
+                        _contract.signing_bonus = 0
+                        _contract.years_remaining = 1
+                        _contract.two_way = True
+                        _contract.ahl_salary = int(salary * 0.4)
+                    p.salary = salary
+                    p.contract_years = 1
+                    team.add_player(p, "ahl")
+                except Exception:
+                    break
+                needs[group] -= 1
+                made += 1
+            if made >= 2:
+                break
+        return made
 
     def _execute_veteran_trade_offer(self, team: Team, decision: AIDecision,
                                      league) -> None:

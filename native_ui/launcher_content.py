@@ -19,6 +19,34 @@ import sys
 from native_ui import updater
 
 REPO = updater.REPO
+
+# Player-facing trust copy (one source: launcher window + docs tests).
+# Honest about signing: no certificate has been bought, so Windows
+# SmartScreen warns on first run. Never claim otherwise.
+SMARTSCREEN_TITLE = "Windows may warn you the first time — that's expected"
+SMARTSCREEN_GUIDANCE = (
+    "Puck Dynasty is not code-signed yet, so Windows SmartScreen may "
+    "say \"Windows protected your PC\" / \"unknown publisher\" the "
+    "first time you run the Setup download. That warning means "
+    "Windows doesn't recognise the publisher yet — it is not a virus "
+    "detection. Only continue if you downloaded it from the official "
+    "Puck Dynasty releases page: click \"More info\", check the app "
+    "name is Puck Dynasty, then click \"Run anyway\". If the name or "
+    "source looks wrong, click \"Don't run\" and re-download from "
+    "the releases page.")
+VERIFY_GUIDANCE = (
+    "Want to check the download yourself? Each release publishes "
+    "update.json with the SHA-256 hash of the update file, and the "
+    "launcher refuses any download whose hash doesn't match — "
+    "nothing is installed from a file that fails the check.")
+UPDATE_ROLLBACK_GUIDANCE = (
+    "Updates keep your saved careers and settings: they live outside "
+    "the game folder. Before an update swaps anything in, the "
+    "current version is backed up, so if the update doesn't finish, "
+    "your previous version is restored automatically and you can "
+    "just press Try Again. To go back to the previous version "
+    "yourself, run PuckDynasty.exe --rollback from the install "
+    "folder.")
 REPO_URL = f"https://github.com/{REPO}"
 RELEASES_URL = f"{REPO_URL}/releases"
 ISSUES_URL = f"{REPO_URL}/issues"
@@ -194,8 +222,12 @@ def classify_update_state(current, manifest=None, error=None,
             return {
                 "state": "update_ready",
                 "headline": f"Update ready: {new}",
-                "detail": f"You're on {current}. Updating keeps your "
-                          "saved careers and settings.",
+                "detail": f"You're on {current}. The download is "
+                          "checked before anything is installed, "
+                          "your saved careers and settings are "
+                          "kept, and your current version is backed "
+                          "up first — if the update doesn't finish, "
+                          "it is restored automatically.",
                 "current": current, "new_version": new,
                 "can_update": True,
             }

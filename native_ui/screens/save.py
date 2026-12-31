@@ -43,6 +43,7 @@ from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
+from native_ui.user_errors import clean_engine_message, log_and_friendly
 from native_ui.theme import TOKENS, style_text
 
 
@@ -136,7 +137,9 @@ def discover_saves(sm):
     try:
         files = sm.get_save_files() or []
     except Exception as e:
-        return [], base, f"Could not read saves folder: {e}"
+        return [], base, log_and_friendly(
+            e, "Couldn't read the saves folder",
+            "save/list").split("\n")[0]
     rows, fallback = [], []
     for f in files:
         if not isinstance(f, dict):
@@ -613,13 +616,47 @@ class SaveScreen(BaseScreen):
             lay.addWidget(b)
         return w
 
-    def _busy(self, fn):
-        """Run a save-system op with busy cursor + exception guard."""
+    def _busy(self, fn, label="Working"):
+        """Run a save/load op off the UI thread, pumping events.
+
+        Inline, the "Saving…/Loading…" note never even painted
+        before the window froze for the whole op (no elapsed, no
+        animation -- indistinguishable from a hang, and no fake
+        percent is claimed: just honest elapsed time). fn must not
+        touch widgets; the busy cursor + disabled caller button
+        cover re-entry for the short ops routed here.
+        """
+        import threading
+        import time as _time
+        box = {}
+        t0 = _time.monotonic()
+        base_note = self._status.text() if hasattr(self, "_status") else ""
+
+        def _run():
+            try:
+                box["ok"] = fn()
+            except Exception as e:  # re-raised below, same as inline
+                box["err"] = e
+
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.processEvents()  # paint the note before work
         try:
-            return fn()
+            t = threading.Thread(target=_run, daemon=True)
+            t.start()
+            while t.is_alive():
+                el = int(_time.monotonic() - t0)
+                if el >= 2 and base_note:
+                    self._status.setText(
+                        f"{base_note}  ({el // 60}:{el % 60:02d} "
+                        "elapsed — still working, no percentage is "
+                        "shown because this is one step)")
+                QApplication.processEvents()
+                t.join(0.03)
         finally:
             QApplication.restoreOverrideCursor()
+        if "err" in box:
+            raise box["err"]
+        return box.get("ok")
 
     def _note(self, msg):
         self._status.setText(msg)
@@ -637,15 +674,23 @@ class SaveScreen(BaseScreen):
             def _op():
                 with _suppress_tk_popups():
                     return bool(sm.save_game(fname))
-            ok = self._busy(_op)
-            self._note("Game saved." if ok else
-                       "Save failed — details in save_crash_log.txt inside "
-                       "the saves folder.")
+            ok = self._busy(_op, "Saving")
+            if ok:
+                self._note("Game saved.")
+            else:
+                self._note(clean_engine_message(
+                    getattr(sm, "_last_save_error", ""),
+                    "Save failed") or
+                    "Save failed — your previous save was not "
+                    "overwritten. Details are in save_crash_log.txt "
+                    "inside the saves folder; free up disk space "
+                    "and check the folder isn't read-only, then "
+                    "try again.")
             if ok:
                 self._name_edit.clear()
                 self.refresh()
         except Exception as e:
-            self._note(f"Save failed: {e}")
+            self._note(log_and_friendly(e, "Save failed", "save/save"))
         finally:
             self._save_btn.setEnabled(True)
 
@@ -680,26 +725,38 @@ class SaveScreen(BaseScreen):
 
         def _op():
             with _suppress_tk_popups():
-                ok = bool(sm.load_game(path))
-            if ok:
-                hook = getattr(_gm(self.game), "on_game_loaded", None)
-                if hook is None:
-                    hook = getattr(self.game, "on_game_loaded", None)
-                if callable(hook):
-                    try:
-                        hook()
-                    except Exception as he:
-                        print(f"[save] load post-hook: {he}")
-            return ok
+                return bool(sm.load_game(path))
 
         try:
-            ok = self._busy(_op)
+            ok = self._busy(_op, "Loading")
         except Exception as e:
-            self._note(f"Load failed: {e}")
+            self._note(log_and_friendly(
+                e, f'Couldn\'t load "{s["filename"]}"', "save/load"))
             return
-        self._note("Game loaded." if ok else
-                   "Load failed — the save may be from an incompatible "
-                   "version.")
+        if not ok:
+            self._note(clean_engine_message(
+                getattr(sm, "_last_load_error", ""),
+                f'Couldn\'t load "{s["filename"]}"') or
+                "Load failed — the save could not be read; it may "
+                "be damaged or from a much older version. The file "
+                "was not changed.")
+            return
+        # Post-load hook on the UI thread (it may touch widgets);
+        # its failure is logged + noted, not print-only.
+        hook = getattr(_gm(self.game), "on_game_loaded", None)
+        if hook is None:
+            hook = getattr(self.game, "on_game_loaded", None)
+        if callable(hook):
+            try:
+                hook()
+            except Exception as he:
+                log_and_friendly(he, "Post-load refresh failed",
+                                 "save/load-hook")
+        _warns = [str(w) for w in
+                  (getattr(sm, "_last_load_warnings", None) or [])]
+        self._note("Game loaded." if not _warns else
+                   "Game loaded with warnings — some state may be "
+                   "missing: " + "; ".join(_warns[:3]))
         if ok:
             self.refresh()
             try:
@@ -749,7 +806,7 @@ class SaveScreen(BaseScreen):
             self._note("Save deleted.")
             self._load_saves()
         except Exception as e:
-            self._note(f"Delete failed: {e}")
+            self._note(log_and_friendly(e, "Couldn't delete that save", "save/delete"))
 
     def do_rename(self, row):
         if not (0 <= row < len(self._rows)):
@@ -788,7 +845,7 @@ class SaveScreen(BaseScreen):
             self._note(f"Renamed to {new}.")
             self._load_saves()
         except Exception as e:
-            self._note(f"Rename failed: {e}")
+            self._note(log_and_friendly(e, "Couldn't rename that save", "save/rename"))
 
     def do_properties(self, row):
         if not (0 <= row < len(self._rows)):
@@ -872,7 +929,7 @@ class SaveScreen(BaseScreen):
             shutil.copy(path, dest)
             self._note(f'Exported to {os.path.basename(dest)}.')
         except Exception as e:
-            self._note(f"Export failed: {e}")
+            self._note(log_and_friendly(e, "Couldn't export that save", "save/export"))
 
     def do_import(self):
         """Copy a .hm file in via an open dialog (web /api/save/import)."""
@@ -903,7 +960,7 @@ class SaveScreen(BaseScreen):
             self._imp_note.setText("Imported.")
             self._load_saves()
         except Exception as e:
-            self._imp_note.setText(f"Import failed: {e}")
+            self._imp_note.setText(log_and_friendly(e, "Couldn't import that save", "save/import"))
 
     def do_quicksave(self, slot):
         """Quick-save into slot 1-6 (desktop _quick_save_to_slot parity)."""
@@ -931,10 +988,14 @@ class SaveScreen(BaseScreen):
                         fp))
             ok = self._busy(_op)
         except Exception as e:
-            self._note(f"Quick-save failed: {e}")
+            self._note(log_and_friendly(e, "Quick-save failed", "save/quicksave"))
             return
-        self._note(f"Quick-saved to slot {slot}." if ok
-                   else "Quick-save failed.")
+        self._note(f"Quick-saved to slot {slot}." if ok else
+                   (clean_engine_message(
+                       getattr(sm, "_last_save_error", ""),
+                       "Quick-save failed") or
+                    "Quick-save failed — the slot's previous save "
+                    "was not overwritten."))
         if ok:
             self._load_quick_slots()
             self._load_saves()
@@ -974,7 +1035,7 @@ class SaveScreen(BaseScreen):
             ok = sm.set_autosave_config(
                 self._auto_enabled.isChecked(), max(0, freq))
         except Exception as e:
-            self._auto_note.setText(f"Could not save autosave settings: {e}")
+            self._auto_note.setText(log_and_friendly(e, "Couldn't save autosave settings", "save/autosave-config"))
             return
         self._load_saves()
         self._load_autosave()

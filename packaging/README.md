@@ -50,9 +50,20 @@ to `.rollback`, swaps payload preserving saves/settings/logs,
 relaunches. Any failure mid-swap auto-restores the backup.
 `PD_NO_UPDATE_CHECK=1` disables the check.
 
-## Code signing (required before public/Steam release)
-Unsigned installer + exe trigger Windows SmartScreen
-"unknown publisher". Options, cheapest first:
+## Code signing (HELD — no purchase made)
+The Setup download and exe are **unsigned**: no certificate has
+been bought. Player-facing guidance (README, QUICKSTART, tester
+packet, launcher "First run & updates" card — copy lives in
+`native_ui/launcher_content.py`) says so plainly: SmartScreen may
+warn "Windows protected your PC" / "unknown publisher" on first
+run, that is expected and not a virus detection, and the route is
+**More info → check the app name is Puck Dynasty → Run anyway**,
+only for a download from the official releases page; otherwise
+**Don't run**. Players can verify the download against the
+SHA-256 in `update.json` (`Get-FileHash`), and the launcher
+refuses a hash mismatch itself. Do not soften this copy or claim
+signing until a certificate actually exists.
+Options if/when Caleb approves a purchase, cheapest first:
 - Azure Trusted Signing (~US$10/mo, identity validation, CI-friendly)
 - OV certificate (~US$200-400/yr, SmartScreen reputation builds up)
 - EV certificate (instant SmartScreen trust, pricier, hardware token

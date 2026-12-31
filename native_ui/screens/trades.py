@@ -265,15 +265,9 @@ def _cap_space(team):
 
 
 def _ovr_color(ovr):
-    if ovr >= 90:
-        return TOKENS["gold"]
-    if ovr >= 85:
-        return TOKENS["good_light"]
-    if ovr >= 80:
-        return TOKENS["text"]
-    if ovr >= 75:
-        return TOKENS["muted"]
-    return TOKENS["faint"]
+    """Shared ramp: gold 85+, green 75-84, white 60-74, red <60."""
+    from native_ui.palette import rating_color
+    return rating_color(ovr)
 
 
 def _team_fg(name):
@@ -1297,7 +1291,9 @@ class TradesScreen(BaseScreen):
                                 TOKENS["bg"], 0.72))
                     if team_name else None)
             if not rows:
-                it = SortItem("— none match —", "")
+                it = SortItem(
+                    "🏒 — none match — pick a partner club on "
+                    "the left, or clear the filter above", "")
                 it.setForeground(QColor(TOKENS["faint"]))
                 it.setFlags(it.flags() & ~Qt.ItemIsEnabled)
                 table.setItem(0, 0, it)
