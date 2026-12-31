@@ -2690,8 +2690,19 @@ def apply_team_talk(team, option: dict, context: dict) -> Tuple[str, float]:
             log = []
             team._team_talk_log = log
         week_ago = today - _dt.timedelta(days=7)
-        log = [d for d in log
-               if isinstance(d, _dt.date) and d >= week_ago]
+        # Restored logs ride as ISO strings (save_load_system);
+        # live logs hold date objects. Both count for fatigue --
+        # otherwise a reload reset speech fatigue (PD-21 ruling 5).
+        _parsed = []
+        for d in log:
+            if isinstance(d, str):
+                try:
+                    d = _dt.date.fromisoformat(d[:10])
+                except Exception:
+                    continue
+            if isinstance(d, _dt.date) and d >= week_ago:
+                _parsed.append(d)
+        log = _parsed
         recent = len(log)
         log.append(today)
         team._team_talk_log = log

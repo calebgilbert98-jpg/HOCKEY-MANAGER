@@ -50,6 +50,20 @@ fail loud instead of swallowing errors.
   zero except-pass in extracted module, no duplicate defs, size
   ratchet).
 
+- **2026-12-31 follow-up (v0.26.97 tree)**: game_manager.py had
+  crept back to 18,707 lines (over the 18,500 ratchet) and one silent
+  `except: pass` had landed in game_manager_mp.py (PD-21 claim-bury
+  probe in `_mp_demote_player`), plus two more in game_manager.py
+  itself (PD-21 floor-window probe, goalie condition probe) despite
+  the "zero remain" note below. Fixed honestly, ratchet NOT loosened:
+  the contiguous 13-method captaincy cluster (~429 lines) extracted
+  verbatim to `game_manager_captaincy.CaptaincyMixin` (only module
+  dependency was the logger; same logger name), game_manager.py now
+  18,285 lines; all three except-pass sites now debug-log with
+  traceback. Spec `_ENGINE_ALLOWLIST` gained `game_manager_captaincy`.
+  Guards strengthened: zero except-pass asserted for MP + captaincy +
+  game_manager.py, captaincy surface asserted on GameManager.
+
 ## Not done / still owed (named, not hidden)
 
 - Silent `except: pass` remain in the native closure

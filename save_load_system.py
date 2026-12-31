@@ -2194,6 +2194,17 @@ class GameSaveManager:
                     getattr(team, 'fan_sentiment', 60.0) or 60.0),
                 'fan_sentiment_date': getattr(
                     team, 'fan_sentiment_date', None),
+                # PD-21 ruling 5 anti-farm stamps: owner-meeting
+                # cooldown (ISO date or '') + team-talk speech-
+                # fatigue log (ISO dates). Absent in old saves ->
+                # no cooldown / empty log, exactly previous state.
+                'owner_meeting_cooldown_until': str(getattr(
+                    team, 'owner_meeting_cooldown_until', '') or ''),
+                'team_talk_log': [
+                    d.isoformat() if hasattr(d, 'isoformat')
+                    else str(d)[:10]
+                    for d in (getattr(team, '_team_talk_log', None)
+                              or [])][-30:],
                 'fan_sentiment_trail': [dict(e) for e in
                                         (getattr(team, 'fan_sentiment_trail',
                                                  None) or [])
@@ -5091,6 +5102,12 @@ class GameSaveManager:
                 except Exception:
                     pass
             team.fan_sentiment_date = team_data.get('fan_sentiment_date')
+            team.owner_meeting_cooldown_until = str(
+                team_data.get('owner_meeting_cooldown_until') or '')
+            team._team_talk_log = [
+                str(d)[:10] for d in
+                (team_data.get('team_talk_log') or [])
+                if isinstance(d, str) and len(d) >= 10][-30:]
             team.fan_sentiment_trail = [
                 dict(e) for e in
                 (team_data.get('fan_sentiment_trail', None) or [])

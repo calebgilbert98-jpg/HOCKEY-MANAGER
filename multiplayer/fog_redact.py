@@ -154,6 +154,49 @@ def enabled_from_env() -> bool:
         "1", "true", "yes", "on")
 
 
+_PLAIN_ATOMIC = (str, int, float, bool, type(None))
+
+
+def _plain_copy(obj, _memo=None):
+    """Deep copy of plain snapshot data, ~2x copy.deepcopy.
+
+    The snapshot graph is dict/list/tuple + atomic scalars (signed
+    data-only envelope); deepcopy's per-object dispatch/reduce
+    probing was the largest single cost in redact_save_data
+    (profiled lane D v97: deepcopy > _redact_row). Shared
+    references stay shared (memo by id, like deepcopy) so the
+    graph walk still redacts a shared row once. Anything non-plain
+    falls back to copy.deepcopy with the same memo.
+    """
+    if _memo is None:
+        _memo = {}
+    t = type(obj)
+    if t is dict:
+        i = id(obj)
+        hit = _memo.get(i)
+        if hit is not None:
+            return hit
+        out = {}
+        _memo[i] = out
+        for k, v in obj.items():
+            out[k] = _plain_copy(v, _memo)
+        return out
+    if t is list:
+        i = id(obj)
+        hit = _memo.get(i)
+        if hit is not None:
+            return hit
+        out = []
+        _memo[i] = out
+        out.extend(_plain_copy(v, _memo) for v in obj)
+        return out
+    if t is tuple:
+        return tuple(_plain_copy(v, _memo) for v in obj)
+    if t in _PLAIN_ATOMIC:
+        return obj
+    return copy.deepcopy(obj, _memo)
+
+
 class FogRedactError(ValueError):
     """Redaction could not be proven; caller must not send the view."""
 
@@ -361,7 +404,7 @@ def redact_save_data(save_data: Dict[str, Any],
         # Fail closed: promotion from belief is promotion_guard()'s
         # explicit decision, never a silent re-redaction.
         if save_data.get("fog_redacted_for") == viewer_team_name:
-            return copy.deepcopy(save_data)
+            return _plain_copy(save_data)
         raise FogRedactError(
             "cannot derive viewer %r fog view from a view redacted "
             "for %r; the truth holder must serve it"
@@ -370,8 +413,8 @@ def redact_save_data(save_data: Dict[str, Any],
     # change the game the league chose. League rules ride the save.
     rules = save_data.get("league_rules")
     if isinstance(rules, dict) and rules.get("fog_of_war") is False:
-        return copy.deepcopy(save_data)
-    view = copy.deepcopy(save_data)
+        return _plain_copy(save_data)
+    view = _plain_copy(save_data)
     teams = view["league"]["teams"]
     viewer_row = None
     own_ids = set()
@@ -496,6 +539,7 @@ DERIVED_INVENTORY = {
     "team.analytics_identity/analytics_games/_parity_state": "scrubbed: neutral/[]/{}",
     "team.scout_synthesis/scout_shortlist/scout_watches": "scrubbed: blanked (prototype)",
     "team.fan_sentiment": "scrubbed: word-band centre",
+    "team.owner_meeting_cooldown_until/team_talk_log": "scrubbed: ''/[] (PD-21 anti-farm timing is club-private)",
     "team.lineup": "public: dressed lines are observable; pre-game exact lines are a listed residual if Caleb wants them private",
     "team.draft_picks/salary_cap_info/retained_salary": "public: cap/pick ledger shown league-wide",
     "team.gm_profile/gm_name/mp_gm_name": "public: identity; mp_gm_token stripped by net_host/save layer",
@@ -550,6 +594,8 @@ _RIVAL_TEAM_BLANKS = {
     "analytics_identity": {"quality": 35, "philosophy": 30.0,
                            "baseline": 30.0, "prev_gm_name": ""},
     "fan_sentiment_trail": [],
+    "owner_meeting_cooldown_until": "",
+    "team_talk_log": [],
 }
 
 _HOST_PRIVATE_TOP = {

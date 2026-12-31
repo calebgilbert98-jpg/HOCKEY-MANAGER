@@ -981,7 +981,8 @@ class MultiplayerMixin:
                         getattr(self, "current_date", None)):
                     _needs = True
             except Exception:
-                pass
+                _log.debug("PD-21 claim-bury probe failed in "
+                           "_mp_demote_player", exc_info=True)
         if not _needs:
             # Exempt: quiet demotion, same as single-player.
             try:
@@ -2010,15 +2011,26 @@ class MultiplayerMixin:
             except Exception as e:
                 return False, f"Owner meeting failed: {e}"
         else:
+            # PD-21 ruling 5: non-host clubs were granted +2 morale
+            # on every call (verb farming). Same 120-day cooldown as
+            # the host board's request_patience; stamp is serialized
+            # per club so a host restart cannot reset it.
+            import exploit_rulings_pd21 as _pd21
+            _today = getattr(self, "current_date", None)
+            _blocked = _pd21.owner_meeting_block_reason(team, _today)
+            if _blocked:
+                return False, _blocked
+            _pd21.stamp_owner_meeting(team, _today)
             granted, headline = True, "The room settles"
             body = ("Your owner hears you out. (League boards are the "
                     "host's in multiplayer -- your club's morale still "
                     "responds to the meeting.)")
         if granted:
             try:
+                import exploit_rulings_pd21 as _pd21
                 for p in (getattr(team, "roster", None) or []):
                     m = getattr(p, "morale", 70) or 70
-                    p.morale = min(100, m + 2)
+                    p.morale = min(100, m + _pd21.OWNER_MEETING_MORALE)
             except Exception:
                 _log.debug("suppressed in _mp_owner_meeting", exc_info=True)
         return True, f"{headline}: {body}"
@@ -3687,16 +3699,27 @@ class MultiplayerMixin:
                                    exc_info=True)
                 _opt = dict(_talks[_oi])
                 _ctx = dict(_data.get("talk_context") or {})
-            # Sanity bounds: the option rides from the client's snapshot;
-            # clamp to the ranges the SP UI can produce.
+            # Sanity bounds (PD-21 ruling 5): clamp to the SP catalog
+            # ranges (TEAM_TALK_OPTIONS morale -2..2, boost
+            # 1.00..1.05). The old -5..5 / 0.5..2.0 bounds let a
+            # crafted verb grant +35 morale (apply multiplies by 5).
+            # Speech fatigue is dated by the HOST clock: a client-
+            # supplied talk_context.today spaced >7 days apart
+            # defeated fatigue entirely.
+            import exploit_rulings_pd21 as _pd21
+            _host_today = getattr(self, "current_date", None)
+            if _host_today is not None:
+                _ctx["today"] = _host_today
             try:
-                _opt["boost"] = max(0.5, min(2.0,
-                                            float(_opt.get("boost", 1.0))))
+                _opt["boost"] = max(_pd21.TEAM_TALK_BOOST_MIN,
+                                    min(_pd21.TEAM_TALK_BOOST_MAX,
+                                        float(_opt.get("boost", 1.0))))
             except (TypeError, ValueError):
                 _opt["boost"] = 1.0
             try:
-                _opt["morale"] = max(-5, min(5,
-                                             int(_opt.get("morale", 0))))
+                _opt["morale"] = max(_pd21.TEAM_TALK_MORALE_MIN,
+                                     min(_pd21.TEAM_TALK_MORALE_MAX,
+                                         int(_opt.get("morale", 0))))
             except (TypeError, ValueError):
                 _opt["morale"] = 0
             if _opt.get("fit") not in ("good", "risky", "neutral"):

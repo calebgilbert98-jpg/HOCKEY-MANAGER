@@ -1,3 +1,16 @@
+What's new in Puck Dynasty 0.26.98
+
+0.26.98  (2026-12-31)
+Multiplayer exploit fixes: owner meetings and team talks can no
+longer be farmed for morale -- same cooldowns, caps and speech
+fatigue as single-player, and they survive a host restart. Coach
+commands are hardened against crafted inputs (coach mode still off
+by default). Fog-redact prep is faster (still off by default,
+decision pending). Under the hood: captaincy code split out of the
+main manager and silent error-swallowing removed on those paths.
+Beta gate G00 passed on the v0.26.97 head (exact head + green CI +
+release); it re-verifies on this build.
+
 What's new in Puck Dynasty 0.26.97
 
 0.26.97  (2026-12-31)

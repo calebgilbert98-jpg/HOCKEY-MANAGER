@@ -6,11 +6,15 @@ Native Qt is the sole UI. These guards keep the debt deleted:
    (not back in the repo root, not in the native closure).
 2. GameManager's multiplayer handlers live in game_manager_mp
    (MultiplayerMixin) and GameManager still exposes all of them.
-3. No silent except-pass in the extracted module; no duplicate
-   module-level function definitions in game_manager.py.
+3. No silent except-pass in the extracted modules (MP + captaincy)
+   or in game_manager.py itself; no duplicate module-level
+   function definitions in game_manager.py.
 4. _mp_is_goalie is a working staticmethod (the port had lost the
    decorator; every MP set_lines/set_captaincy raised TypeError).
 5. game_manager.py size ratchet: extraction must not creep back.
+   (Crept to 18,707 by 2026-12-31; fixed by extracting the 13-method
+   captaincy cluster to game_manager_captaincy, NOT by loosening
+   the 18,500 ratchet.)
 
 Run: python -m pytest tests/test_item10_delete_debt.py
 """
@@ -91,8 +95,27 @@ class TestGameManagerSplit(unittest.TestCase):
             SimpleNamespace(is_user_team=False)) in (True, False))
 
     def test_no_except_pass_in_extracted_module(self):
-        self.assertEqual(
-            _except_pass_count(os.path.join(ROOT, "game_manager_mp.py")), 0)
+        for mod in ("game_manager_mp.py", "game_manager_captaincy.py",
+                    "game_manager.py"):
+            self.assertEqual(
+                _except_pass_count(os.path.join(ROOT, mod)), 0, mod)
+
+    def test_captaincy_handlers_on_game_manager(self):
+        from game_manager import GameManager
+        from game_manager_captaincy import CaptaincyMixin
+        self.assertTrue(issubclass(GameManager, CaptaincyMixin))
+        for name in ("_assign_captaincy", "get_captaincy_deadline_info",
+                     "_ensure_captaincy", "_cap_letter_is_goalie",
+                     "_captaincy_needs_choice",
+                     "_captaincy_mandatory_window_open",
+                     "_validate_captaincy_pick",
+                     "_captaincy_season_started",
+                     "_persist_captaincy_pick",
+                     "_opening_night_captaincy_check",
+                     "_require_captaincy_choice",
+                     "_claim_user_team_captaincy",
+                     "_captaincy_blocker_suppressed"):
+            self.assertTrue(callable(getattr(GameManager, name)), name)
 
     def test_no_duplicate_module_functions(self):
         tree = ast.parse(open(os.path.join(ROOT, "game_manager.py"),

@@ -190,19 +190,30 @@ def validate_command(cmd, state, *, timeout_stoppage_only=True):
     if cmd.kind in _UNIMPLEMENTED:
         return False, "not_implemented_in_spatial"
     side = cmd.side
+    # Crafted params must reject, never raise: validate runs on the
+    # sim thread at a step boundary, so an exception here kills the
+    # drain (and the hash-chained log entry for that command).
+    def _line_no(v, hi):
+        if isinstance(v, bool) or not isinstance(v, int):
+            return False
+        return 1 <= v <= hi
     if cmd.kind == "set_line":
         f, d = cmd.p("f_line"), cmd.p("d_line")
         if f is None and d is None:
             return False, "set_line_needs_f_or_d"
-        if f is not None and not (1 <= int(f) <= 4):
+        if f is not None and not _line_no(f, 4):
             return False, "f_line_out_of_range"
-        if d is not None and not (1 <= int(d) <= 3):
+        if d is not None and not _line_no(d, 3):
             return False, "d_line_out_of_range"
+        if state.no_change.get(side) and state.stoppage:
+            return False, "icing_no_change"
+    elif cmd.kind == "release_line":
         if state.no_change.get(side) and state.stoppage:
             return False, "icing_no_change"
     elif cmd.kind == "set_forecheck":
         v = cmd.p("aggression")
-        if v is None or not (0.5 <= float(v) <= 1.6):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) \
+                or not math.isfinite(v) or not (0.5 <= v <= 1.6):
             return False, "forecheck_out_of_range"
     elif cmd.kind == "timeout":
         if not state.timeout_available.get(side):
@@ -216,13 +227,31 @@ def validate_command(cmd, state, *, timeout_stoppage_only=True):
         if pull and not state.goalie_pulled.get(side):
             if state.manpower_edge.get(side, 0) < 0:
                 return False, "pull_on_pk"
-            if state.score_diff(side) >= 0 and not cmd.p("override", False):
+            # override is a standing-order/bot escape hatch (a user
+            # pre-committed order), never a live user param: a live
+            # override=True would defeat the trailing/P3 guards the
+            # parity bots are measured against.
+            _override = bool(cmd.p("override", False)) \
+                and cmd.source in ("order", "bot", "ai")
+            if state.score_diff(side) >= 0 and not _override:
                 return False, "pull_not_trailing"
-            if state.period < 3 and not cmd.p("override", False):
+            if state.period < 3 and not _override:
                 return False, "pull_before_p3"
+    elif cmd.kind == "swap_goalie":
+        # Relief swap teleports the backup in fresh; mid-play swaps
+        # on repeat are a fatigue dodge. Stoppage-only, like a real
+        # goalie change (engine itself has no such guard).
+        if not state.stoppage:
+            return False, "swap_requires_stoppage"
     elif cmd.kind == "set_systems":
-        if not isinstance(cmd.p("systems"), dict) or not cmd.p("systems"):
+        systems = cmd.p("systems")
+        if not isinstance(systems, dict) or not systems:
             return False, "systems_needs_dict"
+        if len(systems) > 16 or not all(
+                isinstance(k, str) and isinstance(v, str)
+                and len(k) <= 40 and len(v) <= 40
+                for k, v in systems.items()):
+            return False, "systems_malformed"
     return True, ""
 
 
