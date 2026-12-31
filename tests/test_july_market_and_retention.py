@@ -84,3 +84,17 @@ def test_old_ai_games_drop_the_report_and_human_games_keep_it(monkeypatch):
         assert rows[0]["home_score"] == 3 and rows[0]["team_stats"]
         assert "tactical_report" in rows[1]
         assert "tactical_report" in rows[-2]
+
+
+def test_prospect_world_never_uses_salted_hash():
+    """Same seed must play the same season on every launch.
+
+    weekly_batch picked depth prospects with hash(str(id)), which is
+    salted per process: identical careers split on the first sim day.
+    """
+    import ast
+    import prospect_world
+    tree = ast.parse(open(prospect_world.__file__, encoding="utf-8").read())
+    calls = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "hash"]
+    assert not calls, calls

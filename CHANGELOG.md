@@ -7,6 +7,7 @@ America/Halifax time.
 - Rookies: the July roster backfill promoted any prospect. 170 of 224 new draftees (all seven rounds, 57 overall on average) opened July on NHL rosters; now only NHL-ready ones go up (16 on the same seed, 18 in November).
 - Free agency: on the first market day AI clubs' upgrade, depth and emergency passes signed all 47 free agents rated 70+ without bidding. Jul 1-14 is now bidding only for good or expensive players (extends PD-21 ruling 4); 36 of 47 were still unsigned on Jul 15 on the same seed. AI clubs also bid on the best player they can afford at a need instead of the best rating per dollar.
 - Saves: tactical reports, matchup rows and commentary were kept for every stored game. Outside the latest 256 games only human-managed clubs' games keep them.
+- Same seed, same season: the prospect world chose which depth prospects to develop with a per-launch salted hash, so identical careers split on the first simulated day (since v0.26.102). Now identical over 26 days in four separate launches.
 - Known: most free agents left on Jul 15 still sign one-year deals that day.
 
 ## [0.26.104] - 2026-12-31
