@@ -829,19 +829,18 @@ def fictional_prospect_leagues(seed_text, leagues):
     return out
 
 
-def prospect_league_names(league, leagues):
-    """Invented names for ``league``, or None for the real-world game.
+def prospect_league_seed(league):
+    """What a fictional universe's prospect names grow from, or None for
+    the real-world game.
 
-    Regenerated from the pack id and start year, so nothing extra goes
-    into the save and older fictional careers pick the names up too."""
+    Built from the pack id and start year, so nothing extra goes into
+    the save and older fictional careers pick the names up too."""
     pack = getattr(league, "universe_pack", None)
     if not isinstance(pack, dict) or not pack:
         return None
     manifest = pack.get("manifest") or {}
     era = pack.get("era") or {}
-    return fictional_prospect_leagues(
-        "%s|%s" % (manifest.get("id", ""), era.get("start_year", "")),
-        leagues)
+    return "%s|%s" % (manifest.get("id", ""), era.get("start_year", ""))
 
 
 def _jitter(seed_text, spread=6):
