@@ -123,5 +123,11 @@ def main():
     return 1 if fails else 0
 
 
+def test_sim_truth_coherence():
+    # PD-28: pytest wrapper -- without it this module collected
+    # zero tests and silently ran nothing in the full suite.
+    assert main() == 0
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

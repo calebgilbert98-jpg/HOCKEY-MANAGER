@@ -22,8 +22,10 @@ errors fail the battery, never pass silently) and --full runs the
 whole tests/ suite as its last step. If pytest is missing from the
 chosen interpreter those steps FAIL loudly -- install the lockfile
 (requirements-lock.txt pins pytest) instead of skipping them.
-Quarantined modules (missing QA harness, loud module-level skip)
-are listed in REGRESSION_QUARANTINE.md.
+Guarded modules (harness tripwire, loud module-level skip if a
+harness is deleted) are listed in REGRESSION_QUARANTINE.md.
+PD-28 restore (2026-12-31): all battery + quarantine harnesses
+are in the tree; --quick and core run green on a clean checkout.
 """
 import argparse
 import os
@@ -98,13 +100,13 @@ STEPS = [
 def missing_step_script(argv):
     """Repo-relative script a step needs, or None.
 
-    Lane D (PD-28, v0.26.95 tree): 14 of 20 steps name qa_*.py
-    harnesses that are not in this tree (untracked in the dev
-    checkout, absent from a clean checkout), so the one command
-    failed with a bare interpreter exit 2 per step. Missing is a
+    Lane D (PD-28, v0.26.95 tree) found 14 of 20 steps naming
+    qa_*.py harnesses absent from the tree; the PD-28 restore
+    lane (2026-12-31) restored all of them. Missing is still a
     loud FAIL with the path named -- never a skip, never a pass.
-    The known-missing set is pinned in REGRESSION_QUARANTINE.md
-    and tests/test_pd28_regression_command.py.
+    The known-missing set (currently empty) is pinned in
+    REGRESSION_QUARANTINE.md and
+    tests/test_pd28_regression_command.py.
     """
     if len(argv) > 1 and argv[1].endswith(".py"):
         path = os.path.join(ROOT, argv[1])

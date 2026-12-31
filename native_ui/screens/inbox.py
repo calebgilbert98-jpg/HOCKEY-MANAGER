@@ -1679,8 +1679,11 @@ class InboxScreen(BaseScreen):
 
     def _wire_link_label(self, label):
         label.setTextFormat(Qt.RichText)
-        label.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
-        label.setFocusPolicy(Qt.NoFocus)
+        # PD-28 a11y: inbox links (clickable names) must be
+        # keyboard-reachable, not mouse-only.
+        label.setTextInteractionFlags(
+            Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        label.setFocusPolicy(Qt.StrongFocus)
         label._base_html = ""
         label._hover_href = ""
         label.linkActivated.connect(self._on_link_activated)

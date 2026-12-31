@@ -107,7 +107,10 @@ class PlayerEditorScreen(BaseScreen):
         lay.addWidget(self.csv_preview, 1)
         row = QHBoxLayout()
         row.addWidget(QLabel("Start career as"))
-        self.import_team = self._cap_combo(QComboBox(), 16)
+        # PD-28: the Dec-30 no-attribute-editing rewrite dropped
+        # _cap_combo but kept this use, so the screen never built.
+        self.import_team = QComboBox()
+        self.import_team.setMinimumContentsLength(16)
         row.addWidget(self.import_team, 1)
         self.start_btn = QPushButton("Start career with imported league")
         self.start_btn.setObjectName("primary-btn")

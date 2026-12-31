@@ -5,20 +5,23 @@ One-command regression: `python run_regression.py --full`
 pytest collection step). Collection must be clean:
 `python -m pytest tests --collect-only -q` → RC 0.
 
-Modules below skip **loudly** at module level via
-`tests/_harness_guard.require_harness` because their `qa_*` harness
-is not in this tree. They are not deleted, not silently ignored
-(`-rs` lists them), and re-enable automatically when the harness is
-restored. This list is guarded by
-`tests/test_pd28_regression_command.py`: adding a quarantined
-module without listing it here (or listing one that no longer
-quarantines) fails the suite.
+**Status 2026-12-31 (PD-28 restore lane): quarantine is empty.**
+Every harness below was restored from the dev checkout into the
+tree, audited against current modules, and runs green headless
+(offscreen). The `tests/_harness_guard.require_harness` calls stay
+as a tripwire: if a harness is deleted again, its module skips
+**loudly** at module level (visible via `-rs`), never silently,
+and this list is guarded by
+`tests/test_pd28_regression_command.py` — adding a guarded module
+without listing it here (or listing one that no longer guards)
+fails the suite.
 
 **Owner:** lead dev · **Review/expiry:** 2027-01-31 — by then each
 harness is restored, the test is rewritten harness-free, or the
-quarantine is re-approved by name in this file.
+quarantine is re-approved by name in this file. (Restored
+2026-12-31; review now only re-checks the tripwire list.)
 
-| Test module | Missing harness |
+| Test module | Harness (restored 2026-12-31) |
 |---|---|
 | `tests/test_beta17_laneB.py` | `qa_beta17_laneB/harvest.py` |
 | `tests/test_promptpack_laneA3.py` | `qa_promptpack_laneB/harness.py` |
@@ -34,38 +37,36 @@ is absent, `test_hub_widgets_data.py` Boston-save test when that
 save is not present. On a lockfile install (PySide6 present) these
 run, except the Boston-save one.
 
-## Missing battery harnesses (PD-28, lane D 2026-12-31) — FAIL, not quarantine
+## Battery harnesses (PD-28 restore, 2026-12-31) — restored, FAIL not quarantine
 
-`python run_regression.py --quick` on the v0.26.95 tree: **2/7 PASS**
-(pytest-collect, 1,904 tests collected; bundle+syntax). The other
-5 quick steps — and 14 of 20 steps overall — name `qa_*.py`
-harnesses that are **not in this tree** (untracked in the dev
-checkout, so a clean checkout cannot run them). These steps FAIL
-loudly with the missing path named (`run_regression.py --list`
-annotates `[MISSING: ...]`); they are never skipped and never
-count as passes. Restoring/tracking the harnesses (or retiring
-the steps by name) is required before G23 can pass — the
-one command exists, a green clean-checkout run does not.
+Previously 14 of 20 battery steps named `qa_*.py` harnesses absent
+from the tree (untracked in the dev checkout), so a clean checkout
+failed those steps. All 13 distinct harnesses (14 steps; lane4 runs
+twice) are now in the tree:
 
-**Owner:** lead dev · **Review/expiry:** 2027-01-31 (same as above).
+`qa_ops_feel_a11y.py`, `qa_invariant_checker.py`,
+`qa_visualizer_engine.py`, `qa_visualizer_net_barrier.py`,
+`qa_perf_regression.py`, `qa_beta_closure/qa_beta_closure.py`,
+`qa_lane_c/qa_lane_c.py`,
+`qa_beta_closure/qa_lane_b_save_mp_trust.py`,
+`qa_lane4_spectator_wizard_a11y.py`,
+`qa_beta_closure/qa_error_hunt.py`, `qa_invariant_cleanup.py`,
+`qa_lane_c_sim_wiring.py`, `qa_mp_snapshot_trust.py`.
 
-| Step | Missing harness |
-|---|---|
-| `ops-feel-a11y` | `qa_ops_feel_a11y.py` |
-| `invariant` | `qa_invariant_checker.py` |
-| `visualizer-engine` | `qa_visualizer_engine.py` |
-| `viz-net-barrier` | `qa_visualizer_net_barrier.py` |
-| `perf-regression` | `qa_perf_regression.py` |
-| `beta-closure` | `qa_beta_closure/qa_beta_closure.py` |
-| `lane-c-ui` | `qa_lane_c/qa_lane_c.py` |
-| `save-mp-trust` | `qa_beta_closure/qa_lane_b_save_mp_trust.py` |
-| `lane4-a11y-nowizard` | `qa_lane4_spectator_wizard_a11y.py` |
-| `lane4-full-wizard` | `qa_lane4_spectator_wizard_a11y.py` |
-| `error-hunt` | `qa_beta_closure/qa_error_hunt.py` |
-| `invariant-cleanup` | `qa_invariant_cleanup.py` |
-| `sim-wiring` | `qa_lane_c_sim_wiring.py` |
-| `mp-snapshot-trust` | `qa_mp_snapshot_trust.py` |
+A missing harness is still a loud FAIL with the path named
+(`run_regression.py --list` annotates `[MISSING: ...]`); steps are
+never skipped and never count as passes — FAIL, not quarantine.
+`tests/test_pd28_regression_command.py` pins the missing set
+against this file: a newly missing harness fails that guard until
+this list is updated — no silent drift either way. There is
+currently no missing-harness table because the missing set is
+empty.
 
-This table is pinned by `tests/test_pd28_regression_command.py`:
-a harness restored to the tree, or a newly missing one, fails
-that guard until this list is updated — no silent drift either way.
+Retired by name (not restored, not steps):
+`qa_rink_geometry.py` — imports the Tk `rink_renderer`, which does
+not exist in the native tree; native rink geometry is covered by
+`qa_visualizer_engine.py` / `qa_visualizer_net_barrier.py`.
+Soaks (`qa_soak_native_longrun.py`) and balance proofs
+(`qa_balance_proof.py`, restored as a test harness above) stay out
+of the battery tiers by design — hours-long / tuning questions,
+run under their own supervision.

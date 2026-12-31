@@ -192,24 +192,37 @@ def load_handoff(path: str, secret=None) -> Optional[Dict[str, Any]]:
 
 
 def promotion_plan(bundle: Optional[Dict[str, Any]],
-                   promoted_team_id: str) -> Dict[str, Any]:
+                   promoted_team_id: str,
+                   save_data: Optional[Dict[str, Any]] = None,
+                   allow_belief_sim: bool = False) -> Dict[str, Any]:
     """What a promoting client should restore, and what is missing.
 
     Returns epoch+1 for the new incarnation, whether the bundle was
     the full successor bundle, and a user-facing warning when it was
     not (async/reservation state may be stale)."""
+    # PD-25 fog prep (flag default OFF): when the caller supplies
+    # the state it would promote from, a fog-redacted view is
+    # belief, not truth -- plan carries the guard verdict and the
+    # warning; from_handoff refuses unless allow_belief_sim.
+    fog = {"ok": True, "belief_sim": False, "warning": ""}
+    if save_data is not None:
+        from . import fog_redact as _fr
+        fog = _fr.promotion_guard(
+            save_data, allow_belief_sim=allow_belief_sim)
     if not bundle:
         return {"lineage_id": new_lineage_id(), "host_epoch": 2,
+                "fog_guard": fog,
                 "full": False, "game_started": True,
                 "reservations_hashed": {}, "reservation_names": {},
                 "extra": {},
-                "warning": ("No signed handoff bundle was received "
+                "warning": ((fog["warning"] + " ") if fog["warning"] else "") + ("No signed handoff bundle was received "
                             "from the old host; promoting from the "
                             "last synced state only. Async-league "
                             "submissions since that sync may be "
                             "missing.")}
     full = bool(bundle.get("full"))
     return {
+        "fog_guard": fog,
         "lineage_id": str(bundle.get("lineage_id") or new_lineage_id()),
         "host_epoch": int(bundle.get("host_epoch") or 1) + 1,
         "full": full,
@@ -219,7 +232,8 @@ def promotion_plan(bundle: Optional[Dict[str, Any]],
         "reservation_names": dict(
             bundle.get("reservation_names") or {}),
         "extra": dict(bundle.get("extra") or {}),
-        "warning": ("" if full else
+        "warning": ((fog["warning"] + " ") if fog["warning"] else "")
+        + ("" if full else
                     "You were not the designated successor, so your "
                     "handoff bundle is metadata-only; promoting "
                     "from the last synced state. Async-league "

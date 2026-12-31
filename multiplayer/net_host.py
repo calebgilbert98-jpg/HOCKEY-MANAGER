@@ -311,6 +311,7 @@ class MultiplayerHost:
         #: Extra state restored from a handoff bundle (promotion).
         self.handoff_extra: Dict[str, Any] = {}
         self.promotion_warning = ""
+        self.promotion_fog_guard = {}
         self.promotion_full_bundle = False
 
     # ------------------------------------------------------------------
@@ -638,7 +639,9 @@ class MultiplayerHost:
 
     @classmethod
     def from_handoff(cls, bundle: Optional[Dict[str, Any]],
-                     promoted_team_id: str, **kwargs):
+                     promoted_team_id: str,
+                     save_data: Optional[Dict[str, Any]] = None,
+                     allow_belief_sim: bool = False, **kwargs):
         """Construct the acting host from a verified handoff bundle.
 
         Epoch advances by one, lineage/game-started/reservations
@@ -648,7 +651,22 @@ class MultiplayerHost:
         pairing code (kwargs); without it a new code is generated
         and reconnecting clients would be refused -- callers pass
         the code they joined with."""
-        plan = AH.promotion_plan(bundle, promoted_team_id)
+        plan = AH.promotion_plan(
+            bundle, promoted_team_id, save_data=save_data,
+            allow_belief_sim=allow_belief_sim)
+        fog = plan.get("fog_guard") or {}
+        if save_data is not None and not fog.get("ok", True):
+            # PD-25: never silently promote belief to canonical
+            # truth. Caller must pass allow_belief_sim=True (the
+            # league's explicit acceptance) or supply truth state.
+            raise ValueError(fog.get("warning")
+                             or "promotion from fog-redacted view "
+                                "refused")
+        if fog.get("belief_sim"):
+            # Belief state cannot serve other clubs' fog views
+            # (fog_redact refuses re-derivation); serve it as the
+            # league's accepted truth with fog redaction off.
+            kwargs["fog_redact"] = False
         kwargs.setdefault("lineage_id", plan["lineage_id"])
         kwargs.setdefault("host_epoch", plan["host_epoch"])
         host = cls(**kwargs)
@@ -660,6 +678,7 @@ class MultiplayerHost:
         host._handoff_extra = dict(plan["extra"])
         host.promotion_warning = plan["warning"]
         host.promotion_full_bundle = plan["full"]
+        host.promotion_fog_guard = fog
         return host
 
     def drop_reservation(self, team_id: str) -> bool:

@@ -1,9 +1,12 @@
 # Known issues (native beta)
 
-Current version is **0.26.96** (the `VERSION` file is the source of
-truth). This list was last fully audited at 0.26.48 on 2026-12-26
-(beta8; BETA8_AUDIT_20261226.md) and has **not** been re-audited
-line by line since — some items below may already be fixed, and
+Current version is **0.26.97** (the `VERSION` file is the source of
+truth for the tree this file ships in); **0.26.96** (`c54d4d31`) was
+the previous released playtest build. This list was last fully audited
+at 0.26.48 on 2026-12-26 (beta8; BETA8_AUDIT_20261226.md) and has
+**not** been re-audited line by line since — not for 0.26.96, and not
+for 0.26.97 (audit-stamp disclosure updated 2026-12-31; the list
+itself was not rewritten). Some items below may already be fixed, and
 newer issues live in `CHANGELOG.md`. Treat it as a floor, not the
 whole truth. If it's here, we know;
 "me too + version" still helps. Detail/evidence:

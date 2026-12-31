@@ -522,7 +522,9 @@ class CampScreen(BaseScreen):
             status = ""
         clear_layout(self._ratings_hero)
         _avgs = [(float(a), p) for p, _r, a, _s in rows if a]
-        _top = max(_avgs, default=(0.0, None))
+        # PD-28: key= so an avg tie never compares Player > Player
+        # (nondeterministic refresh crash found by qa_error_hunt).
+        _top = max(_avgs, key=lambda t: t[0], default=(0.0, None))
         _standouts = sum(1 for *_x, s in rows if s)
         _pushing = sum(1 for p, r, a, s in rows
                        if self._note_for(p, r, a, s)
