@@ -19,8 +19,6 @@ SKIP = {"archive", ".git", "tests", "__pycache__", "ux_mockups", "qtstub",
 
 # Existing cases only. Delete an entry when it is fixed; never add one.
 KNOWN_UNDEFINED = {
-    # Event-day hub prompt: the Tk prompt was never ported to Qt.
-    ("game_manager.py", "_daily_international_window", "get_todays_event"),
     # Unreachable or uncalled leftovers from main.py.
     ("game_classes.py", "_check_team_constraints_flexible", "nhl_teams"),
     ("game_classes.py", "_check_team_constraints_flexible",

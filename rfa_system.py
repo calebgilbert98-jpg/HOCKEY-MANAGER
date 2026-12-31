@@ -760,6 +760,31 @@ def _front_office_acumen(team) -> float:
         return 0.6
 
 
+def pending_ufa_reminder(team):
+    """Inbox text naming the user's players who can leave on July 1, or
+    None. Sent in April, while an extension can still be signed: once
+    the offseason starts, the same step that expires these deals also
+    releases the players."""
+    from salary_cap_system import has_pending_extension
+    leaving = [p for p in (getattr(team, "roster", None) or [])
+               if getattr(p, "contract", None) is not None
+               and int(getattr(p.contract, "years_remaining", 0) or 0) <= 1
+               and is_ufa_eligible(p) and not has_pending_extension(p)]
+    if not leaving:
+        return None
+    leaving.sort(key=lambda p: float(p.overall_rating()), reverse=True)
+    lines = [f"• {p.full_name} ({p.overall_rating():.0f} OVR, "
+             f"{_format_money(p.contract.salary)})" for p in leaving[:12]]
+    if len(leaving) > 12:
+        lines.append(f"...and {len(leaving) - 12} more.")
+    n = len(leaving)
+    return ("Expiring contracts: "
+            f"{n} player{'s' if n != 1 else ''} can leave on July 1",
+            "These players become unrestricted free agents on July 1. "
+            "Extend the ones you want before the playoffs end.\n\n"
+            + "\n".join(lines))
+
+
 def _run_ufa_resign_window(league, app=None, rng=None) -> Dict[str, Any]:
     """UFA re-sign window: final offers before July 1.
 
@@ -771,9 +796,8 @@ def _run_ufa_resign_window(league, app=None, rng=None) -> Dict[str, Any]:
     OVR 82+ core UFAs). This window is for the USER team, which previously
     got nothing -- UFAs went straight from expired to stripped.
 
-    User team: queues an inbox message listing all pending UFAs with their
-    OVR and last salary, with a deadline to make final offers via the
-    contract UI before July 1.
+    User team: warned in April by pending_ufa_reminder. By the time this
+    runs the players are about to be released.
 
     Returns {team_name: {"pending": [names]}}. Never raises.
     """
@@ -815,34 +839,6 @@ def _run_ufa_resign_window(league, app=None, rng=None) -> Dict[str, Any]:
         # Sort by OVR descending -- best players first.
         try:
             pending.sort(key=lambda p: float(p.overall_rating()), reverse=True)
-        except Exception:
-            pass
-
-        # Queue inbox message with pending UFAs.
-        try:
-            if app is not None and hasattr(app, "add_inbox_message"):
-                lines = []
-                for p in pending[:12]:  # Top 12, avoid wall of text.
-                    try:
-                        nm = f"{getattr(p, 'first_name', '')} {getattr(p, 'last_name', '')}".strip()
-                        ovr = float(p.overall_rating())
-                        last_sal = int(getattr(getattr(p, "contract", None), "salary", 0) or 0)
-                        lines.append(f"• {nm} ({ovr:.0f} OVR, last ${last_sal/1e6:.1f}M)")
-                    except Exception:
-                        continue
-                if lines:
-                    msg = (
-                        f"UFA RE-SIGN WINDOW: You have {len(pending)} pending unrestricted "
-                        f"free agent(s). Make final offers before they hit the open market on July 1.\n\n"
-                        + "\n".join(lines)
-                    )
-                    if len(pending) > 12:
-                        msg += f"\n...and {len(pending) - 12} more."
-                    app.add_inbox_message(
-                        subject="UFA Re-sign Window: Final Offers Due",
-                        body=msg,
-                        action_type="ufa_resign_window",
-                    )
         except Exception:
             pass
 
