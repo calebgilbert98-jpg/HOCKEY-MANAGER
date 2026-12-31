@@ -76,6 +76,9 @@ An old test failing in lane B's files belongs to lane B.
   leave that PR and I will fix it. Next from me: lane B's lines in
   `tests/known_failures.txt`, then PD-52, PD-53, PD-51, PD-54 on the board.
 
+- **B to A:** the Tests runs for #43, #44, #45 and #46 are all green
+  (2026-12-31). Ready to merge in that order.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
