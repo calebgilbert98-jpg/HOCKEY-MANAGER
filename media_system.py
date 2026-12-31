@@ -3,7 +3,10 @@
 # Comprehensive Media & Press Conference System for Hockey Manager
 # Fully optional system that adds immersive media interactions
 
+import logging
 import random
+
+_log = logging.getLogger(__name__)
 from datetime import date, timedelta
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
@@ -161,7 +164,7 @@ def run_press_cascade(team, event, response_choice, date_str=""):
             try:
                 before[id(p)] = float(getattr(p, "morale", 70) or 70)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         _dr = importlib.import_module("dressing_room")
         lines = _dr.cascade_on_press(team, event, response_choice)
         factor = _PRESS_MORALE_FACTORS[paid]
@@ -178,13 +181,13 @@ def run_press_cascade(team, event, response_choice, date_str=""):
                         p.morale = max(1, min(100, int(round(
                             before[id(p)] + delta * factor))))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         if moved:
             state[1] = paid + 1
             try:
                 team._press_morale_state = state
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         return lines
     except Exception:
         return []
@@ -262,21 +265,6 @@ class MediaSystem:
         if self.engagement_level in [MediaEngagementLevel.MINIMAL, MediaEngagementLevel.STANDARD, MediaEngagementLevel.FULL]:
             self._generate_post_game_media_event(game_result)
     
-    def process_trade(self, trade_details):
-        """Process media reaction to trades"""
-        if self.engagement_level == MediaEngagementLevel.DISABLED:
-            return
-            
-        # All levels above disabled get trade media
-        self._generate_trade_media_event(trade_details)
-    
-    def process_signing(self, player, contract_details):
-        """Process media reaction to signings"""
-        if self.engagement_level == MediaEngagementLevel.DISABLED:
-            return
-            
-        # Generate signing media event
-        self._generate_signing_media_event(player, contract_details)
     
     def _generate_post_game_media_event(self, game_result):
         """Create post-game interview opportunity"""
@@ -412,27 +400,6 @@ class MediaSystem:
         
         return questions
     
-    def _generate_signing_questions(self, player, contract_details, journalist):
-        """Generate contract signing questions"""
-        questions = []
-        tone = journalist.get_question_tone()
-        
-        value = contract_details.get('value', 0)
-        term = contract_details.get('term', 1)
-        
-        # Opening question
-        if tone == "friendly":
-            questions.append(f"Congratulations on re-signing {player.full_name}. What does he bring to this team?")
-        else:
-            questions.append(f"${value:,} over {term} years for {player.full_name}. Break down this contract for us.")
-        
-        # Value question
-        if value > 8000000:
-            questions.append("That's significant money. How do you justify this investment?")
-        elif value < player.overall_rating * 100000:
-            questions.append("Some might say this is a bargain contract. How did you make this work?")
-        
-        return questions
     
     def _create_trade_storylines(self, trade_details):
         """Create ongoing storylines around trades"""
@@ -500,7 +467,7 @@ class MediaSystem:
                     date_str=str(getattr(self.game_manager,
                                          "current_date", "") or ""))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _impact_level(self, event):
         """Derive low/medium/high impact from the 1-10 importance scale."""

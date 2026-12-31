@@ -809,17 +809,6 @@ HIERARCHY_WEIGHTS = {"Team Leaders": 3.0, "Core Group": 2.0,
                      "Squad Players": 1.0, "Fringe": 0.5}
 
 
-def _tenure_years(player: Any) -> float:
-    tenure = getattr(player, "team_tenure", "") or ""
-    if "4+" in tenure:
-        return 5.0
-    if "3 year" in tenure:
-        return 3.0
-    if "2 year" in tenure:
-        return 2.0
-    return 0.5
-
-
 def hierarchy_score(player: Any) -> float:
     """Influence score: leadership + reputation + tenure. Captains get a bump."""
     ensure_reputation_fields(player)
@@ -2372,52 +2361,6 @@ def unfeature_player(coach: Any, target_player: Any, team: Any = None) -> Dict[s
 # Line control: coach decides, or the GM takes the pen
 # ---------------------------------------------------------------------------
 
-def set_line_control(team: Any, who: str,
-                     team_context: Optional[Dict[str, Any]] = None,
-                     roster: Optional[List[Any]] = None) -> Dict[str, Any]:
-    """who: 'coach' | 'gm'. Taking the lines on a WINNING team for no reason
-    enrages strong personalities. Doing it on a loser is understood."""
-    if not hasattr(team, "line_control") or team.line_control is None:
-        team.line_control = "coach"
-    who = "gm" if who == "gm" else "coach"
-    if team.line_control == who:
-        return {"changed": False, "text": f"Line control already with {who}."}
-    ctx = team_context or {}
-    win_pct = max(0.0, min(1.0, ctx.get("win_pct", 0.5)))
-    roster = roster or []
-    team.line_control = who
-    if who == "gm":
-        if win_pct >= 0.58:
-            # Great record, no reason: strong personalities take it personally.
-            def strong(p):
-                return (p.controversy or 0) >= 55 and (p.reputation or 0) >= 55
-            n_strong = 0
-            for p in roster:
-                ensure_reputation_fields(p)
-                try:
-                    if strong(p):
-                        p.happiness = max(0, (getattr(p, "happiness", 70) or 70) - 12)
-                        p.controversy = min(100, (p.controversy or 0) + 5)
-                        n_strong += 1
-                    else:
-                        p.happiness = max(0, (getattr(p, "happiness", 70) or 70) - 3)
-                except Exception:
-                    pass
-            text = (f"GM seized the lineup pen on a WINNING team ({win_pct:.0%}). "
-                    f"{n_strong} strong personalities are furious -- why fix what isn't broken?")
-            record_team_event(team, "line_control", text, morale_delta=-6, tone="down")
-            return {"changed": True, "text": text, "strong_affected": n_strong}
-        _shift_happiness(roster, 3, lambda p: (getattr(p, "happiness", 70) or 70) < 55)
-        _shift_happiness(roster, -2, lambda p: (getattr(p, "age", 27) or 27) >= 32)
-        text = (f"GM took over the lines ({win_pct:.0%} record). Struggling players welcome the shake-up; "
-                f"veterans are wary.")
-        record_team_event(team, "line_control", text, morale_delta=1, tone="neutral")
-        return {"changed": True, "text": text, "strong_affected": 0}
-    _shift_happiness(roster, 2)
-    text = "Coach has the lineup pen back. Clarity restored."
-    record_team_event(team, "line_control", text, morale_delta=2, tone="up")
-    return {"changed": True, "text": text, "strong_affected": 0}
-
 
 # ---------------------------------------------------------------------------
 # Coach ambitions, control need, and amicable line control
@@ -2814,10 +2757,6 @@ def hand_back_tactics(team: Any) -> Dict[str, Any]:
             f"them -- he's grateful for the trust.")
     record_team_event(team, "tactics", text, morale_delta=2, tone="up")
     return {"changed": True, "trust_delta": 4, "text": text}
-    text = (f"GM took over the lines ({win_pct:.0%} record). Struggling players welcome the shake-up; "
-            f"veterans are wary.")
-    record_team_event(team, "line_control", text, morale_delta=1, tone="neutral")
-    return {"changed": True, "text": text, "approach": "seize", "strong_affected": 0}
 
 
 def _coach_appeal_parse_date(date_str: str):
@@ -4843,23 +4782,6 @@ def apply_international_tournament(rivalries: list, players: List[Any],
 # would never -- character forbids it. Tortorella would be livid and answer
 # in kind. Personality first, situation second.
 
-def game_tension(home_team: Any, away_team: Any, rivalries: list,
-                 is_playoff: bool = False, series_game: int = 0) -> float:
-    """0-100: how much bad blood is in the building tonight."""
-    try:
-        t = 0.0
-        for r in rivalries:
-            if r["kind"] == "team_team":
-                names = {r["a_name"], r["b_name"]}
-                hn = getattr(home_team, "team_name", "")
-                an = getattr(away_team, "team_name", "")
-                if hn in names and an in names:
-                    t += r["intensity"] * 0.6
-        if is_playoff:
-            t += 15 + max(0, series_game) * 2
-        return round(min(100.0, t), 1)
-    except Exception:
-        return 0.0
 
 
 def coach_reprisal_tendency(coach: Any) -> float:

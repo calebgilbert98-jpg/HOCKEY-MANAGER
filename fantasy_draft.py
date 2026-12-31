@@ -4382,22 +4382,6 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
         self.selected_player = player
         self.integrated_draft_player()
     
-    def update_main_player_spotlight(self):
-        """Update the main player spotlight with the most recently drafted player"""
-        if not hasattr(self, 'main_player_card_frame'):
-            return
-            
-        # Get all completed picks
-        completed_picks = [pick for pick in self.draft_manager.draft_picks if pick.player]
-        
-        if completed_picks:
-            # Show the most recently drafted player
-            most_recent_pick = completed_picks[-1]  # Last pick in chronological order
-            debug_print(f"DEBUG: Auto-showing spotlight for most recent pick: {most_recent_pick.player.full_name}")
-            self.show_main_player_card(most_recent_pick.player)
-        else:
-            # No picks yet, show welcome card
-            self.show_main_welcome_card()
     
     def update_main_player_spotlight(self):
         """Update the main player spotlight with the most recently drafted player"""
@@ -4719,17 +4703,6 @@ Your team: {self.user_team.team_name if self.user_team else 'Not set'}
         # Refresh the display
         self.filter_players()
         
-    def clear_filters(self):
-        """Clear all filter settings"""
-        # Reset search (clear placeholder)
-        self.search_var.set("")
-        
-        self.position_filter.set("All")
-        self.min_rating_var.set("0")
-        self.min_age_var.set("18")
-        self.max_age_var.set("45")
-        self.team_filter.set("All")
-        self.filter_players()
         
     def setup_player_list_panel(self, parent):
         """Set up the available players list"""

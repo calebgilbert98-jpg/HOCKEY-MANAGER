@@ -249,7 +249,13 @@ def test_game_manager_except_pass_top_sample():
     # 522 at batch start; top 150 converted in that batch, the
     # remaining 372 in the follow-up batch -- none left.
     assert len(pass_lines) == 0, len(pass_lines)
-    assert src.count('_log.debug("suppressed exception"') == 522
+    # PD-30: 5 of the converted handlers moved verbatim to
+    # game_manager_inbox; census is 520 across both files (the 522
+    # figure was already stale by 2 before PD-30).
+    total = src.count('_log.debug("suppressed exception"') + \
+        _src("game_manager_inbox.py").count(
+            '_log.debug("suppressed exception"')
+    assert total == 520
 
 
 # -- ProspectRow belief-centre audit -------------------------------------

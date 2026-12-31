@@ -493,19 +493,6 @@ def _heat_beat_stories(app, league, market, heat, today):
         pass
 
 
-def _deadline_passed(app, league, today):
-    try:
-        import trade_deadline_manager as tdm
-        ddl = tdm.trade_deadline_date(league)
-        if ddl is None:
-            return False
-        if not isinstance(ddl, date):
-            ddl = _parse(ddl)
-        return ddl is not None and today > ddl
-    except Exception:
-        return False
-
-
 def _news(app, story, rumor=False, rumor_cap=None):
     """Add a news story, honoring the rumor flood cap. Never raises."""
     try:

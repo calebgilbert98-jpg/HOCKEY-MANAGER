@@ -398,7 +398,7 @@ def _inbox_unread_count(game, gm, team=None):
             getattr(game, "current_date", None)
         msgs = [m for m, _n in _wi.dedupe_messages(msgs, today)]
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return sum(1 for m in msgs if not _msg_is_read(m))
 
 
@@ -418,7 +418,7 @@ def _delegate_auto_lines(team):
     try:
         team._lines_cleared_by_gm = False
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return True
 
 
@@ -739,31 +739,6 @@ class TopBar(QWidget):
             if btn is not current and btn.hasFocus():
                 btn.clearFocus()
 
-    def set_breadcrumb(self, section, screen_label):
-        """Record location; do NOT overwrite the HOCKEY MANAGER
-        sub-brand (redundant HUB breadcrumb in footage). Screen
-        identity bands already name the current screen."""
-        parts = [p for p in (section, screen_label) if p]
-        self._breadcrumb_text = " › ".join(parts) if parts else "HUB"
-        self.breadcrumb.setToolTip(self._breadcrumb_text)
-
-    def _apply_chrome_visibility(self):
-        """INBOX/SAVE/GAME + section row: career-loaded only, off
-        the main menu, and never over the loading screen. Every
-        state change funnels here so refresh_gating (career just
-        set mid-generation) cannot resurrect chrome over the
-        loading overlay, and leaving the menu cannot resurrect it
-        before a career exists (setup/settings/load screens)."""
-        show = (self._has_career and not self._on_main_menu
-                and not self._loading)
-        for btn in list(self._nav_buttons.values()) + [
-                self.inbox_btn, self.save_btn, self.game_btn,
-                self.back_btn, self.fwd_btn]:
-            btn.setVisible(show)
-        # HOME: career-only (incl. from the main menu once a career
-        # exists), hidden pre-career and while loading. Shortcuts
-        # (?) stay always reachable.
-        self.home_btn.setVisible(self._has_career and not self._loading)
 
     def set_breadcrumb(self, section, screen_label):
         """Record location; do NOT overwrite the HOCKEY MANAGER
@@ -1900,7 +1875,7 @@ class HubPage(QWidget):
                     if v > 1:
                         sizes[group][k] = max(1, min(3, v))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         return sizes
 
     def _hub_size(self, group, key):
@@ -2726,7 +2701,7 @@ class HubPage(QWidget):
             try:
                 QApplication.clipboard().setText(code)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             state["warnings"] = [
                 "Theme code copied — share it anywhere."]
             if state.get("refresh_ui"):
@@ -3055,7 +3030,7 @@ class HubPage(QWidget):
             QCoreApplication.processEvents(
                 QEventLoop.ExcludeUserInputEvents)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         visible = []
         _defs = {k: (l, a) for k, l, a in self._PANEL_DEFS}
         for key in self._hub_order["panels"]:
@@ -3108,7 +3083,7 @@ class HubPage(QWidget):
                         if body.itemAt(i).spacerItem() is None:
                             body.insertStretch(i, 1)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 # Freshly-filled labels report head-only minimums
                 # until polished; force it so row minimums are
@@ -3121,7 +3096,7 @@ class HubPage(QWidget):
                 pn.layout().invalidate()
                 pn.layout().activate()
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         for r in range(6):
             row = visible[r * 4:(r + 1) * 4]
             # Rows stretch to fill a tall hub (no dead gap above
@@ -3198,7 +3173,7 @@ class HubPage(QWidget):
                 self._refresh_hero_state(game)
                 return
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         if game and hasattr(game, "toggle_auto_advance"):
             try:
                 game.toggle_auto_advance()
@@ -3711,7 +3686,7 @@ class HubPage(QWidget):
                     "\u25cf Status unknown \u2014 tap Continue")
                 self.hero_title.setText("CONTINUE \u2014 CHECK NEEDED")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         finally:
             self._refresh_memo = None
             self._refreshing = False
@@ -4446,7 +4421,7 @@ class HubPage(QWidget):
                 try:
                     next_txt += " \u00b7 " + gd.strftime("%a %b %d")
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
                 if self._entry_is_preseason(next_game, gd):
                     next_txt += " (preseason)"
                     if (today is not None and gd > today
@@ -4509,7 +4484,7 @@ class HubPage(QWidget):
                     "color: %s; font-weight: 800;"
                     % TOKENS["danger"] if count else "")
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         except Exception:
             _log.debug("suppressed in _refresh_inbox_badge", exc_info=True)
 
@@ -6502,7 +6477,7 @@ class MainWindow(QMainWindow):
                     getattr(game, "user_team", None), "team_name", ""),
             })
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         # Records is a redirect to Stats/Records tab. Pushing "records"
         # then redirecting to "stats" trapped Back: back landed on the
         # records entry, which re-redirected to stats (looked dead).
@@ -6984,7 +6959,7 @@ class MainWindow(QMainWindow):
                     "No career loaded — Continue, Load or New Game "
                     "from the main menu.", 5000)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self.show_screen("main_menu")
             return
         # Race guard: a season-flow quick advance / automation may still be
@@ -8083,7 +8058,7 @@ class MainWindow(QMainWindow):
         try:
             self._refresh_memo = {"sched": {}}
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         try:
             self.refresh()
         except Exception:
@@ -8472,7 +8447,7 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(
                     "Auto-continue cancelled.", 4000)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             return
         if not self.go_back():  # history root: HOME, never empty hub
             self.go_home()

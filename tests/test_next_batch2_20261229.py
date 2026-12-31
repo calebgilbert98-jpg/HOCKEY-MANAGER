@@ -26,7 +26,13 @@ def test_game_manager_except_pass_zero():
               and len(n.body) == 1 and isinstance(n.body[0], ast.Pass)]
     assert silent == []
     # 522 at audit start (150 + 372 converted in chunks).
-    assert src.count('_log.debug("suppressed exception"') == 522
+    # PD-30: 5 of the converted handlers moved verbatim to
+    # game_manager_inbox; census is 520 across both files (the 522
+    # figure was already stale by 2 before PD-30).
+    total = src.count('_log.debug("suppressed exception"') + \
+        _src("game_manager_inbox.py").count(
+            '_log.debug("suppressed exception"')
+    assert total == 520
 
 
 # -- scout reliability: outcome from the real career ledger ------------

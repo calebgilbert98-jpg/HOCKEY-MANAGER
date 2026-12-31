@@ -217,5 +217,6 @@ def test_practice_one_session_and_familiarity_cap():
 
 
 def test_press_morale_scales_not_flat_five():
-    src = _src("game_manager.py")
+    # PD-30: presser handlers extracted to game_manager_inbox verbatim.
+    src = _src("game_manager_inbox.py")
     assert "_delta = max(-3, min(3, total_morale))" in src

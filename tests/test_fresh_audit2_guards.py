@@ -339,7 +339,12 @@ class TestGradeMonotonicRegistry(unittest.TestCase):
 # debug logging (752 -> 688); budget ratcheted down to lock the gain.
 # 2026-12-29 census: except/pass fell further to 665, so the budget
 # ratchets down again to lock that gain too.
-EXCEPT_PASS_BUDGET_NATIVE_UI = 665
+# PD-30 (2026-12-31): census had crept back to 700 (budget red);
+# main_window (15) + lines (9) + inbox screen (43) converted to
+# debug-log, census 633, budget ratcheted down to lock it. NOTE:
+# safe_call census is 1774 vs budget 1768 below -- pre-existing red,
+# not raised here; that guard still fails on safe_call alone.
+EXCEPT_PASS_BUDGET_NATIVE_UI = 633
 # Items 1-9 screens added legitimate safe_call sites (1630 -> 1655).
 # Justified ratchet 1655 -> 1768 (2026-12-29, census at HEAD
 # 5adc1a5; evidence, not a blind bump): the budget was set at

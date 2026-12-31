@@ -115,6 +115,7 @@ _ENGINE_ALLOWLIST = [
     "draft_engine",
     "game_manager_mp",
     "game_manager_captaincy",  # 2026-12-31 captaincy extract
+    "game_manager_inbox",  # PD-30 2026-12-31 inbox/presser extract
     "gm_difficulty",
     "native_ui.screens.club_finances_tab",
     "native_ui.screens.decision_journal",

@@ -1,3 +1,14 @@
+What's new in Puck Dynasty 0.26.99
+
+0.26.99  (2026-12-31)
+Cleanup release, no gameplay changes: dead duplicate code removed
+(183 lines of shadowed definitions that never ran), the inbox /
+press-conference / team-talk code split out of the main manager
+module, and 75 silent error-swallowing handlers now log at debug
+instead of vanishing. No composites, no flag changes (fog redact
+and coach mode still off by default). Beta gate G00 re-verifies
+on this head (CI + release).
+
 What's new in Puck Dynasty 0.26.98
 
 0.26.98  (2026-12-31)

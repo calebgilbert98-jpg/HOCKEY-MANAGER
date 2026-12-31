@@ -64,14 +64,68 @@ fail loud instead of swallowing errors.
   Guards strengthened: zero except-pass asserted for MP + captaincy +
   game_manager.py, captaincy surface asserted on GameManager.
 
+- **PD-30 (2026-12-31, measured on v0.26.98 tree, shipped v0.26.99)**: next cohesive god-module
+  split — the contiguous 17-method inbox one-shot / presser /
+  team-talk / instruction cluster extracted verbatim (AST-identical)
+  to `game_manager_inbox.InboxMixin`; `game_manager.py`
+  18,285 → 17,844 lines, ratchet unchanged, spec allowlist gained
+  `game_manager_inbox`. 14 shadowed first definitions deleted
+  (183 lines, dead by construction — second def always won;
+  property/setter pairs and the aliased `contract_loyalty` wrapper
+  kept and named in the guard): `bulk_event_model._eligible`,
+  `FantasyDraftView.update_main_player_spotlight`/`clear_filters`,
+  `MediaSystem.process_trade`/`process_signing`/
+  `_generate_signing_questions`, `TopBar.set_breadcrumb`/
+  `_apply_chrome_visibility` (live second def lacks the HOME-toggle
+  line — removing the first preserves that; restoring it would be a
+  behaviour change), `LineSlot.clear` (first copy referenced an
+  undefined `fit`), `InGamePopup.attributes`,
+  `reputation_system.set_line_control`/`_tenure_years`/
+  `game_tension`, `trade_market._deadline_passed`. Unreachable
+  after-return code removed in `game_manager.clamp`/
+  `_check_season_complete` and `reputation_system.hand_back_tactics`
+  (its "seize" branch was dead — flagged, not revived). Silent-except
+  sweep: 75 pass-only handlers converted to debug-log in
+  `bulk_event_model` (4), `media_system` (4), `main_window` (15),
+  `screens/lines` (9), `screens/inbox` (43); native_ui regex census
+  700 → 633 and the fresh-audit2 budget ratcheted 665 → 633 (it was
+  red pre-existing; `safe_call` 1,774 vs 1,768 budget remains red,
+  budget NOT raised). Repo-wide silent pass: 3,931 → 3,855 (AST,
+  excl. archive). Guards: inbox surface + staticmethods, zero
+  except-pass in swept files, no shadowed dupes in the 11 named
+  files (`tests/test_item10_delete_debt.py`).
+
+## Archive baggage inventory (PD-30, 2026-12-31)
+
+`archive/` = 13 MB, 633 files (446 `.py`, 55 `.js`, 51 `.html`,
+46 `.css`, 32 `.md`), out of the bundle, kept as quarantine/history
+evidence per GOD_MODULE_EXTRACTION_PLAN. No duplicate file contents
+(md5 census). Breakdown: `legacy_tk_2026-12-29` 5.5 MB (incl.
+`main.py` 1.3 MB, `windows.py` 792 KB, and a 936 KB `__pycache__/`
+with 2 `.pyc` — gitignored baggage, safe to delete, not deleted in
+PD-30 so the patch stays text-only), `qa_2026-10-08` 3.2 MB,
+`dead_2026-10-16` 3.1 MB (mostly the old `web_ui/`), `dead_2026-10-08`
+444 KB, `docs_2026-10-08` 352 KB, `docs_2026-10-16` 152 KB,
+`qa_2026-10-16` 32 KB. Root docs are the other baggage: 75 `.md`
+files / 9,103 lines at repo root (NUMBERS_LEDGER 104 KB,
+CHANGELOG, BETA_RELEASE_GATE, NATIVE_MERGE_PLAN, AUDIT_EVIDENCE_PACK
+…); most are dated closure/audit evidence — inventory only, no
+deletion without an owner call. Unreachable-code sites deliberately
+NOT touched in PD-30 (balance/merge blast radius, behaviour change
+if revived): `simulation._is_on_power_play` dead block
+(lines 6205–6241, looks like a lost method header),
+`game_classes` ×2, `playoff_system` fragment at 1321–1322.
+
 ## Not done / still owed (named, not hidden)
 
 - Silent `except: pass` remain in the native closure
-  (`simulation.py`, `quick_sim.py`, …; ~4,150 at Item 10 time).
-  `game_manager.py` is done: all 522 pass-only handlers converted
-  to debug-log in chunks (150 + 372, 2026-12-29), zero remain.
-  A closure-wide conversion still needs per-site triage (many are
-  expected optional-UI probes).
+  (`simulation.py` 167, `reputation_system.py` 149,
+  `quick_sim.py` 146, …; 3,855 repo-wide AST at PD-30, was ~4,150
+  at Item 10 time). `game_manager.py` is done: all 522 pass-only
+  handlers converted to debug-log in chunks (150 + 372,
+  2026-12-29), zero remain. A closure-wide conversion still needs
+  per-site triage (many are expected optional-UI probes; sim-engine
+  sites are hot-path and need a perf check before log conversion).
 - 14 Tk-importing modules remain in the native closure behind guarded
   imports/stub bases (`popup_system`, `playoff_system`,
   `fantasy_draft`, `save_load_system`, …). They are load-bearing

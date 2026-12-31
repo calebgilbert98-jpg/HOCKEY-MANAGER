@@ -31,6 +31,10 @@ from ..palette import semantic
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_pill, style_text
 
+import logging
+
+_log = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------------------
 # Position fit (mirrors web FAM table; uses engine familiarity when available)
@@ -91,7 +95,7 @@ def position_fit(player, slot_id):
         fam = get_familiarity(player, fam_pos)
         return "yellow" if fam >= 60 else "red"
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     # Fallback: natural fit by position group, else red
     try:
         primary = _pos_key(getattr(player, "primary_position", None)
@@ -177,19 +181,19 @@ def injury_label(player):
         from .lineup_source import injury_label as _shared
         return _shared(player)
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     try:
         import ir_system as _irs
         st = _irs.ir_status_of(player)
         if st and st != "None":
             return str(st).upper()
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     try:
         if bool(getattr(player, "is_injured", False)):
             return "INJ"
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return ""
 
 
@@ -691,11 +695,6 @@ class LineSlot(QFrame):
         self._paint_disc()
         self._apply_card_style()
 
-    def clear(self):
-        self.set_player(None)
-
-
-        self.setStyleSheet(_fit_stylesheet(fit))
 
     def clear(self):
         self.set_player(None)
@@ -1618,7 +1617,7 @@ class LinesScreen(BaseScreen):
         try:
             self.main_window.show_player(player)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _on_slots_changed(self):
         """A slot was filled or cleared — refresh summaries/overview."""
@@ -2062,7 +2061,7 @@ class LinesScreen(BaseScreen):
                     getattr(getattr(self.game, "league", None),
                             "teams", None) or [user_team])
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._auto_populated = auto_populate_team_lines(user_team)
             # Stored lineup may predate the roster (fantasy draft /
             # trade): scrub invalid slots and coach-upgrade clear
@@ -2073,7 +2072,7 @@ class LinesScreen(BaseScreen):
                 from roster_limits import scrub_team_lineup
                 scrub_team_lineup(user_team)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             lineup = getattr(user_team, "lineup", None)
             if not lineup:
                 self._render_overview()
@@ -2092,14 +2091,14 @@ class LinesScreen(BaseScreen):
                     try:
                         slot.set_player(player)
                     except Exception:
-                        pass
+                        _log.debug("suppressed exception", exc_info=True)
             self._take_snapshot()
             for tab in self._line_tabs.values():
                 tab.refresh_summary()
             # Update overview tab
             self._render_overview()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _sim_to_native_key(self, sim_key):
         """Convert sim key (F1_LW) to native key (LW1)."""

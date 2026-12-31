@@ -26,6 +26,9 @@ updater additions; the spec allowlist must match exactly.
 Update 2026-12-30 (v0.26.94 merge): closure 340 -> 352 (v0.26.93
 hub/launcher modules + lane K user_paths/selftest + PD-21
 exploit_rulings_pd21 + PD-14/15 form_rating); allowlist synced.
+Update 2026-12-31 (PD-30): closure 352 -> 357 (+4 drift since v94
+census, incl. game_manager_captaincy; +1 game_manager_inbox PD-30
+extract); closure == allowlist still exact, count updated only.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -173,7 +176,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 352)  # see header census
+        self.assertEqual(len(closure), 357)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

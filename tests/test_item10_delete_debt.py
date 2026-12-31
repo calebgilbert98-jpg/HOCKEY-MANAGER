@@ -95,10 +95,75 @@ class TestGameManagerSplit(unittest.TestCase):
             SimpleNamespace(is_user_team=False)) in (True, False))
 
     def test_no_except_pass_in_extracted_module(self):
+        # PD-30 (2026-12-31): inbox extract + silent-except sweep of
+        # bulk_event_model/media_system/main_window/lines/inbox screen.
         for mod in ("game_manager_mp.py", "game_manager_captaincy.py",
-                    "game_manager.py"):
+                    "game_manager_inbox.py", "game_manager.py",
+                    "bulk_event_model.py", "media_system.py",
+                    "native_ui/main_window.py",
+                    "native_ui/screens/lines.py",
+                    "native_ui/screens/inbox.py"):
             self.assertEqual(
                 _except_pass_count(os.path.join(ROOT, mod)), 0, mod)
+
+    def test_inbox_handlers_on_game_manager(self):
+        from game_manager import GameManager
+        from game_manager_inbox import InboxMixin
+        self.assertTrue(issubclass(GameManager, InboxMixin))
+        for name in ("_inbox_identity", "_inbox_copies",
+                     "_sync_inbox_copies", "retire_inbox_duplicates",
+                     "_claim_inbox_card", "_career_apply_press_answers",
+                     "_presser_route_mp", "_answer_bundle_presser",
+                     "_sync_presser_copies", "_skip_bundle_presser",
+                     "_auto_answer_index", "_auto_bundle_presser",
+                     "_auto_postmatch_presser",
+                     "_answer_bundle_team_talk",
+                     "_sync_bundle_choice_copies",
+                     "_answer_bundle_instruction",
+                     "_answer_postmatch_presser"):
+            self.assertTrue(callable(getattr(GameManager, name)), name)
+        # staticmethods kept their decorator in the verbatim move
+        self.assertIsInstance(
+            InboxMixin.__dict__["_inbox_identity"], staticmethod)
+        self.assertIsInstance(
+            InboxMixin.__dict__["_auto_answer_index"], staticmethod)
+
+    def test_no_shadowed_duplicate_defs_pd30(self):
+        # PD-30 removed 14 shadowed first definitions (dead code: the
+        # second def always won). Property/setter pairs and the
+        # aliased contract_loyalty wrapper are deliberate, named here.
+        allowed = {
+            ("fantasy_draft.py", "FantasyDraftView", "draft_paused"),
+            ("game_classes.py", "PlayerStats", "penalty_minutes"),
+            ("game_classes.py", "Player", "salary"),
+            ("game_manager.py", "GameManager", "free_agents"),
+            ("reputation_system.py", None, "contract_loyalty"),
+            ("save_load_system.py", "GameSaveManager",
+             "save_directory"),
+        }
+        files = ("bulk_event_model.py", "fantasy_draft.py",
+                 "game_classes.py", "game_manager.py",
+                 "media_system.py", "native_ui/main_window.py",
+                 "native_ui/screens/lines.py", "popup_system.py",
+                 "reputation_system.py", "save_load_system.py",
+                 "trade_market.py")
+        offenders = []
+        for rel in files:
+            tree = ast.parse(open(os.path.join(ROOT, rel),
+                                  encoding="utf-8").read())
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.Module, ast.ClassDef)):
+                    continue
+                scope = getattr(node, "name", None)
+                seen = set()
+                for ch in node.body:
+                    if isinstance(ch, ast.FunctionDef):
+                        if ch.name in seen and \
+                                (rel, scope, ch.name) not in allowed:
+                            offenders.append((rel, scope, ch.name))
+                        seen.add(ch.name)
+        self.assertEqual(offenders, [],
+                         f"shadowed duplicate defs: {offenders}")
 
     def test_captaincy_handlers_on_game_manager(self):
         from game_manager import GameManager

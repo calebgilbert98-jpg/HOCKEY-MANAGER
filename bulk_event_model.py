@@ -34,8 +34,11 @@ Clean-room: episode structure is our own coarsening design; no EHM
 code/assets.  Pure given (teams, expectations, rng): no season-stat
 writes here -- the caller applies the derived aggregates.
 """
+import logging
 import math
 import random
+
+_log = logging.getLogger(__name__)
 
 # Calibration anchors (modern NHL / GameSim-spatial parity bands):
 #   GPG ~3.02/team (caller expectation), SOG ~28.5/team, attempts
@@ -132,14 +135,6 @@ def _attr(p, name, default=50.0):
     # Attribute scales in this codebase are mixed 1-20 / 1-100 by era;
     # squash 1-20 onto 1-100 so weights never explode either way.
     return v * 5.0 if 0 < v <= 20 else v
-
-
-def _eligible(p):
-    return (not getattr(p, "is_injured", False)
-            and not getattr(p, "on_waivers", False)
-            and not (getattr(p, "suspension_games_remaining", 0) or 0)
-            and str(getattr(p, "ir_status", "None") or "None")
-            not in ("IR", "LTIR"))
 
 
 def dress(team):
@@ -349,7 +344,7 @@ def _weights(players, kind):
             w *= (_gt(p, "shoot") ** 0.5 if kind == "goal"
                   else _gt(p, "pass") ** 0.8)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         out.append(max(1e-6, float(w)))
     return out
 
@@ -800,7 +795,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                     _per, 1200.0 - (t % 1200.0),
                     atk.goals - dfn.goals) ** 0.38
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         if pulled:
             p_att = min(0.97, p_att * 1.18)
         if ot:
@@ -897,7 +892,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             from mesh_system import grade_xg_value as _gxv_bulk
             atk.team_stats["expected_goals_for"] += _gxv_bulk(grade)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         _mrow = _matchup_row(atk_idx, a_line, d_line)
         if _mrow is not None and grade in ("A", "B"):
             _col = "hd" if grade == "A" else "md"
@@ -1074,7 +1069,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             _cme_bulk.enrich_event(_ev)
         _commentary = _cme_bulk.feed_summary(events)
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     _matchups = [{"home_line": hf, "away_line": af,
                   "hd_for": r["hd"], "hd_against": r["hd_a"],
                   "md_for": r["md"], "md_against": r["md_a"],

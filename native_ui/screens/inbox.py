@@ -47,6 +47,10 @@ from .base import BaseScreen, clear_layout, designed_empty_state
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
+import logging
+
+_log = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------------------
 # generic helpers
@@ -142,7 +146,7 @@ def _today_iso(game):
         if hasattr(t, "isoformat"):
             return t.isoformat()
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return str(t or "")
 
 
@@ -345,7 +349,7 @@ def _filter_counts(game):
         import workflow_inbox as _wi
         _msgs = [m for m, _n in _wi.dedupe_messages(_msgs, _today(game))]
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     _live = 0
     for m in _msgs:
         try:
@@ -444,7 +448,7 @@ def _indicator(m, today=None):
         if not bool(getattr(m, "is_read", False)):
             return "blue"
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return "none"
 
 
@@ -462,7 +466,7 @@ def _date_label(m, today=None):
                 return "Yesterday"
             return sent.strftime("%m/%d")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
     try:
         return sent.strftime("%m/%d")
     except Exception:
@@ -498,7 +502,7 @@ def _special_action(game, m):
                 and pending):
             return "lottery_reveal"
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return ""
 
 
@@ -530,7 +534,7 @@ def _gameday_is_preseason(game, team, today):
             except Exception:
                 continue
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return False
 
 
@@ -567,7 +571,7 @@ def _story_developing(game):
             except Exception:
                 continue
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     try:
         ms = safe_call(lambda: getattr(gm, "media_system", None),
                          context="inbox/story_media_system")
@@ -589,7 +593,7 @@ def _story_developing(game):
             except Exception:
                 continue
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     try:
         seen = set()
         for r in (getattr(league, "rivalries", None) or []):
@@ -614,7 +618,7 @@ def _story_developing(game):
             except Exception:
                 continue
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     items.sort(key=lambda d: d.get("heat", 0), reverse=True)
     return items[:8]
 
@@ -638,7 +642,7 @@ def _story_feed(game, limit=60):
     try:
         msgs.sort(key=lambda m: (_d(m) is None, _d(m)), reverse=True)
     except Exception:
-        pass
+        _log.debug("suppressed exception", exc_info=True)
     return msgs[:limit]
 
 
@@ -686,7 +690,7 @@ class InboxScreen(BaseScreen):
                         self._columns = list(v["columns"])
                     break
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._search = ""
         self._open_id = None
         self._ctx_cache = {}
@@ -1021,7 +1025,7 @@ class InboxScreen(BaseScreen):
                 f"{' (' + str(tc['due_soon']) + ' due ≤3d)' if tc['due_soon'] else ''}"
                 f" · {tc['fyi']} FYI")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._rebuild_pills()
         # Keep the Undo affordance in sync: the screen instance persists
         # across navigation, so a snapshot taken earlier in the session is
@@ -1541,7 +1545,7 @@ class InboxScreen(BaseScreen):
             qs.setValue("inbox_last_view", self._view_name)
             qs.sync()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _apply_view(self, view):
         self._view_name = view["name"]
@@ -1828,7 +1832,7 @@ class InboxScreen(BaseScreen):
                 # affiliate's home), never on a wrong NHL club.
                 self.main_window.show_screen("ahl")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def open_message_by_id(self, mid):
         """Land on one exact message (Continue blocker route)."""
@@ -1942,7 +1946,7 @@ class InboxScreen(BaseScreen):
                 try:
                     m.date_read = prev_date_read
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             except Exception:
                 continue
         inbox = _inbox_of(self.game)
@@ -1953,7 +1957,7 @@ class InboxScreen(BaseScreen):
                     1 for mm in msgs
                     if not bool(getattr(mm, "is_read", False)))
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         self._mark_all_undo = None
         self._set_undo_enabled(False)
         self.refresh()
@@ -1969,7 +1973,7 @@ class InboxScreen(BaseScreen):
                 m.is_important = not bool(
                     getattr(m, "is_important", False))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._reload_list()
         if str(self._open_id) == str(mid):
             self._paint_reader(m)
@@ -2012,7 +2016,7 @@ class InboxScreen(BaseScreen):
                 else:
                     m.is_read = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._rebuild_pills()
             self._reload_list()
         for i in range(self._list.count()):
@@ -2187,11 +2191,11 @@ class InboxScreen(BaseScreen):
                 try:
                     m.date_read = None
                 except Exception:
-                    pass
+                    _log.debug("suppressed exception", exc_info=True)
             elif inbox is not None:
                 inbox.mark_message_read(_msg_id(m))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._paint_reader(m)
         self._reload_list()
 
@@ -2204,7 +2208,7 @@ class InboxScreen(BaseScreen):
             if inbox is not None:
                 inbox.delete_message(_msg_id(m))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._close_reader()
         self.refresh()
 
@@ -2401,7 +2405,7 @@ class InboxScreen(BaseScreen):
             try:
                 builder(layout, m, d, done)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
 
     def _after_action(self):
         """Re-render the reader in place after an action ran."""
@@ -2432,7 +2436,7 @@ class InboxScreen(BaseScreen):
                     tn.accept_negotiation(self.game, neg_id)
                 m.action_done = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._after_action()
 
         def _decline():
@@ -2442,7 +2446,7 @@ class InboxScreen(BaseScreen):
                     tn.decline_negotiation(self.game, neg_id)
                 m.action_done = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._after_action()
 
         row = QHBoxLayout()
@@ -2473,7 +2477,7 @@ class InboxScreen(BaseScreen):
                     fn(m)
                 m.action_done = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._after_action()
 
         def _walkaway():
@@ -2488,7 +2492,7 @@ class InboxScreen(BaseScreen):
                 else:
                     m.action_done = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             self._after_action()
 
         row = QHBoxLayout()
@@ -2652,21 +2656,21 @@ class InboxScreen(BaseScreen):
         try:
             self.game._skip_bundle_presser(m)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     def _team_talk(self, m, option):
         try:
             self.game._answer_bundle_team_talk(m, int(option))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     def _instruction(self, m, option_id):
         try:
             self.game._answer_bundle_instruction(m, option_id)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     def _resolve_gameday_bundle(self, m, watch):
@@ -2692,7 +2696,7 @@ class InboxScreen(BaseScreen):
                 if callable(retire):
                     retire(m)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             today = (safe_call(lambda: app.game_manager.current_date,
                                  context="inbox/gameday_today")
                      or safe_call(lambda: getattr(app, "current_date", None),
@@ -2704,13 +2708,13 @@ class InboxScreen(BaseScreen):
                     "web": True,
                 }
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
             try:
                 app._continue_after_bundle = True
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     def _gameday_resolve(self, m, watch):
         if getattr(m, "action_done", False):
@@ -2727,13 +2731,13 @@ class InboxScreen(BaseScreen):
             if callable(fn):
                 fn()
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._close_reader()
         self.refresh()
         try:
             self.navigate_to("hub")
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
 
     # -- post-match presser -------------------------------------------------
 
@@ -2820,7 +2824,7 @@ class InboxScreen(BaseScreen):
             self.game.apply_rfa_qualifying_decision(
                 m, player_id, bool(qualify))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     # -- buyout window ------------------------------------------------------
@@ -2868,7 +2872,7 @@ class InboxScreen(BaseScreen):
         try:
             self.game.apply_buyout_decision(m, player_id, bool(buyout))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     # -- staff renewal ------------------------------------------------------
@@ -2915,7 +2919,7 @@ class InboxScreen(BaseScreen):
         try:
             self.game.apply_staff_renewal_decision(m, staff_id, years)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     # -- media fine ----------------------------------------------------------
@@ -2968,9 +2972,9 @@ class InboxScreen(BaseScreen):
                 if callable(retire):
                     retire(m)
             except Exception:
-                pass
+                _log.debug("suppressed exception", exc_info=True)
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     # -- offer sheet ---------------------------------------------------------
@@ -3001,7 +3005,7 @@ class InboxScreen(BaseScreen):
         try:
             self.game.apply_offer_sheet_match_decision(m, bool(match))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     def _actions_offer_trade(self, layout, m, d, done):
@@ -3036,7 +3040,7 @@ class InboxScreen(BaseScreen):
         try:
             self.game.apply_offer_sheet_trade_alt_decision(m, bool(accept))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()
 
     # -- arbitration ----------------------------------------------------------
@@ -3066,5 +3070,5 @@ class InboxScreen(BaseScreen):
         try:
             self.game.apply_arbitration_walkaway_decision(m, bool(walk_away))
         except Exception:
-            pass
+            _log.debug("suppressed exception", exc_info=True)
         self._after_action()

@@ -343,10 +343,6 @@ class InGamePopup(tk.Frame):
     def transient(self, master=None):  # noqa: D102 - compat no-op
         pass
 
-    def attributes(self, *args, **kwargs):  # noqa: D102 - compat no-op
-        # Topmost/alpha are meaningless for an in-game card; swallow so the
-        # call can't fall through to the app root (would pin the whole app).
-        pass
 
     def withdraw(self):  # noqa: D102 - compat no-op
         # A card can't be iconified; swallow so this can't fall through to
