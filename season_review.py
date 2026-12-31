@@ -841,7 +841,7 @@ def _origin_label(origin):
         return "declared bad blood"
     if o == "trade":
         return "trade fallout"
-    return o or "bad blood"
+    return o.replace("_", " ") or "bad blood"
 
 
 def _rivalry_lines(app, team, year):

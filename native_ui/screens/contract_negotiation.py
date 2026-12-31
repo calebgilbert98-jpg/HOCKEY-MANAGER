@@ -366,17 +366,13 @@ class ContractNegotiationScreen(BaseScreen):
             fas = list(getattr(league, "free_agents", []) or [])
         return fas, False, False
 
-    @staticmethod
-    def _ovr(p):
-        try:
-            v = float(p.overall_rating())
-            return int(round(v * 100)) if 0 < v <= 1.5 else int(round(v))
-        except Exception:
-            try:
-                v = float(getattr(p, "overall", 0) or 0)
-                return int(round(v * 100)) if 0 < v <= 1.5 else int(round(v))
-            except Exception:
-                return 0
+    def _ovr(self, p):
+        """Sort key: what your scouts believe. Sorting by the true
+        rating gave away hidden ratings through the list order."""
+        from scouting_profiles import belief_overall_fail_closed
+        gm = getattr(self.game, "game_manager", None) or self.game
+        return belief_overall_fail_closed(
+            p, team=getattr(gm, "user_team", None))
 
     def _render_picker(self):
         if not hasattr(self, "_picker_list"):

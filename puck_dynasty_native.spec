@@ -439,7 +439,6 @@ _ENGINE_ALLOWLIST = [
     "selftest",
     "ui_theme_system",
     "user_paths",
-    "visual_identity_system",
     "visualizer_engine",
     "waiver_logic",
     "waiver_system",

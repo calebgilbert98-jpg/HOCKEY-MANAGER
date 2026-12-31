@@ -2400,6 +2400,7 @@ class InboxScreen(BaseScreen):
             "offer_sheet_match": self._actions_offer_match,
             "offer_sheet_trade_alt": self._actions_offer_trade,
             "arbitration_walkaway": self._actions_arbitration,
+            "open_screen": self._actions_open_screen,
         }.get(at)
         if builder is not None:
             try:
@@ -2414,6 +2415,14 @@ class InboxScreen(BaseScreen):
         if m is not None:
             self._paint_reader(m)
         self._reload_list()
+
+    def _actions_open_screen(self, layout, m, d, done):
+        """One button that opens the screen the mail is about."""
+        btn = QPushButton(str(d["label"]))
+        btn.setObjectName("primary-btn")
+        btn.clicked.connect(
+            lambda _c=False, s=str(d["screen"]): self.navigate_to(s))
+        layout.addWidget(btn, 0, Qt.AlignLeft)
 
     # -- trade ------------------------------------------------------------
 

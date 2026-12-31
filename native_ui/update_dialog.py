@@ -243,7 +243,8 @@ class _Signals(QObject):
 
 def _fetch(manifest, progress):
     """Download + verify + unpack. Runs on a worker thread."""
-    dest = os.path.join(tempfile.mkdtemp(), manifest["payload_name"])
+    dest = os.path.join(tempfile.mkdtemp(prefix="pd-download-"),
+                        manifest["payload_name"])
     updater.download(
         manifest["payload_url"], dest,
         progress=lambda done, total: progress(
@@ -353,6 +354,10 @@ def schedule_update_check(app, delay_ms=4000):
         keep = app._update_flows = []
 
     def run():
+        try:
+            updater.clean_update_temp()
+        except OSError:
+            pass  # leftover files must never stop the game starting
         marker = updater.take_update_marker()
         if marker and marker.get("status") == "done":
             dialog = UpdateDialog()

@@ -39,6 +39,9 @@ Update 2026-12-31 (PD-30 tranche 3 + v102): closure 358 -> 359
 (+1 save_load_view verbatim split, v0.26.101) -> 360 (+1
 prospect_world, v102 lane E prospect pyramid; spec allowlist
 synced); closure == allowlist still exact, count updated only.
+Update 2026-12-31 (PD-46): 359. visual_identity_system left the
+bundle with its last import, a broken call in watch.py; allowlist
+synced, closure == allowlist still exact.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -179,14 +182,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_360(self):
+    def test_closure_equals_allowlist_359(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 360)  # see header census
+        self.assertEqual(len(closure), 359)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

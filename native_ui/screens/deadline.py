@@ -308,11 +308,11 @@ def _pos_code(p):
         return "?"
 
 
-def _ovr(p):
-    try:
-        return int(p.overall_rating())
-    except Exception:
-        return 0
+def _ovr(p, team=None):
+    """What ``team``'s scouts believe, never the hidden true rating.
+    Your own players read exact."""
+    from scouting_profiles import belief_overall_fail_closed
+    return int(round(belief_overall_fail_closed(p, team=team)))
 
 
 def _expiring_contracts(user):
@@ -535,17 +535,18 @@ def _your_pool(user):
                 pool.append((label, pk))
         rentals = _expiring_contracts(user)
         try:
-            rentals.sort(key=lambda p: te.asset_value(p), reverse=True)
+            rentals.sort(key=lambda p: te.asset_value(
+                p, perceiver_team=user), reverse=True)
         except Exception:
             pass
         for p in rentals[:12]:
             try:
-                val = te.asset_value(p)
+                val = te.asset_value(p, perceiver_team=user)
             except Exception:
                 val = 0
             name = safe_call(lambda: getattr(p, "full_name", "?"),
                              context="deadline/quicktrade/rental_name")
-            pool.append((f"{name} ({_pos_code(p)}, {_ovr(p)})  [{val:,}]", p))
+            pool.append((f"{name} ({_pos_code(p)}, {_ovr(p, user)})  [{val:,}]", p))
     return pool
 
 
@@ -559,6 +560,7 @@ def _their_pool(game, league, partner):
         return []
     pool = []
     gm = _resolve_gm(game)
+    user = _user_team(game)
     if partner is None or league is None:
         return []
     try:
@@ -575,12 +577,12 @@ def _their_pool(game, league, partner):
         if player is None:
             continue
         try:
-            val = te.asset_value(player)
+            val = te.asset_value(player, perceiver_team=user)
         except Exception:
             val = 0
         name = safe_call(lambda: getattr(player, "full_name", "?"),
                          context="deadline/quicktrade/block_name")
-        pool.append((f"{name} ({_pos_code(player)}, {_ovr(player)})  "
+        pool.append((f"{name} ({_pos_code(player)}, {_ovr(player, user)})  "
                      f"[{val:,}]", player))
     return pool
 
@@ -741,7 +743,7 @@ class _QuickTradeDialog(QDialog):
             pass
         name = safe_call(lambda: getattr(asset, "full_name", "?"),
                          context="deadline/quicktrade/asset_label")
-        return f"{name} ({_pos_code(asset)}, {_ovr(asset)})"
+        return f"{name} ({_pos_code(asset)}, {_ovr(asset, self.user_team)})"
 
     # -- live data ----------------------------------------------------
     def _refresh_your_pool(self):

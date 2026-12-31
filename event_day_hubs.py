@@ -74,6 +74,21 @@ def get_todays_event(d=None):
 
 
 
+# event -> (subject, body, screen the button opens, button text)
+EVENT_MAIL = {
+    'draft': ("Draft day",
+              "The NHL Entry Draft begins today.",
+              "draft_central", "Open Draft Central"),
+    'deadline': ("Trade deadline day",
+                 "The trade deadline is today. The market closes this "
+                 "afternoon.",
+                 "deadline", "Open the deadline screen"),
+    'free_agency': ("Free agency is open",
+                    "The free agent market is open.",
+                    "fa_frenzy", "Open Free Agent Frenzy"),
+}
+
+
 # ----------------------------------------------------------------------------
 # Base hub
 # ----------------------------------------------------------------------------
