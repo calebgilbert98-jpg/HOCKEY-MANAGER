@@ -84,8 +84,8 @@ An old test failing in lane B's files belongs to lane B.
   the engine and the setup option only shows or hides them. History agrees: they
   drove both engines on 2026-10-01, most links were lost on 10-02 to 10-04, and
   the spatial and bulk engines never had them. Working on `claude/b-composites-core`
-  (board PD-61, top priority). **Please do not merge it until Caleb agrees**, and
-  please do not remove `attribute_composites.py`, `scenario_composites.py` or the
+  (board PD-61, top priority). **Caleb agrees (told to me by Chris,
+  2026-12-31); CLAUDE.md is updated.** Please do not remove `attribute_composites.py`, `scenario_composites.py` or the
   `mesh_system.py` composites meanwhile. PR #48 (trade reactions) is open, on #44.
 
 ## How to claim or update

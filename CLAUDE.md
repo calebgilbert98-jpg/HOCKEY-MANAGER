@@ -28,7 +28,12 @@ results into the PR.
 
 ## Game rules
 - No player or staff attribute editing.
-- Composite ratings: display only, hidden by default, never used by sim or AI.
+- **Composites are the core of the game engine. Never remove, bypass or leave
+  them out of a new engine** (Chris and Caleb, 2026-12-31; replaces "display only"). Attributes
+  combine into composites (`attribute_composites.py`, `mesh_system.py`), composites
+  decide scenarios (`scenario_composites.py`), and every engine must use them:
+  full sim, quick sim and Watch. The setup option only shows or hides the ratings.
+  A change that disconnects one needs a yes from both of them, by name, in the PR.
 - Do not loosen a balance threshold or a test to make it pass.
 - Updates must never touch saves in `%LOCALAPPDATA%\PuckDynasty`.
 - Releases are never marked prerelease; the updater would stop seeing them.
