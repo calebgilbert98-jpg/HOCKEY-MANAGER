@@ -1,3 +1,11 @@
+What's new in Puck Dynasty 0.26.105
+==================================
+0.26.105 (2026-12-31)
+- Freshly drafted kids no longer flood NHL rosters. Only the ones who are ready make the jump.
+- Free agency is a real market: the best players take bids for the first two weeks of July instead of all signing on day one, and AI teams chase stars instead of only bargains.
+- Save files should grow more slowly.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.104
 ==================================
 0.26.104 (2026-12-31)

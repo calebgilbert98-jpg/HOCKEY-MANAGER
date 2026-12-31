@@ -3,6 +3,12 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.105] - 2026-12-31
+- Rookies: the July roster backfill promoted any prospect. 170 of 224 new draftees (all seven rounds, 57 overall on average) opened July on NHL rosters; now only NHL-ready ones go up (16 on the same seed, 18 in November).
+- Free agency: on the first market day AI clubs' upgrade, depth and emergency passes signed all 47 free agents rated 70+ without bidding. Jul 1-14 is now bidding only for good or expensive players (extends PD-21 ruling 4); 36 of 47 were still unsigned on Jul 15 on the same seed. AI clubs also bid on the best player they can afford at a need instead of the best rating per dollar.
+- Saves: tactical reports, matchup rows and commentary were kept for every stored game. Outside the latest 256 games only human-managed clubs' games keep them.
+- Known: most free agents left on Jul 15 still sign one-year deals that day.
+
 ## [0.26.104] - 2026-12-31
 - Restored v0.26.83-87 work overwritten by pushes from a stale tree (PR #42, Claude B): hub pre-draft gate, Analytics Team tab, lobby ready flags, rivalry variety, panels on ten screens. Fixed: Free Agents listed 0 of 1,200 players; entry-level offers use Sept 15 age. Guards: `tests/test_live_work_guard.py`, `packaging/check_push_base.py`.
 - Generational prospects: v0.26.102's prospect world never created one (0 in 60 simulated classes). They return at about 1 in 7 classes and arrive at 83-90 overall. No rating cap on 18-year-olds (Caleb).

@@ -71,6 +71,20 @@ def _matchup_rows_of(sim):
         return []
 
 
+# Post-game report keys dropped with the box score once a game leaves the
+# detail window -- except for human-managed clubs, whose report tab lists
+# their last 20 games (further back than the league-wide window reaches).
+REPORT_DETAIL_KEYS = ("tactical_report", "matchup_rows", "commentary")
+
+
+def _human_game(result):
+    """True when a human-managed club played in this stored result."""
+    from game_classes import is_human_managed
+    return any(is_human_managed(result.get(k))
+               for k in ("home_team", "away_team")
+               if result.get(k) is not None)
+
+
 def _set_blockers_app(app):
     global _BLOCKERS_APP
     _BLOCKERS_APP = app
@@ -7045,6 +7059,12 @@ NHL League Office""",
                                    "pbp_events", "shift_chart",
                                    "shot_map", "detail"):
                             _r.pop(_k, None)
+                        # The why-report (17 KB a game) was missing from
+                        # that list. Only a human GM's Post-Game Why
+                        # tab reads an old one, so only his games keep it.
+                        if not _human_game(_r):
+                            for _k in REPORT_DETAIL_KEYS:
+                                _r.pop(_k, None)
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
             if len(self.game_results) > \
