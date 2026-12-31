@@ -377,10 +377,58 @@ def bump_composite_to_floor(player, key, floor, max_iter=25, step=4) -> bool:
         return False
 
 
+def standing_shift(player, kind, sim) -> float:
+    """The part of a player's circumstance that is settled before the
+    game: condition, a recent injury, playoff nerve, personal feuds.
+    In composite points.
+
+    Deliberately small next to the composites themselves (Chris,
+    2026-12-31): these colour a battle, they do not decide it."""
+    shift = 0.0
+    # Back-to-backs, travel and a long season all wear on condition.
+    from condition_system import get_condition
+    shift -= 1.2 * max(0.0, 90.0 - get_condition(player)) / 40.0
+    # First games back from an injury: timing comes back over eight.
+    back = getattr(player, "games_since_return", None)
+    if back is not None and back < 8:
+        shift -= 1.0 * (1.0 - back / 8.0)
+    if getattr(sim, "is_playoff", False):
+        # Some players grow in the spring and some shrink.
+        nerve = (float(getattr(player, "composure", 70) or 70)
+                 + float(getattr(player, "pressure_player", 70) or 70)) / 2.0
+        shift += 0.8 * max(-1.0, min(1.0, (nerve - 70.0) / 20.0))
+    if kind in ("physical", "discipline"):
+        beef = _personal_feud(player, sim)
+        shift += beef * (0.8 if kind == "physical" else -0.8)
+    return shift
+
+
+def _personal_feud(player, sim) -> float:
+    """0-1: how badly he wants a piece of someone dressed tonight."""
+    rivalries = getattr(sim, "rivalries", None)
+    if not rivalries:
+        return 0.0
+    mine = ("player", str(getattr(player, "id", "")))
+    foes = getattr(sim, "_composite_dressed", None)
+    if foes is None:
+        foes = {str(p.id) for t in (sim.home_team, sim.away_team)
+                for p in t.roster}
+        sim._composite_dressed = foes
+    worst = 0.0
+    for r in rivalries:
+        if r.get("kind") != "player_player":
+            continue
+        a, b = tuple(map(str, r["a"])), tuple(map(str, r["b"]))
+        if mine in (a, b) and (b if mine == a else a)[1] in foes:
+            worst = max(worst, float(r.get("intensity", 0)))
+    return min(1.0, worst / 100.0)
+
+
 def circumstance_shift(player, key, sim=None, team=None, energy=None):
     """Bounded circumstance shift in composite points. Range: [-3.0, +3.0].
 
     Inputs (all game circumstance, none of them form/heat/streak):
+      condition, playoff nerve, personal feuds: see standing_shift
       energy  0-100: -(2.0 * (1 - energy/100)); full energy = 0, gassed = -2.0
       morale  1-100: +1.0 * clamp((morale - 70) / 30, -1, 1); range [-1.0, +1.0]
       home ice:      +0.4 when the player's team is at home
@@ -424,6 +472,13 @@ def circumstance_shift(player, key, sim=None, team=None, energy=None):
         shift += max(-1.0, min(1.0, (m - 70.0) / 30.0)) * 1.0
 
         if sim is not None:
+            memo = getattr(sim, "_composite_standing", None)
+            if memo is None:
+                memo = sim._composite_standing = {}
+            who = (getattr(player, "id", None), kind)
+            if who not in memo:
+                memo[who] = standing_shift(player, kind, sim)
+            shift += memo[who]
             # --- home ice ---
             try:
                 _home = getattr(sim, "home_team", None)

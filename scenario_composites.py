@@ -259,28 +259,34 @@ def _as_list(players):
 
 
 def scenario_rating(players, weights, sim=None, team=None, energy=None):
-    """One side's scenario rating: mean over participants of the weighted
-    composite sum (with circumstance shifts). Missing side -> BASELINE."""
+    """One side's scenario rating: each composite averaged over the men it
+    fits, with circumstance shifts. Missing side -> BASELINE.
+
+    goalie_save is read from the goalie and everything else from the
+    skaters. Averaging every man over every weight rated defenders as
+    goalies (about 47) and made every defence look weak."""
     plist = _as_list(players)
     if not plist or _raw is None:
         return _BASELINE
-    _total = 0.0
-    for p in plist:
-        _s = 0.0
-        for _key, _w in weights.items():
-            try:
-                _r = float(_raw(p, _key))
-            except Exception:
-                _r = _BASELINE
-            if _shift is not None:
-                try:
-                    _r += max(-3.0, min(3.0, float(_shift(
-                        p, _key, sim=sim, team=team, energy=energy) or 0.0)))
-                except Exception:
-                    pass
-            _s += _w * _r
-        _total += _s
-    return _total / len(plist)
+    goalies = [p for p in plist if _is_goalie(p)]
+    skaters = [p for p in plist if not _is_goalie(p)]
+    total = 0.0
+    for key, weight in weights.items():
+        men = goalies if key == "goalie_save" else (skaters or goalies)
+        if not men:
+            total += weight * _BASELINE
+            continue
+        total += weight * sum(
+            float(_raw(p, key))
+            + max(-3.0, min(3.0, float(_shift(
+                p, key, sim=sim, team=team, energy=energy) or 0.0)))
+            for p in men) / len(men)
+    return total
+
+
+def _is_goalie(player):
+    pos = getattr(player, "primary_position", None)
+    return getattr(pos, "name", str(pos)).upper() in ("GOALIE", "G")
 
 
 def battle_amplifier(off_rating, def_rating, rails):

@@ -34,6 +34,8 @@ Clean-room: episode structure is our own coarsening design; no EHM
 code/assets.  Pure given (teams, expectations, rng): no season-stat
 writes here -- the caller applies the derived aggregates.
 """
+import composite_events as _ce
+from mesh_system import shooter_skill_composite
 import logging
 import math
 import random
@@ -516,7 +518,10 @@ class _Side:
         # gw-weighted: shooters are selection-weighted toward high
         # shooting, so a plain mean would lift team GPG ~2.5%.
         _tw = sum(self.gw[p.id] for p in self.skaters)
-        self.mean_shooting = (sum(self.gw[p.id] * _attr(p, "shooting")
+        # The finishing composite, not the bare shooting attribute.
+        self.finish = {p.id: shooter_skill_composite(p)
+                       for p in self.skaters}
+        self.mean_shooting = (sum(self.gw[p.id] * self.finish[p.id]
                                   for p in self.skaters) / _tw
                               if _tw else 70.0)
         self.goals = 0
@@ -639,6 +644,20 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
     _env = max(0.55, min(1.7, rng.gauss(1.0, 0.16)))
     for _s in sides:
         _s.base_conversion *= _env
+    scenario_counts = {}    # scenario -> shots it decided
+    _ctx = _ce.EventContext(home_team, away_team, rivalries)
+
+    def _circumstance(t, ot=False):
+        _ctx.home_score, _ctx.away_score = sides[0].goals, sides[1].goals
+        _ctx.period = 4 if ot else min(3, int(t // 1200) + 1)
+        _ctx.clock = max(0.0, 1200.0 * _ctx.period - t)
+        # No shift clock here: legs go gradually over the night.
+        tired = 100.0 - 18.0 * min(1.0, t / 3600.0)
+        for s in sides:
+            for p in s.skaters:
+                _ctx.player_fatigue[p.id] = tired
+        return _ctx
+
     penalties = []          # {side_idx, expiry, major, culprit}
     pp_sequence_for = None  # side idx currently on a counted PP sequence
     clock, went_to_ot, shootout = 0.0, False, False
@@ -673,6 +692,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                     * sides[0].factor(takers[0])
                     - _attr(takers[1], "faceoffs", 50)
                     * sides[1].factor(takers[1])) * 0.004
+        wh += 0.5 * (_ce.faceoff_factor(
+            _circumstance(t), takers[0], takers[1], home_team, away_team)
+            - 1.0)
         win = 0 if rng.random() < max(0.32, min(0.68, wh)) else 1
         for i, s in enumerate(sides):
             key = "fo_wins" if i == win else "fo_losses"
@@ -719,7 +741,14 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         if not a_unit:
             return None
         chem = _chemistry(a_unit)
-        _controlled = rng.random() < 0.45 + 0.2 * chem
+        ctx = _circumstance(t, ot)
+        a_team, d_team = ((home_team, away_team) if atk_idx == 0
+                          else (away_team, home_team))
+        carrier = rng.choice(a_unit)
+        checker = rng.choice(d_unit) if d_unit else None
+        _entry = (_ce.entry_factor(ctx, carrier, checker, a_team, d_team)
+                  if checker else 1.0)
+        _controlled = rng.random() < (0.45 + 0.2 * chem) * _entry
         atk.team_stats["entries"] += 1
         atk.team_stats["controlled_entries"] += 1 if _controlled else 0
         atk.team_stats["canonical_entries_controlled"] += \
@@ -734,6 +763,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             hitter = _pick(rng, d_unit, [
                 1.0 + _attr(p, "checking", 50)
                 * dfn.factor(p, "PK" if d_str == "sh" else "ES")
+                * _ce.hit_factor(ctx, p, d_team)
                 / 60.0 for p in d_unit])
             victim = rng.choice(a_unit)
             dfn.stats[hitter.id]["hits"] += 1
@@ -747,7 +777,12 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
                 injuries.append((atk, victim, hitter))
                 events.append({"t": t, "type": "injury",
                                "team": atk.name, "player": victim})
-        if rng.random() < 0.10:
+        _held = (_ce.cycle_factor(ctx, [carrier], [checker], a_team, d_team)
+                 if checker else 1.0)
+        if a_str == "sh" and checker:
+            _held = _ce.clear_factor(ctx, carrier, checker, a_team, d_team,
+                                     True)
+        if rng.random() < 0.10 / _held:
             p = rng.choice(a_unit)
             atk.stats[p.id]["giveaways"] += 1
             if d_unit:
@@ -758,8 +793,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         pen_p = PENALTY_P_PER_EPISODE * max(
             0.45, min(1.9, 1.0 + (73.3 - dfn.discipline) * 0.016))
         if a_str == "ev" and d_unit and rng.random() < pen_p:
-            culprit = _pick(rng, d_unit, [1.0 + max(
-                0.0, 100 - _attr(p, "discipline", 73)) * 0.08
+            culprit = _pick(rng, d_unit, [(1.0 + max(
+                0.0, 100 - _attr(p, "discipline", 73)) * 0.08)
+                * _ce.penalty_factor(ctx, p, carrier, d_team, a_team)
                 for p in d_unit])
             roll = rng.random()
             minutes = 2 if roll < 0.85 else (4 if roll < 0.95 else 5)
@@ -784,6 +820,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         # the tied-late cut; pure Poisson ties only ~16.6%).
         p_att = {"ev": ATTEMPT_P_EV, "pp": ATTEMPT_P_PP,
                  "sh": ATTEMPT_P_SH}[a_str] * atk.vol_scale
+        p_att *= _entry * _ce.volume_factor(ctx, a_unit, d_unit, a_team,
+                                            d_team)
         if not ot:
             try:
                 from scoring_balance import score_state_volume_mult
@@ -910,7 +948,7 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
         _slope = (D_FINISHING_SLOPE if _pos(shooter) in _DEF
                   else FINISHING_SLOPE)
         p_goal *= max(0.87, min(1.15, 2.718281828 ** (
-            (_attr(shooter, "shooting") - atk.mean_shooting) / _slope)))
+            (atk.finish[shooter.id] - atk.mean_shooting) / _slope)))
         # OOP consumed: shooter at his slot rate, defending unit
         # leaking at the inverse sqrt of its mean rate, and the
         # designated/rotation goalie gap (see _Side).  All exactly
@@ -935,6 +973,23 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             p_goal = min(0.65, p_goal * 6.0)
         if ot:
             p_goal *= 1.25
+        _kind = ("point" if location == "point" else
+                 "netfront" if location == "crease" else
+                 "one_timer" if touches and grade == "A"
+                 and rng.random() < 0.35 else
+                 "rush" if _controlled and rng.random() < 0.30 else "shot")
+        if _kind == "rush" and rng.random() < 0.30:
+            _kind = "odd_man"
+        elif _kind == "rush" and rng.random() < 0.08:
+            _kind = "breakaway"
+        _cf, _scenario = _ce.shot_factor(
+            ctx, shooter, None if en_target else dfn.goalie,
+            [blocker or checker] if d_unit else [], a_team, d_team,
+            kind=_kind, pp=a_str == "pp", empty_net=en_target,
+            three_on_three=ot, attackers=a_unit, location=location)
+        p_goal *= _cf
+        _name = _scenario or "finishing_vs_save"
+        scenario_counts[_name] = scenario_counts.get(_name, 0) + 1
         if rng.random() >= min(0.80, p_goal):
             if not en_target:
                 dfn.goalie_line["saves"] += 1

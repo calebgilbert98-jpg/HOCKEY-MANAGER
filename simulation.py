@@ -6,6 +6,7 @@
 # Stage 4: Physical Play & Defensive Systems
 # Stage 5: Goaltending Excellence
 
+import composite_events as _ce
 import importlib  # R18 deferred Tk-module imports
 import random
 from collections import deque
@@ -1148,6 +1149,7 @@ class GameSim:
         # game via headlines.drain_sim_headlines). Brawls are rare enough
         # that one list-append per game is the entire overhead.
         self.pending_headlines = []
+        self.scenario_counts = {}  # scenario -> shots it decided
         # Pre-game punishment orders need score/period fields set first.
         self._init_situations()
         self._evaluate_punishment_orders()
@@ -4008,6 +4010,9 @@ class GameSim:
         # pivot preserved a legacy baseline, not a blue-line battle.
         # CARRY_ENTRY_INTERCEPT is the Jacobian-measured lever
         # (qa_struct3_laneA/PREREG.md); manpower/score bonus rides on top.
+        _entry_bonus += _ce.margin(_ce.entry_factor(
+            self, puck_carrier, best_defender, attacking_team,
+            defending_team), 10)
         if self._battle_margin(
                 carrier_skill, defender_skill, 10, 0.22,
                 intercept=(self.CARRY_ENTRY_INTERCEPT
@@ -4059,7 +4064,10 @@ class GameSim:
                     (best_defender.defensive_awareness
                      + best_defender.anticipation)
                     * self._energy_mult(best_defender),
-                    12, 0.10, intercept=-1.6) > 0:
+                    12, 0.10, intercept=-1.6,
+                    bonus=-_ce.margin(self._goalie_puck_edge(
+                        defending_team, attacking_team, best_attacker),
+                        12)) > 0:
                 self.possession_team = attacking_team
                 self.possession_player = best_attacker
                 self._touch_book(attacking_team, best_attacker)
@@ -4074,6 +4082,15 @@ class GameSim:
                 # Forechecker finishes his check while the D retrieves the puck
                 self._maybe_throw_hit(attacking_team, defending_team, best_defender, 0.40)
                 return self._zone_clear(defending_team)
+
+    def _goalie_puck_edge(self, defending_team, attacking_team, forechecker):
+        """A goalie who handles the puck beats the forecheck to a dump."""
+        goalie = next((p for p in self._get_on_ice(defending_team)
+                       if p.primary_position == PlayerPosition.GOALIE), None)
+        if goalie is None:
+            return 1.0
+        return _ce.goalie_puck_factor(self, goalie, forechecker,
+                                      defending_team, attacking_team)
 
     def _get_forecheckers(self, team):
         """Get players who would forecheck on a dump-in."""
@@ -4337,6 +4354,7 @@ class GameSim:
     def _successful_zone_entry(self, player, team, entry_type):
         """Handle a successful zone entry."""
         self.current_zone = Zone.OFFENSIVE_ZONE
+        self._entry_mark = (self.period, self.clock, team.team_name)
         self.zone_time = 0
         self._zone_time_credited = 0.0
         self.possession_team = team
@@ -4360,6 +4378,16 @@ class GameSim:
         self._analytics_record_entry(player, team, entry_type)
 
         return "ZONE_ENTRY"
+
+    def _off_the_rush(self):
+        """A shot within RUSH_SECONDS of carrying the zone."""
+        period, clock, name = getattr(self, "_entry_mark", (0, 0, ""))
+        return (period == self.period
+                and clock - self.clock <= self.RUSH_SECONDS
+                and self.possession_team is not None
+                and name == self.possession_team.team_name)
+
+    RUSH_SECONDS = 8
 
     def _turnover_possession(self, new_team):
         """Handle a change of possession."""
@@ -4790,7 +4818,10 @@ class GameSim:
         att_skill *= self._unit_energy_mult(attacking_skaters)
         def_skill *= self._unit_energy_mult(defending_skaters)
         _cycle_margin = self._battle_margin(
-            att_skill, def_skill, 16, 0.16, intercept=1.2)
+            att_skill, def_skill, 16, 0.16, intercept=1.2,
+            bonus=_ce.margin(_ce.cycle_factor(
+                self, attacking_skaters, defending_skaters, attacking_team,
+                defending_team), 16))
         if _cycle_margin > 0:
             # Successful cycle: work the puck -- someone gets open down low
             self._log_event(f"{attacking_team.team_name} maintains possession with cycling", "CYCLE")
@@ -4851,6 +4882,7 @@ class GameSim:
 
         # Pressure from forecheckers
         pressure = 0
+        best_forechecker = None
         if attackers:
             best_forechecker = max(attackers, key=lambda p: p.checking + p.anticipation)
             # Per-attribute average so it compares fairly with the 3-attribute clear skill
@@ -4877,7 +4909,11 @@ class GameSim:
                                       len(attackers) / max(1, len(defenders))))
         _clear_margin = self._battle_margin(
             clear_skill * fatigue_factor, pressure * _man_ratio,
-            12, 0.16, intercept=-1.7)
+            12, 0.16, intercept=-1.7,
+            bonus=_ce.margin(_ce.clear_factor(
+                self, best_defender, best_forechecker, defending_team,
+                attacking_team,
+                self._is_team_on_penalty_kill(defending_team)), 12))
         if _clear_margin > 0:
             # Pass5 weak clear: puck out but not to a teammate --
             # the attacking D retrieves in the NZ and the unit
@@ -4936,7 +4972,11 @@ class GameSim:
                 breakout_skill * fatigue_factor * (
                     1.0 + (self._tendency(best_defender, "breakout") - 1.0)
                     * 0.05),
-                pressure, 12, 0.16, intercept=-0.6) > 0:
+                pressure, 12, 0.16, intercept=-0.6,
+                bonus=_ce.margin(_ce.clear_factor(
+                    self, best_defender,
+                    top_fc[0] if forecheckers else None, attacking_team,
+                    defending_team, False), 12)) > 0:
             self._log_event(f"{best_defender.full_name} completes the breakout", "BREAKOUT")
             # The breakout is a real pass -- D to a forward up the ice --
             # so the puck visibly moves out and a forechecker can jump it.
@@ -5059,7 +5099,11 @@ class GameSim:
             _trait_bonus = ((self._trait(hb, "puck_battle_mult") - 1.0)
                             - (self._trait(ab, "puck_battle_mult") - 1.0)) * 74.0
             _margin = self._battle_margin(_h_skill, _a_skill, 13, 0.17,
-                                          bonus=_trait_bonus)
+                                          bonus=_trait_bonus + _ce.margin(
+                                              _ce.puck_battle_factor(
+                                                  self, hb, ab,
+                                                  self.home_team,
+                                                  self.away_team), 13))
             winner, loser = (hb, ab) if _margin >= 0 else (ab, hb)
         wteam = self.home_team if winner.id in [p.id for p in self._get_on_ice(self.home_team)] \
             else self.away_team
@@ -7842,6 +7886,36 @@ class GameSim:
             except Exception:
                 pass
 
+        # Composite battle for this shot. After the personal clamp, which
+        # would swallow it: most looks sit on one of the clamp's bounds.
+        _skaters_d = [pl for pl in self._get_on_ice(defending_team)
+                      if pl.primary_position != PlayerPosition.GOALIE]
+        _skaters_a = [pl for pl in self._get_on_ice(attacking_team)
+                      if pl.primary_position != PlayerPosition.GOALIE]
+        _shot_xy = self._ppos_get(shooter)
+        _skaters_d.sort(key=lambda d: self._ppos_dist(
+            _shot_xy, self._ppos_get(d)))
+        _kind = {ShotType.BREAKAWAY: "breakaway",
+                 ShotType.TIP_IN: "netfront", ShotType.DEFLECTION: "netfront",
+                 ShotType.REBOUND: "netfront",
+                 ShotType.ONE_TIMER: "one_timer"}.get(
+                     shot_type, "point" if location == ShotLocation.POINT
+                     else "rush" if self._off_the_rush() else "shot")
+        if _kind == "rush" and len(_skaters_a) > len(_skaters_d):
+            _kind = "odd_man"
+        _cf, _scenario = _ce.shot_factor(
+            self, shooter, None if empty_net else goalie, _skaters_d,
+            attacking_team, defending_team, kind=_kind,
+            pp=self._is_team_on_power_play(attacking_team),
+            empty_net=empty_net,
+            three_on_three=self.period == 4 and not self.is_playoff,
+            attackers=_skaters_a, location=str(
+                getattr(location, "value", location)))
+        self.scenario_counts[_scenario or "finishing_vs_save"] = \
+            self.scenario_counts.get(_scenario or "finishing_vs_save", 0) + 1
+        adjusted_save_prob = 1.0 - min(0.98, max(
+            0.0, (1.0 - adjusted_save_prob) * _cf))
+
         # Scoring Rate slider (explicit user override of the envelope,
         # applied exactly once here, after the personal clamp).
         mult = getattr(self, "scoring_multiplier", 1.0)
@@ -8388,7 +8462,13 @@ class GameSim:
         # real FO% spreads are ~55/45, not 62/38).
         _fo_margin = self._battle_margin(home_faceoff_skill,
                                          away_faceoff_skill, 15, 0.22,
-                                         intercept=0.1)
+                                         intercept=0.1,
+                                         bonus=_ce.margin(_ce.faceoff_factor(
+                                             self, home_player, away_player,
+                                             self.home_team, self.away_team,
+                                             set_play=self.faceoff_zone
+                                             != FaceoffZone.NEUTRAL_ZONE),
+                                             15))
         home_roll, away_roll = _fo_margin, 0.0
         
         # Determine outcome
@@ -8911,8 +8991,13 @@ class GameSim:
             return self._resolve_loose_puck_battle()
         # Undisciplined players (low discipline) take more penalties.
         # Attributes are 1-100: weight runs ~2x (saintly) to ~10x (goon).
+        carrier = getattr(self, "possession_player", None)
+        victim = carrier if team is defending_team else None
+        other = attacking_team if team is defending_team else defending_team
+
         def _pen_weight(p):
-            return max(1.0, (100 - getattr(p, 'discipline', 70)) * 0.2)
+            return (max(1.0, (100 - getattr(p, 'discipline', 70)) * 0.2)
+                    * _ce.penalty_factor(self, p, victim, team, other))
         total = sum(_pen_weight(p) for p in skaters)
         r = random.random() * total
         culprit = skaters[0]
@@ -10301,6 +10386,11 @@ class GameSim:
         except Exception:
             pass
 
+        # Playmaking creates the look; late, the push meets the shell.
+        shot_chance *= _ce.volume_factor(
+            self, attacking_skaters, defending_skaters, attacking_team,
+            defending_team)
+
         # Track formation usage
         if formation:
             if not hasattr(self, 'formation_usage'):
@@ -10846,7 +10936,11 @@ class GameSim:
         the GameSim logging/pbp around it.
         """
         from player_traits import resolve_shootout_attempt as _shared_so
-        is_goal = _shared_so(shooter, goalie)
+        home = shooter.team_name == self.home_team.team_name
+        off_team = self.home_team if home else self.away_team
+        def_team = self.away_team if home else self.home_team
+        is_goal = _shared_so(shooter, goalie, edge=_ce.battle(
+            "breakaway", [shooter], [goalie], self, off_team, def_team) - 1.0)
         try:
             _gs_so = self.game_stats[shooter.id]
             _gs_so['shootout_attempts'] = \
@@ -12207,6 +12301,8 @@ class GameSim:
         
         # Physical intensity affects hit frequency
         success_chance *= self.physical_intensity
+        success_chance *= _ce.hit_factor(
+            self, hitting_player, self._get_player_team(hitting_player))
         
         hit_successful = random.random() < success_chance
         
