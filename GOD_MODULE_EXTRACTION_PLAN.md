@@ -7,6 +7,13 @@ v0.26.98 tree (line counts only; shapes/importers are v94 values
 unless noted). Done since: captaincy mixin (2026-12-31) and inbox/
 presser mixin `game_manager_inbox.InboxMixin` (PD-30, 17 methods
 verbatim, `game_manager.py` 18,285 → 17,844; shipped v0.26.99).
+Tranche 2 (2026-12-31, unshipped lane): order item 1 done —
+`FantasyDraftView` + browser helpers moved verbatim to
+`fantasy_draft_view.py` (5,079 lines), `fantasy_draft.py`
+7,126 → 2,111 and now Tk-free; lazy PEP 562 re-export keeps
+`from fantasy_draft import FantasyDraftView` working, view stays
+in the r18 closure/allowlist until that re-export is dropped
+(the quarantine step). Census row below is pre-split.
 
 ## Census
 

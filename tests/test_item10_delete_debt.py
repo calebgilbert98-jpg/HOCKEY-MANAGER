@@ -97,9 +97,12 @@ class TestGameManagerSplit(unittest.TestCase):
     def test_no_except_pass_in_extracted_module(self):
         # PD-30 (2026-12-31): inbox extract + silent-except sweep of
         # bulk_event_model/media_system/main_window/lines/inbox screen.
+        # Tranche 2 (2026-12-31): fantasy_draft core + extracted
+        # fantasy_draft_view swept (56 sites -> debug_print).
         for mod in ("game_manager_mp.py", "game_manager_captaincy.py",
                     "game_manager_inbox.py", "game_manager.py",
                     "bulk_event_model.py", "media_system.py",
+                    "fantasy_draft.py", "fantasy_draft_view.py",
                     "native_ui/main_window.py",
                     "native_ui/screens/lines.py",
                     "native_ui/screens/inbox.py"):
@@ -133,7 +136,10 @@ class TestGameManagerSplit(unittest.TestCase):
         # second def always won). Property/setter pairs and the
         # aliased contract_loyalty wrapper are deliberate, named here.
         allowed = {
-            ("fantasy_draft.py", "FantasyDraftView", "draft_paused"),
+            # draft_paused property/setter pair; moved with the view
+            # to fantasy_draft_view.py in tranche 2.
+            ("fantasy_draft_view.py", "FantasyDraftView",
+             "draft_paused"),
             ("game_classes.py", "PlayerStats", "penalty_minutes"),
             ("game_classes.py", "Player", "salary"),
             ("game_manager.py", "GameManager", "free_agents"),
@@ -141,12 +147,18 @@ class TestGameManagerSplit(unittest.TestCase):
             ("save_load_system.py", "GameSaveManager",
              "save_directory"),
         }
-        files = ("bulk_event_model.py", "fantasy_draft.py",
-                 "game_classes.py", "game_manager.py",
-                 "media_system.py", "native_ui/main_window.py",
-                 "native_ui/screens/lines.py", "popup_system.py",
-                 "reputation_system.py", "save_load_system.py",
-                 "trade_market.py")
+        # Tranche 2 census (2026-12-31): the six allowed pairs above
+        # are the ONLY duplicate defs in shipped code, so the guard
+        # now covers every root/native_ui/multiplayer module instead
+        # of the original 11-file list (parse cost ~3s).
+        import glob
+        files = sorted(
+            os.path.relpath(p, ROOT)
+            for pat in ("*.py", "native_ui/**/*.py",
+                        "multiplayer/**/*.py")
+            for p in glob.glob(os.path.join(ROOT, pat),
+                               recursive=True)
+            if "__pycache__" not in p)
         offenders = []
         for rel in files:
             tree = ast.parse(open(os.path.join(ROOT, rel),
@@ -181,6 +193,33 @@ class TestGameManagerSplit(unittest.TestCase):
                      "_claim_user_team_captaincy",
                      "_captaincy_blocker_suppressed"):
             self.assertTrue(callable(getattr(GameManager, name)), name)
+
+    def test_fantasy_view_extracted_and_reexported(self):
+        # Tranche 2: FantasyDraftView lives in fantasy_draft_view;
+        # fantasy_draft re-exports it lazily (legacy Tk main does
+        # `from fantasy_draft import FantasyDraftView`), and merely
+        # importing the core must not import the view/Tk surface.
+        import subprocess
+        code = (
+            "import sys; import fantasy_draft as fd;"
+            "assert 'fantasy_draft_view' not in sys.modules, "
+            "'core import pulled in the Tk view';"
+            "from fantasy_draft import FantasyDraftView;"
+            "import fantasy_draft_view as fv;"
+            "assert FantasyDraftView is fv.FantasyDraftView;"
+            "assert fd._browser_pick is fv._browser_pick;"
+            "assert fd._browser_return_nav is fv._browser_return_nav;"
+            "print('ok')")
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
+                             capture_output=True, text=True,
+                             timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        with open(os.path.join(ROOT, "fantasy_draft.py"),
+                  encoding="utf-8") as fh:
+            lines = sum(1 for _ in fh)
+        # Was 7,126 before the view extract; ratchet at 2,200.
+        self.assertLessEqual(lines, 2_200,
+                             f"fantasy_draft.py crept back to {lines}")
 
     def test_no_duplicate_module_functions(self):
         tree = ast.parse(open(os.path.join(ROOT, "game_manager.py"),

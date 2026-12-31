@@ -29,6 +29,12 @@ exploit_rulings_pd21 + PD-14/15 form_rating); allowlist synced.
 Update 2026-12-31 (PD-30): closure 352 -> 357 (+4 drift since v94
 census, incl. game_manager_captaincy; +1 game_manager_inbox PD-30
 extract); closure == allowlist still exact, count updated only.
+Update 2026-12-31 (PD-30 tranche 2): closure 357 -> 358 (+1
+fantasy_draft_view, the verbatim Tk-view split out of
+fantasy_draft; zero new shipped code -- the view shipped inline
+before, and fantasy_draft's lazy re-export keeps it in closure
+until quarantine, which would drop view + exclusive
+player_browser to 356); count updated only.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -176,7 +182,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 357)  # see header census
+        self.assertEqual(len(closure), 358)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

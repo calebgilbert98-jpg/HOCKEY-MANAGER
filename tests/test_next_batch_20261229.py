@@ -261,15 +261,26 @@ def test_game_manager_except_pass_top_sample():
 # -- ProspectRow belief-centre audit -------------------------------------
 
 def test_prospect_row_shows_range_not_centre():
+    # ProspectRow now delegates rendering to the shared
+    # draft_people_row (base.py); this guard follows the
+    # delegation instead of pinning the old inline row's tokens
+    # ("OVR est."/value_text/_ovr_color). ProspectRow itself
+    # fail-closes a missing ovr_text so the shared row's
+    # belief-centre fallback never displays for a prospect.
     src = _src("native_ui/screens/draft.py")
     row = src[src.index("class ProspectRow"):]
     row = row[:row.index("\nclass ", 10)]
     assert 'prospect.get("ovr_text")' in row
-    assert "pot_text" in row
-    assert '"OVR est."' in row and "value_text=ovr_text" in row
+    assert '"ovr_text": "—"' in row
+    assert "draft_people_row(" in row
     assert 'QLabel(str(prospect.get("overall"' not in row
-    # Centre remains only as colour/fill/sort truth.
-    assert "_ovr_color(centre)" in row
+    base = _src("native_ui/screens/base.py")
+    shared = base[base.index("def draft_people_row"):]
+    shared = shared[:shared.index("\ndef ", 10)]
+    # Range is the displayed text; the centre (ovr) is only the
+    # tier bar's fill value. POT likewise shows its band text.
+    assert '_tier_bar("OVR",ovr,d.get("ovr_text")' in shared
+    assert 'd.get("pot_text")' in shared
     # Confirm/board/scout surfaces use the range too.
     assert src.count("ovr_text") >= 8
     bar = _src("native_ui/widgets/attribute_bar.py")

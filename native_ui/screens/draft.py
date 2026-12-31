@@ -586,7 +586,8 @@ def needs_panel(needs_rows, holes_rows, accent, team_name="",
             try:
                 counts[left.upper()] = int(right)
             except (TypeError, ValueError):
-                pass
+                _logger.debug("non-numeric needs count for %s",
+                              left, exc_info=True)
     if counts:
         if "LD" in counts or "RD" in counts:
             order = ("C", "LW", "RW", "LD", "RD", "G")
@@ -2423,6 +2424,13 @@ class ProspectRow(QWidget):
     def __init__(self, prospect, on_name=None, parent=None):
         super().__init__(parent)
         self._prospect = prospect
+        # Fog fail-closed: the displayed OVR is the scout-estimate
+        # range (ovr_text, supplied by available_prospects and its
+        # shortlist/queue/assistant derivatives). A dict without it
+        # shows "—", never draft_people_row's belief-centre
+        # fallback. Copy, so self._prospect identity is untouched.
+        if not prospect.get("ovr_text"):
+            prospect = {**prospect, "ovr_text": "—"}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self._frame = draft_people_row(

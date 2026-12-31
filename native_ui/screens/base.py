@@ -1140,14 +1140,16 @@ def people_dict(player, team_name="", badge="", ovr_override=None):
             d.update(identity_info(player))
             d["contract_short"]=contract_info(player).get("short","")
         except Exception:
-            pass
+            _logger.debug("people_dict identity/contract failed",
+                          exc_info=True)
         try:
             txt,_sort,_tip=pot_text(player)
             d["pot_text"]=txt
             # grade letter drives POT bar; band text stays visible
             d["potential_grade"]=str(txt).split()[0] if txt else ""
         except Exception:
-            pass
+            _logger.debug("people_dict pot_text failed",
+                          exc_info=True)
     if ovr_override is not None:
         # fog: (bar_value, display_text) e.g. scout estimate range
         d["overall"], d["ovr_text"] = ovr_override

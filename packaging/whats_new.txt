@@ -1,3 +1,8 @@
+What's new in Puck Dynasty 0.26.100
+==================================
+0.26.100 (2026-12-31)
+- Cleanup tranche 2: fantasy draft view split, safe_call/ProspectRow fixes, gate seed manifest.
+
 What's new in Puck Dynasty 0.26.99
 
 0.26.99  (2026-12-31)

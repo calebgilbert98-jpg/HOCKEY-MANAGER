@@ -341,10 +341,13 @@ class TestGradeMonotonicRegistry(unittest.TestCase):
 # ratchets down again to lock that gain too.
 # PD-30 (2026-12-31): census had crept back to 700 (budget red);
 # main_window (15) + lines (9) + inbox screen (43) converted to
-# debug-log, census 633, budget ratcheted down to lock it. NOTE:
-# safe_call census is 1774 vs budget 1768 below -- pre-existing red,
-# not raised here; that guard still fails on safe_call alone.
-EXCEPT_PASS_BUDGET_NATIVE_UI = 633
+# debug-log, census 633, budget ratcheted down to lock it.
+# Lane B (2026-12-31, v0.26.99 tree): analytics.py's last
+# except/pass (non-numeric table cell) plus the other residuals
+# in test_residuals_batch_20261229's sample (draft.py needs
+# count, base.py people_dict identity/pot) converted to
+# debug-log, census 629, budget ratcheted down to lock it.
+EXCEPT_PASS_BUDGET_NATIVE_UI = 629
 # Items 1-9 screens added legitimate safe_call sites (1630 -> 1655).
 # Justified ratchet 1655 -> 1768 (2026-12-29, census at HEAD
 # 5adc1a5; evidence, not a blind bump): the budget was set at
@@ -362,7 +365,14 @@ EXCEPT_PASS_BUDGET_NATIVE_UI = 633
 # 643 sites wrap getattr-with-default lambdas that cannot raise
 # barring a property; unwrapping those is a prod-screen change,
 # deliberately not bundled into this guard fix.
-SAFE_CALL_BUDGET_NATIVE_UI = 1768
+# Lane B (2026-12-31, v0.26.99 tree): census had crept to 1774
+# (budget red); 11 real sites unwrapped, not a budget raise --
+# team_analytics _resolve_gm/_user_team/_league (5) and
+# analytics _team/_games/assist-pair id+name (6), all
+# getattr-with-default on plain instance attrs (or, for _games,
+# a helper that already fail-closes internally). Census 1763,
+# budget ratcheted down to lock it.
+SAFE_CALL_BUDGET_NATIVE_UI = 1763
 
 
 class TestSilentFallbackGuards(unittest.TestCase):

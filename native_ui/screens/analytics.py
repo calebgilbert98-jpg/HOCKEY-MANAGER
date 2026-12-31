@@ -668,18 +668,19 @@ class AnalyticsScreen(BaseScreen):
         # Inner GM wins, wrapper mirror second (same resolution as
         # MainWindow._user_team): reading the wrapper alone showed
         # the PREVIOUS club's analytics after a load/new career.
-        gm = safe_call(lambda: getattr(self.game, "game_manager", None),
-                       context="analytics/resolve_gm") or self.game
-        return (safe_call(lambda: gm.user_team,
-                          context="analytics/resolve_team")
-                or safe_call(lambda: self.game.user_team,
-                             context="analytics/resolve_team2"))
+        # Plain instance attrs: getattr-with-default cannot raise
+        # here, so no safe_call wrapper (same read as the assist
+        # pairs block below).
+        gm = getattr(self.game, "game_manager", None) or self.game
+        return (getattr(gm, "user_team", None)
+                or getattr(self.game, "user_team", None))
 
     def _games(self):
         team = self._team()
         if team is None:
             return []
-        return safe_call(lambda: _team_games(team), [], context="analytics/team_games") or []
+        # _team_games already fail-closes to [] internally.
+        return _team_games(team) or []
 
     # -- refresh -------------------------------------------------------------
     def refresh(self):
@@ -927,7 +928,10 @@ class AnalyticsScreen(BaseScreen):
                             "#ef4444" if _v < 0 else "#f1f5f9"))
                         _f = QFont(); _f.setBold(True); item.setFont(_f)
                     except (ValueError, TypeError):
-                        pass
+                        # Non-numeric cell: no diff colour, by design.
+                        _logger.debug(
+                            "non-numeric table cell, no diff colour",
+                            exc_info=True)
                 if head == "GRADE" and str(val) in ("A", "B", "C"):
                     _bg, _fg = {"A": ("#e8b34b", "#1a1205"),
                                 "B": ("#14532d", "#bbf7d0"),
@@ -1091,8 +1095,8 @@ class AnalyticsScreen(BaseScreen):
                     # Real attrs are id/full_name; player_id/name do
                     # not exist, so the lookup was always empty and
                     # assist pairs rendered raw ids.
-                    pid = safe_call(lambda: getattr(p, "id", None) or getattr(p, "player_id", None), context="analytics/assist_pairs_player_id")
-                    pname = safe_call(lambda: getattr(p, "full_name", None) or getattr(p, "name", None), context="analytics/assist_pairs_player_name")
+                    pid = getattr(p, "id", None) or getattr(p, "player_id", None)
+                    pname = getattr(p, "full_name", None) or getattr(p, "name", None)
                     if pid and pname:
                         name_lookup[str(pid)] = pname
         pairs = _assist_pair_rows(self._games(), name_lookup)

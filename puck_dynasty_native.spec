@@ -160,6 +160,11 @@ _ENGINE_ALLOWLIST = [
     "fan_sentiment",
     "exploit_rulings_pd21",
     "fantasy_draft",
+    # PD-30 tranche 2 (2026-12-31): Tk FantasyDraftView split out of
+    # fantasy_draft into fantasy_draft_view (verbatim); it stays in
+    # the closure via fantasy_draft's lazy re-export, same shipped
+    # code as before the split. Quarantine = drop re-export + this.
+    "fantasy_draft_view",
     "fog_integrity",
     "form_rating",
     "franchise_records_seed",

@@ -50,19 +50,22 @@ from native_ui.theme import TOKENS
 
 
 def _resolve_gm(game):
-    return safe_call(lambda: getattr(game, "game_manager", None), context="team_analytics/get_game_manager") or game
+    # Plain instance attrs (GameManager.game_manager is a
+    # self-reference, user_team/league plain fields): getattr with
+    # a default cannot raise here, so no safe_call wrapper.
+    return getattr(game, "game_manager", None) or game
 
 
 def _user_team(game):
     gm = _resolve_gm(game)
-    return safe_call(lambda: getattr(gm, "user_team", None), context="team_analytics/load_user_team") or \
-        safe_call(lambda: getattr(game, "user_team", None), context="team_analytics/get_user_team")
+    return getattr(gm, "user_team", None) or \
+        getattr(game, "user_team", None)
 
 
 def _league(game):
     gm = _resolve_gm(game)
-    return safe_call(lambda: getattr(gm, "league", None), context="team_analytics/load_league") or \
-        safe_call(lambda: getattr(game, "league", None), context="team_analytics/get_league")
+    return getattr(gm, "league", None) or \
+        getattr(game, "league", None)
 
 
 def _league_teams(game):
@@ -483,11 +486,8 @@ class TeamAnalyticsScreen(BaseScreen):
         self._clear(page)
         grid = QGridLayout()
         grid.setSpacing(10)
-        page.layout().addLayout(grid, 1)
-        for _r in range(3):
-            grid.setRowStretch(_r, 1)
-        for _c in range(3):
-            grid.setColumnStretch(_c, 1)
+        page.layout().addLayout(grid)
+        page.layout().addStretch()
 
         sk = _skater_totals(team)
         gt = _team_goalie_totals(team)
@@ -566,14 +566,10 @@ class TeamAnalyticsScreen(BaseScreen):
                 gsa = safe_call(lambda: int(g.stats.shots_against or 0), 0, context="team_analytics/get_shots_against")
                 gsv = safe_call(lambda: int(g.stats.saves or 0), 0, context="team_analytics/get_saves")
                 gga = gsa - gsv
+                svp = f"{gsv / gsa * 100:.1f}%" if gsa else "—"
+                gag = f"{gga / gp:.2f}" if gp else "—"
                 fname = safe_call(lambda: g.full_name, "?", context="team_analytics/get_player_name") or "?"
-                if gp:
-                    svp = f"{gsv / gsa * 100:.1f}%" if gsa else "—"
-                    _line(lay, f"{fname}: {gp} GP, {svp} SV%, "
-                               f"{gga / gp:.2f} GA/G")
-                else:
-                    _line(lay, f"{fname}: no games yet this season",
-                          dim=True)
+                _line(lay, f"{fname}: {gp} GP, {svp} SV%, {gag} GA/G")
         else:
             _line(lay, "No goaltenders on roster", dim=True)
 
@@ -636,16 +632,6 @@ class TeamAnalyticsScreen(BaseScreen):
                            f"({pts} pts in {p_ls['gp']} GP)")
         elif not shown:
             _line(lay, "No points recorded yet", dim=True)
-        if not played:
-            # Preseason: the tiles above are honest dashes + LS;
-            # fill the rest of the screen with projected strength
-            # and last season, labelled -- not a 60% void.
-            try:
-                from .base import empty_state_panels
-                page.layout().addWidget(empty_state_panels(
-                    self.game, "", context="analytics"), 1)
-            except Exception:
-                pass
 
     # -- league comparison ----------------------------------------------
     def _fill_league(self, team, gm, game):
