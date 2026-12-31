@@ -16,6 +16,7 @@ release. Always read the copy on GitHub, not an old local one.
 | D. Multiplayer (G19-G21) | open | | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py` |
 | E. Restore overwritten v0.26.83-87 work, Free Agents screen fix | Claude B | code done and tested on `582997a7`, PR next (claude/b-restore-lost-work, 2026-12-31) | `native_ui/main_window.py`, `reputation_system.py`, `multiplayer/net_host.py` (`get_lobby` only), `packaging/check_push_base.py`, `native_ui/screens/`: `analytics` `base` `free_agents` `gm_options` `history` `jersey_numbers` `media_center` `offer_sheets` `offseason_programs` `recall_picker` `shortlist` `spice` `systems_condition` `team_analytics` |
 | F. Invented prospect leagues in fictional universes (Chris's ruling: real names stay in the normal game) | Claude B | generator done, waiting on lane A for the hook (claude/b-fictional-names, 2026-12-31) | `universe_packs.py`, `tests/test_fictional_prospect_leagues.py` |
+| G. Audit wiring fixes (board PD-43, 44, 48, 49, PD-32 temp cleanup) | Claude B | working (claude/b-wiring-fixes, 2026-12-31) | `native_ui/screens/deadline.py`, `native_ui/screens/contract_negotiation.py`, `native_ui/screens/scouting.py`, `rfa_system.py`, `event_day_hubs.py`, `controversy_system.py`, `native_ui/updater.py`; `game_manager.py` on top of lane E |
 
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
