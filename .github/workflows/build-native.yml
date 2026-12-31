@@ -81,7 +81,7 @@ jobs:
         run: python tests/test_r20_lockfile_current.py
 
       - name: Build native with PyInstaller
-        run: pyinstaller puck_dynasty_native.spec --noconfirm
+        run: pyinstaller puck_dynasty_native.spec --noconfirm --workpath pyi_build
 
       - name: Dump PyInstaller analysis warnings
         # Diagnostic for the draft/morale bundle mystery: modulegraph logs
@@ -91,7 +91,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          for f in build/*/warn-*.txt; do
+          for f in pyi_build/*/warn-*.txt; do
             echo "=== $f ==="
             grep -i -B2 -A2 "screens.draft\|screens.morale\|[^a-z_]draft[^a-z_]\|morale" "$f" | head -60 || true
             echo "--- warning counts ---"
@@ -103,7 +103,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: pyinstaller-warnings-v${{ steps.version.outputs.APP_VERSION }}
-          path: build/*/warn-*.txt
+          path: pyi_build/*/warn-*.txt
           if-no-files-found: warn
 
       - name: Zip the build
@@ -123,7 +123,7 @@ jobs:
         # TODO(code-signing): sign exe + setup once cert is in secrets.
         shell: pwsh
         run: |
-          pyinstaller puck_dynasty_setup.spec --noconfirm
+          pyinstaller puck_dynasty_setup.spec --noconfirm --workpath pyi_build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item dist\PuckDynastySetup.exe "dist\Puck-Dynasty-Setup-v${{ steps.version.outputs.APP_VERSION }}.exe"
 
