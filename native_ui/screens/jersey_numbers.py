@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from .base import BaseScreen, make_table, player_pos, decorate_player_row
+from .stats import fit_table_weights
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
 
@@ -62,6 +63,9 @@ class JerseyNumbersScreen(BaseScreen):
             ["#", "C", "Player", "Pos", "OVR", "Age", "Archetype",
              "Cap Hit", "Yrs"],
             [56, 44, 248, 56, 64, 52, 180, 110, 56])
+        # Fill the full width (was squeezed into the left ~45%).
+        fit_table_weights(self._table,
+                          [0.7, 0.5, 3.4, 0.7, 0.8, 0.6, 2.4, 1.1, 0.6])
         self._table.setSelectionMode(QAbstractItemView.SingleSelection)
         self._table.itemDoubleClicked.connect(self._on_reassign)
         self._table.cellClicked.connect(self._on_name_click)
@@ -146,6 +150,8 @@ class JerseyNumbersScreen(BaseScreen):
                 self._table.setItem(row, col, item)
             decorate_player_row(self._table, row, p, 2, 3, 4)
         self._table.setSortingEnabled(True)
+        fit_table_weights(self._table,
+                          [0.7, 0.5, 3.4, 0.7, 0.8, 0.6, 2.4, 1.1, 0.6])
         # Footer: team's retired numbers, for reference.
         try:
             retired = _im.retired_numbers(team) if _im else []

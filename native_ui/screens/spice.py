@@ -231,8 +231,11 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
             label.setText(f"{r.get('label', '')}  "
                           f"<span style='color:{TOKENS['muted2']}'>"
                           f"{_html.escape(str(r['sub']))}</span>")
-        label.setMinimumWidth(0 if (player or r.get("pos")
-                                    or r.get("team")) else 110)
+        # Fixed label column: variable name lengths made bar starts
+        # ragged (Shortlist prospects film).
+        label.setMinimumWidth(230 if player else
+                              0 if (r.get("pos") or r.get("team"))
+                              else 110)
         h.addWidget(label)
         vmax = float(r.get("max") or 0)
         frac = (max(0.0, min(1.0, float(r.get("value") or 0) / vmax))
