@@ -23,12 +23,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # game_manager imports GUI-adjacent modules; stub like qa_balance_proof.
 import types as _types
-for _n in ("customtkinter", "tkinter", "tkinter.messagebox",
-           "tkinter.filedialog", "tkinter.ttk", "tkinter.font"):
-    if _n not in sys.modules:
-        _m = _types.ModuleType(_n)
-        _m.__getattr__ = lambda n: type(n, (), {"__init__": lambda s, *a, **k: None})
-        sys.modules[_n] = _m
+from _harness_guard import stub_missing_gui_modules
+stub_missing_gui_modules()
 
 from game_manager import GameManager
 

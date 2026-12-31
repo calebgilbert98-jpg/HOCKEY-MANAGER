@@ -708,8 +708,9 @@ class StaffDetailScreen(BaseScreen):
         lay.addLayout(top)
 
         # Attribute groups: dense panels, card bars (40-100 fill,
-        # red/white/green/gold), group avg + top/low footer -- the
+        # red/white/green/gold), top/low footer -- the
         # player overview attribute grid, staff edition. Read-only.
+        # No category averages anywhere (PD-15).
         lay.addWidget(self._section_title(
             "Attributes  \u00b7  bar scale 40\u2013100"))
         data = tabs.get("attributes") or []
@@ -731,12 +732,8 @@ class StaffDetailScreen(BaseScreen):
             head.addStretch()
             vals = [(it["name"], it["value"]) for it in group["items"]]
             all_vals.extend(vals)
-            if vals:
-                avg = round(sum(v for _, v in vals) / len(vals))
-                avg_lab = QLabel(f"avg {avg}")
-                style_text(avg_lab, rating_color(avg), 16, 800,
-                           extra="background: transparent;")
-                head.addWidget(avg_lab)
+            # PD-15 (Caleb): no attribute category average -- it is
+            # a composite rating. Same rule as the player card.
             cl.addLayout(head)
             for name_, value in vals:
                 cl.addWidget(AttributeBar(name_, value, card=True))

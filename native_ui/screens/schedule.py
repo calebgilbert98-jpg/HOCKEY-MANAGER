@@ -521,6 +521,10 @@ def _run_missed_sim(gm, gdate, home_team, away_team, preseason=False):
             _gmkt(gdate, home_team, away_team)
     except Exception:
         pass
+    # NOT a watched game: this is the headless "Simulate Game"
+    # missed-game path, so bulk GameSim (day-sim parity) is correct
+    # here. Watched games route to SpatialHockeySim via watch.py
+    # (lane I entry-point audit).
     from simulation import GameSim
     sim = GameSim(home_team, away_team, preseason=bool(preseason))
     winner, loser, scores, events, notable = sim.run()

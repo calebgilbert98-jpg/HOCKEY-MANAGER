@@ -115,6 +115,9 @@ class FantasyDraftManager:
     # affordability rule), shared by pick legality for every club.
     _MIN_RESERVE = 775_000
     # Information-revealing undos (rewind >= 1 AI pick) per draft.
+    # PD-21 ruling 3 (already implemented pre-PD21, verified by
+    # tests/test_pd21_exploit_rulings.py): max 3, deterministic
+    # replay -- undo is misclick protection, not draft scouting.
     UNDO_LIMIT = 3
 
     @staticmethod

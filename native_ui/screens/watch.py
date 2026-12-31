@@ -5,7 +5,7 @@ Ported from web_ui/screens/watch.py + web_ui/templates/watch.html
 
 The web's HTML5 canvas was UNFINISHED upstream, so this does NOT port the
 canvas -- it builds a functional Qt version instead: a QGraphicsView rink
-with player dots driven by a REAL high-fidelity GameSim on a background
+with player dots driven by the authoritative SpatialHockeySim on a background
 thread, plus Text (play-by-play feed), Chart (shot chart) and Box (live
 box score) modes.
 
@@ -627,7 +627,7 @@ def _team_obj(entry_team, gm):
 
 
 def _ensure_live_sim(game):
-    """Start a real high-fidelity GameSim for the next game (background).
+    """Start the authoritative SpatialHockeySim for the next game (background).
 
     Returns the _watch dict, or None when no game is available.
     """
@@ -680,7 +680,7 @@ def _ensure_live_sim(game):
             # Beta16: spatial authoritative sim (EHM framework).
             # Watched result may differ from bulk sim (Caleb approved);
             # coach calls land live because sim paces with presentation.
-            from spatial_hockey_engine import SpatialHockeySim as GameSim
+            from spatial_hockey_engine import SpatialHockeySim
         except Exception as e:
             _watch["error"] = f"Sim engine unavailable: {e}"
             return None
@@ -693,7 +693,7 @@ def _ensure_live_sim(game):
         # Regular-season entries get (False, 0) -- behavior unchanged.
         _po, _sg = _playoff_context(entry)
         # S1: actual preseason flag -- exhibitions must not flush
-        # season stats (GameSim snapshots/restores when preseason).
+        # season stats (spatial sim snapshots/restores when preseason).
         from .schedule import _entry_preseason
         preseason = _entry_preseason(entry)
         # Per-event seed keyed by career seed + fixture identity:
@@ -709,7 +709,7 @@ def _ensure_live_sim(game):
                 bool(_po), int(_sg or 0))
         except Exception:
             _seed = None
-        sim = GameSim(home, away, seed=_seed, is_playoff=_po,
+        sim = SpatialHockeySim(home, away, seed=_seed, is_playoff=_po,
                       series_game=_sg, preseason=preseason)
         try:
             sim.league = safe_call(
@@ -972,12 +972,21 @@ def _finish_sim_impl(game, sim, home_team, away_team, hs, aws, period,
     _record_game_result and _update_standings_fast calls that used to
     live here are gone (calling both double-recorded).
 
-    Exactly-once: the high-fidelity GameSim already flushed player season
+    Exactly-once: the spatial watched sim already flushed player season
     stats live, so stats_from_events=False; it modeled fights/brawls live,
     so the narrative hook runs with roll_incidents=False (the day-sim
     GameSim branch does the same -- rolling again would double-record
     incidents in the rivalry store).
     """
+    # Lane I: an incomplete watched game must never be recorded as
+    # final. Raising here is caught by _finish_sim (fail-closed):
+    # the entry stays un-watched and the day sim re-processes it.
+    _is_complete = getattr(sim, "is_complete", None)
+    if callable(_is_complete) and not _is_complete():
+        raise RuntimeError(
+            "watched game incomplete "
+            f"(period {getattr(sim, 'period', '?')}, "
+            f"{hs}-{aws}); not recording as final")
     gm = _resolve_gm(game)
     today = game_date or safe_call(
         lambda: getattr(gm, "current_date", None),

@@ -23,12 +23,8 @@ from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-for _n in ("customtkinter", "tkinter", "tkinter.messagebox",
-           "tkinter.filedialog", "tkinter.ttk", "tkinter.font"):
-    if _n not in sys.modules:
-        _m = _types.ModuleType(_n)
-        _m.__getattr__ = lambda n: type(n, (), {"__init__": lambda s, *a, **k: None})
-        sys.modules[_n] = _m
+from _harness_guard import stub_missing_gui_modules
+stub_missing_gui_modules()
 
 # Fake the event engine + atmosphere + stars: this test is about the
 # recovery tick wiring, not game outcomes.
@@ -51,16 +47,34 @@ class _FakeGameSim:
 
 
 _sim.GameSim = _FakeGameSim
-sys.modules["simulation"] = _sim
 
 _atm = _types.ModuleType("arena_atmosphere")
 _atm.pregame_crowd = lambda *a, **k: {"energy": 50.0, "mood": 30.0}
 _atm.crowd_hype_for_tension = lambda *a, **k: 0.0
-sys.modules["arena_atmosphere"] = _atm
 
 _stars = _types.ModuleType("stars")
 _stars.record_game_stars = lambda *a, **k: None
-sys.modules["stars"] = _stars
+
+# Lane I: install fakes only while THIS module's tests run.
+# Installing them at import time poisoned sys.modules for every
+# later-collected test (simulation.SpecialSituation/Zone import
+# errors in struct7/8/9/11) -- collection-order-dependent truth.
+_FAKES = {"simulation": _sim, "arena_atmosphere": _atm, "stars": _stars}
+_SAVED = {}
+
+
+def setup_module():
+    for _k, _v in _FAKES.items():
+        _SAVED[_k] = sys.modules.get(_k)
+        sys.modules[_k] = _v
+
+
+def teardown_module():
+    for _k in _FAKES:
+        if _SAVED.get(_k) is not None:
+            sys.modules[_k] = _SAVED[_k]
+        else:
+            sys.modules.pop(_k, None)
 
 from game_manager import GameManager  # noqa: E402
 from playoff_system import PlayoffBracket, PlayoffSeries  # noqa: E402

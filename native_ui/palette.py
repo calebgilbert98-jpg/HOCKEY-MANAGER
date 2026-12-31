@@ -52,8 +52,8 @@ _cache = {"mtime": None, "mode": "Standard"}
 
 
 def _settings_path():
-    here = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(os.path.dirname(here), "settings.json")
+    import user_paths
+    return user_paths.settings_path()
 
 
 def colour_vision_mode():

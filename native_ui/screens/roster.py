@@ -380,28 +380,22 @@ def _display_stats(p):
 
 
 def _form(p):
-    """(text, sort_key, colour, tip) -- recent form arrow.
-    Last-5 game grades when games exist, mesh_form as fallback,
-    else last-season seed (labelled LS, same as base.form_text) --
-    a column of dead dashes all preseason told the GM nothing."""
-    grades = [float(g) for g in (getattr(p, "recent_game_grades", None)
-                                 or []) if isinstance(g, (int, float))]
-    if grades:
-        avg = sum(grades[-5:]) / len(grades[-5:])
-        if avg >= 65:
-            return f"▲ {avg:.0f}", avg, TOKENS["good_light"], \
-                f"Form: hot — {avg:.0f} avg grade, last {len(grades[-5:])} games"
-        if avg <= 45:
-            return f"▼ {avg:.0f}", avg, TOKENS["danger_light"], \
-                f"Form: cold — {avg:.0f} avg grade, last {len(grades[-5:])} games"
-        return f"● {avg:.0f}", avg, TOKENS["muted"], \
-            f"Form: steady — {avg:.0f} avg grade, last {len(grades[-5:])} games"
-    mesh = float(getattr(p, "mesh_form", 0) or 0)
-    if mesh >= 0.15:
-        return "▲", 60 + mesh * 20, TOKENS["good_light"], "Form: trending up"
-    if mesh <= -0.15:
-        return "▼", 40 + mesh * 20, TOKENS["danger_light"], \
-            "Form: trending down"
+    """(text, sort_key, colour, tip) -- form (PD-14): simple
+    average of his last 5 game ratings out of 10 ("7.2 \u2605"),
+    via form_rating, the one definition user and AI share. The
+    tooltip lists each game rating in the average. No hidden
+    mesh_form fallback. Preseason keeps the labelled last-season
+    seed (LS, same as base.form_text). Sort key stays on the old
+    0-100 scale (avg x10) so ordering vs LS seeds is unchanged."""
+    from form_rating import form_average, form_band, form_explanation
+    avg = form_average(p)
+    if avg is not None:
+        band = form_band(avg)
+        colour = (TOKENS["good_light"] if band == "hot"
+                  else TOKENS["danger_light"] if band == "cold"
+                  else TOKENS["muted"])
+        return f"{avg:.1f} \u2605", avg * 10.0, colour, \
+            form_explanation(p)
     ls = _last_season_line(p)
     if ls:
         if _clean_position(getattr(p, "primary_position", "")) == "G":
@@ -596,14 +590,14 @@ class RosterTable(PlayerTable):
         ("salary", "CAP HIT", 92), ("yrs", "YRS", 42), ("gp", "GP", 62),
         ("goals", "G/W", 62), ("assists", "A/L", 62),
         ("pts", "PTS/SV%", 84),
-        ("plusminus", "+/-", 50), ("form", "FORM", 66),
+        ("plusminus", "+/-", 50), ("form", "FORM", 72),
         ("morale", "MORALE", 112), ("health", "HEALTH", 112),
     ]
     # key -> (min, max) when fitting columns to the viewport
     _FLEX = {"name": (188, 238), "archetype": (138, 190),
              "role": (96, 160), "pot": (84, 118),
              "morale": (92, 134), "health": (92, 134),
-             "salary": (80, 108), "tier": (54, 76), "form": (56, 80),
+             "salary": (80, 108), "tier": (54, 76), "form": (64, 88),
              "jersey": (40, 52), "pos": (48, 62), "ovr": (48, 62)}
     _LS_KEYS = ("gp", "goals", "assists", "pts", "plusminus")
 

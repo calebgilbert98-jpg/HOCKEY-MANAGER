@@ -30,6 +30,8 @@ _spec_dir = _os.path.dirname(_os.path.abspath(SPEC))
 # module (guarded optional fallback only).  Regenerate with the r18
 # closure analyzer (tests/test_r18_bundle_hygiene.py asserts completeness
 # and bundle-simulation imports of every dynamic target).
+# 2026-12-30 v0.26.94 closure sync: exploit_rulings_pd21,
+# form_rating entered the closure (PD-21 rulings, PD-14/15 form).
 # 2026-12-29 closure sync: generation_diversity, host_rulings,
 # position_utils, native_ui.app_icon, native_ui.update_dialog,
 # native_ui.updater, native_ui.screens.availability_rows,
@@ -126,8 +128,10 @@ _ENGINE_ALLOWLIST = [
     "expansion_live",
     "fan_narratives",
     "fan_sentiment",
+    "exploit_rulings_pd21",
     "fantasy_draft",
     "fog_integrity",
+    "form_rating",
     "franchise_records_seed",
     "game_classes",
     "game_manager",
@@ -185,6 +189,8 @@ _ENGINE_ALLOWLIST = [
     "native_ui.dialogs.recall_picker",
     "native_ui.dialogs.shortcuts",
     "native_ui.dialogs.sim_progress",
+    "native_ui.hub_theme",
+    "native_ui.hub_widgets_data",
     "native_ui.main_window",
     "native_ui.palette",
     "native_ui.safe",
@@ -381,7 +387,9 @@ _ENGINE_ALLOWLIST = [
     "transaction_windows",
     "ufa_consideration",
     "ui_scale",
+    "selftest",
     "ui_theme_system",
+    "user_paths",
     "visual_identity_system",
     "visualizer_engine",
     "waiver_logic",
@@ -437,6 +445,7 @@ a = Analysis(
         ('puck_dynasty_icon.ico', '.'),
         ('PUCK DYNASTY LOGO.png', '.'),
         ('VERSION', '.'),
+        ('BUILD', '.'),
         ('QUICKSTART.md', '.'),
         ('CRASH_REPORTING.md', '.'),
         # Tester packet docs: a packaged build must carry the same

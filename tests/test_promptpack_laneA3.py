@@ -4,6 +4,10 @@ import math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))), "qa_promptpack_laneB"))
+from _harness_guard import require_harness
+require_harness(os.path.join(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))), "qa_promptpack_laneB", "harness.py"),
+    "qa_promptpack_laneB/harness.py")
 from harness import T
 import spatial_hockey_engine as eng
 

@@ -764,23 +764,20 @@ def last_season_line(player):
 
 
 def form_text(player):
-    """(text, colour) honest form: last-5 grades, mesh trend, else
-    last-season seed (labelled LS) -- a column of dead dashes all
-    preseason told the GM nothing; LS production is real signal."""
-    grades = [float(g) for g in (getattr(player, "recent_game_grades", None)
-                                 or []) if isinstance(g, (int, float))]
-    if grades:
-        avg = sum(grades[-5:]) / len(grades[-5:])
-        if avg >= 65:
-            return f"▲ {avg:.0f}", TOKENS["good_light"]
-        if avg <= 45:
-            return f"▼ {avg:.0f}", TOKENS["danger_light"]
-        return f"● {avg:.0f}", TOKENS["muted"]
-    mesh = float(getattr(player, "mesh_form", 0) or 0)
-    if mesh >= 0.15:
-        return "▲", TOKENS["good_light"]
-    if mesh <= -0.15:
-        return "▼", TOKENS["danger_light"]
+    """(text, colour) form (PD-14): simple average of his last 5
+    game ratings, shown out of 10 with a star ("7.2 \u2605") via
+    form_rating -- the one definition user and AI share. No hidden
+    mesh_form fallback: form is visible game performance only.
+    Preseason (no graded games) keeps the labelled last-season
+    seed (LS) -- a column of dead dashes told the GM nothing."""
+    from form_rating import form_average, form_band
+    avg = form_average(player)
+    if avg is not None:
+        band = form_band(avg)
+        colour = (TOKENS["good_light"] if band == "hot"
+                  else TOKENS["danger_light"] if band == "cold"
+                  else TOKENS["muted"])
+        return f"{avg:.1f} \u2605", colour
     ls = last_season_line(player)
     if ls:
         if player_pos(player) == "G":
@@ -877,7 +874,10 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
     ftext, fcol = form_text(player)
     form = QLabel(ftext)
     style_text(form, fcol, 12, 700)
-    form.setToolTip("Form (last 5 grades; LS = last-season points before games are played)")
+    from form_rating import form_explanation as _form_expl
+    form.setToolTip(_form_expl(player)
+                    + " LS = last-season points, shown only before "
+                      "he has a graded game.")
     row.addWidget(form)
     mword, mcol, _kind = morale_text(player)
     mor = QLabel(mword)

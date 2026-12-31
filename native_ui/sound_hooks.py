@@ -24,8 +24,8 @@ _VOLUME = {"low": 0.35, "medium": 0.7, "high": 1.0}
 
 
 def _settings():
-    here = os.path.dirname(os.path.abspath(__file__))
-    path = os.path.join(os.path.dirname(here), "settings.json")
+    import user_paths
+    path = user_paths.settings_path()
     try:
         with open(path) as f:
             raw = json.load(f)

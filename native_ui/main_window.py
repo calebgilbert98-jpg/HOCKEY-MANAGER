@@ -4888,7 +4888,7 @@ class HubPage(QWidget):
                 lab.setMinimumHeight(15)
                 if j == 1:
                     lab.setToolTip(tn)
-                st = f"font-size: 12px; color: {self._tok("text")}; padding: 1px 4px;" \
+                st = f"font-size: 12px; color: {self._tok('text')}; padding: 1px 4px;" \
                      " background: transparent;"
                 if me:
                     st = ("font-size: 12px; color: %s;"
@@ -6218,6 +6218,20 @@ class MainWindow(QMainWindow):
         Lane C: records back/forward history with player/team context.
         """
         name = self._resolve_screen_name(name)
+        # Crash-capture breadcrumb: screen name only, never context
+        # objects (player/team data stays out of crash reports).
+        try:
+            from crash_report import record_action, set_state_metadata
+            record_action(f"screen:{name}")
+            game = getattr(self, "game", None)
+            set_state_metadata({
+                "screen": name,
+                "career_date": str(getattr(game, "current_date", "")),
+                "user_team": getattr(
+                    getattr(game, "user_team", None), "team_name", ""),
+            })
+        except Exception:
+            pass
         # Records is a redirect to Stats/Records tab. Pushing "records"
         # then redirecting to "stats" trapped Back: back landed on the
         # records entry, which re-redirected to stats (looked dead).

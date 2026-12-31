@@ -1731,10 +1731,12 @@ class DevelopmentScreen(BaseScreen):
                           (getattr(p, "recent_game_grades", None) or [])
                           if isinstance(g, (int, float))]
                 if len(grades) >= 2:
+                    from form_rating import game_ratings as _gr
                     spark = sparkline_panel(
                         f"Form — {getattr(p, 'full_name', '?')} "
-                        "(game grades)", grades[-10:],
-                        fmt=lambda v: f"{v:.0f}",
+                        "(last 5 game ratings \u2605 /10)",
+                        _gr(p),
+                        fmt=lambda v: f"{v:.1f}",
                         accent=team_accent(self.game), team_name=tname,
                         note="Real recent game grades, oldest → latest.")
                     if spark is not None:

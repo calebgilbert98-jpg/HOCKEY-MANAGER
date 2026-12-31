@@ -146,7 +146,8 @@ class GameManager(MultiplayerMixin):
             import json as _json, os as _os
             _settings = {}
             try:
-                with open(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "settings.json")) as _fh:
+                import user_paths as _up
+                with open(_up.settings_path()) as _fh:
                     _settings = _json.load(_fh)
             except Exception:
                 _settings = {}
@@ -4035,6 +4036,13 @@ NHL League Office""",
                 original_team, "team_name", "") or ""
             player.waiver_claimed_season = _season
             player.waiver_claim_no_trade_until = _season + 1
+            # PD-21 claim-and-bury: stamp claim date/club so a direct
+            # AHL bury within 30 days requires re-waivers (reversible:
+            # exploit_rulings_pd21.CLAIM_BURY_RULE_ENABLED).
+            import exploit_rulings_pd21 as _pd21_claim
+            _pd21_claim.stamp_waiver_claim(
+                player, claiming_team.team_name,
+                getattr(self, "current_date", None))
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
@@ -5258,7 +5266,7 @@ NHL League Office""",
             # day (v92 rollover 16/47 warnings vs prior 0/4). Run
             # the no-market-signing repair sweep instead, then
             # re-check. under_floor is deliberately not repaired:
-            # deferred to the Jul 2 daily tick by design.
+            # PD-21 market-first, Jul 15 hard heal by design.
             _repair_codes = {"dress_short_uncoverable",
                              "dress_short_recallable",
                              "filler_unneeded",
@@ -9186,6 +9194,15 @@ NHL League Office""",
             team = getattr(self, 'user_team', None)
             if team is None:
                 return None
+            # PD-21 market-first: Jul 1-14 the human floor window is
+            # real (no day-blocker); Jul 15 hard floor applies.
+            try:
+                import exploit_rulings_pd21 as _pd21_hfloor
+                if _pd21_hfloor.floor_market_window(
+                        getattr(self, 'current_date', None)):
+                    return None
+            except Exception:
+                pass
             try:
                 from salary_cap_system import cap_breakdown
                 bd = cap_breakdown(team)
@@ -12643,6 +12660,13 @@ NHL League Office""",
                 # Player cleared waivers
                 player.waiver_days = 0
                 player.on_waivers = False
+                # PD-21: clearing (re-)waivers lifts the claim-and-bury
+                # gate -- the AHL assignment below is the legal bury.
+                try:
+                    import exploit_rulings_pd21 as _pd21_clear
+                    _pd21_clear.clear_waiver_claim_stamp(player)
+                except Exception:
+                    _log.debug("suppressed exception", exc_info=True)
                 # on_waivers flip changes merit-mate eligibility.
                 _merit_cache.clear()
                 # A pending user claim that never fired (roster filled or
@@ -18328,39 +18352,46 @@ NHL League Office""",
 
 
 def launch_game_viewer_with_sim(home_team, away_team, launch_game_viewer=None):
-    """
-    Run a full AdvancedGameSim and launch the professional GameViewer with real data.
+    """Run a watched game on the authoritative spatial engine and
+    launch the host-provided viewer with its event log.
 
-    Pass6 caller migration: the Tk viewer is host-provided (legacy main
-    passes GAME_VIEWER.launch_game_viewer, which it already imports).
-    game_manager no longer imports GAME_VIEWER, so the native bundle
-    does not ship it. Without a viewer the sim still runs and returns
-    its result; the missing viewer is stated, not silently faked.
+    Lane I (Caleb rule: spatial is authoritative when watched): this
+    legacy entry point previously instantiated simulation.GameSim --
+    a second, divergent watched engine. It now routes to
+    SpatialHockeySim, the same engine native_ui/screens/watch.py
+    uses. There is no silent fallback: if the spatial engine is
+    unavailable or the game does not complete, this raises instead
+    of quietly simming on another engine.
+
+    Pass6 caller migration: the Tk viewer is host-provided (legacy
+    main passes GAME_VIEWER.launch_game_viewer, which it already
+    imports). game_manager no longer imports GAME_VIEWER, so the
+    native bundle does not ship it. Without a viewer the sim still
+    runs and returns its result; the missing viewer is stated, not
+    silently faked.
     """
-    
-    print("Starting enhanced hockey simulation...")
-    
-    # Run the simulation (unified engine 2026-10-04: GameSim now has full
-    # AdvancedGameSim parity, single engine for watched and simmed games)
-    from simulation import GameSim
-    sim = GameSim(home_team, away_team)
+    print("Starting spatial hockey simulation (watched engine)...")
+    from spatial_hockey_engine import SpatialHockeySim
+    sim = SpatialHockeySim(home_team, away_team)
     winner, loser, scores, events, notable_events = sim.run()
-    
-    print(f"Simulation complete! {winner.team_name} {scores[0]} - {loser.team_name} {scores[1]}")
+
+    # scores is (home, away), not (winner, loser).
+    print(f"Simulation complete! {home_team.team_name} {scores[0]} - "
+          f"{away_team.team_name} {scores[1]} "
+          f"(winner: {winner.team_name})")
     print(f"Total events generated: {len(sim.event_log)}")
     print(f"Notable events: {len(notable_events)}")
-    
-    # Prepare data for the game viewer
+
     event_log = sim.event_log
     home_team_name = home_team.team_name
     away_team_name = away_team.team_name
-    
+
     if launch_game_viewer is None:
         print("No game viewer provided by host; simulation only.")
     else:
         print("Launching Professional Game Viewer with real simulation data...")
         launch_game_viewer(event_log, 3600, home_team_name, away_team_name)
-    
+
     return winner, loser, scores, events, notable_events
 
 def clamp(val, minv, maxv):

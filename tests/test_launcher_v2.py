@@ -82,14 +82,16 @@ def test_hash_mismatch_refuses_and_touches_nothing(tmp_path):
 
 def test_update_replaces_and_rolls_back(tmp_path):
     target = str(tmp_path / "PuckDynasty")
-    launcher_core.install_payload(_payload(tmp_path, "0.26.92"),
-                                  target)
+    _p92 = _payload(tmp_path, "0.26.92")
+    launcher_core.install_payload(
+        _p92, target, expected_sha=updater.sha256(_p92))
     # User data inside target under a PRESERVE name survives.
     saves = tmp_path / "PuckDynasty" / "saves"
     saves.mkdir()
     (saves / "career.hm").write_text("career")
+    _p93 = _payload(tmp_path, "0.26.93")
     version = launcher_core.install_payload(
-        _payload(tmp_path, "0.26.93"), target)
+        _p93, target, expected_sha=updater.sha256(_p93))
     assert version == "0.26.93"
     assert (saves / "career.hm").read_text() == "career"
     assert os.path.isdir(os.path.join(target, ".rollback"))
@@ -118,6 +120,48 @@ def test_download_progress_and_part_cleanup(tmp_path):
     assert open(dest, "rb").read() == b"hello world"
     assert seen and seen[-1] == (11, 11)
     assert not os.path.exists(dest + ".part")
+
+
+class _Resp206(io.BytesIO):
+    status = 206
+    headers = {"Content-Length": "6"}
+
+
+def test_download_resumes_partial_with_range(tmp_path):
+    dest = str(tmp_path / "payload.zip")
+    open(dest + ".part", "wb").write(b"hello")
+    seen = {}
+
+    def opener(req, timeout=0):
+        seen["range"] = req.headers.get("Range")
+        return _Resp206(b" world")
+
+    launcher_core.download_payload(
+        "https://example.invalid/x.zip", dest, opener=opener)
+    assert seen["range"] == "bytes=5-"
+    assert open(dest, "rb").read() == b"hello world"
+
+
+def test_download_restarts_when_range_ignored(tmp_path):
+    dest = str(tmp_path / "payload.zip")
+    open(dest + ".part", "wb").write(b"stale-partial")
+    launcher_core.download_payload(
+        "https://example.invalid/x.zip", dest,
+        opener=lambda req, timeout=0: _Resp(b"hello world"))
+    assert open(dest, "rb").read() == b"hello world"
+
+
+def test_download_network_failure_keeps_partial(tmp_path):
+    dest = str(tmp_path / "payload.zip")
+
+    def opener(req, timeout=0):
+        raise OSError("connection dropped")
+
+    with pytest.raises(OSError):
+        launcher_core.download_payload(
+            "https://example.invalid/x.zip", dest, opener=opener)
+    # No partial existed yet; failure before first byte is clean.
+    assert not os.path.exists(dest)
 
 
 def test_download_cancel_removes_partial(tmp_path):

@@ -971,6 +971,17 @@ class MultiplayerMixin:
             _needs = _player_needs_waivers(player)
         except Exception:
             _needs = True
+        # PD-21 claim-and-bury: a claimed player (even waiver-exempt)
+        # burying within 30 days goes through re-waivers, not quietly.
+        if not _needs:
+            try:
+                import exploit_rulings_pd21 as _pd21_mp
+                if _pd21_mp.claim_bury_block_reason(
+                        player, getattr(team, "team_name", ""),
+                        getattr(self, "current_date", None)):
+                    _needs = True
+            except Exception:
+                pass
         if not _needs:
             # Exempt: quiet demotion, same as single-player.
             try:

@@ -45,8 +45,21 @@ except Exception:  # pragma: no cover - grade_ladder is import-light
                        'C-': 110 / 3, 'D+': 70 / 3, 'D': 10, 'F': 0}
 
 # Real NHL retained-salary rules (additive; the engine never had them).
+# PD-21 three-team laundering ruling (reversible defaults in
+# exploit_rulings_pd21): allowed once per contract -- at most two
+# retaining clubs, per-leg and total retention % capped, every leg
+# in the trade audit. Cap/roster/SPC state stays NON-veto in trades
+# (Chris design); only retention-term legality blocks, as before.
+try:
+    import exploit_rulings_pd21 as _pd21_te
+    MAX_RETENTION_PCT = _pd21_te.MAX_RETENTION_PCT_PER_LEG
+    MAX_RETENTION_CLUBS = _pd21_te.MAX_RETENTION_CLUBS_PER_CONTRACT
+    MAX_TOTAL_RETAINED_PCT = _pd21_te.MAX_TOTAL_RETAINED_PCT
+except Exception:  # pragma: no cover - pd21 module is import-light
+    MAX_RETENTION_PCT = 50
+    MAX_RETENTION_CLUBS = 2
+    MAX_TOTAL_RETAINED_PCT = 75
 MAX_RETENTION_SLOTS = 3   # max active retained-salary transactions per club
-MAX_RETENTION_PCT = 50    # max percent of the cap hit one club may retain
 
 
 def _dedupe_assets(assets):
@@ -959,6 +972,15 @@ def _retention_check(retaining_team, player, pct, extra=None, trade_date=None,
     amount = int(round(effective * pct / 100.0))
     if amount <= 0 or int(getattr(player, "retained_amount", 0) or 0) + amount >= salary:
         return False, 0, "Retention would wipe out the whole cap hit."
+    # PD-21: total retained across all legs capped (75% = 50% leg +
+    # 50%-of-remainder broker leg; a third laundering hop cannot
+    # stack past it even if club-count state is legacy/corrupt).
+    if int(getattr(player, "retained_amount", 0) or 0) + amount > \
+            int(salary * MAX_TOTAL_RETAINED_PCT / 100.0):
+        return False, 0, (
+            f"Total retained salary would exceed "
+            f"{MAX_TOTAL_RETAINED_PCT}% of the cap hit "
+            f"(PD-21: laundering allowed once per contract).")
     # True CBA: one contract can have salary retained by at most TWO clubs
     # (the classic double-retention: e.g. 50% then 50%-of-remainder), and
     # the second retention must come more than 75 regular-season days after
@@ -969,9 +991,12 @@ def _retention_check(retaining_team, player, pct, extra=None, trade_date=None,
         if _first and _first not in prior_teams:
             prior_teams.append(_first)
         _me = str(getattr(retaining_team, "team_name", "") or "")
-        if _me and _me not in prior_teams and len(prior_teams) >= 2:
+        if _me and _me not in prior_teams and \
+                len(prior_teams) >= MAX_RETENTION_CLUBS:
             return False, 0, (
-                "A contract can have salary retained by at most two clubs.")
+                f"A contract can have salary retained by at most "
+                f"{MAX_RETENTION_CLUBS} clubs (PD-21: laundering "
+                f"allowed once per contract).")
     except Exception:
         pass
     # True CBA (2026), quoted text: "If an SPC is subject to a Retained
@@ -1067,6 +1092,7 @@ def clear_retention_state(player):
                          ("retained_team_name", ""),
                          ("retained_by", []),
                          ("retention_bans", []),
+                         ("retention_legs", []),
                          ("retention_trade_dates", [])):
         try:
             setattr(player, _attr, _zero)
@@ -1118,6 +1144,14 @@ def apply_retention(retaining_team, player, pct, trade_date=None,
             if _rname and _rname not in _by:
                 _by.append(_rname)
             player.retained_by = _by
+        except Exception:
+            pass
+        # PD-21 audit: record this leg on the contract so every leg
+        # is visible in later trade summaries / the decision journal.
+        try:
+            import exploit_rulings_pd21 as _pd21_leg
+            _pd21_leg.record_retention_leg(
+                player, _rname, pct, amount, trade_date)
         except Exception:
             pass
         # Stamp the retention trade date (true-CBA 75-day double-retention
@@ -1443,7 +1477,11 @@ def _player_trade_value_uncached(player, perceiver_team=None, trade_context=Fals
     # dents value without nuking it, and neutral when there's no data
     # (fixtures, prospects, unscouted) so tests stay deterministic.
     try:
-        _grades = list(getattr(player, "recent_game_grades", None) or [])[-10:]
+        # PD-14: AI judges form from the same visible last-5 game
+        # ratings the user sees (form_rating), nothing hidden.
+        from form_rating import game_ratings as _gr
+        _ratings = _gr(player)
+        _grades = [r * 10.0 for r in _ratings]
         if len(_grades) >= 3:
             _avg = sum(_grades) / len(_grades)
             # Expected grade is flat at 50 (meeting expectation): neutral
@@ -1677,7 +1715,8 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
     # Performance adjustment (mirrors player_trade_value): recent form vs
     # expectation. "Nothing is guaranteed" -- a star in a slump discounts.
     try:
-        _pgrades = list(getattr(player, "recent_game_grades", None) or [])[-10:]
+        from form_rating import game_ratings as _gr2
+        _pgrades = [r * 10.0 for r in _gr2(player)]
         _perf_mult, _perf_why = 1.0, ""
         if len(_pgrades) >= 3:
             _pavg = sum(_pgrades) / len(_pgrades)
@@ -1686,12 +1725,12 @@ def player_trade_value_breakdown(player, perceiver_team=None, trade_context=Fals
             _pgap = _pavg - _pexp
             if _pgap < -10:
                 _perf_mult = max(0.75, 1.0 + _pgap / 100.0)
-                _perf_why = (f"slump: last-{len(_pgrades)} avg grade "
-                             f"{_pavg:.0f} vs {_pexp:.0f} expected")
+                _perf_why = (f"slump: form {_pavg / 10.0:.1f} \u2605 (last "
+                             f"{len(_pgrades)}) vs 5.0 expected")
             elif _pgap > 10:
                 _perf_mult = min(1.25, 1.0 + _pgap / 100.0)
-                _perf_why = (f"heater: last-{len(_pgrades)} avg grade "
-                             f"{_pavg:.0f} vs {_pexp:.0f} expected")
+                _perf_why = (f"heater: form {_pavg / 10.0:.1f} \u2605 (last "
+                             f"{len(_pgrades)}) vs 5.0 expected")
     except Exception:
         _perf_mult, _perf_why = 1.0, ""
     if _perf_mult != 1.0:
@@ -4427,6 +4466,18 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
                f"{partner_team.team_name} for {', '.join(a_labels)}.")
     if retention_notes:
         summary += " " + " ".join(retention_notes)
+    # PD-21: ALL retention legs on any moved contract are visible in
+    # the trade audit, including prior broker legs from earlier deals.
+    try:
+        import exploit_rulings_pd21 as _pd21_audit
+        for _a in list(user_assets) + list(partner_assets):
+            if _is_pick(_a):
+                continue
+            _note = _pd21_audit.retention_audit_note(_a)
+            if _note and _note not in summary:
+                summary += " " + _note
+    except Exception:
+        pass
     # GM stature fallout: the league saw this deal. A fleece builds the
     # winner's "shark" reputation but the loser holds a personal grudge;
     # getting worked costs stature; fair dealing builds trust both ways.
@@ -4562,9 +4613,21 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     # Blocked deals returned above and are never journaled.
     try:
         import decision_journal as _dj
+        _legs_ctx = {}
+        try:
+            import exploit_rulings_pd21 as _pd21_j
+            for _a in list(user_assets) + list(partner_assets):
+                if _is_pick(_a):
+                    continue
+                _legs = _pd21_j.retention_legs(_a)
+                if _legs:
+                    _legs_ctx[str(getattr(_a, "id", ""))] = _legs
+        except Exception:
+            _legs_ctx = {}
         _dj.record_trade(league, user_team, partner_team, user_assets,
                          partner_assets, date_str=date_str,
-                         summary=summary, retention=retention)
+                         summary=summary, retention=retention,
+                         retention_legs=_legs_ctx or None)
     except Exception:
         pass
     return CompletedTrade(date_str, user_team.team_name, partner_team.team_name,

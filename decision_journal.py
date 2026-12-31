@@ -276,7 +276,8 @@ def _season_of(league, date=""):
 
 
 def record_trade(league, team_a, team_b, a_assets, b_assets,
-                 date_str="", summary="", retention=None):
+                 date_str="", summary="", retention=None,
+                 retention_legs=None):
     """team_a gave a_assets, received b_assets (execute_trade shape)."""
     if league is None:
         return None
@@ -289,6 +290,11 @@ def record_trade(league, team_a, team_b, a_assets, b_assets,
     if retention:
         ctx["retention"] = {str(k): float(v)
                             for k, v in dict(retention).items()}
+    if retention_legs:
+        # PD-21: every retention leg on the contract, audit-visible.
+        ctx["retention_legs"] = {
+            str(k): [dict(x) for x in (v or []) if isinstance(x, dict)]
+            for k, v in dict(retention_legs).items()}
     for t, key in ((team_a, "record_a"), (team_b, "record_b")):
         w = _i(getattr(t, "wins", 0)); l = _i(getattr(t, "losses", 0))
         otl = _i(getattr(t, "ot_losses", 0))

@@ -422,6 +422,17 @@ def _demote_exempt(game, player):
                            "— he must clear waivers to be assigned.")
     except Exception as e:
         return False, f"Waiver eligibility check failed ({e}) — demotion blocked."
+    # PD-21 claim-and-bury: exempt or not, a player claimed within
+    # 30 days must clear re-waivers before an AHL bury.
+    try:
+        import exploit_rulings_pd21 as _pd21_ws
+        _bury_why = _pd21_ws.claim_bury_block_reason(
+            player, getattr(team, "team_name", ""),
+            getattr(game, "current_date", None))
+        if _bury_why:
+            return False, _bury_why
+    except Exception:
+        pass
     try:
         import trade_engine as _te
         kind, _detail = _te.clause_of(player)

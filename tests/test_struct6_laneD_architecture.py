@@ -23,6 +23,9 @@ check and differential below read/load the frozen originals
 from there. Closure census: 312 at pass6 -> 331 at the Item 10
 spec-allowlist sync -> 340 after the 2026-12-29 screens/
 updater additions; the spec allowlist must match exactly.
+Update 2026-12-30 (v0.26.94 merge): closure 340 -> 352 (v0.26.93
+hub/launcher modules + lane K user_paths/selftest + PD-21
+exploit_rulings_pd21 + PD-14/15 form_rating); allowlist synced.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -163,14 +166,14 @@ def _imported_names(path):
 
 
 class TestBundleClosure(unittest.TestCase):
-    def test_closure_equals_allowlist_340(self):
+    def test_closure_equals_allowlist_352(self):
         _mods, closure, _imp = _census()
         allow = set(_spec_allowlist())
         self.assertEqual(
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 340)  # see header census
+        self.assertEqual(len(closure), 352)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()
@@ -239,10 +242,11 @@ class TestCallerMigration(unittest.TestCase):
                         SimpleNamespace(team_name="Away"),
                         (3, 2), ["ev"], ["notable"])
 
-        fake = types.ModuleType("simulation")
-        fake.GameSim = FakeSim
-        real = sys.modules.get("simulation")
-        sys.modules["simulation"] = fake
+        # Lane I: watched games route to the spatial engine only.
+        fake = types.ModuleType("spatial_hockey_engine")
+        fake.SpatialHockeySim = FakeSim
+        real = sys.modules.get("spatial_hockey_engine")
+        sys.modules["spatial_hockey_engine"] = fake
         try:
             home = SimpleNamespace(team_name="Home")
             away = SimpleNamespace(team_name="Away")
@@ -257,9 +261,9 @@ class TestCallerMigration(unittest.TestCase):
             self.assertEqual(out2[2:], out[2:])
         finally:
             if real is not None:
-                sys.modules["simulation"] = real
+                sys.modules["spatial_hockey_engine"] = real
             else:
-                del sys.modules["simulation"]
+                del sys.modules["spatial_hockey_engine"]
 
 
 class TestHumanBlindPrep(unittest.TestCase):

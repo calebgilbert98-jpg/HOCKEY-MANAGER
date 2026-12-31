@@ -5,8 +5,8 @@ Football Manager. Take over an NHL franchise: manage the roster, set
 tactics and lines, develop prospects, work the trade market, and watch
 every game unfold in a broadcast-style visualizer.
 
-**Version:** 0.26.53 (native beta13; the `VERSION` file is the
-source of truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
+**Version:** 0.26.94 (the `VERSION` file is the source of
+truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
 
 ## Features
 
@@ -21,6 +21,9 @@ source of truth — see `CHANGELOG.md` and `KNOWN_ISSUES.md`)
 - Save/load system with multiple slots
 
 **Simulation engine**
+- Watched games run on the spatial engine (`spatial_hockey_engine.py`),
+  which is authoritative whenever a game is watched; bulk/quick sims
+  use the zone-based engines below
 - Zone-based gameplay (offensive / neutral / defensive) with forechecking,
   breakouts, cycles, dump-and-chase, and special teams
 - EHM-style tactical positioning: formation slots for even strength,
@@ -59,11 +62,14 @@ Save files live in `saves/`. Settings are stored automatically.
 - `puck_dynasty_native.py` — native (PySide6) entry point;
   `native_ui/` is the sole UI source of truth
 - `game_manager.py` — career/day-advance orchestration
-- `simulation.py` / `quick_sim.py` — game simulation engines
+- `spatial_hockey_engine.py` — authoritative watched-game engine
+- `simulation.py` / `quick_sim.py` — bulk/quick game simulation engines
 - `visualizer_engine.py` — the broadcast game visualizer
 - `game_classes.py` — core data model (players, teams, league)
 - `database_generator.py` — procedural player/database generation
-- `save_load_system.py` — PDSS saves with integrity fingerprint
+- `save_load_system.py` — local saves (atomic gzip-pickle with
+  integrity fingerprint); `multiplayer/snapshot.py` is the signed
+  data-only PDSS envelope used for network state sync
 
 ## Status
 
@@ -78,3 +84,19 @@ Roster data is fictional by default — see
 elsewhere. Goalie-pulling /
 6-on-5 exists (`goalie_pull.py`). See `KNOWN_ISSUES.md` for the
 honest list.
+
+## Tests
+
+Canonical test command (from the repo root, with
+`pip install -r requirements.txt` plus `pytest` installed;
+PySide6 must be present — Qt tests do not stub it):
+
+```
+python -m pytest tests --collect-only -q   # must collect clean, RC 0
+python -m pytest tests -q -rs              # full suite; -rs shows skips
+```
+
+Tests whose `qa_*` harness is not in the tree skip explicitly at
+module level with a `QUARANTINED (lane I)` reason (see
+`tests/_harness_guard.py`) — they are listed by `-rs`, never
+silently dropped, and re-enable when the harness is restored.
