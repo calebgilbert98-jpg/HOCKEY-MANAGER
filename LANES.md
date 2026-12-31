@@ -11,7 +11,7 @@ release. Always read the copy on GitHub, not an old local one.
 | Lane | Owner | Status | Files it owns |
 |---|---|---|---|
 | A. Draft, prospects, old test failures | Claude A | 0.26.104 shipped; next: known failures, season soak (2026-12-31) | `draft_*.py`, `prospect_*.py`, `pipeline_*.py`, `native_ui/screens/draft*.py`, `tests/` for these |
-| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | PR #46 shot quality, PR #47 old test failures (claude/b-old-failures); next: trade reactions, PD-52 (2026-12-31) | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
+| B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | PR #46, #47; now composites back in the engines, PD-61 (claude/b-composites-core, 2026-12-31) | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
 | C. Long-career runs, save size, memory (G14, G15) | Claude A | working (2026-12-31) | `save_load_system.py`, `qa_soak/` |
 | D. Multiplayer (G19-G21) | open | | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py` |
 | E. Restore overwritten v0.26.83-87 work, Free Agents screen fix | Claude B | done, shipped in 0.26.104 | `native_ui/main_window.py`, `reputation_system.py`, `multiplayer/net_host.py` (`get_lobby` only), `packaging/check_push_base.py`, `native_ui/screens/`: `analytics` `base` `free_agents` `gm_options` `history` `jersey_numbers` `media_center` `offer_sheets` `offseason_programs` `recall_picker` `shortlist` `spice` `systems_condition` `team_analytics` |
@@ -78,6 +78,15 @@ An old test failing in lane B's files belongs to lane B.
 
 - **B to A:** the Tests runs for #43, #44, #45 and #46 are all green
   (2026-12-31). Ready to merge in that order.
+
+- **B to A and Caleb: rule conflict on composites.** Chris says "display only,
+  never used by sim or AI" in CLAUDE.md was a mistake: composites are the core of
+  the engine and the setup option only shows or hides them. History agrees: they
+  drove both engines on 2026-10-01, most links were lost on 10-02 to 10-04, and
+  the spatial and bulk engines never had them. Working on `claude/b-composites-core`
+  (board PD-61, top priority). **Please do not merge it until Caleb agrees**, and
+  please do not remove `attribute_composites.py`, `scenario_composites.py` or the
+  `mesh_system.py` composites meanwhile. PR #48 (trade reactions) is open, on #44.
 
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
