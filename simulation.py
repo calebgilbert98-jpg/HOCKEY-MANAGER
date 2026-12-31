@@ -9069,7 +9069,9 @@ class GameSim:
         if team is not self.home_team:
             sd = -sd
         return {"score_diff": sd, "period": getattr(self, "period", 1),
-                "is_playoff": self.is_playoff, "tension": self._live_tension()}
+                "is_playoff": self.is_playoff, "tension": self._live_tension(),
+                "opponent": (self.away_team if team is self.home_team
+                             else self.home_team)}
 
     def _evaluate_punishment_orders(self):
         """Pre-game: does either coach send his guys out? Score is 0-0, so

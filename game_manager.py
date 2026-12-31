@@ -5572,7 +5572,10 @@ NHL League Office""",
         if _demand >= 0.65 and _clause_kind == "none":
             _asking = int(_asking * 1.08)
 
-        return _asking
+        # A GM with a poor name pays up to 6% more.
+        from reputation_system import gm_ask_premium
+        return int(_asking * gm_ask_premium(
+            team if team is not None else getattr(self, "user_team", None)))
 
     def _finalize_contract_signing(self, person, salary, years, asking_price,
                                    extension):
@@ -5614,6 +5617,10 @@ NHL League Office""",
                 player=person)
         _cap_sys = getattr(getattr(self, 'league', None),
                            'salary_cap_system', None)
+        # Judge the deal against the market, read before this deal moves
+        # it. Callers pass the agreed salary as the ask, which made every
+        # signing "fair" and left the GM's name untouched.
+        _market_ask = self._fa_asking_price(person, team=self.user_team)
         # Track market-setting contracts (star + top-5 AAV)
         _set_market = False
         try:
@@ -5644,7 +5651,7 @@ NHL League Office""",
         try:
             from reputation_system import evaluate_contract_decision
             _cd = evaluate_contract_decision(
-                person, salary, asking_price,
+                person, salary, _market_ask,
                 team=self.user_team, league=self.league,
                 market_setter=bool(_set_market))
             if _cd.get("story"):
