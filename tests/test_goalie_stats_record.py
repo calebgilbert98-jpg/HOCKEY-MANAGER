@@ -43,19 +43,16 @@ def test_flat_mirrors_for_views():
     assert abs(p.save_percentage - 0.9) < 1e-9
 
 
-def test_healthy_number_one_reclaims_watched_net():
+def test_watched_net_belongs_to_the_g1_slot():
+    """G1 starts, full stop. A rating override used to dress a different
+    goalie than the one shown on Lines and in the pregame."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from test_watched_injuries import T
     from spatial_hockey_engine import SpatialHockeySim
     h, a = T("Home", 0), T("Away", 100)
-    starter, standin = h.lineup["G1"], h.lineup["G2"]
-    starter.overall = 90; standin.overall = 80
-    # Stand-in held G1 slot during injury; starter healthy again.
-    h.lineup["G1"], h.lineup["G2"] = standin, starter
+    better, chosen = h.lineup["G1"], h.lineup["G2"]
+    better.overall = 90; chosen.overall = 80
+    h.lineup["G1"], h.lineup["G2"] = chosen, better
     sim = SpatialHockeySim(h, a, seed=1, record_stats=False)
-    assert sim.goalies["home"].pid == starter.id
-    assert sim.backup_goalies["home"].pid == standin.id
-    # Close tandem: user's G1 slot stands.
-    starter.overall = 82
-    sim2 = SpatialHockeySim(h, a, seed=1, record_stats=False)
-    assert sim2.goalies["home"].pid == standin.id
+    assert sim.goalies["home"].pid == chosen.id
+    assert sim.backup_goalies["home"].pid == better.id

@@ -1,19 +1,6 @@
 # Failures the Tests workflow tolerates. Only ever remove lines.
 # Recorded 2026-12-31 from the first full run with real Qt.
 
-# Lane B: watched games and balance
-tests/test_beta12_sync.py::test_commentary_lag_is_bounded_in_burst
-tests/test_beta12_sync.py::test_next_line_waits_for_dwell_not_burst
-tests/test_beta13_sync.py::test_burst_gaps_stay_readable_with_flush
-tests/test_beta13_sync.py::test_clock_rate_trade_constants
-tests/test_goalie_stats_record.py::test_healthy_number_one_reclaims_watched_net
-tests/test_pp_mechanism_parity.py::test_shared_targets_are_bulk_prices
-tests/test_promptpack_p1_leftovers.py::test_assist_ledger_faceoff_dump_rebound_turnover
-tests/test_r21_method_lengths.py::test_completed_methods_stay_under_200_lines
-tests/test_r21_method_lengths.py::test_over_200_count_does_not_grow
-tests/test_struct3_laneC_watch_degraded_retention.py::test_watch_screen_accounts_in_fast_forward_source
-tests/test_struct4_laneB_conversion.py::test_legacy_path_reproducible_when_flags_off
-
 # Lane A: to fix or correct
 tests/test_beta11_laneK_roster_lines_scouting.py::test_morale_word_and_toi_projection_labelled
 tests/test_beta14_laneD_wrapped_style.py::test_shared_helpers
