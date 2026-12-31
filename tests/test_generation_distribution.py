@@ -45,7 +45,9 @@ def test_draft_class_true_cap_distribution():
         cap85.append(sum(c >= 85 for c in caps))
         cap80.append(sum(c >= 80 for c in caps))
         assert sum(c >= 90 for c in caps) <= 4
-        assert max(p.overall_rating() for p in cls) <= 70
+        # No cap on the best one (Caleb, 2026-12-31); the field is what
+        # must stay a class of prospects.
+        assert sum(p.overall_rating() > 70 for p in cls) <= 6
     # True-cap means incl. gem bumps (measured post-rebalance in
     # REPORT4.md ledger): cap85 ~16/class, cap80 ~50/class.
     assert statistics.mean(cap85) <= 24.0, cap85

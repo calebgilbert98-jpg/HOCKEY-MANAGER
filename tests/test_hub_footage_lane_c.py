@@ -136,7 +136,8 @@ def test_draft_elite_prospects_exist_and_cohere():
                                        draft_year=2027)
         true = [p.overall_rating() for p in cls]
         assert max(true) >= 66, (seed, max(true))   # elite exists now
-        assert max(true) <= 70, (seed, max(true))
+        # Stars are uncapped (Caleb, 2026-12-31); most of a class is not.
+        assert sorted(true)[-7] <= 70, (seed, sorted(true)[-7:])
         assert 46.0 <= st.mean(true) <= 54.0, (seed, st.mean(true))
         bel = [belief_overall(p, scout=scout) for p in cls]
         assert max(bel) >= 67.0, (seed, max(bel))   # top scout est

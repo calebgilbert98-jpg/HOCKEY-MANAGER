@@ -1073,6 +1073,15 @@ _PROSPECT_CURRENT_AT_18 = {
     "D": 40.0, "F": 36.0,
 }
 
+# What a prospect-world kid really gains per year from 16 to 18 (measured
+# on the live offseason: 4 seeds, 28 classes). Underage kids start this
+# far below the table above so that they ARRIVE on it. The old flat 3.0
+# had an ordinary A reaching 18 at 74 instead of 65.
+_UNDERAGE_GROWTH = {
+    "A+": 8.0, "A": 7.3, "A-": 7.0, "B+": 7.1, "B": 6.5, "B-": 5.9,
+    "C+": 5.4, "C": 4.8, "C-": 4.2, "D+": 4.0, "D": 4.0, "F": 3.0,
+}
+
 
 def _prospect_current_target(potential, age, position) -> float:
     base = _PROSPECT_CURRENT_AT_18.get(
@@ -1081,7 +1090,8 @@ def _prospect_current_target(potential, age, position) -> float:
     years = max(0, int(age) - 18)
     base += min(years, 2) * 2.5 + max(0, years - 2) * 1.5
     if age < 18:
-        base -= (18 - int(age)) * 3.0
+        base -= (18 - int(age)) * _UNDERAGE_GROWTH.get(
+            str(potential or "C").strip().upper(), 5.0)
     if position == PlayerPosition.GOALIE:
         base -= 3.0  # goalies resolve later (GOALIE_RAWNESS_RANGE)
     target = random.gauss(base, 2.2)
@@ -1408,11 +1418,11 @@ def create_prospect(age: int = 18,
 
     return player
 
-# Share of A+ consensus #1s who are the real thing. About 45% of classes
-# drawn from the prospect world have one (120 classes, 12 seeds), so this
+# Share of A+ consensus #1s who are the real thing. About 19% of classes
+# drawn from the prospect world have one (80 classes, 8 seeds), so this
 # lands near one generational player every seven drafts. Pure
 # probability: some decades get two, some none.
-GENERATIONAL_CHANCE = 0.31
+GENERATIONAL_CHANCE = 0.75
 # Current ability on draft day: a star in the NHL the next October, the
 # way Crosby and McDavid were (Caleb, 2026-12-31: "Generational guys
 # should be generational").

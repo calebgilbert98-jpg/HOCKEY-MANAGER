@@ -37,7 +37,10 @@ def run(name, out):
     if code not in (0, 5) and not bad:      # crash, timeout, bad exit
         bad = {f"tests/{name}"}
     passed = re.findall(r"(\d+) passed", text[-400:])
-    return bad, int(passed[-1]) if passed else 0
+    why = [ln[:240] for ln in text.splitlines() if ln.startswith("E  ")]
+    if bad and not why:
+        why = [ln[:240] for ln in text.splitlines()[-12:]]
+    return bad, int(passed[-1]) if passed else 0, name, why[:25]
 
 
 def main():
@@ -49,11 +52,12 @@ def main():
         os.makedirs(a.out, exist_ok=True)
     names = sorted(n for n in os.listdir(HERE)
                    if n.startswith("test_") and n.endswith(".py"))
-    failed, passed = set(), 0
+    failed, passed, details = set(), 0, []
     with cf.ThreadPoolExecutor(a.jobs) as ex:
-        for bad, ok in ex.map(lambda n: run(n, a.out), names):
+        for bad, ok, name, why in ex.map(lambda n: run(n, a.out), names):
             failed |= bad
             passed += ok
+            details.append((name, bad, why))
     with open(os.path.join(HERE, "known_failures.txt")) as f:
         known = {ln.split("#")[0].strip() for ln in f} - {""}
     new, fixed = sorted(failed - known), sorted(known - failed)
@@ -64,6 +68,10 @@ def main():
         if rows:
             print(f"\n{title}:")
             print("\n".join("  " + r for r in rows))
+    for name, bad, why in details:
+        if bad - known:
+            print(f"\n--- {name}")
+            print("\n".join(why))
     return 1 if new else 0
 
 

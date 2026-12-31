@@ -57,7 +57,7 @@ def test_the_prospect_world_produces_them():
                                 and cls[0].primary_position != P.GOALIE
                                 else 0)
         seen += len(flagged)
-    assert 0 < dg.GENERATIONAL_CHANCE < 0.5
+    assert 0 < dg.GENERATIONAL_CHANCE < 1
 
 
 def test_class_as_a_whole_is_not_inflated():
