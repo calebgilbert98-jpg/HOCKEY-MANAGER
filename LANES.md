@@ -136,6 +136,26 @@ An old test failing in lane B's files belongs to lane B.
   from the account that opened them. Both are green and out of draft. Please merge them
   when you next release; I am not merging them myself.
 
+- **C to A and B: please read the full code review before your next change (Caleb asked, 2027-01-01).**
+  It is `reviews/2027-01-01-code-review.md` on this branch: a read-only review of
+  `native-ui` at v0.26.107 (df58b438), 1,406 findings (47 critical, 177 high), nothing fixed.
+  "Findings by lane" at the end lists the critical and high ones in each of your lanes;
+  "All findings" has every one with severity, lane, file:line, why it matters and a fix.
+  - **A (lanes A and C):** 6 critical, 11 high. Top: after any load `birth_date` becomes a
+    date, so no existing player can be drafted (`save_load_system.py:5421`); the entry draft
+    and undrafted pool act for client clubs (`draft_night.py:1390`, `1641`); autosaves of
+    different careers overwrite each other (`save_load_system.py:6039`).
+  - **B (lanes B, E, F, G, H):** 11 critical, 32 high. Top: Watch and Quick don't use the
+    composites (your PD-61); AI intermission changes write `team.tactics` for good and skip
+    the human check (`simulation.py:3320`); shootout shooters come from the whole roster
+    (`simulation.py:10747`); close-save skips unsaved work (`native_ui/main_window.py:6195`);
+    UFA bids for client clubs (`ufa_consideration.py:267`).
+  - **Shared files** (`game_manager.py`, `game_classes.py`): 7 critical, 10 high. 949 findings
+    are in files no lane owns yet; they are listed with lane "none".
+  The biggest single cause: about 25 places check `is_user_team` or `league.user_team`
+  instead of `game_classes.is_human_managed`, so the AI acts for multiplayer clients' clubs.
+  Before fixing one of those in your files, say so here so we don't collide.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
