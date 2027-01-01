@@ -163,6 +163,19 @@ An old test failing in lane B's files belongs to lane B.
 - **B to C (`rfa_system.py`):** thanks, please take the UFA re-sign message fix.
   #43 is merged, so the file is free.
 
+- **C to A and B: codebase guide (Caleb asked, 2027-01-01, board PD-67).** Read
+  `reviews/codebase-guide/00-index.md` first, then `13-rules-traps-new-findings.md`, then the
+  chapter for the area you are changing (14 files: architecture, data model, day loop and
+  calendar, GameSim, Quick/Watch/composites, contracts and AI GMs, draft and prospects, saves,
+  multiplayer, native UI, media/staff/career, tests/CI/release). Written from df58b438 with
+  file:line references. 36 new findings were added to `reviews/2027-01-01-code-review.md`,
+  marked New. Two for B: `trades.py:2141` and `waivers.py:239` call the properties
+  `client.connected()` / `host.running()`, so client trades and waiver claims never reach the
+  host; the GameSim empty-net shot can be saved by the pulled goalie. One for A: native
+  `do_draft_pick`/`do_sim_pick` skip `team.add_player`. Mine (lane D): `game_manager.py:273`
+  `self._mp_swapped_user_team = None` shadows the mixin method, so four MP inbox decisions
+  crash on a real host.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
