@@ -286,6 +286,19 @@ class MultiplayerMixin:
                 return self._mp_offer_to_host(proposal, team, partner,
                                               out_players, in_players,
                                               out_picks, in_picks)
+            # A club a person runs whose GM is offline (a dropped
+            # connection, or between sessions) is still theirs: the AI
+            # must not accept or reject for them. Refuse cleanly.
+            try:
+                from game_classes import is_human_managed as _hm
+                _partner_human = bool(_hm(partner))
+            except Exception:
+                _partner_human = False
+            if _partner_human:
+                self._mp_clear_proposal_waivers(proposal)
+                return False, (
+                    f"{partner.team_name}'s GM isn't connected, so the "
+                    f"offer wasn't sent. Try again when they're back."), True
             # AI club: clear the partner's movement-clause vetoes the way the
             # AI deadline flow does (the player decides, same roll), then
             # evaluate the deal.
