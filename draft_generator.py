@@ -1452,7 +1452,10 @@ def crown_generational(prospects, rng=random, chance=None):
     star.true_potential_grade = "A+"
     # His ceiling. A season usually closes to within 2-3 points of it, so
     # 97-99 gives him a real chance at 95+, not a promise.
-    star.potential = star.peak_rating = rng.randint(97, 99)
+    # From his name, not ``rng``, so the rest of the class is not reshuffled.
+    import zlib
+    star.potential = star.peak_rating = \
+        97 + zlib.crc32(star.full_name.encode()) % 3
     target = rng.gauss(*GENERATIONAL_OVERALL)
     if star.overall_rating() < target:
         attrs = [a for a in _SKATER_SCALE_ATTRS
