@@ -67,3 +67,45 @@ def test_class_as_a_whole_is_not_inflated():
     kids = sorted(p.overall_rating() for p in cls if p.age == 18)
     assert 46 <= kids[len(kids) // 2] <= 51
     assert kids[int(len(kids) * .9)] <= 62
+
+
+def test_generational_ceiling_is_95_plus_and_stars_can_pass_91():
+    import potential_bands as pb
+    for seed in range(8):
+        kid = _star(seed=seed)
+        dg.crown_generational([kid], chance=1.0)
+        assert 97 <= pb.effective_ceiling(kid) <= 99
+        assert kid._potential_cap() >= 97
+    star = _star("A+")
+    band = pb.seed_band(star, force=True)
+    assert round(pb.effective_ceiling(star)) == 90  # expected peak as before
+    assert band["high"] == pb.STAR_PEAK == 96       # a great run goes further
+
+
+def test_new_league_opens_with_players_at_the_very_top():
+    from database_generator import DatabaseGenerator
+    import database_generator as db
+
+    def league(seed):
+        random.seed(seed)
+        gen = db.DatabaseGenerator(db.DATABASE_CONFIGURATIONS["Small"])
+        players = [gen._create_enhanced_player(25, pos, 1.55)
+                   for pos in (P.CENTER, P.LEFT_WING, P.RIGHT_DEFENSE,
+                               P.CENTER, P.RIGHT_WING, P.LEFT_WING)]
+        for i, p in enumerate(players):
+            DatabaseGenerator._scale_player_to_overall(p, 91 - i // 3)
+        return NS(teams=[NS(league_name="National Hockey League",
+                            roster=players)])
+    crowned = 0
+    for seed in range(20):
+        lg = league(seed)
+        DatabaseGenerator._crown_league_stars(lg)
+        top = sorted((int(p.overall_rating()) for p in lg.teams[0].roster),
+                     reverse=True)
+        gens = [p for p in lg.teams[0].roster
+                if getattr(p, "generational", False)]
+        assert len(gens) == (top[0] >= 95)
+        crowned += len(gens)
+        rest = top[len(gens):]
+        assert 92 <= rest[0] <= 94 and rest[3] <= 91, top
+    assert 8 <= crowned <= 19

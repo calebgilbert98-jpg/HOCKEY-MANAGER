@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from types import SimpleNamespace
 
 import ai_squad_planner as asp
+import zlib
 from game_classes import PlayerPosition
 
 POS = {"C": PlayerPosition.CENTER, "LW": PlayerPosition.LEFT_WING,
@@ -23,7 +24,7 @@ POS = {"C": PlayerPosition.CENTER, "LW": PlayerPosition.LEFT_WING,
 def mk(name, pos="C", age=27, ovr=75, grade="B", salary=3_000_000,
        years=2, team_name="Test", rights_team="", rights_expiry=0):
     p = SimpleNamespace(
-        full_name=name, id=abs(hash(name)) % 100000, age=age,
+        full_name=name, id=zlib.crc32(name.encode()) % 100000, age=age,
         primary_position=POS[pos], potential_grade=grade,
         team_name=team_name, rights_team=rights_team,
         rights_expiry_year=rights_expiry, retired=False,

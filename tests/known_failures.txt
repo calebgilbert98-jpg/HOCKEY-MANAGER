@@ -2,4 +2,3 @@
 # Recorded 2026-12-31 from the first full run with real Qt.
 
 # Lane A: to fix or correct
-tests/test_hub_lane_b.py::test_hub_fits_one_screen_1600x1000_no_scroll

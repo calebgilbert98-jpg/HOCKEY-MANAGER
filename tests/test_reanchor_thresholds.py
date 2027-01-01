@@ -20,7 +20,7 @@ from game_classes import PlayerPosition
 
 def test_talent_tiers_name_real_roles():
     """Caleb, 2026-12-31: more labels, in hockey words."""
-    forward = [(92, "Generational"), (88, "Superstar"), (84, "Elite"),
+    forward = [(95, "Generational"), (94, "Superstar"), (88, "Superstar"), (84, "Elite"),
                (80, "NHL 1st line"), (76, "NHL top 6"),
                (70, "NHL middle 6"), (66, "NHL bottom 6"),
                (62, "AHL top 6"), (56, "AHL bottom 6"), (48, "ECHL"),
@@ -95,3 +95,17 @@ if __name__ == "__main__":
     for name, fn in sorted(dict(globals()).items()):
         if name.startswith("test_"):
             fn(); print("PASS", name)
+
+
+def test_generational_talent_keeps_the_name_just_below_95():
+    from types import SimpleNamespace
+    from attribute_composites import talent_tier_for_player
+
+    def label(ovr, gen):
+        return talent_tier_for_player(SimpleNamespace(
+            overall_rating=lambda: ovr, primary_position="C",
+            generational=gen))
+    assert label(93, True) == "Generational"
+    assert label(93, False) == "Superstar"
+    assert label(95, False) == "Generational"
+    assert label(91, True) == "Superstar"

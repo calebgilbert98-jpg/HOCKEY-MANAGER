@@ -3,6 +3,18 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.109] - 2026-12-31
+- Hub (Caleb): the default layout fits one screen; hubs with more widgets scroll. Adding or removing widgets now updates the page height at once (it waited for the next refresh, squeezing panels or leaving empty scroll), and panel rows past the sixth get their real height.
+- Draft after a load: loading turned each player's birth date from text into a date, and the draft age check only reads text, so no existing prospect could be drafted once a career was saved and reloaded. Birth dates stay text; affected saves repair themselves on load. Found by Claude C's review.
+- Tests: no known failures left.
+
+## [0.26.108] - 2026-12-31
+- Top end (Caleb): Superstar is 88-94, Generational 95+. A player flagged generational keeps that label from 92.
+- Every potential band stopped at 94 and an A+ centred on 90, so nobody could reach 95. Generational players now have a ceiling of 97-99; other A+ players still expect 90 but a great run can reach 96. Nine simulated summers in two leagues: generational picks reached 95-96 by 21-22 (none before).
+- New leagues: the best three open at 92-94, and about three in four start with a generational skater at 95-96. Existing careers keep their players; their next generational draft pick gets the new ceiling.
+- The match engine keeps the coarse rating gauge it was tuned with, so label changes do not touch scoring.
+- Known: over long careers the league gains strong players (quick test: 75+ rated 377 -> 932 in ten summers). Balancing is on hold (Caleb).
+
 ## [0.26.107] - 2026-12-31
 - Player labels (Caleb): 11 role-based tiers replace five (Generational, Superstar, Elite, NHL 1st line, NHL top 6, NHL middle 6, NHL bottom 6, AHL top 6, AHL bottom 6, ECHL, Junior), with defence and goalie wording. One table for every screen and the AI; the roster, captains and shortlist screens had their own. AI star cutoffs (88/84/80/76) are unchanged; 54-75 is no longer one lump for the AI either. Draft boards still rank teenagers on potential.
 - Projected picks showed "proj. Decent" because the draft slot was read as a rating; they show the slot. Trades read from a save no longer invent a tier.

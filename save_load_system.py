@@ -379,6 +379,12 @@ def _enum_from_name_or_value(enum_cls, value, default=None):
 # ``potential_info.get_potential_for_attribute(...)``.
 _POTENTIAL_KEYS = ('potential_info', 'potential')
 
+#: Player fields that hold an ISO date as text. Every other "*_date" field
+#: loads as a date. Turning birth_date into one made the draft age check
+#: reject every existing prospect after a single save and load; str()
+#: also repairs careers already saved that way.
+_TEXT_DATE_KEYS = frozenset({"birth_date", "ir_placed_date"})
+
 _PROPERTY_KEYS_CACHE = {}
 
 
@@ -5419,7 +5425,9 @@ class GameSaveManager:
                     if data.get(_k):
                         data[_k] = self._restore_player_stats(data[_k])
                 for _k in [k for k in data if k.endswith('_date')]:
-                    if data[_k]:
+                    if _k in _TEXT_DATE_KEYS:
+                        data[_k] = str(data[_k] or "")[:10]
+                    elif data[_k]:
                         try:
                             data[_k] = datetime.fromisoformat(
                                 data[_k]).date()
@@ -5447,6 +5455,8 @@ class GameSaveManager:
                 elif key in ('ahl_stats', 'ahl_playoff_stats') and value:
                     setattr(player, key,
                             self._restore_player_stats(value))
+                elif key in _TEXT_DATE_KEYS:
+                    setattr(player, key, str(value or "")[:10])
                 elif key.endswith('_date') and value:
                     # Handle date fields
                     try:

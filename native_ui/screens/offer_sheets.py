@@ -105,8 +105,8 @@ def _rfa_mod():
 
 
 def _tier_label(ovr, player):
-    from attribute_composites import talent_tier
-    return talent_tier(ovr, player.primary_position)
+    from attribute_composites import talent_tier_at
+    return talent_tier_at(player, ovr)
 
 
 def _targets(game):
