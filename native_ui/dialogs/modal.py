@@ -24,9 +24,12 @@ All wrappers are pass-through (*args/**kwargs), so they accept any signature
 the underlying Qt static accepts.
 """
 import contextlib
+import logging
 import os
 
 from PySide6.QtWidgets import QDialog, QMessageBox
+
+_log = logging.getLogger(__name__)
 
 
 @contextlib.contextmanager

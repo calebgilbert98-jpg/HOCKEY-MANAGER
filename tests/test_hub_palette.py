@@ -119,7 +119,11 @@ def test_standings_own_row_ice_not_club_wash():
               for l in hub.panel_stand.findChildren(QLabel)]
     assert not any("rgba(0,40,104" in s for s in sheets)
     assert "#002868" not in hub.panel_stand._head.styleSheet()
-    assert any("#7fb0ff" in s for s in sheets)  # own row ice
+    # Own row in the look's accent, never the club's colour. The house
+    # accent is the ice blue #7fb0ff; a theme draws it in its own.
+    from native_ui import skin
+    assert any(skin.sheet("color: #7fb0ff;") in s for s in sheets)
+    assert "#002868" not in "".join(sheets)
 
 
 def test_hub_row_stat_never_wraps_name_elides():
