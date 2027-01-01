@@ -348,7 +348,7 @@ class ShortlistScreen(BaseScreen):
                       "value": max(0, _ovr(p) - 40), "max": 60,
                       "colour": accent,
                       "right": str(_ovr(p)),
-                      "pill": tier_label(_ovr(p)).upper(),
+                      "pill": tier_label(_ovr(p), p).upper(),
                       "pill_kind": ("gold" if _ovr(p) >= 85 else
                                     "good" if _ovr(p) >= 75 else
                                     "info" if _ovr(p) >= 65

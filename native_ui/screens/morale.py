@@ -1120,7 +1120,7 @@ class MoraleScreen(BaseScreen):
         layout = QVBoxLayout(inner)
         layout.setSpacing(8)
         head = QLabel("INJURIES")
-        head.setObjectName("section-header")
+        head.setObjectName("section-subheader")
         layout.addWidget(head)
         self._injuries_summary = QHBoxLayout()
         self._injuries_summary.setSpacing(6)

@@ -1400,7 +1400,7 @@ class DevelopmentOverviewView(ctk.CTkFrame):
             from attribute_composites import talent_tier_for_player as _ttfp3
             _prac_tier = _ttfp3(player)
         except Exception:
-            _prac_tier = "Decent"
+            _prac_tier = "?"
         basic_info = f"{player.primary_position.value} • Age {player.age} • {_prac_tier}"
         basic_label = ttk.Label(header_frame, text=basic_info, 
                                style='Content.TLabel', font=_sfont(self.app.FONT_FAMILY, 12))

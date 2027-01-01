@@ -136,11 +136,12 @@ def _belief_tier(player, team=None):
     try:
         from attribute_composites import talent_tier
         from scouting_profiles import belief_overall_fail_closed
-        return talent_tier(belief_overall_fail_closed(player, team=team))
+        return talent_tier(belief_overall_fail_closed(player, team=team),
+                           getattr(player, "primary_position", None))
     except Exception:
         _logger_tm.exception("belief tier lookup failed for %s",
                              getattr(player, "full_name", "?"))
-        return "Decent"
+        return "Junior"
 
 
 def _belief_tier_index(player, team=None):
@@ -1062,10 +1063,9 @@ def _is_headliner(player, team=None):
     good at 30 is not a headliner; Good never is, even young.
     """
     try:
-        tl = _belief_tier(player, team)
+        tidx = _belief_tier_index(player, team)
         age = getattr(player, "age", 99)
-        return tl in ("Generational", "Elite") or \
-            (tl == "Very good" and age <= HEADLINER_YOUNG_AGE)
+        return tidx <= 1 or (tidx == 2 and age <= HEADLINER_YOUNG_AGE)
     except Exception:
         return False
 

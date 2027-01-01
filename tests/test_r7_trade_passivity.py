@@ -191,6 +191,9 @@ def test_build_bid_proposes_minimal_retention():
     # the $2.1M salary need -- pass 2 deterministically fails, pass 3 fires.
     # The seller is compensated: bid must meet target + retention premium
     # (100 pts per $1M of annual retained hit = half the D46b dump rate).
+    # Fixture players roll random attributes, which price the trade.
+    random.seed(20261014)
+    _PID[0] = 0
     seller, piece = _seller_with_piece(salary=5_000_000)
     picks = {2027: [DraftPick(2027, 1, "TIGHT", "TIGHT"),
                     DraftPick(2027, 2, "TIGHT", "TIGHT")],

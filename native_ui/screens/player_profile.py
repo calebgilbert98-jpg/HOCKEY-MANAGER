@@ -11,6 +11,8 @@ bars). Other tabs pull real game data with defensive fallbacks.
 import hashlib
 import os
 
+import logging
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QTabWidget,
     QFrame, QGridLayout, QScrollArea, QTableWidget, QTableWidgetItem,
@@ -99,6 +101,9 @@ _GOALIE_PHYSICAL = [
     ("Durability", "durability"), ("Injury Proneness", "injury_proneness"),
     ("Aggression", "aggressiveness"),
 ]
+
+_log = logging.getLogger(__name__)
+
 
 def composites_visible(game=None):
     """Display-only composite gate (Caleb, 2026-12-31).
@@ -234,7 +239,7 @@ def _contract_type_label(p):
             elif _rs.is_rfa(p):
                 labels.append("RFA")
         except Exception:
-            pass
+            _log.warning("profile: part left out", exc_info=True)
         return " / ".join(labels)
     except Exception:
         return ""
@@ -589,7 +594,7 @@ class PlayerProfileScreen(BaseScreen):
         try:
             row.addWidget(pos_pill(p))
         except Exception:
-            pass
+            _log.warning("profile: part left out", exc_info=True)
         name = QLabel(str(safe_call(
             lambda: getattr(p, "full_name", "?"), "?",
             context="player_profile/person_row")))
@@ -696,13 +701,14 @@ class PlayerProfileScreen(BaseScreen):
             from scouting_profiles import belief_overall_fail_closed
             tier = safe_call(
                 lambda: talent_tier(belief_overall_fail_closed(
-                    p, team=self._user_team())),
+                    p, team=self._user_team()),
+                    getattr(p, "primary_position", None)),
                 context='player_profile/_build_header')
             if tier:
                 add_pill(str(tier),
                          safe_call(lambda: talent_tier_color(tier), TOKENS["muted"], context='player_profile/_build_header'))
         except Exception:
-            pass
+            _log.warning("profile: part left out", exc_info=True)
         try:
             import condition_ui as _cu
             cond = safe_call(lambda: _cu.get_condition(p), None, context='player_profile/_build_header')
@@ -713,7 +719,7 @@ class PlayerProfileScreen(BaseScreen):
             if inj:
                 add_pill(inj, TOKENS["danger"])
         except Exception:
-            pass
+            _log.warning("profile: part left out", exc_info=True)
         # PD-14: header form pill is the visible last-5 average,
         # not hidden mesh_form.
         from form_rating import form_average as _fa, form_band as _fb
@@ -864,7 +870,8 @@ class PlayerProfileScreen(BaseScreen):
         try:
             from attribute_composites import talent_tier
             if ovr:
-                tier = str(talent_tier(ovr) or "")
+                tier = talent_tier(
+                    ovr, getattr(p, "primary_position", None))
         except Exception:
             tier = ""
         role = arch or tier
@@ -953,7 +960,7 @@ class PlayerProfileScreen(BaseScreen):
                         f"{s.get('a', 0)} A  "
                         f"{int(s.get('g', 0) or 0) + int(s.get('a', 0) or 0)} PTS"))
         except Exception:
-            pass
+            _log.warning("profile: part left out", exc_info=True)
 
         # contract card (right half of the top band)
         rows = []

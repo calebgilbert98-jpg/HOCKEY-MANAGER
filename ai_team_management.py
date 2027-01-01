@@ -3617,8 +3617,8 @@ class AITeamManager:
                     continue
                 if getattr(fa, "id", None) in _live_bids:
                     continue  # open bid: BPA upgrade must not preempt
-                if _market_first(_perceived(fa), current_date):
-                    continue  # Jul 1-14: bid for him like everyone else
+                if _market_first(_perceived(fa), current_date, player=fa):
+                    continue  # still taking bids
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(fa):
                     continue
@@ -3654,7 +3654,7 @@ class AITeamManager:
                 # worst_salary - $1.225M per upgrade.
                 try:
                     fa_salary = _ask(fa)
-                    if _market_first(fa_ovr, current_date, fa_salary):
+                    if _market_first(fa_ovr, current_date, fa_salary, fa):
                         continue
                     from salary_cap_system import (
                         cap_headroom as _hr, player_aav as _aav,
@@ -3771,7 +3771,7 @@ class AITeamManager:
                                 or getattr(_p, "is_injured", False) \
                                 or getattr(_p, "id", None) in _live_bids:
                             continue
-                        if _market_first(_perc(_p), current_date):
+                        if _market_first(_perc(_p), current_date, player=_p):
                             continue
                         _fa_best = max(_fa_best, _perc(_p))
                     except Exception:
@@ -3809,8 +3809,9 @@ class AITeamManager:
                     continue
                 if getattr(p, "id", None) in _live_bids:
                     continue  # open bid: depth signing must not preempt
-                if _rl is not None and _market_first(_perc(p), current_date):
-                    continue  # Jul 1-14: bid for him like everyone else
+                if _rl is not None and _market_first(_perc(p), current_date,
+                                                     player=p):
+                    continue  # still taking bids
                 from draft_generator import player_locked_by_draft as _locked
                 if _locked(p):
                     continue
@@ -3840,7 +3841,7 @@ class AITeamManager:
                              850_000)
             except Exception:
                 salary = 850_000
-            if _market_first(0, current_date, salary):
+            if _market_first(0, current_date, salary, p):
                 continue
             # Don't exceed the cap (gate headroom: buried/dead spent,
             # LTIR relief honored).

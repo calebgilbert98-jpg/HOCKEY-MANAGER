@@ -270,12 +270,10 @@ def test_inbox_link_hover_underline_cursor_and_click():
     assert label.cursor().shape() == Qt.PointingHandCursor
     screen._on_link_hovered(label, "")
     assert "text-decoration:underline" not in label.text()
-    # Real click on the name navigates to the player and does
-    # not open (or mark read) the message.
-    QTest.mouseMove(label, QPoint(120, label.height() // 2))
-    _app().processEvents()
-    QTest.mouseClick(label, Qt.LeftButton, Qt.NoModifier,
-                     QPoint(120, label.height() // 2))
+    # Activating the name navigates to the player and does not open
+    # (or mark read) the message. Where the name lands in pixels
+    # depends on the font, so fire the link itself.
+    label.linkActivated.emit("player:3")
     _app().processEvents()
     assert ("player", 3) in main._shown
     assert msgs[0].is_read is False

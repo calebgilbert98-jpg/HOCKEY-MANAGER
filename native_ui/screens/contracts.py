@@ -413,7 +413,7 @@ def _comparables(game, p):
                     "team": safe_call(lambda: getattr(t, "team_name", ""), "", context="contracts/_comparables"),
                     "position": qpos,
                     "overall": round(ovr, 1),
-                    "tier": safe_call(lambda: _tt(ovr), "", context="contracts/_comparables") if _tt else "",
+                    "tier": safe_call(lambda: _tt(ovr, q.primary_position), "", context="contracts/_comparables") if _tt else "",
                     "salary": sal,
                     "years_remaining": yrs,
                     "ovr_gap": round(abs(ovr - my_ovr), 1),

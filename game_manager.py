@@ -17717,16 +17717,16 @@ def _tier_label(player):
         from attribute_composites import talent_tier_for_player
         return talent_tier_for_player(player)
     except Exception:
-        return "Decent"
+        return "?"
 
 
 def _tier_sort_value(val):
     """Sort key for a tier cell: tier order (Generational first), with a
     numeric fallback for anything that isn't a tier label."""
     try:
-        from attribute_composites import TALENT_TIERS, tier_index
+        from attribute_composites import is_talent_tier, tier_index
         _tv = str(val).strip().removesuffix(' \u2b50').strip()
-        if any(_tv == _name for _name, _lo, _hi in TALENT_TIERS):
+        if is_talent_tier(_tv):
             return (0, tier_index(_tv))
     except Exception:
         _log.debug("suppressed exception", exc_info=True)

@@ -30,7 +30,7 @@ def _tier_label(player):
         from attribute_composites import talent_tier_for_player
         return talent_tier_for_player(player)
     except Exception:
-        return "Decent"
+        return "?"
 
 def quotas_for_rounds(rounds):
     """F/D/G roster quotas for a fantasy draft of `rounds` rounds.

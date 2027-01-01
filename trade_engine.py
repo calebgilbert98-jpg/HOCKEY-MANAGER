@@ -1991,21 +1991,13 @@ def asset_label(asset) -> str:
         except Exception:
             _proj = 0
         if _proj:
-            try:
-                from attribute_composites import talent_tier as _tier_fn2
-                _ptier = _tier_fn2(_proj)
-            except Exception:
-                _ptier = "Decent"
-            label += f" [proj. {_ptier}]"
+            # projected_overall is the draft slot, not a rating.
+            label += f" [proj. #{_proj}]"
         return label
     # Talent tier (Muck's directive 2026-10-01: the numeric overall is
     # never shown to the user -- this label appears in AI dialogue and
     # trade summaries).
-    try:
-        from attribute_composites import talent_tier_for_player as _ttfp4
-        _atier = _ttfp4(asset)
-    except Exception:
-        _atier = "Decent"
+    _atier = tier_label(asset)
     try:
         label = f"{asset.full_name} ({asset.primary_position.value}, {_atier})"
     except Exception:
@@ -2364,50 +2356,16 @@ class AIResponse:
 # ---------------------------------------------------------------------------
 
 def tier_label(player) -> str:
-    """Talent-tier label for a player ("Generational"/"Elite"/"Very good"/
-    "Good"/"Decent").
-
-    Cross-stream shim for the talent-tiers branch: prefers
-    attribute_composites.talent_tier_for_player() when available; until that
-    branch merges, mirrors its TALENT_TIERS thresholds exactly
-    (Generational 88+, Elite 84-87, Very good 80-83, Good 76-79, Decent <76;
-    RE-ANCHOR 2026-12-24 post-deflation, -4 with attribute_composites).
-    Never raises.
-    """
-    try:
-        from attribute_composites import talent_tier_for_player as _ttfp
-        return _ttfp(player)
-    except Exception:
-        pass
-    try:
-        ovr = int(player.overall_rating())
-    except Exception:
-        return "Decent"
-    if ovr >= 88:
-        return "Generational"
-    if ovr >= 84:
-        return "Elite"
-    if ovr >= 80:
-        return "Very good"
-    if ovr >= 76:
-        return "Good"
-    return "Decent"
+    """Talent-tier label for a player (attribute_composites table)."""
+    from attribute_composites import talent_tier_for_player
+    return talent_tier_for_player(player)
 
 
 def tier_index_of(player) -> int:
-    """Ordinal of the player's talent tier (0 = Generational .. 4 = Decent).
+    """AI ordinal of the player's talent tier (0 = best)."""
+    from attribute_composites import tier_index
+    return tier_index(tier_label(player))
 
-    Prefers attribute_composites.tier_index() once the talent-tiers branch
-    merges; mirrors its ordering until then. Never raises.
-    """
-    try:
-        from attribute_composites import tier_index as _ti
-        from attribute_composites import talent_tier_for_player as _ttfp
-        return int(_ti(_ttfp(player)))
-    except Exception:
-        pass
-    return {"Generational": 0, "Elite": 1, "Very good": 2,
-            "Good": 3}.get(tier_label(player), 4)
 
 
 #: franchise_score at/above this: the franchise tier -- untouchable
@@ -3917,7 +3875,7 @@ def clause_demand_score(player, team=None, league=None):
         _p_tidx = 4
     age = getattr(player, "age", 27)
     # Tier-based star bands (was 85/80/75 raw): a player knows his own
-    # standing coarsely -- Generational/Elite/Very good, Good, Decent.
+    # standing coarsely: 80 and up, 76-79, the rest.
     if _p_tidx <= 2:
         score += 0.45
     elif _p_tidx == 3:

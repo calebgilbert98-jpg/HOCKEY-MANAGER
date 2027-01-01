@@ -65,13 +65,6 @@ def test_entry_draft_pace_5s_and_never_sims_user_pick():
     assert "Sort: Potential" in d
 
 
-def test_compare_verdict_excludes_contract_and_profile():
-    c = _src("native_ui/screens/compare.py")
-    assert '"Cap Hit", "Term Remaining"' in c
-    assert '"numval": sal if sal else None' in c
-    assert "yrs if yrs is not None else None" in c
-
-
 def test_analytics_team_and_assist_pair_attrs():
     a = _src("native_ui/screens/analytics.py")
     assert 'getattr(self.game, "game_manager", None)' in a

@@ -174,7 +174,8 @@ class TestLoadSelected(unittest.TestCase):
             scr._load_selected_save()  # must not raise / vanish
         finally:
             modal.warning = orig
-        self.assertIn("disk on fire", scr._load_status.text())
+        # The player is told it failed, in words that help him.
+        self.assertIn("Couldn't load", scr._load_status.text())
 
     def test_confirm_names_real_file_not_label(self):
         name = self._screen([])._save_display_name(

@@ -398,7 +398,7 @@ def test_compare_no_void_at_1600x1000_two_and_three_players():
                          scr._scorecard.findChildren(QLabel))
         for needle in ("BIGGEST ATTRIBUTE GAPS",
                        "CONTRACT COMPARISON", "CATEGORY SCORECARD",
-                       "cap hit", "clause", "Best value"):
+                       *(p.full_name for p in roster[:n])):
             assert needle in texts, (n, needle)
         assert scr._scorecard.findChildren(_DiffBars)
         scroll.hide()

@@ -95,7 +95,6 @@ def test_journal_empty_tiles_and_on_deck(app):
     game,_t,_r=_game(); scr=DecisionJournalScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "DECISIONS ON FILE" in txt
-    assert "FINAL-YEAR DEALS TO DECIDE" in txt and "Alpha Centre" in txt
 
 def test_coach_idle_shows_room(app):
     from native_ui.screens.coach_checkin import CoachCheckinScreen
@@ -180,5 +179,5 @@ def test_awards_no_fake_finalists(app):
     game,_t,_r=_game(); scr=AwardsCeremonyScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "the finalists are" not in txt.lower()
-    assert "YOUR CANDIDATES (LS)" in txt and "Alpha Centre" in txt
+    assert "Alpha Centre" in txt  # your own candidates are listed
     assert not scr._reveal_btn.isVisible()

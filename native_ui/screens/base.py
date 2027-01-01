@@ -748,17 +748,11 @@ def ovr_pill(ovr):
     return "#7f1d1d", "#fecaca"
 
 
-def tier_label(ovr):
-    try:
-        o = int(ovr or 0)
-    except (TypeError, ValueError):
-        return "?"
-    for floor, label in ((90, "Elite"), (85, "Top"), (80, "1st"),
-                         (75, "2nd"), (70, "3rd"), (65, "4th"),
-                         (60, "Depth")):
-        if o >= floor:
-            return label
-    return "Minors"
+def tier_label(ovr, player=None):
+    """Tier wording for a rating: the same scale as the profile, the
+    trade screens and the AI (attribute_composites.talent_tier)."""
+    from attribute_composites import talent_tier
+    return talent_tier(ovr, getattr(player, "primary_position", None))
 
 
 def initials(name):
@@ -1000,7 +994,7 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
     row.addWidget(name_lab, 1)
     ovr = _ovr(player)
     bg, fg = ovr_pill(ovr)
-    row.addWidget(pill_label(f"{ovr} {tier_label(ovr)}", bg, fg,
+    row.addWidget(pill_label(f"{ovr} {tier_label(ovr, player)}", bg, fg,
                              "Overall / tier"))
     if show_pot:
         text, _sort, tip = pot_text(player, team=team)

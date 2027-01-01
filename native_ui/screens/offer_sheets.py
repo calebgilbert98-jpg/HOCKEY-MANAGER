@@ -104,12 +104,9 @@ def _rfa_mod():
         return None
 
 
-def _tier_label(ovr):
-    try:
-        from attribute_composites import talent_tier
-        return talent_tier(int(ovr))
-    except Exception:
-        return "Decent"
+def _tier_label(ovr, player):
+    from attribute_composites import talent_tier
+    return talent_tier(ovr, player.primary_position)
 
 
 def _targets(game):
@@ -643,7 +640,7 @@ class OfferSheetsScreen(BaseScreen):
                 chips=[(_pos_str(player), "info"),
                        (f"AGE {safe_call(lambda: int(getattr(player, 'age', 0) or 0), 0, context='offer_sheets/detail_card')}",
                         "neutral"),
-                       (_tier_label(ovr).upper(),
+                       (_tier_label(ovr, player).upper(),
                         "gold" if ovr >= 85 else "good" if ovr >= 75
                         else "info"),
                        (f"EST {_fmt_money(market)}/YR", "warn")]))
@@ -709,7 +706,7 @@ class OfferSheetsScreen(BaseScreen):
             tname = safe_call(lambda: getattr(team, "team_name", "?"), "?", context='offer_sheets/_load_targets')
             text = (f"{_player_name(p)} — {_pos_str(p)}, age "
                     f"{safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='offer_sheets/_load_targets')}, "
-                    f"{tname}, {_tier_label(_player_ovr(p))}\n"
+                    f"{tname}, {_tier_label(_player_ovr(p), p)}\n"
                     f"Est. value {_fmt_money(market)}/yr")
             item = QListWidgetItem(text)
             item.setData(Qt.UserRole, _pid(p))
@@ -783,7 +780,7 @@ class OfferSheetsScreen(BaseScreen):
         self._detail_lbl.setText(
             f"{_player_name(player)} — {_pos_str(player)}, age "
             f"{safe_call(lambda: int(getattr(player, 'age', 0) or 0), 0, context='offer_sheets/_on_select')}, "
-            f"{_tier_label(_player_ovr(player))}\n"
+            f"{_tier_label(_player_ovr(player), player)}\n"
             f"Rights held by: {tname}\n"
             f"Engine's market read: {_fmt_money(market)}/yr")
         # Start the AAV at his market read (desktop behavior).

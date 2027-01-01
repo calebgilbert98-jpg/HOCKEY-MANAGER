@@ -5966,7 +5966,7 @@ def volatility_trade_discount(player: Any, perceived_ovr=None) -> float:
             _t = _tix_v(_tt_v(float(perceived_ovr)))
         except Exception:
             _t = 4
-        star = max(0.0, min(1.0, 1.0 - _t / 4.0))
+        star = max(0.0, 1.0 - _t / 4.0)
         discount = (c / 100.0) * 0.25 * (1.15 - star)
         return round(max(0.70, 1 - discount), 3)
     except Exception:

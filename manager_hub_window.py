@@ -547,7 +547,7 @@ class ManagerHubView(ctk.CTkFrame):
                     from attribute_composites import talent_tier as _tt
                     _ptier = _tt(_ovr(p))
                 except Exception:
-                    _ptier = "Decent"
+                    _ptier = "?"
                 # EHM/FM24: right-click a name -> player menu. Tag the
                 # name span (line starts with "• ").
                 try:

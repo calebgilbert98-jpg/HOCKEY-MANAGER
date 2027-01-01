@@ -17,6 +17,18 @@ def test_window_reserves_good_and_expensive_free_agents():
     assert not rules.market_first_blocks(82, date(2027, 1, 5))
 
 
+def test_good_free_agents_decide_across_the_rest_of_the_summer():
+    kids = [P(PP.CENTER, 80, 5_000_000) for _ in range(200)]
+    days = [rules.decision_day(k, JUL1) for k in kids]
+    assert min(days) >= date(2027, 7, 15) and max(days) <= date(2027, 8, 31)
+    assert max(days.count(d) for d in set(days)) < 20  # no single rush
+    k, d = kids[0], days[0]
+    assert rules.market_first_blocks(80, d, player=k) is False
+    assert rules.market_first_blocks(80, JUL1, player=k)
+    assert not rules.market_first_blocks(80, date(2027, 9, 1), player=k)
+    assert not rules.market_first_blocks(60, JUL1, player=k)
+
+
 def test_emergency_signing_waits_for_the_bidding_in_the_window():
     for day, signs in ((JUL1, False), (JUL20, True)):
         ai, fas = short_team(), fa_pool()
@@ -98,3 +110,27 @@ def test_prospect_world_never_uses_salted_hash():
     calls = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call)
              and getattr(n.func, "id", "") == "hash"]
     assert not calls, calls
+
+
+def test_signed_20_year_old_turns_pro_at_ahl_level(monkeypatch):
+    """The AHL door used the NHL call-up bar, so 62-67 rated 20-year-olds
+    stayed in junior or Europe."""
+    import pipeline_live as pl
+    moved = []
+    states = {}
+    monkeypatch.setattr(pl, "player_state", lambda p, s: states[p.id])
+    monkeypatch.setattr(pl, "_signed", lambda p: True)
+    monkeypatch.setattr(pl, "validate_assignment", lambda p, r: (True, ""))
+    monkeypatch.setattr(pl, "_readiness", lambda p, st: 0.0)
+    monkeypatch.setattr(
+        pl, "assign_player",
+        lambda lg, t, p, route, *a, **k: (moved.append(p.full_name) or False, ""))
+    kids = [P(PP.CENTER, 63, age=20, name="Ready"),
+            P(PP.CENTER, 52, age=20, name="Raw"),
+            P(PP.CENTER, 63, age=19, name="Teen")]
+    for k in kids:
+        states[k.id] = {"route": "juniors"}
+    club = team("AI Club", [P(PP.GOALIE, 80)], prospects=kids)
+    pl._ai_weekly_team(None, club, date(2027, 10, 9),
+                       {"metrics": {}}, None, {"moves": []})
+    assert moved == ["Ready"]

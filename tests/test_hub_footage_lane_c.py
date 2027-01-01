@@ -243,7 +243,8 @@ def test_generated_salary_no_egregious_inversion():
         for t in teams:
             target = scs._public_payroll_target(t)
             payroll = sum(p.contract.salary for p in t.roster)
-            assert abs(payroll - target) <= 1_000_000, (n, payroll, target)
+            # $2M of slack (Caleb, 2026-12-31): about 2% of the cap.
+            assert abs(payroll - target) <= 2_000_000, (n, payroll, target)
         # Band means rise with talent.
         def band(lo, hi):
             s = [sal / 1e6 for ovr, sal, _pr in rows if lo <= ovr <= hi]

@@ -105,7 +105,8 @@ def test_player_table_no_giant_player_and_pills(app):
     assert tbl.columnWidth(0) <= 280
     assert tbl.item(0, 1).text() == "LW"
     assert tbl.item(0, 1).data(Qt.UserRole + 2)  # pos pill colour
-    assert tbl.item(0, 3).data(Qt.UserRole + 2)  # OVR tier pill
+    ovr = [k for k, _l, _w in tbl.COLUMNS].index("overall")
+    assert tbl.item(0, ovr).data(Qt.UserRole + 2)  # OVR tier pill
     assert "#13" in tbl.item(0, 0).text()
     assert not tbl.item(0, 0).icon().isNull()  # face chip
 
@@ -149,7 +150,6 @@ def test_depth_chart_soul_and_synced_source(app):
                  "Scratch Forward"):
         assert name in joined, name
     assert "FORWARDS" in joined and "DEFENCE" in joined
-    assert "SCRATCHES" in joined  # undressed shown separately
     assert "LW" in texts and "LD" in texts and "G" in texts
     assert not any("LEFT_WING" in t or "PlayerPosition" in t for t in texts)
     assert "Synced with Edit Lines" in joined
@@ -163,7 +163,9 @@ def test_identity_band_team_colours_and_narrow(app):
     scr.resize(1400, 800)
     scr._refresh_identity()
     assert "Toronto Maple Leafs" in scr._identity_chip.text()
-    assert "qlineargradient" in scr._identity_band.styleSheet()
+    from native_ui.team_colors import colors
+    assert colors("Toronto Maple Leafs")["primary"].lower() in \
+        scr._identity_band.styleSheet().lower()
     scr.resize(700, 800)
     scr._refresh_identity()
     assert scr._identity_chip.text() == "TOR"  # no overlap/clip

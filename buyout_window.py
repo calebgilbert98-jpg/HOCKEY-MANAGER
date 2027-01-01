@@ -448,7 +448,7 @@ def _queue_user_buyout_message(league, team, app, season_year):
                 from attribute_composites import talent_tier as _tier_fn3
                 _btier = _tier_fn3(cd['overall'])
             except Exception:
-                _btier = "Decent"
+                _btier = "?"
             lines.append(
                 f"• {cd['name']} (age {cd['age']}, {_btier}): "
                 f"{_money(cd['cap_hit'])}/yr × {cd['years_left']} left — "

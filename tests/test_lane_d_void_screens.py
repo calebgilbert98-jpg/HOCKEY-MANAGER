@@ -150,7 +150,7 @@ def test_fantasy_idle_and_pending_fill(app):
     game.pending_fantasy_draft = True
     scr._idle_sig = None
     scr.refresh()
-    assert "Fantasy draft pending" in _texts(scr)
+    assert "DRAFT PENDING" in _texts(scr).upper()
     assert scr._btn_begin.isVisible()
 
 

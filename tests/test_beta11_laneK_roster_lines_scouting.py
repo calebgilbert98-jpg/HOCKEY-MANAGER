@@ -113,7 +113,9 @@ def test_morale_word_and_toi_projection_labelled():
     assert morale_word(50) == "Content"
     p = make_player()
     toi, actual = toi_display(p, "C1")
-    assert toi == "19:30" and actual is False  # projection, preseason
+    # Preseason shows a labelled projection, more for the top line.
+    assert re.fullmatch(r"\d\d:\d\d", toi) and actual is False
+    assert toi > toi_display(p, "C4")[0]
     p.games_played = 10
     p.avg_toi = "21:04"
     toi, actual = toi_display(p, "C1")

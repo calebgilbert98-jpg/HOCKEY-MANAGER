@@ -19,7 +19,7 @@ from PySide6.QtCore import Qt, QSize, QRectF, QPoint
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient,
                            QPainter, QPen, QPixmap)
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, tier_label
 from .fog_display import (archetype_label, morale_tip, morale_word,
                           pot_band, slot_label)
 from ..widgets.player_table import PlayerTable
@@ -87,28 +87,6 @@ def _player_ovr(p):
     except Exception:
         pass
     return 0
-
-
-def _tier_label(ovr):
-    try:
-        o = int(ovr or 0)
-    except Exception:
-        return "?"
-    if o >= 90:
-        return "Elite"
-    if o >= 85:
-        return "Top"
-    if o >= 80:
-        return "1st"
-    if o >= 75:
-        return "2nd"
-    if o >= 70:
-        return "3rd"
-    if o >= 65:
-        return "4th"
-    if o >= 60:
-        return "Depth"
-    return "Minors"
 
 
 def _health_badges(p):
@@ -580,7 +558,7 @@ class RosterTable(PlayerTable):
         ("jersey", "#", 44), ("name", "PLAYER", 218),
         ("pos", "POS", 50), ("archetype", "ARCHETYPE", 158),
         ("age", "AGE", 42), ("ovr", "OVR", 52),
-        ("tier", "TIER", 58), ("pot", "POT", 96), ("role", "ROLE", 128),
+        ("tier", "TIER", 96), ("pot", "POT", 96), ("role", "ROLE", 128),
         ("salary", "CAP HIT", 92), ("yrs", "YRS", 42), ("gp", "GP", 62),
         ("goals", "G/W", 62), ("assists", "A/L", 62),
         ("pts", "PTS/SV%", 84),
@@ -591,7 +569,7 @@ class RosterTable(PlayerTable):
     _FLEX = {"name": (188, 238), "archetype": (138, 190),
              "role": (96, 160), "pot": (84, 118),
              "morale": (92, 134), "health": (92, 134),
-             "salary": (80, 108), "tier": (54, 76), "form": (64, 88),
+             "salary": (80, 108), "tier": (92, 108), "form": (64, 88),
              "jersey": (40, 52), "pos": (48, 62), "ovr": (48, 62)}
     _LS_KEYS = ("gp", "goals", "assists", "pts", "plusminus")
 
@@ -849,7 +827,7 @@ class RosterTable(PlayerTable):
             "name": name, "pos": pos, "archetype": archetype_label(p),
             "age": str(safe_call(lambda: getattr(p, "age", "?"), "?",
                                  context="roster/get_age")),
-            "ovr": str(ovr), "tier": _tier_label(ovr), "pot": pot_text,
+            "ovr": str(ovr), "tier": tier_label(ovr, p), "pot": pot_text,
             "role": self.role_map.get(str(getattr(p, "id", "")), "—"),
             "salary": _fmt_money(sal),
             "yrs": str(_contract_years(p)) if c is not None else "--",
@@ -906,7 +884,7 @@ class RosterTable(PlayerTable):
                 bg, fg = _ovr_pill(ovr)
                 item.setData(Qt.UserRole + 2, bg)
                 item.setData(Qt.UserRole + 3, fg)
-                item.setToolTip(f"{ovr} OVR · {_tier_label(ovr)}")
+                item.setToolTip(f"{ovr} OVR · {tier_label(ovr, p)}")
                 item.setTextAlignment(Qt.AlignCenter)
             elif key == "pot":
                 item.setToolTip(pot_tip)

@@ -105,7 +105,8 @@ def _grade_index(grade: str) -> int:
 #: center and compresses only within-tier variance -- the tier philosophy.
 #: Decent->C (a 74 guts as C, exactly as before), Good->B, Very good->A-,
 #: Elite->A, Generational->A+.
-_GUT_GRADE_BY_TIER_INDEX = {0: 11, 1: 10, 2: 9, 3: 7, 4: 4}
+_GUT_GRADE_BY_TIER_INDEX = {
+    0: 11, 1: 10, 2: 9, 3: 7, 4: 5, 5: 4, 6: 3, 7: 2, 8: 1, 9: 0}
 
 
 def _gut_grade_index(player, team=None) -> int:
