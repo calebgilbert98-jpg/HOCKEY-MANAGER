@@ -16247,6 +16247,21 @@ NHL League Office""",
         except Exception:
             return None
 
+    def _feed_momentum(self, side, team):
+        """A quick game feeds the same form tracker as a full-sim one."""
+        from mesh_system import record_performance
+        for row in side.stats.values():
+            note = record_performance(row["player"], row["goals"],
+                                      row["assists"], team=team)
+            if note and team is self.user_team:
+                self.news_log.append(
+                    {'date': self.current_date, 'story': note})
+        line = side.goalie_line
+        if line["player"] is not None:
+            record_performance(line["player"], 0, 0, team=team,
+                               saves=line["saves"],
+                               shots_against=line["shots_against"])
+
     def _apply_bulk_event_result(self, result, home_team, away_team,
                                  preseason=False):
         """Apply bulk_event_model derived aggregates (ONE TRUTH).
@@ -16343,17 +16358,7 @@ NHL League Office""",
                     _spm(_row["player"])
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
-            # Momentum: the same form tracker full-sim games feed.
-            from mesh_system import record_performance as _form
-            for _row in _side.stats.values():
-                _note = _form(_row["player"], _row["goals"],
-                              _row["assists"], team=_team)
-                if _note and _team is self.user_team:
-                    self.news_log.append(
-                        {'date': self.current_date, 'story': _note})
-            if _goalie is not None:
-                _form(_goalie, 0, 0, team=_team, saves=_gl["saves"],
-                      shots_against=_gl["shots_against"])
+            self._feed_momentum(_side, _team)
         self._last_lightweight_team_stats = _pp
         try:
             _stash = getattr(self, "_lightweight_stats_by_game", None)

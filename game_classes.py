@@ -5267,18 +5267,17 @@ class Team:
                      and (getattr(s, "assignment", "nhl") or "nhl")
                      == assignment), None)
 
-    @property
-    def head_coach(self) -> Optional[Staff]:
-        """The NHL head coach, read from the staff list.
-
-        About twenty systems read ``team.head_coach`` (monthly
-        development, morale, parity, media), but only a hire or a firing
-        ever set it, so most clubs looked as if nobody coached them."""
+    def _read_head_coach(self) -> Optional[Staff]:
         return self.bench_boss() or self.__dict__.get("_head_coach")
 
-    @head_coach.setter
-    def head_coach(self, coach: Optional[Staff]) -> None:
+    def _set_head_coach(self, coach: Optional[Staff]) -> None:
         self.__dict__["_head_coach"] = coach
+
+    # The NHL head coach, read from the staff list. About twenty systems
+    # read ``team.head_coach`` (monthly development, morale, parity, media),
+    # but only a hire or a firing ever set it, so most clubs looked as if
+    # nobody coached them.
+    head_coach = property(_read_head_coach, _set_head_coach)
 
     def get_staff_by_role(self, role: StaffRole) -> List[Staff]:
         """Get all staff members with a specific role"""
