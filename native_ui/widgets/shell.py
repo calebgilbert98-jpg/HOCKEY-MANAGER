@@ -9,7 +9,7 @@ import re
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSettings, Qt
 from PySide6.QtGui import QFont, QPainter
-from PySide6.QtWidgets import (QFrame, QLabel, QLineEdit, QListWidget,
+from PySide6.QtWidgets import (QFrame, QLabel, QLineEdit, QListWidget, QSizePolicy,
                                QListWidgetItem, QPushButton, QScrollArea,
                                QToolButton, QVBoxLayout, QWidget)
 
@@ -229,7 +229,13 @@ class SideBar(QWidget):
             while layout.count():
                 layout.takeAt(0).widget().deleteLater()
             for action in actions:
-                link = QPushButton(action.text())
+                # "Analytics (Player + Team)": the aside goes in the tip,
+                # and no name may push the sidebar's contents wider.
+                name = action.text()
+                link = QPushButton(name.split(" (")[0])
+                link._name = name
+                link.setMinimumWidth(0)
+                link.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 link.setObjectName("rail-link")
                 link.setCheckable(True)
                 link.setCursor(Qt.PointingHandCursor)
@@ -242,7 +248,8 @@ class SideBar(QWidget):
         for link in self._links.get(section, ()):
             link.setChecked(link._action.data() == self._screen)
             link.setEnabled(link._action.isEnabled())
-            link.setToolTip(link._action.statusTip())
+            link.setToolTip(link._action.statusTip() or (
+                link._name if link._name != link.text() else ""))
 
     def _show_lists(self):
         for section, pages in self._lists.items():

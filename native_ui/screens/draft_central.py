@@ -369,7 +369,7 @@ class DraftCentralScreen(BaseScreen):
                 self._render_preview()
         self._cols.setVisible(active)
         self._kicker.setText("Puck dynasty · event day" if active
-                             else "PUCK DYNASTY · DRAFT PREVIEW")
+                             else "Draft preview")
         self._btn_trade.setEnabled(active)
         self._btn_trade.setToolTip(
             "Open the Trade Center to shop this pick" if active else
@@ -387,7 +387,7 @@ class DraftCentralScreen(BaseScreen):
                 self._timer.start()
         else:
             self._tagline.setText(
-                "DRAFT PREVIEW — needs, holes and the class to scout "
+                "Draft preview — needs, holes and the class to scout "
                 "until June 23-25.")
             self._timer.stop()
 

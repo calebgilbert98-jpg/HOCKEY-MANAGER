@@ -496,13 +496,19 @@ def _declarations(text, key):
 # A coloured bar on every card made every page look like a list of
 # warnings. Only looks with colourful badges keep them on plain panels
 # and tiles; a red, amber or green edge says something and stays.
-_CARD = re.compile(r"#(?:panel|tile)\b[^{}]*\{[^}]*\}")
+_CARD = re.compile(r"#(?:panel|tile|draft-people-row|draft-light-row|draft-hero-card"
+                   r"|draft-grid-card|line-unit|rail-row)\b[^{}]*\{[^}]*\}")
 _EDGE = re.compile(
     r"border-(?:top|left):\s*[3-9]px solid\s*(#[0-9a-fA-F]{6})\s*;")
 
 
+_CLUB = re.compile(r"people|#draft-|#line-unit|#rail-row")
+
+
 def _plain_edges(text):
     def keep_signals(m):
+        if _CLUB.search(m.group(0)):
+            return ""       # a club's colour, whatever shade it is
         from native_ui.theme import TOKENS
         signals = {TOKENS[t].lower() for t in (
             "danger", "danger2", "warn", "warn2", "gold", "good")}

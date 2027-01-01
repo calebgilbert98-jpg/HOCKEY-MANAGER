@@ -518,11 +518,16 @@ QTextEdit, QTextBrowser {
 QListWidget::item { padding: 4px 8px; border-bottom: 1px solid #141e33; }
 QListWidget::item:hover { background: #162032; }
 QGroupBox {
-    border: 1px solid #1e2a44; border-radius: 6px;
-    margin-top: 10px; padding: 8px 6px 6px 6px;
-    font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #8b95ab;
+    background: #0d1320; border: 1px solid #1e2a44; border-radius: 6px;
+    margin-top: 0px; padding: 28px 6px 6px 6px;
+    font-size: 13px; font-weight: 800; color: #e8edf5;
 }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
+QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left;
+    left: 10px; top: 8px; padding: 0; }
+QGroupBox[untitled="true"] { padding-top: 6px; }
+/* A plain holder inside a card shows the card, not a strip of page. */
+QGroupBox .QWidget, QFrame#panel .QWidget, QFrame#tile .QWidget,
+QCheckBox, QRadioButton, QSlider { background: transparent; }
 QProgressBar { background: #141e33; border: none; border-radius: 3px; height: 6px; }
 QProgressBar::chunk { background: #f1f5f9; border-radius: 3px; } /* white ok-ramp default: unstyled bars never read light blue */
 QCheckBox, QRadioButton { spacing: 6px; color: #c7d0e0; }

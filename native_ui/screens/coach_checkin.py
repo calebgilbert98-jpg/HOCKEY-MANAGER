@@ -482,6 +482,11 @@ class CoachCheckinScreen(BaseScreen):
     # ------------------------------------------------------------------
     # layout
     # ------------------------------------------------------------------
+    def _fit_transcript(self):
+        said = bool(self._transcript.toPlainText())
+        self._transcript.setVisible(said)
+        self._gap.setVisible(not said)
+
     def _build_body(self):
         self._empty = QLabel("")
         self._empty.setAlignment(Qt.AlignCenter)
@@ -508,7 +513,9 @@ class CoachCheckinScreen(BaseScreen):
 
         self._transcript = QTextEdit()
         self._transcript.setReadOnly(True)
-        self._transcript.setMinimumHeight(280)
+        # Nothing said yet: no empty box, the first question stands on top.
+        self._transcript.textChanged.connect(self._fit_transcript)
+        self._transcript.hide()
         cl.addWidget(self._transcript, 1)
 
         self._beat_box = QWidget()
@@ -534,6 +541,8 @@ class CoachCheckinScreen(BaseScreen):
         self._result.setWordWrap(True)
         self._result.hide()
         cl.addWidget(self._result)
+        self._gap = QWidget()
+        cl.addWidget(self._gap, 1)
 
         # -- sidebar --
         side = QFrame()

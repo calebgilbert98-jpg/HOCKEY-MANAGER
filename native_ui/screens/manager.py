@@ -1022,13 +1022,13 @@ class ManagerScreen(BaseScreen):
              f"{d['high_danger_count']} "
              f"({d['high_danger_share']:.0%})"),
             ("Controlled entries",
-             f"{d['controlled_entries_pct']:.0%} "
+             f"{d['controlled_entries_pct'] or 0:.0f}% "
              f"({d['entries_total']})"),
         ]
         hs = d.get("hot_shooter")
         if hs:
             cards.append(("Hot shooter",
-                          f"{hs.get('name', '?')} "
+                          f"{hs.get('shooter') or '—'} "
                           f"({hs.get('xg', 0):.2f} xG)"))
         mom = d.get("momentum")
         if mom:

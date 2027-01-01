@@ -14,6 +14,9 @@ America/Halifax time.
 - Search (Ctrl+K) opens any page, club or player from a few letters.
 - Home leads with the next game: both crests, records, the last five results and each club's leading scorer. Faces and club marks stand beside leaders, prospects, injuries, the schedule and recent scores. A taller window shows a second row of widgets, and all of them still move, resize and paint.
 - Roster: fewer columns to start with and a Columns button to choose your own. Playing styles are words, not badges.
+- Analytics: the shot map is drawn on a real NHL rink, to scale, and every shot shows; those from one spot used to hide each other. The shot chart uses the same rink.
+- Every other page follows the Roster's style: faces and club marks, plain rows, slim bars, and ordinary words in place of capitals and emoji. Fewer pages need sideways scrolling.
+- Stories about overtime wins and goalie steals give the winner's score first.
 - Trades opens on completed trades while trading is shut and says when it opens again.
 - Calmer pages: headings in ordinary letters, fewer boxes and coloured edges, one colour for what can be pressed. One set of icons replaces emoji in the menus.
 - The news ticker glides instead of jumping a letter at a time. It stops under the mouse.

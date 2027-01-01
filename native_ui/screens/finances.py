@@ -644,8 +644,8 @@ class FinancesScreen(BaseScreen):
         dead = safe_call(lambda: int(bd.get("dead_cap", 0) or 0), 0, context="finances/get_dead_cap")
         status = _cap_status(bd)
         status_txt = {
-            "over": "OVER THE CAP", "summer": "SUMMER OVERAGE (LEGAL TO OCT 1)", "under_floor": "UNDER THE CAP FLOOR",
-            "tight": "TIGHT AGAINST THE CAP", "comfortable": "COMFORTABLE",
+            "over": "Over the cap", "summer": "Summer overage (legal to Oct 1)", "under_floor": "Under the cap floor",
+            "tight": "Tight against the cap", "comfortable": "Comfortable",
         }.get(status, status.upper())
         self._status_lbl.setText(status_txt)
         style_text(self._status_lbl,
@@ -715,6 +715,7 @@ class FinancesScreen(BaseScreen):
         style_text(meta, "faint", 11)
         meta.setWordWrap(True)
         self._budget_l.addWidget(meta)
+        self._budget_l.addStretch()
 
     def _load_hits(self):
         team = self._team

@@ -133,7 +133,12 @@ class AlmanacScreen(BaseScreen):
         right.addWidget(self.goalies_table, 1)
         cols.addLayout(left, 1)
         cols.addLayout(right, 1)
-        lay.addLayout(cols, 1)
+        self.season_tables = QWidget()
+        cols.setContentsMargins(0, 0, 0, 0)
+        self.season_tables.setLayout(cols)
+        lay.addWidget(self.season_tables, 1)
+        self.season_gap = QWidget()
+        lay.addWidget(self.season_gap, 1)
         self._tabs.addTab(page, "Season")
 
     def _sync_wrapped_btn(self):
@@ -185,6 +190,8 @@ class AlmanacScreen(BaseScreen):
         _hist, seasons = self._seasons()
         year = self.season_combo.currentData()
         season = next((s for s in seasons if s.get("year") == year), None)
+        self.season_tables.setVisible(season is not None)
+        self.season_gap.setVisible(season is None)
         # clear tiles
         clear_layout(self.season_tiles_host)
         if season is None:

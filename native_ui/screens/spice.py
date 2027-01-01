@@ -215,6 +215,16 @@ def _row_dict(row):
             "colour": row[4] if len(row) > 4 else None}
 
 
+def _line_up(columns):
+    """Labels, bars and figures of a panel's rows start and end together."""
+    for widgets in columns:
+        for w in widgets:
+            w.ensurePolished()
+        width = max((w.sizeHint().width() for w in widgets), default=0)
+        for w in widgets:
+            w.setMinimumWidth(min(width, 260))
+
+
 def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
                     note=""):
     """Coloured bars with identity + word pills.
@@ -227,6 +237,7 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
     """
     frame, lay = _panel_frame(accent)
     _panel_head(lay, title, team_name)
+    labels, figures, pills = [], [], []
     for raw in rows:
         r = _row_dict(raw)
         colour = r.get("colour") or _kind_colour(
@@ -262,6 +273,7 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
                               0 if (r.get("pos") or r.get("team"))
                               else 110)
         h.addWidget(label)
+        labels.append(label)
         vmax = float(r.get("max") or 0)
         frac = (max(0.0, min(1.0, float(r.get("value") or 0) / vmax))
                 if vmax else 0.0)
@@ -269,21 +281,25 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
         bar.setRange(0, 1000)
         bar.setValue(int(frac * 1000))
         bar.setTextVisible(False)
-        bar.setFixedHeight(12)
+        bar.setFixedHeight(6)
         bar.setMinimumWidth(50)
         bar.setStyleSheet(
             f"QProgressBar{{background:{TOKENS['surface']};border:none;"
-            f"border-radius:5px;}}QProgressBar::chunk{{background:"
-            f"{colour};border-radius:5px;}}")
+            f"border-radius:3px;}}QProgressBar::chunk{{background:"
+            f"{colour};border-radius:3px;}}")
         h.addWidget(bar, 1)
         if r.get("right") not in (None, ""):
             rl = QLabel(str(r["right"]))
             style_text(rl, colour, 12, 800)
+            rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(rl)
+            figures.append(rl)
         if r.get("pill"):
-            h.addWidget(severity_pill(r["pill"],
-                                      r.get("pill_kind") or "neutral"))
+            pills.append(severity_pill(r["pill"],
+                                       r.get("pill_kind") or "neutral"))
+            h.addWidget(pills[-1])
         lay.addLayout(h)
+    _line_up((labels, figures, pills))
     if note:
         n = QLabel(str(note))
         n.setWordWrap(True)
@@ -374,15 +390,20 @@ def spice_empty(title, body, accent=TOKENS["accent"], team_name="",
     return frame
 
 
-def style_gauge(bar, colour):
+def style_gauge(bar, colour, share=None):
     """Semantic chunk colour + track for a QProgressBar gauge
-    (default Qt/theme blue regardless of what it measures)."""
-    bar.setFixedHeight(14)
+    (default Qt/theme blue regardless of what it measures).
+    share (0 to 1) fills it."""
+    if share is not None:
+        bar.setRange(0, 1000)
+        bar.setValue(int(share * 1000))
+        bar.setMinimumWidth(50)
+    bar.setFixedHeight(8)
     bar.setTextVisible(False)
     bar.setStyleSheet(
         f"QProgressBar{{background:{TOKENS['surface']};border:none;"
-        f"border-radius:6px;}}QProgressBar::chunk{{background:{colour};"
-        "border-radius:6px;}")
+        f"border-radius:4px;}}QProgressBar::chunk{{background:{colour};"
+        "border-radius:4px;}")
     return bar
 
 
@@ -451,6 +472,9 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
     unlike a smooth bar. Same row dicts as spice_bar_panel."""
     frame, lay = _panel_frame(accent)
     _panel_head(lay, title, team_name)
+    from native_ui.skin import active
+    cells_on = active()["badges"] == "colour"
+    labels, figures, pills = [], [], []
     for raw in rows:
         r = _row_dict(raw)
         colour = r.get("colour") or _kind_colour(
@@ -473,19 +497,22 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
         if r.get("pos"):
             h.addWidget(pos_pill(r["pos"]))
         label = QLabel(str(r.get("label", "")))
-        style_text(label, "text_soft", 12, 600)
+        style_text(label, "text_soft", 12.5, 600)
         if r.get("sub"):
             label.setText(f"{_html.escape(str(r.get('label', '')))}  "
                           f"<span style='color:{TOKENS['muted2']}'>"
                           f"{_html.escape(str(r['sub']))}</span>")
         h.addWidget(label)
+        labels.append(label)
         vmax = float(r.get("max") or 0)
         frac = (max(0.0, min(1.0, float(r.get("value") or 0) / vmax))
                 if vmax else 0.0)
+        if not cells_on:
+            h.addWidget(style_gauge(QProgressBar(), colour, frac), 1)
         filled = int(round(frac * segments))
         cells = QHBoxLayout()
         cells.setSpacing(2)
-        for i in range(segments):
+        for i in range(segments if cells_on else 0):
             cell = QFrame()
             cell.setFixedHeight(14)
             cell.setMinimumWidth(7)
@@ -497,15 +524,20 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
             cell.setStyleSheet(
                 f"background:{bg};border-radius:3px;")
             cells.addWidget(cell, 1)
-        h.addLayout(cells, 1)
+        if cells_on:
+            h.addLayout(cells, 1)
         if r.get("right") not in (None, ""):
             rl = QLabel(str(r["right"]))
             style_text(rl, colour, 12, 800)
+            rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(rl)
+            figures.append(rl)
         if r.get("pill"):
-            h.addWidget(severity_pill(r["pill"],
-                                      r.get("pill_kind") or "neutral"))
+            pills.append(severity_pill(r["pill"],
+                                       r.get("pill_kind") or "neutral"))
+            h.addWidget(pills[-1])
         lay.addLayout(h)
+    _line_up((labels, figures, pills))
     if note:
         n = QLabel(str(note))
         n.setWordWrap(True)

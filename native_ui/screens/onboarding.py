@@ -141,6 +141,13 @@ class OnboardingScreen(BaseScreen):
         prow = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setToolTip("First-tasks completion.")
+        # The count beside the bar: on it, white words met a white fill.
+        from .spice import style_gauge
+        from native_ui.theme import TOKENS
+        style_gauge(self.progress, TOKENS["accent"])
+        self._count = QLabel("")
+        style_text(self._count, "muted", 12)
+        prow.addWidget(self._count)
         prow.addWidget(self.progress, 1)
         self.dismiss_btn = QPushButton("Hide guide")
         self.dismiss_btn.setToolTip(
@@ -157,7 +164,7 @@ class OnboardingScreen(BaseScreen):
         lay.addLayout(prow)
         self.tasks_host = QVBoxLayout()
         lay.addLayout(self.tasks_host)
-        head = QLabel("WHY CAN'T I ADVANCE?")
+        head = QLabel("Why can't I advance?")
         head.setObjectName("section-header")
         lay.addWidget(head)
         self.blockers_host = QVBoxLayout()
@@ -284,7 +291,7 @@ class OnboardingScreen(BaseScreen):
             self.tasks_host.addWidget(row)
         self.progress.setMaximum(len(_TASKS))
         self.progress.setValue(done_count)
-        self.progress.setFormat(
+        self._count.setText(
             f"{done_count} of {len(_TASKS)} first tasks done")
         self.intro.setText(
             "Guide hidden — finished tasks are tucked away. "

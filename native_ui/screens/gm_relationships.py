@@ -283,8 +283,11 @@ class GmRelationshipsScreen(BaseScreen):
             for col, item in enumerate(items):
                 self._table.setItem(row, col, item)
         self._table.setSortingEnabled(True)
-        self._detail_title.setText("Select a GM")
+        self._detail_title.setText("Your standing with"
+                                   if self._rows else "Select a GM")
         self._detail_body.setText("")
+        if self._table.rowCount():
+            self._table.selectRow(0)
 
     # ------------------------------------------------------------------
     # Detail panel

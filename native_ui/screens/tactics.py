@@ -569,7 +569,7 @@ class TacticsScreen(BaseScreen):
                     else f"{gp} GP — still building" if fam_capped
                     else "")
         fam_lab = QLabel(
-            f"<span style='color:{DIM};font-size:11px;'>FAMILIARITY</span><br>"
+            f"<span style='color:{DIM};font-size:11px;'>Familiarity</span><br>"
             f"<b style='color:{fam_col};font-size:15px;'>{fam:.0f}/100</b>"
             + (f"<br><span style='color:{DIM};font-size:11px;'>"
                f"{fam_note}</span>" if fam_note else ""))
@@ -577,18 +577,18 @@ class TacticsScreen(BaseScreen):
         fam_bar.setRange(0, 100)
         fam_bar.setValue(int(fam))
         fam_bar.setTextVisible(False)
-        fam_bar.setFixedWidth(90)
+        fam_bar.setFixedSize(90, 6)
         fam_bar.setStyleSheet(
             f"QProgressBar {{ background: {TOKENS['panel_alt']}; border-radius: 4px; "
-            f"height: 8px; }} "
+            f"height: 6px; }} "
             f"QProgressBar::chunk {{ background: {fam_col}; "
-            f"border-radius: 4px; }}")
+            f"border-radius: 3px; }}")
         fam_box = QVBoxLayout()
         fam_box.addWidget(fam_lab)
         fam_box.addWidget(fam_bar)
         bar.addLayout(fam_box)
         self._status_chip(bar, "Whiteboard",
-                          "YOU (GM)" if control == "gm" else "Coach")
+                          "You (GM)" if control == "gm" else "Coach")
         self._status_chip(bar, "Roster fit",
                           f"{_fit_pct(roster_fit)}%"
                           if roster_fit is not None else "—")
@@ -796,9 +796,9 @@ class TacticsScreen(BaseScreen):
     def _status_chip(self, lay, label, value):
         lab = QLabel(
             f"<span style='color:{DIM};font-size:11px;'>"
-            f"{label.upper()}</span><br>"
+            f"{label}</span><br>"
             f"<b style='font-size:15px;'>{value}</b>")
-        lay.addWidget(lab)
+        lay.addWidget(lab, 0, Qt.AlignTop)
 
     def _impact_lines(self, team):
         es = safe_call(lambda: getattr(team, 'tactic_even_strength', 'Balanced'), 'Balanced',
@@ -1445,6 +1445,7 @@ class TacticsScreen(BaseScreen):
             _col.setSpacing(12)
         for _ci, card in enumerate(cards):
             box = QGroupBox()
+            box.setProperty("untitled", "true")
             bl = QVBoxLayout(box)
             kind_lab = QLabel(sentence(_humanize(card["kind"])))
             style_text(kind_lab, "muted", 11)
@@ -2095,6 +2096,7 @@ class TacticsScreen(BaseScreen):
                     self._practice_intensity,
                     self._practice_intensity)), "Current intensity")):
             tile = QGroupBox()
+            tile.setProperty("untitled", "true")
             tv = QVBoxLayout(tile)
             val = QLabel(str(value))
             style_text(val, "text_strong", 24, 800)

@@ -917,6 +917,7 @@ class NewsScreen(BaseScreen):
         layout.addWidget(d)
         for r in rows:
             card = QGroupBox()
+            card.setProperty("untitled", "true")
             cl = QVBoxLayout(card)
             cl.setSpacing(4)
             head = QHBoxLayout()
@@ -1226,6 +1227,7 @@ class NewsScreen(BaseScreen):
             layout.addWidget(h)
             for n in narratives:
                 card = QGroupBox()
+                card.setProperty("untitled", "true")
                 cl = QVBoxLayout(card)
                 top = QHBoxLayout()
                 top.setSpacing(8)
@@ -1264,6 +1266,7 @@ class NewsScreen(BaseScreen):
                 color = (TOKENS["danger"] if b["level"] >= 3
                          else TOKENS["warn2"] if b["level"] == 2 else TOKENS["muted"])
                 card = QGroupBox()
+                card.setProperty("untitled", "true")
                 cl = QVBoxLayout(card)
                 lvl = QLabel(f"⚔️ {b['level_label']}")
                 style_text(lvl, color, 11, None, extra=f"border: 1px solid {color}; border-radius: 8px; padding: 1px 8px;")
@@ -1406,6 +1409,7 @@ class NewsScreen(BaseScreen):
         for t in teams:
             color = _SENT_COLORS.get(t["label"], TOKENS["muted"])
             card = QGroupBox()
+            card.setProperty("untitled", "true")
             cl = QVBoxLayout(card)
             head = QHBoxLayout()
             head.setSpacing(8)

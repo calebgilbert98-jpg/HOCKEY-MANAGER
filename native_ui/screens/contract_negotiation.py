@@ -203,7 +203,7 @@ class ContractNegotiationScreen(BaseScreen):
         self._picker_list.setAlignment(Qt.AlignTop)
         scroll.setWidget(inner)
         play.addWidget(scroll, 1)
-        picker.setMinimumWidth(400)
+        picker.setMinimumWidth(450)
         cols.addWidget(picker, 2)
 
         right = QWidget()

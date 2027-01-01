@@ -25,6 +25,7 @@ from .fog_display import ovr_estimate
 from .spice import spice_bar_panel
 from ..widgets.player_table import PlayerTable
 
+from native_ui.palette import rating_color
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 
@@ -369,7 +370,7 @@ class ShortlistScreen(BaseScreen):
                       # 40-100 scale: raw /100 made every prospect
                       # bar ~2/3 grey; tier colour at 65-69 is grey.
                       "value": max(0, ovr - 40), "max": 60,
-                      "colour": accent,
+                      "colour": rating_color(ovr),
                       "right": ovr_estimate(p, team)[0],
                       "pill": tier_label(ovr, p).upper(),
                       "pill_kind": ("gold" if ovr >= 85 else

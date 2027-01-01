@@ -955,7 +955,7 @@ class MoraleScreen(BaseScreen):
                     for p in roster]
             score = round(sum(vals) / len(vals)) if vals else 0
         self._headline.setText(
-            f"CHEMISTRY {score}/100  {label}")
+            f"Chemistry {score}/100  {label}")
 
         # Coach card
         coach = self._head_coach(team)
@@ -1622,7 +1622,7 @@ class MoraleScreen(BaseScreen):
         deliver.clicked.connect(self._deliver_talk)
         layout.addWidget(deliver)
         self._talk_summary = self._summary_panel(
-            layout, "THE ROOM YOU ARE TALKING TO")
+            layout, "The room you are talking to")
         scroll.setWidget(inner)
         return scroll
 
@@ -2310,7 +2310,7 @@ class MoraleScreen(BaseScreen):
 
         layout.addLayout(row, 2)
         self._coach_summary = self._summary_panel(
-            layout, "BENCH CONTEXT")
+            layout, "Bench context")
         scroll.setWidget(inner)
         return scroll
 

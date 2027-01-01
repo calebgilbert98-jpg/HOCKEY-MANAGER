@@ -104,7 +104,9 @@ def fill_table(t, rows):
                 item.setData(Qt.UserRole + 9, val)
             else:
                 item = QTableWidgetItem(str(val))
-            if c > 0:
+            words = isinstance(val, str) and len(val) > 7 \
+                and val[0].isalpha()
+            if c > 0 and not words:
                 item.setTextAlignment(Qt.AlignCenter)
             t.setItem(i, c, item)
     t.setSortingEnabled(True)

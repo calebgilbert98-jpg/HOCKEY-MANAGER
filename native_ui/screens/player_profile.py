@@ -1061,6 +1061,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                               f"Low {lo[0]} {lo[1]}")
                 style_text(foot, "muted", 12, 700,
                            extra="background: transparent;")
+                foot.setWordWrap(True)
                 col.addWidget(foot)
             cols.addWidget(panel, 1)
         lay.addLayout(cols, 1)
@@ -1075,12 +1076,13 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
             tv.setContentsMargins(16, 6, 16, 6)
             tv.setSpacing(28)
             for title, body, color in (
-                    ("STRENGTHS", top, TOKENS["good_light"]),
-                    ("WATCH", bot, TOKENS["danger_light"])):
+                    ("Strengths", top, TOKENS["good_light"]),
+                    ("Watch", bot, TOKENS["danger_light"])):
                 lab = QLabel(f"<span style='color:{color}'><b>{title}</b></span>"
                              f"  <b>{body}</b>")
-                style_text(lab, "text_strong", 14, 700,
+                style_text(lab, "text_strong", 13, 700,
                            extra="background: transparent;")
+                lab.setWordWrap(True)
                 tv.addWidget(lab, 1)
             lay.addWidget(tile)
         _note = QLabel("\u25e6 flavour attribute: not quality-scaled "

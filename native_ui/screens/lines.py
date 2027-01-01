@@ -23,7 +23,7 @@ from PySide6.QtGui import QLinearGradient, QPainter, QPen
 from native_ui.wording import sentence
 from native_ui.skin import QColor
 
-from .base import BaseScreen, clear_layout, left_click
+from .base import BaseScreen, avatar_icon, clear_layout, left_click
 from .fog_display import (CHEM_BANDS, archetype_label, chemistry,
                           chemistry_word,
                           slot_label,
@@ -1190,12 +1190,12 @@ class LinesScreen(BaseScreen):
     title = "Lines"
 
     TAB_ORDER = [
-        ("overview", "OVERVIEW"),
-        ("line1", "LINE 1"),
-        ("line2", "LINE 2"),
-        ("line3", "LINE 3"),
-        ("line4", "LINE 4"),
-        ("goalies", "GOALIES"),
+        ("overview", "Overview"),
+        ("line1", "Line 1"),
+        ("line2", "Line 2"),
+        ("line3", "Line 3"),
+        ("line4", "Line 4"),
+        ("goalies", "Goalies"),
         ("pp1", "PP1"),
         ("pp2", "PP2"),
         ("pk1", "PK1"),
@@ -1251,7 +1251,7 @@ class LinesScreen(BaseScreen):
         self._overview_label = QLabel("Loading overview…")
         self._overview_lay.addWidget(self._overview_label)
         overview_scroll.setWidget(self._overview_host)
-        self.tabs.addTab(overview_scroll, "OVERVIEW")
+        self.tabs.addTab(overview_scroll, "Overview")
 
         # Editable line tabs
         self._line_tabs = {}
@@ -1928,9 +1928,19 @@ class LinesScreen(BaseScreen):
                 frame.setMinimumWidth(0)
                 frame.setSizePolicy(QSizePolicy.Ignored,
                                     QSizePolicy.Preferred)
-                fl = QVBoxLayout(frame)
-                fl.setContentsMargins(8, 4, 8, 4)
+                outer = QHBoxLayout(frame)
+                outer.setContentsMargins(8, 4, 8, 4)
+                outer.setSpacing(8)
+                if player:
+                    size = 30 if compact else 38
+                    face = QLabel()
+                    face.setPixmap(avatar_icon(player, tc, size)
+                                   .pixmap(size, size))
+                    face.setFixedSize(size, size)
+                    outer.addWidget(face)
+                fl = QVBoxLayout()
                 fl.setSpacing(1)
+                outer.addLayout(fl, 1)
                 if player:
                     fit = position_fit(player, slot_id)
                     word, sem = _FIT_WORD.get(fit, ("", ""))
@@ -1953,20 +1963,21 @@ class LinesScreen(BaseScreen):
                     btn.setSizePolicy(QSizePolicy.Ignored,
                                       QSizePolicy.Preferred)
                     btn.setStyleSheet(
-                        "text-align:left; font-weight:700; border:none;")
+                        "text-align:left; font-weight:700; border:none;"
+                        " background:transparent; padding:0;")
                     btn.clicked.connect(
                         lambda _c=False, _p=player: self._open_profile(_p))
                     fl.addWidget(btn)
                     meta = QLabel(
-                        f"<span style='color:{TOKENS['accent_light']};"
-                        f"font-weight:900'>◆ "
-                        f"{archetype_label(player).upper()}</span><br>"
+                        f"<span style='color:{TOKENS['text_soft']}'>"
+                        f"{archetype_label(player)}</span><br>"
                         f"<span style='color:{_ovr_color(ovr)};"
                         f"font-weight:800'>{ovr} OVR</span> · "
                         f"<span style='color:"
                         f"{semantic(sem) if sem else TOKENS['muted']}'>"
                         f"{word}</span> · "
-                        f"{'TOI' if actual else 'Proj. TOI'} {toi}"
+                        + (toi if compact else
+                           f"{'TOI' if actual else 'Proj. TOI'} {toi}")
                         + (f" · <span style='color:{semantic('bad')};"
                            # compact PP/PK cells clip the full
                            # "IR · 5 games" — short label there,
@@ -2007,7 +2018,7 @@ class LinesScreen(BaseScreen):
                 ul.setContentsMargins(9, 4, 9, 4)
                 ul.setSpacing(1)
                 t = QLabel(title)
-                style_text(t, "text_strong", 13, 900)
+                style_text(t, "text_strong", 13, 800)
                 ul.addWidget(t)
                 meta = []
                 if avg:

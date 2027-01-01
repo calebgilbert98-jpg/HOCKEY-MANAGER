@@ -534,6 +534,7 @@ class _ConsentDialog(QDialog):
 
         def flag_card(f, ours):
             card = QGroupBox()
+            card.setProperty("untitled", "true")
             cl = QVBoxLayout(card)
             head = QLabel(f"{f['name']}  —  "
                           f"{f.get('clause_label') or f.get('clause', '')}")

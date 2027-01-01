@@ -599,6 +599,20 @@ def distribute_column_widths(widths, headers, viewport):
     return widths
 
 
+def head_like_column(table):
+    """A column's heading stands where its cells do: over the names on
+    the left, over the figures in the middle."""
+    if not table.rowCount():
+        return
+    for c in range(table.columnCount()):
+        head, cell = table.horizontalHeaderItem(c), table.item(0, c)
+        if head is None or cell is None:
+            continue
+        side = cell.textAlignment() & int(Qt.AlignHorizontal_Mask)
+        head.setTextAlignment((side or int(Qt.AlignLeft))
+                              | int(Qt.AlignVCenter))
+
+
 def apply_table_layout(table, widths=None):
     """Shared column policy for any QTableWidget.
 
@@ -794,7 +808,7 @@ def avatar_icon(player, team_colours=None, size=28):
     pid = str(getattr(player, "id", "") or name)
     bg = (team_colours or {}).get("primary") or POS_PILL.get(
         player_pos(player), ("#263449", ""))[0]
-    key = (pid, bg, size)
+    key = (pid, bg, size, bool((team_colours or {}).get("primary")))
     if key in _AVATAR_CACHE:
         return _AVATAR_CACHE[key]
     pm = QPixmap(size, size)
@@ -833,7 +847,9 @@ def avatar_icon(player, team_colours=None, size=28):
         pt.setClipPath(path)
         pt.drawPixmap(0, 0, face)
         pt.setClipping(False)
-        pt.setPen(QPen(QColor(bg), 2))
+        # The ring is his club's colour. Without a club it is quiet.
+        pt.setPen(QPen(QColor(bg if (team_colours or {}).get("primary")
+                              else TOKENS["border_strong"]), 2))
         pt.setBrush(Qt.NoBrush)
         pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
     else:
@@ -878,7 +894,17 @@ def pos_pill(player_or_pos):
            or hasattr(player_or_pos, "primary_position")
            else pos_abbr(player_or_pos))
     bg, fg = POS_PILL.get(pos, ("#263449", "#c7d0e0"))
-    return pill_label(pos, bg, fg, neutral=True)
+    pill = pill_label(pos, bg, fg, neutral=True)
+    pill.setMinimumWidth(38)        # names below each other line up
+    return pill
+
+
+def _column(widget, width, right=False):
+    """A part of a people-row that stands under the one above it."""
+    widget.setMinimumWidth(width)
+    if right:
+        widget.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    return widget
 
 
 def last_season_line(player):
@@ -985,6 +1011,7 @@ class PeopleRow(QFrame):
         super().__init__()
         self._spare = []    # (line, widget, gap), the first to go first
         self.bars = ()
+        self._last = []     # parts that go only after the bars have gone
         self._name = None    # set where the name stands over the chips
 
     def can_go(self, line, widget, gap):
@@ -993,7 +1020,8 @@ class PeopleRow(QFrame):
     def _need(self, kept):
         """Width with these spare parts showing. Name and age line share
         the block with the chips below; the rest stands in the row."""
-        lines = {"top": self._name.sizeHint().width() if self._name else 0,
+        lines = {"top": max(150, self._name.sizeHint().width())
+                 if self._name else 0,
                  "chips": 0, "row": 0}
         for line, widget, gap in kept:
             lines[line] += widget.sizeHint().width() + gap
@@ -1007,6 +1035,7 @@ class PeopleRow(QFrame):
         row = self.layout()
         left, _t, right, _b = row.getContentsMargins()
         spare = {id(widget) for _line, widget, _gap in self._spare}
+        spare |= {id(widget) for widget in self._last}
         width = left + right + 4
         for i in range(row.count()):
             widget = row.itemAt(i).widget()
@@ -1018,21 +1047,29 @@ class PeopleRow(QFrame):
             width += self._bar_width()
         return width
 
+    def _least(self):
+        return self._name.sizeHint().width() if self._name else 0
+
     def _bar_width(self):
         return self.bars[0].width() + 4 if self.bars else 0
 
     def minimumSizeHint(self):
-        return QSize(self._measure() + self._need([]) - self._bar_width(),
+        return QSize(self._measure() + self._least() - self._bar_width(),
                      super().minimumSizeHint().height())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         room = self.width() - self._measure()
+        last = sum(w.sizeHint().width() + self.layout().spacing()
+                   for w in self._last)
         kept = list(self._spare)
-        while kept and self._need(kept) > room:
+        while kept and self._need(kept) + last > room:
             kept.pop(0)
         for bar in self.bars:
-            bar.setVisible(self._need([]) <= room)
+            bar.setVisible(self._need([]) + last <= room)
+        no_bars = room + self._bar_width()
+        for widget in self._last:
+            widget.setVisible(self._least() + last <= no_bars)
         keep = {id(widget) for _line, widget, _gap in kept}
         for _line, widget, _gap in self._spare:
             if widget.isHidden() == (id(widget) in keep):
@@ -1047,22 +1084,21 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
     from PySide6.QtGui import QCursor
     frame = PeopleRow()
     frame.setObjectName("tile")
+    frame.setProperty("people", "true")
     frame.setMinimumHeight(42)  # last row in a scroll host clipped at 32px face + margins
     accent = (team_colours or {}).get("primary") or TOKENS["accent"]
     frame.setStyleSheet(
-        f"QFrame#tile {{ border-left: 3px solid {accent}; }}")
+        "QFrame#tile[people=\"true\"] { background: transparent; border: none;"
+        f" border-bottom: 1px solid {TOKENS['border']}; border-radius: 0;"
+        f" border-left: 3px solid {accent}; }}"
+        f"QFrame#tile[people=\"true\"]:hover {{"
+        f" background: {TOKENS['surface_alt']}; }}")
     row = QHBoxLayout(frame)
     row.setContentsMargins(8, 4, 8, 4)
     row.setSpacing(8)
     face = QLabel()
     face.setPixmap(avatar_icon(player, team_colours, 32).pixmap(32, 32))
     row.addWidget(face)
-    num = getattr(player, "jersey_number", None)
-    if num:
-        bg = (team_colours or {}).get("primary") or TOKENS["surface"]
-        fg = (team_colours or {}).get("on_primary") or "#ffffff"
-        num = pill_label(f"#{num}", bg, fg, neutral=True)
-        row.addWidget(num)
     if slot:
         row.addWidget(pill_label(slot, TOKENS["surface_alt"],
                                  TOKENS["muted_blue"], "Lineup slot"))
@@ -1073,12 +1109,13 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
         name = f"{name}  ({cap})"
     name_lab = QLabel(name)
     style_text(name_lab, "text_strong", 13, 700)
-    name_lab.setToolTip(name)
+    num = getattr(player, "jersey_number", None)
+    name_lab.setToolTip(f"{name}  #{num}" if num else name)
     row.addWidget(name_lab, 1)
     ovr = shown_ovr(player, team)
     bg, fg = ovr_pill(ovr)
-    row.addWidget(pill_label(f"{ovr} {tier_label(ovr, player)}", bg, fg,
-                             "Overall / tier"))
+    row.addWidget(_column(pill_label(f"{ovr} {tier_label(ovr, player)}",
+                                     bg, fg, "Overall / tier"), 104))
     if show_pot:
         text, _sort, tip = pot_text(player, team=team)
         pot = QLabel(f"POT {text}")
@@ -1092,20 +1129,19 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
     form.setToolTip(_form_expl(player)
                     + " LS = last-season points, shown only before "
                       "he has a graded game.")
-    row.addWidget(form)
+    row.addWidget(_column(form, 42, True))
     mword, mcol, _kind = morale_text(player)
     mor = QLabel(mword)
     style_text(mor, mcol, 11, 600)
     mor.setToolTip("Morale")
-    row.addWidget(mor)
+    row.addWidget(_column(mor, 52))
     hlabel, ok = health_text(player)
     health = QLabel(("✚ " if ok else "⚠ ") + hlabel)
     style_text(health, TOKENS["good"] if ok else TOKENS["danger_light"],
                11, 700)
-    row.addWidget(health)
-    for widget in (num or None, mor, form):
-        if widget is not None:
-            frame.can_go("row", widget, 8)
+    row.addWidget(_column(health, 62))
+    for widget in (mor, form) + ((health,) if ok else ()):
+        frame.can_go("row", widget, 8)
     if on_click is not None:
         frame.setCursor(QCursor(Qt.PointingHandCursor))
         frame.mousePressEvent = left_click(
@@ -1119,12 +1155,12 @@ def _tier_bar(label, value, text):
     from PySide6.QtWidgets import QProgressBar
     wrap=QWidget(); wrap.setObjectName("bare"); lay=QHBoxLayout(wrap); lay.setContentsMargins(0,0,0,0); lay.setSpacing(4)
     lab=QLabel(label); style_text(lab,"muted",10,800); lab.setFixedWidth(28); lay.addWidget(lab)
-    bar=QProgressBar(); bar.setRange(40,100); bar.setValue(max(40,min(100,int(value or 40)))); bar.setTextVisible(False); bar.setFixedSize(72,9)
+    bar=QProgressBar(); bar.setRange(40,100); bar.setValue(max(40,min(100,int(value or 40)))); bar.setTextVisible(False); bar.setFixedSize(72,6)
     from native_ui.palette import rating_color
     bg=rating_color(value)
-    bar.setStyleSheet(f"QProgressBar{{background:{TOKENS['surface']};border:none;border-radius:4px;}}QProgressBar::chunk{{background:{bg};border-radius:4px;}}")
+    bar.setStyleSheet(f"QProgressBar{{background:{TOKENS['surface']};border:none;border-radius:3px;}}QProgressBar::chunk{{background:{bg};border-radius:3px;}}")
     lay.addWidget(bar)
-    val=QLabel(str(text)); style_text(val,bg,11,800); val.setMinimumWidth(38); lay.addWidget(val)
+    val=QLabel(str(text)); style_text(val,bg if label=="OVR" else "text_soft",12,700); val.setMinimumWidth(50); lay.addWidget(val)
     wrap.bar=bar
     return wrap
 
@@ -1142,8 +1178,8 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
     frame=PeopleRow(); frame.setObjectName("draft-people-row"); frame.setMinimumHeight(58)
     frame.setProperty("selected", bool(selected))
     frame.setStyleSheet(
-      f"QFrame#draft-people-row{{background:{TOKENS['panel']};border:1px solid {TOKENS['border']};border-left:5px solid {accent};border-radius:8px;}}"
-      f"QFrame#draft-people-row:hover{{background:{TOKENS['surface_alt']};border-color:{accent};border-left:5px solid {accent};}}"
+      f"QFrame#draft-people-row{{background:transparent;border:none;border-bottom:1px solid {TOKENS['border']};border-left:5px solid {accent};border-radius:0;}}"
+      f"QFrame#draft-people-row:hover{{background:{TOKENS['surface_alt']};border-left:5px solid {accent};}}"
       f"QFrame#draft-people-row[selected=true]{{background:{TOKENS['surface_alt']};border:2px solid {accent};border-left:6px solid {accent};}}")
     row=QHBoxLayout(frame); row.setContentsMargins(8,5,8,5); row.setSpacing(9)
     proxy=SimpleNamespace(full_name=d.get("name","?"), id=d.get("id",""), primary_position=d.get("position",""))
@@ -1176,7 +1212,7 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
             _ch=pill_label(text,bg,fg); _ch.setMaximumHeight(22); chips.addWidget(_ch)
             shown.append(_ch)
     chips.addStretch(1); info.addLayout(chips)
-    row.addLayout(info,0)
+    row.addLayout(info,1)
     # film-review: middle was a void between identity and bars.
     _mid_bits=[str(d.get(k) or "") for k in ("height","weight","shoots")]
     _mid=" · ".join(x for x in _mid_bits if x)
@@ -1200,10 +1236,10 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
     row.addWidget(_bars_w)
     _bd=_ct=None
     if badge:
-        _bd=pill_label(badge,"#713f12","#fde68a"); _bd.setMaximumHeight(26); row.addWidget(_bd)
+        _bd=QLabel(str(badge)); style_text(_bd,"text",12,700); row.addWidget(_column(_bd,104,True))
     contract=d.get("contract_short") or d.get("contract") or ""
     if contract:
-        _ct=pill_label(contract,"#14532d","#bbf7d0","Contract"); _ct.setMaximumHeight(26); row.addWidget(_ct)
+        _ct=QLabel(str(contract)); style_text(_ct,"text_soft",12,600); _ct.setToolTip("Contract"); row.addWidget(_column(_ct,104,True))
     frame._name=nm
     for chip in reversed(shown[1:]):
         frame.can_go("chips", chip, 5)
@@ -1212,6 +1248,7 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
                               ("row",_ct,9)):
         if widget is not None:
             frame.can_go(line, widget, gap)
+    frame._last=[_pp]
     frame.bars=(ovr_row.bar, pot_row.bar)    # the numbers stay, always
     return frame
 
@@ -1293,6 +1330,19 @@ def people_dict(player, team_name="", badge="", ovr_override=None,
     return d
 
 
+class _BehindRow(QStyledItemDelegate):
+    """A list entry that carries a people-row keeps its words for search
+    and screen readers, but the row does the drawing: without this the
+    words and tick box showed through it."""
+
+    def initStyleOption(self, option, index):
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        super().initStyleOption(option, index)
+        if option.widget is not None and option.widget.indexWidget(index):
+            option.text = ""
+            option.features &= ~QStyleOptionViewItem.HasCheckIndicator
+
+
 def add_people_item(list_widget, item, player, team_name="", badge="",
                     on_name=None, ovr_override=None, team=None):
     """Add QListWidgetItem as a people-row widget, preserving its
@@ -1318,6 +1368,7 @@ def add_people_item(list_widget, item, player, team_name="", badge="",
     list_widget.setItemWidget(item, row)
     if not getattr(list_widget, "_people_sel_wired", False):
         list_widget._people_sel_wired=True
+        list_widget.setItemDelegate(_BehindRow(list_widget))
         def _paint(_lw=list_widget):
             for i in range(_lw.count()):
                 it=_lw.item(i); w=_lw.itemWidget(it)
@@ -1337,7 +1388,8 @@ def team_icon(team_name, size=28):
         return None
     try:
         from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
-        from native_ui.skin import QColor
+        # The club's own colours, in a light look too.
+        from native_ui.skin import plain as QColor
         from PySide6.QtCore import QRectF
         from native_ui.team_colors import colors as _c, abbr as _a
         tc = _c(team_name)
@@ -1541,14 +1593,12 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
         f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(10, SPACE["sm"], 10, SPACE["md"])
-    lay.setSpacing(3)
+    lay.setSpacing(6)
     head = QLabel(sentence(title))
     head.setObjectName("panel-title")
     lay.addWidget(head)
     _rows = list(rows or [("—", "")])
-    # A long list fills a tall card; a few lines stay together at its top.
-    spread = len(_rows) >= 8
-    for _ri, row in enumerate(_rows):
+    for row in _rows:
         target = None
         if isinstance(row, (tuple, list)):
             parts = list(row) + ["", None]
@@ -1564,13 +1614,16 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
             lay.addWidget(draft_people_row(
                 card, badge=str(right or ""),
                 on_name=lambda p=left: _open_panel_target(frame, p)))
-            if spread and _ri < len(_rows) - 1:
-                lay.addStretch(1)
             continue
         if target is None and hasattr(left, "team_name"):
             target, left = left, getattr(left, "team_name", "?")
         h = QHBoxLayout()
         h.setSpacing(8)
+        mark = team_icon(getattr(target, "team_name", ""), 22)
+        if mark is not None:
+            disc = QLabel()
+            disc.setPixmap(mark.pixmap(22, 22))
+            h.addWidget(disc)
         if target is not None:
             ll = QPushButton(str(left).replace("&", "&&")); ll.setFlat(True)
             ll.setCursor(Qt.PointingHandCursor)
@@ -1591,10 +1644,7 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
             rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(rl)
         lay.addLayout(h)
-        if spread and _ri < len(_rows) - 1:
-            lay.addStretch(1)
-    if not spread:
-        lay.addStretch(1)
+    lay.addStretch(1)
     return frame
 
 
@@ -1606,9 +1656,10 @@ def make_tiles(items, accent=TOKENS["accent"]):
         card = QFrame()
         card.setObjectName("tile")
         card.setStyleSheet(
-            f"QFrame#tile {{ border-top: 3px solid {accent}; }}")
+            "QFrame#tile { background: transparent; border: none;"
+            f" border-top: 3px solid {accent}; }}")
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(10, 4, 10, 4)
+        cl.setContentsMargins(0, 4, 10, 2)
         cl.setSpacing(0)
         v = QLabel(str(value))
         style_text(v, "text_strong", 19, 900, extra="background:transparent;")  # tile value: display step, denser than TYPE display
@@ -1632,7 +1683,7 @@ def soul_hero(title, subtitle, tiles, accent=TOKENS["accent"]):
     frame = QFrame(); frame.setObjectName("panel")
     frame.setStyleSheet(f"QFrame#panel {{ border-left: 5px solid {accent}; }}")
     lay = QVBoxLayout(frame); lay.setContentsMargins(14, 8, 14, 10); lay.setSpacing(4)
-    t = QLabel(str(title)); style_text(t, "text_strong", 22, 900); lay.addWidget(t)
+    t = QLabel(str(title)); style_text(t, "text_strong", 18, 800); lay.addWidget(t)
     if subtitle:
         sub = QLabel(str(subtitle)); style_text(sub, "muted", 13); sub.setWordWrap(True); lay.addWidget(sub)
     if tiles:
@@ -1650,17 +1701,22 @@ def people_panel(title, entries, accent=TOKENS["accent"], team_colours=None,
     lay = QVBoxLayout(frame); lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(4)
     head = QLabel(sentence(title)); head.setObjectName("panel-title"); lay.addWidget(head)
     if not entries:
-        lab = QLabel(empty); style_text(lab, "muted", 13); lay.addWidget(lab)
+        lab = QLabel(empty); style_text(lab, "muted", 13); lab.setWordWrap(True); lay.addWidget(lab)
     for player, badge in entries:
         row_w = player_row_widget(player, team_colours, team=team,
                                   on_click=on_click, show_pot=False)
         # archetype + badge appended into the row layout
         rl = row_w.layout()
-        arch = QLabel(archetype_label(player)); style_text(arch, "gold", 11, 800)
+        arch = QLabel(archetype_label(player)); style_text(arch, "text_soft", 12, 600)
+        _column(arch, 136)
         rl.insertWidget(rl.count() - 3, arch)
         row_w.can_go("row", arch, 8)
         if badge:
-            rl.addWidget(pill_label(str(badge), TOKENS["surface_alt"], TOKENS["muted_blue"]))
+            words = str(badge)
+            tag = QLabel(words if any(c.isdigit() for c in words)
+                         else sentence(words))
+            style_text(tag, "muted_blue", 11, 700)
+            rl.addWidget(_column(tag, 84, True))
         lay.addWidget(row_w)
     lay.addStretch()
     return frame
@@ -1677,9 +1733,9 @@ def bar_panel(title, rows, accent=TOKENS["accent"], middle=False):
         h = QHBoxLayout(); h.setSpacing(8)
         ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600); ll.setMinimumWidth(150)
         h.addWidget(ll)
-        track = QFrame(); track.setFixedHeight(10)
-        track.setStyleSheet(f"background:{TOKENS['surface_alt']}; border-radius:5px;")
-        fill = QFrame(track); fill.setFixedHeight(10)
+        track = QFrame(); track.setFixedHeight(6)
+        track.setStyleSheet(f"background:{TOKENS['surface_alt']}; border-radius:3px;")
+        fill = QFrame(track); fill.setFixedHeight(6)
         frac = max(0.0, min(1.0, float(value) / float(vmax))) if vmax else 0.0
         # Ramp by share (red/white/green/gold, no light-blue bar):
         # identical blue bars read as decoration, not data.
@@ -1687,7 +1743,7 @@ def bar_panel(title, rows, accent=TOKENS["accent"], middle=False):
         _bc = ("#e8b34b" if frac >= 0.92 else semantic("good")
                if frac >= (0.6 if middle else 0.78) else "#f1f5f9"
                if frac >= (0.4 if middle else 0.55) else semantic("bad"))
-        fill.setStyleSheet(f"background:{_bc}; border-radius:5px;")
+        fill.setStyleSheet(f"background:{_bc}; border-radius:3px;")
         # width set on resize via stretch trick: use layout proportions
         th = QHBoxLayout(track); th.setContentsMargins(0, 0, 0, 0); th.setSpacing(0)
         th.addWidget(fill, max(1, int(frac * 100))); th.addStretch(max(1, int((1 - frac) * 100)))
@@ -1835,6 +1891,33 @@ def _proj_label(team):
     return f"proj {v:.1f} OVR" if v > 0 else "no roster data"
 
 
+def _played(team):
+    return sum(int(getattr(team, k, 0) or 0)
+               for k in ("wins", "losses", "ot_losses"))
+
+
+def _season_on(game):
+    """Enough games for the table to mean more than the rosters do."""
+    team = user_team(game)
+    return team is not None and _played(team) >= 10
+
+
+def _points(team):
+    return (2 * int(getattr(team, "wins", 0) or 0)
+            + int(getattr(team, "ot_losses", 0) or 0))
+
+
+def _club_rank(game):
+    """(key to sort clubs by, what to say beside each)."""
+    if not _season_on(game):
+        return _team_strength, _proj_label
+    return ((lambda t: (_points(t) / max(1, 2 * _played(t)), _points(t))),
+            lambda t: "%d-%d-%d · %d pts" % (
+                int(getattr(t, "wins", 0) or 0),
+                int(getattr(t, "losses", 0) or 0),
+                int(getattr(t, "ot_losses", 0) or 0), _points(t)))
+
+
 def _ranked_clubs(game):
     """NHL clubs only: farm shells have no roster of their own."""
     teams = list(getattr(_league(game), "teams", []) or [])
@@ -1846,20 +1929,20 @@ def _ranked_clubs(game):
 def _projected_rows(game, division_only=False, n=8):
     """Projected order by roster strength (labelled projected, never
     presented as standings). Own club marked."""
-    from native_ui.team_colors import abbr
     team = user_team(game)
     teams = _ranked_clubs(game)
+    rank, say = _club_rank(game)
     if division_only and team is not None:
         div = getattr(team, "division", "")
         pool = [t for t in teams if div and getattr(t, "division", "") == div]
         teams = pool or teams
-    ranked = sorted(teams, key=_team_strength, reverse=True)
+    ranked = sorted(teams, key=rank, reverse=True)
     rows = []
     for i, t in enumerate(ranked[:n], 1):
         nm = getattr(t, "team_name", "?")
         mark = " ◀ you" if team is not None and t is team else ""
-        rows.append((f"{i}. {abbr(nm)} {nm}{mark}",
-                     _proj_label(t), t))
+        rows.append((f"{i}. {nm}{mark}",
+                     say(t), t))
     return rows or [("No league loaded", "")]
 
 
@@ -1974,15 +2057,13 @@ def _rival_rows(game, n=7):
     team = user_team(game)
     if team is None:
         return [("No club loaded", "")]
+    rank, say = _club_rank(game)
     div = getattr(team, "division", "")
     rivals = [t for t in _ranked_clubs(game)
               if t is not team and (not div
                                     or getattr(t, "division", "") == div)]
-    rivals.sort(key=_team_strength, reverse=True)
-    from native_ui.team_colors import abbr
-    return [(f"{abbr(getattr(t, 'team_name', '?'))} "
-             f"{getattr(t, 'team_name', '?')}",
-             _proj_label(t), t)
+    rivals.sort(key=rank, reverse=True)
+    return [(getattr(t, "team_name", "?"), say(t), t)
             for t in rivals[:n]] \
         or [("No division rivals loaded", "")]
 
@@ -1991,15 +2072,15 @@ def _lottery_rows(game, n=16):
     """Projected lottery odds order: weakest club holds the best
     odds, so it is #1 -- never the strongest-first standings order
     renumbered backwards."""
-    from native_ui.team_colors import abbr
     team = user_team(game)
     teams = _ranked_clubs(game)
-    ranked = sorted(teams, key=_team_strength)
+    rank, say = _club_rank(game)
+    ranked = sorted(teams, key=rank)
     rows = []
     for i, t in enumerate(ranked[:n], 1):
         nm = getattr(t, "team_name", "?")
         mark = " \u25c0 you" if team is not None and t is team else ""
-        rows.append((f"{i}. {abbr(nm)} {nm}{mark}", _proj_label(t), t))
+        rows.append((f"{i}. {nm}{mark}", say(t), t))
     return rows or [("No league loaded", "")]
 
 
@@ -2100,6 +2181,17 @@ def infer_context(note="", title=""):
     return ""
 
 
+# What a projection is called once the table has taken over from it.
+_IN_SEASON = {
+    "Projected division order": "Your division",
+    "Projected league order": "League table",
+    "Projected bracket seeds": "Best records",
+    "Projected lottery odds order (weakest first)":
+        "Lottery order today (weakest first)",
+    "Projected club leaders (OVR)": "Best on the club (OVR)",
+}
+
+
 def context_panels(game, context="", note="", title=""):
     """[(title, rows)] for a screen's own empty/preseason content."""
     key = context or infer_context(note, title)
@@ -2109,7 +2201,10 @@ def context_panels(game, context="", note="", title=""):
         spec = [("Watch list", _contract_rows), ("Room state", _room_rows),
                 ("Division rivals", _rival_rows)]
     out = []
+    on = _season_on(game)
     for panel_title, fn in spec:
+        if on:
+            panel_title = _IN_SEASON.get(panel_title, panel_title)
         try:
             rows = fn(game)
         except Exception:
@@ -2382,6 +2477,8 @@ class BaseScreen(QWidget):
         screen deliberately multi-stretched (roster/standings) and
         tables flagged _keep_stretch/_density_fitted are left alone;
         all-Stretch and single name-Stretch tables are converted."""
+        for table in self.findChildren(QTableWidget):
+            head_like_column(table)
         try:
             for t in self.findChildren(QTableWidget):
                 if t.columnCount() < 2 or t.width() < 200:

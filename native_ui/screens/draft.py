@@ -279,9 +279,9 @@ def _light_person_row(rank, name, pid, position, meta, right_widgets,
     stripe = accent or TOKENS["border"]
     bg = TOKENS["surface"] if zebra else TOKENS["panel_alt"]
     frame.setStyleSheet(
-        f"QFrame#draft-light-row {{ background:{bg};"
-        f" border:1px solid {TOKENS['border']};"
-        f" border-left:4px solid {stripe}; border-radius:6px; }}")
+        "QFrame#draft-light-row { background:transparent; border:none;"
+        f" border-bottom:1px solid {TOKENS['border']};"
+        f" border-left:4px solid {stripe}; border-radius:0; }}")
     outer = QVBoxLayout(frame)
     outer.setContentsMargins(6, 3, 6, 4 if bottom is not None else 3)
     outer.setSpacing(3)
@@ -355,7 +355,8 @@ def class_panel(cls, accent, title="Top of the class (scout belief)",
     hero = QFrame(); hero.setObjectName("draft-hero-card")
     hero.setStyleSheet(
         f"QFrame#draft-hero-card {{ background:{TOKENS['surface']};"
-        f" border:1px solid {accent}; border-left:6px solid {accent};"
+        f" border:1px solid {TOKENS['border_strong']};"
+        f" border-left:6px solid {accent};"
         " border-radius:8px; }")
     hl = QVBoxLayout(hero)
     hl.setContentsMargins(8, 6, 8, 6); hl.setSpacing(4)
@@ -551,7 +552,7 @@ def capital_panel(capital, accent, user_team_name="",
     sub = QLabel("Picks by round")
     style_text(sub, "muted", 11, 800)
     lay.addWidget(sub)
-    lay.addWidget(_sparkline(by_round, accent))
+    lay.addWidget(_sparkline(by_round, TOKENS["accent"]))
     lay.addStretch()
     return frame
 
@@ -3755,6 +3756,7 @@ class DraftScreen(BaseScreen):
             return
         for it in items:
             box = QGroupBox()
+            box.setProperty("untitled", "true")
             bl = QVBoxLayout(box)
             top = QHBoxLayout()
             kind = QLabel(_BUZZ_KINDS.get(it.get("kind"), "Pick"))
@@ -3809,6 +3811,7 @@ class DraftScreen(BaseScreen):
             return
         for d in deals:
             box = QGroupBox()
+            box.setProperty("untitled", "true")
             bl = QVBoxLayout(box)
             top = QHBoxLayout()
             kind = QLabel("Rumor" if d["kind"] == "rumor" else "Deal")

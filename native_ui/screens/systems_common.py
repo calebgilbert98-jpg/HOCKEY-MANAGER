@@ -132,7 +132,13 @@ def systems_nav_bar(screen):
     ]
     for label, name in screens:
         btn = QPushButton(label)
+        btn.setObjectName("chip-btn")
+        btn.setCheckable(True)
+        btn.setChecked(type(screen).__module__.endswith(name))
         btn.setCursor(Qt.PointingHandCursor)
+        # A click opens the other page; this one keeps its mark.
+        btn.toggled.connect(lambda _on, b=btn, mine=btn.isChecked():
+                            b.setChecked(mine))
         btn.clicked.connect(
             lambda _=False, n=name: screen.main_window.show_screen(n))
         bar.addWidget(btn)

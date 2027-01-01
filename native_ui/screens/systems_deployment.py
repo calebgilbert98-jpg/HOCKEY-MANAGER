@@ -175,14 +175,18 @@ class SystemsDeploymentScreen(BaseScreen):
                 bar = QProgressBar()
                 bar.setRange(0, 100)
                 bar.setValue(int(round(s * 100)))
-                bar.setTextVisible(True)
-                bar.setFormat(f"{s * 100:.1f}%")
+                bar.setTextVisible(False)
+                bar.setFixedHeight(8)
+                share = QLabel(f"{s * 100:.1f}%")
+                share.setFixedWidth(52)
                 bar.setStyleSheet(
                     f"QProgressBar {{ background: {TOKENS['panel_alt']}; border: none; "
-                    "height: 14px; }"
-                    "QProgressBar::chunk { background: #f1f5f9; }")
+                    "border-radius: 4px; }"
+                    "QProgressBar::chunk { background: #f1f5f9;"
+                    " border-radius: 4px; }")
                 rl.addWidget(nl)
                 rl.addWidget(bar)
+                rl.addWidget(share)
                 gl.addLayout(rl)
             content.addWidget(gcard)
 

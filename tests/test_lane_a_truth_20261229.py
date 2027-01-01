@@ -62,7 +62,7 @@ def test_goalies_distinct_tab():
     assert "G1" not in dict(LineEditorTab.SLOTS["line1"])
     assert dict(LineEditorTab.SLOTS["goalies"]) == \
         {"G1": "Starter", "G2": "Backup"}
-    assert ("goalies", "GOALIES") in LinesScreen.TAB_ORDER
+    assert ("goalies", "Goalies") in LinesScreen.TAB_ORDER
     assert LinesScreen.SITUATION_GROUPS["goalies"] == ("goalies",)
     roster = [NS(id=i, full_name=f"P{i}", primary_position=p,
                  position=p, overall_rating=lambda o=90 - i: float(o),

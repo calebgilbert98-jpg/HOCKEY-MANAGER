@@ -32,6 +32,7 @@ Every data read is _safe-wrapped: a fresh (0-game) season shows
 placeholders, never tracebacks.
 """
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
@@ -42,7 +43,7 @@ from native_ui.skin import QColor
 from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
-from native_ui.theme import TOKENS
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -377,9 +378,10 @@ def _tile(parent_layout, title, row=None, col=None, rowspan=1, colspan=1):
     frame.setObjectName("tile")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(14, 12, 14, 12)
-    lay.setSpacing(2)
+    lay.setSpacing(4)
+    lay.setAlignment(Qt.AlignTop)
     head = QLabel(sentence(title))
-    head.setObjectName("tile-title")
+    style_text(head, "text_strong", 13, 700)
     lay.addWidget(head)
     if row is not None and col is not None:
         try:

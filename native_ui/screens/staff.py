@@ -1054,7 +1054,7 @@ class StaffScreen(BaseScreen):
         lay = self._org_lay
         self._clear(lay)
         title = QLabel(
-            f"{self._team_name or 'Club'} Organizational Chart"
+            f"{self._team_name or 'Club'} organizational chart"
             .upper())
         title.setObjectName("section-subheader")
         lay.addWidget(title)

@@ -193,6 +193,10 @@ class SeasonMeetingScreen(BaseScreen):
         self._options_inner.setSizePolicy(
             QSizePolicy.Expanding, QSizePolicy.Preferred)
         col.addWidget(self._options_inner)
+        self._gap = QWidget()
+        self._gap.setObjectName("bare")
+        self._gap.hide()
+        col.addWidget(self._gap, 1)
 
         # Side rail: watch list / room state / division rivals,
         # smaller and secondary. Its own scroll area means a long
@@ -258,7 +262,6 @@ class SeasonMeetingScreen(BaseScreen):
                 frame.setObjectName("rail-row")
                 frame.setStyleSheet(
                     f"QFrame#rail-row {{ background: {TOKENS['panel_alt']};"
-                    f" border-left: 3px solid {hue};"
                     f" border-radius: 4px; }}")
                 h = QHBoxLayout(frame)
                 h.setContentsMargins(8, 4, 8, 4)
@@ -496,6 +499,10 @@ class SeasonMeetingScreen(BaseScreen):
             lbl.setMaximumWidth(1024)
             style_text(lbl, "text", 14, None, extra="padding: 4px 0;")
             self._transcript_layout.addWidget(lbl)
+        # No words on file: the agreement stands on top, no empty box.
+        said = bool(self.draft.get("log"))
+        self._transcript_scroll.setVisible(said)
+        self._gap.setVisible(not said)
         # Latest line in view as the meeting grows.
         scroll = getattr(self, "_transcript_scroll", None)
         if scroll is not None:

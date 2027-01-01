@@ -529,7 +529,7 @@ class SettingsScreen(BaseScreen):
         gd = QFrame()
         gd.setObjectName("tile")
         gl = QVBoxLayout(gd)
-        gl.addWidget(self._section_label("GAME DAY"))
+        gl.addWidget(self._section_label("Game day"))
         row = QHBoxLayout()
         lab = QLabel("How to handle games")
         style_text(lab, None, None, 700)
@@ -703,12 +703,13 @@ class SettingsScreen(BaseScreen):
                     ("Applies", "immediately"),
                     ("Reset", "footer button below"),
                     ("Game day mode", get_watch_mode()),
-                    ("Interface scale", str(_field_value(
-                        "ui_preferences", "ui_scale", settings))),
-                    ("Sound", str(_field_value(
-                        "notifications", "enable_sounds", settings))),
-                    ("GM can be sacked", str(_field_value(
-                        "career", "gm_can_be_sacked", settings)))]
+                    ("Interface scale",
+                     f"{get_ui_scale():.0%}"),
+                    ("Sound", "On" if _field_value(
+                        "notifications", "enable_sounds", settings)
+                     else "Off"),
+                    ("GM can be sacked", "Yes" if _field_value(
+                        "career", "gm_can_be_sacked", settings) else "No")]
         if tab_id == "game_results":
             sched = list(getattr(league, "schedule", []) or [])
             results = list(getattr(gm, "game_results", []) or [])

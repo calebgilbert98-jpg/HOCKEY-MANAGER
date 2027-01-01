@@ -306,7 +306,7 @@ _FOLDER_SECTIONS = [
               ("⛔", "Blockers", "blocker"),
               ("⏳", "Decisions", "decision"),
               ("●", "Unread", "unread"),
-              ("❗", "Important", "important"),
+              ("!", "Important", "important"),
               ("🔥", "Urgent", "urgent"),
               ("📰", "FYI", "fyi")]),
     ("LIBRARY", [("🗂", "All", "all"), ("★", "Saved", "saved"),
@@ -974,7 +974,7 @@ class InboxScreen(BaseScreen):
         self._r_save = QPushButton("★ Save")
         self._r_save.clicked.connect(self._on_toggle_save)
         btn_row.addWidget(self._r_save)
-        self._r_important = QPushButton("❗ Important")
+        self._r_important = QPushButton("Important")
         self._r_important.clicked.connect(self._on_toggle_important)
         btn_row.addWidget(self._r_important)
         self._r_read = QPushButton("Mark as read")
@@ -1272,7 +1272,7 @@ class InboxScreen(BaseScreen):
                          "Archive a message from its reading pane and "
                          "it lives here, out of your way."]
             elif self._filter == "important":
-                lines = ["❗  Nothing flagged important.",
+                lines = ["Nothing flagged important.",
                          "Mark a message important and it collects here."]
             elif self._filter != "all":
                 lines = ["Nothing in this folder yet.",
@@ -1455,7 +1455,7 @@ class InboxScreen(BaseScreen):
                 f'{_esc(str(getattr(m, "category", "General") or "General"))}</span>')
         if bool(getattr(m, "is_important", False)):
             badges.append(f'<span style="color:{TOKENS["danger"]}">'
-                          '❗ Important</span>')
+                          'Important</span>')
         if bool(getattr(m, "is_saved", False)):
             badges.append(f'<span style="color:{TOKENS["warn2"]}">'
                           '★ Saved</span>')
@@ -1495,7 +1495,7 @@ class InboxScreen(BaseScreen):
             star.clicked.connect(
                 lambda _c, i=mid: self._toggle_flag(i, "saved"))
             flags.addWidget(star)
-            bang = QPushButton("❗")
+            bang = QPushButton("!")
             bang.setFlat(True)
             bang.setCheckable(True)
             bang.setChecked(important)
@@ -2108,7 +2108,7 @@ class InboxScreen(BaseScreen):
         elif tier == "decision":
             chips.append("⏳ Decision")
         if bool(getattr(m, "is_important", False)):
-            chips.append("❗ Important")
+            chips.append("Important")
         if _is_archived(m):
             chips.append("Archived")
         self._set_link_html(self._r_meta,
@@ -2165,7 +2165,7 @@ class InboxScreen(BaseScreen):
         archived = _is_archived(m)
         self._r_save.setText("★ Saved" if saved else "★ Save")
         self._r_important.setText(
-            "❗ Important" if important else "❗ Mark important")
+            "Important" if important else "Mark important")
         self._r_read.setText(
             "Mark as unread" if bool(getattr(m, "is_read", False))
             else "Mark as read")
@@ -2266,6 +2266,7 @@ class InboxScreen(BaseScreen):
         if developing:
             for s in developing:
                 card = QGroupBox()
+                card.setProperty("untitled", "true")
                 cl = QVBoxLayout(card)
                 title = self._make_link_label(
                     _esc(s.get('icon', '📰')) + "  "

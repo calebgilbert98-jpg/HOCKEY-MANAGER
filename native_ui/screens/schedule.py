@@ -21,9 +21,10 @@ from PySide6.QtGui import QFont
 from native_ui.skin import QColor
 
 from .base import (BaseScreen, dispose_widget, make_tiles,
-                   empty_state_panels, designed_empty_state)
+                   empty_state_panels, designed_empty_state,
+                   team_icon)
 from native_ui.theme import TOKENS, style_text
-from native_ui.team_colors import colors as _team_colors, mix as _mix
+from native_ui.team_colors import colors as _team_colors
 from ..dialogs.boxscore import BoxscoreDialog
 from ..dialogs.daily_results import DailyResultsDialog
 from native_ui.safe import safe_call
@@ -951,13 +952,15 @@ class ScheduleScreen(BaseScreen):
     def _team_item(self, g, side, my):
         name = g[side]
         rec = g.get(f"{side}_rec", "")
-        txt = f"▮ {g[f'{side}_abbr']}  {name}"
+        txt = name
         if rec and rec != "0-0-0":
             txt += f"  ({rec})"
         item = _SortItem(txt, name.lower())
         item.setData(Qt.UserRole + 1, name)  # name-actions resolution
-        c = _team_colors(name)
-        item.setForeground(QColor(_mix(c["primary"], "#ffffff", 0.45)))
+        icon = team_icon(name, 24)
+        if icon is not None:
+            item.setIcon(icon)
+        item.setForeground(QColor(TOKENS["text_strong"]))
         item.setToolTip(
             f"{name} · {rec or '0-0-0'} · {g.get(f'{side}_pts', 0)} pts"
             + (f" · {g[f'{side}_division']}"

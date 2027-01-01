@@ -309,6 +309,7 @@ _ENGINE_ALLOWLIST = [
     "native_ui.widgets.name_actions",
     "native_ui.widgets.matchup",
     "native_ui.widgets.player_table",
+    "native_ui.widgets.rink",
     "native_ui.widgets.shell",
     "native_ui.widgets.ticker",
     "native_ui.widgets.scoring_slider",

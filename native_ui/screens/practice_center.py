@@ -108,8 +108,19 @@ class PracticeCenterScreen(BaseScreen):
             lambda row, _col: self._select_player(row))
         self._table.player_clicked.connect(
             lambda player: self.main_window.show_player(player))
+        # What a practice turns on; the rest is on the Roster page.
+        from PySide6.QtWidgets import QHeaderView
+        keys = [key for key, _head, _width in self._table.COLUMNS]
+        for key in ("cap_hit", "pot", "age"):
+            self._table.setColumnHidden(keys.index(key), True)
+        for key, width in (("pos", 46), ("archetype", 178), ("overall", 60),
+                           ("form", 70), ("morale", 78), ("health", 90)):
+            self._table.setColumnWidth(keys.index(key), width)
+        self._table.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.Stretch)
+        self._table._keep_stretch = True
         left_layout.addWidget(self._table, 1)
-        body.addWidget(left, 1)
+        body.addWidget(left, 3)
 
         # Right: practice controls (scrollable)
         right = QWidget()
@@ -125,7 +136,7 @@ class PracticeCenterScreen(BaseScreen):
         self._controls_layout.setSpacing(10)
         scroll.setWidget(self._controls)
         right_layout.addWidget(scroll, 1)
-        body.addWidget(right, 1)
+        body.addWidget(right, 2)
 
         self._layout.addLayout(body, 1)
 

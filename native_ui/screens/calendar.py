@@ -20,12 +20,13 @@ import calendar as _cal
 from datetime import date, datetime, timedelta
 
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout, QFrame,
+    QSizePolicy, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout, QFrame,
     QPushButton, QScrollArea, QDialog, QMessageBox,
 )
 from PySide6.QtCore import Qt, Signal
 
-from .base import BaseScreen, clear_layout, designed_empty_state
+from .base import (BaseScreen, clear_layout, designed_empty_state,
+                   team_icon)
 from native_ui.theme import TOKENS, style_text
 from .schedule import _game_played_state, _results_by_date
 from native_ui.safe import safe_call
@@ -144,14 +145,12 @@ class _DayDetailDialog(QDialog):
 
         for ev in events or []:
             kind = ev.get("kind", "") if isinstance(ev, dict) else ""
-            icon = {"deadline": "\u23F0", "draft": "\U0001F3AF",
-                    "season": "\U0001F3C1"}.get(kind, "\u2022")
             label = ev.get("label", "") if isinstance(ev, dict) else ""
             # Deadline/draft events get action buttons; others are labels.
             target = {"deadline": "deadline",
                       "draft": "draft_central"}.get(kind)
             if target and self._main_window is not None:
-                btn = QPushButton(f"{icon} {label}  →")
+                btn = QPushButton(f"{label}  →")
                 btn.setCursor(Qt.PointingHandCursor)
                 btn.setStyleSheet(
                     "QPushButton { font-size: 13px; font-weight: 700; "
@@ -164,7 +163,7 @@ class _DayDetailDialog(QDialog):
                 layout.addWidget(btn)
                 self._event_labels.append(btn)
             else:
-                el = QLabel(f"{icon} {label}")
+                el = QLabel(label)
                 style_text(el, "gold", 13, 700)
                 el.setWordWrap(True)
                 layout.addWidget(el)
@@ -1139,7 +1138,8 @@ class CalendarScreen(BaseScreen):
                      "padding: 1px 6px;")
             dl.setAlignment(Qt.AlignLeft)
         dl.setStyleSheet(style)
-        cl.addWidget(dl)
+        # A small pill round the number, not a bar across the day.
+        cl.addWidget(dl, 0, Qt.AlignLeft)
         # Mainline parity: one priority badge per day (HOME/AWAY/"N games"
         # on game days, ASG/TDL/DRAFT/FA/XMAS/RETIRE/WC/OLY/BREAK/! on
         # event days) instead of the plain counts.
@@ -1153,25 +1153,30 @@ class CalendarScreen(BaseScreen):
                 opp = g['opponent'] or g['away']
                 pre = 'vs' if g['is_home'] else '@'
                 row = QHBoxLayout()
-                row.setSpacing(2)
+                row.setSpacing(5)
                 row.setContentsMargins(0, 0, 0, 0)
-                pre_lbl = QLabel(pre + (" (PRE)" if g["preseason"] else ""))
-                style_text(pre_lbl, "muted", 10)
-                row.addWidget(pre_lbl)
+                mark = team_icon(opp, 26)
+                if mark is not None:
+                    disc = QLabel()
+                    disc.setPixmap(mark.pixmap(26, 26))
+                    row.addWidget(disc)
                 if opp:
-                    ob = QPushButton(opp)
-                    ob.setToolTip(opp)
+                    ob = QPushButton(f"{pre} {opp}")
+                    ob.setToolTip(opp + (" (preseason)" if g["preseason"]
+                                         else ""))
                     ob.setMinimumWidth(0)
+                    ob.setSizePolicy(QSizePolicy.Ignored,
+                                     QSizePolicy.Preferred)
                     ob.setCursor(Qt.PointingHandCursor)
                     ob.setStyleSheet(
-                        f"QPushButton {{ font-size: 10px; color: {TOKENS['muted']}; "
+                        f"QPushButton {{ font-size: 12px; color: {TOKENS['text']}; "
                         "background: transparent; border: none; padding: 0px; "
                         "text-align: left; } "
                         f"QPushButton:hover {{ color: {TOKENS['accent']}; "
                         "text-decoration: underline; }")
                     ob.clicked.connect(
                         lambda _c=False, t=opp: self._open_team_page(t))
-                    row.addWidget(ob)
+                    row.addWidget(ob, 1)
                 if g.get("played") and g.get("home_score") is not None:
                     gf = g["home_score"] if g["is_home"] \
                         else g["away_score"]
@@ -1183,17 +1188,21 @@ class CalendarScreen(BaseScreen):
                     score = QLabel(f"{res} {gf}–{ga}")
                     style_text(score, TOKENS["good"] if res == "W"
                                else TOKENS["warn2"] if res == "OTL"
-                               else TOKENS["danger"], 10, 800)
-                    row.addWidget(score)
-                row.addStretch()
+                               else TOKENS["danger"], 13, 800)
+                else:
+                    score = None
                 cw = QWidget()
+                cw.setObjectName("bare")
                 cw.setLayout(row)
                 cl.addWidget(cw)
+                if score is not None:
+                    cl.addWidget(score)
         elif games:
-            gl = QLabel(f"{len(games)} league")
+            gl = QLabel("1 game" if len(games) == 1
+                        else f"{len(games)} games")
             style_text(gl, "faint", 11)
             cl.addWidget(gl)
-        elif marker:
+        elif marker and marker != "!":  # "!" says no more than the line below
             # Event-day badge (ASG/TDL/DRAFT/FA/XMAS/RETIRE/WC/OLY/BREAK/!).
             badge = QLabel(marker)
             style_text(badge, "gold", 10, 800)
@@ -1204,20 +1213,14 @@ class CalendarScreen(BaseScreen):
         # clicking the day cell itself opens.
         for ev in events:
             kind = ev.get("kind", "")
-            icon = {"deadline": "\u23F0", "draft": "\U0001F3AF",
-                    "season": "\U0001F3C1", "allstar": "\u2B50",
-                    "ceremony": "\U0001F3A9", "olympics": "\U0001F3C5",
-                    "outdoor": "\u2744\uFE0F", "freeagency": "\U0001F4B0",
-                    "break": "\u23F8\uFE0F", "xmas": "\U0001F384",
-                    "important": "\u2757"}.get(kind, "\u2022")
             full = str(ev.get("label", ""))
             short = full if len(full) <= 30 else full[:29] + "\u2026"
             target = {"deadline": "deadline",
                       "draft": "draft_central"}.get(kind)
-            btn = QPushButton(f"{icon} {short}")
+            btn = QPushButton(short)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
-                "QPushButton { font-size: 10px; font-weight: 700; "
+                "QPushButton { font-size: 11px; font-weight: 700; "
                 f"color: {TOKENS['gold']}; background: transparent; border: none; "
                 "padding: 0px; text-align: left; } "
                 f"QPushButton:hover {{ color: {TOKENS['gold']}; "
