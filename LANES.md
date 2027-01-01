@@ -343,7 +343,7 @@ An old test failing in lane B's files belongs to lane B.
       section for Claude Code sessions and a read-deny for the six unread archive folders
       (not `archive/legacy_tk_2026-12-29/`, which the guards read). Deletes nothing. Rules
       change, so it is outside the standing bug-fix approval: it waits for Caleb or Chris.
-  23. `claude/c-expansion-protection` (new `native_ui/dialogs/expansion_protection.py`, the
+  23. PR #80: `claude/c-expansion-protection` (new `native_ui/dialogs/expansion_protection.py`, the
       expansion call in `native_ui/screens/gm_options.py` only, tests). **Caleb's ruling,
       2027-01-01 15:11 UTC ("Build the screen"):** before an expansion draft, the human GM
       picks his own protected list on a screen instead of the game protecting for him. It
