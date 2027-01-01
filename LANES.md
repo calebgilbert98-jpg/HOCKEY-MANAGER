@@ -262,21 +262,21 @@ An old test failing in lane B's files belongs to lane B.
   13. PD-82, PR #65: `claude/c-mp-async-host` (`native_ui/screens/async_mp.py`, tests): the async-league
       host controls (Enable, Approve, Resolve, Apply + publish) show and work on clients and
       change the client's own copy; one bad event in `_pump` drops every event after it.
-  14. PR #66: `claude/c-mp-injured-fill` (`roster_limits.py` `ensure_all_teams_lines` and the
+  14. PD-83, PR #66: `claude/c-mp-injured-fill` (`roster_limits.py` `ensure_all_teams_lines` and the
       `daily_roster_tick` fill call only, tests): MP client clubs get the AI's injured
       "tier-2" lineup fill every day, which then trips their own ineligible-dressed blocker.
       (My #56 touches the emergency-loan step of the same file; no overlap.)
-  15. PR #67: `claude/c-mp-async-league` (`async_mp_league.py` caretakers and host consent,
+  15. PD-84, PR #67: `claude/c-mp-async-league` (`async_mp_league.py` caretakers and host consent,
       `multiplayer/async_bridge.py` retry dedupe, tests): every AI club is listed as an "AI
       caretaker (GM absent)"; host approval can take assets from an absent human GM; a
       client's retry after the round rolls over is booked twice.
-  16. `claude/c-standings-tabs` (`native_ui/screens/standings.py` analytics and strength of
+  16. PD-85, PR #68: `claude/c-standings-tabs` (`native_ui/screens/standings.py` analytics and strength of
       schedule only, tests): Team Analytics tab is always empty (a loop rebinds `rows`);
       Strength of Schedule shows 0 games left for everyone (keys on `str(Team)`).
-  17. `claude/c-dressing-room` (`native_ui/screens/dressing_room.py`, tests): the team talk
+  17. PD-86, PR #69: `claude/c-dressing-room` (`native_ui/screens/dressing_room.py`, tests): the team talk
       calls `give_talk` with the wrong arguments and shows a made-up success; Social Groups
       and Room Feed call functions that don't exist.
-  18. `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
+  18. PD-87: `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
       on a multiplayer client change only the client's copy; route them to the host.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects

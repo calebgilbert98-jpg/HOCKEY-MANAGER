@@ -62,11 +62,11 @@ Open, approved, waiting on A to merge:
 | #63 | PD-80 | AI trade talks stop when a person runs the partner club |
 | #64 | PD-81 | Shortlist keeps every entry when one is bad; season-goal floor applies |
 | #65 | PD-82 | Async league host controls stay off clients; events not dropped |
-| #66 | card pending | AI injured lineup fill spares every human club |
-| #67 | card pending | Async league caretakers, host consent, retry dedupe |
+| #66 | PD-83 | AI injured lineup fill spares every human club |
+| #67 | PD-84 | Async league caretakers, host consent, retry dedupe |
 
-Open drafts, CI running, not yet approved: #68 (Standings tabs show data), #69 (Dressing Room
-talk, groups, feed).
+Open drafts, CI running, not yet approved: #68 PD-85 (Standings tabs show data), #69 PD-86
+(Dressing Room talk, groups, feed).
 
 Every PR has its own tests in `tests/test_c_*.py`. Related test files give the same results as
 clean `native-ui`.
@@ -75,7 +75,7 @@ clean `native-ui`.
 - **PD-69, event mail for every human club:** branch `claude/c-mp-event-mail` (5fdd42fe). It waited
   on #51, which is now merged. Rebase on `native-ui`, re-run tests, open the PR. It touches
   `game_manager.py`, so claim that first.
-- **Client practice actions to the host:** claimed as `claude/c-mp-practice`
+- **PD-87, client practice actions to the host:** claimed as `claude/c-mp-practice`
   (`native_ui/screens/practice_center.py`). Host actions `set_practice`, `practice_session`,
   `start_practice_plan` already exist. Not pushed yet.
 - **Needs `game_manager.py`:** a client's UFA counter is sent as `extend_contract`
