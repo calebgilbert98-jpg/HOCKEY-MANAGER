@@ -4356,6 +4356,8 @@ class AITeamManager:
                 _c = getattr(player, 'contract', None)
                 if _c is None:
                     continue
+                if getattr(_c, "pending_extension_years", 0):
+                    continue  # signed already; it starts next season
                 if not _tw_ok(player):
                     continue
                 if _wants_out is not None and _wants_out(player):

@@ -12304,11 +12304,12 @@ NHL League Office""",
             'Lady Byng Trophy (Sportsmanship)': 'lady_byng',
             'Calder Trophy (Rookie of the Year)': 'calder',
         }
-        name_to_awards = {}
+        # By id: two men can share a name, and only one of them won it.
+        awards_by_id = {}
         for display, key in award_key_map.items():
             info = awards.get(display)
             if info and info.get('name'):
-                name_to_awards.setdefault(info['name'], []).append(key)
+                awards_by_id.setdefault(info.get('id'), []).append(key)
         # League-average points per game (skaters only)
         skaters = [p for p in all_players
                    if 'GOALIE' not in getattr(getattr(p, 'primary_position', None), 'name', '')]
@@ -12323,12 +12324,12 @@ NHL League Office""",
                     season_points=getattr(pstats, 'points', 0) or 0,
                     games_played=getattr(pstats, 'games_played', 0) or 0,
                     league_avg_ppg=league_avg_ppg,
-                    awards=name_to_awards.get(p.full_name, []),
+                    awards=awards_by_id.get(p.id, []),
                 )
                 # Trophy case: bank each season award onto the winner,
                 # labeled by ceremony year (e.g. "2027" for the 2026-27
                 # season). Idempotent -- re-runs never duplicate.
-                for _akey in name_to_awards.get(p.full_name, []):
+                for _akey in awards_by_id.get(p.id, []):
                     try:
                         import accolades as _acc
                         _acc.bank_accolade(
@@ -12343,7 +12344,7 @@ NHL League Office""",
                 # (The Conn Smythe is decided at Cup time: see
                 # playoff_system._decide_conn_smythe.)
                 _bumped, _old, _new, _key = _acc.apply_major_award_bump(
-                    p, season, name_to_awards.get(p.full_name, []))
+                    p, season, awards_by_id.get(p.id, []))
                 if _bumped:
                     self.add_news(
                         f"🏆 {p.full_name} wins the "
@@ -13828,7 +13829,8 @@ NHL League Office""",
             except Exception:
                 _pid = -1
             team = roster_map.get(_pid) or getattr(p, "team_name", "Unknown") or "Unknown"
-            return {"name": name, "team": team, "stats": ""}
+            return {"name": name, "team": team, "stats": "",
+                    "id": getattr(p, "id", None)}
 
         def _top(race, award_name=None):
             try:

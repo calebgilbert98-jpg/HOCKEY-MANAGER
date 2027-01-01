@@ -14,6 +14,7 @@ America/Halifax time.
 - System match-ups count. Having the answer to a rival's system (a box against a cycle, a stretch pass against a 1-2-2) is a small edge in every kind of game, and theirs against you costs the same. The Tactics screen's analyst tab shows who holds what before your next game. Rivals used to change systems to answer you and gain nothing by it.
 - A defence pair caught on the ice past a normal shift gives up better chances.
 - Auto-demote no longer picks a healthy man who is still on injured reserve.
+- No two players share a full name when a league starts (183 pairs did), and a season award goes only to the man who won it. A namesake used to get the trophy too, and the jump in potential that can come with it.
 - A club with no goalie left gets an emergency one at puck drop. The full game sim used to stop, and a simpler one stood in without saying so.
 - Watched games: wingers and defence pairs keep to their own side of the ice. Scoring is unchanged.
 - Rebound second chances count in expected goals, the shot map and chance grades.

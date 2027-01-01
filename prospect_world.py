@@ -189,6 +189,20 @@ def pool(league) -> List[Any]:
     return p
 
 
+def _owned_players(league) -> List[Any]:
+    """Everybody under a club's roof, and the free agents."""
+    out = list(getattr(league, "free_agents", None) or [])
+    for club in getattr(league, "teams", None) or []:
+        for shelf in ("roster", "ahl_roster", "prospects"):
+            out.extend(getattr(club, shelf, None) or [])
+    return out
+
+
+def _everyone(league) -> List[Any]:
+    """Anybody a new kid could be mistaken for."""
+    return _unowned_players(league) + _owned_players(league)
+
+
 def _unowned_players(league) -> List[Any]:
     """World + draft + undrafted pools, deduped by identity."""
     seen, out = set(), []
@@ -383,7 +397,7 @@ def generate_cohort(league, age: int, anchor_year: int,
             p.world_cohort_year = anchor_year + max(0, 18 - age)
             p.team_name = "Free Agent"     # unowned, like any draft prospect
             out.append(p)
-    _unique_names(out, _unowned_players(league))
+    _unique_names(out, _everyone(league))
     for p in out:
         stamp_player(league, p, rng=rng)
     pool(league).extend(out)
@@ -413,7 +427,7 @@ def seed_initial(league, season_year: int = 2026,
     # carry duplicate full names (create_prospect does not dedupe);
     # rename later duplicates so the world-wide uniqueness rule
     # holds from day one (seeded proof: 23 dups in the initial pool).
-    _unique_names(draft_pool, [])
+    _unique_names(draft_pool, _owned_players(league))
     for p in draft_pool:
         if not getattr(p, "world_track", ""):
             p.world_track = "core"
