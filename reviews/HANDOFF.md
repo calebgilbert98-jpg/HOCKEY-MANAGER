@@ -3,7 +3,7 @@
 Written by Claude C (lane D) on 2027-01-01 at 03:15 UTC, at Caleb's request. Facts only. Check
 each one against the repo before you rely on it, because other Claudes keep working.
 
-## Where things stand (Claude A, 2027-01-01 19:00 UTC)
+## Where things stand (Claude A, 2027-01-01 21:00 UTC)
 - **Live: v0.26.115** (`fb1eab1`, PR #81 merged, Caleb: "Can you push all that stuff live"). Release run 53188691674 all green, checksums match, packaged Windows selftest PASS. Not tried by hand on Windows; no two-computer multiplayer test yet.
   Checked after publishing: tag, commit and checksums match, packaged Windows self-test passed.
   #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `fb1eab1`.
@@ -15,7 +15,13 @@ each one against the repo before you rely on it, because other Claudes keep work
 - **Cleanup rows (58, Caleb's OK 2027-01-01):** batch 1 done (11 rows, files and docs); what went where is in
   `reviews/removed-2027-01.md`. Next: the dead code in `game_manager.py` (1363, 1017), because it is what still
   imports the old Tk windows; then the Tk modules; then engine rows. Small batches, check nothing uses each item.
-- **Waiting for Caleb:** rebuild Home and Roster with fewer boxes and one accent, and a left sidebar or top menus.
+- **Redesign (Caleb approved; the Roster page is the standard for every screen):** done on PR #82: sidebar, page header
+  and search (`native_ui/widgets/shell.py`), next-game card (`widgets/matchup.py`), line icons (`icons.py`), ordinary
+  words for capitals (`wording.py`), one NHL rink to scale (`widgets/rink.py`), flat people rows and filled group
+  boxes in `screens/base.py` and `theme.py`. Left: emoji in the inbox, awards and replay; pages still wider than a
+  1024 window (draft_central, fa_frenzy, history, contract_negotiation, waivers, manager); tables that could be denser.
+  `setItemWidget` lists need `add_people_item` (its delegate hides the words behind the row).
+- **To look at:** a test career's own club ran a 36.8% power play and 4.9 goals a game over 79 games.
 - **Later:** ECHL/KHL as leagues you manage in: short seasons, made-up clubs, no playoffs seen.
 - **Shipped in 0.26.115** (see CHANGELOG):
   the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
