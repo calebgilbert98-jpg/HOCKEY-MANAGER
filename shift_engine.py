@@ -5,7 +5,7 @@ Replaces the clock-math line rotation (`(clock // 45) % 4 + 1`) with actual
 shift state: who is on the ice, when their shift started, and conditional
 change logic (whistles, on-the-fly, line matching, fatigue).
 
-Design doc: docs/SHIFT_ENGINE_DESIGN.md
+Design doc: archive/docs_2026-09/SHIFT_ENGINE_DESIGN.md
 
 Engine boundary: this changes WHO is on the ice and WHEN they change. It does
 NOT touch goal probabilities, shot math, save logic, tactics multipliers, or

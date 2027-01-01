@@ -54,8 +54,7 @@ module is that shared contract:
   wearing the canonical name.
 
 Dead-engine note (lane F P2-13): ``quick_sim.AdvancedGameSim`` has no
-production caller (only tests / validate_scoring_season /
-playtest_driver / archive), but ``quick_sim`` the *module* is shipped
+production caller (only tests and the archive), but ``quick_sim`` the *module* is shipped
 production code -- game_manager/main/native_ui import ``best_lines``,
 ``flatten_lineup``, ``roll_game_injury``, ``resolve_game_lineup`` from
 it, and simulation.py itself imports ``resolve_game_lineup``.  Archiving

@@ -5,7 +5,7 @@ Records every season's champion, award winners, and standings; tracks career
 leaderboards; inducts Hall of Famers at retirement. Read-only with respect to
 gameplay — it records outcomes, never changes them.
 
-Design doc: docs/LEAGUE_MEMORY_DESIGN.md
+Design doc: archive/docs_2026-09/LEAGUE_MEMORY_DESIGN.md
 """
 
 from typing import Any, Dict, List, Optional

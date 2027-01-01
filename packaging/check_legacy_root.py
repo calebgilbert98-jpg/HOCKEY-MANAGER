@@ -11,9 +11,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 QUARANTINE = os.path.join(ROOT, "archive", "legacy_tk_2026-12-29")
-#: Still read by tests/test_live_work_guard.py and
-#: tests/test_promptpack_conformance.py.
-KEPT = {"stats_standings_window.py", "validate_scoring_season.py"}
+#: Still read by tests/test_live_work_guard.py.
+KEPT = {"stats_standings_window.py"}
 
 
 def returned():
@@ -21,7 +20,9 @@ def returned():
         # Never pass quietly: without the list nothing can be checked.
         sys.exit(f"Can't check for retired files: {QUARANTINE} is missing.")
     return sorted(f for f in os.listdir(QUARANTINE)
-                  if f.endswith(".py") and f not in KEPT
+                  if f not in KEPT and f != "__pycache__"
+                  and (f.endswith(".py")
+                       or os.path.isdir(os.path.join(QUARANTINE, f)))
                   and os.path.exists(os.path.join(ROOT, f)))
 
 

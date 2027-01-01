@@ -40,4 +40,4 @@ Missing version or steps → ask once, park as `needs-info`.
 Triage on each package build: new reports classified, S0/S1
 reproduced, KNOWN_ISSUES.md reconciled, battery run recorded in
 the closure/ledger docs. Balance/design feedback routes to
-BETA_QUESTIONS.md gates, not the bug queue.
+archive/docs_2026-12/BETA_QUESTIONS.md gates, not the bug queue.

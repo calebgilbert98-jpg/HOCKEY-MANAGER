@@ -426,7 +426,7 @@ class ReplayScreen(BaseScreen):
         self._anim_timer.timeout.connect(self._pump_anim)
 
         # Keyboard: Space = play/pause, Left/Right = step one event
-        # (REPLAYABLE_EVIDENCE_DESIGN.md: arrows step event-by-event).
+        # (archive/docs_2026-09/REPLAYABLE_EVIDENCE_DESIGN.md: arrows step event-by-event).
         QShortcut(QKeySequence(Qt.Key_Space), self,
                   activated=self._toggle_play,
                   context=Qt.WidgetWithChildrenShortcut)

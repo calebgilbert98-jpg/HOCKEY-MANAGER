@@ -5,7 +5,7 @@ At game end, the visualizer exports {game_id, date, home, away, shots}.
 Stored on the career (cap: last 50 games, ring buffer). Viewable from
 results screen, team pages, and player profiles.
 
-Design doc: docs/REPLAYABLE_EVIDENCE_DESIGN.md
+Design doc: archive/docs_2026-09/REPLAYABLE_EVIDENCE_DESIGN.md
 
 Engine boundary: zero sim changes. Purely capture + presentation of data
 the engine already emits.

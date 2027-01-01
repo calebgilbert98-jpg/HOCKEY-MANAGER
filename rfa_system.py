@@ -21,7 +21,7 @@ Real-life rules this module encodes (current CBA):
 Occurrence realism: offer sheets and arbitration filings are rare in real
 life. OFFER_SHEET_BASE_RATE and ARBITRATION_FILING_RATES are calibrated
 to actual league counts over the past five seasons (see
-docs/RFA_ARBITRATION_GUIDE.md), not to game convenience.
+archive/docs_2026-09/RFA_ARBITRATION_GUIDE.md), not to game convenience.
 
 Design rules:
 - Pure functions first (is_rfa, qualifying_offer_amount,
@@ -46,7 +46,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
 # Real-life constants (verified 2026-09-28 vs the current CBA / 2020 MOU;
-# sources in docs/RFA_ARBITRATION_GUIDE.md)
+# sources in archive/docs_2026-09/RFA_ARBITRATION_GUIDE.md)
 # ---------------------------------------------------------------------------
 
 # Qualifying-offer minimums by prior-year Paragraph 1 base salary

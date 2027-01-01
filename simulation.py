@@ -424,7 +424,7 @@ SHOT_QUALITY_VALUE = {"high": 0.85, "medium": 0.45, "low": 0.15}
 # Recalibrated after the tactics rework (team-by-team shot volume), which
 # re-anchored scoring to the 2.70-3.60 GPG design band: a 128-game GameSim
 # sample measured 29.3 SOG/team and 3.36 GPG at multiplier 1.00
-# (docs/TACTICS_REWORK_GUIDE.md). The old paired-batch figures
+# (archive/docs_2026-09/TACTICS_REWORK_GUIDE.md). The old paired-batch figures
 # (1.00 -> 4.92 gpg etc.) predated that rework and are obsolete.
 # ---------------------------------------------------------------------------
 _SCORING_MULTIPLIERS = {

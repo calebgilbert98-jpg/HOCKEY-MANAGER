@@ -287,7 +287,7 @@ SCORING_TARGET_GPG = 3.02
 # (leader 27/31 pts at 15.4 g/team at 0.87) stays high --
 # concentration is deployment/share, not level. Watched
 # (high-fidelity) games share this anchor; checked post-tune in the
-# same lane (NUMBERS_LEDGER.md).
+# same lane (archive/docs_2026-12/NUMBERS_LEDGER.md).
 # PARITY RERUN 2026-12-25 (post-deflation/re-anchor/archetype/PP-unit,
 # qa_sim_truth paired bulk256/quick128/watched64 + coarse season-form
 # 2x164g): at 0.76 watched GPG 2.297/SV .926/OT 15.6% and coarse
@@ -295,7 +295,7 @@ SCORING_TARGET_GPG = 3.02
 # shared anchor (not an HF-only factor) moves 0.76 -> 0.86 (+13%).
 # Quick at 1.10 ran GPG 3.203/PP 28.4 (PP units now dress in quick);
 # ADVGS anchor 1.10 -> 0.89 (-19%). Bulk season-form GPG 2.647 PASS,
-# lightweight base unchanged. Confirm run in NUMBERS_LEDGER.md.
+# lightweight base unchanged. Confirm run in archive/docs_2026-12/NUMBERS_LEDGER.md.
 # Confirm iter1 at 0.86: watched 2.445/PP 21.8/SV .918/OT 20.3,
 # quick (0.89) 2.660/22.6/.915/24.2 -- quick PASS, watched still
 # under band and coarse form was the clearer low signal, so
