@@ -13,10 +13,10 @@ per-prospect Draft buttons (only on the user's pick). Polling: a
 2s QTimer runs while the draft is active and it is NOT the user's
 pick (AI picks appear live) and stops on the user's turn.
 
-MP contract (see native_ui/MP_FANTASY_DRAFT_BUG.md): this screen is
-the SINGLE-PLAYER flow. It never reads or writes
-pending_fantasy_draft for MP logic -- the multiplayer screen owns
-that flag for MP games.
+Multiplayer: the host runs the draft here (remote GMs' clubs wait for
+their pick) and a client is refused. multiplayer.py only reads
+pending_fantasy_draft, to warn the host; clients don't draft remotely yet
+(native_ui/MP_FANTASY_DRAFT_BUG.md).
 
 Game methods used (all real, same as the web bridge called):
   - fantasy_draft.get_fantasy_draft_manager / fantasy_session_valid /
@@ -432,6 +432,9 @@ def begin_fantasy_draft(game):
     """Clear every club's rosters and mark the draft started. Re-entry on
     a started draft never wipes rosters. Returns "" on success, else an
     error message."""
+    from mp_routes import is_mp_client
+    if is_mp_client(game):
+        return "The host starts the fantasy draft."
     mgr, err = _get_manager(game, create=True)
     if mgr is None:
         return err or "draft unavailable"
@@ -1887,6 +1890,7 @@ class FantasyDraftScreen(BaseScreen):
         self._pace_clock = _time.monotonic
 
         self._state = None
+        self._away = False   # the room was left: its clocks wait
         self._timer_left = None
         self._pick_timer = QTimer(self)
         self._pick_timer.setInterval(1000)
@@ -1997,11 +2001,29 @@ class FantasyDraftScreen(BaseScreen):
         Called at the END of refresh, but the deadline was fixed
         before the pick/refresh work, so the wait shrinks by however
         long that work took -- picks stay exactly `pace` apart."""
+        if self._away:
+            return
         wait = self._pace_sched.arm(self._pace_clock(), pace)
         if wait is None:
             self._pace_timer.stop()
         else:
             self._pace_timer.start(max(0, int(round(wait * 1000))))
+
+    def hideEvent(self, event):
+        """Nobody is picked, or picked for, while the room isn't open."""
+        if not event.spontaneous():
+            self._away = True
+            self._pace_sched.pause(self._pace_clock())
+            self._pace_timer.stop()
+            self._pick_timer.stop()
+            self._poll.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._away:
+            self._away = False
+            self.refresh()
 
     def _stop_pace(self, clear=False):
         self._pace_timer.stop()
@@ -2310,7 +2332,8 @@ class FantasyDraftScreen(BaseScreen):
                 self._timer_left = secs
             self._count_base = self._count_lbl.text()
             self._show_time_left()
-            self._pick_timer.start()
+            if not self._away:
+                self._pick_timer.start()
         else:
             self._timer_left = None
             self._pick_timer.stop()

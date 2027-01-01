@@ -9,46 +9,25 @@ set -- otherwise a 3.12-only f-string there reproduces the silent drop.
 """
 import glob
 import os
-import re
 import sys
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORKFLOW = os.path.join(REPO_ROOT, ".github/workflows", "build-native.yml")
-SYNTAX_STEP = "Check Python 3.11 syntax compatibility"
+sys.path.insert(0, os.path.join(REPO_ROOT, "packaging"))
 
 
-def _syntax_step_block():
-    with open(WORKFLOW, encoding="utf-8") as f:
-        text = f.read()
-    start = text.index(SYNTAX_STEP)
-    # The step's YAML block ends at the next "- name:" entry.
-    end = text.index("\n      - name:", start)
-    return text[start:end]
-
-
-def test_gate_mentions_multiplayer_glob():
-    """The workflow's syntax step must scan multiplayer/**/*.py."""
-    block = _syntax_step_block()
-    assert "multiplayer/**/*.py" in block, (
-        "syntax gate no longer scans multiplayer/ -- a 3.12-only construct "
-        "there would silently drop the module from the bundle again"
-    )
+def test_the_build_runs_the_gate():
+    with open(os.path.join(REPO_ROOT, ".github/workflows",
+                           "build-native.yml"), encoding="utf-8") as f:
+        assert "python packaging/check_syntax.py" in f.read()
 
 
 def test_gate_globs_reach_multiplayer_modules():
-    """Replicating the gate's own glob expressions must include the bundled
-    multiplayer modules (net_client.py is the acceptance probe target)."""
-    block = _syntax_step_block()
-    patterns = re.findall(r"glob\.glob\('([^']+)'", block)
-    assert patterns, "no glob patterns found in the syntax step"
-    prev = os.getcwd()
-    try:
-        os.chdir(REPO_ROOT)
-        scanned = set()
-        for pat in patterns:
-            scanned.update(glob.glob(pat, recursive=True))
-    finally:
-        os.chdir(prev)
+    """The gate's own patterns must include the bundled multiplayer
+    modules (net_client.py is the acceptance probe target)."""
+    import check_syntax
+    scanned = {path.replace(os.sep, "/") for pattern in check_syntax.PATTERNS
+               for path in glob.glob(pattern, root_dir=REPO_ROOT,
+                                     recursive=True)}
     for mod in ("multiplayer/net_client.py", "multiplayer/net_host.py",
                 "multiplayer/protocol.py", "multiplayer/__init__.py"):
         assert mod in scanned, f"{mod} not reached by the syntax gate globs"

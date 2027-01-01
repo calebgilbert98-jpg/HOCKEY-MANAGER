@@ -17,6 +17,7 @@ player pools, draft visualization, and comprehensive draft management.
 import random
 from typing import List, Dict, Optional
 from dataclasses import dataclass
+import game_classes
 from game_classes import Player, Team, PlayerPosition
 from game_classes import debug_print
 
@@ -32,6 +33,12 @@ def _tier_label(player):
     except Exception:
         return "?"
 
+def _salary_floor() -> int:
+    """The league's payroll floor today (it moves with the cap)."""
+    import salary_cap_system
+    return salary_cap_system.SALARY_CAP_FLOOR
+
+
 def quotas_for_rounds(rounds):
     """F/D/G roster quotas for a fantasy draft of `rounds` rounds.
 
@@ -41,6 +48,9 @@ def quotas_for_rounds(rounds):
     to `rounds`, so drafting past a quota necessarily leaves another
     group short -- that is what pick legality enforces."""
     target = int(rounds or 40)
+    if target < 12:   # a very short pool: no room for full depth anywhere
+        g, d = target // 8, round(target * 0.3)
+        return {"F": target - d - g, "D": d, "G": g}
     g = 2 if target <= 24 else 3 if target <= 36 else 4
     d = round(4 + (14 - 4) * max(0, target - 15) / 29) if target > 15 else 4
     return {"F": target - d - g, "D": d, "G": g}
@@ -287,7 +297,7 @@ class FantasyDraftManager:
                     age_category=ages[n % len(ages)],
                     position=pos, team_name="Available")
                 while getattr(player, "id", None) in existing_ids:
-                    player.id = f"filler-{player.id}-{n}"
+                    player.id = next(game_classes.player_id_counter)
                 existing_ids.add(player.id)
                 player.generated_filler = True
                 player.former_team = "Generated (pool top-up)"
@@ -533,7 +543,7 @@ class FantasyDraftManager:
             return False, (
                 f"{grp} quota full ({ctx['counts'][grp]}/"
                 f"{ctx['quotas'][grp]}) -- quotas sum to the "
-                f"{self.config.rounds} rounds, so another {grp} leaves "
+                f"{self.effective_rounds()} rounds, so another {grp} leaves "
                 f"{'/'.join(need) or 'another group'} short. "
                 f"Draft a {'/'.join(need) or 'different position'} instead.")
         if ctx["cap_on"]:
@@ -545,15 +555,7 @@ class FantasyDraftManager:
             # AHL and does not move the projection; a star drafted
             # late who WOULD crack it counts in full -- no
             # cheap-core-then-stars blowout.
-            n_core = min(self._CAP_CORE_SIZE, len(ctx["drafted"]) + 1)
-            reserve = self._MIN_RESERVE * (self._CAP_CORE_SIZE - n_core)
-            if ctx["core_floor_ovr"] is None:
-                projected = ctx["core_aav"] + self._aav(player) + reserve
-            elif self._overall(player) > ctx["core_floor_ovr"]:
-                projected = (ctx["core_aav"] - ctx["core_floor_aav"]
-                             + self._aav(player))
-            else:
-                projected = ctx["core_aav"]
+            projected = self._projected_core(ctx, player)
             if projected > ctx["cap"]:
                 return False, (
                     f"Cap: {getattr(player, 'full_name', 'he')} at "
@@ -564,6 +566,17 @@ class FantasyDraftManager:
                     f"a player who won't crack your top 23.")
         return True, ""
 
+    def _projected_core(self, ctx, player) -> float:
+        """This club's core payroll if it takes him now."""
+        if ctx["core_floor_ovr"] is None:
+            n_core = min(self._CAP_CORE_SIZE, len(ctx["drafted"]) + 1)
+            return (ctx["core_aav"] + self._aav(player)
+                    + self._MIN_RESERVE * (self._CAP_CORE_SIZE - n_core))
+        if self._overall(player) > ctx["core_floor_ovr"]:
+            return (ctx["core_aav"] - ctx["core_floor_aav"]
+                    + self._aav(player))
+        return ctx["core_aav"]
+
     def _breach_with_ctx(self, ctx, player):
         """(quota_over, cap_over_dollars) -- how badly this pick
         breaks the rules; (0, 0) is legal. Cap basis as in
@@ -572,16 +585,8 @@ class FantasyDraftManager:
         quota_over = 1 if ctx["counts"][grp] >= ctx["quotas"][grp] else 0
         cap_over = 0.0
         if ctx["cap_on"]:
-            n_core = min(self._CAP_CORE_SIZE, len(ctx["drafted"]) + 1)
-            reserve = self._MIN_RESERVE * (self._CAP_CORE_SIZE - n_core)
-            if ctx["core_floor_ovr"] is None:
-                projected = ctx["core_aav"] + self._aav(player) + reserve
-            elif self._overall(player) > ctx["core_floor_ovr"]:
-                projected = (ctx["core_aav"] - ctx["core_floor_aav"]
-                             + self._aav(player))
-            else:
-                projected = ctx["core_aav"]
-            cap_over = max(0.0, projected - ctx["cap"])
+            cap_over = max(0.0,
+                           self._projected_core(ctx, player) - ctx["cap"])
         return quota_over, cap_over
 
     # When nothing is legal, only least-breach picks may proceed
@@ -976,7 +981,29 @@ class FantasyDraftManager:
 
     def _quotas(self):
         # Tool quotas scaled to Puck's org draft (40 rds -> 23F/13D/4G).
-        return quotas_for_rounds(self.config.rounds)
+        return quotas_for_rounds(self.effective_rounds())
+
+    def effective_rounds(self) -> int:
+        """Rounds this draft really has: a short pool means fewer than the
+        settings asked for."""
+        clubs = len(getattr(self, "draft_order", None) or [])
+        slots = len(getattr(self, "draft_picks", None) or [])
+        if not clubs or not slots:
+            return int(self.config.rounds or 0)
+        return -(-slots // clubs)
+
+    def _ai_read(self, player, team):
+        """(overall, potential) as this club's own scouts see him."""
+        reads = self.__dict__.setdefault("_ai_reads", {})
+        key = (team.team_name, player.id)
+        if key not in reads:
+            from scouting_profiles import (belief_overall_fail_closed,
+                                           perceived_potential_grade)
+            ovr = belief_overall_fail_closed(player, team=team)
+            grade = str(perceived_potential_grade(player, team=team)
+                        or "").upper()
+            reads[key] = ovr, float(self._GRADE_CAP.get(grade, ovr))
+        return reads[key]
 
     def make_ai_pick(self, team: Team) -> Optional[Player]:
         """AI pick, NHL14-tool logic (see above). Single pass, top 5."""
@@ -997,9 +1024,12 @@ class FantasyDraftManager:
                     debug_print(f"DEBUG: {team.team_name} re-takes "
                                 f"{p.full_name} (undo replay)")
                     return p
-        target = self.config.rounds
         team_picks = self._team_drafted_players(team)
         picks_made = len(team_picks)
+        # His club's slots, which a short pool can cut below the rounds.
+        target = max(picks_made + 1,
+                     sum(1 for pick in self.draft_picks
+                         if pick.team is team))
         progress = picks_made / max(1, target)
         quotas = self._quotas()
         counts = {"F": 0, "D": 0, "G": 0}
@@ -1008,13 +1038,10 @@ class FantasyDraftManager:
         committed = sum(self._aav(p) for p in team_picks)
         cap = float(getattr(team, "salary_cap", 0) or 104_000_000)
         cap_on = getattr(self.config, "salary_cap_enabled", True)
-        # Floor projection: top-23-by-ovr AAV + $3M per unfilled core
+        # Floor projection: top-23-by-ovr AAV + $1.5M per unfilled core
         # slot (headless floor-guard basis, now in the shared path so
         # native/headless/sim-rest all behave the same).
-        try:
-            from salary_cap_system import SALARY_CAP_FLOOR as _floor
-        except Exception:
-            _floor = 78_000_000
+        _floor = _salary_floor()
         ranked = sorted(team_picks, key=self._overall, reverse=True)[:23]
         floor_proj = (sum(self._aav(p) for p in ranked)
                       + 1_500_000 * max(0, 23 - len(ranked)))
@@ -1029,9 +1056,8 @@ class FantasyDraftManager:
 
         from draft_engine import market_value, quota_need
         def score(player):
-            ovr = self._overall(player)
+            ovr, pot = self._ai_read(player, team)
             age = int(getattr(player, "age", 27) or 27)
-            pot = self._potential_proxy(player, ovr)
             grp = self._pos_group(player)
             market = market_value(ovr, pot, age, grp, youth_w=youth_w, potential_weight=0.15 + 0.45 * youth_w)
             need = quota_need(counts, quotas, picks_made, target, grp) * (0.6 + 0.8 * (strategy.needs_vs_bpa if strategy else 0.6))
@@ -1061,8 +1087,8 @@ class FantasyDraftManager:
 
         # Same hard cap/quota legality the user is held to (soft
         # score terms above still shape preference within the legal
-        # pool). legal_pool falls back to everyone when nothing is
-        # legal, so the draft can never stall here.
+        # pool). legal_pool falls back to the least bad picks when
+        # nothing is legal, so the draft can never stall here.
         pool = self.legal_pool(team, available)
         if endgame:
             forced = [p for p in pool if deficits[self._pos_group(p)] > 0]
@@ -1130,7 +1156,7 @@ class FantasyDraftManager:
                 "committed":committed,
                 "cap":float(getattr(team,"salary_cap",0) or 104_000_000),
                 "floor_payroll":sum(self._aav(pl) for pl in top23),
-                "floor":78_000_000,"picks":len(drafted)}
+                "floor":_salary_floor(),"picks":len(drafted)}
 
     # -- NHL14 tool parity: queue/watchlist + Assistant GM ----------
     def queue_add(self, player_id):
@@ -1179,7 +1205,7 @@ class FantasyDraftManager:
             perceived_potential_grade = None
         avail = self.legal_pool(team)
         picks = self._team_drafted_players(team); made = len(picks)
-        target = self.config.rounds; quotas = self._quotas()
+        target = self.effective_rounds(); quotas = self._quotas()
         counts = {"F":0,"D":0,"G":0}
         for pl in picks: counts[self._pos_group(pl)] += 1
         committed = sum(self._aav(pl) for pl in picks)
@@ -1232,10 +1258,7 @@ class FantasyDraftManager:
         if not getattr(self.config, "salary_cap_enabled", True):
             return 0
         if floor is None:
-            try:
-                from salary_cap_system import SALARY_CAP_FLOOR as floor
-            except Exception:
-                floor = 78_000_000
+            floor = _salary_floor()
         cap = cap or 104_000_000
         try:
             from game_classes import is_human_managed as _human

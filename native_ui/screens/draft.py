@@ -21,10 +21,8 @@ Game methods / engine functions used (all real, same as the web bridge):
   - gm.trade_history, gm.user_team, gm.league, gm.current_date
   - app.add_news
 
-MP fantasy-draft contract (see native_ui/MP_FANTASY_DRAFT_BUG.md):
-  this screen is the single-player ENTRY draft only. It never reads or
-  writes ``pending_fantasy_draft`` -- that flag belongs to the fantasy
-  draft flow and must stay untouched.
+This is the yearly ENTRY draft only: it never reads or writes
+``pending_fantasy_draft``, which belongs to the fantasy draft screen.
 """
 
 from native_ui.safe import safe_call

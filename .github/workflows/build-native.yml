@@ -3,7 +3,10 @@ name: Build Puck Dynasty Native
 # Native Qt build for the Steam-target application.
 # Triggers on push to native-ui branch.
 #
-# Pipeline: tests -> build -> validate -> selftest -> release. Full releases only, so the in-app updater (releases/latest) keeps working for private testers.
+# Pipeline: tests -> build -> validate -> selftest -> release -> announce.
+# Each job holds only the rights it needs: the one that builds can't write to
+# the repository, and the one that releases runs none of our dependencies.
+# Full releases only, so the in-app updater (releases/latest) keeps working for private testers.
 # If tests or validation fail, no artifact is uploaded and no release is created.
 
 on:
@@ -18,7 +21,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 # One release at a time; a running one is never cancelled half way.
 concurrency:
@@ -31,9 +34,10 @@ jobs:
     # that was already released from another commit is never reused.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
       - name: Check the branch and the version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,18 +53,21 @@ jobs:
   build-windows-native:
     needs: [engine-smoke-tests, full-suite]
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.APP_VERSION }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Read version
         id: version
         shell: bash
-        run: echo "APP_VERSION=$(cat VERSION | tr -d '[:space:]')" >> $GITHUB_OUTPUT
+        run: echo "APP_VERSION=$(cat VERSION | tr -d '[:space:]')" >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
 
@@ -78,27 +85,7 @@ jobs:
         # Scopes: native_ui/ + multiplayer/ (deferred imports in
         # game_manager.py and native_ui/screens/multiplayer.py are bundled --
         # R19) + root *.py.
-        shell: bash
-        run: |
-          python - << 'PYEOF'
-          import ast, glob, sys
-          bad = []
-          scanned = (glob.glob('native_ui/**/*.py', recursive=True)
-                     + glob.glob('multiplayer/**/*.py', recursive=True)
-                     + glob.glob('*.py'))
-          for path in scanned:
-              src = open(path, encoding='utf-8').read()
-              try:
-                  compile(src, path, 'exec', ast.PyCF_ONLY_AST, True)
-              except SyntaxError as e:
-                  bad.append(f"{path}:{e.lineno}: {e.msg}")
-          if bad:
-              print("::error::Python 3.11 syntax check FAILED:")
-              for b in bad:
-                  print(f"::error::  {b}")
-              sys.exit(1)
-          print(f"Python 3.11 syntax check passed ({len(scanned)} files).")
-          PYEOF
+        run: python packaging/check_syntax.py
 
       - name: Install dependencies
         # R20: all Python dependencies install ONLY from the exact-pin lockfile.
@@ -130,16 +117,18 @@ jobs:
 
       - name: Upload PyInstaller warnings
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pyinstaller-warnings-v${{ steps.version.outputs.APP_VERSION }}
           path: pyi_build/*/warn-*.txt
           if-no-files-found: warn
 
       - name: Zip the build
+        env:
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
         run: |
           cd dist
-          Compress-Archive -Path PuckDynasty -DestinationPath "PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip"
+          Compress-Archive -Path PuckDynasty -DestinationPath "PuckDynasty-Native-v${env:APP_VERSION}-Windows.zip"
 
       - name: Build update payload + manifest
         env:
@@ -154,147 +143,19 @@ jobs:
         # puck_dynasty_setup.spec + packaging/README.md.
         # TODO(code-signing): sign exe + setup once cert is in secrets.
         shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
         run: |
           pyinstaller puck_dynasty_setup.spec --noconfirm --workpath pyi_build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item dist\PuckDynastySetup.exe "dist\Puck-Dynasty-Setup-v${{ steps.version.outputs.APP_VERSION }}.exe"
+          Copy-Item dist\PuckDynastySetup.exe "dist\Puck-Dynasty-Setup-v${env:APP_VERSION}.exe"
 
       - name: Validate bundle
         # Catches the v0.26.25-28 missing-modules bug BEFORE any release is cut.
         # If this step fails, the workflow stops: no upload, no release, no Discord post.
-        shell: bash
         env:
           APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
-        run: |
-          python - << 'PYEOF'
-          import os, sys, zipfile, shutil
-
-          version = os.environ["APP_VERSION"]
-          zip_path = f"dist/PuckDynasty-Native-v{version}-Windows.zip"
-          tmp_dir = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "bundle_check")
-
-          print(f"Validating {zip_path}...")
-
-          # 1. Extract
-          if os.path.exists(tmp_dir):
-              shutil.rmtree(tmp_dir)
-          os.makedirs(tmp_dir)
-          with zipfile.ZipFile(zip_path) as z:
-              z.extractall(tmp_dir)
-          print("  [ok] zip extracts cleanly")
-
-          # 2. Find exe, check size > 5MB
-          exe_path = None
-          for root, dirs, files in os.walk(tmp_dir):
-              if "PuckDynasty.exe" in files:
-                  exe_path = os.path.join(root, "PuckDynasty.exe")
-                  break
-          if not exe_path:
-              print("::error::VALIDATION FAILED: PuckDynasty.exe not found in bundle")
-              sys.exit(1)
-          size_mb = os.path.getsize(exe_path) / (1024 * 1024)
-          if size_mb < 5:
-              print(f"::error::VALIDATION FAILED: PuckDynasty.exe too small "
-                    f"({size_mb:.1f} MB, need > 5MB)")
-              sys.exit(1)
-          print(f"  [ok] PuckDynasty.exe found ({size_mb:.1f} MB)")
-
-          # 3. Find _internal
-          internal = None
-          bundle_root = None
-          for root, dirs, files in os.walk(tmp_dir):
-              if "_internal" in dirs:
-                  internal = os.path.join(root, "_internal")
-                  bundle_root = root
-                  break
-          if not internal:
-              print("::error::VALIDATION FAILED: _internal folder missing "
-                    "-- PyInstaller bundle is malformed")
-              sys.exit(1)
-          print("  [ok] _internal folder present")
-
-          # 4. Discover bundled screen modules.
-          # Expected list comes from the source tree (what SHOULD be bundled).
-          screens_dir = "native_ui/screens"
-          expected = [f[:-3] for f in os.listdir(screens_dir)
-                      if f.endswith(".py") and f != "__init__.py"]
-          expected_set = set(expected)
-          print(f"  Expecting {len(expected)} screen modules from source")
-
-          found = set()
-
-          # Check A: _internal/native_ui/screens/ as loose .pyc/.py files
-          bundled_dir = os.path.join(internal, "native_ui", "screens")
-          if os.path.isdir(bundled_dir):
-              for f in os.listdir(bundled_dir):
-                  if f.endswith((".pyc", ".py")):
-                      name = f.rsplit(".", 1)[0]
-                      if name in expected_set:
-                          found.add(name)
-              print(f"  Found {len(found)} via _internal/native_ui/screens/ directory")
-
-          # Check B: PYZ table-of-contents inspection (TRUE check).
-          # The old byte-string search was a FALSE GREEN: the string
-          # "native_ui.screens.draft" appears in main_window's IMPORT
-          # STATEMENT bytecode even when the draft module itself is missing
-          # from the bundle (v0.26.36 boot crash).  Only the PYZ TOC proves a
-          # module is actually importable at runtime.  Uses PyInstaller's own
-          # archive reader (pinned pyinstaller==6.22.3 on the runner).
-          #
-          # This check ALWAYS runs (not just when the directory scan misses
-          # modules).  The TOC is the authoritative record of what the bundle
-          # can actually import, so it is compared against the expected
-          # manifest for both MISSING and UNEXPECTED modules.  Previously the
-          # TOC was only read when the directory scan came up short, so a
-          # stray extra screen packaged in the bundle passed silently.
-          pyz_screens = set()
-          try:
-              from PyInstaller.archive.readers import pkg_archive_contents
-              bundled = set(pkg_archive_contents(exe_path, recursive=True))
-          except Exception as e:
-              print(f"::error::VALIDATION FAILED: could not read bundle "
-                    f"archive TOC: {e}")
-              sys.exit(1)
-          for entry in bundled:
-              if entry.startswith("native_ui.screens."):
-                  rest = entry[len("native_ui.screens."):]
-                  # TOC entries are dotted module names without a file
-                  # suffix; strip one defensively in case a ".pyc"/".py"
-                  # form ever appears.
-                  if rest.endswith((".pyc", ".py")):
-                      rest = rest.rsplit(".", 1)[0]
-                  # Top-level screen modules only (ignore submodules).
-                  if rest and "." not in rest:
-                      pyz_screens.add(rest)
-          for s in expected_set - found:
-              if s in pyz_screens:
-                  found.add(s)
-          print(f"  Found {len(found)} via directory scan + PYZ TOC "
-                f"({len(pyz_screens)} screen entries in TOC)")
-
-          # 5. Exact-set comparison against the expected manifest -- HARD
-          # FAILURE (bypass reverted).
-          # The source tree is the authoritative manifest; the PYZ TOC is the
-          # authoritative record of what the bundle can import.  Fail on any
-          # MISSING module (e.g. v0.26.38 shipped without draft/morale) and
-          # on any UNEXPECTED module (a stray screen packaged by mistake must
-          # not ship silently either).  A count threshold is not sufficient.
-          missing = sorted(expected_set - found)
-          unexpected = sorted(pyz_screens - expected_set)
-          if missing or unexpected:
-              if missing:
-                  print(f"::error::VALIDATION FAILED: {len(missing)} expected "
-                        f"screen module(s) missing from bundle: "
-                        f"{', '.join(missing)}")
-              if unexpected:
-                  print(f"::error::VALIDATION FAILED: {len(unexpected)} "
-                        f"unexpected screen module(s) in bundle: "
-                        f"{', '.join(unexpected)}")
-              sys.exit(1)
-          print(f"  [ok] all {len(expected)} screen modules bundled "
-                f"(exact set match, no extras)")
-          print("Bundle validation passed.")
-          PYEOF
+        run: python packaging/validate_bundle.py
 
       - name: Start the built game (--selftest)
         # Runs the packaged exe: new career, three days, save, reload, main
@@ -311,182 +172,81 @@ jobs:
           if (Test-Path $log) { Get-Content $log }
           if ($p.ExitCode -ne 0) { Write-Host "::warning::selftest exit code $($p.ExitCode)"; exit 1 }
 
+      - name: Keep the selftest log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: selftest-log
+          path: ~/AppData/Local/PuckDynasty/logs/selftest.log
+          if-no-files-found: ignore
+
       - name: Write the release notes
         run: python packaging/release_notes.py
 
-      - name: Upload artifact
-        if: success()
-        uses: actions/upload-artifact@v4
+      - name: Hand the files to the release job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows
-          path: dist/PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip
-
-      - name: Create release
-        if: success()
-        uses: softprops/action-gh-release@v1
-        with:
-          tag_name: native-v${{ steps.version.outputs.APP_VERSION }}
-          name: Puck Dynasty Native v${{ steps.version.outputs.APP_VERSION }}
-          body_path: dist/release_notes.md
-          files: |
+          name: release-files
+          if-no-files-found: error
+          compression-level: 0
+          path: |
             dist/Puck-Dynasty-Setup-v${{ steps.version.outputs.APP_VERSION }}.exe
             dist/PuckDynasty-v${{ steps.version.outputs.APP_VERSION }}-update.zip
             dist/update.json
             dist/PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip
-          draft: false
-          prerelease: false
-          target_commitish: ${{ github.sha }}
+            dist/release_notes.md
 
+  release:
+    needs: build-windows-native
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: dist
+      - name: Publish the release
+        # Files go up to a draft, which becomes the latest release only when
+        # all of them are there. A second run of the same commit finishes
+        # what the first left.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          APP_VERSION: ${{ needs.build-windows-native.outputs.version }}
+        run: |
+          tag="native-v$APP_VERSION"
+          [ "$(ls dist | wc -l)" -eq 5 ] || { echo "::error::expected 5 files"; ls dist; exit 1; }
+          if ! gh release view "$tag" > /dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$SHA" \
+              --title "Puck Dynasty Native v$APP_VERSION" \
+              --notes-file dist/release_notes.md
+          fi
+          gh release upload "$tag" --clobber \
+            "dist/Puck-Dynasty-Setup-v$APP_VERSION.exe" \
+            "dist/PuckDynasty-v$APP_VERSION-update.zip" \
+            "dist/update.json" \
+            "dist/PuckDynasty-Native-v$APP_VERSION-Windows.zip"
+          gh release edit "$tag" --target "$SHA" --draft=false --prerelease=false --latest
+
+  announce:
+    needs: [build-windows-native, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
       - name: Post to Discord
-        # Announces the release in the Quickmuck #dev-updates forum:
-        # - the "Releases" thread ALWAYS gets the release announcement;
-        # - the "Gameplay mechanics log", "Playtest results", and
-        #   "UI Screenshots" threads get per-release commit summaries when
-        #   the commits since the previous release tag match their keywords
-        #   (a thread with no matching commits is skipped -- never an empty post).
-        # Uses the DISCORD_BOT_TOKEN repo secret -- never hardcode the token.
-        # A Discord outage must not fail the release, so failures warn only.
-        if: success()
-        shell: bash
+        # A Discord outage must not fail the release: failures warn only.
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
-          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
-        run: |
-          python - << 'PYEOF'
-          import json
-          import os
-          import subprocess
-          import urllib.request
-          import urllib.error
-
-          token = os.environ.get("DISCORD_BOT_TOKEN", "").strip()
-          if not token:
-              print("::warning::DISCORD_BOT_TOKEN secret not set -- skipping Discord post")
-              raise SystemExit(0)
-
-          version = os.environ["APP_VERSION"]
-
-          # Quickmuck #dev-updates forum threads.
-          THREADS = {
-              "releases": "1557519153404055593",  # Releases
-              "gameplay": "1557494907105443873",  # Gameplay mechanics log
-              "playtest": "1557494914927824898",  # Playtest results
-              "ui":       "1557494927116476526",  # UI Screenshots
-          }
-
-          # Keyword -> thread key (case-insensitive substring match).
-          # One commit can land in more than one bucket.
-          CATEGORIES = {
-              "ui":       ["ui", "hub", "screen", "launcher", "panel", "theme",
-                           "visual"],
-              "gameplay": ["sim", "blocker", "roster", "trade", "ai", "exploit",
-                           "mechanic", "gameplay"],
-              "playtest": ["bot", "playtest", "730", "sim run"],
-          }
-          CATEGORY_LABELS = {
-              "ui": "UI",
-              "gameplay": "Gameplay",
-              "playtest": "Playtest",
-          }
-
-          def discord_post(thread_id, content):
-              """Post one message; warn (never fail the workflow) on errors."""
-              payload = json.dumps({"content": content[:2000]}).encode("utf-8")
-              req = urllib.request.Request(
-                  f"https://discord.com/api/v10/channels/{thread_id}/messages",
-                  data=payload,
-                  headers={
-                      "Authorization": f"Bot {token}",
-                      "Content-Type": "application/json",
-                      "User-Agent": "PuckDynastyBot/1.0",
-                  },
-                  method="POST",
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=30) as resp:
-                      result = json.load(resp)
-                      print(f"Posted to thread {thread_id}: "
-                            f"message id={result.get('id')}")
-              except urllib.error.HTTPError as e:
-                  err_body = e.read().decode("utf-8", "replace")[:500]
-                  print(f"::warning::Discord post to {thread_id} failed: "
-                        f"HTTP {e.code}: {err_body}")
-              except Exception as e:
-                  print(f"::warning::Discord post to {thread_id} failed: {e}")
-
-          def run_git(args):
-              try:
-                  return subprocess.run(
-                      ["git"] + args,
-                      capture_output=True, text=True, timeout=120,
-                  )
-              except Exception as e:
-                  print(f"::warning::git {' '.join(args)} failed: {e}")
-                  return None
-
-          # 1. The Releases thread always gets the announcement.
-          discord_post(
-              THREADS["releases"],
-              f"v{version} is live! "
-              f"Download: https://github.com/calebgilbert98-jpg/HOCKEY-MANAGER"
-              f"/releases/tag/native-v{version}",
-          )
-
-          # 2. Collect commits since the previous release tag.
-          # actions/checkout is shallow by default, so unshallow first.
-          r = run_git(["rev-parse", "--is-shallow-repository"])
-          if r is not None and r.returncode == 0 and r.stdout.strip() == "true":
-              run_git(["fetch", "--unshallow", "--tags", "--quiet"])
-          else:
-              run_git(["fetch", "--tags", "--quiet"])
-
-          prev_tag = None
-          r = run_git(["tag", "--list", "native-v*", "--sort=-v:refname"])
-          if r is not None and r.returncode == 0:
-              tags = [t.strip() for t in r.stdout.splitlines() if t.strip()]
-              cur = f"native-v{version}"
-              if cur in tags:
-                  idx = tags.index(cur)
-                  if idx + 1 < len(tags):
-                      prev_tag = tags[idx + 1]
-              elif tags:
-                  # Current tag not visible yet (fetch race); use the newest
-                  # visible tag as the baseline.
-                  prev_tag = tags[0]
-                  print(f"::warning::{cur} not in tag list; using {prev_tag} "
-                        f"as previous-release baseline")
-
-          commits = []
-          if prev_tag:
-              r = run_git(["log", f"{prev_tag}..HEAD", "--oneline",
-                           "--no-decorate"])
-              if r is not None and r.returncode == 0:
-                  commits = [c.strip() for c in r.stdout.splitlines()
-                             if c.strip()]
-              print(f"Found {len(commits)} commits since {prev_tag}")
-          else:
-              print("::warning::Could not determine previous release tag -- "
-                    "skipping categorized thread posts")
-
-          # 3. Bucket commits by keyword; post a summary per matching thread.
-          buckets = {key: [] for key in CATEGORIES}
-          for commit in commits:
-              lowered = commit.lower()
-              for key, keywords in CATEGORIES.items():
-                  if any(kw in lowered for kw in keywords):
-                      buckets[key].append(commit)
-
-          for key in ("ui", "gameplay", "playtest"):
-              items = buckets[key]
-              if not items:
-                  continue  # nothing relevant: skip the thread entirely
-              label = CATEGORY_LABELS[key]
-              lines = ([f"v{version} {label} updates:"]
-                       + [f"- {c}" for c in items])
-              discord_post(THREADS[key], "\n".join(lines))
-
-          print("Discord posting complete.")
-          PYEOF
+          APP_VERSION: ${{ needs.build-windows-native.outputs.version }}
+        run: python3 packaging/post_to_discord.py
 
   engine-smoke-tests:
     # R16b: engine smoke tests asserting NAMED invariants (sim-day
@@ -498,12 +258,13 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}  # the commit that ships, not the branch tip
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.11"
 

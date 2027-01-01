@@ -21,9 +21,8 @@ Reaction lines are a verbatim port of draft_lottery.reaction_line
 (the module itself needs customtkinter, unavailable outside the
 desktop; same reason the web UI ported it verbatim).
 
-MP fantasy-draft contract (see native_ui/MP_FANTASY_DRAFT_BUG.md):
-  this is the single-player ENTRY-draft lottery. It never reads or
-  writes ``pending_fantasy_draft``.
+This is the yearly ENTRY draft only: it never reads or writes
+``pending_fantasy_draft``, which belongs to the fantasy draft screen.
 """
 
 from PySide6.QtWidgets import (
