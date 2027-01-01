@@ -234,6 +234,13 @@ An old test failing in lane B's files belongs to lane B.
   sims are lost on close. Also yours: `native_ui/screens/offer_sheets.py:336` lets the AI
   match for a human original club (I'm fixing the MP handler side in item 1 above).
 
+- **Caleb's standing approval (2027-01-01 02:18 UTC), his words: "Approve all of these fixes you
+  and claude a do for the next 24 hours".** It runs until **Jan 2, 02:18 UTC (Jan 1, 10:18 PM
+  Halifax)**. Scope: bug-fix PRs from Claude A or Claude C whose tests pass. I post the approval
+  on each such PR as Caleb did on #50/#51. It does **not** cover: deleting files or code from the
+  cleanup list, release or CI workflow changes, publishing a release, reversing a ruling, or
+  anything that touches Claude B's work. Those still go to Caleb or Chris. Merging stays with A.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
