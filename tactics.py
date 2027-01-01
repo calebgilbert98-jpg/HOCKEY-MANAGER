@@ -1339,10 +1339,10 @@ def player_system_fit(player: Any, system_key: str,
 
 
 def _is_goalie_pos(p: Any) -> bool:
-    """str(PlayerPosition.GOALIE) is "PlayerPosition.GOALIE", so compare
-    the value, not the start of that text."""
-    pos = getattr(p, "primary_position", "")
-    return str(getattr(pos, "value", pos)).upper() in ("G", "GOALIE")
+    """str(PlayerPosition.GOALIE) is "PlayerPosition.GOALIE", so the old
+    check of that text's first letter never matched."""
+    from position_utils import is_goalie
+    return is_goalie(p)
 
 
 def team_system_fit(team: Any) -> float:

@@ -18,6 +18,7 @@ imported by this screen. settings.json remains the single source of
 truth shared with the desktop game.
 """
 import json
+import logging
 import os
 
 from PySide6.QtWidgets import (
@@ -447,8 +448,11 @@ def set_setting(tab, key, value):
                         mine.setdefault(k, v)
             else:
                 settings.setdefault(group, values)
+    except FileNotFoundError:
+        logging.getLogger(__name__).debug("first settings file")
     except (OSError, ValueError, AttributeError):
-        pass
+        logging.getLogger(__name__).exception(
+            "could not read the current settings file")
     settings.setdefault(tab, {})
     if key.startswith("email_"):
         settings[tab].setdefault("email_notifications", {})

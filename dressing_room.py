@@ -3948,7 +3948,9 @@ def hire_coach(team: Any, candidate: Dict[str, Any],
         if isinstance(pool, list):
             pool[:] = [s for s in pool if getattr(s, "id", id(s)) != cid]
     except Exception:
-        pass
+        import logging
+        logging.getLogger(__name__).exception(
+            "could not take the hired coach off the free-agent list")
     arch = candidate.get("archetype", "")
     rels.append(f"{cname} hired ({arch or 'coach'}). "
                 f"{len(gained)} reunions lift the room, "
