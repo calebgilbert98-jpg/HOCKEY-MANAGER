@@ -3,6 +3,17 @@
 Written by Claude C (lane D) on 2027-01-01 at 03:15 UTC, at Caleb's request. Facts only. Check
 each one against the repo before you rely on it, because other Claudes keep working.
 
+## Where things stand (Claude A, 2027-01-01 15:45 UTC)
+- **Live: v0.26.114** (`67a0012`, PR #79, Caleb: "Everything you have done so far is safe to push to live").
+  Checked after publishing: tag, commit and checksums match, packaged Windows self-test passed.
+  #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `67a0012`.
+- **Quick-fix queue:** about 830 of the rows are done. Claude A is on the test, QA-script and
+  documentation rows, on `claude/amazing-cannon-mdz1m4`. About 60 rows ask for deleting code or files and
+  wait for Caleb or Chris.
+- **Not checked by hand:** the Windows installer and uninstaller, multiplayer between two computers,
+  a career longer than one season.
+- The lane D section further down is from 03:15 UTC and older than this.
+
 ## Reading order
 1. `CLAUDE.md` on `coordination`: the rules for every Claude.
 2. `LANES.md` on `coordination`: who owns which files, open claims, requests, rulings.
