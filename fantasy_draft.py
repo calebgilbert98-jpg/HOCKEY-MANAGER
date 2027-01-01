@@ -1237,8 +1237,19 @@ class FantasyDraftManager:
             except Exception:
                 floor = 78_000_000
         cap = cap or 104_000_000
+        try:
+            from game_classes import is_human_managed as _human
+        except Exception:
+            def _human(_t):
+                return False
         below = 0
         for team in self.teams:
+            if _human(team):
+                # A person runs this club: count it, never sign for him.
+                if sum(self._aav(p) for p in
+                       (getattr(team, "roster", None) or [])) < floor:
+                    below += 1
+                continue
             roster = getattr(team, "roster", None) or []
             org = []
             for attr in ("ahl_roster", "prospects"):

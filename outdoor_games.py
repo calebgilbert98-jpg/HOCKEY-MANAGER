@@ -180,6 +180,8 @@ def _pick_opponent(league: Any, host: Any, schedule: List[Any],
         an = _team_name(away)
         w = _memory_weight(hn, an)
         dist = abs((gd - target).days)
+        if dist > 21:
+            continue  # a January showcase is not an October game
         cands.append((w, -dist, an, away, g))
     if not cands:
         return None

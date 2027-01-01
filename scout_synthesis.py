@@ -119,7 +119,12 @@ def record_opinion(team: Any, player: Any, scout: Any, grade: Any,
     state = ensure_synthesis(team)
     opinions = state["opinions"]
     if pid not in opinions and len(opinions) >= MAX_PLAYERS_TRACKED:
-        return False
+        # Full book: the player nobody has looked at for longest makes
+        # room, so this year's class can still be filed.
+        oldest = min(opinions, key=lambda k: max(
+            ((int(r.get("season") or 0), str(r.get("date") or ""))
+             for r in opinions[k]), default=(0, "")))
+        del opinions[oldest]
     rows = opinions.setdefault(pid, [])
     entry = {
         "scout_id": sid,

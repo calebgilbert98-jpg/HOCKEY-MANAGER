@@ -134,6 +134,7 @@ class SoundEngine:
         except (TypeError, ValueError):
             self.volume = 1.0
         self._cache = {}
+        self._one_at_a_time = False  # set by the Windows player
         self._player = self._detect_player()
 
     # -- backend detection ------------------------------------------------
@@ -165,6 +166,7 @@ class SoundEngine:
         if sys.platform == "win32":
             try:
                 import winsound  # type: ignore
+                self._one_at_a_time = True
                 return lambda path: winsound.PlaySound(
                     path, winsound.SND_FILENAME | winsound.SND_ASYNC)
             except Exception:
@@ -189,8 +191,10 @@ class SoundEngine:
     # -- public API (all non-blocking, never raise) ------------------------
     def goal_horn(self):
         self._play("horn", _horn_wav)
-        # crowd swells right under the horn
-        self._play("crowd", _crowd_wav)
+        # crowd swells right under the horn. Windows' own player holds one
+        # sound at a time, so there the crowd would cut the horn off.
+        if not self._one_at_a_time:
+            self._play("crowd", _crowd_wav)
 
     def crowd_swell(self):
         self._play("crowd", _crowd_wav)

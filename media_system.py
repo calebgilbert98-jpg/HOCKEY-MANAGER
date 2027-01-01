@@ -380,12 +380,17 @@ class MediaSystem:
         """Generate trade-related questions"""
         questions = []
         tone = journalist.get_question_tone()
+        player_out = (trade_details.get('player_out')
+                      or ", ".join(trade_details.get('traded_players') or [])
+                      or 'the player')
+        team_to = (trade_details.get('team_to')
+                   or trade_details.get('other_team') or 'the other team')
         
         # Opening question about the trade
         if tone == "friendly":
-            questions.append(f"Tell us about the decision to trade {trade_details.get('player_out', 'the player')}.")
+            questions.append(f"Tell us about the decision to trade {player_out}.")
         elif tone == "neutral":
-            questions.append(f"Walk us through the trade that sent {trade_details.get('player_out', 'the player')} to {trade_details.get('team_to', 'the other team')}.")
+            questions.append(f"Walk us through the trade that sent {player_out} to {team_to}.")
         else:
             questions.append(f"This trade has fans questioning the team's direction. Justify this move.")
         

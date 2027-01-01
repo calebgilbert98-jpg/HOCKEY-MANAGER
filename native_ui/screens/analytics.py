@@ -1154,7 +1154,7 @@ class AnalyticsScreen(BaseScreen):
                     pid = getattr(p, "id", None) or getattr(p, "player_id", None)
                     pname = getattr(p, "full_name", None) or getattr(p, "name", None)
                     if pid and pname:
-                        name_lookup[str(pid)] = pname
+                        name_lookup[pid] = name_lookup[str(pid)] = pname
         pairs = _assist_pair_rows(self._games(), name_lookup)
         if pairs:
             card3 = self._card(layout,

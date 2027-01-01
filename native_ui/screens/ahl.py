@@ -209,11 +209,18 @@ def affiliate_team(farm_team, league):
     return None
 
 
-def _avg_ovr(players, top=None):
+def _shown_ovr(p, team):
+    """What the user may see: exact for his own club, scouts' belief for
+    everybody else's players."""
+    from scouting_profiles import displayed_overall
+    return float(displayed_overall(p, team))
+
+
+def _avg_ovr(players, top=None, team=None):
     vals = []
     for p in players or []:
         try:
-            vals.append(float(p.overall_rating()))
+            vals.append(_shown_ovr(p, team))
         except Exception:
             try:
                 vals.append(float(getattr(p, "overall", 0) or 0))
@@ -371,9 +378,11 @@ class AhIScreen(BaseScreen):
                         "gf": int(rec.get("gf", 0) or 0),
                         "ga": int(rec.get("ga", 0) or 0),
                         "affiliate": affiliate_name(farm, league),
-                        "farm_ovr": _avg_ovr(farm_roster),
+                        "farm_ovr": _avg_ovr(
+                            farm_roster, team=user_team(self.game)),
                         "parent_ovr": _avg_ovr(
-                            getattr(parent, "roster", None), top=20)
+                            getattr(parent, "roster", None), top=20,
+                            team=user_team(self.game))
                         if parent is not None else 0.0,
                         "prospects": len(farm_roster),
                     })
@@ -723,7 +732,7 @@ class AhIScreen(BaseScreen):
                 if roster:
                     contenders.append(
                         (getattr(farm_team, "team_name", "?"),
-                         _avg_ovr(roster),
+                         _avg_ovr(roster, team=user_team(self.game)),
                          affiliate_name(farm_team, league)))
             contenders.sort(key=lambda r: -r[1])
             if contenders:
@@ -825,7 +834,7 @@ class AhIScreen(BaseScreen):
                         a = int(getattr(led, "assists", 0) or 0)
                     roster_rows.append((
                         p, _pos_str(p), str(getattr(p, "age", "")),
-                        str(safe_call(lambda: int(p.overall_rating()), "", context="ahl/roster_overall")),
+                        str(safe_call(lambda: int(round(_shown_ovr(p, user_team(self.game)))), "", context="ahl/roster_overall")),
                         str(gp), str(g), str(a), str(g + a)))
                 except Exception:
                     continue
@@ -834,7 +843,7 @@ class AhIScreen(BaseScreen):
         # hero + top-of-the-farm people above the full roster table
         def _ovr_of(pl):
             try:
-                return float(pl.overall_rating())
+                return _shown_ovr(pl, user_team(self.game))
             except Exception:
                 return float(getattr(pl, "overall", 0) or 0)
         top_farm = sorted(roster_players_all, key=_ovr_of,
@@ -857,7 +866,7 @@ class AhIScreen(BaseScreen):
             [("Record", self._team_record), ("Points", self._team_pts),
              ("Roster", len(roster_players_all)),
              ("Farm strength",
-              f"{_avg_ovr(roster_players_all):.1f}"
+              f"{_avg_ovr(roster_players_all, team=user_team(self.game)):.1f}"
               if roster_players_all else "—")], self._accent()))
         if top_farm:
             self._team_hero_slot.addWidget(self._people(
@@ -1030,7 +1039,7 @@ class AhIScreen(BaseScreen):
                     pool.append((pl, getattr(farm_team, "team_name", "")))
             def _ovr_of(pl):
                 try:
-                    return float(pl.overall_rating())
+                    return _shown_ovr(pl, user_team(self.game))
                 except Exception:
                     return float(getattr(pl, "overall", 0) or 0)
             pool.sort(key=lambda r: _ovr_of(r[0]), reverse=True)

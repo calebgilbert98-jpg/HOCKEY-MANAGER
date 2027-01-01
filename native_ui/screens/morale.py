@@ -2473,7 +2473,9 @@ class MoraleScreen(BaseScreen):
         if cand is None:
             return
         try:
-            lines = _dr.hire_coach(team, cand, date_str=self._date_str())
+            lines = _dr.hire_coach(
+                team, cand, date_str=self._date_str(),
+                league=league)
         except Exception as e:
             self._carousel_current.setText(
                 f"<b style='color:{TOKENS['danger']}'>Hire failed: {e}</b>")

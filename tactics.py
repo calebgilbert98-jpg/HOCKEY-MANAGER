@@ -1338,14 +1338,20 @@ def player_system_fit(player: Any, system_key: str,
     return max(0.6, min(1.2, 0.6 + avg * 0.6))
 
 
+def _is_goalie_pos(p: Any) -> bool:
+    """str(PlayerPosition.GOALIE) is "PlayerPosition.GOALIE", so compare
+    the value, not the start of that text."""
+    pos = getattr(p, "primary_position", "")
+    return str(getattr(pos, "value", pos)).upper() in ("G", "GOALIE")
+
+
 def team_system_fit(team: Any) -> float:
     """Roster-average fit to the O-zone attack system, 0.92..1.08."""
     try:
         tk = team_tactics(team).get("ozone", "oz_micro")
         roster = getattr(team, "roster", None) or []
         skaters = [p for p in roster
-                   if not str(getattr(p, "primary_position", "")).upper()
-                   .startswith("G")]
+                   if not _is_goalie_pos(p)]
         if not skaters:
             return 1.0
         avg = sum(player_system_fit(p, tk, "ozone")
@@ -1876,8 +1882,7 @@ def _roster_fits_system(team: Any, category: str, system_key: str,
     try:
         roster = getattr(team, "roster", None) or []
         skaters = [p for p in roster
-                   if not str(getattr(p, "primary_position", ""))
-                   .upper().startswith("G")]
+                   if not _is_goalie_pos(p)]
         if not skaters:
             return True
         avg = sum(player_system_fit(p, system_key, category)

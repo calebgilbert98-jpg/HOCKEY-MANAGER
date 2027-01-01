@@ -158,9 +158,11 @@ class EntityContextMenu(QMenu):
         menu.addMenu(
             EntityContextMenu._recently_viewed_submenu(main_window, player))
         menu.addSeparator()
-        menu.add_action("Assign Training Focus",
-                        lambda p=player: EntityContextMenu._assign_training_focus(
-                            main_window, p))
+        if is_user_team:
+            menu.add_action(
+                "Assign Training Focus",
+                lambda p=player: EntityContextMenu._assign_training_focus(
+                    main_window, p))
         menu.add_action("View Development History",
                         lambda p=player: EntityContextMenu._view_development_history(
                             main_window, p))
@@ -883,6 +885,13 @@ class EntityContextMenu(QMenu):
         engine.can_practice, records to ACTIVE_TRAINING_PROGRAMS +
         gm.training_programs, runs a real first session immediately."""
         from datetime import date as _date
+        if getattr(_resolve_gm(getattr(main_window, "game", None)),
+                   "mp_client", None) is not None:
+            modal.information(
+                main_window, "Training",
+                "In multiplayer the host runs training. Use the Practice "
+                "Center to send your plan.")
+            return
         try:
             from ..screens.development import DevelopmentScreen as _Dev
             focuses = list(getattr(_Dev, "DEV_FOCUSES", None) or [])

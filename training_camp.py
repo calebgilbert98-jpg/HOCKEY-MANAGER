@@ -82,8 +82,7 @@ def _camp_invitees(team):
     seen = set()
     out = []
     for pool in (getattr(team, "roster", None),
-                 getattr(team, "ahl_roster", None),
-                 getattr(team, "prospects", None)):
+                 getattr(team, "ahl_roster", None)):
         for p in (pool or []):
             pid = getattr(p, "id", None)
             if pid in seen:

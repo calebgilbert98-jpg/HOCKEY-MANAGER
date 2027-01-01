@@ -1319,6 +1319,7 @@ def grade_scout_call(scout: Any, result: str, player_name: str,
     try:
         ensure_analytics_fields(scout)
         rec = scout.tip_record
+        rec["graded"] = _graded_calls(rec) + 1
         if result == "hit":
             rec["hits"] = int(rec.get("hits", 0) or 0) + 1
         hist = scout.tip_history
@@ -1329,12 +1330,20 @@ def grade_scout_call(scout: Any, result: str, player_name: str,
         pass
 
 
+def _graded_calls(rec: Dict[str, Any]) -> int:
+    """Calls that have a result. Records from before this was counted
+    only know calls filed, so those keep their old base."""
+    if "graded" in rec:
+        return int(rec.get("graded", 0) or 0)
+    return int(rec.get("calls", 0) or 0) if rec.get("hits") else 0
+
+
 def scout_record_line(scout: Any) -> str:
     """User-facing track record. Samples and hit rates -- never JPA."""
     try:
         ensure_analytics_fields(scout)
         rec = getattr(scout, "tip_record", None) or {}
-        calls = int(rec.get("calls", 0) or 0)
+        calls = _graded_calls(rec)
         hits = int(rec.get("hits", 0) or 0)
         if calls <= 0:
             return "no graded calls yet"
@@ -1688,7 +1697,7 @@ def ai_scout_staff_review(league: Any, date_str: str, rng=None) -> Dict[str, int
     def _record(s):
         ensure_analytics_fields(s)
         rec = getattr(s, "tip_record", None) or {}
-        return int(rec.get("calls", 0) or 0), int(rec.get("hits", 0) or 0)
+        return _graded_calls(rec), int(rec.get("hits", 0) or 0)
 
     def _best_jpa(team):
         best = 0

@@ -101,10 +101,7 @@ def rank_demotion_candidates(players):
             exempt = not is_waiver_eligible(p)
         except Exception:
             exempt = False
-        try:
-            ov = float(getattr(p, 'overall', 50) or 50)
-        except Exception:
-            ov = 50.0
+        ov = _player_overall(p)
         return (0 if exempt else 1, ov)
     safe.sort(key=_key)
     # Riskiest last (for display): highest value first
@@ -134,10 +131,7 @@ def auto_choose_captains(team):
             age = int(getattr(p, 'age', 25) or 25)
         except Exception:
             age = 25
-        try:
-            overall = float(getattr(p, 'overall', 50) or 50)
-        except Exception:
-            overall = 50.0
+        overall = _player_overall(p)
         try:
             gp = int(getattr(p, 'nhl_games_played', 0) or 0)
         except Exception:

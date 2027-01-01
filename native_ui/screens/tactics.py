@@ -329,11 +329,8 @@ class TacticsScreen(BaseScreen):
     def _skaters(self, team):
         roster = safe_call(lambda: list(team.roster), [],
                            context="tactics/skaters") or []
-        return [p for p in roster
-                if not str(safe_call(lambda: getattr(p, "primary_position", ""),
-                                     "",
-                                     context="tactics/skaters")
-                           ).upper().startswith("G")]
+        from tactics import _is_goalie_pos
+        return [p for p in roster if not _is_goalie_pos(p)]
 
     def _games_played(self, team):
         """Games this team has actually played (0 in preseason)."""

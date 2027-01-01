@@ -1783,7 +1783,7 @@ advance_to = advance_day
 # ---------------------------------------------------------------------------
 
 def player_game_context(league, player, st: Dict[str, Any],
-                        on_date: date) -> Optional[Dict[str, Any]]:
+                        on_date: date, app=None) -> Optional[Dict[str, Any]]:
     """The player's club game today, or None if his club is idle.
 
     Returns opponent, home/away, the already-simulated result (club
@@ -1797,7 +1797,7 @@ def player_game_context(league, player, st: Dict[str, Any],
             return None
         # View-only/background leagues sim no fixtures: no club game
         # context exists. Callers fall back to the weekly aggregate.
-        if detail_for(league, code) != "enhanced":
+        if detail_for(league, code, app) != "enhanced":
             return None
         club = assign_club(league, player, st)
         if not club:
@@ -1902,6 +1902,7 @@ def _view_only_rows(league, code: str, season: int,
     rows = []
     for club in spec["clubs"]:
         cid = club["id"]
+        club = _club(league, code, cid)
         strength = float((ls.get("strengths") or {}).get(
             cid, _base_strength(state, code, season, cid)))
         rng = random.Random(

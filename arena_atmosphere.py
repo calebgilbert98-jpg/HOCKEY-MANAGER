@@ -350,9 +350,9 @@ def _home_skid(home_team: Any) -> int:
         if not results:
             return 0
         skid = 0
-        for r in results:
+        for r in reversed(results):  # newest result is last
             r = str(r).upper()
-            if r.startswith("L") or "LOSS" in r:
+            if r.startswith(("L", "OTL", "SOL")) or "LOSS" in r:
                 skid += 1
             else:
                 break
@@ -368,7 +368,7 @@ def _home_streak(home_team: Any) -> int:
         if not results:
             return 0
         streak = 0
-        for r in results:
+        for r in reversed(results):  # newest result is last
             r = str(r).upper()
             if r.startswith("W") or "WIN" in r:
                 streak += 1

@@ -470,7 +470,7 @@ def _resolve_bracket(rosters: Dict[str, Dict[str, Any]],
     qf_pairs = [(0, 7), (3, 4), (2, 5), (1, 6)]
     qf_winners, qf_losers = [], []
     games = []
-    for i, j in qf_pairs:
+    for i, j in (qf_pairs if len(seeds) >= 4 else ()):
         if j >= len(seeds):
             qf_winners.append(seeds[i])
             continue
@@ -480,7 +480,18 @@ def _resolve_bracket(rosters: Dict[str, Dict[str, Any]],
         qf_winners.append(w)
         qf_losers.append(seeds[j] if w is seeds[i] else seeds[i])
     sf_winners, sf_losers = [], []
-    for k in (0, 1):
+    if len(seeds) < 4:
+        # Two or three nations: the best seed waits in the final.
+        sf_winners = [seeds[0]]
+        if len(seeds) == 3:
+            w = _play_game(seeds[1], seeds[2], rng)
+            games.append((seeds[1]["nation"], seeds[2]["nation"],
+                          w["nation"]))
+            sf_winners.append(w)
+            sf_losers.append(seeds[2] if w is seeds[1] else seeds[1])
+        elif len(seeds) == 2:
+            sf_winners.append(seeds[1])
+    for k in ((0, 1) if qf_winners else ()):
         if 2 * k + 1 >= len(qf_winners):
             sf_winners.append(qf_winners[2 * k])
             continue
@@ -492,13 +503,13 @@ def _resolve_bracket(rosters: Dict[str, Dict[str, Any]],
                          if w is qf_winners[2 * k]
                          else qf_winners[2 * k])
     bronze_w = _play_game(sf_losers[0], sf_losers[1], rng) \
-        if len(sf_losers) == 2 else None
+        if len(sf_losers) == 2 else (sf_losers[0] if sf_losers else None)
     gold_w = _play_game(sf_winners[0], sf_winners[1], rng) \
         if len(sf_winners) == 2 else sf_winners[0]
     gold_l = sf_winners[1] if (len(sf_winners) == 2 and
                                gold_w is sf_winners[0]) \
         else (sf_winners[0] if len(sf_winners) == 2 else None)
-    if bronze_w is not None:
+    if bronze_w is not None and len(sf_losers) == 2:
         games.append((sf_losers[0]["nation"], sf_losers[1]["nation"],
                       bronze_w["nation"]))
     if len(sf_winners) == 2:

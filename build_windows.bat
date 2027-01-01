@@ -39,7 +39,7 @@ if errorlevel 1 (
 )
 
 echo [2/4] Running PyInstaller...
-pyinstaller --clean --noconfirm puck_dynasty_native.spec
+pyinstaller --clean --noconfirm --workpath pyi_build puck_dynasty_native.spec
 if errorlevel 1 (
     echo ERROR: PyInstaller build failed
     pause

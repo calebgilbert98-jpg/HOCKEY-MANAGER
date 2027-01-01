@@ -947,6 +947,17 @@ class SeasonMeetingScreen(BaseScreen):
         # case it was edited elsewhere while this screen was parked.
         try:
             self.team = self._user_team()
+            try:
+                from coach_season_meeting import is_meeting_pending
+                sealed = (self.draft.get("stage") == "done"
+                          and not is_meeting_pending(self.team))
+            except Exception:
+                sealed = False
+            if sealed:
+                # Just sealed: show the agreement. Loading a new draft here
+                # would reopen the talk and pay its trust effects again.
+                self._render_all()
+                return
             self._load_draft()
             # Re-arm: a pending meeting with a stale/done draft (new
             # season, new coach) starts fresh instead of showing the

@@ -256,7 +256,14 @@ def _team_strength(team, league) -> float:
     """0..1 contention signal: last season's pace, else roster talent."""
     try:
         standings = getattr(league, "standings", None)
-        if standings:
+        if isinstance(standings, dict):
+            row = standings.get(getattr(team, "team_name", "")) or {}
+            gp = sum(int(row.get(k, 0) or 0) for k in ("W", "L", "OTL"))
+            # Too few games say nothing: fall through to roster talent.
+            if gp >= 20:
+                return max(0.0, min(1.0, (
+                    float(row.get("Points", 0) or 0) / gp) / 1.45))
+        elif standings:
             for row in standings:
                 nm = row.get("team") if isinstance(row, dict) else getattr(row, "team", None)
                 if nm in (_name(team), getattr(team, "abbreviation", "")):

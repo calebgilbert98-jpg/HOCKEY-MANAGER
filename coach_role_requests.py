@@ -58,6 +58,10 @@ def _is_d(p: Any) -> bool:
                        "Defense")
 
 
+def _is_g(p: Any) -> bool:
+    return str(_pos(p)).upper() in ("G", "GOALIE")
+
+
 def compliance_probability(coach: Any, player: Any, role: str) -> float:
     """Same personality/trust core as advise_coach, plus competence
     and reasonableness of the specific ask."""
@@ -298,6 +302,7 @@ def apply_role_requests(team: Any, lineup: Dict[str, Any]) -> Dict[str, Any]:
                     cover = next((q for q in sorted(
                         roster, key=lambda q: -_ovr(q))
                         if id(q) not in dressed and _is_d(q) == is_d
+                        and not _is_g(q)
                         and not getattr(q, "is_injured", False)), None)
                     es[loc[0]][loc[1]] = cover
                     if cover is not None:

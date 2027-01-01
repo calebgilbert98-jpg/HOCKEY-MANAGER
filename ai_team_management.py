@@ -151,6 +151,12 @@ def _bought_out(player, team, current_date=None):
         player, getattr(team, "team_name", ""), current_date)
 
 
+def _losing_streak(team, league) -> int:
+    """Straight losses right now, from the results on file (0 if winning)."""
+    import trade_storylines as _tsl
+    return max(0, -_tsl._streak(league, getattr(team, "team_name", "")))
+
+
 class AITeamManager:
     """
     Advanced AI system for managing CPU teams
@@ -2037,7 +2043,7 @@ class AITeamManager:
             # Losing streak: the room is spiraling
             streak = 0
             try:
-                streak = int(getattr(team, "current_losing_streak", 0) or 0)
+                streak = _losing_streak(team, league)
             except Exception:
                 pass
             if streak >= 5:
@@ -2052,7 +2058,7 @@ class AITeamManager:
             for p in (getattr(team, "roster", None) or []):
                 try:
                     if (bool(getattr(p, "is_injured", False))
-                            and int(getattr(p, "injury_games_remaining", 0)
+                            and int(getattr(p, "games_remaining_injured", 0)
                                     or 0) >= 20
                             and float(p.overall_rating()) >= 85):
                         _star_down = True

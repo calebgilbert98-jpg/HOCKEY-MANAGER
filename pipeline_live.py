@@ -1857,7 +1857,7 @@ def _one_day(league, current_date, state, app, report):
                     if leagues_live and route in ("juniors", "college",
                                                   "europe", "minor"):
                         ctx = plg.player_game_context(
-                            league, player, st, current_date)
+                            league, player, st, current_date, app=app)
                         if ctx is None:
                             continue  # his club is idle today
                         if _is_goalie(player):

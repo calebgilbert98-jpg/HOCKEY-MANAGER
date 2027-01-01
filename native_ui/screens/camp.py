@@ -95,7 +95,9 @@ def camp_picture(team):
         }
     young = [(pl, lab) for pl, lab in pool
              if int(getattr(pl, "age", 99) or 99) <= 23]
-    young.sort(key=lambda r: (int(getattr(r[0], "potential", 0) or 0),
+    # What your scouts believe, never the sealed true potential.
+    from native_ui.screens.fog_display import pot_band
+    young.sort(key=lambda r: (float(pot_band(r[0], team=team)[1] or 0),
                               _ovr(r[0])), reverse=True)
     return {"groups": groups, "prospects": young[:6],
             "goalies": groups["G"]["locks"] + groups["G"]["bubble"]

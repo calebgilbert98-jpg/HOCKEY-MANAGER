@@ -313,9 +313,11 @@ def _negotiation_preview(game, s):
     gm = getattr(game, "game_manager", None) or game
     team = getattr(gm, "user_team", None) or getattr(game, "user_team", None)
     salary = int(_safe(lambda: getattr(s, "salary", 0), 0) or 0)
-    rep = float(_safe(lambda: getattr(s, "reputation", 10), 10) or 10)
-    ask_min = int(salary * (0.8 + rep / 10 * 0.1))
-    ask_max = int(salary * (1.2 + rep / 10 * 0.2))
+    # The same window Staff.negotiate_contract uses (reputation is 1-100).
+    rep = max(0.0, min(100.0, float(
+        _safe(lambda: getattr(s, "reputation", 50), 50) or 50)))
+    ask_min = int(salary * (0.8 + rep / 100.0 * 0.2))
+    ask_max = int(salary * (1.2 + rep / 100.0 * 0.4))
     try:
         from game_classes import staff_market_ask
         market_ask = int(staff_market_ask(s))

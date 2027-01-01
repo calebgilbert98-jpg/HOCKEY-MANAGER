@@ -714,7 +714,12 @@ def _hire_staff(game, sid, salary, years, assignment="nhl"):
             pass
         chance = _staff_offer_chance(game, target, salary)
         import random as _random
-        if _random.random() < chance:
+        # One answer per person, club and day: asking again with the same
+        # money cannot re-roll it, a better offer still can win him.
+        _roll = _random.Random(
+            f"staff-hire-{sid}-{getattr(team, 'team_name', '')}-"
+            f"{getattr(game, 'current_date', '')}")
+        if _roll.random() < chance:
             signed = False
             try:
                 signed = gm.sign_free_agent_staff(

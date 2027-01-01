@@ -434,6 +434,21 @@ def set_setting(tab, key, value):
         settings = loader() or {}
     except Exception as e:
         return False, f"could not load settings: {e}"
+    # The loader drops keys it has no default for (interface size, colour
+    # vision), so keep everything the file already holds.
+    try:
+        with open(path, encoding="utf-8") as f:
+            on_disk = json.load(f)
+        for group, values in on_disk.items():
+            if isinstance(values, dict):
+                mine = settings.setdefault(group, {})
+                if isinstance(mine, dict):
+                    for k, v in values.items():
+                        mine.setdefault(k, v)
+            else:
+                settings.setdefault(group, values)
+    except (OSError, ValueError, AttributeError):
+        pass
     settings.setdefault(tab, {})
     if key.startswith("email_"):
         settings[tab].setdefault("email_notifications", {})

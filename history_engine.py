@@ -536,6 +536,31 @@ def record_landmark(hist: Dict[str, Any], kind: str, season: Any,
     return row
 
 
+def _live_total(player: Any, attr: str) -> float:
+    """A season or ``career_`` total from the stats the game really keeps.
+
+    The flat ``player.goals`` / ``career_goals`` fields are only filled for
+    imported players, so they are a floor, never the whole answer.
+    """
+    career = attr.startswith("career_")
+    cat = attr[7:] if career else attr
+    if cat == "points":
+        prefix = "career_" if career else ""
+        return max(_num(getattr(player, attr, 0)),
+                   _live_total(player, prefix + "goals")
+                   + _live_total(player, prefix + "assists"))
+    stats = getattr(player, "stats", None)
+    playoffs = getattr(player, "playoff_stats", None)
+    total = max(0, _num(getattr(stats, cat, 0))
+                - _num(getattr(playoffs, cat, 0)))
+    if career:
+        key = {"goals": "g", "assists": "a", "wins": "w"}.get(cat, cat)
+        total += sum(_num(row.get(key)) for row in
+                     (getattr(player, "season_history", None) or [])
+                     if isinstance(row, dict))
+    return max(total, _num(getattr(player, attr, 0)))
+
+
 def scan_landmarks(hist: Dict[str, Any], league: Any,
                    league_history: Any = None) -> List[Dict[str, Any]]:
     """Detect firsts from current league state. Idempotent.
@@ -562,9 +587,10 @@ def scan_landmarks(hist: Dict[str, Any], league: Any,
     for kind, attr, target, label in checks:
         best = None
         for p, team_name in players:
-            if _num(getattr(p, attr, 0)) >= target:
-                if best is None or _num(getattr(p, attr, 0)) > best[0]:
-                    best = (_num(getattr(p, attr, 0)), p, team_name)
+            value = _live_total(p, attr)
+            if value >= target:
+                if best is None or value > best[0]:
+                    best = (value, p, team_name)
         if best:
             row = record_landmark(
                 hist, kind, season, _name(best[1]),

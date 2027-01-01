@@ -156,7 +156,9 @@ def apply_adaptation(ai_team: Any, plan: Plan) -> None:
             if ai_team.tactics.get(cat) != new:
                 ai_team.tactics[cat] = new
         fam = _tx._get(ai_team, "tactics_familiarity", 85)
-        ai_team.tactics_familiarity = max(40.0, fam - 5)
+        dipped = min(fam, max(40.0, fam - 5))
+        ai_team._adapt_familiarity_dip = fam - dipped
+        ai_team.tactics_familiarity = dipped
         _tx._bust_tactics_cache(ai_team)
     except Exception:
         pass
@@ -168,6 +170,11 @@ def revert_adaptation(ai_team: Any, plan: Plan) -> None:
         for cat, old, _new, _reason in plan:
             if old:
                 ai_team.tactics[cat] = old
+        dip = getattr(ai_team, "_adapt_familiarity_dip", 0) or 0
+        if dip:
+            ai_team.tactics_familiarity = min(100.0, _tx._get(
+                ai_team, "tactics_familiarity", 85) + dip)
+            ai_team._adapt_familiarity_dip = 0
         _tx._bust_tactics_cache(ai_team)
     except Exception:
         pass

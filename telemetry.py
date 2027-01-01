@@ -17,6 +17,7 @@ be able to break a game.
 import json
 import os
 import subprocess
+import sys
 import uuid
 from datetime import datetime, timezone
 
@@ -62,12 +63,32 @@ def _repo_root():
 
 
 def get_log_path():
-    d = os.path.join(_repo_root(), "telemetry")
+    import user_paths
+    d = os.path.join(user_paths.user_data_dir(), "telemetry")
     os.makedirs(d, exist_ok=True)
     return os.path.join(d, "games.jsonl")
 
 
+_VERSION_CACHE = None
+
+
 def _sim_version():
+    """Build label, worked out once per run (it used to start git twice
+    for every game)."""
+    global _VERSION_CACHE
+    if _VERSION_CACHE is None:
+        _VERSION_CACHE = _read_sim_version()
+    return _VERSION_CACHE
+
+
+def _read_sim_version():
+    if getattr(sys, "frozen", False):
+        try:
+            with open(os.path.join(_repo_root(), "VERSION"),
+                      encoding="utf-8") as f:
+                return f.read().strip() or "unknown"
+        except OSError:
+            return "unknown"
     try:
         out = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],

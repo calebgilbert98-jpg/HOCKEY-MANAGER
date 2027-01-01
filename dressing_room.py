@@ -3863,7 +3863,7 @@ def coaching_candidates(team: Any) -> List[Dict[str, Any]]:
 
 
 def hire_coach(team: Any, candidate: Dict[str, Any],
-               date_str: str = "") -> List[str]:
+               date_str: str = "", league: Any = None) -> List[str]:
     """A hire changes practice, fit, staff roles and expectations together.
 
     Prior bonds/grudges with the current roster carry through the door with
@@ -3941,6 +3941,14 @@ def hire_coach(team: Any, candidate: Dict[str, Any],
     COACH_CAROUSEL[:] = [e for e in COACH_CAROUSEL
                          if getattr(e.get("coach"), "id", id(e.get("coach")))
                          != cid]
+    # He is listed in the league's free-agent staff too; take him off it
+    # or a second club can hire the same man.
+    try:
+        pool = getattr(league, "free_agent_staff", None)
+        if isinstance(pool, list):
+            pool[:] = [s for s in pool if getattr(s, "id", id(s)) != cid]
+    except Exception:
+        pass
     arch = candidate.get("archetype", "")
     rels.append(f"{cname} hired ({arch or 'coach'}). "
                 f"{len(gained)} reunions lift the room, "
@@ -4432,7 +4440,8 @@ def _ai_hire_from_interviews(team, date_str, league, app=None, rng=None,
             coach.interim = bool(interim)
         except Exception:
             pass
-    lines = hire_coach(team, top["candidate"], date_str=date_str)
+    lines = hire_coach(team, top["candidate"], date_str=date_str,
+                       league=league)
     _coach_headline(app, team, coach, "hired", date_str=date_str)
     # New voice behind the bench: the incoming head coach sometimes wants
     # his own guy on the staff. With modest probability he moves on the

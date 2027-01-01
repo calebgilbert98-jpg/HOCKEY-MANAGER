@@ -1350,7 +1350,10 @@ def _special_teams_state(sim: Any, team: Any) -> Tuple[str, int]:
     PP2 minutes while PP1 dressed every shift (gate 2026-12-24).
     """
     try:
-        if (getattr(sim, "period", 1) or 1) == 4:
+        import engine_contract
+        if engine_contract.is_reg_ot(
+                getattr(sim, "period", 1) or 1,
+                bool(getattr(sim, "is_playoff", False))):
             return ("EV", 0)  # 3v3 OT dresses from even-strength slots
         tname = getattr(team, "team_name", None)
         is_home = (getattr(getattr(sim, "home_team", None),

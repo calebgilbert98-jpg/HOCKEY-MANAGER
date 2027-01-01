@@ -577,11 +577,22 @@ class TeamScreen(BaseScreen):
     def _division_rank(self, t, name):
         league = _league(self.game)
         division = safe_call(lambda: getattr(t, "division", ""), "", context="team/rank_division")
-        standings = safe_call(lambda: list(getattr(league, "standings", [])
-                                       or []), [],
+        standings = safe_call(lambda: getattr(league, "standings", None)
+                              or [], [],
                               context="team/rank_standings") or []
         if not standings or not division:
             return None
+        if isinstance(standings, dict):
+            rows = []
+            for club in getattr(league, "teams", None) or []:
+                rec = standings.get(getattr(club, "team_name", ""))
+                if rec and getattr(club, "division", "") == division \
+                        and (getattr(club, "league_level", 1) or 1) == 1:
+                    rows.append((rec.get("Points", 0), rec.get("RW", 0),
+                                 club.team_name))
+            rows.sort(key=lambda r: (-r[0], -r[1], r[2]))
+            return next((i for i, r in enumerate(rows, 1)
+                         if r[2] == name), None)
         div_teams = []
         for s in standings:
             try:

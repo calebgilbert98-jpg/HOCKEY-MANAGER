@@ -267,6 +267,7 @@ class HistoryScreen(BaseScreen):
     def _load_leaders(self):
         cat = self._leaders_cats.currentData() or "points"
         table = self._leaders_table
+        table.setSortingEnabled(False)  # filling a sorted table moves rows
         table.setRowCount(0)
         leaders = []
         try:
@@ -300,9 +301,10 @@ class HistoryScreen(BaseScreen):
                 ]
                 for col, txt in enumerate(row):
                     item = SortItem(txt)
-                    if col in (0, 3):
+                    if col in (0, 3, 4):
                         try:
-                            item._sort_key = int(txt); item.setData(Qt.UserRole, item._sort_key)
+                            item._sort_key = (float(v) if col == 4
+                                              else int(txt)); item.setData(Qt.UserRole, item._sort_key)
                         except Exception:
                             pass
                     table.setItem(i, col, item)

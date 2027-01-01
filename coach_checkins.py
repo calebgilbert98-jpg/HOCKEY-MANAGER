@@ -444,7 +444,12 @@ def _maintain_team(team: Any, is_user: bool, game_manager: Any) -> None:
     if not todo:
         return
     if is_user:
-        arm_checkin(team, max(todo), season)
+        # Only the newest quarter is worth a talk. Older ones that were
+        # skipped stay closed, or the pending talk swaps every day.
+        newest = max(todo)
+        if pending_q is None or newest > pending_q:
+            if newest > max(done_q, default=0):
+                arm_checkin(team, newest, season)
     else:
         for q in sorted(todo):
             try:

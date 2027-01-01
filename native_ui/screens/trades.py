@@ -2179,7 +2179,12 @@ class TradesScreen(BaseScreen):
         try:
             # Multiplayer (Batch E): human-run partner club -> route the
             # offer through the MP layer instead of the AI negotiation path.
-            if self._partner_is_human() and self._mp_active():
+            # On a client every offer goes through the host: its own copy
+            # of the league is only a picture of the real one.
+            _host, _client = self._mp_state()
+            if self._mp_active() and (
+                    self._partner_is_human()
+                    or (_client is not None and _host is None)):
                 self._mp_propose()
                 return
             self._ai_propose()
@@ -2329,9 +2334,8 @@ class TradesScreen(BaseScreen):
                     "team_id": my_name,
                     "partner_team_id": self._partner_name,
                     "offer": offer})
-                self._note_ok("Offer sent — the other (human) GM gets it "
-                              "live. Their answer appears in the "
-                              "multiplayer feed.")
+                self._note_ok("Offer sent through the host. The answer "
+                              "appears in the multiplayer feed.")
                 self._clear_deal()
                 self._schedule_evaluate()
                 return
@@ -2570,6 +2574,12 @@ class TradesScreen(BaseScreen):
             self.game, getattr(neg, "partner_team_name", "")), context='trades/_neg_counter')
         if my is None or partner is None:
             self._note_err("Could not resolve teams.")
+            return
+        if self._partner is not None and _team_name(self._partner) \
+                != _team_name(partner):
+            self._note_err(
+                f"The Deal builder is set to {_team_name(self._partner)}. "
+                f"Switch it to {_team_name(partner)} before you counter.")
             return
         give_players, give_picks, want_players, want_picks = \
             self._collect_assets()

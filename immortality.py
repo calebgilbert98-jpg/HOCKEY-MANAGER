@@ -130,7 +130,8 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
             try:
                 age = int(getattr(player, "age", 0) or 0)
                 goalie = _is_goalie(player)
-                if random.random() < retire_probability(age, goalie):
+                if getattr(player, "is_retired", False) or \
+                        random.random() < retire_probability(age, goalie):
                     snap = snapshot_player(player, team_name, year)
                     league.retired_players.append(snap)
                     if player in team.roster: team.roster.remove(player)

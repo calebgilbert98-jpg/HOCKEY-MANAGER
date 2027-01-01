@@ -109,6 +109,13 @@ class DailyResultsDialog(QDialog):
                 return games
             schedule = getattr(league, "schedule", None) or []
             today = getattr(gm, "current_date", None)
+            # The day is advanced before this dialog opens, so tonight's
+            # games carry yesterday's date.
+            if today is not None and not any(
+                    isinstance(e, dict) and e.get("date") == today
+                    and e.get("home_score") is not None for e in schedule):
+                from datetime import timedelta
+                today = today - timedelta(days=1)
             for entry in schedule:
                 if not isinstance(entry, dict):
                     continue

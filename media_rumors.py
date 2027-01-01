@@ -888,7 +888,8 @@ def generate_rumors(deadline_manager=None, game_manager=None, league=None,
     if gm is None and deadline_manager is not None:
         gm = getattr(deadline_manager, "game_manager", None)
     iso = _date_iso(gm)
-    key = (iso, int(count), seed, _fresh_nonce[0] if fresh else 0)
+    _lg = league or getattr(gm, "league", None)
+    key = (iso, int(count), seed, id(_lg), _fresh_nonce[0] if fresh else 0)
     if not fresh and seed is None and key in _cache:
         return list(_cache[key])
     out = [t for (t, _d, _f) in _generate_with_veracity(

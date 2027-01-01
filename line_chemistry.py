@@ -1840,19 +1840,13 @@ def _pp2_hot_swap(lineup: Dict, notes: List[str]) -> None:
         out = min(cold, key=_form01)
         if _overall(cand) < _line_mean_ovr(pp2f) - 10.0:
             return
-        i_in = next((i for i, p in enumerate(dressed)
-                     if p is not None and _pid(p) == _pid(cand)), None)
         i_out = next((i for i, p in enumerate(pp2f)
                       if p is not None and _pid(p) == _pid(out)), None)
-        if i_in is None or i_out is None:
+        if i_out is None:
             return
-        # Swap within the dressed group: PP2 membership changes, the
-        # 18 skaters dressed don't.
-        li_in = _find_in_lines(lineup["Forwards"], _pid(cand))
-        if not li_in:
-            return
-        fw = lineup["Forwards"]
-        fw[li_in[0]][li_in[1]], pp2f[i_out] = pp2f[i_out], fw[li_in[0]][li_in[1]]
+        # Only the second power-play unit changes; both men keep their
+        # even-strength lines.
+        pp2f[i_out] = cand
         notes.append(
             f"{_pname(cand)}'s heater earns him a PP2 look — "
             f"{_pname(out)} slides out of the second unit.")

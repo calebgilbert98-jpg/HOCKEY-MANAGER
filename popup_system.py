@@ -2170,7 +2170,8 @@ def scrub_abandoned_waiver_stamps(app):
         if ut is not None and ut not in teams:
             teams.append(ut)
         for team in teams:
-            for p in (getattr(team, "roster", None) or []):
+            for p in [q for pool in ("roster", "ahl_roster", "prospects")
+                      for q in (getattr(team, pool, None) or [])]:
                 try:
                     if str(getattr(p, "id", "")) not in ids:
                         continue

@@ -562,6 +562,8 @@ def ai_manage_ir(team: Any, current_date: Any = None) -> Dict[str, Any]:
         return done
     for p in roster:
         try:
+            if getattr(p, "is_retired", False):
+                continue  # finished; the summer pass takes him off the list
             status = ir_status_of(p)
             # 3-year LTIR decision: comeback or retire (AI decides by age)
             if status == "LTIR" and needs_ltir_decision(p, current_date):
@@ -658,9 +660,9 @@ def resolve_ltir_decision(team: Any, player: Any, attempt_comeback: bool,
         if not attempt_comeback:
             # Retire with dignity
             try:
+                # He stays on LTIR (no cap charge, no roster spot) until
+                # the summer, when process_retirements closes his career.
                 player.is_retired = True
-                player.ir_status = "None"
-                player.ir_placed_date = ""
             except Exception:
                 pass
             # Media story: the farewell

@@ -49,7 +49,7 @@ def ruling_active(league, team_name, kind, current_date=None):
     for r in rulings(league):
         if r.get("team") != team_name or r.get("kind") != kind:
             continue
-        if r.get("decision") == "clear":
+        if r.get("decision") in ("clear", "require_fix"):
             found = None
         elif r.get("decision") == "exempt_until":
             until = _date_key(r.get("until"))

@@ -1444,7 +1444,8 @@ class PlayoffBracket:
         # Narrative ledger: per-game facts for series memory. Cheap reads
         # off the finished sim — no extra simulation work.
         game_info = {"game": series.games_played + 1,
-                     "t1_score": home_score, "t2_score": away_score,
+                     "t1_score": home_score if _team1_home else away_score,
+                     "t2_score": away_score if _team1_home else home_score,
                      "team1_won": team1_won, "ot": False,
                      "goalie_steal": None}
         try:

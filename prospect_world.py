@@ -634,7 +634,8 @@ def tick_day(league, on_date: date, app=None) -> Dict[str, Any]:
                     detail_cache[code] = plg.detail_for(league, code, app)
                 if detail_cache[code] != "enhanced":
                     continue
-                ctx = plg.player_game_context(league, p, st, on_date)
+                ctx = plg.player_game_context(
+                    league, p, st, on_date, app=app)
                 if ctx is None:
                     continue
                 role = st.get("role", "middle")

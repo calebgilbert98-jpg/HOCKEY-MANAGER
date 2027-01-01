@@ -336,7 +336,8 @@ def team_scout(team):
         if raw <= 0:
             continue
         rank = {"HEAD_SCOUT": 3, "PROFESSIONAL_SCOUT": 2,
-                "SCOUT": 1}.get(role, 0)
+                "AMATEUR_SCOUT": 1, "EUROPEAN_SCOUT": 1,
+                "ADVANCE_SCOUT": 1}.get(role, 0)
         if rank == 0:
             continue
         jpa = max(1, min(20, int(round(max(1.0, min(100.0, raw)) / 5.0))))
