@@ -628,8 +628,13 @@ class PracticeEngine:
                 recommendations.append((PracticeType.LEADERSHIP, "Develop leadership qualities"))
         return recommendations
     
-    def schedule_practice(self, player, practice_type: PracticeType, intensity: PracticeIntensity, total_sessions: int):
-        """Schedule a practice regimen for a player"""
+    def schedule_practice(self, player, practice_type: PracticeType,
+                          intensity: PracticeIntensity, total_sessions: int,
+                          per_week: int = None):
+        """Schedule a practice regimen for a player.
+
+        ``per_week``: at most this many sessions in any 7 game days (the
+        Practice Center's "sessions per week"). None: one a day."""
         try:
             history = self.get_player_history(player.id)
             
@@ -645,7 +650,10 @@ class PracticeEngine:
                 'type': practice_type,
                 'intensity': intensity,
                 'sessions_remaining': total_sessions,
-                'total_sessions': total_sessions
+                'total_sessions': total_sessions,
+                'per_week': (max(1, min(7, int(per_week)))
+                             if per_week else None),
+                'recent': [],
             }
             
             return PracticeResult(
@@ -666,16 +674,86 @@ class PracticeEngine:
         history = self.get_player_history(player.id)
         history.current_schedule = None
     
-    def process_scheduled_practices(self):
-        """Process all scheduled practices (called during game simulation)"""
-        # This would be called during time advancement in the game
-        for player_id, history in self.player_histories.items():
-            if history.current_schedule and history.current_schedule['sessions_remaining'] > 0:
-                # Find player object (this would need to be implemented based on game structure)
-                # For now, just decrement sessions
-                history.current_schedule['sessions_remaining'] -= 1
-                if history.current_schedule['sessions_remaining'] <= 0:
+    def process_scheduled_practices(self, league=None, today=None,
+                                    gate=None, stamp=None):
+        """Run one session today for every player with a schedule.
+
+        Caleb's ruling (2027-01-01): scheduled practices run each day.
+        The old body only counted sessions down and never practiced.
+
+        ``league``: finds each scheduled player and his club (NHL roster,
+        AHL roster, prospects). ``today``: the game date, so a schedule
+        runs at most once per game day. ``gate(player) -> (ok, why)`` and
+        ``stamp(player)`` are the host's one-session-per-game-day check
+        and stamp (GameManager._practice_gate / _stamp_practice), so a
+        scheduled session and a manual one can't both land on one day.
+
+        A session that can't run today (too tired, injured, already
+        practiced) is not used up; the player tries again tomorrow. A
+        schedule that has waited twice its length in days ends, so a
+        long injury can't leave one hanging for ever. Returns the number
+        of sessions run. Never raises.
+        """
+        ran = 0
+        players = {}
+        try:
+            for team in (getattr(league, "teams", None) or []):
+                for bucket in ("roster", "ahl_roster", "prospects"):
+                    for pl in (getattr(team, bucket, None) or []):
+                        players[getattr(pl, "id", None)] = (pl, team)
+        except Exception:
+            pass
+        day_key = (today.isoformat() if hasattr(today, "isoformat")
+                   else str(today or ""))[:10]
+        for player_id, history in list(self.player_histories.items()):
+            sched = getattr(history, "current_schedule", None)
+            if not sched:
+                continue
+            try:
+                if int(sched.get("sessions_remaining", 0) or 0) <= 0:
                     history.current_schedule = None
+                    continue
+                if day_key and sched.get("last_day") == day_key:
+                    continue
+                if day_key:
+                    sched["last_day"] = day_key
+                sched["days_waited"] = int(sched.get("days_waited", 0)) + 1
+                _total = int(sched.get("total_sessions", 0) or 0)
+                _pw = sched.get("per_week")
+                _span = (-(-_total // int(_pw)) * 7 if _pw else _total)
+                if sched["days_waited"] > 2 * _span + 7:
+                    history.current_schedule = None
+                    continue
+                if _pw and today is not None and hasattr(today, "toordinal"):
+                    _recent = [d for d in (sched.get("recent") or [])
+                               if 0 <= today.toordinal() - int(d) < 7]
+                    sched["recent"] = _recent
+                    if len(_recent) >= int(_pw):
+                        continue
+                hit = players.get(player_id)
+                if hit is None:
+                    continue  # traded away, released: keep it for now
+                player, team = hit
+                if gate is not None and not gate(player)[0]:
+                    continue
+                ptype, intensity = sched["type"], sched["intensity"]
+                can, _why = self.can_practice(player, ptype, intensity)
+                if not can:
+                    continue
+                self.execute_practice(player, ptype, intensity, 60, 12,
+                                      team=team)
+                if stamp is not None:
+                    stamp(player)
+                if today is not None and hasattr(today, "toordinal"):
+                    sched.setdefault("recent", []).append(today.toordinal())
+                ran += 1
+                sched["sessions_remaining"] = int(
+                    sched["sessions_remaining"]) - 1
+                if sched["sessions_remaining"] <= 0:
+                    history.current_schedule = None
+            except Exception:
+                continue
+        return ran
 
 
 class DevelopmentOverviewView(ctk.CTkFrame):
