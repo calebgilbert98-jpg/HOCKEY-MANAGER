@@ -66,6 +66,14 @@ def plan_adaptation(ai_team: Any, user_team: Any,
     (nothing's hurting them, or nothing fits their philosophy).
     """
     plan: Plan = []
+    # Only an AI club adapts. In a host-vs-client game the "AI" side is
+    # a human club, and its tactics are that GM's to set.
+    try:
+        from game_classes import is_human_managed
+        if is_human_managed(ai_team):
+            return plan
+    except Exception:
+        pass
     try:
         _tx.ensure_team_tactics(ai_team)
         _tx.ensure_team_tactics(user_team)

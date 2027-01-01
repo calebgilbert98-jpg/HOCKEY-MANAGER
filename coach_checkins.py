@@ -400,9 +400,16 @@ def maybe_arm_checkins(game_manager: Any) -> None:
                     continue
             return
         ut = getattr(game_manager, "user_team", None)
+        try:
+            from game_classes import is_human_managed as _human
+        except Exception:
+            _human = None
         for t in teams:
             try:
-                _maintain_team(t, t is ut, game_manager)
+                # A multiplayer client's club is human too: it gets the
+                # check-in to answer, never an AI resolution.
+                _is_user = t is ut or bool(_human and _human(t))
+                _maintain_team(t, _is_user, game_manager)
             except Exception:
                 continue
     except Exception:

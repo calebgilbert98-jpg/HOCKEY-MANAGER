@@ -324,6 +324,14 @@ def ai_gm_role_requests(team: Any, coach: Any,
     sheltered. Slow cadence via a per-team day counter so this is a
     monthly front-office conversation, not nightly churn."""
     rng = rng or random
+    # Never for a human club (the user or a multiplayer client): the
+    # caller in quick_sim checks only is_user_team.
+    try:
+        from game_classes import is_human_managed
+        if is_human_managed(team):
+            return 0
+    except Exception:
+        pass
     try:
         day = int(getattr(team, "_role_request_day", 0) or 0) + 1
         team._role_request_day = day
