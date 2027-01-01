@@ -54,7 +54,11 @@ Then 376: the player page's tabs and their shared helpers.
 Then 379: the fantasy draft room, the world leagues and their screen.
 Then 382: the looks (native_ui.skin), the Themes page and the ticker.
 Then 387: the sidebar and search, the matchup, the rink, line icons, heading words.
+<<<<<<< HEAD
 Then 388: fight_night, fights and payback for quick sim and Watch.
+=======
+Then 388: the rules of the leagues you can manage in besides the NHL.
+>>>>>>> origin/native-ui
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent

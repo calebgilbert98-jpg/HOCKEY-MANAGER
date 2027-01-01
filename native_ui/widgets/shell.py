@@ -8,10 +8,10 @@ out.
 import re
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, QSettings, Qt
-from PySide6.QtGui import QFont, QPainter
-from PySide6.QtWidgets import (QFrame, QLabel, QLineEdit, QListWidget, QSizePolicy,
+from PySide6.QtGui import QFont, QFontMetrics, QPainter
+from PySide6.QtWidgets import (QBoxLayout, QFrame, QLabel, QLineEdit, QListWidget, QSizePolicy,
                                QListWidgetItem, QPushButton, QScrollArea,
-                               QToolButton, QVBoxLayout, QWidget)
+                               QSpacerItem, QToolButton, QVBoxLayout, QWidget)
 
 from native_ui import icons, skin
 from native_ui.theme import TOKENS
@@ -55,6 +55,11 @@ class RailButton:
                           else TOKENS["text_soft"])
         mark = skin.QColor(TOKENS["accent"]) if on else ink
         slim = self.rail.slim
+        if self.rail.place == "top":
+            self._paint_tab(painter, box.adjusted(-6, 0, 6, 0), ink, mark,
+                            on)
+            painter.end()
+            return
         x = box.center().x() - 9 if slim else box.left() + 10
         icons.draw(painter, _ICONS.get(self.rail_name, "menu"),
                    QRectF(x, box.center().y() - 9, 18, 18), mark)
@@ -93,6 +98,57 @@ class RailButton:
         painter.end()
 
 
+    def _tab_font(self, on=True):
+        font = QFont(self.font())
+        font.setPixelSize(13)
+        font.setLetterSpacing(QFont.AbsoluteSpacing, 0)
+        font.setWeight(QFont.DemiBold if on else QFont.Medium)
+        return font
+
+    def tab_width(self, icons_too):
+        """Room this button wants in a menu along the top."""
+        count = re.findall(r"\d+", self.text())
+        return (QFontMetrics(self._tab_font()).horizontalAdvance(
+            self.rail_name) + 22 + (22 if icons_too else 0)
+            + (26 if count else 0)
+            + (14 if self.rail_open is not None else 0))
+
+    def _paint_tab(self, painter, box, ink, mark, on):
+        """A name in the menu along the top, underlined when it is open."""
+        x = box.left() + 9
+        if self.rail.tab_icons:
+            icons.draw(painter, _ICONS.get(self.rail_name, "menu"),
+                       QRectF(x, box.center().y() - 8, 16, 16), mark)
+            x += 22
+        font = self._tab_font(on)
+        painter.setFont(font)
+        painter.setPen(ink)
+        text = QRectF(x, box.top(), box.right() - x, box.height())
+        painter.drawText(text, Qt.AlignVCenter | Qt.AlignLeft,
+                         self.rail_name)
+        end = x + painter.fontMetrics().horizontalAdvance(self.rail_name)
+        count = (re.findall(r"\d+", self.text()) or [""])[0]
+        if count:
+            font.setPixelSize(11)
+            painter.setFont(font)
+            pill = QRectF(end + 6, box.center().y() - 8, 20, 16)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(skin.plain(TOKENS["danger2"]))
+            painter.drawRoundedRect(pill, 8, 8)
+            painter.setPen(skin.plain("#ffffff"))
+            painter.drawText(pill, Qt.AlignCenter,
+                             count if len(count) < 3 else "99")
+        elif self.rail_open is not None:
+            icons.draw(painter, "down",
+                       QRectF(end + 4, box.center().y() - 5, 11, 11),
+                       skin.QColor(TOKENS["faint"]))
+        if on:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(mark)
+            painter.drawRect(QRectF(box.left() + 9, box.bottom() - 2,
+                                    box.width() - 18, 2.5))
+
+
 class NavPush(RailButton, QPushButton):
     pass
 
@@ -111,11 +167,17 @@ class SideBar(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, True)
         self._main, self._bar = main_window, topbar
         self.slim = False
+        self.place = "left"     # or "right", or "top"
+        self.tab_icons = True
         self._open = None
         self._links = {}
         self._screen = None
         self.setStyleSheet(
             "QWidget#sidebar { background: %s; border-right: 1px solid %s; }"
+            "QWidget#sidebar[place=\"right\"] { border-right: none;"
+            " border-left: 1px solid %s; }"
+            "QWidget#sidebar[place=\"top\"] { border-right: none;"
+            " border-bottom: 1px solid %s; }"
             "QPushButton#rail-link { background: transparent; border: none;"
             " border-radius: 6px; color: %s; font-size: 12.5px;"
             " text-align: left; padding: 4px 8px 4px 40px;"
@@ -125,7 +187,7 @@ class SideBar(QWidget):
             "QPushButton#rail-link:checked { color: %s;"
             " font-weight: 600; background: %s; }"
             "QPushButton#rail-link:focus { border: 1px solid %s; }"
-            % (TOKENS["panel"], TOKENS["border"], TOKENS["muted"],
+            % (TOKENS["panel"], *[TOKENS["border"]] * 3, TOKENS["muted"],
                TOKENS["text_strong"], TOKENS["panel_alt"], TOKENS["faint"],
                TOKENS["text_strong"], TOKENS["panel_alt"],
                TOKENS["accent_light"]))
@@ -136,7 +198,8 @@ class SideBar(QWidget):
         topbar.home_btn.setObjectName("home-btn")
         topbar.home_btn.setAccessibleName("Home (hub)")
         self._adopt(topbar.inbox_btn, "Inbox", outer)
-        outer.addSpacing(10)
+        self._gaps = [QSpacerItem(0, 10), QSpacerItem(0, 6)]
+        outer.addItem(self._gaps[0])
         self._area = QScrollArea()
         self._area.setObjectName("rail-area")
         self._area.setWidgetResizable(True)
@@ -168,7 +231,7 @@ class SideBar(QWidget):
         rows.addStretch()
         self._area.setWidget(inner)
         outer.addWidget(self._area, 1)
-        outer.addSpacing(6)
+        outer.addItem(self._gaps[1])
         self._adopt(topbar.save_btn, "Save", outer)
         self._adopt(topbar.game_btn, "Game", outer)
         self.fold_btn = NavPush("")
@@ -191,8 +254,54 @@ class SideBar(QWidget):
     def _stored():
         return QSettings("Puck Dynasty", "Sidebar")
 
+    def _buttons(self):
+        bar = self._bar
+        return [bar.home_btn, bar.inbox_btn, *bar._nav_buttons.values(),
+                bar.save_btn, bar.game_btn]
+
+    def set_place(self, place):
+        """Down the left or right side, or along the top."""
+        self.place = place
+        top = place == "top"
+        self.setProperty("place", place)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        way = QBoxLayout.LeftToRight if top else QBoxLayout.TopToBottom
+        rows = self._area.widget().layout()
+        self.layout().setDirection(way)
+        rows.setDirection(way)
+        self.layout().setContentsMargins(
+            *((8, 1, 8, 1) if top else (0, 10, 0, 10)))
+        self.fold_btn.setVisible(not top)
+        self._area.setVerticalScrollBarPolicy(
+            Qt.ScrollBarAlwaysOff if top else Qt.ScrollBarAsNeeded)
+        if not top:
+            self.setMinimumHeight(0)
+            self.setMaximumHeight(16777215)
+            self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Expanding)
+            for button in self._buttons():
+                button.setMinimumWidth(0)
+                button.setMaximumWidth(16777215)
+                button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+
+    def _fit_top(self, window_width):
+        self.setMinimumWidth(0)
+        self.setMaximumWidth(16777215)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFixedHeight(40)
+        buttons = self._buttons()
+        self.tab_icons = sum(
+            b.tab_width(True) + 2 for b in buttons) + 24 < window_width
+        for button in buttons:
+            button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            button.setFixedWidth(button.tab_width(self.tab_icons))
+
     def fit(self, window_width):
         """Names or icons only: the player's choice, else what fits."""
+        if self.place == "top":
+            self.set_slim(False)
+            self._fit_top(window_width)
+            return
         chosen = str(self._stored().value("folded", "") or "")
         self.set_slim(chosen == "yes" if chosen else window_width < ROOMY)
 
@@ -203,9 +312,11 @@ class SideBar(QWidget):
     def set_slim(self, slim):
         """Icons only, for narrow windows: a section opens its menu."""
         self.slim = bool(slim)
-        self.setFixedWidth(SLIM if slim else WIDE)
+        top = self.place == "top"
+        if not top:
+            self.setFixedWidth(SLIM if slim else WIDE)
         for button in self._bar._nav_buttons.values():
-            button.setPopupMode(QToolButton.InstantPopup if slim
+            button.setPopupMode(QToolButton.InstantPopup if slim or top
                                 else QToolButton.DelayedPopup)
         self._show_lists()
         self.fold_btn.rail_name = "Expand" if slim else "Collapse"
@@ -254,7 +365,8 @@ class SideBar(QWidget):
 
     def _show_lists(self):
         for section, pages in self._lists.items():
-            on = section == self._open and not self.slim
+            on = (section == self._open and not self.slim
+                  and self.place != "top")
             if on:
                 self._fill(section)
             pages.setVisible(on)

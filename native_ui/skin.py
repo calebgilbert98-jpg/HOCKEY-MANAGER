@@ -97,7 +97,21 @@ OPTIONS = {
                                 ("typewriter", "Typewriter"))),
     "motion": ("Movement", (("normal", "Normal"), ("slow", "Slow"),
                             ("off", "Off"))),
+    "menu": ("Menu", (("left", "On the left"), ("right", "On the right"),
+                      ("top", "Along the top"))),
+    "home": ("Home layout", (("matchup", "Next game"), ("office", "Desk"),
+                             ("scores", "Scoreboard"),
+                             ("stories", "Front page"),
+                             ("numbers", "Numbers"), ("simple", "Simple"))),
+    "boxes": ("Boxes", (("filled", "Filled"), ("outlined", "Outlined"),
+                        ("raised", "Raised"), ("open", "None"))),
+    "headings": ("Headings", (("plain", "Plain"), ("ruled", "Underlined"),
+                              ("marked", "Marked"), ("block", "Solid bar"))),
+    "tables": ("Tables", (("quiet", "Quiet"), ("plain", "Plain"),
+                          ("striped", "Striped"), ("lined", "Lined"))),
 }
+# The menu belongs to the whole window, the Home layout to Home.
+APP_ONLY = ("menu",)
 _TEXT_SCALE = {"small": 0.92, "normal": 1.0, "large": 1.12, "largest": 1.25}
 _CORNERS = {"square": 0.0, "soft": 1.0, "round": 1.7}
 _SPACING = {"tight": 0.7, "normal": 1.0, "roomy": 1.3}
@@ -112,34 +126,52 @@ _FAMILY = {
 def _look(palette, **choices):
     return {"palette": palette, "accent": "theme", "text": "normal",
             "corners": "soft", "spacing": "normal", "badges": "quiet",
-            "lettering": "clean", "motion": "normal", **choices}
+            "lettering": "clean", "motion": "normal", "menu": "left",
+            "home": "matchup", "boxes": "filled", "headings": "plain",
+            "tables": "quiet", **choices}
 
 
 # key -> (name, one line about it, look)
 THEMES = {
     "rink": ("Rink Night", "The house look: calm graphite, one accent.",
              _look("rink")),
-    "navy": ("Dynasty Navy", "The original: navy, bold and full of colour.",
-             _look("navy", badges="colour", lettering="heavy")),
+    "navy": ("Dynasty Navy", "The original: navy, bold, with a launch pad "
+             "of pages on Home.",
+             _look("navy", badges="colour", lettering="heavy",
+                   home="office")),
     "club": ("Club Colours", "Graphite, lit by your club's own colour.",
-             _look("rink", accent="club")),
-    "ice": ("Fresh Ice", "Bright and clean, for playing in daylight.",
-            _look("ice")),
-    "broadcast": ("Broadcast", "Studio black, square edges, narrow type.",
+             _look("rink", accent="club", headings="marked",
+                   boxes="raised")),
+    "ice": ("Fresh Ice", "Bright and clean, for playing in daylight. "
+            "The menu runs along the top.",
+            _look("ice", menu="top", boxes="outlined", tables="plain")),
+    "broadcast": ("Broadcast", "A TV scoreboard: studio black, solid bars, "
+                  "scores from around the league.",
                   _look("broadcast", accent="club", corners="square",
-                        lettering="narrow")),
-    "programme": ("Game Programme", "Cream paper and ink from the old barn.",
-                  _look("programme", corners="square", lettering="print")),
-    "film": ("Film Room", "Neutral charcoal and amber, packed tight.",
-             _look("film", spacing="tight", corners="square")),
+                        lettering="narrow", menu="top", home="scores",
+                        headings="block", tables="striped")),
+    "programme": ("Game Programme", "A printed programme: cream paper, ruled "
+                  "columns, headlines first.",
+                  _look("programme", corners="square", lettering="print",
+                        menu="top", home="stories", boxes="open",
+                        headings="ruled", tables="lined")),
+    "film": ("Film Room", "For numbers people: charcoal and amber, packed "
+             "tight, team stats on Home.",
+             _look("film", spacing="tight", corners="square", home="numbers",
+                   boxes="outlined", headings="ruled", tables="lined")),
     "retro": ("Nineties", "Purple, teal and round corners. All of it.",
               _look("retro", corners="round", badges="colour",
-                    lettering="heavy")),
-    "blackout": ("Blackout", "True black, for late nights and OLED screens.",
-                 _look("blackout", motion="slow")),
-    "contrast": ("High Contrast", "Large text and the strongest contrast.",
+                    lettering="heavy", menu="right", home="office",
+                    boxes="raised", headings="block", tables="striped")),
+    "blackout": ("Blackout", "True black and hardly a box, for late nights "
+                 "and OLED screens.",
+                 _look("blackout", motion="slow", boxes="open",
+                       tables="plain")),
+    "contrast": ("High Contrast", "Large text, strong lines, and a Home "
+                 "with only what matters.",
                  _look("contrast", text="large", motion="off",
-                       lettering="heavy")),
+                       lettering="heavy", home="simple", boxes="outlined",
+                       headings="marked", tables="lined")),
 }
 DEFAULT = "rink"
 
@@ -148,6 +180,12 @@ def clean(look):
     """A whole, valid look from whatever was stored."""
     out = dict(THEMES[DEFAULT][2])
     if isinstance(look, dict):
+        if "menu" not in look:
+            # Kept before themes had layouts: a ready-made one is still
+            # that theme; one made by hand stays as it was.
+            out.update(next((t for _n, _a, t in THEMES.values() if all(
+                look.get(k) == t[k] for k in OPTIONS if k in look)
+                and "palette" in look), {}))
         for key, (_label, choices) in OPTIONS.items():
             if look.get(key) in dict(choices):
                 out[key] = look[key]
@@ -417,7 +455,7 @@ def _colour(hex_colour, key, ink=False):
 
 _HEX = re.compile(r"#[0-9a-fA-F]{6}\b")
 _COMMENT = re.compile(r"/\*.*?\*/", re.S)
-_BLOCK = re.compile(r"\{([^{}]*)\}")
+_BLOCK = re.compile(r"([^{}]*)\{([^{}]*)\}")
 _RGBA = re.compile(r"rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,")
 _PX = re.compile(r"(\d+(?:\.\d+)?)px")
 _WEIGHT = {"900": "700", "800": "700", "700": "600", "bold": "600"}
@@ -505,6 +543,62 @@ _EDGE = re.compile(
 _CLUB = re.compile(r"people|#draft-|#line-unit|#rail-row")
 
 
+# What a look does to whole parts of a page, whatever page it is.
+_BOX = re.compile(r"(?:#(?:hub-)?panel|#tile|#hub-strip-cell)\s*$")
+_HEAD = re.compile(r"(?:#panel-title|#hub-panel-head)\s*$")
+_TABLE = re.compile(r"QTableWidget\s*$")
+_BACK = re.compile(r"(background(?:-color)?:)\s*([^;]+);")
+
+
+def _parts(selector, body, key):
+    """More declarations for a box, a heading or a table."""
+    look, tones = dict(zip(OPTIONS, key)), _tones(key)
+    selector = selector.strip()
+    back = _BACK.search(body)
+    back = back.group(2).strip().lower() if back else ""
+    if _BOX.search(selector):
+        boxes = look["boxes"]
+        edge = tones["border_strong"]
+        inset = " padding-left: 8px;" if selector.endswith("#tile") else ""
+        if boxes == "outlined":
+            return f" border: 1px solid {edge};{inset}"
+        if boxes == "raised":
+            return (f"{inset} border: 1px solid {tones['border']};"
+                    f" border-bottom: 3px solid {edge};")
+        if boxes == "open":
+            rule = "none" if selector.endswith("-cell") else (
+                f"1px solid {edge}")
+            # A box painted by hand keeps its paint.
+            bare = back in ("", tones["panel"].lower(),
+                            tones["panel_alt"].lower())
+            return (" border: none; border-radius: 0px;"
+                    f" border-top: {rule};"
+                    + (" background: transparent;" if bare else ""))
+    elif _HEAD.search(selector):
+        painted = back not in ("", "transparent")
+        headings = look["headings"]
+        if headings == "ruled":
+            return f" border-bottom: 2px solid {tones['accent']};"
+        if headings == "marked":
+            return (f" border-left: 4px solid {tones['accent']};"
+                    " padding-left: 9px;")
+        if headings == "block" and not painted:
+            return (f" background: {tones['accent_dark']};"
+                    f" color: {best_text_on(tones['accent_dark'])};"
+                    " padding: %s 10px;" % (
+                        "5px" if "hub" in selector else "0px"))
+    elif _TABLE.search(selector):
+        row = {"plain": tones["panel"],
+               "lined": tones["panel"],
+               "striped": tones["surface"]}.get(look["tables"])
+        if row:
+            return f" alternate-background-color: {row};"
+    elif selector.endswith("QTableWidget::item") \
+            and look["tables"] == "lined":
+        return f" border-bottom: 1px solid {tones['border']};"
+    return ""
+
+
 def _plain_edges(text):
     def keep_signals(m):
         if _CLUB.search(m.group(0)):
@@ -523,8 +617,14 @@ def _sheet(text, key):
         text = _plain_edges(text)
     if "{" not in text:
         return _declarations(text, key)
-    return _BLOCK.sub(
-        lambda m: "{" + _declarations(m.group(1), key) + "}", text)
+
+
+    def block(m):
+        body = _declarations(m.group(2), key)
+        more = _parts(m.group(1), body, key)
+        return "%s{%s%s}" % (m.group(1), body.rstrip().rstrip(";")
+                             + ";" if more else body, more)
+    return _BLOCK.sub(block, text)
 
 
 def sheet(text, look=None):
@@ -583,6 +683,13 @@ def badge(bg, fg, neutral=False, look=None):
             break
         ink = mix(ink, toward, 0.12)
     return ground, ink
+
+
+def on_button():
+    """What to write in on the look's own button colour."""
+    button = tone("accent_dark")
+    return ("#ffffff" if contrast_ratio("#ffffff", button) >= 3.5
+            else best_text_on(button))
 
 
 def drawn(colour):

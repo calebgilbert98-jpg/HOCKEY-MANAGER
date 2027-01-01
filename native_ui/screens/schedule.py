@@ -533,6 +533,8 @@ def _run_missed_sim(gm, gdate, home_team, away_team, preseason=False):
     sim = GameSim(home_team, away_team, preseason=bool(preseason),
                   rivalries=getattr(getattr(gm, "league", None),
                                     "rivalries", None))
+    if hasattr(gm, "_pick_goalies"):
+        gm._pick_goalies(sim)
     winner, loser, scores, events, notable = sim.run()
     home_score = int(scores[0] or 0)
     away_score = int(scores[1] or 0)

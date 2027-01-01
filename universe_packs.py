@@ -844,9 +844,10 @@ def fictional_prospect_leagues(seed_text, leagues):
             short = word[:n].upper() + suffix
             n += 1
         shorts.add(short)
-        nicknames = rng.sample(_NICKNAMES, len(spec["clubs"]))
+        members = [c for c in spec["clubs"] if not c.get("joined")]
+        nicknames = rng.sample(_NICKNAMES, len(members))
         clubs = {}
-        for club, nickname in zip(spec["clubs"], nicknames):
+        for club, nickname in zip(members, nicknames):
             city = places.pop()
             clubs[club["id"]] = {"city": city, "name": nickname,
                                  "full": "%s %s" % (city, nickname)}
@@ -855,6 +856,17 @@ def fictional_prospect_leagues(seed_text, leagues):
             "trophy": "%s %s" % (trophy_places.pop(),
                                  rng.choice(_TROPHY_KIND)),
             "clubs": clubs}
+    # Clubs a league gained later draw last, for the same reason.
+    for code in sorted(leagues):
+        clubs = out[code]["clubs"]
+        taken = {c["name"] for c in clubs.values()}
+        spare = [n for n in _NICKNAMES if n not in taken]
+        rng.shuffle(spare)
+        for club in leagues[code]["clubs"]:
+            if club["id"] not in clubs:
+                city, nickname = places.pop(), spare.pop()
+                clubs[club["id"]] = {"city": city, "name": nickname,
+                                     "full": "%s %s" % (city, nickname)}
     return out
 
 

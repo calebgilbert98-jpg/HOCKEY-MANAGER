@@ -5,6 +5,15 @@ America/Halifax time.
 
 ## [Unreleased]
 
+## [0.26.117] - 2027-01-01
+- Fantasy draft: a computer-run club could now and then finish under the salary floor when nobody well paid was left to sign. It now makes an even swap with a club that can spare the payroll.
+- KHL and ECHL careers: their games are now played. Before this only NHL and AHL games ever were, so a club there stayed at 0-0 all season. Both leagues have their real clubs, season length, players from the right countries, squads of up to 28 and no salary cap, and the Standings page shows your own league. Playoffs and the summer are still NHL only.
+- The background leagues have their full club lists: 20 clubs in the OHL, 23 in the WHL, 18 in the QMJHL, 62 NCAA programs, 30 in the ECHL, 36 in the NAHL, 22 in the KHL and 17 in Liiga, with real names in place of stand-ins. The CHL, NCAA, KHL and ECHL send 16 clubs to the playoffs. In a career already under way, new clubs join at the start of the next season.
+- Goalies get nights off. Coaches rest a starter more the longer his run, and lean on a good backup more than a weak one: about 64 starts of 82. Starters used to play nearly every game. If you set your own lines, your first goalie still starts every night.
+- Themes now differ in layout as well as colour. Each picks where the menu goes (left, right or along the top), what leads on Home, and how boxes, headings and tables are drawn. Broadcast opens on scores from around the league, Game Programme on the headlines, Film Room on team numbers. Rink Night is unchanged, and each choice can be mixed into a theme of your own.
+- A Home you have arranged yourself stays as you made it in every theme. Themes has a button to take the theme's own layout instead.
+- High Contrast: the Continue button's words are black on yellow; they were white.
+
 ## [0.26.116] - 2027-01-01
 - Multiplayer: friends pick for their own clubs in the fantasy draft, in the full draft room on their own computer. They get a clock (the room's timer, or 60 seconds) and their own private queue. When time runs out the top of their queue goes, then the Assistant GM's choice. The host still enters the pick of a friend who is offline, and can't undo a friend's pick.
 - Multiplayer: starting a league with a fantasy draft now sends friends into the game first. They used to stay in the lobby without the league until the draft was over.

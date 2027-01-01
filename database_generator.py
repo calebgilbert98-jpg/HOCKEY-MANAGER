@@ -12,6 +12,7 @@ from game_classes import (Player, Team, League, PlayerPosition, Contract, debug_
                                 staff_salary_for, ensure_gm_outrates_agm,
                                 clamp_staff_experience)
 from dataclasses import dataclass
+import managed_leagues
 import mesh_system
 import name_safety
 from draft_generator import FIRST_NAMES, LAST_NAMES
@@ -606,6 +607,8 @@ class DatabaseGenerator:
         self._club_names = set(NHL_TEAMS) | set(AHL_TEAMS)
         self.season_year = 2026
         
+    _nations_of = ""     # the league whose players are being made
+
     def generate_comprehensive_database(self, progress_callback=None) -> League:
         """Generate a complete hockey database based on configuration"""
         
@@ -2009,6 +2012,9 @@ class DatabaseGenerator:
             team_names = NHL_TEAMS[:league_info["teams"]]
         elif league_name == "American Hockey League":
             team_names = AHL_TEAMS[:league_info["teams"]]
+        elif managed_leagues.is_managed(league_name):
+            cities = dict(managed_leagues.clubs(league_name))
+            team_names = list(cities)
         else:
             # Generate generic teams for other leagues
             if country == "North America":
@@ -2043,7 +2049,8 @@ class DatabaseGenerator:
         
         # Create Team objects
         for team_name in team_names:
-            city = club_city(team_name)
+            city = cities[team_name] if managed_leagues.is_managed(
+                league_name) else club_city(team_name)
             
             # Get division and conference for NHL teams
             if league_name == "National Hockey League" and team_name in NHL_TEAM_INFO:
@@ -2057,6 +2064,8 @@ class DatabaseGenerator:
             team = Team(team_name=team_name, city=city, division=division, conference=conference)
             team.league_name = league_info["name"]
             team.league_level = league_info["level"]
+            if managed_leagues.is_managed(league_name):
+                team.salary_cap = managed_leagues.NO_CAP
             teams.append(team)
         
         return teams
@@ -2290,8 +2299,14 @@ class DatabaseGenerator:
             # Non-NHL clubs carry a dressable slate only.
             _league = getattr(team, "league_name", "")
             _cap = 23 if _league == "American Hockey League" else 30
+            if managed_leagues.is_managed(_league):
+                _cap = 25
+                quality_modifier = \
+                    managed_leagues.RULES[_league]["talent"] / 59.0
+                self._nations_of = _league
             all_players = self._generate_players_by_position(
                 min(actual_target, _cap), quality_modifier, team)
+            self._nations_of = ""
             for player in all_players:
                 team.add_player(player, "roster", force=True)
                 players.append(player)
@@ -3004,6 +3019,8 @@ class DatabaseGenerator:
 
     def _get_weighted_nationality(self) -> str:
         """Get nationality with international factor applied"""
+        if self._nations_of:
+            return managed_leagues.nationality(self._nations_of)
         
         # Adjust distribution based on international factor
         # NHL-shaped nationality mix (beta11 lane C: Canada was

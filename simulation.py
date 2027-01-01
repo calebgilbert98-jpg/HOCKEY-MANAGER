@@ -1156,6 +1156,7 @@ class GameSim:
         self.notable_events = []
         self.event_log = []  # Structured event dicts (GOAL_ADVANCED, SAVE_ADVANCED, ...)
         self.pbp_listeners = []
+        self.starters = {}      # team name -> tonight's goalie
         # Parity engine: per-game multiplier cache (computed once, lazily).
         # Set in _parity_factor(); None until the first shot of the game.
         self._parity_mult = None
@@ -3005,6 +3006,8 @@ class GameSim:
                 # Only count F and D slots (skip PP/PK nested or other keys)
                 if key.startswith('F') or key.startswith('D'):
                     dressed.append(p)
+            # A backup who started need not be written in the lineup.
+            dressed += [p for p in team.roster if p.id in goalie_played_ids]
             # Deduplicate (a player could theoretically appear twice)
             seen = set()
             dressed_unique = []
@@ -11252,8 +11255,12 @@ class GameSim:
             self.notable_events.append({'player': goalie, 'event': 'earns a shutout'})
 
     def _selected_goalie(self, team):
-        """The goalie selected in the lineup (G1), falling back to the best
-        goalie on the roster. Single authority for who is in net."""
+        """Who is in net: the goalie the coach picked for tonight
+        (`starters`, set by the career), else the lineup's G1, else the
+        best goalie on the roster. Single authority."""
+        tonight = self.starters.get(team.team_name)
+        if tonight is not None:
+            return tonight
         return self._lineup_player(team, 'G1') or team.get_starting_goalie()
 
     def _ensure_default_lineup(self, team):

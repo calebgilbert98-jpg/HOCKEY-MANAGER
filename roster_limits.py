@@ -166,6 +166,14 @@ def _all_players(team):
         return []
 
 
+def active_max(team) -> int:
+    """How many a club may carry: 23 in the NHL, more where the league
+    has no farm system."""
+    from managed_leagues import SQUAD_MAX, is_managed
+    return SQUAD_MAX if is_managed(getattr(team, "league_name", "")) \
+        else ACTIVE_ROSTER_MAX
+
+
 def active_roster_count(team) -> int:
     """NHL 23-man count: active contracts on the NHL roster, emergency
     fillers exempt (NHL emergency-recall exemption). Players currently on
@@ -599,8 +607,8 @@ def roster_limit_blockers(app):
             return blockers
         n = active_roster_count(team)
         if camp_rosters_open(_current_date(app)):
-            n = min(n, ACTIVE_ROSTER_MAX)
-        if n > ACTIVE_ROSTER_MAX:
+            n = min(n, active_max(team))
+        if n > active_max(team):
             # Host ruling exemption (host_rulings.py): stands down
             # only on an explicit unexpired host decision.
             try:
@@ -609,10 +617,10 @@ def roster_limit_blockers(app):
                         getattr(app, "league", None),
                         getattr(team, "team_name", ""), "roster",
                         _current_date(app)):
-                    n = ACTIVE_ROSTER_MAX
+                    n = active_max(team)
             except Exception:
                 pass
-        if n > ACTIVE_ROSTER_MAX:
+        if n > active_max(team):
             # Eastside-style quick fixes: IR-eligible injured players can
             # be stashed in one click; the rest need manual demotion.
             _ir_cands = ir_quick_fix_candidates(team)
@@ -639,7 +647,7 @@ def roster_limit_blockers(app):
                 """Auto-resolve: demote waiver-safe players to get to 23."""
                 try:
                     from auto_resolve import auto_fix_roster_limit
-                    over_by = _n - ACTIVE_ROSTER_MAX
+                    over_by = _n - active_max(team)
                     demoted, err = auto_fix_roster_limit(_t, over_by)
                     # S1-1: apply the partial demotion even when err is
                     # set -- discarding it left the blocker untouched.
@@ -668,7 +676,7 @@ def roster_limit_blockers(app):
                 'id': 'roster_limit_23',
                 'title': 'Active roster over the 23-man limit',
                 'detail': (f"{n} players on the active roster -- the NHL "
-                           f"limit is {ACTIVE_ROSTER_MAX} (emergency fill-ins "
+                           f"limit is {active_max(team)} (emergency fill-ins "
                            f"don't count).{_ir_bit} Demote or waive players "
                            f"before advancing."),
                 'action': ('Open Roster', getattr(app, 'open_roster_window',
@@ -1246,9 +1254,9 @@ def recall_best_available(team, need_skaters=0, need_goalies=0, rng=None):
 def _slots_free(team) -> int:
     """Open spots under the 23-man active limit (fillers/IR exempt)."""
     try:
-        return max(0, ACTIVE_ROSTER_MAX - active_roster_count(team))
+        return max(0, active_max(team) - active_roster_count(team))
     except Exception:
-        return ACTIVE_ROSTER_MAX
+        return active_max(team)
 
 
 def _surplus_demotion_candidates(team, need_skaters=0, need_goalies=0):
@@ -2766,7 +2774,7 @@ def promote_best_available(team, league=None, max_swaps=4, margin=3.0):
                 mates = sorted((q for q in demotable
                                 if _pos_group(q) == grp),
                                key=_overall)
-                open_spot = active_roster_count(team) < ACTIVE_ROSTER_MAX
+                open_spot = active_roster_count(team) < active_max(team)
                 recall_cost = (_player_nhl_salary(cand)
                                - _buried_charge(cand))
                 if open_spot and (not mates
@@ -2919,13 +2927,13 @@ def ai_roster_compliance(team, league=None, rng=None, allow_human=False,
         # room -- the v92 rollover shape (IR pileup + short club ->
         # dressable demoted -> fillers summoned for real players).
         camp = camp_rosters_open(getattr(league, "current_date", None))
-        if active_roster_count(team) > ACTIVE_ROSTER_MAX and not camp:
+        if active_roster_count(team) > active_max(team) and not camp:
             try:
                 apply_ir_quick_fix(team)
             except Exception:
                 pass
         # Over 23: paper down the worst demotable players first.
-        while (active_roster_count(team) > ACTIVE_ROSTER_MAX
+        while (active_roster_count(team) > active_max(team)
                and not camp):
             cands = [p for p in roster
                      if has_active_contract(p)
@@ -3125,7 +3133,7 @@ def restore_dressed_lineup(team) -> dict:
             return done
         sk_need, go_need = lineup_shortfall(team)
         try:
-            room = max(0, ACTIVE_ROSTER_MAX - active_roster_count(team))
+            room = max(0, active_max(team) - active_roster_count(team))
         except Exception:
             # Fail closed: if the 23-man count is unavailable, recall
             # nothing and let the count-exempt fillers cover the shortfall.
@@ -3252,3 +3260,42 @@ def ai_crease_maintenance(team, league=None):
         return added
     except Exception:
         return added
+
+
+def trade_up_to_floor(draft, team, floor, cap, human) -> bool:
+    """Fantasy draft, nobody left to sign: swap with clubs that can spare the payroll.
+
+    Same position group both ways, neither a person's club nor one the
+    swap would put under the floor; of the swaps that do it, the one
+    closest in ability."""
+    def payroll(club):
+        return sum(draft._aav(p) for p in club.roster)
+    for _ in range(23):
+        need = floor - payroll(team)
+        if need <= 0:
+            return True
+        swaps = []
+        for other in draft.teams:
+            if other is team or human(other):
+                continue
+            spare = payroll(other) - floor
+            for theirs in other.roster:
+                for ours in team.roster:
+                    gain = draft._aav(theirs) - draft._aav(ours)
+                    if 0 < gain <= min(spare, need + cap - floor) and \
+                            draft._pos_group(theirs) == \
+                            draft._pos_group(ours):
+                        gap = abs(draft._overall(theirs)
+                                  - draft._overall(ours))
+                        # One that is enough, else the biggest step.
+                        swaps.append(((gain < need,
+                                       gap if gain >= need else -gain),
+                                      len(swaps), other, theirs, ours))
+        if not swaps:
+            return False
+        _key, _n, other, theirs, ours = min(swaps, key=lambda s: s[:2])
+        other.roster[other.roster.index(theirs)] = ours
+        team.roster[team.roster.index(ours)] = theirs
+        theirs.team_name, ours.team_name = (team.team_name,
+                                            other.team_name)
+    return payroll(team) >= floor

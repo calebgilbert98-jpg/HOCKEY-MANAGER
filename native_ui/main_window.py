@@ -264,6 +264,58 @@ HUB_DEFAULT_VISIBLE = {
 }
 # Joins them when the window has room (HubPage._spare_panels).
 HUB_SECOND_ROW = ("form", "inj", "prosp", "mile")
+# How a theme lays Home out until the player arranges it: what shows, in
+# order, what joins in a tall window, and which widgets are wide.
+HUB_LAYOUTS = {
+    "matchup": {**HUB_DEFAULT_VISIBLE, "spare": HUB_SECOND_ROW},
+    "office": {
+        "tiles": ("roster", "lines", "tactics", "trades"),
+        "strip": ("record", "points", "streak", "cap"),
+        "panels": ("next", "inbox", "stand"),
+        "wide": {"inbox": 2},
+        "spare": ("lead", "inj", "trade_watch", "key_dates")},
+    "scores": {
+        "tiles": (),
+        "strip": ("record", "points", "gf", "ga", "pp", "pk"),
+        "panels": ("around_league", "next", "stand"),
+        "wide": {"around_league": 2},
+        "spare": ("league_leaders", "playoff_race", "lead", "form")},
+    "stories": {
+        "tiles": (),
+        "strip": ("record", "points", "streak"),
+        "panels": ("headlines", "next", "stand"),
+        "wide": {"headlines": 2},
+        "spare": ("mile", "lead", "around_league", "prosp")},
+    "numbers": {
+        "tiles": (),
+        "strip": ("record", "points", "gf", "ga", "pp", "pk", "streak",
+                  "cap"),
+        "panels": ("line_performance", "special_teams", "goalie_tandem",
+                   "stand"),
+        "spare": ("next", "lead", "league_leaders", "form")},
+    "simple": {
+        "tiles": (),
+        "strip": ("record", "points", "streak"),
+        "panels": ("next", "stand", "inbox"),
+        "wide": {"inbox": 2},
+        "spare": ()},
+}
+
+
+def _hub_arrangement(name):
+    """(visible, order, sizes) of one of HUB_LAYOUTS."""
+    plan = HUB_LAYOUTS.get(name) or HUB_LAYOUTS["matchup"]
+    visible, order, sizes = {}, {}, {}
+    for group, defs in HUB_WIDGET_GROUPS.items():
+        visible[group] = set(plan[group])
+        first = plan[group] + (plan["spare"] if group == "panels" else ())
+        if name == "matchup":
+            first = ()          # the catalogue's own order
+        order[group] = [*first, *(k for k, _l in defs if k not in first)]
+        sizes[group] = (dict(plan.get("wide", {}))
+                        if group == "panels" else {})
+    return visible, order, sizes
+
 # Phase 2 panel catalogue: key -> (Customize category, header,
 # click screen, description).  Builders live in hub_widgets_data.
 HUB_EXTRA_PANELS = {
@@ -752,7 +804,7 @@ class TopBar(QWidget):
         for btn in (self.back_btn, self.fwd_btn, self.shortcuts_btn):
             btn.setIcon(icons.icon(btn._glyph, skin.QColor(TOKENS["muted"])))
         self.continue_btn.setIcon(
-            icons.icon("play", skin.plain("#ffffff"), 14))
+            icons.icon("play", skin.plain(skin.on_button()), 14))
 
     def refresh_context(self):
         """Record and date, always current, on every page."""
@@ -1106,6 +1158,8 @@ class HubPage(QWidget):
         self._hero_fg = "#ffffff"
         self._hub_visible, self._hub_order = self._load_widget_prefs()
         self._hub_sizes = self._load_widget_sizes()
+        self._hub_own = self._load_own_layout()
+        self._hub_given = copy.deepcopy(self._arranged())
         self._hub_edit = False
         self._hub_drag = None
         # Hub colour autonomy (Phase 1): theme + per-widget paint
@@ -1782,8 +1836,8 @@ class HubPage(QWidget):
         if self._follows_app():
             bar = ov.get("header")
             panel._head.setStyleSheet(
-                "font-size: 14px; font-weight: 800;"
-                " color: %s; background: %s; padding: 9px 14px 5px 14px;"
+                "#hub-panel-head { font-size: 14px; font-weight: 800;"
+                " color: %s; background: %s; padding: 9px 14px 5px 14px; }"
                 % (skin.drawn(_hub_theme.best_text_on(bar)) if bar
                    else TOKENS["text_strong"],
                    skin.drawn(bar) if bar else "transparent"))
@@ -2364,11 +2418,44 @@ class HubPage(QWidget):
         return size
 
     def _hub_reset_layout(self):
-        for g in HUB_WIDGET_GROUPS:
-            self._hub_visible[g] = set(HUB_DEFAULT_VISIBLE[g])
-            self._hub_order[g] = [k for k, _l in HUB_WIDGET_GROUPS[g]]
-            self._hub_sizes[g] = {}
+        self._hub_visible, self._hub_order, self._hub_sizes = (
+            _hub_arrangement(self._theme_layout()))
         self._apply_widget_prefs()
+
+    @staticmethod
+    def _theme_layout():
+        """The Home layout of the look Home wears."""
+        return (skin.page_look("hub") or skin.app())["home"]
+
+    def _arranged(self):
+        return self._hub_visible, self._hub_order, self._hub_sizes
+
+    def _load_own_layout(self):
+        """Did the player arrange Home? Then no theme moves a thing."""
+        try:
+            raw = QSettings("Puck Dynasty", "Hub").value("own_layout", None)
+        except Exception:
+            raw = None
+        if raw is not None:
+            return str(raw) == "yes"
+        # Saved before themes had layouts.
+        return self._arranged() != _hub_arrangement("matchup")
+
+    def _follow_theme_layout(self):
+        """Home as the theme lays it out, unless it is the player's own
+        or being edited. True when something moved."""
+        if (self._hub_own or self._hub_edit or self._adopted
+                or self._arranged() != self._hub_given):
+            return False
+        plan = _hub_arrangement(self._theme_layout())
+        if plan == self._arranged():
+            return False
+        self._hub_visible, self._hub_order, self._hub_sizes = plan
+        self._hub_given = copy.deepcopy(plan)
+        self._relayout_tiles(); self._relayout_strip()
+        self._relayout_panels()
+        self._claim_height()
+        return True
 
     def eventFilter(self, obj, event):
         if obj is getattr(self, "_scroll", None):
@@ -2419,8 +2506,14 @@ class HubPage(QWidget):
         return super().eventFilter(obj, event)
 
     def _save_widget_prefs(self):
+        if not self._adopted:
+            self._hub_own = (self._arranged()
+                             != _hub_arrangement(self._theme_layout()))
+            if not self._hub_own:
+                self._hub_given = copy.deepcopy(self._arranged())
         try:
             st = QSettings("Puck Dynasty", "Hub")
+            st.setValue("own_layout", "yes" if self._hub_own else "no")
             for group in HUB_WIDGET_GROUPS:
                 st.setValue("visible_" + group, ",".join(
                     k for k in self._hub_order[group]
@@ -3417,13 +3510,15 @@ class HubPage(QWidget):
         """More widgets while Home is as it came and the window is tall
         enough for a second row of them. Any choice in Customize or Edit
         Layout is the player's own and is left exactly as made."""
+        plan = HUB_LAYOUTS[self._theme_layout()]
         if (self._hub_edit or self._hub_visible["panels"]
-                != set(HUB_DEFAULT_VISIBLE["panels"])
-                or getattr(self, "_view_height", 0) < 780):
+                != set(plan["panels"])
+                or getattr(self, "_view_height", 0)
+                < 780):
             return ()
         # Before the first game there is no form, only the same fixtures
         # Next Games lists.
-        return tuple(k for k in HUB_SECOND_ROW
+        return tuple(k for k in plan["spare"]
                      if k != "form" or self._has_form)
 
     _adopted = None
@@ -3457,6 +3552,8 @@ class HubPage(QWidget):
         before = self._spare_panels()
         self._view_height = height
         if self._spare_panels() != before and self._has_career:
+            if self._hub_ctx:
+                self._fill_extra_panels(*self._hub_ctx)
             self._relayout_panels()
 
     def _clear_panel(self, panel):
@@ -3895,6 +3992,7 @@ class HubPage(QWidget):
         game, gm, team = resolved
         self._hub_ctx = (game, gm, team)
         self._has_career = True
+        self._follow_theme_layout()
         self._set_career_sections_visible(True)
         first_paint = not self._hub_painted
         self._refreshing = True
@@ -4335,7 +4433,7 @@ class HubPage(QWidget):
         # for the club: its name and its mark.
         house = self._follows_app()
         go = TOKENS["accent_dark"] if house else accent
-        on_go = skin.drawn("#ffffff") if house else self._contrast_text(accent)
+        on_go = skin.drawn(skin.on_button()) if house else self._contrast_text(accent)
         self.hero.setStyleSheet(
             "#hub-hero { background: %s; border: 1px solid %s;"
             " border-radius: 10px; }"
@@ -5069,8 +5167,8 @@ class HubPage(QWidget):
         hub_widgets_data, filled only when visible.  Row count
         adapts to span (S/M/L = span 1/2/3).  Player/team rows
         are clickable; empty states are honest, never faked."""
-        visible = [k for k in HUB_EXTRA_PANELS
-                   if k in self._hub_visible["panels"]]
+        shown = set(self._hub_visible["panels"]) | set(self._spare_panels())
+        visible = [k for k in HUB_EXTRA_PANELS if k in shown]
         if not visible:
             return
         try:
@@ -5086,6 +5184,8 @@ class HubPage(QWidget):
             _cat, head, _screen, _desc = HUB_EXTRA_PANELS[key]
             span = self._hub_size("panels", key)
             limit = {1: 5, 2: 8, 3: 12}.get(span, 5)
+            if not self._hub_own:       # a theme's Home fits the window
+                limit = min(limit, 5 if not self._roomy(780) else 6)
             builder = _hwd.WIDGET_BUILDERS.get(key)
             self._clear_panel(panel)
             if builder is None:
@@ -6174,7 +6274,9 @@ class HubPage(QWidget):
             # field is is_read (msg.read defaulted True -> never bold,
             # panel unread always 0).
             unread = sum(1 for m in msgs if not _msg_is_read(m))
-            for m in msgs[:5 + 3 * (self._hub_size("panels", "inbox") > 1)]:
+            most = 8 if (self._hub_size("panels", "inbox") > 1
+                         and not self._spare_panels()) else 5
+            for m in msgs[:most]:
                 try:
                     subject = getattr(m, "subject", "") or ""
                     sender = getattr(m, "sender", "") or ""
@@ -6434,7 +6536,7 @@ class MainWindow(QMainWindow):
         self.sidebar = SideBar(self, self.topbar)
         self.topbar.attach(self.sidebar)
         self.sidebar.holder = self._wrap_bar(self.sidebar)
-        self.addToolBar(Qt.LeftToolBarArea, self.sidebar.holder)
+        self.place_menu()
 
         # Central stacked widget for screens
         self.stack = QStackedWidget()
@@ -6902,6 +7004,8 @@ class MainWindow(QMainWindow):
         if name == "hub":
             return getattr(self._user_team(), "team_name", "") or "Home"
         title = self._breadcrumb_for(name)[1]
+        if name == "looks":
+            return "Themes"
         if name.startswith("systems_"):     # "Systems rivalry"
             title = name[len("systems_"):]
         return sentence(title)
@@ -7241,6 +7345,7 @@ class MainWindow(QMainWindow):
     def apply_look(self):
         """A look was chosen: redraw the app and the page on screen.
         Other pages change when they are next opened."""
+        self.place_menu()
         with skin.app_look():
             self.setStyleSheet(theme_qss(self._ui_scale))
             skin.redraw(self.topbar)
@@ -7309,6 +7414,25 @@ class MainWindow(QMainWindow):
         tb.addWidget(widget)
         tb.setStyleSheet("QToolBar { border: none; padding: 0; margin: 0; }")
         return tb
+
+    def place_menu(self):
+        """The menu where the app's look wants it: left, right or top."""
+        place = skin.app()["menu"]
+        if place == getattr(self, "_menu_place", None):
+            return
+        self._menu_place = place
+        bar = self.sidebar.holder
+        shown = bar.isVisibleTo(self)
+        self.removeToolBar(bar)
+        self.sidebar.set_place(place)
+        if place == "top":
+            self.addToolBarBreak(Qt.TopToolBarArea)
+            self.addToolBar(Qt.TopToolBarArea, bar)
+        else:
+            self.addToolBar(Qt.RightToolBarArea if place == "right"
+                            else Qt.LeftToolBarArea, bar)
+        self.sidebar.fit(self.width())
+        bar.setVisible(shown)
 
     def show_section(self, name):
         self.topbar.set_active(name)
