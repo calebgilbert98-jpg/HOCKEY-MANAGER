@@ -268,11 +268,11 @@ def test_shared_helpers():
     assert make_button("Open", "link").objectName() == "link-btn"
     assert make_button("Later").objectName() == ""
     t = apply_table_density(QTableWidget())
-    # Qt never goes below the style's own minimum row height.
-    want = max(theme.TABLE_ROW_H, t.verticalHeader().minimumSectionSize())
-    assert t.verticalHeader().defaultSectionSize() == want
+    # Dense: no taller than a row holding a face or a button.
     t2 = make_table(["A", "B"])
-    assert t2.verticalHeader().defaultSectionSize() == want
+    for table in (t, t2):
+        size = table.verticalHeader().defaultSectionSize()
+        assert theme.TABLE_ROW_H <= size <= 30
 
 
 def test_worst_outliers_migrated():

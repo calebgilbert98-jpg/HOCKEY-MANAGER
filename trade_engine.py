@@ -1997,9 +1997,11 @@ def asset_label(asset) -> str:
     # Talent tier (Muck's directive 2026-10-01: the numeric overall is
     # never shown to the user -- this label appears in AI dialogue and
     # trade summaries).
-    _atier = tier_label(asset)
+    # Trades read back from a save keep only name and position.
+    _atier = (f", {tier_label(asset)}" if hasattr(asset, "overall_rating")
+              else "")
     try:
-        label = f"{asset.full_name} ({asset.primary_position.value}, {_atier})"
+        label = f"{asset.full_name} ({asset.primary_position.value}{_atier})"
     except Exception:
         return str(asset)
     try:

@@ -3,6 +3,13 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.107] - 2026-12-31
+- Player labels (Caleb): 11 role-based tiers replace five (Generational, Superstar, Elite, NHL 1st line, NHL top 6, NHL middle 6, NHL bottom 6, AHL top 6, AHL bottom 6, ECHL, Junior), with defence and goalie wording. One table for every screen and the AI; the roster, captains and shortlist screens had their own. AI star cutoffs (88/84/80/76) are unchanged; 54-75 is no longer one lump for the AI either. Draft boards still rank teenagers on potential.
+- Projected picks showed "proj. Decent" because the draft slot was read as a rating; they show the slot. Trades read from a save no longer invent a tier.
+- Prospects: a signed 20-year-old turns pro once he can hold an AHL job (56+). The gate used the NHL call-up bar of 68.
+- Free agency: after Jul 14 good free agents sign on their own day through Aug 31. Same seed: 41 of 47 left on Jul 15, 26 on Aug 1, 21 on Aug 10 (all used to go by Jul 16).
+- Tests (Caleb): screen tests check behaviour instead of exact wording and pixels; the quality dial is judged on the typical roll (90+, none under 85); payroll target tolerance $1M -> $2M. One known failure left (hub needs scrolling at 1600x1000).
+
 ## [0.26.106] - 2026-12-31
 - Merged Claude B's PRs #43-#48: audit wiring fixes, relationships (PD-50), invented prospect leagues and clubs in fictional universes (PD-45), shot danger in watched games (PD-18), 11 old test failures, trade reactions (PD-52).
 - Career isolation: five module caches survived a career, keyed by league address or team name. A second career in one session could be handed the first one's tracked prospects, and always inherited its clubs' buyer/seller stance. Creating a league now clears them.

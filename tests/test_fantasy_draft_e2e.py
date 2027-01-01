@@ -126,6 +126,7 @@ def test_fantasy_draft_real_new_game_path():
     fd._toggle_compare(recs[0]["id"]); app.processEvents()
     fd._toggle_compare(recs[1]["id"]); app.processEvents()
     assert len(fd._compare_ids) == 2
+    fd._goto_tab("Compare"); app.processEvents()  # drawn when opened
     shown = " ".join(w.text() for w in fd._compare_inner.findChildren(_QL))
     for rec in recs[:2]:
         assert mgr_name(mgr, rec["id"]) in shown, shown[:400]

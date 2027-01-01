@@ -882,7 +882,9 @@ def calculate_draft_ranking(player: Player) -> float:
     # existing scouting-variance noise below.
     try:
         from attribute_composites import tier_proxy_overall as _tpo_dr
-        current_rating = _tpo_dr(player.overall_rating())
+        # Below NHL level a teenager is ranked on potential: how far
+        # below he is today must not reshuffle the board.
+        current_rating = max(66, _tpo_dr(player.overall_rating()))
     except Exception:
         current_rating = player.overall_rating()
 

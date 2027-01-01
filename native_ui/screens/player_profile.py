@@ -705,8 +705,7 @@ class PlayerProfileScreen(BaseScreen):
                     getattr(p, "primary_position", None)),
                 context='player_profile/_build_header')
             if tier:
-                add_pill(str(tier),
-                         safe_call(lambda: talent_tier_color(tier), TOKENS["muted"], context='player_profile/_build_header'))
+                add_pill(tier, talent_tier_color(tier))
         except Exception:
             _log.warning("profile: part left out", exc_info=True)
         try:

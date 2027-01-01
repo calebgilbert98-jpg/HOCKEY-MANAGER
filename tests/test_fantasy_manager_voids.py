@@ -113,6 +113,8 @@ def test_fantasy_pending_empty_tabs_are_useful_states(app):
     # Every tab says something before the draft starts.
     from PySide6.QtWidgets import QLabel, QListWidget, QTableWidget
     for i in range(scr._tabs.count()):
+        scr._tabs.setCurrentIndex(i)  # tabs draw when opened
+        app.processEvents()
         page = scr._tabs.widget(i)
         words = " ".join(w.text() for w in page.findChildren(QLabel))
         rows = sum(w.count() for w in page.findChildren(QListWidget)) + \
