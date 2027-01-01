@@ -170,7 +170,7 @@ class SpatialHockeySim:
     GOALIE_POS_COEF = 0.02     # per ft off the shot line beyond 2.5 ft
     GOALIE_POS_LO = 0.94
     GOALIE_POS_HI = 1.14
-    CTX_PP = 2.0               # PP quality priced ONCE here; shoot volume 2.1x (was 3.4x x 1.55 multi-priced)
+    CTX_PP = 1.65              # PP quality priced ONCE here; shoot volume 2.1x (was 3.4x x 1.55 multi-priced)
     CTX_REBOUND = 1.44         # legacy 1.50
     CTX_ONE_TIMER = 1.4       # legacy 1.45
     CTX_RUSH = 1.21            # legacy 1.25
@@ -654,7 +654,7 @@ class SpatialHockeySim:
         bulk ~0.03, PPG 0.422 vs bulk ~0.60 (n=32 paired seeds).
         """
         if edge > 0:
-            return 2.1
+            return 2.9   # 2.1 until SHOOT_W was halved
         if edge < 0:
             if prime and ahead == 0:
                 return 0.9   # breakaway: the real SH chance
