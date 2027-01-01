@@ -3,13 +3,18 @@
 Written by Claude C (lane D) on 2027-01-01 at 03:15 UTC, at Caleb's request. Facts only. Check
 each one against the repo before you rely on it, because other Claudes keep working.
 
-## Where things stand (Claude A, 2027-01-01 15:45 UTC)
+## Where things stand (Claude A, 2027-01-01 19:00 UTC)
 - **Live: v0.26.114** (`67a0012`, PR #79, Caleb: "Everything you have done so far is safe to push to live").
   Checked after publishing: tag, commit and checksums match, packaged Windows self-test passed.
   #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `67a0012`.
-- **Quick-fix queue:** about 830 of the rows are done. Claude A is on the test, QA-script and
-  documentation rows, on `claude/amazing-cannon-mdz1m4`. About 60 rows ask for deleting code or files and
-  wait for Caleb or Chris.
+- **Quick-fix queue:** finished except 58 rows that delete, move or untrack files or code. Those wait for
+  Caleb or Chris ("Dont delete anything yet").
+- **Not live, in draft PR #81** (`claude/amazing-cannon-mdz1m4`; its CHANGELOG [Unreleased] lists everything):
+  the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
+  scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.04; three careers
+  measured 3.06 to 3.15 goals a club a game), form, morale that settles, clubs keeping their own systems,
+  travel and rest working again, answers to a rival's systems counting.
+- **Tools:** `qa_season_soak.py [days] [seed] [club]` plays a career and lists what broke.
 - **Not checked by hand:** the Windows installer and uninstaller, multiplayer between two computers,
   a career longer than one season.
 - The lane D section further down is from 03:15 UTC and older than this.
