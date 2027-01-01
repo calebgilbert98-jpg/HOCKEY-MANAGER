@@ -312,10 +312,11 @@ class AsyncHostSession:
         if client_id:
             prior = self._seen_client_ids.get(team_id, {}).get(client_id)
             if prior:
-                sub = self.league.find_submission(prior)
+                sub = self.league.find_submission(prior,
+                                                  include_archive=True)
                 return dict(ack, ok=True, duplicate=True,
                             submission_id=prior,
-                            status=sub.status if sub else "pending",
+                            status=sub.status if sub else "resolved",
                             reason=sub.reason if sub else "",
                             detail="Already received (retry ignored).")
         self.note_present(team_id, now)
@@ -472,7 +473,12 @@ class AsyncHostSession:
         if self.enabled:
             self.league.start_next_round(
                 deadline=now + self.deadline_hours * 3600)
-            self._seen_client_ids = {}
+            # Keep the seen ids across rounds: a client that resends
+            # after the round rolls over must not double-book its trade
+            # or claim. Bounded per club instead of cleared.
+            for _tid, _ids in list(self._seen_client_ids.items()):
+                while len(_ids) > 256:
+                    _ids.pop(next(iter(_ids)))
             self.sync_canonical()
         return body
 
