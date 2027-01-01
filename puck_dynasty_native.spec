@@ -394,6 +394,7 @@ _ENGINE_ALLOWLIST = [
     # re-export + this entry.
     "save_load_view",
     "save_realism",
+    "save_references",
     "save_repair",
     "scenario_composites",
     "scoring_balance",

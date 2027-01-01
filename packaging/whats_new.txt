@@ -1,3 +1,16 @@
+What's new in Puck Dynasty 0.26.110
+==================================
+0.26.110 (2026-12-31)
+- Closing the game with the X always saves your career now. Trades, signings and line changes made since the last Continue could be lost.
+- Each career has its own autosaves and Continue file, so a second career can no longer overwrite the first.
+- Saving and loading keeps your scouts' assignments and reports, season reviews, staff waiting for a new contract, and the cost of fired staff.
+- New careers always start in 2026-27. They would have started a year late from January 1.
+- Undrafted older prospects become free agents instead of disappearing.
+- The draft recap shows scouting estimates instead of hidden true ratings.
+- Multiplayer: every GM makes their own entry draft picks, on a 60 second clock. The computer no longer drafts, trades picks, signs or releases players for a club another person runs.
+- Multiplayer: trades and waiver claims from a friend's computer reach the host, and the computer no longer buys out or offer-sheets on their behalf.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.109
 ==================================
 0.26.109 (2026-12-31)

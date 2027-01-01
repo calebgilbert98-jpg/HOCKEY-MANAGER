@@ -3,6 +3,16 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.110] - 2026-12-31
+- Close-save: the window always writes the Continue save. It skipped unless a day had been advanced, so trades, signings and lines could be lost.
+- Saves: each career has an id; autosaves (3 kept), Continue and pre-sim safety saves (5 kept) are named and pruned per career, and a new career never reuses an existing first-save name. Older files are left alone.
+- Saves now keep `staff_severance`, `season_reviews`, `prev_roster_names`, `roster_churn`, `scouting_assignments` and pending staff renewals. Scouting reports on free agents and world-pool juniors relink. Trade blocks and coach lists point at the real objects.
+- Loading clears the previous career's playoff bracket, schedule cache and season markers. Junior world ids are never reused. A schedule that cannot be written fails the save. Load errors no longer need tkinter.
+- Career year: new careers start in 2026 whatever the PC clock says; the league minimum, burial and draft-eligibility year follow the career.
+- Entry draft: a club another person runs is never auto-drafted, offered pick swaps, given undrafted signings or trimmed. Remote GMs get a 60-second clock; an offline GM's pick waits for the host. Undrafted players without a farm deal become free agents.
+- Draft recap shows public estimates, not true ratings. Prospect stories reach the inbox. Draft classes use LD/RD only.
+- Merged Claude C's #50, #51, #53, #54, #55 (multiplayer: buyouts, fines, offer sheets, client trades and waivers, staff and captaincy).
+
 ## [0.26.109] - 2026-12-31
 - Hub (Caleb): the default layout fits one screen; hubs with more widgets scroll. Adding or removing widgets now updates the page height at once (it waited for the next refresh, squeezing panels or leaving empty scroll), and panel rows past the sixth get their real height.
 - Draft after a load: loading turned each player's birth date from text into a date, and the draft age check only reads text, so no existing prospect could be drafted once a career was saved and reloaded. Birth dates stay text; affected saves repair themselves on load. Found by Claude C's review.
