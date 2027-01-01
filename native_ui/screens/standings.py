@@ -141,6 +141,11 @@ def _rich_team_rows(game):
     teams = safe_call(lambda: list(league.teams), [], context="standings/load_teams") or []
     _ut = getattr(game, "user_team", None) or getattr(league, "user_team", None)
     user_team_name = getattr(_ut, "team_name", None)
+    # A GM outside the NHL reads his own league's table.
+    from managed_leagues import is_managed
+    own_league = getattr(_ut, "league_name", "")
+    if not is_managed(own_league):
+        own_league = ""
     streaks = _streaks_by_team(game)
     # RW/ROW for rows written before they were tracked: derive from
     # retained game_results OT/SO flags (engine_contract).
@@ -157,7 +162,9 @@ def _rich_team_rows(game):
     for t in teams:
         try:
             name = safe_call(lambda: t.team_name, "", context="standings/load_team_name")
-            if not name or not _is_nhl_team(t, name):
+            if not name or not (
+                    t.league_name == own_league if own_league
+                    else _is_nhl_team(t, name)):
                 continue
             row = safe_call(lambda: table.get(name), {}, context="standings/get_table_get_name") or {}
             w = safe_call(lambda: int(row.get("W", 0) or 0), 0, context="standings/get_W")

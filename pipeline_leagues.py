@@ -442,8 +442,8 @@ def playoff_places(code: str) -> int:
 _CHL = ("OHL", "WHL", "QMJHL")
 _CLUB_INDEX = {code: {c["id"]: c for c in spec["clubs"]}
                for code, spec in LEAGUES.items()}
-_SCHEDULE_CACHE: Dict[Tuple[str, int, int, int], List[Dict[str, Any]]] = {}
-_FIXTURES_BY_DATE: Dict[Tuple[str, int, int, int],
+_SCHEDULE_CACHE: Dict[Tuple[str, int, int, tuple], List[Dict[str, Any]]] = {}
+_FIXTURES_BY_DATE: Dict[Tuple[str, int, int, tuple],
                         Dict[str, List[Dict[str, Any]]]] = {}
 
 
@@ -743,7 +743,7 @@ def schedule(code: str, season: int, base_seed: int,
     """
     spec = LEAGUES[code]
     clubs = list(club_ids or (c["id"] for c in spec["clubs"]))
-    key = (code, int(season), int(base_seed), len(clubs))
+    key = (code, int(season), int(base_seed), tuple(clubs))
     cached = _SCHEDULE_CACHE.get(key)
     if cached is not None:
         return cached
@@ -815,7 +815,7 @@ def _fixtures_on(code: str, season: int, base_seed: int,
                  on_date: date, club_ids) -> List[Dict[str, Any]]:
     schedule(code, season, base_seed, club_ids)
     return _FIXTURES_BY_DATE.get(
-        (code, int(season), int(base_seed), len(club_ids)),
+        (code, int(season), int(base_seed), tuple(club_ids)),
         {}).get(on_date.isoformat(), [])
 
 

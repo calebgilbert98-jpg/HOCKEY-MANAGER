@@ -328,6 +328,7 @@ _ENGINE_ALLOWLIST = [
     "performance_optimizations",
     "physicality",
     "pipeline_leagues",
+    "managed_leagues",
     "pipeline_live",
     "pipeline_world",
     "player_archetypes",

@@ -4,6 +4,7 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- KHL and ECHL careers: their games are now played. Before this only NHL and AHL games ever were, so a club there stayed at 0-0 all season. Both leagues have their real clubs, season length, players from the right countries, squads of up to 28 and no salary cap, and the Standings page shows your own league. Playoffs and the summer are still NHL only.
 - The background leagues have their full club lists: 20 clubs in the OHL, 23 in the WHL, 18 in the QMJHL, 62 NCAA programs, 30 in the ECHL, 36 in the NAHL, 22 in the KHL and 17 in Liiga, with real names in place of stand-ins. The CHL, NCAA, KHL and ECHL send 16 clubs to the playoffs. In a career already under way, new clubs join at the start of the next season.
 - Goalies get nights off. Coaches rest a starter more the longer his run, and lean on a good backup more than a weak one: about 64 starts of 82. Starters used to play nearly every game. If you set your own lines, your first goalie still starts every night.
 - Themes now differ in layout as well as colour. Each picks where the menu goes (left, right or along the top), what leads on Home, and how boxes, headings and tables are drawn. Broadcast opens on scores from around the league, Game Programme on the headlines, Film Room on team numbers. Rink Night is unchanged, and each choice can be mixed into a theme of your own.

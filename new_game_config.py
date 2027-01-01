@@ -58,10 +58,10 @@ WIZARD_LEAGUES = {
     "AHL":  {"db_name": "American Hockey League", "teams": 32, "country": "North America",
              "level": 2, "detail_default": "quick",
              "blurb": "Top farm league. Affiliated with NHL clubs."},
-    "ECHL": {"db_name": "ECHL", "teams": 26, "country": "North America",
+    "ECHL": {"db_name": "ECHL", "teams": 30, "country": "North America",
              "level": 3, "detail_default": "scores",
              "blurb": "AA minor hockey. Development depth."},
-    "KHL":  {"db_name": "KHL", "teams": 23, "country": "Russia",
+    "KHL":  {"db_name": "KHL", "teams": 22, "country": "Russia",
              "level": 1, "detail_default": "quick",
              "blurb": "Russia's top league. Separate talent pool."},
 }
@@ -149,15 +149,17 @@ def build_database_config(cfg: dict):
 def preview_team_names(league_key: str):
     """Team names selectable before generation.
 
-    NHL/AHL use the real name lists from database_generator. ECHL/KHL names
-    are generated at setup time, so only a random pick is offered there.
+    NHL/AHL use the real name lists from database_generator, the other
+    leagues those of managed_leagues.
     """
     from database_generator import NHL_TEAMS, AHL_TEAMS
     if league_key == "NHL":
         return list(NHL_TEAMS)
     if league_key == "AHL":
         return list(AHL_TEAMS)
-    return []
+    import managed_leagues
+    return [name for name, _city in managed_leagues.clubs(league_key)] \
+        if managed_leagues.is_managed(league_key) else []
 
 
 def _clamp_scoring_rate(value):

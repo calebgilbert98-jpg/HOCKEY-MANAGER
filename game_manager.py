@@ -1380,7 +1380,7 @@ NHL League Office""",
         # Initialize all teams with 0 season records for new season start
         print("Initializing clean season records...")
         for team in self.league.teams:
-            if team.league_name == "National Hockey League":  # Only for NHL teams
+            if team.league_name != "American Hockey League":
                 # Reset all season stats to 0 for new season
                 team.wins = 0
                 team.losses = 0
@@ -4727,6 +4727,9 @@ NHL League Office""",
                 # Process schedule with early termination
                 games_found = 0
                 max_games_per_day = 16  # NHL typically has max 16 games per day
+                from managed_leagues import is_managed, is_played_daily
+                if any(is_managed(t.league_name) for t in self.league.teams):
+                    max_games_per_day = 200     # other leagues play too
                 
                 for item in self.league.schedule:
                     # Early termination if we found enough games or past today's date
@@ -4761,7 +4764,7 @@ NHL League Office""",
                             # (ahl_system), not game sims. Letting them into
                             # todays_games burned the 16-game daily budget and
                             # silently dropped real NHL games from the sim.
-                            if item.get('league', 'NHL') != 'NHL':
+                            if not is_played_daily(item.get('league', 'NHL')):
                                 continue
                             # Playoff games live on the schedule for display
                             # but are simmed through the playoff bracket --
@@ -8459,7 +8462,8 @@ NHL League Office""",
             _enforce_salary_floor signs them back up the same day.
             """
             team = getattr(self, 'user_team', None)
-            if team is None:
+            from managed_leagues import is_managed
+            if team is None or is_managed(team.league_name):
                 return None
             # PD-21 market-first: Jul 1-14 the human floor window is
             # real (no day-blocker); Jul 15 hard floor applies.
@@ -11464,6 +11468,11 @@ NHL League Office""",
         _ec.apply_standings_result(
             self._standings_row(loser.team_name), False,
             overtime=overtime, shootout=shootout)
+        if not (overtime or shootout):
+            from managed_leagues import regulation_bonus
+            bonus = regulation_bonus(getattr(winner, "league_name", ""))
+            self._standings_row(winner.team_name)["Points"] += bonus
+            winner.bonus_points = getattr(winner, "bonus_points", 0) + bonus
 
     def _update_standings_fast(self, home_team, away_team, winner, scores, went_to_ot=False,
                                preseason=False, shootout=False):
