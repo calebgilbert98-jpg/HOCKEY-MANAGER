@@ -166,7 +166,7 @@ def belief_prior_mu(player) -> float:
         age = 27.0
     team_name = str(getattr(player, "team_name", "") or "").strip()
     return _belief_prior_mu_cached(
-        age, team_name.lower() == "free agent")
+        age, team_name.lower() in ("free agent", "prospect world"))
 # (JPA anchor, sigma, shrink k, bias sd) -- linearly interpolated.
 _BELIEF_ANCHORS = (
     (1, 10.5, 0.55, 3.2),

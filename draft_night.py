@@ -530,6 +530,10 @@ def persist_draft_grades(league, draft_year, picks_made):
     year) so the war room's review modal and future seasons can look back.
     Returns the grades list [(team, grade, ratio)]."""
     grades = draft_grades(picks_made)
+    # Picks per round: 32 clubs, more after expansion.
+    _clubs = sum(1 for t in (getattr(league, 'teams', None) or [])
+                 if getattr(t, 'league_name', '')
+                 == 'National Hockey League') or 32
     # Pick history capture (re-soak red: 0 draft classes captured --
     # drafted_year alone is invisible once prospects sign/move, and the
     # soak's Jun/Jul snapshot missed the Cup->Jul-1 jump). Plain dicts,
@@ -547,7 +551,7 @@ def persist_draft_grades(league, draft_year, picks_made):
                 _ov = 0
             rows.append({
                 "overall": _ov,
-                "round": ((_ov - 1) // 32 + 1) if _ov else None,
+                "round": ((_ov - 1) // _clubs + 1) if _ov else None,
                 "team": _tn,
                 "player_id": str(getattr(_p, "id", "") or ""),
                 "name": getattr(_p, "full_name", "?"),
@@ -557,7 +561,7 @@ def persist_draft_grades(league, draft_year, picks_made):
             })
             try:
                 _p.draft_overall = _ov or None
-                _p.draft_round = ((_ov - 1) // 32 + 1) if _ov else None
+                _p.draft_round = ((_ov - 1) // _clubs + 1) if _ov else None
                 _p.drafted_by = _tn
                 if not getattr(_p, "drafted_year", 0):
                     _p.drafted_year = int(draft_year)

@@ -84,8 +84,8 @@ is still no attribute editing and no category-average header.
   on a real Windows reader is still owed.
 - **Multiplayer** is LAN/VPN, same-version, host-authoritative.
   Spectator feed exists; treat MP as the least-tested surface.
-- **Data:** "Utah Hockey Club" (now Mammoth), lottery odds not
-  yet the real NHL table, duplicate generated names at large DB
+- **Data:** "Utah Hockey Club" (now Mammoth), lottery clubs ranked
+  12-16 can't move up yet (the odds of #1 are the NHL's), duplicate generated names at large DB
   sizes, players generated/fictional (real data only in
   cap/dead-cap/NTC tables).
 - **Mod support:** CSV roster import only (Game > CSV Roster

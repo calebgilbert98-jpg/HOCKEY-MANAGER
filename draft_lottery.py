@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 """Televised draft lottery + expansion top-3 pin.
 
-Base rules (real NHL, 2022+): the bottom 11 teams by regular-season
+Base rules (close to the NHL's, 2022+): the bottom 11 teams by regular-season
 points are eligible; weighted draws decide the top picks (a drawn
 team is excluded from later draws); the rest of the non-playoff pool
 falls by reverse standings. A traded pick keeps its ORIGINAL team's
@@ -64,7 +64,10 @@ try:
 except Exception:  # pure-logic use (QA/headless) without the UI stack
     ctk = None  # type: ignore
 
-# Reverse-standings rank (1 = worst) -> odds %. Real NHL numbers.
+# Reverse-standings rank (1 = worst) -> % chance of picking first, as the
+# NHL publishes it. The worst team's 25.5 is its own 18.5 plus the 7.0 held
+# by ranks 12-16, who may move up only ten places and so can't reach #1.
+# Not modelled: those five clubs winning a draw and moving up ten.
 LOTTERY_ODDS: List[float] = [
     25.5, 13.5, 11.5, 9.5, 8.5, 7.5, 6.5, 6.0, 5.0, 3.5, 3.0,
 ]

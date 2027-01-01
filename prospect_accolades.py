@@ -32,6 +32,8 @@ production, like real scouting) -- never off true_potential_grade.
 import random
 from typing import Any, Dict, List, Optional, Tuple
 
+from pipeline_leagues import LEAGUES
+
 # Prospects stay publicly obscure next to NHLers: hype bumps exist, but
 # the ceiling is far below a major-league star's reputation.
 PROSPECT_REP_CAP = 40
@@ -61,10 +63,9 @@ _CHL_AWARDS = {
 
 # Farm leagues that get the junior treatment (AHL is a pro minor league
 # and stays out of this system).
-_JUNIOR_FARM_LEAGUES = {
-    "OHL", "WHL", "QMJHL", "USHL", "NCAA",
-    "SHL", "Liiga", "KHL", "NL",
-}
+_JUNIOR_FARM_LEAGUES = frozenset(
+    code for code, spec in LEAGUES.items()
+    if spec["route"] in ("juniors", "college", "europe"))
 
 # European pro-league championships a teen prospect can (rarely) lift.
 _PRO_CUP = {

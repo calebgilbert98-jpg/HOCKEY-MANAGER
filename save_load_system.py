@@ -5715,7 +5715,10 @@ class GameSaveManager(SaveReferencesMixin):
         drag the sampled mean under the 58 threshold), silently inflating
         attributes toward 100 on every first load.
         """
-        if stamped_scale is not None and stamped_scale >= 100:
+        if getattr(self, '_migrate_50_to_100', False):
+            return  # every player was already doubled as he was restored
+        if stamped_scale is not None \
+                and _coerce_attribute_scale(stamped_scale) >= 100:
             return  # modern save; nothing to do
         gm = self.game_manager
         league = getattr(gm, 'league', None)

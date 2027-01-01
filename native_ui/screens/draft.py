@@ -2224,17 +2224,21 @@ def ddt_build_call(game):
             if o2 <= overall or _ddt._is_human(t2):
                 continue
             pname = _ddt._priority_name(_ddt._priority_of(t2, ai_manager))
-            tgt = _ddt._trade_up_target(t2, o2, board, pname)
+            tgt = _ddt._trade_up_target(t2, o2, board, pname,
+                                        on_clock=overall)
             if tgt is None:
                 continue
             t_overall, prosp = tgt
             if t_overall != overall:
                 continue
-            mine = _ddt._owned_picks(t2, year, 1)
-            if not mine:
+            # They offer the pick they hold at o2 for the one on the clock,
+            # not their first 1st, which may already be spent.
+            on_clock_pick = next((pk for o, _t, pk in order if o == overall),
+                                 None)
+            if pk2 is None or on_clock_pick is None:
                 continue
-            offer = _ddt._build_trade_up_offer(_te, t2, mine[0], user_team,
-                                              year)
+            offer = _ddt._build_trade_up_offer(
+                _te, t2, pk2, user_team, year, holder_pick=on_clock_pick)
             if offer is None:
                 continue
             gives, gets = offer
