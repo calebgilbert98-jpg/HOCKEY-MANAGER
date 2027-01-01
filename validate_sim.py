@@ -72,24 +72,12 @@ def run_validation(n_games=50, seed=20260928):
                        for v in sim.game_stats.values())
         results.setdefault('attempts', []).append(attempts)
 
-        # Penalties from log
-        pens = sum(1 for l in sim.game_log if '[PENALTY]' in str(l))
-        results['penalties'].append(pens)
-
-        # xG
-        # xG from event log via analytics module
-        try:
-            from analytics import game_xg
-            # Build minimal pbp from event_log
-            xg_total = sum(
-                e.get('details', {}).get('expected_goal', 0)
-                for e in sim.event_log
-                if 'GOAL' in str(e.get('type', '')) or
-                   'SAVE' in str(e.get('type', ''))
-            )
-            results['xg'].append(xg_total)
-        except ImportError:
-            results['xg'].append(0)
+        # Penalties and expected goals as the engine counted them: every
+        # shot, not only the ones that reached the goalie.
+        results['penalties'].append(sum(
+            v.get('penalties', 0) for v in sim.game_stats.values()))
+        results['xg'].append(sum(
+            v.get('expected_goals_for', 0) for v in sim.team_stats.values()))
 
         # Shutouts, blowouts, OT
         if sim.home_score == 0 or sim.away_score == 0:
@@ -99,13 +87,11 @@ def run_validation(n_games=50, seed=20260928):
         if getattr(sim, 'overtime', False) or sim.period > 3:
             results['ot_games'] += 1
 
-        # EN goals and pulls
-        for line in sim.game_log:
-            ls = str(line)
-            if 'GOALIE_PULLED' in ls:
-                results['pulls'] += 1
-            if 'EMPTY NET' in ls.upper() and 'GOAL' in ls.upper():
-                results['en_goals'] += 1
+        results['en_goals'] += sum(
+            v.get('goals_by_strength', {}).get('en', 0)
+            for v in sim.team_stats.values())
+        results['pulls'] += sum('GOALIE_PULLED' in str(line)
+                                for line in sim.game_log)
 
     # Summary stats
     def avg(lst):

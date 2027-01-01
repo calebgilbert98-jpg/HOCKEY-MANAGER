@@ -36,6 +36,7 @@ def _player(pid, name, goalie=False):
 def build_league():
     lg = League("NHL")
     lg.season_year = 2028
+    lg.teams = []       # League() brings its own clubs
     pid = 1
     for t in range(32):
         team = Team(f"Team{t:02d}", "City", "Atlantic", "Eastern")
@@ -71,6 +72,7 @@ def main():
     gm = SimpleNamespace(league=lg, league_history=None,
                          narrative_ledger=None)
     tmp = tempfile.mkdtemp()
+    atexit.register(shutil.rmtree, tmp, ignore_errors=True)
     path = os.path.join(tmp, "bench.save")
 
     t0 = time.perf_counter()

@@ -10,20 +10,20 @@ import json
 import os
 import re
 import sys
-from enum import Enum
 from types import SimpleNamespace as NS
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 os.chdir(REPO)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.expanduser("~/workspace/puck-pd1415-film")
-os.makedirs(OUT, exist_ok=True)
+import qa_common  # noqa: E402
+
+qa_common.private_user_data()
+OUT = qa_common.out_dir("pd1415")
 
 
-class Pos(Enum):
-    CENTER = "C"; LEFT_WING = "LW"; RIGHT_WING = "RW"
-    LEFT_DEFENSE = "LD"; RIGHT_DEFENSE = "RD"; GOALIE = "G"
+from game_classes import (Contract, Player,  # noqa: E402
+                          PlayerPosition as Pos)
 
 
 ATTRS = ("shooting passing vision hockey_iq leadership determination "
@@ -48,50 +48,32 @@ GRADES = {
 
 
 def _player(i, name, pos, ovr=85):
-    p = NS(id=i, first_name=name.split()[0], last_name=name.split()[1],
-           full_name=name, primary_position=pos, secondary_positions=[],
-           age=22 + i % 10, overall=ovr / 100,
-           overall_rating=lambda o=ovr: o, potential_grade="B",
-           potential=88, jersey_number=i + 9,
-           team_name="Toronto Maple Leafs", nationality="Canada",
-           height="6'1\"", weight=195, handedness="Left", morale=72,
-           happiness=68, loyalty=74, ambition="cup", reputation=61,
-           controversy=18, base_controversy=15, condition=88.0,
-           game_energy=92.0, is_injured=False, injury_type="None",
-           last_injury="Shoulder", games_remaining_injured=0,
-           career_games_missed=24, days_missed=61, ir_status="None",
-           suspension_games_remaining=0, squad_status="Key Player",
-           playing_time_concern=22, transfer_requested=False,
-           promise_made="", last_chat="2026-10-02", traits=["speedster"],
-           clutch_tags=[], playoff_stars=2, game7_stars=0,
-           career_moments=[], career_accolades=[], relationships={},
-           family_ids=[], reputation_history=[], controversy_history=[],
-           coach_bonds={}, season_history=[], playoff_history=[],
-           farm_history=[], position_familiarity={"C": 100},
-           offseason_program=None, season_goal=None,
-           recent_game_grades=GRADES.get(i, [55, 60, 58, 62, 57]),
-           mesh_form=-0.9,  # hidden state contradicts form on purpose
-           mesh_streak=0, current_point_streak=2, longest_point_streak=9,
-           hat_tricks_career=3, draft_year=2021,
-           draft_position="Round 1, Pick 12",
-           captaincy="C" if i == 1 else "",
-           stats=NS(games_played=34, goals=16, assists=24, wins=18,
-                    losses=9, save_percentage=0.918,
-                    goals_against_avg=2.61, goals_against_average=2.61,
-                    shutouts=3, shots_against=900, saves=826,
-                    plus_minus=12, penalties_in_minutes=20, hits=54,
-                    blocked_shots=31, shots=118),
-           playoff_stats=NS(games_played=0, goals=0, assists=0, wins=0,
-                            losses=0, saves=0, shots_against=0,
-                            shutouts=0, penalties_in_minutes=0),
-           ahl_stats=NS(games_played=0, goals=0, assists=0),
-           contract=NS(salary=6500000, cap_hit=6500000,
-                       years_remaining=3, no_movement_clause=False,
-                       no_trade_clause=True, two_way=False,
-                       entry_level=False, signing_bonus=500000,
-                       ahl_salary=0, modified_ntc_teams=0),
-           last_season={"gp": 72, "g": 28, "a": 41},
-           prior_season_stats=None)
+    """A real player, with the history these screens show."""
+    first, last = name.split()
+    p = Player(first_name=first, last_name=last, primary_position=pos,
+               age=22 + i % 10)
+    p.id = i
+    p.contract = Contract(salary=6500000, years_remaining=3)
+    for key, value in dict(
+            jersey_number=i + 9, team_name="Toronto Maple Leafs",
+            nationality="Canada", potential_grade="B", height="6'1\"",
+            weight=195, morale=72, happiness=68, loyalty=74,
+            condition=88.0, squad_status="Key Player",
+            recent_game_grades=GRADES.get(i, [55, 60, 58, 62, 57]),
+            mesh_form=-0.9,  # hidden state contradicts form on purpose
+            current_point_streak=2, longest_point_streak=9,
+            draft_year=2021, draft_position="Round 1, Pick 12",
+            captaincy="C" if i == 1 else "").items():
+        setattr(p, key, value)
+    for key, value in dict(games_played=34, goals=16, assists=24,
+                           wins=18, losses=9, shutouts=3,
+                           shots_against=900, saves=826, plus_minus=12,
+                           penalties_in_minutes=20, hits=54,
+                           blocked_shots=31, shots=118).items():
+        try:
+            setattr(p.stats, key, value)
+        except AttributeError:      # worked out from the others
+            pass
     for j, a in enumerate(ATTRS):
         setattr(p, a, 55 + ((i * 7 + j * 3) % 40))
     p.injury_proneness = 32
@@ -210,6 +192,7 @@ def main():
     # 3) Analytics: each game rating + simple average
     idx = [i for i, l in enumerate(prof._tab_labels)
            if "Analytics" in l]
+    check("analytics_tab_found", bool(idx), prof._tab_labels)
     if idx:
         prof._tabs.setCurrentIndex(idx[0])
         app.processEvents()
@@ -224,7 +207,11 @@ def main():
               and "last 10" not in txt, "")
     prof.hide()
 
-    # 4) Profile Overview, toggle forced ON in settings: still none
+    # 4) Profile Overview with a legacy per-career flag set to ON.
+    # The screens read the setting (still off), never that flag.
+    from native_ui.screens import settings as settings_store
+    check("setting_is_off",
+          settings_store.get_show_composite_ratings() is False)
     game_on, _t, roster_on, _c = _game(toggle_on=True)
     prof_on = PlayerProfileScreen(game_on, mw)
     prof_on.resize(1920, 1080)
@@ -232,7 +219,7 @@ def main():
     prof_on.show()
     app.processEvents()
     shot(prof_on, "04_profile_no_category_avg_toggle_on",
-         "PD-15 toggle forced ON (legacy/hand-edited setting): "
+         "PD-15 legacy per-career flag ON, setting OFF: "
          "still NO category avg, no composite panel")
     check("profile_no_avg_label_toggle_on", avg_hits(prof_on) == [],
           avg_hits(prof_on))

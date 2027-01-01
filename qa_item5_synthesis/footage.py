@@ -1,14 +1,16 @@
 """Item 5 footage: operate Scout Synthesis on a real career -- setup,
 sim ~2 months (beats file reports, monthly cross-check fires), open
 Scouting > Synthesis, cross-check through the real button, filter
-split rooms / leans, read reliability. Screenshots beside this file.
+split rooms / leans, read reliability. Screenshots go to $QA_OUT or the temp folder.
 Run offscreen with pdvenv python."""
 import os, sys
 from types import SimpleNamespace as NS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.dirname(os.path.abspath(__file__))
+import qa_common  # noqa: E402
+qa_common.private_user_data()
+OUT = qa_common.out_dir("item5")
 CYCLE = os.environ.get("CYCLE", "cycle1")
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
@@ -37,12 +39,8 @@ user = game.user_team
 print("user", user.team_name, "date", game.current_date,
       "scouts", len(ss._scouts(user)),
       "pool", len(game.league.draft_prospects))
-leaders = sorted(user.roster, key=lambda p: -getattr(p, "leadership", 0))
-if leaders and not any(getattr(p, "captaincy", None) for p in leaders):
-    leaders[0].captaincy = "C"
-    for p in leaders[1:3]: p.captaincy = "A"
-for day in range(62):
-    game.simulate_day()
+qa_common.answer_blockers(game)
+qa_common.advance_days(game, 62)
 state = ss.ensure_synthesis(user)
 rows = ss.consensus_board(user, list(game.league.draft_prospects))
 print("after sim", game.current_date,
@@ -109,4 +107,11 @@ print("SYNTHETIC maturity check (prospects aged 4 years in place)", res,
        for r in ss.reliability_rows(user)])
 tab.refresh(); app.processEvents()
 shot("synthesis_reliability_graded_SYNTHETIC_aging")
-print("DONE")
+check = qa_common.check
+check("scouts filed opinions", len(state["opinions"]) > 0)
+check("the board lists prospects", len(rows) > 0)
+check("no hidden value in the payload", not ss.audit_payload(rows),
+      str(ss.audit_payload(rows)))
+check("aged prospects are graded", any(
+    r["graded"] for r in ss.reliability_rows(user)))
+qa_common.finish()

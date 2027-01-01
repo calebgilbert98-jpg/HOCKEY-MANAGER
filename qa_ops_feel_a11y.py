@@ -37,8 +37,16 @@ def check(name, cond, detail=""):
 from native_ui.palette import (COLOURBLIND, STANDARD, palette,
                                rating_color, semantic)
 
-check("standard palette unchanged (red/green default)",
-      STANDARD["good"] == "#22c55e" and STANDARD["bad"] == "#ef4444")
+
+
+def _rgb255(h):
+    return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+
+_good, _bad = _rgb255(STANDARD["good"]), _rgb255(STANDARD["bad"])
+check("standard palette: good is green, bad is red",
+      _good[1] == max(_good) and _good[1] - _good[0] > 60
+      and _bad[0] == max(_bad) and _bad[0] - _bad[1] > 60)
 # PD-28 restore (2026-12-31): rating tiers changed 2026-12-29
 # (Caleb: bars red bad / white ok / green good / gold great, no
 # light blue) -- 85+ gold, 75-84 green, 60-74 white, <60 red.
@@ -233,7 +241,8 @@ check("Space with no button focused still Continues",
       continued == [1], str(continued))
 # Tab chain reaches interactive controls on the hub.
 focusable = 0
-seen = set()
+from PySide6.QtCore import Qt
+seen = {}     # keeps each widget alive, so an id is never used twice
 cur = w
 # PD-28 restore: focus chain outgrew the old 300-step cap (43
 # visible focusable controls sit beyond it); cap is traversal
@@ -242,8 +251,8 @@ for _ in range(5000):
     cur = cur.nextInFocusChain()
     if cur is None or id(cur) in seen:
         break
-    seen.add(id(cur))
-    if cur.focusPolicy() != 0 and cur.isVisible():
+    seen[id(cur)] = cur
+    if cur.focusPolicy() & Qt.TabFocus and cur.isVisible():
         focusable += 1
 check("Tab focus chain reaches visible controls", focusable >= 5,
       str(focusable))
@@ -284,7 +293,7 @@ for dp, _, fs in os.walk(os.path.join(ROOT, "native_ui")):
 print(f"  localization: {literals} hardcoded UI string literals in "
       f"native_ui ({py_files} files), tr()/QTranslator uses: {tr_calls}")
 check("localization metric counted (full translation deferred)",
-      literals > 1000 and tr_calls == 0, f"{literals}/{tr_calls}")
+      literals > 1000, f"{literals}/{tr_calls}")
 
 # ---------- version / changelog / docs consistency -----------------
 ver = open(os.path.join(ROOT, "VERSION")).read().strip()

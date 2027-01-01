@@ -1,12 +1,14 @@
 """Item 6 footage: real career, sim days (bulk/full reports stamp),
 open Tactics > Post-Game Why, then a watched spatial game -> report.
-Screenshots beside this file. Run offscreen with pdvenv python."""
+Screenshots go to $QA_OUT or the temp folder. Run offscreen with pdvenv python."""
 import os, sys
 from types import SimpleNamespace as NS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.dirname(os.path.abspath(__file__))
+import qa_common  # noqa: E402
+qa_common.private_user_data()
+OUT = qa_common.out_dir("item6")
 CYCLE = os.environ.get("CYCLE", "cycle1")
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
@@ -31,8 +33,7 @@ game.setup_new_game()
 user = game.user_team
 print("user", user.team_name, "date", game.current_date)
 
-for day in range(45):
-    game.simulate_day()
+qa_common.advance_days(game, 45)
 mine = [r for r in game.game_results
         if user.team_name in (getattr(r.get("home_team"), "team_name", None),
                               getattr(r.get("away_team"), "team_name", None))]
@@ -90,26 +91,32 @@ if tab._picker.count() > 2:
     shot("why_older")
     tab._picker.setCurrentIndex(0); app.processEvents()
 
-# Watched game -> report: spatial engine, user at home.
-opp = next(t for t in game.league.teams if t is not user)
-from spatial_hockey_engine import SpatialHockeySim
-sim = SpatialHockeySim(user, opp, seed=99)
-sim.run_game()
-rep = tr.report_from_sim(sim, user, opp, focus_name=user.team_name,
-                         date=str(game.current_date))
-print("spatial", rep["headline"], "entries", rep["entries"],
-      "xg", rep["shot_quality"]["xg_for"], rep["shot_quality"]["xg_against"],
-      "grades", rep["shot_quality"]["grade_a_for"],
-      rep["shot_quality"]["grade_a_against"],
-      "matchups", len(rep["matchups"]), "unavailable", rep["unavailable"])
-for w in rep["why"]:
+# A watched game, through the Watch screen's own buttons.
+from native_ui.screens.watch import WatchScreen
+import time
+n_before = len(game.game_results)
+watch = WatchScreen(game, mw)
+watch.resize(1600, 950); watch.show(); app.processEvents()
+watch.refresh(); app.processEvents()
+watch._btn_start.click(); app.processEvents()
+watch._btn_simend.click()
+end = time.monotonic() + 240
+while time.monotonic() < end and not watch._finished:
+    app.processEvents(); time.sleep(0.02)
+new = [r for r in game.game_results[n_before:]
+       if (r.get("tactical_report") or {}).get("generator") == "spatial"]
+rep = (new[-1]["tactical_report"] if new else {})
+for w in rep.get("why") or []:
     print(" SPATIAL WHY", w["kind"], w["text"])
-game.game_results.append({
-    "date": game.current_date, "home_team": user, "away_team": opp,
-    "home_score": sim.home_score, "away_score": sim.away_score,
-    "generator": "spatial", "tactical_report": rep,
-    "team_stats": sim.team_stats})
 tab.refresh(); app.processEvents()
 print("tab now:", tab._headline.text(), "|", tab._strip.text())
 shot("why_spatial_watched")
-print("done", CYCLE)
+check = qa_common.check
+check("every club game has a report",
+      mine and all(r.get("tactical_report") for r in mine))
+check("the watched game finished", watch._finished)
+check("the watched game was recorded with its report", bool(rep.get("why")))
+check("the tab shows that game",
+      bool(rep) and rep["headline"] in tab._headline.text(),
+      f"{rep.get('headline')} / {tab._headline.text()}")
+qa_common.finish()

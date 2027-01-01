@@ -1,7 +1,7 @@
 """Item 8 footage: real career -> bulk/full commentary reports in
 Tactics > Post-Game Why, then a watched game on the Watch screen
 (rink + ticker, Text feed at 4x, sim-to-end) and the recorded
-result's commentary block.  Screenshots beside this file.
+result's commentary block.  Screenshots go to $QA_OUT or the temp folder.
 Run offscreen with pdvenv python."""
 import collections
 import os
@@ -13,7 +13,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.dirname(os.path.abspath(__file__))
+import qa_common  # noqa: E402
+qa_common.private_user_data()
+OUT = qa_common.out_dir("item8")
 CYCLE = os.environ.get("CYCLE", "cycle1")
 
 from PySide6.QtWidgets import QApplication
@@ -44,8 +46,7 @@ game.setup_new_game()
 user = game.user_team
 print("user", user.team_name, "date", game.current_date)
 
-for day in range(45):
-    game.simulate_day()
+qa_common.advance_days(game, 45)
 mine = [r for r in game.game_results
         if user.team_name in (getattr(r.get("home_team"), "team_name", None),
                               getattr(r.get("away_team"), "team_name", None))]
@@ -177,4 +178,12 @@ print("recorded", rep.get("headline"), rep.get("generator"),
       "available", comm.get("available"))
 for h in comm.get("highlights") or []:
     print(" REC HL", h["period"], h["priority"], h["text"])
-print("done", CYCLE)
+check = qa_common.check
+check("the season wrote commentary", len(with_comm) > 0)
+check("the watched game finished", watch._finished)
+check("the feed has lines that differ",
+      len(texts) > 20 and len(set(texts)) > len(texts) * 0.5,
+      f"{len(set(texts))} of {len(texts)}")
+check("the watched game was recorded with commentary",
+      bool(comm.get("available")), str(rep.get("headline")))
+qa_common.finish()

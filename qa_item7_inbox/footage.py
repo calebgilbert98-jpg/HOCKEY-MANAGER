@@ -5,7 +5,7 @@ send_email_to_user path (central deadline stamping), aged to due /
 due-soon, duplicates, urgent FYI. Operates: workflow list, blocker
 reader + name link, Continue state, custom view save + columns,
 persistence across a fresh screen instance, FYI view.
-Screenshots beside this file. Run offscreen with pdvenv python;
+Screenshots go to $QA_OUT or the temp folder. Run offscreen with pdvenv python;
 XDG_CONFIG_HOME pointed at a scratch dir so QSettings is isolated.
 """
 import os, sys
@@ -14,9 +14,10 @@ from types import SimpleNamespace as NS
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT); os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.dirname(os.path.abspath(__file__))
+import qa_common  # noqa: E402
+qa_common.private_user_data()
+OUT = qa_common.out_dir("item7")
 CYCLE = os.environ.get("CYCLE", "cycle1")
-os.environ["XDG_CONFIG_HOME"] = os.path.join(OUT, "config")
 from PySide6.QtWidgets import QApplication
 app = QApplication.instance() or QApplication([])
 from native_ui.theme import theme_qss
@@ -39,8 +40,7 @@ game.apply_startup_settings({
 game.set_user_team("Carolina Hurricanes")
 game.setup_new_game()
 user = game.user_team
-for _ in range(20):
-    game.simulate_day()
+qa_common.advance_days(game, 20)
 game._headless_sim = False
 today = game.current_date
 print("user", user.team_name, "date", today,
@@ -138,12 +138,11 @@ print("link navigation:", opened)
 screen._pill_buttons["decision"].click(); app.processEvents()
 screen._toggle_column("category", True)
 screen._toggle_column("flags", False)
-import native_ui.screens.inbox as inbox_mod
-_orig = inbox_mod.QInputDialog.getText
-inbox_mod.QInputDialog.getText = staticmethod(
-    lambda *a, **k: ("QA due decisions", True))
+from native_ui.dialogs import modal
+_orig = modal.get_text
+modal.get_text = lambda *a, **k: ("QA due decisions", True)
 screen._on_save_view()
-inbox_mod.QInputDialog.getText = _orig
+modal.get_text = _orig
 print("saved views:", [v["name"] for v in screen._saved_views],
       "columns:", screen._columns)
 shot("custom_view")
@@ -167,4 +166,16 @@ print("after deciding, inbox blockers:",
       "continue label:", label2)
 screen.refresh(); app.processEvents()
 shot("after_decide")
-print("done", CYCLE)
+check = qa_common.check
+check("the due decision stops Continue", len(inbox_blockers) > 0)
+check("a duplicate offer asks once", len(inbox_blockers) == 1,
+      str([b["title"] for b in inbox_blockers]))
+check("the name links open player and club",
+      opened[:2] == [("player", star.full_name), ("team", opp.team_name)],
+      str(opened))
+check("a saved view survives a new screen", any(
+    screen2._view_combo.itemText(i).endswith("QA due decisions")
+    for i in range(screen2._view_combo.count())))
+check("deciding clears the stop", not any(
+    str(b.get("id", "")).startswith("inbox_decision") for b in blockers2))
+qa_common.finish()

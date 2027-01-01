@@ -43,7 +43,8 @@ Playtest / soak use (call once per in-game day, after daily maintenance):
 QA use: ``assert_league_ok(league)`` raises AssertionError listing every
 error-severity violation. ``phase="preseason"`` / ``"offseason"``
 downgrades dress + floor to warnings (clubs legitimately sit short /
-under the floor then); pass ``severities={"cap_over": "warn"}`` to
+under the floor then); in preseason a
+roster above 23 is a warning too (training camp); pass ``severities={"cap_over": "warn"}`` to
 override any code's severity.
 
 CLI:
@@ -122,6 +123,9 @@ class _Collector:
         if (code in _PHASE_SOFT and code not in self.overrides
                 and self.phase in ("preseason", "offseason")):
             sev = WARN
+        if (code == "active_roster_over" and code not in self.overrides
+                and self.phase == "preseason"):
+            sev = WARN      # camp: clubs carry extra men until October
         self.violations.append({
             "code": code, "severity": sev, "team": team,
             "detail": detail, "values": values,

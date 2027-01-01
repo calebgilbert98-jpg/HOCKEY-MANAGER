@@ -191,7 +191,7 @@ def main():
             s * 84.0, 3.55, s * (GOAL_X_FT + 1.25 - 2.5), 3.55,
             s * 6.5, 0.0, 0.9, dt=1/15.0)
         check(f"goalie post-seal reachable s={s}",
-              abs(abs(x) - (GOAL_X_FT - 1.25)) < 1.6 and abs(y - 3.55) < 0.2,
+              abs(abs(x) - (GOAL_X_FT - 1.25)) < 0.3 and abs(y - 3.55) < 0.2,
               f"end={(x,y)} hit={hit}")
 
     print(f"shots swept: {shots}; checks: {CHECKS[0]}; "

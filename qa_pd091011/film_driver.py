@@ -7,8 +7,11 @@ Esc back to hub. Real cursor glide + QTest clicks/keys under Xvfb,
 recorded by x11grab wrapper. Assertions -> verdict.json, exit !=0 on fail.
 """
 import sys, os, time, json
-sys.path.insert(0, '/home/hatch/workspace/HOCKEY-MANAGER-native-ui')
-os.chdir('/home/hatch/workspace/HOCKEY-MANAGER-native-ui')
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+os.chdir(REPO)
+import qa_common
+qa_common.private_user_data()
 from PySide6.QtWidgets import *
 from PySide6.QtCore import Qt, QPoint, QTimer
 from PySide6.QtGui import QCursor
@@ -18,7 +21,7 @@ from native_ui.main_window import MainWindow
 from game_manager import GameManager
 game = GameManager()
 win = MainWindow(game=game); win.resize(1600, 1000); win.move(0, 0); win.show(); win.activateWindow(); win.setFocus(Qt.OtherFocusReason)
-OUT = '/tmp/pd091011'; os.makedirs(OUT, exist_ok=True)
+OUT = qa_common.out_dir('pd091011')
 T0 = time.time(); segments = []; verdict = {'checks': {}, 'facts': {}}
 logf = open(f'{OUT}/log.txt', 'w')
 def say(*a):
@@ -121,21 +124,12 @@ if fantasy is not None:
 # pick a club (real click on team grid)
 team_btn = click_text('Boston Bruins') or click_text('Bruins')
 pump(0.8); shot('02_team_picked')
-seg('pd10-setup', 'PD-10: Advanced Setup - Composite ratings ON then OFF (ends OFF)')
+seg('pd10-setup', 'PD-10: Advanced Setup offers no composite ratings')
 click_tab('Advanced Setup'); pump(1.0)
-comp = find_checkbox('Composite ratings')
-check('composite_checkbox_found', comp is not None)
-if comp is not None:
-    say('composite initial checked =', comp.isChecked(), 'visible =', comp.isVisible())
-    verdict['facts']['composite_initial'] = comp.isChecked()
-    glide(comp.mapToGlobal(QPoint(12, comp.height()//2))); pump(0.6)
-    shot('03_advanced_composite_initial')
-    if not comp.isChecked():
-        click_widget(comp, 'Composite ON', pos=QPoint(12, comp.height()//2)); pump(0.9)
-        shot('04_composite_on')
-    click_widget(comp, 'Composite OFF', pos=QPoint(12, comp.height()//2)); pump(0.9)
-    shot('05_composite_off')
-    check('composite_off_in_setup', not comp.isChecked())
+# Settings keeps the switch; a new career never asks (Caleb, 2026-12-30).
+check('setup_has_no_composite_checkbox',
+      find_checkbox('Composite ratings') is None)
+shot('03_advanced_setup')
 click_tab('Choose Team'); pump(0.9)
 if fantasy is not None:
     check('fantasy_still_off_after_tab_switch', not fantasy.isChecked(),
@@ -153,7 +147,8 @@ pump(1.5)
 check('hub_reached', win._current_screen == 'hub', win._current_screen)
 ss = getattr(game, 'startup_settings', None) or {}
 say('startup_settings', {k: ss.get(k) for k in ('show_composite_ratings', 'fantasy_draft')})
-check('startup_composites_false', ss.get('show_composite_ratings') is False, ss.get('show_composite_ratings'))
+from native_ui.screens import settings as settings_store
+check('composites_setting_off', settings_store.get_show_composite_ratings() is False)
 check('startup_fantasy_false', not ss.get('fantasy_draft'), ss.get('fantasy_draft'))
 check('no_pending_fantasy', not getattr(game, 'pending_fantasy_draft', None),
       getattr(game, 'pending_fantasy_draft', None))
@@ -215,6 +210,9 @@ try:
 except Exception as e:
     say('continue state2 FAIL', repr(e))
 shot('07h_hub_cleared'); pump(1.0)
+# The first-visit guide holds the keyboard until it is closed.
+if click_text('Got it'):
+    pump(0.8)
 date_before = getattr(game, 'current_date', None)
 verdict['facts']['date_before_space'] = str(date_before)
 say('date before Space', date_before, 'focus', type(app.focusWidget()).__name__,
@@ -275,13 +273,16 @@ if clicked_player is None:
 pump(1.8)
 say('profile screen', win._current_screen, 'player', clicked_player)
 shot('10_profile_no_composites'); pump(1.4)
+check('profile_opened', bool(clicked_player) and 'player' in str(win._current_screen),
+      f'{clicked_player} on {win._current_screen}')
 labels = visible_labels()
 comp_labels = [t for t in labels if 'Composite Ratings' in t or 'Chance Creation' in t]
 check('profile_no_composite_ratings', not comp_labels, comp_labels[:5])
 check('profile_shows_attributes', any('ATTRIBUTES' in t.upper() for t in labels),
       [t[:50] for t in labels if 'ttribute' in t][:3])
-# scouting tab too, if present
-if click_tab('Scout Report'):
+_scout = click_tab('Scout Report')
+check('scout_report_tab_found', _scout)
+if _scout:
     pump(1.4); shot('11_profile_scouting')
     labels2 = visible_labels()
     comp2 = [t for t in labels2 if 'Composite Ratings' in t or 'Chance Creation' in t]
@@ -308,7 +309,7 @@ for _nm,_c in (('personality',_pers),('archetype',_arch),('ambition',_amb)):
     say('PD09',_nm,'players',len(_players),'populated',_pop,'distinct',len([k for k in _c if k]),'top_share',round(_top/max(_pop,1),3),_c.most_common(5))
     check(f'pd09_{_nm}_populated', _pop>=max(100,int(len(_players)*0.8)), f'{_pop}/{len(_players)}')
     check(f'pd09_{_nm}_diverse', len([k for k in _c if k])>=4 and _top/max(_pop,1)<0.55, _c.most_common(3))
-click_tab('Personality'); pump(1.2); shot('10b_pd09_profile'); pump(1.0)
+check('personality_tab_found', click_tab('Personality')); pump(1.2); shot('10b_pd09_profile'); pump(1.0)
 _lab=' | '.join(visible_labels())
 check('pd09_profile_shows_identity', any(k in _lab for k in ('Personality','Archetype','Ambition','Grinder','Sniper','Playmaker')), _lab[:200])
 seg('pd11-inbox-analytics', 'PD-11: inbox email + analytics screens')

@@ -124,9 +124,14 @@ class ShortlistManager:
         """Copy entries from the legacy global file into this per-save
         store. Never raises; never touches the global file."""
         try:
-            if not os.path.exists(self.GLOBAL_SAVE_FILE):
+            # The player's data folder first; older builds wrote the list
+            # next to the program.
+            old = next((p for p in (self._path(self.GLOBAL_SAVE_FILE),
+                                    self.GLOBAL_SAVE_FILE)
+                        if os.path.exists(p)), None)
+            if old is None:
                 return
-            with open(self.GLOBAL_SAVE_FILE, 'r') as f:
+            with open(old, 'r') as f:
                 data = json.load(f)
             if not isinstance(data, list):
                 return

@@ -68,7 +68,7 @@ class Qt:
     Horizontal = 1
     Vertical = 2
     AlignLeft = 0x01
-    AlignRight = 0x82
+    AlignRight = 0x02
     AlignHCenter = 0x04
     AlignTop = 0x20
     AlignBottom = 0x40
@@ -118,9 +118,21 @@ class QTimer:
     def isActive(self):
         return getattr(self, "_active", False)
 
-    @staticmethod
-    def singleShot(ms, cb):
-        pass
+    # Real Qt runs these from its event loop. Nothing turns one here, so
+    # they wait until a test asks for them.
+    _waiting = []
+
+    @classmethod
+    def singleShot(cls, ms, *args):
+        cls._waiting.append((ms, args[-1]))
+
+    @classmethod
+    def run_pending(cls):
+        """Run what singleShot queued, soonest first."""
+        todo, cls._waiting[:] = sorted(cls._waiting, key=lambda w: w[0]), []
+        for _ms, cb in todo:
+            cb()
+        return len(todo)
 
 
 class Signal:
@@ -165,15 +177,57 @@ class QObject:
 
 class _QEventMeta(type):
     def __getattr__(cls, name):
-        return hash(name) % 10000
+        raise AttributeError(f"QEvent.{name} is not in the stub")
 
 
 class QEvent(metaclass=_QEventMeta):
+    Timer = 1
+    MouseButtonPress = 2
+    MouseButtonRelease = 3
+    MouseButtonDblClick = 4
+    MouseMove = 5
+    KeyPress = 6
+    KeyRelease = 7
+    FocusIn = 8
+    FocusOut = 9
+    Enter = 10
+    Leave = 11
+    Paint = 12
+    Move = 13
+    Resize = 14
+    Show = 17
+    Hide = 18
+    Close = 19
+    Wheel = 31
+    ShortcutOverride = 51
+    LayoutRequest = 76
+    PaletteChange = 39
+    ToolTip = 110
+    WindowActivate = 24
+    WindowDeactivate = 25
+    WindowStateChange = 105
+    StyleChange = 100
+    FontChange = 97
+    EnabledChange = 98
+    HoverEnter = 127
+    HoverLeave = 128
+    HoverMove = 129
+    DeferredDelete = 52
+    DragEnter = 60
+    DragMove = 61
+    DragLeave = 62
+    Drop = 63
+    ContextMenu = 82
+    Shortcut = 117
+
     def __init__(self, type_=0):
         self._type = type_
 
     def type(self):
         return self._type
+
+
+QEvent.Type = QEvent
 
 
 class QRectF(QRect):
@@ -186,10 +240,22 @@ class QPointF:
 
 
 class QSettings:
-    _store = {}
+    # One store per name, as Qt keeps one file per organisation and app.
+    _stores = {}
 
     def __init__(self, *a, **k):
-        pass
+        self._store = self._stores.setdefault(
+            tuple(str(x) for x in a), {})
+
+    @classmethod
+    def reset(cls):
+        cls._stores.clear()
+
+    def contains(self, key):
+        return key in self._store
+
+    def remove(self, key):
+        self._store.pop(key, None)
 
     def value(self, key, default=None, type=None):
         return self._store.get(key, default)
@@ -202,8 +268,19 @@ class QSettings:
 
 
 class QThread(QObject):
-    def start(self):
+    """Runs at once, on the calling thread."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.started, self.finished = _Signal(), _Signal()
+
+    def run(self):
         pass
+
+    def start(self, *a):
+        self.started.emit()
+        self.run()
+        self.finished.emit()
 
     def quit(self):
         pass

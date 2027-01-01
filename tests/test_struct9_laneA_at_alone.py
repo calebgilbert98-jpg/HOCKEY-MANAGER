@@ -162,7 +162,7 @@ def test_no_xg_slider_in_at_paths():
 
 def _good_set():
     return {"dag": 0.12,
-            "levels": {"GPG": 2.6, "SOG": 29.0, "att": 42.0, "ent": 61.0,
+            "levels": {"GPG": 2.95, "SOG": 29.0, "att": 42.0, "ent": 61.0,
                        "ctrl": .49, "NZ": .23, "FO": 46.0, "PPpool": .20,
                        "off": 2.3, "icing": 5.0, "SHg": .45, "SHs": 9.5},
             "deltas": {k: 0.0 for k in ev.DELTAS}}

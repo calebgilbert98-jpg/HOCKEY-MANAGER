@@ -9,6 +9,9 @@ from .QtCore import _Signal
 class QWidget:
     def __init__(self, parent=None):
         self._parent = parent
+        self._kids = []
+        if isinstance(parent, QWidget):
+            parent._kids.append(self)
         self._layout = None
         self._visible = True
         self._deleted = False
@@ -29,7 +32,11 @@ class QWidget:
         return self._visible
 
     def deleteLater(self):
+        """Takes its children with it, as Qt does."""
         self._deleted = True
+        for kid in self._kids:
+            if not kid._deleted:
+                kid.deleteLater()
 
     def setObjectName(self, n):
         self._object_name = n
@@ -310,12 +317,21 @@ class QComboBox(QWidget):
 class QTableWidgetItem:
     def __init__(self, text=""):
         self._text = str(text)
+        self._data = {}
 
     def text(self):
         return self._text
 
-    def setData(self, *a):
-        pass
+    def setText(self, text):
+        self._text = str(text)
+
+    def setData(self, role, value):
+        self._data[int(role)] = value
+        if int(role) in (0, 2):     # display and edit: the text
+            self._text = str(value)
+
+    def data(self, role):
+        return self._text if int(role) in (0, 2) else self._data.get(int(role))
 
 
 class _Header:
@@ -363,6 +379,8 @@ class QTableWidget(QWidget):
 
     def setRowCount(self, n):
         self._rows = n
+        for cell in [c for c in self._cells if c[0] >= n]:
+            del self._cells[cell]
 
     def rowCount(self):
         return self._rows
@@ -547,13 +565,66 @@ class QLineEdit(QWidget):
         return self._text
 
 
+class QListWidgetItem(QTableWidgetItem):
+    def __init__(self, text="", parent=None):
+        super().__init__(text)
+        self._check = 0
+        self._list = None
+        if parent is not None:
+            parent.addItem(self)
+
+    def checkState(self):
+        return self._check
+
+    def setCheckState(self, state):
+        if state != self._check:
+            self._check = state
+            if self._list is not None:
+                self._list.itemChanged.emit(self)
+
+
 class QListWidget(QWidget):
-    pass
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items = []
+        self._row = -1
+        self.itemChanged = _Signal()
+        self.itemClicked = _Signal()
+        self.itemDoubleClicked = _Signal()
+        self.currentRowChanged = _Signal()
 
+    def addItem(self, item):
+        if not isinstance(item, QListWidgetItem):
+            item = QListWidgetItem(item)
+        item._list = self
+        self._items.append(item)
 
-class QListWidgetItem:
-    def __init__(self, *a):
-        pass
+    def addItems(self, texts):
+        for text in texts:
+            self.addItem(text)
+
+    def count(self):
+        return len(self._items)
+
+    def item(self, row):
+        return self._items[row] if 0 <= row < len(self._items) else None
+
+    def takeItem(self, row):
+        return self._items.pop(row) if 0 <= row < len(self._items) else None
+
+    def clear(self):
+        self._items, self._row = [], -1
+
+    def currentRow(self):
+        return self._row
+
+    def currentItem(self):
+        return self.item(self._row)
+
+    def setCurrentRow(self, row):
+        if row != self._row:
+            self._row = row
+            self.currentRowChanged.emit(row)
 
 
 class QSplitter(QWidget):
@@ -589,13 +660,27 @@ class QStackedWidget(QWidget):
 
 
 class QMessageBox:
+    Ok = 0x00000400
+    Yes = 0x00004000
+    No = 0x00010000
+    Cancel = 0x00400000
+
     @staticmethod
     def information(*a):
-        pass
+        return QMessageBox.Ok
 
     @staticmethod
     def warning(*a):
-        pass
+        return QMessageBox.Ok
+
+    @staticmethod
+    def critical(*a):
+        return QMessageBox.Ok
+
+    @staticmethod
+    def question(*a):
+        """Nobody is there to agree; a test that wants Yes patches this."""
+        return QMessageBox.No
 
 
 class QDialog(QWidget):
@@ -679,6 +764,8 @@ class QCheckBox(QWidget):
         self.clicked = _Signal()
 
     def setChecked(self, b):
+        if bool(b) == self._checked:
+            return
         self._checked = bool(b)
         self.stateChanged.emit(2 if b else 0)
         self.toggled.emit(bool(b))
@@ -691,26 +778,38 @@ class QRadioButton(QCheckBox):
     """Beta11 integration: screens/base.py + development.py import
     QRadioButton; the stub lacked it, breaking test_native_team_h
     at import (same class as lane H's QDialogButtonBox note)."""
-    def __init__(self, text="", parent=None):
-        super().__init__(text, parent)
-        self.toggled = _Signal()
-
-    def setChecked(self, b):
-        super().setChecked(b)
-        self.toggled.emit(bool(b))
 
 
 class QButtonGroup:
     def __init__(self, parent=None):
         self._parent = parent
         self._buttons = []
-        self._exclusive = False
+        self._exclusive = True
+        self._ids = {}
+        self.buttonClicked = _Signal()
+        self.idClicked = _Signal()
+        self.idToggled = _Signal()
 
     def setExclusive(self, b):
         self._exclusive = bool(b)
 
-    def addButton(self, b):
+    def addButton(self, b, id=-1):
         self._buttons.append(b)
+        if id == -1:    # Qt numbers these from -2 down
+            id = min([-1, *self._ids.values()]) - 1
+        self._ids[b] = id
+
+    def id(self, b):
+        return self._ids.get(b, -1)
+
+    def button(self, id):
+        return next((b for b, i in self._ids.items() if i == id), None)
+
+    def checkedButton(self):
+        return next((b for b in self._buttons if b.isChecked()), None)
+
+    def checkedId(self):
+        return self.id(self.checkedButton())
 
     def buttons(self):
         return list(self._buttons)
@@ -751,14 +850,45 @@ class QStyledItemDelegate(QWidget):
         return QSize(0, 0)
 
 
+class _MenuAction(QWidget):
+    def __init__(self, text="", parent=None):
+        super().__init__(parent)
+        self._text = str(text)
+        self.triggered = _Signal()
+
+    def text(self):
+        return self._text
+
+    def trigger(self):
+        if self.isEnabled():
+            self.triggered.emit(False)
+
+
 class QMenu(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._actions = []
 
-    def addAction(self, text):
-        self._actions.append(text)
-        return text
+    def addAction(self, *args):
+        """addAction(action), or (text) or (text, callback)."""
+        action = args[0]
+        if isinstance(action, str):
+            action = _MenuAction(action, self)
+            if len(args) > 1 and callable(args[-1]):
+                action.triggered.connect(lambda *_a: args[-1]())
+        self._actions.append(action)
+        return action
+
+    def actions(self):
+        return list(self._actions)
+
+    def addMenu(self, title):
+        menu = QMenu(self)
+        menu._title = str(title)
+        return menu
+
+    def addSeparator(self):
+        return None
 
     def exec(self, *a):
         return None

@@ -18,6 +18,10 @@ random.seed(20260929)
 import reputation_system as rs
 from game_classes import Staff, StaffRole
 
+# The career's date, not the computer's: the game registers this at start.
+TODAY = [date(2027, 1, 14)]
+rs.register_date_provider(lambda: TODAY[0])
+
 passed, failed = [], []
 
 
@@ -83,7 +87,7 @@ check("practice + speech + bag_skate all present",
 
 # --- 4. yesterday's identical event does not block today's -------------------
 team4, coach4 = make_team("Fourth Club")
-yesterday = (date.today() - timedelta(days=1)).isoformat()
+yesterday = (TODAY[0] - timedelta(days=1)).isoformat()
 team4.dynamics_log = [{"date": yesterday, "type": "practice",
                        "text": "Great practice after the loss -- Dan Davis "
                                "had them sharp and focused.",
@@ -93,7 +97,7 @@ feed4 = rs.get_dynamics_feed(team4)
 pr4 = [e for e in feed4 if e["type"] == "practice"]
 check("prior-day practice does not suppress today's",
       len(pr4) == 2 and {e["date"] for e in pr4} == {yesterday,
-                                                    date.today().isoformat()})
+                                                    TODAY[0].isoformat()})
 
 # --- 5. once-per-day holds even across a mid-day coaching change -------------
 team5, coach5 = make_team("Fifth Club")

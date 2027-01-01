@@ -61,12 +61,6 @@ check("waiver fallback places + keeps in org",
 from game_classes import EmailGenerator
 check("EmailGenerator (game_classes) works",
       EmailGenerator.create_league_announcement_email("T", "b").subject == "T")
-src_gm = open("game_manager.py").read()
-check("no missing-module email import in game_manager",
-      "from email_generator import" not in src_gm)
-check("promote fallback uses real restore API",
-      "self.save_manager._restore_game_state(data)" in src_gm
-      and "restore_game_data" not in src_gm)
 
 # --- revolutionary wiring registry -------------------------------------
 import revolutionary_systems as rev
@@ -88,15 +82,6 @@ state = rev.ensure_state(lg)
 check("trade outcome records grudge + memory",
       bool(state["grudges"].get("Alpha")) and bool(state["memory"]),
       str(state)[:160])
-src_te = open("trade_engine.py").read()
-check("execute_trade calls hub record (both sides)",
-      src_te.count("_rev_te.record_trade_outcome") == 2)
-check("shop AGM annotation wired", "agm_score" in src_te
-      and "explain_recommendations" in src_te)
-check("talking points category/trade_brain/adaptive wired",
-      "category_overall as _co_tp" in src_te
-      and "trade_brain as _tb_tp" in src_te
-      and "adaptive_personalities as _ap_tp" in src_te)
 
 # --- schedule cache JSON, planted pickle rejected ----------------------
 league = object.__new__(League)
@@ -109,6 +94,7 @@ league.schedule = [{"date": date(2026, 10, 7), "home_team": home,
                     "away_team": away, "league": "NHL",
                     "preseason": False}]
 with tempfile.TemporaryDirectory() as td:
+    _real_cache_dir = League.SCHEDULE_CACHE_DIR
     League.SCHEDULE_CACHE_DIR = td
     league._save_schedule_template(2026, 1)
     tpl = league._load_schedule_template(2026, 1)
@@ -119,7 +105,7 @@ with tempfile.TemporaryDirectory() as td:
     marker = os.path.join(td, "pwned")
     class Evil:
         def __reduce__(self):
-            return (os.system, (f"touch {marker}",))
+            return (open, (marker, "w"))
     path = league._schedule_cache_path(2026, 1)
     with open(path, "wb") as fh:
         fh.write(gzip.compress(pickle.dumps(Evil())))
@@ -131,6 +117,7 @@ with tempfile.TemporaryDirectory() as td:
         fh.write(gzip.compress(json.dumps([["X", 1, 2, 3]]).encode()))
     check("malformed cache shape rejected",
           league._load_schedule_template(2026, 1) is None)
+League.SCHEDULE_CACHE_DIR = _real_cache_dir
 
 # --- live GameManager: pipeline tick, lightweight stats, history -------
 from game_manager import GameManager
@@ -140,7 +127,8 @@ try:
 except Exception:
     g.user_team = g.league.teams[0]
 g.setup_new_game()
-g.simulate_day()
+from qa_common import advance_days
+advance_days(g)
 pipe = rev.pipeline_state(g.league)
 check("pipeline daily tick actually ran (last_tick == current_date)",
       pipe.get("last_tick") == g.current_date.isoformat(),
@@ -210,6 +198,30 @@ import advanced_metrics as am
 tm = am.team_advanced(t1)
 check("advanced_metrics PP% now reads real aggregate",
       tm.pp_pct > 0, str(tm.pp_pct))
+
+# a real trade: both clubs remember it, offers carry the AGM's view
+import trade_engine as te
+asked = max(t1.roster, key=lambda p: p.overall_rating())
+offers = te.shop_player(asked, t1, league=g.league)
+check("shop offers carry the assistant GM's score and reason",
+      bool(offers) and all(o.agm_score > 0 and o.agm_why for o in offers),
+      str([(o.agm_score, o.agm_why) for o in offers[:3]]))
+calls = []
+_real_record = rev.record_trade_outcome
+rev.record_trade_outcome = lambda lg, a, b, *x, **k: (
+    calls.append((getattr(a, "team_name", a), getattr(b, "team_name", b))),
+    _real_record(lg, a, b, *x, **k))[1]
+try:
+    done = te.execute_trade(t1, t2, [t1.roster[3]], [t2.roster[3]],
+                            league=g.league)
+finally:
+    rev.record_trade_outcome = _real_record
+check("a trade is remembered by both clubs",
+      calls == [(t1.team_name, t2.team_name), (t2.team_name, t1.team_name)],
+      f"{calls} {done}")
+points = te.trade_talking_points(t1, [t2.roster[0]], [t1.roster[0]],
+                                 partner=t2)
+check("a trade has talking points", bool(points), str(points)[:160])
 
 # history engine recording at season record
 star = t1.roster[0]

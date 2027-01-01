@@ -34,34 +34,14 @@ check("scoring_rate stamped", abs(float(g.league.scoring_rate) - float(g.scoring
 
 from native_ui.main_window import MainWindow
 w = MainWindow(game=g); w.resize(1280, 800); w.show(); app.processEvents()
-names = sorted(w._screen_classes.keys())
-bad = []
-for n in names:
-    try:
-        w.show_screen(n); app.processEvents()
-        # Lane A: "records" is an alias routing to stats Records tab
-        # (back-trap fix); it intentionally creates no records screen.
-        # PD-28 restore: "team_analytics" is the same alias pattern
-        # (P7 twin merge -> analytics Team tab); verify the alias
-        # actually lands on its target screen, not just absence.
-        _alias = {"records": "stats", "team_analytics": "analytics"}
-        if n in _alias:
-            if w.stack.currentWidget() is not w._screens.get(_alias[n]):
-                bad.append(n)
-        elif n not in w._screens:
-            bad.append(n)
-    except Exception as e:
-        bad.append(f"{n}:{e}")
-check(f"all screens show ({len(names)})", not bad, ",".join(bad[:8]))
+from qa_common import advance_days, walk_screens
+bad = walk_screens(w, app)
+check(f"all screens show ({len(w._screen_classes)})", not bad, str(bad[:8]))
 
-# advance (blockers may legitimately park the day; date or state must move or blocker named)
-before = str(getattr(g, "current_date", ""))
+before = str(g.current_date)
 try:
-    g.simulate_day(); app.processEvents()
-    label, blockers = g.get_continue_state()
-    check("advance day (move or named blocker)",
-          str(getattr(g, "current_date", "")) != before or bool(blockers),
-          f"before={before} after={g.current_date} blockers={blockers}")
+    moved = advance_days(g); app.processEvents()
+    check("advance day", moved == 1, f"{before} -> {g.current_date}")
 except Exception as e:
     check("advance day", False, str(e))
 
@@ -111,10 +91,10 @@ except Exception as e:
 try:
     from trade_engine import shop_player
     team = g.user_team
-    player = max(team.roster, key=lambda p: getattr(p, "overall", 0) or 0)
+    player = max(team.roster, key=lambda p: p.overall_rating())
     offers = shop_player(player, team, league=g.league)
     check("shop_player ranked offers", isinstance(offers, list)
-          and all(o.seller_value > 0 for o in offers),
+          and len(offers) > 0 and all(o.seller_value > 0 for o in offers),
           f"n={len(offers) if isinstance(offers, list) else offers}")
     print(f"  shop: {len(offers)} offers for {player.full_name}"
           + (f", best {offers[0].summary()}" if offers else ""))
@@ -165,6 +145,13 @@ except Exception as e:
 # editor was removed -- no attribute editing anywhere, Caleb
 # 2026-12-30; staff attributes are read-only like player cards).
 try:
+    from PySide6.QtWidgets import (QAbstractSpinBox, QLineEdit, QSlider)
+
+    def _editors(screen):
+        return [type(x).__name__
+                for kind in (QAbstractSpinBox, QLineEdit, QSlider)
+                for x in screen.findChildren(kind)] + [
+                    n for n in dir(screen) if "edit_attr" in n]
     sd = w._screens["staff_detail"].widget()
     staff = None
     for attr in ("staff", "coaching_staff", "staff_members"):
@@ -177,7 +164,7 @@ try:
         staff = S_(); staff.name = "Test Coach"; staff.coaching_forwards = 10
     sd.set_staff(staff); app.processEvents()
     check("staff detail shows staff, no attribute editor",
-          sd._staff is staff and not hasattr(sd, "_edit_attributes"))
+          sd._staff is staff and not _editors(sd), str(_editors(sd)))
 except Exception as e:
     check("staff detail", False, str(e))
 

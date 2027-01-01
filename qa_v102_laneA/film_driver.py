@@ -10,16 +10,16 @@ Assertions scan rendered labels + settings.json; verdict.json.
 import json
 import os
 import sys
-import tempfile
 from types import SimpleNamespace as NS
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 os.chdir(REPO)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ["PD_USER_DATA"] = tempfile.mkdtemp(prefix="pd_v102_film_")
-OUT = os.path.expanduser("~/workspace/puck-v102-laneA-film")
-os.makedirs(OUT, exist_ok=True)
+import qa_common  # noqa: E402
+
+qa_common.private_user_data()
+OUT = qa_common.out_dir("v102-laneA")
 
 
 def main():
@@ -50,8 +50,11 @@ def main():
                    for t in labels(w))
 
     # Reuse the PD-14/15 stub roster (own-team player => exact read).
-    sys.path.insert(0, os.path.join(REPO, "qa_pd1415"))
-    import film_driver as pd1415
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "pd1415_film", os.path.join(REPO, "qa_pd1415", "film_driver.py"))
+    pd1415 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pd1415)
     game, team, roster, _coach = pd1415._game(toggle_on=False)
     # Stub roster lacks some attribute fields (render as 1); seed
     # plausible values so composite bars read like a real card.

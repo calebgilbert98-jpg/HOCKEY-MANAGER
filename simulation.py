@@ -8369,7 +8369,20 @@ class GameSim:
                            * getattr(self, "scoring_multiplier", 1.0))
             except Exception:
                 pass
-            if random.random() < _reb_p:
+            _reb_goal = random.random() < _reb_p
+            # A second chance is a shot like any other: it was missing from
+            # expected goals and the shot map, so every club seemed to
+            # score about a goal a game more than its chances.
+            self.expected_goals[attacking_team.team_name] = \
+                self.expected_goals.get(attacking_team.team_name, 0.0) + _reb_p
+            self._analytics_record_shot(
+                best_attacker, attacking_team, defending_team,
+                ShotLocation.CREASE, 8.0, ShotType.REBOUND, _reb_p, grade="A")
+            self._analytics_tag_shot("goal" if _reb_goal else "save")
+            self._record_chance_grade(best_attacker, "A", False)
+            if _reb_goal:
+                self._record_chance_grade(best_attacker, "A", True)
+            if _reb_goal:
                 self.game_stats[best_attacker.id]['rebounds_scored'] += 1
                 self._update_shot_stats(best_attacker, attacking_team, defending_team,
                                         'high', 8.0, ShotType.REBOUND)

@@ -26,33 +26,26 @@ from native_ui.main_window import MainWindow
 w = MainWindow(game=g); w.resize(1280, 800); w.show(); app.processEvents()
 
 registered = set(w._screen_classes.keys()) | {"hub", "player", "team"}
-import re, pathlib
+import ast, pathlib
 targets = set()
 root = pathlib.Path(__file__).resolve().parent.parent
 for p in (root / "native_ui").rglob("*.py"):
-    targets |= set(re.findall(r'(?:show_screen|navigate_to)\("([a-z_]+)"\)',
-                              p.read_text(errors="ignore")))
+    for call in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+        if isinstance(call, ast.Call) and call.args \
+                and (getattr(call.func, "attr", None)
+                     or getattr(call.func, "id", None)) \
+                in ("show_screen", "navigate_to") \
+                and isinstance(call.args[0], ast.Constant) \
+                and isinstance(call.args[0].value, str):
+            targets.add(call.args[0].value)
 print("ROUTE targets not registered:", sorted(targets - registered))
 print("REGISTERED never targeted by literal:", sorted(registered - targets))
 
 dead = collections.defaultdict(list)
 refresh_fail = []
-# Redirect-by-design aliases: no screen of their own, must land
-# on the target tab screen (records->stats, team_analytics->
-# analytics P7 twin merge).
-_ALIAS = {"records": "stats", "team_analytics": "analytics"}
-for name in sorted(w._screen_classes.keys()):
-    w.show_screen(name); app.processEvents()
-    if name in _ALIAS:
-        if w.stack.currentWidget() is not w._screens.get(_ALIAS[name]):
-            refresh_fail.append((name, "alias did not land on "
-                                + _ALIAS[name]))
-        continue
-    scroll = w._screens.get(name)
-    if scroll is None:
-        refresh_fail.append((name, "not created"))
-        continue
-    inner = scroll.widget() if hasattr(scroll, "widget") else scroll
+
+
+def hunt(name, inner):
     try:
         if hasattr(inner, "refresh"):
             inner.refresh(); app.processEvents()
@@ -68,11 +61,16 @@ for name in sorted(w._screen_classes.keys()):
             if btn.receivers(SIGNAL("clicked()")) == 0 and \
                btn.receivers(SIGNAL("clicked(bool)")) == 0 and \
                btn.receivers(SIGNAL("toggled(bool)")) == 0:
-                txt = btn.text().strip()
-                if txt:
-                    dead[name].append(txt[:60])
-        except Exception:
-            pass
+                txt = btn.text().strip() or btn.toolTip().strip() \
+                    or btn.accessibleName().strip() \
+                    or btn.objectName() or "(icon button without a name)"
+                dead[name].append(txt[:60])
+        except Exception as e:
+            refresh_fail.append((name, f"button check: {e}"))
+
+
+from qa_common import walk_screens
+refresh_fail += walk_screens(w, app, hunt)
 print("\nREFRESH FAILURES:", refresh_fail or "none")
 print("\nDEAD BUTTONS (no clicked/toggled receiver):")
 total = 0

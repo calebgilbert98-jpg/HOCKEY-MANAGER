@@ -1,7 +1,7 @@
 """Item 3 footage: operate the Universe Packs wizard in the real
 Setup screen (sample -> validate -> test-sim gate -> start career),
 then screenshot the loaded universe's standings + roster.
-Run offscreen with the pdvenv python. Screenshots land beside this file.
+Run offscreen with the pdvenv python. Screenshots go to $QA_OUT or the temp folder.
 """
 import os
 import sys
@@ -11,7 +11,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.dirname(os.path.abspath(__file__))
+import qa_common  # noqa: E402
+qa_common.private_user_data()
+OUT = qa_common.out_dir("item3")
 CYCLE = os.environ.get("CYCLE", "cycle1")
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -107,16 +109,8 @@ for cls, name in ((StandingsScreen, "standings"), (RosterScreen, "roster")):
         print(name, "FAILED", exc)
 
 # Sim into November through the real day loop: the pack league must
-# actually play. (Captaincy: the human club's C/A choice is a UI
-# blocker in the real flow; assign here as the user would.)
-leaders = sorted(game.user_team.roster,
-                 key=lambda p: -getattr(p, "leadership", 0))
-if leaders and not any(p.captaincy for p in leaders):
-    leaders[0].captaincy = "C"
-    for p in leaders[1:3]:
-        p.captaincy = "A"
-for day in range(60):
-    game.simulate_day()
+qa_common.answer_blockers(game)
+qa_common.advance_days(game, 60)
 print("after sim date", game.current_date,
       "user GP", game.league.standings[team_name])
 try:
@@ -139,4 +133,11 @@ oct_games = [e for e in game.league.schedule
                                e["away_team"].team_name)]
 print("user club October games", len(oct_games),
       [str(e["date"]) for e in oct_games[:5]])
-print("DONE")
+check = qa_common.check
+check("the pack club plays in October", len(oct_games) > 0)
+check("the pack gate passes", wiz.gate["ok"])
+check("the career runs on the pack", game.user_team.team_name == team_name)
+check("the pack league has results",
+      sum(game.league.standings[team_name][k]
+          for k in ("W", "L", "OTL")) > 0)
+qa_common.finish()

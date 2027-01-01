@@ -143,21 +143,13 @@ t0 = time.time(); rp._seek_anim(290); warm = time.time() - t0
 check("replay warm seek back", rp._anim["cursor"] == 290)
 rp._seek_anim("garbage"); rp._seek_anim(None); rp._seek_anim(float("nan"))
 check("replay garbage seek ignored", rp._anim["cursor"] == 290)
+check("a seek back uses the checkpoints (faster than the first)",
+      warm < cold, f"cold={cold:.4f} warm={warm:.4f}")
 print(f"seek cold300={cold*1000:.0f}ms warm290={warm*1000:.0f}ms")
 
-# --- all 72 screens instantiate ---
-bad = []
-for name in sorted(w._screen_classes):
-    w.show_screen(name); app.processEvents()
-    # PD-28 restore: records -> stats tab, team_analytics ->
-    # analytics Team tab (P7 twin merge); both redirect-by-design.
-    if name in ("records", "team_analytics"):
-        app.processEvents()
-        _tgt = "stats" if name == "records" else "analytics"
-        if w.stack.currentWidget() is not w._screens.get(_tgt):
-            bad.append(name)
-    elif w.stack.currentWidget() is not w._screens.get(name):
-        bad.append(name)
-check("all screens show", not bad, ",".join(bad))
+# --- every registered screen instantiates ---
+from qa_common import walk_screens
+bad = walk_screens(w, app)
+check("all screens show", not bad, str(bad))
 print(f"screens={len(w._screen_classes)+1} PASS={len(PASS)} FAIL={len(FAIL)} {FAIL}")
 sys.exit(1 if FAIL else 0)

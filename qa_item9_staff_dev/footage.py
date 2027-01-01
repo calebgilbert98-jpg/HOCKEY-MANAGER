@@ -1,6 +1,6 @@
 """Item 9 footage: real career -> staff market tab (unified candidates,
 budget line, source labels) -> hire dialog -> hire lands -> development
-screen authority ledger. Screenshots beside this file.
+screen authority ledger. Screenshots go to $QA_OUT or the temp folder.
 Run offscreen with pdvenv python."""
 import os
 import sys
@@ -10,7 +10,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-OUT = os.path.dirname(os.path.abspath(__file__))
+import qa_common  # noqa: E402
+qa_common.private_user_data()
+OUT = qa_common.out_dir("item9")
 CYCLE = os.environ.get("CYCLE", "cycle1")
 
 from PySide6.QtWidgets import QApplication
@@ -41,8 +43,7 @@ user = game.user_team
 print("user", user.team_name, "date", game.current_date,
       "staff payroll", sm.payroll(user), "budget", sm.budget(user))
 
-for day in range(60):
-    game.simulate_day()
+qa_common.advance_days(game, 60)
 print("after sim", game.current_date)
 market = sm.candidates(game.league, user,
                        current_date=game.current_date)
@@ -128,7 +129,6 @@ app.processEvents()
 # Scroll the authority section into view.
 try:
     dev._authority_box.setFocus()
-    scroll = dev.findChild(object, None)
 except Exception:
     pass
 shot(dev, "development_top")
@@ -141,4 +141,12 @@ for _sa in dev.findChildren(QScrollArea):
 app.processEvents()
 shot(dev, "development_authority")
 dev.hide()
-print("FOOTAGE DONE")
+check = qa_common.check
+check("the staff market has people", len(market) > 0)
+check("the hire joined the staff", any(
+    str(getattr(s, "id", "")) == target["id"] for s in user.staff))
+check("payroll stays in budget", sm.payroll(user) <= sm.budget(user),
+      f"{sm.payroll(user)} / {sm.budget(user)}")
+check("players earned development points",
+      any(x["pos"] > 0 for x in led))
+qa_common.finish()

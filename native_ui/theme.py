@@ -507,7 +507,7 @@ QPushButton#chip-btn {
 }
 QPushButton#chip-btn:hover { border-color: #3B82F6; color: #dbe4ff; }
 QPushButton#chip-btn:checked {
-    background: #3B82F6; color: #ffffff; border-color: #3B82F6;
+    background: #2563eb; color: #ffffff; border-color: #3B82F6;
     font-weight: 700;
 }
 QPushButton#chip-btn:disabled { color: #55617a; background: #101827; }

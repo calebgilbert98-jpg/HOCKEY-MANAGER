@@ -356,7 +356,7 @@ def main():
     check("accel cap", max_dv <= VisualizerEngine.DECEL * dt + 0.05,
           max_dv)
     check("turning cap", max_turn < 0.4, max_turn)
-    check("speed cap", max_speed <= VisualizerEngine.BURST_SPEED * 1.2,
+    check("speed cap", max_speed <= VisualizerEngine.BURST_SPEED * 1.05,
           max_speed)
 
     # ---- explicit line_change / rebound / unknown ----------------------------
@@ -384,7 +384,7 @@ def main():
           fend.t == 3600 and fmid.carrier_id == 11 and
           full.frame_at(0).carrier_id == 1,
           (fend.t, fmid.carrier_id))
-    check("full-game checkpoint build time", build_s < 20.0,
+    check("full-game checkpoint build time", build_s < 10.0,
           "%.2fs" % build_s)
     print("INFO  full-game frame_at(3600) build: %.2fs" % build_s)
 

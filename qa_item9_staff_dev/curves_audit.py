@@ -41,10 +41,13 @@ def make(grade, pos, arc, rng):
     return p
 
 
-def run_years(p, years, env, stack=False):
+def run_years(p, years, env, stack=False, key=0):
+    """``key`` fixes each month's dice, so two runs of one player meet
+    the same luck and differ only in what is being compared."""
     curve = [p.overall_rating()]
-    for _ in range(years):
+    for year in range(years):
         for month in range(7):
+            random.seed(f"{key}/{year}/{month}")
             ENG.process_monthly_development(p)
             if stack:
                 # star form + practice spam attempt, every month
@@ -54,6 +57,7 @@ def run_years(p, years, env, stack=False):
                 apply_star_monthly_nudge(p, {})
                 for _ in range(30):
                     da.grant(p, "shooting", 0.15, "practice")
+        random.seed(f"{key}/{year}/end")
         p.age_one_year(env_factor=env)
         curve.append(p.overall_rating())
     return curve
@@ -63,10 +67,10 @@ def cohort(grade, pos, arc, env, n=120, stack=False, seed=11):
     rng = random.Random(seed)
     random.seed(seed)
     peaks, peak_ages, finals, caps = [], [], [], []
-    for _ in range(n):
+    for i in range(n):
         p = make(grade, pos, arc, rng)
         caps.append(p._potential_cap())
-        curve = run_years(p, 10, env, stack=stack)
+        curve = run_years(p, 10, env, stack=stack, key=f"{seed}/{i}")
         peak = max(curve)
         peaks.append(peak)
         peak_ages.append(18 + curve.index(peak))
@@ -104,6 +108,9 @@ for grade in ("A", "B", "C"):
     print(grade, "normal peak", normal["peak_mean"],
           "stacked peak", stacked["peak_mean"],
           "gap", round(stacked["peak_mean"] - normal["peak_mean"], 2))
+    # The authority must keep the peak gap small.
+    gap = stacked["peak_mean"] - normal["peak_mean"]
+    assert abs(gap) <= 1.5, f"{grade}: stacking moves the peak by {gap:.2f}"
 
 print("\n=== veteran decline (28->38) ===")
 rng = random.Random(5)

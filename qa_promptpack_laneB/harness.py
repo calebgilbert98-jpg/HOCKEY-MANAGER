@@ -19,13 +19,26 @@ def load_engine(engine_dir):
         spec.loader.exec_module(mod)
     return sys.modules["spatial_hockey_engine"]
 
-class P:
-    def __init__(self, i, pos, ovr=78):
-        self.id = i; self.primary_position = pos; self.full_name = f"P{i}"
-        self.overall = ovr; self.skating = ovr; self.shooting = ovr
-        self.defense = ovr; self.puck_control = ovr; self.faceoffs = ovr
-        self.goaltending = ovr; self.jersey_number = i % 90 + 1
-        self.hockey_iq = ovr; self.discipline = ovr
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from game_classes import Player, PlayerPosition
+
+_POS = {"C": PlayerPosition.CENTER, "LW": PlayerPosition.LEFT_WING,
+        "RW": PlayerPosition.RIGHT_WING, "LD": PlayerPosition.LEFT_DEFENSE,
+        "RD": PlayerPosition.RIGHT_DEFENSE, "G": PlayerPosition.GOALIE}
+
+
+def P(i, pos, ovr=78):
+    """A real player whose skills all sit at ``ovr``."""
+    p = Player(first_name="P", last_name=str(i), primary_position=_POS[pos],
+               age=26)
+    p.id = i
+    p.jersey_number = i % 90 + 1
+    for a in p._ovr_attributes():
+        setattr(p, a, ovr)
+    p.discipline = ovr
+    return p
+
+
 class T:
     def __init__(self, name, base):
         self.team_name = name; self.roster = []; self.lineup = {}
@@ -64,8 +77,12 @@ def run_one(args):
     sim._headless = True
     spans, absy, hulls = [], [], []
     steps = 0
-    while not sim.done and sim.t < 4300:
-        sim.step(sim.DT); steps += 1
+    real_step = sim.step
+
+    def step(dt):
+        nonlocal steps
+        real_step(dt)
+        steps += 1
         if steps % 10 == 0:
             men = [a for a in sim.agents if a.on_ice and a.role != "G"]
             if len(men) >= 6:
@@ -73,12 +90,9 @@ def run_one(args):
                 spans.append(max(ys) - min(ys))
                 absy.append(sum(abs(y) for y in ys) / len(ys))
                 hulls.append((max(xs) - min(xs)) * (max(ys) - min(ys)))
-        if sim.period >= 4 and sim.home_score != sim.away_score:
-            sim.done = True
+    sim.step = step
+    sim.run_game()
     went_ot = sim.period >= 4
-    if sim.home_score == sim.away_score:
-        sim._shootout(); went_ot = True
-    sim.done = True
     r = sim.result()
     ts = sim.team_stats
     att = sum(g["shot_attempts"] for g in sim.game_stats.values())

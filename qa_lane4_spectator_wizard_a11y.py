@@ -89,7 +89,7 @@ check("receiver resync clears flag", not recv.needs_resync)
 # ================= spectator: socket e2e =================
 host = MultiplayerHost(
     save_data_provider=lambda: (dict(SAVE), "2026-11-01", "sync"),
-    host_name="Host", port=27941, join_secret=SECRET,
+    host_name="Host", port=0, join_secret=SECRET,
     get_teams=lambda: [{"id": t, "name": t}
                        for t in ("TOR", "EDM", "CGY", "WPG")],
     discovery=False)
@@ -146,6 +146,9 @@ try:
     spec.send_ready()
     time.sleep(0.3)
     host.poll_events()
+    check("spectator's ready is refused",
+          not host._ready
+          and host.mark_ready(spec.session_id) is None, str(host._ready))
     check("spectator does not block advance (host+mgr ready = all)",
           host.all_ready(True) is False  # EDM not ready yet
           and all(m["team_id"] for m in host.active_managers()))
@@ -182,13 +185,22 @@ try:
           seq == 7 and any(p.get("feed_seq") == 7
                            for k, p in seen if k == "spectator_event"))
     # Old-host guard.
-    old = MultiplayerClient("Old", join_secret=SECRET)
+    # A host from before spectators: the same one, not offering them.
+    _caps = P.CAPABILITIES[:]
+    P.CAPABILITIES.remove(P.CAP_SPECTATOR)
+    try:
+        old = make_client("Old", "tok-old")
+    finally:
+        P.CAPABILITIES[:] = _caps
+    check("a connected old host offers no spectating",
+          old.session_id and not old.spectator_supported)
     try:
         old.subscribe_spectator()
         check("subscribe on old host raises clearly", False)
     except ConnectionError as exc:
         check("subscribe on old host raises clearly",
-              "old build" in str(exc))
+              "old build" in str(exc), str(exc))
+    old.disconnect()
     mgr.disconnect()
     spec.disconnect()
 finally:
@@ -211,14 +223,17 @@ def ratio(f, b):
     return (max(a, b2) + 0.05) / (min(a, b2) + 0.05)
 
 
-pairs = [("#e8edf5", "#0a0e17"), ("#9aa4b8", "#0d1320"),
-         ("#ffffff", "#2563eb"), ("#ffffff", "#1d4ed8"),
-         ("#aab4c8", "#2a3550"), ("#8b95ab", "#111827"),
-         ("#8b95ab", "#162032"), ("#e8edf5", "#1e3a5f"),
-         ("#9aa4b8", "#162032"), ("#ffffff", "#162032")]
+# Every rule of the theme that sets both its text and its background.
+# Disabled controls are exempt, as in WCAG.
+pairs = []
+for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", THEME_QSS):
+    fg = re.search(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{6})\b", m[2])
+    bg = re.search(r"background(?:-color)?:\s*(#[0-9a-fA-F]{6})\b", m[2])
+    if fg and bg and ":disabled" not in m[1]:
+        pairs.append((" ".join(m[1].split())[-50:], fg[1], bg[1]))
 check("theme text contrast all >= 4.5:1",
-      all(ratio(f, b) >= 4.5 for f, b in pairs),
-      str([(f, b, round(ratio(f, b), 2)) for f, b in pairs
+      len(pairs) >= 15 and all(ratio(f, b) >= 4.5 for _s, f, b in pairs),
+      str([(s, round(ratio(f, b), 2)) for s, f, b in pairs
            if ratio(f, b) < 4.5]))
 check("scrollbar handle >= 3:1 vs track",
       ratio("#5b6b8c", "#0a0e17") >= 3.0,

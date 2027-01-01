@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as td:
 
     class Evil:
         def __reduce__(self):
-            return (os.system, (f"touch {marker}",))
+            return (open, (marker, "w"))
 
     for label, blob in (("gzip", gzip.compress(pickle.dumps(Evil()))),
                         ("raw", pickle.dumps(Evil()))):
@@ -448,10 +448,11 @@ try:
         sm._restore_game_state = real_restore
 
     # invariant checker wired into live advance
-    g.simulate_day()
+    from qa_common import advance_days
+    advance_days(g)
     check("invariant checker runs on live advance",
           isinstance(getattr(g, "_last_invariant_result", None), dict)
-          and "violations" in g._last_invariant_result,
+          and g._last_invariant_result.get("violations") == [],
           str(getattr(g, "_last_invariant_result", None))[:200])
 except Exception as e:
     import traceback

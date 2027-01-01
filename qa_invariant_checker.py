@@ -92,6 +92,9 @@ print("== roster limits ==")
 fat = club("Fat", skaters=22, goalies=2, salary=3_800_000, start=4000)
 check("24 active = active_roster_over",
       "active_roster_over" in codes(check_team(fat)))
+check("24 active is fine in camp, not once the season starts",
+      check_team(fat, phase="preseason")["ok"]
+      and not check_team(fat, phase="regular")["ok"])
 spc = club("Spc", start=5000)
 spc.ahl_roster = [player(5900 + i, "C", 800_000) for i in range(30)]
 check("52 SPC = spc_over", "spc_over" in codes(check_team(spc)))
