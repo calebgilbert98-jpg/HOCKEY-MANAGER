@@ -140,6 +140,9 @@ class MultiplayerClient:
         events so the game layer can skip unpickling save_bytes
         (integrator hook; off by default to avoid holding both)."""
         self.name = (name or "Player")[:32]
+        #: The name the host actually gave us (it renames duplicates,
+        #: "Player" -> "Player (2)"); TEAM_CLAIMED is matched against it.
+        self.assigned_name = None
         #: PD-29: this client's pinned build, sent in HELLO and
         #: checked against the host's WELCOME before the rejoin
         #: token is presented.
@@ -747,6 +750,7 @@ class MultiplayerClient:
                 pass
         elif mtype == P.WELCOME:
             self.session_id = msg.get("session_id")
+            self.assigned_name = str(msg.get("assigned_name") or "") or None
             self.game_date = msg.get("game_date", "unknown")
             self.teams = msg.get("teams", []) or []
             caps = msg.get("capabilities")
@@ -805,7 +809,7 @@ class MultiplayerClient:
                 "successor_order": list(self.successor_order),
                 "is_successor": self.is_successor}))
         elif mtype == P.TEAM_CLAIMED:
-            if msg.get("manager_name") == self.name:
+            if msg.get("manager_name") == (self.assigned_name or self.name):
                 self.team_id = msg.get("team_id")
                 self._last_team_id = self.team_id
             self.events.put(("team_claimed", {

@@ -57,6 +57,7 @@ the other clients rediscover/reconnect to it. See that module.
 
 from __future__ import annotations
 
+import collections
 import os
 import queue
 import socket
@@ -229,6 +230,10 @@ class MultiplayerHost:
         self.events: "queue.Queue[Tuple[str, Dict]]" = queue.Queue()
         self._peers: Dict[str, _Peer] = {}
         self._peers_lock = threading.Lock()
+        #: HELLO nonces already accepted. The client picks the nonce,
+        #: so without this a captured HELLO frame could be replayed
+        #: verbatim to join as that player. Bounded, oldest out first.
+        self._used_hello_nonces = collections.OrderedDict()
         self._running = threading.Event()
         self._listener: Optional[socket.socket] = None
         self._threads: List[threading.Thread] = []
@@ -1754,6 +1759,20 @@ class MultiplayerHost:
             self._send(peer, P.ERROR, P.error_msg(detail))
             peer.alive = False
             return
+        with self._peers_lock:
+            replayed = nonce in self._used_hello_nonces
+            if not replayed:
+                self._used_hello_nonces[nonce] = True
+                while len(self._used_hello_nonces) > 4096:
+                    self._used_hello_nonces.popitem(last=False)
+        if replayed:
+            self._warn_handshake_rejected(name, "replayed join request")
+            self._send(peer, P.ERROR, P.error_msg(
+                "this join request was already used. Reconnect from "
+                "the game (each connect sends a fresh request). No team "
+                "was claimed."))
+            peer.alive = False
+            return
         # Unique-ify duplicate display names.
         with self._peers_lock:
             taken = {p.name for p in self._peers.values() if p is not peer}
@@ -1789,7 +1808,8 @@ class MultiplayerHost:
                              game_started=self._game_started,
                              endpoint_port=self.endpoint_port,
                              successor_order=self.successor_order(),
-                             build_identity=self.build_identity))
+                             build_identity=self.build_identity,
+                             assigned_name=peer.name))
         self._send(peer, P.LOBBY_STATE, self._lobby_payload())
         if self._game_started:
             try:
