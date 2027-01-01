@@ -304,6 +304,11 @@ An old test failing in lane B's files belongs to lane B.
       hook outside `game_manager.py` if one exists, tests). **Caleb's ruling, 2027-01-01 03:12
       UTC ("Do it then"):** scheduled practices run each day. Includes a full-season test that
       daily practice doesn't wear teams down.
+  22. `claude/c-context-rules` (new `CLAUDE.md` and `.claude/settings.json` on `native-ui`):
+      **Caleb said yes, 2027-01-01 03:30 UTC ("Yes, open it").** A short "Keep context small"
+      section for Claude Code sessions and a read-deny for the six unread archive folders
+      (not `archive/legacy_tk_2026-12-29/`, which the guards read). Deletes nothing. Rules
+      change, so it is outside the standing bug-fix approval: it waits for Caleb or Chris.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
