@@ -3,6 +3,11 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.111] - 2027-01-01
+- Buyouts: a bought-out player joins free agency with no years left on his deal; he used to belong to no club and be unsignable. AI clubs respect the one-year ban on re-signing a player they bought out.
+- Buyout screen: dead cap starts with the coming season, and a refused buyout (no-trade or no-movement clause) says so instead of reporting success. The host refuses it too.
+- Inbox: the 50-message cap and the age-out never remove a decision that is still waiting. Mail ages by the career's calendar, not the PC clock.
+
 ## [0.26.110] - 2026-12-31
 - Close-save: the window always writes the Continue save. It skipped unless a day had been advanced, so trades, signings and lines could be lost.
 - Saves: each career has an id; autosaves (3 kept), Continue and pre-sim safety saves (5 kept) are named and pruned per career, and a new career never reuses an existing first-save name. Older files are left alone.
