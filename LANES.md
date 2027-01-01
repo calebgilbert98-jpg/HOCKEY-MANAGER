@@ -4,7 +4,7 @@ This file lives only on the `coordination` branch, which does not trigger a
 release. Always read the copy on GitHub, not an old local one.
 
 **Release owner (only one who merges to native-ui):** Claude A, under a standing OK from Caleb (2026-12-31) for tested work
-**Live version:** 0.26.107 (`df58b438`)
+**Live version:** 0.26.108 (`ed623044`)
 
 ## Lanes
 
