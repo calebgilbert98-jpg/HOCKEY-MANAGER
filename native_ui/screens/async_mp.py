@@ -243,6 +243,9 @@ class AsyncMpScreen(BaseScreen):
                 btn.setEnabled(False)
         hl.addLayout(row)
         self._layout.addWidget(host_box, 1)
+        # Host controls: hidden on a client (refresh), and each handler
+        # refuses there too.
+        self._host_box = host_box
         client_box = QGroupBox("My submissions")
         cl = QVBoxLayout(client_box)
         row = QHBoxLayout()
@@ -314,19 +317,42 @@ class AsyncMpScreen(BaseScreen):
         game._handle_client_event = client_event
         game._async_mp_handlers_installed = True
 
+    def _is_client(self):
+        """True on a multiplayer client machine. The host and a local
+        career run the async league; a client only submits."""
+        gm = gm_of(self.game)
+        return (getattr(gm, "mp_client", None) is not None
+                and getattr(gm, "mp_host", None) is None)
+
+    def _client_refused(self):
+        if self._is_client():
+            self._log("Only the host runs the async league. Submit "
+                      "from My submissions below.")
+            return True
+        return False
+
     def _pump(self):
         gm = gm_of(self.game)
         host = getattr(gm, "mp_host", None)
         client = getattr(gm, "mp_client", None)
+        # poll_events drains the queue, so one failing handler used to
+        # drop every event behind it. Each event gets its own try.
+        if host is not None:
+            source, handle = host, self.game._handle_host_event
+        elif client is not None:
+            source, handle = client, self.game._handle_client_event
+        else:
+            return
         try:
-            if host is not None:
-                for kind, payload in host.poll_events():
-                    self.game._handle_host_event(kind, payload)
-            elif client is not None:
-                for kind, payload in client.poll_events():
-                    self.game._handle_client_event(kind, payload)
+            events = list(source.poll_events())
         except Exception as e:
             self._log(f"event pump: {e}")
+            return
+        for kind, payload in events:
+            try:
+                handle(kind, payload)
+            except Exception as e:
+                self._log(f"event pump ({kind}): {e}")
 
     def _on_async_submit(self, payload):
         session = get_or_create_session(self.game)
@@ -352,6 +378,8 @@ class AsyncMpScreen(BaseScreen):
 
     # -- host actions ---------------------------------------------------------
     def _toggle_enable(self):
+        if self._client_refused():
+            return
         session = get_or_create_session(self.game)
         if session is None:
             self._log("Start a career first — the host needs a club.")
@@ -375,6 +403,8 @@ class AsyncMpScreen(BaseScreen):
         return item.text() if item else ""
 
     def _decide(self, approve):
+        if self._client_refused():
+            return
         session = get_or_create_session(self.game)
         sub_id = self._selected_submission()
         if session is None or not sub_id:
@@ -386,6 +416,8 @@ class AsyncMpScreen(BaseScreen):
         self.refresh()
 
     def _resolve(self):
+        if self._client_refused():
+            return
         session = get_or_create_session(self.game)
         if session is None:
             return
@@ -407,6 +439,8 @@ class AsyncMpScreen(BaseScreen):
         self.refresh()
 
     def _apply_publish(self):
+        if self._client_refused():
+            return
         session = get_or_create_session(self.game)
         if session is None or self._plan is None:
             self._log("Resolve the round first.")
@@ -486,6 +520,10 @@ class AsyncMpScreen(BaseScreen):
         gm = gm_of(self.game)
         host = getattr(gm, "mp_host", None)
         client = getattr(gm, "mp_client", None)
+        try:
+            self._host_box.setVisible(not self._is_client())
+        except Exception:
+            pass
         team = user_team_of(self.game)
         role = ("hosting" if host is not None else
                 "connected as client" if client is not None else
