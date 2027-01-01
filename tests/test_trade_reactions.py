@@ -132,6 +132,23 @@ def test_trading_the_captain_upsets_the_room(club):
     assert tr.is_upset(_read(club, [cap], [back]))
 
 
+def test_stripping_the_team_for_value_does_not_delight_the_fans(club):
+    """Eight good-value sales in a row used to send the fans to 100."""
+    _lg, team, goal, _l = club
+    good, scrub = _man(team), _man(team)
+    good.overall_rating = lambda: 82
+    scrub.overall_rating = lambda: 66
+    seen = {}
+    for goal[0] in ("playoffs", "contend"):
+        seen[goal[0]] = _read(club, [good], [scrub], 3000, 1500)
+        assert seen[goal[0]]["fans"] < 0 and seen[goal[0]]["board"] < 0
+    good.age, scrub.age = 32, 20
+    goal[0] = "rebuild"
+    rebuild = _read(club, [good], [scrub], 3000, 1500)
+    assert rebuild["fans"] > seen["playoffs"]["fans"]
+    assert rebuild["board"] > 0
+
+
 def _respect(league, a, b):
     return rs.gm_gm_respect(league, a, b)
 

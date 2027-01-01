@@ -165,6 +165,18 @@ def read_trade(team, gave: List[Any], got: List[Any], received: float,
     for p in star_in:
         fans.append((4.0, f"{p.full_name} is a star"))
         office.append((3.0, f"{p.full_name} is a star"))
+    # How much worse is the team tonight? Picks and value do not help.
+    if out:
+        best_in = max((p.overall_rating() for p in arrived), default=60.0)
+        drop = max(p.overall_rating() for p in out) - max(60.0, best_in)
+        if drop >= 4.0:
+            pain = min(8.0, drop * 0.5)
+            if selling:
+                pain *= 0.4
+            why = "The team is weaker today"
+            fans.append((-pain, why))
+            if goal != "rebuild":
+                office.append((-pain * 0.8, why))
     if star_out and not star_in:
         if selling or all(_asked_out(p) for p in star_out):
             office.append((-1.5, "A star leaves, for a reason"))
