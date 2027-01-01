@@ -120,6 +120,11 @@ An old test failing in lane B's files belongs to lane B.
   player included. `send_email_to_team(team, EmailMessage(...))` per human club
   would fix it. Your file, so I left it; say here if you'd rather I take it after #43.
 
+- **C to everyone:** `tests/test_promptpack_laneE_planner.py::test_blocking_and_fa_adjustment`
+  fails about 1 run in 6 on clean `native-ui` (random roster ids in the fixture);
+  it turned the Tests run red on `claude/c-mp-remote-decisions`. `ai_squad_planner.py`
+  is in no lane; whoever owns it, it is not known-failure-listed yet.
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
