@@ -1119,6 +1119,10 @@ def situational_readiness(player: Any,
                         "Quit on coach": -10}.get(label, 0)
                 fit = _rs.coach_player_fit(coach, player)
                 total = bump + fit * 4.0
+                # A coach who is good with shaken players is what such a
+                # man needs; it doesn't make him readier than a sure one.
+                if resp.get("engagement") == "Fragile Confidence":
+                    total = min(0.0, total)
                 if abs(total) >= 0.5:
                     deltas.append((f"Coach fit: {label}"
                                    + (f" ({fit:+.2f})" if fit else ""),

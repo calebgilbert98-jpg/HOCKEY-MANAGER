@@ -603,7 +603,7 @@ class DatabaseGenerator:
         # Full names already dealt in this database (beta11 lane C:
         # re-roll duplicates so org pools are not 12% repeat names).
         self._used_names = set()
-        self._club_names = set()
+        self._club_names = set(NHL_TEAMS) | set(AHL_TEAMS)
         self.season_year = 2026
         
     def generate_comprehensive_database(self, progress_callback=None) -> League:
