@@ -4,6 +4,9 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Themes now differ in layout as well as colour. Each picks where the menu goes (left, right or along the top), what leads on Home, and how boxes, headings and tables are drawn. Broadcast opens on scores from around the league, Game Programme on the headlines, Film Room on team numbers. Rink Night is unchanged, and each choice can be mixed into a theme of your own.
+- A Home you have arranged yourself stays as you made it in every theme. Themes has a button to take the theme's own layout instead.
+- High Contrast: the Continue button's words are black on yellow; they were white.
 
 ## [0.26.116] - 2027-01-01
 - Multiplayer: friends pick for their own clubs in the fantasy draft, in the full draft room on their own computer. They get a clock (the room's timer, or 60 seconds) and their own private queue. When time runs out the top of their queue goes, then the Assistant GM's choice. The host still enters the pick of a friend who is offline, and can't undo a friend's pick.

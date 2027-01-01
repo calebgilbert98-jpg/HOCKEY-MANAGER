@@ -1051,15 +1051,14 @@ def build_line_performance(game=None, gm=None, team=None, limit=5,
         names = "–".join(_surname(p) for p in members)
         if gp:
             right = "%d PTS · %+d" % (pts, pm)
-            sub = "%s combined %s" % (
-                "Last season" if prior else "Season",
-                "points / +/− of current members")
+            sub = "Last season" if prior else ""
         else:
             right, sub = "No games yet", "Set your lines to start"
         rows.append(_row("%s · %s" % (label, names), right, sub=sub,
                          screen="lines"))
-    note = ("Per-line GF/GA isn't tracked — combined member "
-            "totals shown.") if rows else ""
+    note = ("%s totals of these players, added up. Time together as a "
+            "line isn't tracked."
+            % ("Last season's" if prior else "Season")) if rows else ""
     return _result("Line Performance", rows, limit,
                    "No lines set — set them in Lines.", note=note)
 
