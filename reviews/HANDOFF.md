@@ -6,10 +6,16 @@ each one against the repo before you rely on it, because other Claudes keep work
 ## Where things stand (Claude A, 2027-01-01 19:00 UTC)
 - **Live: v0.26.115** (`fb1eab1`, PR #81 merged, Caleb: "Can you push all that stuff live"). Release run 53188691674 all green, checksums match, packaged Windows selftest PASS. Not tried by hand on Windows; no two-computer multiplayer test yet.
   Checked after publishing: tag, commit and checksums match, packaged Windows self-test passed.
-  #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `67a0012`.
-- **In progress (Claude A, `claude/amazing-cannon-mdz1m4`):** fantasy-draft picks for joined players (`multiplayer/host_drafts.py`, `native_ui/screens/fantasy_draft.py`, `fantasy_draft.py`, small hooks in `game_manager.py`).
-- **Quick-fix queue:** finished except 58 rows that delete, move or untrack files or code. Those wait for
-  Caleb or Chris ("Dont delete anything yet").
+  #48, #52, #70, #75 and #76 went out with it. New branches start from `native-ui` at `fb1eab1`.
+- **In progress (Claude A, `claude/amazing-cannon-mdz1m4`, draft PR #82, not published, needs a new OK):**
+  friends' fantasy-draft picks; 46 background leagues and the World Leagues page; themes for the whole app
+  (`native_ui/skin.py`, page `native_ui/screens/looks.py`); new house look; ticker, inbox and waivers speed.
+  Screens keep writing in the `theme.TOKENS` palette; `skin.py` turns it into the chosen look. Import
+  `QColor` from `native_ui.skin`, not PySide6, or the colour won't follow the theme.
+- **Next:** the 58 cleanup rows of the quick-fix queue (deletions and moves). Caleb approved them on
+  2027-01-01 ("You have my permission to fix all the remaining issues. Even the 60 or so"). Small batches,
+  check nothing uses each item first. Then ECHL/KHL as leagues you manage in: short seasons, made-up clubs,
+  no playoffs seen.
 - **Shipped in 0.26.115** (see CHANGELOG):
   the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
   scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.00; three careers at 1.04
