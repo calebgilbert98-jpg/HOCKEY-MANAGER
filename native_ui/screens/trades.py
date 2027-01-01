@@ -2136,11 +2136,20 @@ class TradesScreen(BaseScreen):
                 pass
         return host, client
 
+    @staticmethod
+    def _mp_flag(obj, name):
+        """MultiplayerHost.running and MultiplayerClient.connected are
+        properties; the old `host.running()` called the bool, raised, and
+        safe_call turned that into False, so a client's trades never
+        reached the host. Reads a property or a method alike."""
+        value = getattr(obj, name, False)
+        return bool(value() if callable(value) else value)
+
     def _mp_active(self):
         host, client = self._mp_state()
-        if host is not None and safe_call(lambda: host.running(), False, context='trades/_mp_active'):
+        if host is not None and safe_call(lambda: self._mp_flag(host, "running"), False, context='trades/_mp_active'):
             return True
-        if client is not None and safe_call(lambda: client.connected(), False, context='trades/_mp_active'):
+        if client is not None and safe_call(lambda: self._mp_flag(client, "connected"), False, context='trades/_mp_active'):
             return True
         return False
 
@@ -2308,7 +2317,7 @@ class TradesScreen(BaseScreen):
         }
         try:
             if client is not None and host is None and \
-                    safe_call(lambda: client.connected(), False, context='trades/_mp_propose'):
+                    safe_call(lambda: self._mp_flag(client, "connected"), False, context='trades/_mp_propose'):
                 # Client machine: the offer goes to the host for routing.
                 client.send_action("propose_trade", {
                     "team_id": my_name,

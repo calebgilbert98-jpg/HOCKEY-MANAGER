@@ -231,12 +231,21 @@ def _mp_state(game):
     return host, client
 
 
+def _mp_flag(obj, name):
+    """MultiplayerClient.connected is a property; the old `client.connected()`
+    called the bool, raised, and safe_call turned that into False, so a
+    client's waiver claims never reached the host. Reads a property or a
+    method alike."""
+    value = getattr(obj, name, False)
+    return bool(value() if callable(value) else value)
+
+
 def _is_mp_client(game):
     """True when this machine is a non-host multiplayer client."""
     host, client = _mp_state(game)
     return (client is not None
             and host is None
-            and safe_call(lambda: client.connected(), False, context="waivers/check_mp_connected"))
+            and safe_call(lambda: _mp_flag(client, "connected"), False, context="waivers/check_mp_connected"))
 
 
 def _claim_waiver(game, player):
