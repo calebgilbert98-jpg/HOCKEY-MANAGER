@@ -950,8 +950,7 @@ class HubPage(QWidget):
         self._refreshing = False
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(14, 4, 14, 0)
-        self._claiming = False
+        self._outer.setContentsMargins(14, 2, 14, 0)
         self._outer.setSpacing(0)
         self._has_career = False
 
@@ -1045,7 +1044,7 @@ class HubPage(QWidget):
         rule.setObjectName("hub-rule")
         rule.setFixedHeight(1)
         self._outer.addWidget(rule)
-        self._outer.addSpacing(6)
+        self._outer.addSpacing(3)
 
 
     def _build_hero(self):
@@ -1124,7 +1123,7 @@ class HubPage(QWidget):
         hero_foot.addStretch()
         hero_l.addLayout(hero_foot)
         self._outer.addWidget(self.hero)
-        self._outer.addSpacing(5)
+        self._outer.addSpacing(3)
 
 
     def _build_first_tasks(self):
@@ -1148,7 +1147,7 @@ class HubPage(QWidget):
         lay.addLayout(self._first_tasks_rows)
         self.first_tasks.hide()
         self._outer.addWidget(self.first_tasks)
-        self._outer.addSpacing(5)
+        self._outer.addSpacing(3)
 
     def _build_tiles(self):
         """Build primary and secondary navigation tiles."""
@@ -1178,7 +1177,7 @@ class HubPage(QWidget):
         for _c in range(4):
             tile_grid.setColumnStretch(_c, 1)
         self._outer.addLayout(tile_grid)
-        self._outer.addSpacing(6)
+        self._outer.addSpacing(3)
 
         # Lane J density: no "MORE" label row -- it cost the Atlantic
         # panel its 8th row when the blockers card is up.
@@ -1234,7 +1233,7 @@ class HubPage(QWidget):
             strip.addWidget(cell, 1)
             self._strip[key] = cell
         self._outer.addLayout(strip)
-        self._outer.addSpacing(5)
+        self._outer.addSpacing(3)
         self._relayout_strip()
 
 
@@ -1331,7 +1330,7 @@ class HubPage(QWidget):
         """Build the footer hints bar."""
         # ---- footer hints bar (mirrors web footer.hints) ----
         foot = QHBoxLayout()
-        foot.setContentsMargins(0, 3, 0, 4)
+        foot.setContentsMargins(0, 2, 0, 2)
         foot.setSpacing(18)
         hint1 = QLabel("<b>Click</b> a tile to open")
         hint1.setObjectName("hub-hint")
@@ -2196,32 +2195,10 @@ class HubPage(QWidget):
     def _claim_height(self):
         """Ask for the height the widgets really need. The default hub
         fits one screen; a hub with more widgets scrolls instead of
-        squeezing them, and shrinks back when they are removed.
-
-        On a short window the news ticker gives up its row if that is
-        enough to avoid scrolling."""
-        def needed(ticker):
-            self.ticker.setVisible(ticker)
-            self._ticker_label.setVisible(ticker)
-            self.layout().invalidate()
-            self.layout().activate()
-            return self.layout().minimumSize().height()
-        self.setMinimumHeight(0)
-        view = self.parentWidget()
-        height = needed(True)
-        if view is not None and view.height() < height:
-            short = needed(False)
-            height = short if short <= view.height() else needed(True)
-        self.setMinimumHeight(height)
-
-    def _refit_height(self):
-        """Re-claim the height after the window changed size."""
-        if getattr(self, "_hub_painted", False) and not self._claiming:
-            self._claiming = True
-            try:
-                self._claim_height()
-            finally:
-                self._claiming = False
+        squeezing them, and shrinks back when they are removed."""
+        self.layout().invalidate()
+        self.layout().activate()
+        self.setMinimumHeight(self.layout().minimumSize().height())
 
     def _relayout_tiles(self):
         grid = getattr(self, "_tile_grid", None)
@@ -5988,7 +5965,6 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in resizeEvent", exc_info=True)
         super().resizeEvent(event)
-        self._refit_height()
 
 
 class _UiNotifyRequest:
