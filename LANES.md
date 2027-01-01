@@ -270,6 +270,14 @@ An old test failing in lane B's files belongs to lane B.
       `multiplayer/async_bridge.py` retry dedupe, tests): every AI club is listed as an "AI
       caretaker (GM absent)"; host approval can take assets from an absent human GM; a
       client's retry after the round rolls over is booked twice.
+  16. `claude/c-standings-tabs` (`native_ui/screens/standings.py` analytics and strength of
+      schedule only, tests): Team Analytics tab is always empty (a loop rebinds `rows`);
+      Strength of Schedule shows 0 games left for everyone (keys on `str(Team)`).
+  17. `claude/c-dressing-room` (`native_ui/screens/dressing_room.py`, tests): the team talk
+      calls `give_talk` with the wrong arguments and shows a made-up success; Social Groups
+      and Room Feed call functions that don't exist.
+  18. `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
+      on a multiplayer client change only the client's copy; route them to the host.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
