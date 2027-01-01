@@ -255,13 +255,21 @@ An old test failing in lane B's files belongs to lane B.
   11. PD-80, PR #63: `claude/c-mp-trade-talks` (`trade_negotiation.py` `_resolve_one` only, tests): an offer
       sent to an AI club that a client claims before the AI's 1-3 day reply is still
       answered and executed by the AI.
-  12. PR #64: `claude/c-data-fixes` (`shortlist_system.py` load/save, `season_goals.py` `_goal_floor`,
+  12. PD-81, PR #64: `claude/c-data-fixes` (`shortlist_system.py` load/save, `season_goals.py` `_goal_floor`,
       tests): one bad shortlist entry empties the whole list on load and the next save
       writes only the new change; the "60% of last season" goal floor reads keys
       (`goals`, `wins`...) that season rows don't have (`g`, `w`...), so it never applies.
-  13. `claude/c-mp-async-host` (`native_ui/screens/async_mp.py`, tests): the async-league
+  13. PD-82, PR #65: `claude/c-mp-async-host` (`native_ui/screens/async_mp.py`, tests): the async-league
       host controls (Enable, Approve, Resolve, Apply + publish) show and work on clients and
       change the client's own copy; one bad event in `_pump` drops every event after it.
+  14. `claude/c-mp-injured-fill` (`roster_limits.py` `ensure_all_teams_lines` and the
+      `daily_roster_tick` fill call only, tests): MP client clubs get the AI's injured
+      "tier-2" lineup fill every day, which then trips their own ineligible-dressed blocker.
+      (My #56 touches the emergency-loan step of the same file; no overlap.)
+  15. `claude/c-mp-async-league` (`async_mp_league.py` caretakers and host consent,
+      `multiplayer/async_bridge.py` retry dedupe, tests): every AI club is listed as an "AI
+      caretaker (GM absent)"; host approval can take assets from an absent human GM; a
+      client's retry after the round rolls over is booked twice.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
   (`game_manager.py:3258`); the lobby club switch leaves the old club `is_human_managed`
