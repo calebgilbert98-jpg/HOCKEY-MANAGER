@@ -10916,9 +10916,17 @@ class GameSim:
         self._emit_pbp("shootout_start")
 
         def make_pool(team):
-            pool = [p for p in team.roster if p.primary_position != PlayerPosition.GOALIE]
-            random.shuffle(pool)
-            return pool
+            """Tonight's dressed skaters, best finishers first. A coach
+            goes with his shooters, and with a hunch now and then."""
+            slots = [f"{pos}{n}" for pos in ("LW", "C", "RW")
+                     for n in range(1, 5)] + [f"D{n}" for n in range(1, 7)]
+            dressed = {p.id: p for p in (
+                self._lineup_player(team, slot) for slot in slots) if p}
+            pool = list(dressed.values()) or [
+                p for p in team.roster
+                if p.primary_position != PlayerPosition.GOALIE]
+            return sorted(pool, key=lambda p: -_ce.game_rating(
+                p, "finishing", self) - random.gauss(0, 4))
 
         home_pool = make_pool(self.home_team)
         away_pool = make_pool(self.away_team)
@@ -10927,7 +10935,6 @@ class GameSim:
             # No shooter goes twice until everyone has gone once.
             if len(used) >= len(pool):
                 used.clear()
-                random.shuffle(pool)
             for p in pool:
                 if p not in used:
                     used.append(p)

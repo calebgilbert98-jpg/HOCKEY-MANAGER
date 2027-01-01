@@ -726,9 +726,8 @@ def _ensure_live_sim(game):
             _seed = None
         sim = SpatialHockeySim(home, away, seed=_seed, is_playoff=_po,
                       series_game=_sg, preseason=preseason,
-                      rivalries=safe_call(
-                          lambda: gm.league.rivalries,
-                          context="watch/ensure_sim:rivalries"))
+                      rivalries=getattr(getattr(gm, "league", None),
+                                        "rivalries", None))
         try:
             sim.league = safe_call(
                 lambda: getattr(gm, "league", None),

@@ -182,6 +182,30 @@ def test_units_and_goalie_types_count(world, monkeypatch, engine):
             "pp_look_shares", "tip", "screened"} <= used
 
 
+def test_shootout_uses_dressed_shooters(world, monkeypatch):
+    """Scratches once took shootout attempts, in a random order."""
+    from simulation import GameSim
+    _gm, nhl = world
+    sim = GameSim(nhl[5], nhl[6])
+    dressed = {getattr(sim._lineup_player(t, f"{pos}{n}"), "id", None)
+               for t in (nhl[5], nhl[6]) for pos in ("LW", "C", "RW", "D")
+               for n in range(1, 7)}
+    shooters = []
+    monkeypatch.setattr(sim, "_resolve_shootout_attempt",
+                        lambda p, g: shooters.append(p) or False)
+    with contextlib.redirect_stdout(io.StringIO()):
+        sim._handle_shootout()
+    assert len(shooters) >= 6
+    assert {p.id for p in shooters} <= dressed
+    skaters = [p for t in (nhl[5], nhl[6]) for p in t.roster
+               if p.id in dressed and not sc._is_goalie(p)]
+
+    def level(men):
+        return sum(ac.raw_composite(p, "finishing") for p in men) / len(men)
+
+    assert level(shooters[:6]) > level(skaters)
+
+
 def test_average_sides_are_even(world):
     """Composites separate teams; they do not move league scoring."""
     _gm, nhl = world
