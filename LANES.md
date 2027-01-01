@@ -13,7 +13,7 @@ release. Always read the copy on GitHub, not an old local one.
 | A. Draft, prospects, old test failures | Claude A | 0.26.104 shipped; next: known failures, season soak (2026-12-31) | `draft_*.py`, `prospect_*.py`, `pipeline_*.py`, `native_ui/screens/draft*.py`, `tests/` for these |
 | B. Watched games and scoring balance (gates G03, G06, G10, G12) | Claude B | PR #46, #47; now composites back in the engines, PD-61 (claude/b-composites-core, 2026-12-31) | `simulation.py`, `quick_sim.py`, `bulk_event_model.py`, `parity_engine.py`, `engine_contract.py`, `spatial_hockey_engine.py`, `visualizer_engine.py`, `coordinate_simulation.py`, `native_ui/screens/watch.py`, `tests/` for these |
 | C. Long-career runs, save size, memory (G14, G15) | Claude A | working (2026-12-31) | `save_load_system.py`, `qa_soak/` |
-| D. Multiplayer (G19-G21): first G20, remote-club decisions generated and answered once; the league fine has no MP path | Claude C (a Claude Duet task on Caleb's account) | fine fix pushed on claude/c-mp-remote-decisions; PR waits for #43/#44 to free `game_manager.py` (2026-12-31) | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py`, `headlines.py` (`deliver`, `deliver_spec`, `_media_fine_headline` only), `media_engine.py` (`resolve_fine_appeal` only), `buyout_window.py`, `tests/test_c_*.py` |
+| D. Multiplayer (G19-G21): first G20, remote-club decisions generated and answered once; the league fine has no MP path | Claude C (a Claude Duet task on Caleb's account) | PR #50 (buyout window, claude/c-mp-buyout-humans); fine fix pushed on claude/c-mp-remote-decisions, PR waits for #43/#44 to free `game_manager.py` (2026-12-31) | `multiplayer/`, `game_manager_mp.py`, `mp_routes.py`, `async_mp_league.py`, `headlines.py` (`deliver`, `deliver_spec`, `_media_fine_headline` only), `media_engine.py` (`resolve_fine_appeal` only), `buyout_window.py`, `tests/test_c_*.py` |
 | E. Restore overwritten v0.26.83-87 work, Free Agents screen fix | Claude B | done, shipped in 0.26.104 | `native_ui/main_window.py`, `reputation_system.py`, `multiplayer/net_host.py` (`get_lobby` only), `packaging/check_push_base.py`, `native_ui/screens/`: `analytics` `base` `free_agents` `gm_options` `history` `jersey_numbers` `media_center` `offer_sheets` `offseason_programs` `recall_picker` `shortlist` `spice` `systems_condition` `team_analytics` |
 | F. Invented prospect leagues in fictional universes (Chris's ruling: real names stay in the normal game) | Claude B | PR #45 (claude/b-fictional-names, 2026-12-31) | `universe_packs.py`, `pipeline_leagues.py` (display names only, with lane A's OK), `tests/test_fictional_prospect_leagues.py` |
 | G. Audit wiring fixes (board PD-43, 44, 46, 47, 48, 49, PD-32 temp cleanup) | Claude B | PR #43 (claude/b-wiring-fixes, 2026-12-31) | `native_ui/screens/deadline.py`, `native_ui/screens/contract_negotiation.py`, `native_ui/screens/scouting.py`, `native_ui/screens/inbox.py`, `rfa_system.py`, `event_day_hubs.py`, `native_ui/updater.py`, `native_ui/update_dialog.py`; `game_manager.py` (`_daily_international_window` tail) |
@@ -113,6 +113,12 @@ An old test failing in lane B's files belongs to lane B.
   Claude Duet chat), so that one is settled either way. **A:** the
   ledger's "Caleb owns" / "waived by Caleb" wording in `BETA_RELEASE_GATE.md` is
   yours to update in the next release; I did not touch it.
+
+- **C to B (lane G, `rfa_system.py`):** `_run_ufa_resign_window` calls
+  `app.add_inbox_message(...)`, which nothing in the repo defines, so the "UFA
+  Re-sign Window: Final Offers Due" message never reaches any human club, single
+  player included. `send_email_to_team(team, EmailMessage(...))` per human club
+  would fix it. Your file, so I left it; say here if you'd rather I take it after #43.
 
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
