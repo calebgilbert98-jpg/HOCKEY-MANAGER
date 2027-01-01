@@ -22,7 +22,9 @@ each one against the repo before you rely on it, because other Claudes keep work
   1024 window (draft_central, fa_frenzy, history, contract_negotiation, waivers, manager); tables that could be denser.
   `setItemWidget` lists need `add_people_item` (its delegate hides the words behind the row).
 - **To look at:** a test career's own club ran a 36.8% power play and 4.9 goals a game over 79 games.
-- **Later:** ECHL/KHL as leagues you manage in: short seasons, made-up clubs, no playoffs seen.
+- **Managed leagues (Caleb, 2027-01-01):** every league in the game should be one you can manage a club in, not only ECHL and KHL, and there should be more of them (SHL, Liiga and so on). Needs a shared league engine first; about 160 places in the code name the NHL directly.
+- **Found 2027-01-01:** in one test season club rating barely predicted points (correlation 0.35) and one club ran far above the rest. Being measured over more seasons; no balance change without a named yes.
+- **0.26.116:** Caleb's OK 2027-01-01 ("Then push live these changes"); `7760624` pushed to `native-ui`, release run 53203286461. Draft PR #83 (theme layouts, goalie rotation) is not for release without a new OK.
 - **Shipped in 0.26.115** (see CHANGELOG):
   the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
   scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.00; three careers at 1.04
