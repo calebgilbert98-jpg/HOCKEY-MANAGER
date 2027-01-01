@@ -243,6 +243,14 @@ def _standings_views(rows):
             + ["Wild Card Race", "Division Leaders", "Playoff Picture"])
 
 
+def _sched_team_name(t):
+    """A schedule entry's club as the standings name (Team or str)."""
+    if t is None:
+        return ""
+    name = getattr(t, "team_name", None)
+    return str(name if name is not None else t)
+
+
 def _playoff_total(game):
     """Playoff field size: pack rules for universe leagues, else 16."""
     try:
@@ -341,9 +349,11 @@ def _team_analytics_rows(game, category):
                 rows_by_team.setdefault(tname, []).append(ts)
                 a = agg.setdefault(tname, {})
                 a["saves"] = a.get("saves", 0) + int(ts.get("saves", 0) or 0)
-        for tname, rows in rows_by_team.items():
+        # Own loop name: rebinding `rows` here replaced the standings
+        # rows below with one team's team_stats dicts (KeyError, empty tab).
+        for tname, ts_rows in rows_by_team.items():
             agg.setdefault(tname, {})["special_teams"] = \
-                season_special_teams_aggregate(rows)
+                season_special_teams_aggregate(ts_rows)
     except Exception as _ae:
         print(f"[standings] team_stats aggregate failed: {_ae}")
     out = []
@@ -1002,10 +1012,13 @@ class StandingsScreen(BaseScreen):
             try:
                 if not isinstance(g, dict):
                     continue
-                if g.get("played"):
+                if (g.get("played") or g.get("preseason")
+                        or g.get("playoff")):
                     continue
-                home = str(g.get("home_team", "") or "")
-                away = str(g.get("away_team", "") or "")
+                # Schedule dicts hold Team objects; str(Team) is
+                # "Team(Boston Bruins)", which matched no standings row.
+                home = _sched_team_name(g.get("home_team"))
+                away = _sched_team_name(g.get("away_team"))
                 for me, opp in ((home, away), (away, home)):
                     if me:
                         rem.setdefault(me, []).append(pct.get(opp, 0.5))
