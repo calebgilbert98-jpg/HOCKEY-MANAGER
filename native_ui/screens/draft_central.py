@@ -168,8 +168,8 @@ class DraftCentralScreen(BaseScreen):
     def _open_trade_center(self):
         """Open the Trade Center for pick trading.
 
-        The draft screen's war room doesn't handle pick trades; the
-        Trade Center is the real trade flow. When the user's next pick
+        Deals with more than a pick in them are made there. When the
+        user's next pick
         can be resolved, it is preloaded into the "You give" side.
         """
         self._navigate("trades")
@@ -212,6 +212,10 @@ class DraftCentralScreen(BaseScreen):
     @staticmethod
     def _clear(layout):
         clear_layout(layout)
+
+    def hideEvent(self, event):
+        self._timer.stop()      # opening the screen starts it again
+        super().hideEvent(event)
 
     def _auto_refresh(self):
         # The wire streams live while the draft runs. Guard against the

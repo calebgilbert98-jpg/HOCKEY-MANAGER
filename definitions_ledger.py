@@ -233,9 +233,7 @@ COUNT_FIELDS = frozenset((
 REQUIRED_FIELDS = {
     "spatial": COUNT_FIELDS,
     "bulk": COUNT_FIELDS,
-    "lightweight": frozenset((
-        "games", "goals_player_credited", "assists", "shots_on_goal",
-        "faceoff_draws")),
+    "lightweight": COUNT_FIELDS - {"offsides"},
 }
 # Fields a generator must NOT supply under canonical names because its
 # counter does not implement the canonical definition.  Supplying one is
@@ -533,7 +531,7 @@ def penalty_skaters(period, is_playoff, own_penalties, opp_penalties):
     """Skaters on ice for one side from penalty manpower only.
 
     Mirrors engine_contract.target_skaters(goalie_pulled=False)
-    exactly (reg-OT 3v3 -> 4v3 on any penalty, floor 3); cross-checked
+    exactly (reg-OT 3v3 -> 4v3 -> 5v3, floor 3); cross-checked
     against the contract in qa_fresh_fix2_laneA tests.  Goalie pulls
     are excluded by design: a 6v5 empty-net advantage is not a power
     play and must never start a PP opportunity sequence."""
@@ -541,10 +539,8 @@ def penalty_skaters(period, is_playoff, own_penalties, opp_penalties):
         if isinstance(v, bool) or not isinstance(v, int) or v < 0:
             raise SchemaError(f"penalty count must be int >= 0: {v!r}")
     if period == 4 and not is_playoff:
-        base = 4 if (own_penalties or opp_penalties) else 3
-    else:
-        base = 5
-    return max(3, base - own_penalties)
+        return min(5, 3 + max(0, opp_penalties - own_penalties))
+    return max(3, 5 - own_penalties)
 
 
 class AdvantageSequenceTracker:

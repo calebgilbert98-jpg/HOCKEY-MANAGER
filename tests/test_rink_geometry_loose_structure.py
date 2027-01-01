@@ -67,6 +67,8 @@ def test_loose_puck_one_chaser_anchored_structure():
                 if a.job != "chase"
                 and ((a.u - pu) ** 2 + (a.v - 18) ** 2) ** 0.5 < 15]
         assert len(near) <= 1, (label, [(a.job, a.u, a.v) for a in near])
+        if label == "dz":
+            assert "net_front_d" in jobs, jobs
         # Spread: structure spans at least 35 ft of ice length.
         us = [a.u for a in plan.assignments.values()]
         assert max(us) - min(us) >= 35, (label, us)

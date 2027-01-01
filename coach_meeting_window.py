@@ -26,16 +26,7 @@ module is absent.
 
 import random
 
-try:
-    import customtkinter as ctk
-except Exception:  # S1-2: bundle without Tk -- stub bases, never instantiated
-    class _TkStubModule:
-        _cache = {}
-        def __getattr__(self, _name):
-            if _name not in self._cache:
-                self._cache[_name] = type(_name, (object,), {})
-            return self._cache[_name]
-    ctk = _TkStubModule()
+from tk_compat import ctk, tk
 
 __all__ = [
     "SeasonMeetingView",

@@ -743,17 +743,12 @@ def schemed_factor_for_shooter(shooter, attacking_onice, defending_onice,
         for _p in _unit:
             if _p is None or _p is shooter:
                 continue
-            # Tier-based (Muck 2026-10-01): the 90 floor reads the tier
-            # representative, not the 1-point overall.
+            # The same rating the star's own gate reads, or his linemates
+            # get no relief from a shadow he does feel.
             try:
-                from attribute_composites import match_gauge_overall \
-                    as _tpo_lm
-                _lm_ovr = float(_tpo_lm(float(_p.overall_rating())))
+                _lm_ovr = float(_p.overall_rating())
             except Exception:
-                try:
-                    _lm_ovr = float(_p.overall_rating())
-                except Exception:
-                    continue
+                continue
             try:
                 if _lm_ovr < _SCHEME_THREAT_FLOOR:
                     continue
@@ -916,6 +911,8 @@ def _d_pair_quality(defending_onice, sim=None, team=None, pair=0):
                 pass
         _team_obj = _resolve_team_obj(sim, team)
         _key = (getattr(_team_obj, "team_name", None) or str(team), pair)
+        if _team_obj is None and not team:
+            _cache = None       # whose pair this is, nobody said
         if isinstance(_cache, dict) and _key in _cache:
             return _cache[_key]
         _q = None

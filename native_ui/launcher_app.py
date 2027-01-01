@@ -24,7 +24,8 @@ from PySide6.QtGui import (QColor, QFont, QLinearGradient, QPainter,
                            QPainterPath, QPixmap)
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout,
                                QLabel, QMenu, QProgressBar, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+                               QScrollArea, QVBoxLayout, QWidget,
+                               QMessageBox)
 
 from native_ui import launcher_content, launcher_core, updater
 
@@ -825,9 +826,30 @@ class LauncherWindow(QWidget):
     def _uninstall(self):
         self.status_head.setText("Uninstall")
         self.status_detail.setText(
-            "Uninstall removes the game folder and shortcuts. "
-            "Your saved careers and settings are kept unless you "
-            "delete them yourself.")
+            "Uninstall removes the game and its shortcuts. Your saved "
+            "careers and settings are kept.")
+        if self.demo or self.state.state in ("installing", "updating"):
+            return
+        if QMessageBox.question(
+                self, "Uninstall Puck Dynasty",
+                f"Remove the game from {self.target}?\n\nYour saved "
+                "careers and settings are kept.") != QMessageBox.Yes:
+            return
+        try:
+            launcher_core.uninstall(
+                self.target,
+                launcher_core.plan_shortcuts(
+                    self.target, _windows_folder("Desktop"),
+                    _windows_folder("Programs")),
+                wait_for_pid=os.getpid())
+        except OSError as e:
+            self.status_detail.setText(f"Nothing was removed. {e}")
+            return
+        self.status_head.setText("Uninstalled")
+        self.status_detail.setText(
+            "The game is removed once this window closes. Your careers are "
+            "still on this computer.")
+        QTimer.singleShot(2500, self.close)
 
     # Frameless drag by top bar.
     def mousePressEvent(self, event):
@@ -866,4 +888,6 @@ def run_launcher(argv=None, demo=False, demo_state=None, target=None):
     win = LauncherWindow(target=target, demo=demo,
                          demo_state=demo_state)
     win.show()
+    if "--uninstall" in argv[1:]:
+        QTimer.singleShot(0, win._uninstall)
     return app.exec()

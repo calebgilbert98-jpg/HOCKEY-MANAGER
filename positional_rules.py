@@ -545,7 +545,9 @@ def _dz_spots(systems: TeamSystems, pu: float, pv: float, s: float,
                                  cover=o.pid))
         for i, o in enumerate(opp_d[:2]):
             if systems.dzone == "dz_hybrid" and o.v * s < 0:
-                spots.append(_sp("weak_side_slot", -60, -s * 12, _F))
+                spots.append(_sp("weak_side_slot" if not i else
+                                 "weak_side_slot_2", -60 + 8 * i,
+                                 -s * 12, _F))
             else:
                 gu, gv = _goal_side(o.u, o.v, 7.0)
                 spots.append(_sp(f"man_point_{i+1}", max(gu, -46), gv, _F,
@@ -863,9 +865,10 @@ def _shape_spots(phase: str, systems: TeamSystems, pu: float, pv: float,
     if pu < -BLUE_U:
         # DZ loose: protect the house, weak slot, net-front D,
         # strong winger ready at the hash marks for the exit.
-        return [_sp("house_centre", -71, s * 4, _F),
+        return [_sp("house_centre", -71, s * 3, _F),
                 _sp("weak_side_slot", -60, -s * 13, _F),
                 _sp("net_front_d", -84, -s * 4, _D),
+                _sp("strong_d_low", -76, s * 13, _D),
                 _sp("strong_wing_point", -42, s * 25, _F)]
     # NZ loose: lanes with width, D gapped at our blue. Support stays
     # onside; the race is chaser vs chaser, not five vs five.
@@ -921,7 +924,11 @@ def plan_team(direction: float, skaters: Iterable[Any], puck: Any,
     chaser = None
     if phase == "loose" and recs:
         chaser = min(recs, key=lambda r: r.arrival(pu, pv))
-        spots = [sp for sp in spots if sp[0] not in ("F1", "pressure_plus1")]
+        taken = {"F1", "pressure_plus1"}
+        if chaser.is_defence:
+            # He is the low defender; his partner stays at the net.
+            taken.add("strong_d_low")
+        spots = [sp for sp in spots if sp[0] not in taken]
 
     if carrier is not None and spots:
         _carrier_jobs = {"low_strong", "net_front", "pp_flank_strong",
@@ -983,7 +990,8 @@ def plan_team(direction: float, skaters: Iterable[Any], puck: Any,
                     rec, pu, pv, sys_, sit, f3_cover=f3_cover,
                     weak_d_middle=any(
                         o.is_defence and o.pid != rec.pid and abs(o.v) < 14
-                        for o in recs))
+                        for o in recs),
+                    puck_controlled=puck.possession != "loose")
     if goalie_rec is not None or not sit.goalie_pulled_us:
         plan.goalie = goalie_target(d, puck, sit)
     return plan
@@ -1377,9 +1385,9 @@ def goalie_target(direction: float, puck: Any,
     if puck.possession == "loose" and pu < -NET_U + 14 and abs(pv) < 20:
         play = "set_for_d"
         note = "dump-in: stop it behind the net for the D, call the outlet"
-    elif puck.possession == "them" and dist < 15 and abs(pv) > 24:
+    elif puck.possession == "them" and dist < 12 and abs(pv) > 6:
         play = "freeze"
-        note = "low puck on the wall with pressure: freeze if reachable"
+        note = "puck beside the net with pressure: freeze if reachable"
     return GoaliePlan(u=u, v=v, x=d * u, y=d * v, depth=depth,
                       play_puck=play, note=note)
 

@@ -394,7 +394,8 @@ def _player_display_name(player: Any) -> str:
 
 
 def auto_activate_healed_ltir(team: Any, player: Any,
-                              current_date: Any = None) -> Tuple[bool, str]:
+                              current_date: Any = None,
+                              app: Any = None) -> Tuple[bool, str]:
     """Scripted compliance (R6): a healed player cannot remain on LTIR.
 
     Under the CBA a healthy player must come off LTIR -- the club must be
@@ -453,7 +454,7 @@ def auto_activate_healed_ltir(team: Any, player: Any,
                     f"{err or reason2 or reason}")
             try:
                 applied, skipped = apply_cap_fix_moves(team, moves,
-                                                       current_date)
+                                                       current_date, app)
             except Exception as e:
                 return False, f"Auto-shed failed to apply: {e}"
             if not applied:
@@ -531,7 +532,8 @@ def expected_ltir_relief(team: Any, player: Any) -> int:
         return 0
 
 
-def ai_manage_ir(team: Any, current_date: Any = None) -> Dict[str, Any]:
+def ai_manage_ir(team: Any, current_date: Any = None,
+                 app: Any = None) -> Dict[str, Any]:
     """AI GM IR/LTIR management. Never raises.
 
     - Long-term injuries (>= LTIR_MIN_GAMES) -> LTIR automatically.
@@ -610,7 +612,7 @@ def ai_manage_ir(team: Any, current_date: Any = None) -> Dict[str, Any]:
                     # a failed delivery retries instead of going silent.
                     try:
                         ok, _why = auto_activate_healed_ltir(
-                            team, p, current_date)
+                            team, p, current_date, app)
                     except Exception:
                         ok, _why = activate_player(team, p, current_date)
                     if ok:

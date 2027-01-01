@@ -263,8 +263,7 @@ def auto_populate_team_lines(team):
             fresh = build_auto_lineup(players)
             native = {k: v for k, v in lineup.items()
                       if k in fresh or k in ("G1", "G2")}
-            for slot, player in fresh.items():
-                native.setdefault(slot, player)
+            # An empty slot stays as empty as the GM left it.
             # Refill each ineligible slot from healthy roster players
             # not already dressed in that situation group (best
             # overall, natural position first) -- never duplicate a

@@ -224,30 +224,6 @@ def _priority(game):
     return {"order": rows, "my_rank": rank, "basis": basis or ""}
 
 
-def _mp_state(game):
-    """(host, client) multiplayer objects if an MP session is active."""
-    host = safe_call(lambda: getattr(game, "mp_host", None), context="waivers/get_mp_host")
-    client = safe_call(lambda: getattr(game, "mp_client", None), context="waivers/get_mp_client")
-    return host, client
-
-
-def _mp_flag(obj, name):
-    """MultiplayerClient.connected is a property; the old `client.connected()`
-    called the bool, raised, and safe_call turned that into False, so a
-    client's waiver claims never reached the host. Reads a property or a
-    method alike."""
-    value = getattr(obj, name, False)
-    return bool(value() if callable(value) else value)
-
-
-def _is_mp_client(game):
-    """True when this machine is a non-host multiplayer client."""
-    host, client = _mp_state(game)
-    return (client is not None
-            and host is None
-            and safe_call(lambda: _mp_flag(client, "connected"), False, context="waivers/check_mp_connected"))
-
-
 def _claim_waiver(game, player):
     """Submit a waiver claim to the pending-claims queue.
 
@@ -270,16 +246,17 @@ def _claim_waiver(game, player):
         return False, "No team to claim with."
     gm = _resolve_gm(game)
     # MP client: route to host, do not mutate local state.
-    if _is_mp_client(game):
-        _host, client = _mp_state(game)
+    from mp_routes import _mp_route, is_mp_client
+    if is_mp_client(game):
         pid = safe_call(lambda: str(getattr(player, "id", "")), "", context="waivers/get_player_id")
         tname = safe_call(lambda: getattr(team, "team_name", ""), "", context="waivers/get_team_name")
-        try:
-            client.send_action("claim_waivers",
-                               {"player_id": pid, "team_id": tname})
-        except Exception as e:
-            return False, (f"Couldn't reach the host ({e}). Nothing "
-                           "changed -- try again.")
+        sent = []
+        _mp_route(game, "claim_waivers",
+                  {"player_id": pid, "team_id": tname},
+                  on_sent=lambda: sent.append(True))
+        if not sent:
+            return False, ("The claim was not sent to the host. Nothing "
+                           "changed.")
         pname = safe_call(lambda: getattr(player, "full_name", "him"), "him", context="waivers/get_player_name")
         return True, (f"Waiver claim sent for {pname}. The host will "
                       f"process it at the next waiver run in priority "
@@ -467,15 +444,16 @@ def _demote_exempt(game, player):
         roster = list(getattr(team, "roster", None) or [])
         if player not in roster:
             return False, "Player is no longer on your NHL roster."
+        # The farm list first: he must never be on neither.
+        if getattr(team, "ahl_roster", None) is None:
+            team.ahl_roster = []
+        if player not in team.ahl_roster:
+            team.ahl_roster.append(player)
         roster.remove(player)
         try:
             team.roster[:] = roster
         except Exception:
             team.roster = roster
-        ahl = safe_call(lambda: list(getattr(team, "ahl_roster", None)), None, context="waivers/load_ahl_roster")
-        if ahl is not None:
-            ahl.append(player)
-            team.ahl_roster = ahl
         try:
             player.playing_where = "AHL"
         except Exception:

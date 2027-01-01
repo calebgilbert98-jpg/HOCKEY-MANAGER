@@ -223,7 +223,6 @@ def _journalists_payload(game):
     except Exception:
         return []
     try:
-        me.ensure_media_state(league)
         markets = []
         for market in me.MARKET_PROFILES:
             prof = me.market_of(market)
@@ -307,7 +306,6 @@ def _narratives_payload(game):
         return [], []
     try:
         import media_engine as me
-        me.ensure_media_state(league)
     except Exception:
         return [], []
     try:
@@ -529,10 +527,7 @@ def _player_full_name(p):
         .strip()) or "Unknown Player"
 
 
-def _user_team(game):
-    gm = _resolve_gm(game)
-    return (safe_call(lambda: gm.user_team, context='news/resolve_user_team')
-            or safe_call(lambda: getattr(game, "user_team", None), context='news/resolve_user_team'))
+from .base import user_team as _user_team
 
 
 def _playerbuzz_payload(game):
@@ -745,7 +740,7 @@ class NewsScreen(BaseScreen):
             self._wire_fresh.setText("Refresh failed")
         self._wire_refresh_btn.setEnabled(True)
         self._render_wire()
-        QTimer.singleShot(8000, lambda: self._wire_fresh.setText(""))
+        QTimer.singleShot(8000, self, lambda: self._wire_fresh.setText(""))
 
     def _filtered_wire(self):
         q = (self._wire_search or "").lower()
@@ -761,6 +756,7 @@ class NewsScreen(BaseScreen):
 
     def _render_wire(self):
         items = self._filtered_wire()
+        found = len(items)
         try:
             from .settings import get_setting
             _max = str(get_setting(
@@ -769,6 +765,10 @@ class NewsScreen(BaseScreen):
                 items = items[:int(_max)]
         except Exception:
             pass
+        shown = (f"{len(items)} of {found}" if len(items) < found
+                 else str(found))
+        self._tabs.setTabText(
+            0, f"News Wire ({shown})" if found else "News Wire")
         self._wire_list.clear()
         self._wire_empty.setText(
             "" if self._wire_items else
@@ -1110,8 +1110,6 @@ class NewsScreen(BaseScreen):
             self._cat_buttons[c] = btn
         self._chip_scroll.setVisible(bool(cats))
         self._render_wire()
-        self._tabs.setTabText(
-            0, f"News Wire ({len(items)})" if items else "News Wire")
 
     def _on_chip_clicked(self):
         btn = self.sender()

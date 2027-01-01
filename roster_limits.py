@@ -1064,7 +1064,7 @@ def _cap_headroom(team, current_date=None):
         return None
 
 
-def _recall_fits_cap(team, player, extra_salary=0) -> bool:
+def recall_fits_cap(team, player, extra_salary=0) -> bool:
     """Best-effort: would recalling this player keep the club cap-compliant?
     Honors LTIR relief (ir_system.effective_cap_ceiling). Fillers are
     cap-exempt, so a recall that breaks the cap is skipped and the
@@ -1080,6 +1080,9 @@ def _recall_fits_cap(team, player, extra_salary=0) -> bool:
         return incremental + int(extra_salary or 0) <= headroom
     except Exception:
         return False
+
+
+_recall_fits_cap = recall_fits_cap
 
 
 def _overall(p) -> int:

@@ -198,20 +198,10 @@ def _morale01(p: Any) -> float:
 
 
 def _form01(p: Any) -> float:
-    """Recent performance, -1..1. mesh_form when available, else neutral.
-
-    Mirrors deployment_policy._norm_form01: mesh_form is -1..1, but a
-    0-100 scale is tolerated (divided by 100). This is the canonical
-    recent-performance read — form is a FIRST-CLASS factor: heaters lift
-    their line, cold players drag it.
-    """
-    try:
-        f = float(getattr(p, "mesh_form", 0) or 0)
-    except Exception:
-        return 0.0
-    if abs(f) > 1.0:
-        f = f / 100.0
-    return max(-1.0, min(1.0, f))
+    """Recent performance, -1..1: the last-five read the coaches use, which
+    the roster shows too. 0 until he has a graded game."""
+    from deployment_policy import _norm_form01
+    return _norm_form01(p)
 
 
 def _streak(p: Any) -> int:
@@ -301,10 +291,8 @@ def _resolve_coach(team: Any, sim: Any = None) -> Any:
                 if cand is not None and getattr(cand, "team_name", None) == tname:
                     tobj = cand
                     break
-        for attr in ("head_coach", "coach"):
-            c = getattr(tobj, attr, None)
-            if c is not None:
-                return c
+        from deployment_policy import _head_coach_for
+        return _head_coach_for(tobj) or getattr(tobj, "head_coach", None)
     except Exception:
         pass
     return None
@@ -463,10 +451,19 @@ def _philosophy_of(coach: Any) -> str:
 # Experiment ledger: chemistry discovery. Tracks combos a coach has tried
 # in low-leverage spots and how they worked, so the vision-vs-personnel gap
 # is handled honestly instead of by fiat.
-_EXPERIMENT_LEDGER: Dict[Any, List[Dict[str, Any]]] = {}
+# Kept on the club, so it belongs to this career and is saved with it.
+def _experiments(team: Any) -> List[Dict[str, Any]]:
+    book = getattr(team, "_lc_experiments", None)
+    if not isinstance(book, list):
+        book = []
+        try:
+            team._lc_experiments = book
+        except AttributeError:      # a name, not a club: nothing to keep
+            pass
+    return book
 
 
-def note_experiment(team_id: Any, unit_key: str, slot: str,
+def note_experiment(team: Any, unit_key: str, slot: str,
                     outcome01: float) -> None:
     """Record a tried combo's outcome (0..1 fit/efficiency observed).
 
@@ -474,7 +471,7 @@ def note_experiment(team_id: Any, unit_key: str, slot: str,
     outcome01 < 0.45:  failed experiment — the coach learns, not the sim.
     """
     try:
-        led = _EXPERIMENT_LEDGER.setdefault(team_id, [])
+        led = _experiments(team)
         for e in led:
             if e.get("unit_key") == unit_key and e.get("slot") == slot:
                 e["n"] = int(e.get("n", 1)) + 1
@@ -487,16 +484,16 @@ def note_experiment(team_id: Any, unit_key: str, slot: str,
         pass
 
 
-def get_experiment_ledger(team_id: Any) -> List[Dict[str, Any]]:
+def get_experiment_ledger(team: Any) -> List[Dict[str, Any]]:
     try:
-        return list(_EXPERIMENT_LEDGER.get(team_id, []))
+        return list(_experiments(team))
     except Exception:
         return []
 
 
 def intended_role_for_slot(coach: Any, slot: str,
                            roster: Optional[List[Any]] = None,
-                           team_id: Any = None) -> Dict[str, Any]:
+                           team: Any = None) -> Dict[str, Any]:
     """The intended role for a line slot, with vision-vs-personnel handling.
 
     Returns {"role", "adapted", "note"}:
@@ -518,8 +515,8 @@ def intended_role_for_slot(coach: Any, slot: str,
         cap = _roster_capability_for_role(roster, ideal)
         adapt = _coach_adaptability(coach)
         # Failed experiments teach: a combo that flopped here steers away.
-        if team_id is not None:
-            for e in _EXPERIMENT_LEDGER.get(team_id, []):
+        if team is not None:
+            for e in _experiments(team):
                 if e.get("slot") == slot and e.get("n", 0) >= 2 \
                         and float(e.get("outcome", 0.5)) < 0.45:
                     ideal = "two_way"
@@ -1635,6 +1632,18 @@ def _line_mean_ovr(line: List[Any]) -> float:
     return sum(_overall(p) for p in ps) / len(ps)
 
 
+def _move_auditioners(fw: List[List[Any]], active: Dict, here: str,
+                      there: str) -> None:
+    """Swap each auditioning man on line ``here`` with his partner on line
+    ``there``; men already placed are left alone."""
+    for pid, aud in active.items():
+        a = _find_in_lines(fw, pid)
+        b = _find_in_lines(fw, aud.get("partner_pid"))
+        if a and b and (a[0], b[0]) == (aud.get(here), aud.get(there)):
+            (li_a, si_a), (li_b, si_b) = a, b
+            fw[li_a][si_a], fw[li_b][si_b] = fw[li_b][si_b], fw[li_a][si_a]
+
+
 def hot_hand_auditions(team: Any, lineup: Any, coach: Any = None,
                        returnees: Optional[List[Any]] = None):
     """Apply the hot-hand audition to a game-day lineup. Returns
@@ -1663,16 +1672,12 @@ def hot_hand_auditions(team: Any, lineup: Any, coach: Any = None,
         if coach is None:
             coach = _resolve_coach(team)
         adapt = _coach_adaptability(coach)
-        team_id = getattr(team, "team_name", None) or id(team)
         active = _team_auditions(team)
 
         # -- 1) unapply active auditions (idempotency) -------------------
-        for pid, aud in list(active.items()):
-            a = _find_in_lines(fw, pid)
-            b = _find_in_lines(fw, aud.get("partner_pid"))
-            if a and b:
-                (li_a, si_a), (li_b, si_b) = a, b
-                fw[li_a][si_a], fw[li_b][si_b] = fw[li_b][si_b], fw[li_a][si_a]
+        # Only the swaps this lineup carries: one picked fresh tonight has
+        # nobody moved yet, and "undoing" that would be the swap itself.
+        _move_auditioners(fw, active, "to_line", "from_line")
 
         # -- 2) resolve active auditions by games played -----------------
         # (earned auditions are permanent arrangements now — skip)
@@ -1691,13 +1696,13 @@ def hot_hand_auditions(team: Any, lineup: Any, coach: Any = None,
             if elapsed >= _AUDITION_GAMES:
                 if form >= 0.35:
                     # Sustained — earns the spot (arrangement stays applied).
-                    note_experiment(team_id, ukey, slot, 0.78)
+                    note_experiment(team, ukey, slot, 0.78)
                     notes.append(
                         f"{_pname(p)} seized the audition — the "
                         f"{slot.replace('F', 'line ')} spot is his.")
                     aud["earned"] = True
                 elif form < _AUDITION_FADE:
-                    note_experiment(team_id, ukey, slot, 0.32)
+                    note_experiment(team, ukey, slot, 0.32)
                     notes.append(
                         f"{_pname(p)}'s heater cooled — back down the lineup.")
                     del active[pid]
@@ -1705,8 +1710,8 @@ def hot_hand_auditions(team: Any, lineup: Any, coach: Any = None,
 
         # -- 3) new auditions (stubborn coaches resist recency) ----------
         if adapt >= 0.45:
-            _new_heater_auditions(fw, active, notes, team_id)
-            _new_returnee_shelters(fw, active, notes, team_id,
+            _new_heater_auditions(fw, active, notes)
+            _new_returnee_shelters(fw, active, notes,
                                    returnees or [])
         else:
             # Stubborn bench: no auditions — but the cold still get noticed.
@@ -1719,12 +1724,7 @@ def hot_hand_auditions(team: Any, lineup: Any, coach: Any = None,
 
         # -- 4) re-apply all still-active auditions (earned ones are now
         #      permanent arrangements — they stay applied) -----------------
-        for pid, aud in active.items():
-            a = _find_in_lines(fw, pid)
-            b = _find_in_lines(fw, aud.get("partner_pid"))
-            if a and b and a[0] != b[0]:
-                (li_a, si_a), (li_b, si_b) = a, b
-                fw[li_a][si_a], fw[li_b][si_b] = fw[li_b][si_b], fw[li_a][si_a]
+        _move_auditioners(fw, active, "from_line", "to_line")
 
         # -- 5) PP2 hot-swap (bounded: one swap, doesn't change who dresses)
         _pp2_hot_swap(lineup, notes)
@@ -1738,8 +1738,7 @@ def hot_hand_auditions(team: Any, lineup: Any, coach: Any = None,
         return lineup, notes
 
 
-def _new_heater_auditions(fw: List[List[Any]], active: Dict, notes: List[str],
-                          team_id: Any) -> None:
+def _new_heater_auditions(fw: List[List[Any]], active: Dict, notes: List[str]) -> None:
     """Heaters on L3/L4 earn a one-line bump; the coldest above goes down."""
     try:
         for li in (3, 2):  # L4, then L3
@@ -1789,7 +1788,7 @@ def _new_heater_auditions(fw: List[List[Any]], active: Dict, notes: List[str],
 
 
 def _new_returnee_shelters(fw: List[List[Any]], active: Dict, notes: List[str],
-                           team_id: Any, returnees: List[Any]) -> None:
+                           returnees: List[Any]) -> None:
     """Post-injury returnees get sheltered: down a line, bounded."""
     try:
         rids = {_pid(p) for p in (returnees or []) if p is not None}

@@ -35,6 +35,8 @@ Every wrapper never raises: a broken subsystem degrades to neutral.
 """
 from __future__ import annotations
 
+import copy
+
 FEATURES = [
     ("body_physics", "hitting_model", "qa_hitting_model.py"),
     ("trade_brain", "trade_brain", "qa_trade_brain.py"),
@@ -69,8 +71,9 @@ def ensure_state(league):
 
 
 def serialize(league):
+    """A copy the save owns: the game goes on changing its own."""
     try:
-        return dict(ensure_state(league))
+        return copy.deepcopy(ensure_state(league))
     except Exception:
         return {}
 
@@ -78,7 +81,7 @@ def serialize(league):
 def restore(league, data):
     if isinstance(data, dict) and data:
         try:
-            league.revolutionary_state = dict(data)
+            league.revolutionary_state = copy.deepcopy(data)
         except Exception:
             pass
     return ensure_state(league)
@@ -88,14 +91,20 @@ def league_memory(league, season=None):
     """Live LeagueMemory bound to persisted state."""
     import league_memory as lm
     state = ensure_state(league)
+    # Every game asks; read the saved form again only when it is another.
+    kept = getattr(league, "_live_memory", None)
+    if kept is not None and kept[0] is state.get("memory"):
+        return kept[1]
     mem = lm.LeagueMemory.from_dict(state["memory"]) \
         if state.get("memory") else lm.LeagueMemory(season=season)
-    state["memory"] = mem.to_dict()
+    save_memory(league, mem)
     return mem
 
 
 def save_memory(league, mem):
-    ensure_state(league)["memory"] = mem.to_dict()
+    state = ensure_state(league)
+    state["memory"] = mem.to_dict()
+    league._live_memory = (state["memory"], mem)
 
 
 def memory_callback_lines(league, team_a, team_b, season=None,
@@ -239,11 +248,26 @@ def commissioner_settings(league):
     state = ensure_state(league)
     if state.get("commissioner"):
         return cz.CommissionerSettings.from_dict(state["commissioner"])
-    return cz.get_preset("modern_nhl")
+    settings = cz.get_preset("modern_nhl")
+    from expansion_live import nhl_teams
+    conferences = {}
+    for team in nhl_teams(league):
+        conferences.setdefault(
+            str(getattr(team, "conference", "") or "League"), {}).setdefault(
+            str(getattr(team, "division", "") or "Division"), []).append(
+                team.team_name)
+    if conferences:     # the league as it stands, not T01 to T32
+        settings.league_structure = {"conferences": [
+            {"name": conf, "divisions": [
+                {"name": div, "teams": names} for div, names in divs.items()]}
+            for conf, divs in conferences.items()]}
+    return settings
 
 
 def apply_commissioner(league, settings):
-    """Persist settings; scoring era feeds the league scoring slider."""
+    """Persist settings; scoring era feeds the league scoring slider.
+    The era sets the rate: it replaces what the slider said, and is not
+    multiplied with it."""
     state = ensure_state(league)
     state["commissioner"] = settings.to_dict()
     try:

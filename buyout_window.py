@@ -105,18 +105,15 @@ def execute_buyout(league, team, player, season_year=None):
     # player out, and only once. The old mutation trusted every
     # caller -- a second call stacked the dead cap again, a non-owner
     # minted dead cap + freed another club's player, and an AHL/
-    # prospect buyout left him in the org AND a free agent. NMC/NTC
-    # players can't be bought out without consent (candidate rows and
-    # the cap resolver already excluded them; the mutation didn't).
+    # prospect buyout left him in the org AND a free agent.
+    # A clause is no shield: it protects a man from being moved, not from
+    # being bought out. The AI clubs still leave such men alone.
     _org_lists = [getattr(team, _a, None) or []
                   for _a in ("roster", "ahl_roster", "prospects")]
     if not any(player in _lst for _lst in _org_lists):
         return 0, 0, 0, []
-    _c = getattr(player, "contract", None)
-    if bool(getattr(_c, "no_movement_clause", False)) or bool(
-            getattr(_c, "no_trade_clause", False)):
-        return 0, 0, 0, []
 
+    _c = getattr(player, "contract", None)
     total, annual, byears, rows = buyout_schedule(player)
     if not rows:
         return total, annual, byears, rows
@@ -124,7 +121,7 @@ def execute_buyout(league, team, player, season_year=None):
         season_year = int(getattr(league, "season_year", 2026) or 2026)
     # AI dead-cap ceiling (see AI_DEAD_CAP_CEILING_FRAC): refuse
     # before mutating anything, same zero-return contract as the
-    # NMC/non-owner refusals above -- every caller already treats
+    # non-owner refusal above -- every caller already treats
     # empty rows as "buyout refused, try another shed".
     _is_user = bool(getattr(team, "is_user_team", False)) or (
         league is not None
@@ -214,8 +211,7 @@ def _candidate_rows(team):
                 continue  # buying out an ELC is never sensible
             if int(getattr(c, "years_remaining", 0) or 0) < 1:
                 continue
-            # Real NHL: a player with an NMC/NTC can't be bought out
-            # without consent. The AI doesn't ask; it moves on.
+            # Allowed, but AI clubs keep the men they gave a clause.
             if bool(getattr(c, "no_movement_clause", False)):
                 continue
             if bool(getattr(c, "no_trade_clause", False)):

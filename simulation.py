@@ -13193,8 +13193,7 @@ class GameSim:
                 pass
             _soft = _qv <= 0.25 and (distance or 0) > 40
             try:
-                _cgp = int(getattr(getattr(goaltender, "stats", None),
-                                   "career_games", 0) or 0)
+                _cgp = _gp.career_games_of(goaltender)
             except Exception:
                 _cgp = 0
             _gp_mult = _gp.save_prob_mult(
@@ -13216,13 +13215,11 @@ class GameSim:
             import goalie_personality as _gp3
             _dt = defending_team
             try:
-                _gcoach3 = getattr(_dt, "head_coach",
-                                   getattr(_dt, "coach", None))
+                _gcoach3 = _gp3.goalie_coach_of(_dt)
             except Exception:
                 _gcoach3 = None
             try:
-                _gcgp3 = int(getattr(getattr(goaltender, "stats", None),
-                                     "career_games", 0) or 0)
+                _gcgp3 = _gp3.career_games_of(goaltender)
             except Exception:
                 _gcgp3 = 0
             _mesh3 = _gp3.goalie_mesh_factor(

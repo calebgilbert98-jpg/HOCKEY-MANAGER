@@ -68,7 +68,7 @@ ALL_GOAL_TYPES = {**SKATER_GOALS, **GOALIE_GOALS}
 
 # Sane target range per goal type (inclusive). Targets outside
 # these are impossible/meaningless (SV% above 1000, 200 goals,
-# 90 games in an 82-game season) and are rejected at set time.
+# 90 games in an 84-game season) and are rejected at set time.
 # save_pct is 910-style (.910), gaa is 250-style (2.50).
 GOAL_TARGET_RANGES = {
     "goals": (1, 80),
@@ -77,7 +77,7 @@ GOAL_TARGET_RANGES = {
     "hits": (1, 400),
     "blocked_shots": (1, 300),
     "takeaways": (1, 200),
-    "games_played": (1, 82),
+    "games_played": (1, 84),
     "wins": (1, 60),
     "shutouts": (1, 20),
     "save_pct": (800, 1000),
@@ -346,10 +346,13 @@ def evaluate_season_goals(players, season_year=None) -> List[dict]:
                         gains[attr] = applied
                 except Exception:
                     pass
-            try:
-                p.potential = min(100, int(getattr(p, "potential", 50) or 50) + 5)
-            except Exception:
-                pass
+            # Twice in a career, like the rungs of the grade: a target met
+            # every year would otherwise make anyone a star.
+            raised = sum(1 for h in history
+                         if isinstance(h, dict) and h.get("potential"))
+            lift = 5 if raised < 2 else 0
+            p.potential = min(100, int(getattr(p, "potential", 50) or 50)
+                              + lift)
             try:
                 p.morale = min(100.0, float(getattr(p, "morale", 70) or 70) + 10)
             except Exception:
@@ -386,7 +389,7 @@ def evaluate_season_goals(players, season_year=None) -> List[dict]:
                      "season_year": syr, "type": prog["type"],
                      "goal": prog["label"],
                      "target": prog["target"], "actual": prog["current"],
-                     "hit": True, "gains": gains,
+                     "hit": True, "gains": gains, "potential": lift,
                      "grade_bump": grade_bump}
             report.append(entry)
         else:
@@ -408,7 +411,8 @@ def evaluate_season_goals(players, season_year=None) -> List[dict]:
             history.append({
                 "season_year": syr, "type": entry["type"],
                 "target": entry["target"], "actual": entry["actual"],
-                "hit": entry["hit"]})
+                "hit": entry["hit"],
+                "potential": entry.get("potential", 0)})
             p.season_goal_history = history
         except Exception:
             pass
@@ -571,14 +575,20 @@ def evaluate_league_season_goals(league, app=None,
     summary = {"evaluated": 0, "hits": 0, "inbox": 0}
     if league is None:
         return summary
-    when = on_date if isinstance(on_date, date) else date.today()
+    when = on_date if isinstance(on_date, date) else (
+        getattr(app, "current_date", None) or date(
+            int(getattr(league, "season_year", 0) or date.today().year) + 1,
+            6, 30))
     syr = season_year
     if syr is None:
         syr = getattr(league, "season_year", None)
     try:
         for team in _nhl_teams(league):
-            roster = list(getattr(team, "roster", None) or [])
-            report = evaluate_season_goals(roster, season_year=syr)
+            # Wherever he ended the season: a man sent down or traded
+            # still had his target.
+            club = [p for pool in ("roster", "ahl_roster", "prospects")
+                    for p in getattr(team, pool, None) or []]
+            report = evaluate_season_goals(club, season_year=syr)
             if not report:
                 continue
             summary["evaluated"] += len(report)
@@ -594,8 +604,9 @@ def evaluate_league_season_goals(league, app=None,
                         lines.append(
                             f"  HIT  {r['player']}: {r['actual']} "
                             f"{r['goal']} (target {r['target']})"
-                            + (f" -- {gains}, +5 potential" if gains
-                               else " -- +5 potential")
+                            + "".join(f" -- {part}" for part in (
+                                gains, "+5 potential"
+                                if r.get("potential") else "") if part)
                             + (" -- potential grade up!"
                                if r["grade_bump"] else ""))
                     else:

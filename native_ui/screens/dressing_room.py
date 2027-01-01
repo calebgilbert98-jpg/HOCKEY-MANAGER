@@ -173,43 +173,9 @@ class DressingRoomScreen(BaseScreen):
             return
         roster = safe_call(lambda: list(getattr(team, "roster", None) or []), [], context="dressing_room/refresh")
 
-        # Hierarchy: NOT age-only (old formula: any veteran beat a
-        # young star). Letter, leadership attribute, OVR standing,
-        # tenure with the club / career games, morale; age capped.
-        def _influence(p):
-            score = 0.0
-            cap = str(getattr(p, "captaincy", "") or "").strip()
-            score += 30 if cap == "C" else 15 if cap == "A" else 0
-            try:
-                score += float(getattr(p, "leadership", 50) or 50) * 0.35
-            except (TypeError, ValueError):
-                pass
-            try:
-                score += float(p.overall_rating()) * 0.30
-            except Exception:
-                pass
-            from league_history import years_with_club
-            tenure = years_with_club(p)
-            try:
-                score += min(10.0, float(tenure or 0) * 1.5)
-            except (TypeError, ValueError):
-                pass
-            stats = getattr(p, "stats", None)
-            gp = int(getattr(stats, "games_played", 0) or 0) if stats else 0
-            ls_gp = 0
-            ls = getattr(p, "last_season", None)
-            if isinstance(ls, dict):
-                ls_gp = int(ls.get("gp", 0) or 0)
-            score += min(6.0, (gp + ls_gp) / 40.0)
-            try:
-                score += (float(getattr(p, "morale", 70) or 70) - 70) * 0.05
-            except (TypeError, ValueError):
-                pass
-            age = int(getattr(p, "age", 25) or 25)
-            score += min(4.0, max(0.0, (age - 24) * 0.3))
-            return score
-
-        hier = sorted(roster, key=_influence, reverse=True)
+        # The room's own pecking order, so this list and the game agree.
+        from dressing_room import influence_of
+        hier = sorted(roster, key=influence_of, reverse=True)
         self._hier_table.set_players(hier)
 
         # Social groups

@@ -3,25 +3,7 @@
 Enhanced Practice-Based Player Development System
 Gradual skill improvement through focused training sessions
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
+from tk_compat import ctk, tk, ttk
 
 from popup_system import messagebox, InGamePopup
 from typing import Dict, List, Optional, Tuple
@@ -127,6 +109,54 @@ def prune_practice_histories(live_player_ids):
     except Exception:
         return 0
 
+
+
+def saved_histories(team):
+    """dump_histories with the sessions themselves for ``team``'s men."""
+    return dump_histories({
+        str(getattr(p, 'id', ''))
+        for attr in ('roster', 'ahl_roster', 'prospects')
+        for p in getattr(team, attr, None) or ()})
+
+
+def dump_histories(with_sessions=()):
+    """Every player's practice history as plain data. Single sessions are
+    kept only for the ids in ``with_sessions``."""
+    out = {}
+    for pid, h in _SHARED_PLAYER_HISTORIES.items():
+        row = {"sessions": h.total_sessions, "fatigue": h.current_fatigue,
+               "by_type": {t.value: n for t, n in h.sessions_by_type.items()},
+               "gains": dict(h.total_skill_gains),
+               "last": h.last_practice_date and str(h.last_practice_date)[:10]}
+        if str(pid) in with_sessions:
+            row["recent"] = [
+                [s.practice_type.value, s.intensity.value, s.duration_minutes,
+                 s.trainer_quality, str(s.date_completed)[:10], s.skill_gain,
+                 s.fatigue_cost, s.coach_name] for s in h.recent_sessions]
+        out[str(pid)] = row
+    return out
+
+
+def load_histories(data):
+    """Replace every practice history with the saved ones."""
+    _SHARED_PLAYER_HISTORIES.clear()
+    for pid, row in (data or {}).items():
+        last = row.get("last")
+        _SHARED_PLAYER_HISTORIES[pid] = PlayerPracticeHistory(
+            pid, total_sessions=row["sessions"],
+            current_fatigue=row["fatigue"],
+            sessions_by_type={PracticeType(t): n
+                              for t, n in row["by_type"].items()},
+            total_skill_gains=dict(row["gains"]),
+            last_practice_date=last and date.fromisoformat(last),
+            recent_sessions=[
+                PracticeSession(PracticeType(t), PracticeIntensity(i), mins,
+                                quality, date.fromisoformat(day), gain, tired,
+                                coach)
+                for t, i, mins, quality, day, gain, tired, coach
+                in row.get("recent") or ()])
+
+
 # Active training programs assigned via the Development Center:
 # player_id -> {'focus': str, 'intensity': str, 'assigned': date, 'player_name': str}
 ACTIVE_TRAINING_PROGRAMS: Dict[str, dict] = {}
@@ -142,6 +172,16 @@ FOCUS_TO_PRACTICE_TYPE = {
     "Position-Specific Skills": PracticeType.CHECKING,
     "Hockey IQ Development": PracticeType.HOCKEY_IQ,
 }
+
+
+def drill_for(player, practice_type):
+    """The drill this player actually runs. Goalies have no use for a
+    checking drill: theirs is reads and positioning."""
+    from position_utils import is_goalie
+    if practice_type is PracticeType.CHECKING and is_goalie(player):
+        return PracticeType.HOCKEY_IQ
+    return practice_type
+
 
 # Development-Center intensity label -> PracticeIntensity
 INTENSITY_LABEL_TO_ENUM = {
@@ -317,6 +357,7 @@ class PracticeEngine:
         between sessions in summer).
         """
 
+        practice_type = drill_for(player, practice_type)
         # One session per player per game day, enforced here so no
         # caller (UI, MP, context menu) can spam development.
         # Offseason programs are week-gated separately.
@@ -438,8 +479,7 @@ class PracticeEngine:
             intensity=intensity,
             duration_minutes=duration_minutes,
             trainer_quality=trainer_quality,
-            date_completed=(__import__("reputation_system")._now()
-                            if True else date.today()),
+            date_completed=__import__("reputation_system")._now(),
             skill_gain=sum(skill_gains.values()),
             fatigue_cost=fatigue_cost,
             coach_name=(breakdown.get("coach_name", "") if breakdown else ""),
@@ -623,8 +663,7 @@ class PracticeEngine:
 
         # Veterans get leadership work when it's a real gap.
         if player.age >= 25:
-            leadership_val = getattr(player, 'leadership', 10)
-            if leadership_val < 15:
+            if getattr(player, 'leadership', 50) < 50:
                 recommendations.append((PracticeType.LEADERSHIP, "Develop leadership qualities"))
         return recommendations
     
@@ -2015,8 +2054,8 @@ def test_practice_system():
     # Create test players
     from game_classes import PlayerPosition
     players = [
-        MockPlayer("Connor McDavid", 24, PlayerPosition.CENTER),
-        MockPlayer("Sidney Crosby", 34, PlayerPosition.CENTER),
+        MockPlayer("Alex Carter", 24, PlayerPosition.CENTER),
+        MockPlayer("Sam Reid", 34, PlayerPosition.CENTER),
         MockPlayer("Young Prospect", 19, PlayerPosition.RIGHT_WING)
     ]
     

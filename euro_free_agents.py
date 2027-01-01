@@ -10,9 +10,9 @@ sign them through the NORMAL contract/FA systems.
 
 TUNING (per Chris, 2026-09-28 -- the pool must be THIN):
 - Batch: 4-8 players per offseason, weighted small (expected ~5.0/year).
-- ~75% are clear AHL/tweener organizational depth (overall 66-73):
+- ~79% are clear AHL/tweener organizational depth (overall 66-73):
   nobody worth an NHL contract; lotto tickets at best.
-- ~23% are NHL gambles (overall 74-79): 0-1 per year is even worth an
+- ~19% are NHL gambles (overall 74-79): 0-1 per year is even worth an
   NHL-contract gamble ("might become a 13th forward").
 - ~10% per offseason, ONE impact player (top-6 F / top-4 D / starting
   goalie, overall 80-85). Pure probability -- no schedule/counter --
@@ -20,9 +20,8 @@ TUNING (per Chris, 2026-09-28 -- the pool must be THIN):
 - 10-year expectation: ~50 players, ~39 depth, ~9 gambles, ~1 impact.
   Real NHL contributors from this pool over a decade: a handful.
 
-The AI must treat these as gambles (report-only note in HOOK NOTES below):
-free_agent_offer decisions carry the AI's normal estimated salary, so a
-guard on is_euro_import is recommended in _evaluate_free_agency.
+AI clubs bid on them like on any other free agent, at the same estimated
+salary.
 
 Design rules: new Players with fresh ids (never pulled from
 league.draft_prospects), team_name="Free Agent" so both the database
@@ -246,26 +245,22 @@ def _make_player(nationality: str, position: PlayerPosition, age: int,
     player.potential = rng.randint(10, 16)
     player.peak_rating = rng.randint(10, 18)
 
-    # Career baselines: years of European pro hockey, zero NHL games.
-    # Keeps Calder eligibility real (NHL GP is what counts) and gives AI
-    # evaluation something to chew on.
-    pro_seasons = max(1, age - 18)
+    # His years in Europe, kept apart from the career counters: those are
+    # NHL service (Group 6 free agency, milestones and records read them).
+    gp = max(1, age - 18)
     if position == PlayerPosition.GOALIE:
-        gp = pro_seasons * rng.randint(30, 45)
-        player.career_games_goalie = gp
-        player.career_games = gp
-        player.career_wins = int(gp * rng.uniform(0.40, 0.55))
-        player.career_losses = int(gp * rng.uniform(0.30, 0.45))
-        player.career_shutouts = int(gp * rng.uniform(0.05, 0.12))
+        gp *= rng.randint(30, 45)
+        player.european_career = {
+            "gp": gp, "wins": int(gp * rng.uniform(0.40, 0.55)),
+            "losses": int(gp * rng.uniform(0.30, 0.45)),
+            "shutouts": int(gp * rng.uniform(0.05, 0.12))}
         player.goalie_temperament = rng.choice(["fiery", "calm", "unorthodox"])
     else:
-        gp = pro_seasons * rng.randint(40, 52)
-        player.career_games = gp
-        rate = 0.25 + (target - 70) * 0.012  # better players score more
-        pts = int(gp * rate)
-        player.career_goals = int(pts * rng.uniform(0.35, 0.45))
-        player.career_assists = pts - player.career_goals
-        player.career_points = pts
+        gp *= rng.randint(40, 52)
+        pts = int(gp * (0.25 + (target - 70) * 0.012))
+        goals = int(pts * rng.uniform(0.35, 0.45))
+        player.european_career = {
+            "gp": gp, "goals": goals, "assists": pts - goals, "points": pts}
     player.nhl_games_played = 0
     player.prior_nhl_gp = []
     player.is_rookie = True
@@ -390,7 +385,7 @@ def run_euro_free_agency(league, year: int, app=None) -> Dict:
     """
     summary = {"added": 0, "star": False, "news": [], "impact": None}
     try:
-        seed = rng_seed_default(league, year)
+        seed = rng_seed_default(league, year, app)
         players = generate_euro_free_agents(league, year, rng_seed=seed)
 
         # Canonical FA pool: append to league.free_agents (the list the AI
@@ -459,56 +454,14 @@ def run_euro_free_agency(league, year: int, app=None) -> Dict:
     return summary
 
 
-def rng_seed_default(league, year: int) -> Optional[int]:
-    """Deterministic per-(league, year) seed so the batch is stable if the
+def rng_seed_default(league, year: int, app=None) -> Optional[int]:
+    """Deterministic per-(career, year) seed so the batch is stable if the
     hook is ever evaluated twice for the same offseason."""
     try:
         name = getattr(league, "league_name", "") or ""
-        return (__import__('zlib').crc32(f'{name}|{year}'.encode()) % (2 ** 31)) or 1
+        # Two careers in the same league must not meet the same imports.
+        career = getattr(app, "rng_seed", "") or ""
+        return (__import__('zlib').crc32(
+            f'{name}|{career}|{year}'.encode()) % (2 ** 31)) or 1
     except Exception:
         return None
-
-
-# ---------------------------------------------------------------------------
-# HOOK NOTES (for the coordinator wiring this in)
-# ---------------------------------------------------------------------------
-#
-# RECOMMENDED INSERTION POINT -- main.py, method _start_offseason
-# (line 11402; the offseason welcome runs ~11451-11472). The draft class is
-# generated there (line ~11452: self.league.draft_prospects =
-# generate_draft_class(...)), then current_date jumps to July 1. Insert
-# right after the draft-class line, before the date jump:
-#
-#     # Undrafted European free agents cross the pond (additive).
-#     try:
-#         from euro_free_agents import run_euro_free_agency
-#         run_euro_free_agency(self.league, self.league.season_year, app=self)
-#     except Exception as _e:
-#         print(f"Euro FA import skipped: {_e}")
-#
-# This is the real game's once-per-offseason path (end_of_season ->
-# _start_offseason). database_manager.simulate_offseason_movement() is
-# dead code (never called) and automated_season_flow._free_agency_opens
-# (automated_season_flow.py:454) is a print-only milestone not used by
-# the real game loop -- don't hook there.
-#
-# AI-FA VISIBILITY VERDICT:
-# - VISIBLE. _evaluate_free_agency (ai_team_management.py:282) iterates
-#   the exact list we append to (main.py:5771 passes self.league.free_agents
-#   into process_daily_decisions). No nationality/origin/source_league
-#   filter exists anywhere in the FA path -- Euro FAs are evaluated
-#   identically to existing free agents.
-# - Age filters: prefer_youth teams skip age>30 (no effect -- we're 23-28);
-#   prefer_experience teams skip age<23 (no effect -- our youngest is 23).
-# - CONTRACT-LEVEL CAVEAT (report only, no edit made): AI signing decisions
-#   are currently DECISION-ONLY -- I found no executor that consumes
-#   free_agent_offer AIDecisions (main.py:5779 only logs them), so AI
-#   teams sign nobody today and Euro FAs get zero AI offers for free.
-#   IF a consumer is ever wired, _estimate_player_salary
-#   (ai_team_management.py:438) would offer these players $1.2M-$6.5M
-#   (and ~$5-6.5M to an 84-89 impact player) -- too big for gambles.
-#   Minimal guard when that happens: in _evaluate_free_agency, after the
-#   age checks, add:
-#       if getattr(fa, "is_euro_import", False):
-#           estimated_salary = min(estimated_salary, 1_000_000)
-#   i.e. AI treats every Euro import as a league-min/ELC gamble.

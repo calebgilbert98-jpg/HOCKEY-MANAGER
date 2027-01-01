@@ -10,9 +10,10 @@ Run headless, no UI needed:
     python3 balance_validate.py            # full 1,312-game season (~75 min)
     python3 balance_validate.py --smoke    # 128-game smoke (~7 min, bands only)
 
-Release-gate rule (roadmap v3): full run must be green before any push that
-touches scoring-affecting code in EITHER sim engine (simulation.py GameSim,
-quick_sim.py AdvancedGameSim). Smoke is fine for daily work.
+Covers GameSim only (simulation.py), the engine behind watched and
+full-detail games. Quick sims and the league's background games run on the
+spatial and bulk engines: qa_sim_truth.py and qa_balance_proof.py check
+those. A scoring change needs all of them green.
 """
 import sys, os, random, json
 from datetime import date
@@ -38,12 +39,12 @@ BANDS = {
     'team_goals_per_game':   ((2.78, 3.28), "modern NHL 3.02"),
     'mean_goalie_sv':        ((0.888, 0.915), "NHL ~.900"),
     'art_ross_points':       ((90, 160), "NHL ~110-135"),
-    'hundred_pt_players':    ((0, 20), "NHL ~5-12"),
+    'hundred_pt_players':    ((1, 16), "NHL ~5-12"),
     'first_place_pts':       ((100, 130), "NHL ~108-122"),
     'last_place_pts':        ((45, 82), "NHL ~52-68"),
     'playoff_cutoff_pts':    ((80, 108), "NHL ~90-98"),
     'ot_rate':               ((0.15, 0.30), "NHL ~0.21"),
-    'shutout_rate':          ((0.015, 0.14), "NHL ~0.04-0.08"),
+    'shutout_rate':          ((0.025, 0.11), "NHL ~0.04-0.08"),
 }
 
 def build_league():
@@ -173,6 +174,9 @@ def main():
          for t in league.teams for p in t.roster
          if p.primary_position != PlayerPosition.GOALIE),
         reverse=True)
+    if not total_games:
+        print('No game finished:', errors[:3])
+        sys.exit(1)
     metrics = {
         'games': total_games,
         'team_goals_per_game': round(gf / (total_games * 2), 3),
@@ -184,7 +188,7 @@ def main():
         'first_place_pts': pts_of(ranked[0][1]),
         'first_place_team': ranked[0][0],
         'last_place_pts': pts_of(ranked[-1][1]),
-        'playoff_cutoff_pts': pts_of(ranked[16][1]),
+        'playoff_cutoff_pts': pts_of(ranked[min(16, len(ranked) - 1)][1]),
         'ot_rate': round(ot_games / total_games, 4),
         'shutout_rate': round(shutout_team_games / (total_games * 2), 4),
         'top_scorers': [f"{n} ({tm}) {p}pts" for p, n, tm in skaters[:5]],

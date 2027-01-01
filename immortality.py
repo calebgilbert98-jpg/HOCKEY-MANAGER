@@ -104,10 +104,52 @@ def snapshot_player(player: Any, team_name: str, year: int) -> Dict[str, Any]:
     return snap
 
 
+def _cup_run_wins(league: Any) -> str:
+    """Games it takes to win the Cup, in words: one best-of series a round."""
+    total = 0
+    try:
+        rounds = (getattr(getattr(league, "playoff_bracket", None),
+                          "playoff_series", None) or {}).values()
+        for series in rounds:
+            if series:
+                total += int(getattr(series[0], "series_format", 7) or 7) // 2 + 1
+    except Exception:
+        total = 0
+    words = {8: "Eight", 9: "Nine", 12: "Twelve", 16: "Sixteen", 20: "Twenty"}
+    return words.get(total, str(total) if total >= 8 else "Sixteen")
+
+
+def _retirement_pools(league: Any):
+    """Every signed or free player old enough to matter, with his club
+    (None for a free agent). Draft prospects are never this old."""
+    for team in list(getattr(league, "teams", None) or []):
+        for attr in ("roster", "ahl_roster", "prospects"):
+            for player in list(getattr(team, attr, None) or []):
+                yield team, player
+    for player in list(getattr(league, "free_agents", None) or []):
+        yield None, player
+
+
+def _leave_the_game(league: Any, team: Any, player: Any) -> None:
+    """Off every list, his last stint closed. He is nobody's free agent."""
+    remove = getattr(team, "remove_player", None)
+    if callable(remove):
+        remove(player)
+    elif team is not None and player in team.roster:
+        team.roster.remove(player)
+    pool = getattr(league, "free_agents", None)
+    if pool:
+        pool[:] = [p for p in pool if p is not player]
+    player.is_retired = True
+    player.team_name = "Retired"
+
+
 def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
     """One offseason pass. Returns snapshots of the players who hung them up.
 
-    Removed from rosters into league.retired_players (plain data). Never
+    Removed from every pool (NHL, AHL, prospects, free agents) into
+    league.retired_players (plain data). A man who never played an NHL
+    game leaves without a career file. Never
     touches anyone under the age line; probabilities are conservative.
     """
     retired: List[Dict[str, Any]] = []
@@ -120,21 +162,31 @@ def process_retirements(league: Any, year: int) -> List[Dict[str, Any]]:
             league.retired_players = []
         except Exception:
             return retired
-    for team in teams:
-        try:
-            roster = list(getattr(team, "roster", None) or [])
-            team_name = getattr(team, "team_name", "")
-        except Exception:
+    seen = set()
+    for team, player in _retirement_pools(league):
+        if id(player) in seen:
             continue
-        for player in roster:
+        seen.add(id(player))
+        team_name = (getattr(team, "team_name", "") if team is not None
+                     else getattr(player, "last_team_name", "") or "")
+        in_nhl = team is not None and player in (
+            getattr(team, "roster", None) or [])
+        if True:
             try:
                 age = int(getattr(player, "age", 0) or 0)
                 goalie = _is_goalie(player)
                 if getattr(player, "is_retired", False) or \
                         random.random() < retire_probability(age, goalie):
                     snap = snapshot_player(player, team_name, year)
+                    _leave_the_game(league, team, player)
+                    if not in_nhl and not snap.get("games"):
+                        continue
+                    # The history was copied before the stint closed.
+                    snap["season_history"] = [
+                        dict(_s) for _s in
+                        (getattr(player, "season_history", None) or [])
+                        if isinstance(_s, dict)]
                     league.retired_players.append(snap)
-                    if player in team.roster: team.roster.remove(player)
                     retired.append(snap)
                     # Item 9: veterans retire INTO the staff market
                     # (bounded per year; earned eligibility inside).
@@ -1016,10 +1068,10 @@ def stage_ceremony(team: Any, ceremony: Dict[str, Any]) -> str:
     year = int(str(ceremony.get("date", "2026"))[:4])
     moved_note = ""
     try:
-        incumbent = next(
-            (p for p in (getattr(team, "roster", None) or [])
-             if getattr(p, "jersey_number", None) == n), None)
-        if incumbent is not None:
+        wearers = [p for p in [*(getattr(team, "roster", None) or []),
+                               *(getattr(team, "ahl_roster", None) or [])]
+                   if getattr(p, "jersey_number", None) == n]
+        for incumbent in wearers:
             # The number being retired can never be re-dealt to him.
             saved = (getattr(incumbent, "preferred_number", 0),
                      getattr(incumbent, "second_number", 0))
@@ -1037,7 +1089,7 @@ def stage_ceremony(team: Any, ceremony: Dict[str, Any]) -> str:
                             team, cand, _is_goalie(incumbent)):
                         incumbent.jersey_number = cand
                         break
-            moved_note = (
+            moved_note += (
                 f" {incumbent.first_name} {incumbent.last_name}, who wore "
                 f"No. {n}, switches to No. "
                 f"{getattr(incumbent, 'jersey_number', '?')} out of respect.")
@@ -1181,13 +1233,14 @@ def build_cup_recap(champ: Any, bracket: Any, league: Any) -> str:
     except Exception:
         _sy = 2026
     _qrng = random.Random(f"cup-{cname}-{_sy}")
+    _wins = _cup_run_wins(league)
     _who = coach_name or "the head coach"
     quotes = [
         (f"\"You dream about this as a kid on the outdoor rink. To do it "
          f"with this group, in this room -- there's no feeling like it,\" "
          f"{_who} said, the Cup gleaming behind him. \"They refused to "
          f"lose.\""),
-        (f"\"Sixteen wins. That's all anyone remembers,\" {_who} said. "
+        (f"\"{_wins} wins. That's all anyone remembers,\" {_who} said. "
          f"\"{first_name} set the tone every single day since September, "
          f"and when it got hard, this team got harder. I'm just lucky I "
          f"get to stand behind their bench.\""),

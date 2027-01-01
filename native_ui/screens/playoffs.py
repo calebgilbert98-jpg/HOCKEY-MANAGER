@@ -756,6 +756,11 @@ class PlayoffsScreen(BaseScreen):
     # -- data ---------------------------------------------------------
 
     def refresh(self):
+        bracket = getattr(getattr(
+            getattr(self.game, "game_manager", None) or self.game,
+            "league", None), "playoff_bracket", None)
+        if hasattr(bracket, "announce_waiting_hype"):
+            bracket.announce_waiting_hype()
         try:
             data = _bracket_payload(self.game)
         except Exception as e:

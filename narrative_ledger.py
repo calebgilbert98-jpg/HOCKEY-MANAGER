@@ -374,18 +374,10 @@ def record_playoff_series_memory(ledger: "NarrativeLedger",
                 comeback = "came back from 0-2 down"
             elif l_seq == 3 and w_seq == 1:
                 comeback = "came back from 1-3 down"
-        # Blown lead: loser led 2-0 or 3-1 and lost.
-        blown = None
-        w_seq, l_seq = 0, 0
-        for g in games:
-            if bool(g.get("team1_won")) == (winner is t1):
-                w_seq += 1
-            else:
-                l_seq += 1
-            if w_seq == 0 and l_seq == 2:
-                blown = f"{lname} blew a 2-0 series lead"
-            elif w_seq == 1 and l_seq == 3:
-                blown = f"{lname} blew a 3-1 series lead"
+        # The loser's side of the same story.
+        blown = comeback and (f"{lname} blew a "
+                              f"{'2-0' if '0-2' in comeback else '3-1'} "
+                              "series lead")
 
         sweep = l_wins == 0 and n_games > 0
         seven = n_games >= 7
@@ -520,6 +512,7 @@ class NarrativeLedger:
         ev = self._by_id.get(event_id)
         if ev is not None:
             ev["last_callback_day"] = self.day
+            ev["last_callback_season"] = self.season
             ev["ref_count"] = ev.get("ref_count", 0) + 1
 
     # -- reads (all index-backed) ------------------------------------------
@@ -576,6 +569,11 @@ class NarrativeLedger:
                                 e.get("id") or 0), reverse=True)
         return evs
 
+    def _days_since(self, season, day) -> int:
+        """Days from that day to now; the day count restarts each season."""
+        years = (self.season - season) if self.season and season else 0
+        return 365 * years + self.day - day
+
     def callback_candidate(self, team_a: str, team_b: str) -> Optional[Dict[str, Any]]:
         """Newest incident worth a 'remember when' — honoring cooldowns.
 
@@ -587,10 +585,13 @@ class NarrativeLedger:
         if ev is None or ev.get("weight", 0) < CALLBACK_MIN_WEIGHT:
             return None
         ev_day = ev.get("day")
-        if ev_day is not None and (self.day - ev_day) > MEMORY_WINDOW_DAYS:
+        if ev_day is not None and self._days_since(
+                ev.get("season"), ev_day) > MEMORY_WINDOW_DAYS:
             return None
         last = ev.get("last_callback_day")
-        if last is not None and (self.day - last) < CALLBACK_COOLDOWN_DAYS:
+        if last is not None and self._days_since(
+                ev.get("last_callback_season", ev.get("season")),
+                last) < CALLBACK_COOLDOWN_DAYS:
             return None
         return ev
 
@@ -799,19 +800,18 @@ class NarrativeLedger:
 
     def _prune_overflow(self) -> None:
         """Cap enforcement: roll the oldest low-weight events into the archive."""
-        over = len(self.events) - MAX_EVENTS
-        if over <= 0:
+        if len(self.events) <= MAX_EVENTS:
             return
+        # A tenth at a time, so a full ledger is not re-sorted every record.
+        over = len(self.events) - MAX_EVENTS * 9 // 10
         # Oldest first, lowest weight first — the memorable survives.
         cands = sorted(self.events, key=lambda e: (e.get("weight", 0),
                                                    e.get("id", 0)))
+        gone = {id(ev) for ev in cands[:over]}
         for ev in cands[:over]:
             self._archive_event(ev)
             self._drop_event(ev)
-            try:
-                self.events.remove(ev)
-            except ValueError:
-                pass
+        self.events[:] = [ev for ev in self.events if id(ev) not in gone]
 
     def advance_season(self, new_season: int) -> None:
         """Season rollover: keep full detail for recent/high-weight events."""

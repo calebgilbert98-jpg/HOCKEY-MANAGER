@@ -284,6 +284,33 @@ class StaffRole(Enum):
     STATISTICIAN = "Statistician"
     MEDIA_RELATIONS = "Media Relations"
 
+
+_STAFF_DEPARTMENTS = (
+    (StaffRole.GENERAL_MANAGER, StaffRole.ASSISTANT_GENERAL_MANAGER),
+    (StaffRole.HEAD_COACH, StaffRole.ASSOCIATE_COACH,
+     StaffRole.ASSISTANT_COACH, StaffRole.GOALIE_COACH,
+     StaffRole.POWER_PLAY_COACH, StaffRole.PENALTY_KILL_COACH,
+     StaffRole.SKILLS_COACH, StaffRole.SKATING_COACH, StaffRole.VIDEO_COACH),
+    (StaffRole.HEAD_SCOUT, StaffRole.PROFESSIONAL_SCOUT,
+     StaffRole.AMATEUR_SCOUT, StaffRole.EUROPEAN_SCOUT,
+     StaffRole.ADVANCE_SCOUT),
+    (StaffRole.ANALYTICS_DIRECTOR, StaffRole.STATISTICIAN,
+     StaffRole.VIDEO_COACH),
+    (StaffRole.TEAM_DOCTOR, StaffRole.PHYSIOTHERAPIST),
+    (StaffRole.CONDITIONING_COACH, StaffRole.STRENGTH_COACH,
+     StaffRole.PHYSIOTHERAPIST),
+)
+
+
+def staff_department(role) -> list:
+    """Every role open to someone in this one without changing trades."""
+    roles = [role] if role is not None else []
+    for group in _STAFF_DEPARTMENTS:
+        if role in group:
+            roles += [r for r in group if r not in roles]
+    return roles
+
+
 # --- Data-Driven Class Structures ---
 @dataclass
 class Contract:
@@ -1613,21 +1640,10 @@ class Player:
                 return int(round(_eff))
         except Exception:
             pass
-        g = ((getattr(self, "true_potential_grade", "") or
-              self.potential_grade) or 'C').strip().upper()
-        base = {'A': 87, 'B': 82, 'C': 76, 'D': 69, 'F': 62}
-        cap = base.get(g[:1], 76)
-        if g == 'A+':
-            # GEN-INFLATION TUNE (2026-12-24): was 99, which let an
-            # unbanded A+ develop toward 99 while potential_bands seeds
-            # the same grade at 90 (grade_cap). One ceiling: 90.
-            cap = 90
-        elif len(g) > 1:
-            if g[1] == '+':
-                cap += 3
-            elif g[1] == '-':
-                cap -= 3
-        return cap
+        import potential_bands
+        return int(round(potential_bands.grade_cap(
+            getattr(self, "true_potential_grade", "")
+            or self.potential_grade)))
 
     # Ordered grade ladder for dynamic potential movement
     POTENTIAL_LADDER = ["F", "D", "D+", "C-", "C", "C+", "B-", "B", "B+", "A-", "A", "A+"]
@@ -6206,7 +6222,8 @@ class League:
         else:
             import expansion_live as _expansion
             all_matchups = _expansion.build_matchups(
-                nhl_teams, _games, seed=rotation_seed or season_year)
+                nhl_teams, _games, seed=rotation_seed or season_year,
+                max_meetings=20)    # the league's rules were checked already
         print(f"Created {len(all_matchups)} total matchups")
         
         # Schedule games chronologically with consecutive games prevention
@@ -7406,6 +7423,7 @@ class League:
         season_end = date(season_year + 1, 4, 25)  # End late April like real NHL
         
         # Define NHL calendar events and restrictions
+        from event_days import DRAFT_OPENS
         calendar_events = {
             'season_start': season_start,
             'season_end': season_end,
@@ -7431,7 +7449,7 @@ class League:
             'trade_deadline': date(season_year + 1, 3, 8),  # placeholder;
             # replaced by _derive_trade_deadline() once the schedule exists
             # (real rule: 40 days before the last regular-season game)
-            'entry_draft': date(season_year + 1, 6, 27),   # Late June
+            'entry_draft': date(season_year + 1, *DRAFT_OPENS),
             'free_agency': date(season_year + 1, 7, 1)     # July 1st
         }
         

@@ -274,7 +274,9 @@ class HistoryScreen(BaseScreen):
             from league_history import LeagueHistory
             players = _league_players(self.game)
             leaders = LeagueHistory.career_leaders(
-                players, cat, limit=25) or []
+                players, cat, limit=25, retired=getattr(getattr(
+                    _gm(self.game), "league", None),
+                    "retired_players", None)) or []
         except Exception:
             leaders = []
         # Zero-value rows are not leaders -- a fresh league's book is

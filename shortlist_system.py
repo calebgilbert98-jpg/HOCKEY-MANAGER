@@ -9,25 +9,7 @@ A comprehensive player shortlist system for tracking:
 - Draft prospects
 - Players of interest with custom categories and notes
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
+from tk_compat import ctk, tk, ttk
 
 from popup_system import messagebox, InGamePopup
 from player_context_menu import PlayerContextMenu
@@ -66,7 +48,7 @@ class ShortlistEntry:
     def from_dict(cls, data):
         """Create from dictionary"""
         entry = cls(
-            player_id=data['player_id'],
+            player_id=str(data['player_id']),
             player_name=data['player_name'],
             category=data['category'],
             notes=data.get('notes', ''),
@@ -128,7 +110,8 @@ class ShortlistManager:
             self.save_file = self._path(self.GLOBAL_SAVE_FILE)
         _fresh = not os.path.exists(self.save_file)
         self.load_shortlist()
-        if _fresh and save_key:
+        # A career begun since lists were kept per save never had one there.
+        if _fresh and save_key and not str(save_key).startswith("new-"):
             # First touch of this save: import the legacy global shortlist
             # once (copied, never deleted) so nothing is lost in the move
             # to per-save storage.
@@ -163,8 +146,9 @@ class ShortlistManager:
             pass
     
     def add_player(self, player_id: str, player_name: str, category: str, 
-                   notes: str = "", priority: int = 2) -> bool:
-        """Add a player to the shortlist"""
+                   notes: str = "", priority: int = 2, on_date=None) -> bool:
+        """Add a player to the shortlist, dated by the game's calendar."""
+        player_id = str(player_id)
         # Check if player already exists in this category
         existing = self.get_entry(player_id, category)
         if existing:
@@ -177,6 +161,9 @@ class ShortlistManager:
             notes=notes,
             priority=priority
         )
+        if on_date is not None:
+            entry.date_added = datetime(
+                on_date.year, on_date.month, on_date.day)
         self.entries.append(entry)
         self.save_shortlist()
         return True
@@ -184,6 +171,7 @@ class ShortlistManager:
     def remove_player(self, player_id: str, category: str = None) -> bool:
         """Remove a player from shortlist (all entries or specific category)"""
         initial_count = len(self.entries)
+        player_id = str(player_id)
         
         if category:
             self.entries = [e for e in self.entries 
@@ -198,6 +186,7 @@ class ShortlistManager:
     
     def get_entry(self, player_id: str, category: str) -> Optional[ShortlistEntry]:
         """Get a specific entry"""
+        player_id = str(player_id)
         for entry in self.entries:
             if entry.player_id == player_id and entry.category == category:
                 return entry
@@ -459,7 +448,8 @@ class ShortlistView(ctk.CTkFrame):
 
         # Populate tree
         for entry in entries:
-            priority_text = ShortlistManager.PRIORITY_LEVELS[entry.priority]
+            priority_text = ShortlistManager.PRIORITY_LEVELS.get(
+                entry.priority, "Medium Priority")
             date_text = entry.date_added.strftime("%m/%d/%y")
 
             item = self.shortlist_tree.insert("", "end", values=(
@@ -495,7 +485,8 @@ class ShortlistView(ctk.CTkFrame):
 
             # Priority filter
             if priority_filter != "All Priorities":
-                if ShortlistManager.PRIORITY_LEVELS[entry.priority] != priority_filter:
+                if ShortlistManager.PRIORITY_LEVELS.get(
+                entry.priority, "Medium Priority") != priority_filter:
                     continue
 
             # Search filter
@@ -508,7 +499,8 @@ class ShortlistView(ctk.CTkFrame):
 
         # Populate filtered results
         for entry in filtered_entries:
-            priority_text = ShortlistManager.PRIORITY_LEVELS[entry.priority]
+            priority_text = ShortlistManager.PRIORITY_LEVELS.get(
+                entry.priority, "Medium Priority")
             date_text = entry.date_added.strftime("%m/%d/%y")
 
             item = self.shortlist_tree.insert("", "end", values=(
@@ -584,19 +576,19 @@ class ShortlistView(ctk.CTkFrame):
         for player in (self.app.user_team.roster +
                       self.app.user_team.ahl_roster +
                       self.app.user_team.prospects):
-            if player.id == player_id:
+            if str(player.id) == str(player_id):
                 return player
 
         # Check other teams
         for team in self.app.teams.values():
             for player in (team.roster + team.ahl_roster + team.prospects):
-                if player.id == player_id:
+                if str(player.id) == str(player_id):
                     return player
 
         # Check free agents
         if hasattr(self.app, 'free_agents'):
             for player in self.app.free_agents:
-                if player.id == player_id:
+                if str(player.id) == str(player_id):
                     return player
 
         return None
@@ -1040,7 +1032,8 @@ class ChangePriorityView(ctk.CTkFrame):
         priority_frame = ttk.LabelFrame(body, text="New Priority", padding=10)
         priority_frame.pack(fill="x", pady=10)
 
-        current_priority = ShortlistManager.PRIORITY_LEVELS[self.entry.priority]
+        current_priority = ShortlistManager.PRIORITY_LEVELS.get(
+            self.entry.priority, "Medium Priority")
         self.priority_var = tk.StringVar(value=current_priority)
         priority_combo = ttk.Combobox(priority_frame, textvariable=self.priority_var,
                                     values=list(ShortlistManager.PRIORITY_LEVELS.values()),

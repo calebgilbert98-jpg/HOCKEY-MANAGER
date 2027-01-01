@@ -11,6 +11,12 @@ payload for later promotion. The wire *frame* was already decoded with
 a restricted unpickler (see protocol.py); the snapshot *inside* the
 frame was the hole.
 
+What the signature does NOT prove: the HMAC key is the league's pairing
+code, which every member has. It keeps strangers out; it cannot tell the
+host from another member. A member who means harm can sign a snapshot, a
+handoff or a discovery answer as if he were the host. Play with people
+you trust.
+
 Format (``PDSS`` envelope)
 --------------------------
 ::
@@ -1086,4 +1092,9 @@ def strip_mp_tokens(save_data: Dict[str, Any]) -> Dict[str, Any]:
                 continue
             seen.add(id(node))
             stack.extend(node)
+        elif (getattr(node, "__dict__", None)
+                and not isinstance(node, type) and id(node) not in seen):
+            # A live object that rides along is looked into as well.
+            seen.add(id(node))
+            stack.append(vars(node))
     return stripped

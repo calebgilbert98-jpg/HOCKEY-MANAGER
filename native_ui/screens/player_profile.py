@@ -24,7 +24,7 @@ from PySide6.QtGui import QColor, QFont, QPixmap
 from .base import BaseScreen, clear_layout, make_home_button
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
-from .roster import _jersey_validation, _clean_position, _fmt_money
+from .roster import _clean_position, _fmt_money
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text, style_pill
 

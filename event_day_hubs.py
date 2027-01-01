@@ -9,33 +9,7 @@ Event Day Hubs - immersive standalone pages for the league's three tentpole days
 Each hub is a full-screen, broadcast-style page with a live wire feed,
 done-deals tracker, and quick actions into the relevant management windows.
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    class _TkStubModule:
-        _cache = {}
-        def __getattr__(self, _name):
-            if _name not in self._cache:
-                self._cache[_name] = type(_name, (object,), {})
-            return self._cache[_name]
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # bundle/headless without CTk (tkinter may exist)
-    # NOT ctk = tk: real tkinter has no CTkFrame, so class creation
-    # below crashed every sim day that imported this module.
-    class _CtkStubModule:
-        _cache = {}
-        def __getattr__(self, _name):
-            if _name not in self._cache:
-                self._cache[_name] = type(_name, (object,), {})
-            return self._cache[_name]
-    ctk = _CtkStubModule()
+from tk_compat import ctk, tk
 from player_context_menu import bind_player_context
 from popup_system import InGamePopup
 from event_days import (  # noqa: F401  (shared with the native screens)
@@ -252,7 +226,7 @@ class EventDayHubView(ctk.CTkFrame):
 # ----------------------------------------------------------------------------
 class DraftDayCentral(EventDayHubView):
     EVENT_TITLE = "DRAFT DAY CENTRAL"
-    EVENT_TAGLINE = "Seven rounds. 224 picks. One future. Follow every selection live."
+    EVENT_TAGLINE = "Seven rounds. One future. Follow every selection live."
 
     def _build_actions(self, bar):
         # M7: one board action; "Trade This Pick" routes to the live
@@ -624,7 +598,7 @@ class DraftDayCentral(EventDayHubView):
     def _ticker_content(self):
         top = self._top_available(3)
         names = "  •  ".join(t.split(". ", 1)[-1] for t in top[:3] if ". " in t)
-        return f"DRAFT DAY  •  Top names on the board: {names}  •  224 picks across 7 rounds  •  "
+        return f"DRAFT DAY  •  Top names on the board: {names}  •  seven rounds  •  "
 
     # -- actions ---------------------------------------------------------------
     def _open_draft(self):

@@ -27,9 +27,9 @@ The design (deliberately asymmetric):
   roughly +0.5%. The corrective layer dominates raw momentum, so streaks
   are felt but the table compresses toward the NHL band.
 
-"One decision, two fidelities": GameSim and AdvancedGameSim both call
-pregame_multiplier() (the same decision); each applies it through its own
-channel (GameSim: xG factor on shot quality; AdvGS: shot_prob scaling).
+One decision for every engine: GameSim, Watch (spatial_hockey_engine) and
+the quick sim's bulk path in game_manager all call pregame_multiplier();
+each applies it through its own channel.
 record_result() is called once per game from each engine's run().
 
 The engine keeps its own season table (W/L/OTL/points per team name) built
@@ -96,6 +96,22 @@ def new_season() -> None:
 # ---------------------------------------------------------------------------
 # Per-team persistent state (lives on the team object, survives across games)
 # ---------------------------------------------------------------------------
+def restore(teams: Any) -> None:
+    """Rebuild the season table from the clubs of a loaded career. Each
+    carries its own row, so the last career's table never lingers."""
+    _records.clear()
+    for team in teams or ():
+        row = (getattr(team, "_parity_state", None) or {}).get("record")
+        if row:
+            _records[_team_name(team)] = dict(row)
+
+
+def _head_coach(team: Any) -> Any:
+    """Coaches live in team.staff; few clubs set head_coach."""
+    from deployment_policy import _head_coach_for
+    return _head_coach_for(team) or getattr(team, "head_coach", None)
+
+
 def _state(team: Any) -> Dict[str, Any]:
     try:
         st = getattr(team, "_parity_state", None)
@@ -115,7 +131,7 @@ def _state(team: Any) -> Dict[str, Any]:
 
 def _coach_key(team: Any) -> Optional[str]:
     try:
-        c = getattr(team, "head_coach", None)
+        c = _head_coach(team)
         if c is None:
             return None
         return str(getattr(c, "id", None) or getattr(c, "name", None)
@@ -131,7 +147,7 @@ def _coach_quality(team: Any) -> float:
     miserable elite motivator no longer coaches exactly like a happy one.
     """
     try:
-        c = getattr(team, "head_coach", None)
+        c = _head_coach(team)
         if c is None:
             return 0.5
         mot = float(getattr(c, "motivating", 50) or 50)
@@ -149,7 +165,7 @@ def _coach_quality(team: Any) -> float:
 
 def _coach_discipline(team: Any) -> float:
     try:
-        c = getattr(team, "head_coach", None)
+        c = _head_coach(team)
         if c is None:
             return 50.0
         d = getattr(c, "discipline", None)
@@ -241,6 +257,7 @@ def record_result(home: Any, away: Any, home_won: bool,
                 rec["points"] += 1
             else:
                 rec["l"] += 1
+            st["record"] = dict(rec)
     except Exception:
         pass
 
@@ -299,8 +316,10 @@ def pregame_multiplier(team: Any, opponent: Any,
         # New voice behind the bench? The room responds immediately.
         ck = _coach_key(team)
         if ck != st["coach_key"]:
+            known = st["coach_key"] is not None
             st["coach_key"] = ck
-            if ck is not None:
+            # The first coach we ever see is not a change of coach.
+            if ck is not None and known:
                 st["new_coach_games"] = NEW_COACH_GAMES
 
         mult = 1.0

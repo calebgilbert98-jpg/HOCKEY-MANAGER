@@ -49,10 +49,7 @@ def test_composites_default_hidden():
     src = _src("native_ui/screens/player_profile.py")
     assert "def composites_visible(game=None):" in src
     assert "get_show_composite_ratings" in src
-    try:
-        from native_ui.screens.player_profile import composites_visible
-    except Exception:
-        return
+    from native_ui.screens.player_profile import composites_visible
     # Point settings at an empty user dir: default must be hidden.
     import tempfile
     old = os.environ.get("PD_USER_DATA")
@@ -93,11 +90,11 @@ def test_no_composite_columns_or_views():
     assert pv.column_sort("comp:finishing", object(), ctx) is None
 
 
-def test_persisted_custom_view_comp_columns_stripped(tmp_path=None):
+def test_persisted_custom_view_comp_columns_stripped(tmp_path):
     import json
     import player_views as pv
     orig = pv._CUSTOM_PATH
-    path = os.path.join(REPO, "tests", "_tmp_player_views.json")
+    path = str(tmp_path / "player_views.json")
     try:
         with open(path, "w") as f:
             json.dump({"views": {"Mine": ["name", "comp:finishing"],
@@ -107,8 +104,6 @@ def test_persisted_custom_view_comp_columns_stripped(tmp_path=None):
         assert views == {"Mine": ["name"]}, views
     finally:
         pv._CUSTOM_PATH = orig
-        if os.path.exists(path):
-            os.remove(path)
 
 
 def test_circumstance_screen_no_composite_debug():
@@ -221,8 +216,22 @@ def test_captaincy_resolution_one_shot():
     src = _src("dressing_room.py")
     assert "captaincy_crisis_resolved" in src
     assert '_dr["captaincy_crisis"] = False' in src
-    # repeat talk cannot reroll boost
-    assert "First talk is final" in src
+
+
+def test_a_second_talk_cannot_reroll_the_first():
+    import random
+    import dressing_room as dr
+    team = NS(team_name="T", roster=[], staff=[])
+    now = {"situation": "pregame", "score_state": "tied"}
+    first = dr.give_talk(team, "calm", now, rng=random.Random(1), day_key="d1")
+    for seed in range(20):
+        again = dr.give_talk(team, "fired-up", now,
+                             rng=random.Random(seed), day_key="d1")
+        assert again["repeat"]
+        assert (again["boost"], again["outcome"]) == (
+            first["boost"], first["outcome"])
+    assert not dr.give_talk(team, "calm", now, rng=random.Random(1),
+                            day_key="d2")["repeat"]
 
 
 def test_practice_one_session_and_familiarity_cap():

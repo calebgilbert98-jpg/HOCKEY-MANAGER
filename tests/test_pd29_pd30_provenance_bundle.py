@@ -202,46 +202,41 @@ def test_client_rejects_mismatched_welcome_before_rejoin_token():
 # PD-29 spec BUILD stamp (extracted block, executed for real)
 # ---------------------------------------------------------------------------
 
-def _stamp_block(spec_name):
-    text = open(os.path.join(ROOT, spec_name)).read()
-    m = re.search(r"# --- PD-29 BUILD stamp begin.*?# --- PD-29 BUILD "
-                  r"stamp end[^\n]*\n", text, re.S)
-    assert m, f"{spec_name} lost its PD-29 BUILD stamp block"
-    return m.group(0)
+def _build_file(root):
+    import runpy
+    return runpy.run_path(os.path.join(
+        ROOT, "packaging", "build_stamp.py"))["build_file"](str(root))
 
 
-@pytest.mark.parametrize("spec", ["puck_dynasty_native.spec",
-                                  "puck_dynasty_setup.spec"])
-def test_spec_stamps_build_from_env(spec, tmp_path, monkeypatch):
-    block = _stamp_block(spec)
+def test_spec_stamps_build_from_env(tmp_path, monkeypatch):
+    (tmp_path / "BUILD").write_text("dev\n")
     monkeypatch.setenv("GITHUB_SHA", SHA_A.upper())
     monkeypatch.delenv("PD_BUILD_COMMIT", raising=False)
-    exec(block, {"_os": os, "_spec_dir": str(tmp_path)})
-    assert (tmp_path / "BUILD").read_text().strip() == SHA_A
+    path = _build_file(tmp_path)
+    assert os.path.basename(path) == "BUILD"
+    assert open(path).read().strip() == SHA_A
+    assert (tmp_path / "BUILD").read_text() == "dev\n"   # checkout untouched
 
 
-@pytest.mark.parametrize("spec", ["puck_dynasty_native.spec",
-                                  "puck_dynasty_setup.spec"])
-def test_spec_stamp_fails_loud(spec, tmp_path, monkeypatch):
-    block = _stamp_block(spec)
+def test_spec_stamp_fails_loud(tmp_path, monkeypatch):
     monkeypatch.setenv("PD_BUILD_COMMIT", "not-a-sha")
     with pytest.raises(RuntimeError, match="not a commit SHA"):
-        exec(block, {"_os": os, "_spec_dir": str(tmp_path)})
+        _build_file(tmp_path)
     monkeypatch.delenv("PD_BUILD_COMMIT")
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     with pytest.raises(RuntimeError, match="no GITHUB_SHA"):
-        exec(block, {"_os": os, "_spec_dir": str(tmp_path)})
-    # Plain local build: placeholder kept, no error, no stamp written.
+        _build_file(tmp_path)
+    # Plain local build: the checkout's own placeholder.
     monkeypatch.delenv("GITHUB_ACTIONS")
-    exec(block, {"_os": os, "_spec_dir": str(tmp_path)})
-    assert not (tmp_path / "BUILD").exists()
+    assert _build_file(tmp_path) == str(tmp_path / "BUILD")
 
 
 def test_both_specs_bundle_build_datas():
     for spec in ("puck_dynasty_native.spec", "puck_dynasty_setup.spec"):
         text = open(os.path.join(ROOT, spec)).read()
-        assert "('BUILD', '.')" in text, spec
+        assert '"build_stamp.py"' in text, spec
+        assert "(_build_file, '.')" in text, spec
         assert "('VERSION', '.')" in text, spec
 
 

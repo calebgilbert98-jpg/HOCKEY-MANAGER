@@ -877,7 +877,7 @@ def calculate_draft_ranking(player: Player) -> float:
         "A+": 99, "A": 96, "A-": 92,
         "B+": 88, "B": 84, "B-": 80,
         "C+": 76, "C": 72, "C-": 68,
-        "D": 60, "F": 50
+        "D+": 64, "D": 60, "F": 50
     }
     potential_value = potential_values.get(player.potential_grade, 65)
 
@@ -913,8 +913,8 @@ def calculate_draft_ranking(player: Player) -> float:
         "Defensive Defenseman": -2.5, "Physical Defenseman": -3.5,
     }.get(_arch, 0.0)
 
-    # Add some randomness to simulate scouting variance
-    ranking_score += random.uniform(-5, 5)
+    # Scouting variance: about two grades either way (a grade is worth 1.2).
+    ranking_score += random.uniform(-3, 3)
     
     return ranking_score
 

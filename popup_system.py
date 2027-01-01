@@ -46,25 +46,7 @@ Usage
     tk.Label(host, text="...").pack()
     host.wait_window()
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
+from tk_compat import ctk, tk
 
 
 # ---------------------------------------------------------------------------
@@ -418,8 +400,13 @@ class InGamePopup(tk.Frame):
         try:
             return super().configure(*args, **kw)
         except tk.TclError:
-            # last resort: drop anything still unrecognized
-            return super().configure(*args)
+            # one option this widget does not have: keep the others
+            for name, value in kw.items():
+                try:
+                    super().configure(**{name: value})
+                except tk.TclError:
+                    pass
+            return super().configure(*args) if args else None
 
     config = configure
 
@@ -778,6 +765,13 @@ class PopupManager:
             entry["shell"].grab_release()
         except Exception:
             pass
+        below = next((e for e in reversed(self._stack) if e.get("modal")),
+                     None)
+        if below is not None:
+            try:
+                below["shell"].grab_set()
+            except Exception:
+                pass
         for key in ("shell", "backdrop"):
             w = entry.get(key)
             if w is not None:
@@ -1425,14 +1419,15 @@ def ask_card(parent, title, message, buttons, on_answer=None, *,
     mgr = _resolve_manager(parent)
     token_id = "q_" + _uuid.uuid4().hex[:8]
     token = {"token_id": token_id, "dialog_id": dialog_id or token_id,
-             "answered": False}
+             "answered": False, "posted": True}
     if mgr is None:
-        # Headless / no manager: fail closed.
+        # Nowhere to show it. ``posted`` tells the caller that a question
+        # which would have waited for its answer was never asked.
+        token["posted"] = False
+        _popup_log().warning("no popup host for the question %r", title)
         if default_on_dismiss != "defer" and callable(on_answer):
-            try:
-                on_answer(default_on_dismiss)
-            except Exception:
-                pass
+            token["answered"] = True
+            on_answer(default_on_dismiss)
         token["close"] = lambda: None
         return token
 
@@ -1463,15 +1458,6 @@ def ask_card(parent, title, message, buttons, on_answer=None, *,
 
     state = {"done": False}
 
-    def _finish_session_answer(idx):
-        if session_id:
-            try:
-                sess = get_pending_session(app, session_id)
-                if sess is not None and did in sess["dialogs"]:
-                    sess["dialogs"][did]["answer"] = idx
-            except Exception:
-                pass
-
     def _drop_spec():
         try:
             _live_specs(mgr).pop((session_id, did), None)
@@ -1493,12 +1479,8 @@ def ask_card(parent, title, message, buttons, on_answer=None, *,
         state["done"] = True
         _untrack_card(mgr, token_id)
         _drop_spec()
-        try:
-            idx = [v for _l, v, _s in buttons].index(value)
-        except ValueError:
-            idx = None
-        _finish_session_answer(idx)
-        _mark_parked(app, session_id, did, False)
+        token["answered"] = True
+        _record_answer(app, session_id, did, _json_safe(value))
         _close_widget()
         if callable(on_answer):
             try:
@@ -1517,6 +1499,7 @@ def ask_card(parent, title, message, buttons, on_answer=None, *,
             # Parked, never an accidental answer.
             _mark_parked(app, session_id, did, True)
             return
+        token["answered"] = True
         _drop_spec()
         _record_answer(app, session_id, did, default_on_dismiss)
         if callable(on_answer):

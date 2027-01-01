@@ -44,6 +44,7 @@ def _captains_screen(routed, sent, persisted, gm):
     return NS(_combos={"c": _Combo(c), "a1": _Combo(a1), "a2": _Combo(a2)},
               _validate_pick=lambda *a: None,
               _team=lambda: NS(team_name="Client"),
+              _speak_first=lambda cap, team: True,
               _mp_route=route, game=NS(game_manager=gm),
               _status=NS(setText=status.append), _roster=lambda: [c, a1, a2],
               refresh=lambda: None), status
@@ -51,13 +52,14 @@ def _captains_screen(routed, sent, persisted, gm):
 
 def test_client_captaincy_goes_to_the_host(monkeypatch):
     persisted, sent = [], []
-    gm = NS(_persist_captaincy_pick=lambda *a: persisted.append(a),
+    gm = NS(_persist_captaincy_pick=lambda *a, **k: persisted.append((a, k)),
             _captaincy_choice_pending=True)
     monkeypatch.setattr(cap_mod.modal, "information", lambda *a, **k: None)
     scr, status = _captains_screen(True, sent, persisted, gm)
     cap_mod.CaptainsScreen._save(scr)
     assert sent == [("set_captaincy",
-                     {"captain_id": "1", "alt_ids": ["2", "3"]})]
+                     {"captain_id": "1", "alt_ids": ["2", "3"],
+                      "deposition": {"talked": True}})]
     assert persisted == []                      # no local write
     assert gm._captaincy_choice_pending is False
     assert "Sent to the host" in status[-1]
@@ -65,12 +67,14 @@ def test_client_captaincy_goes_to_the_host(monkeypatch):
 
 def test_single_player_captaincy_still_saves_locally(monkeypatch):
     persisted, sent = [], []
-    gm = NS(_persist_captaincy_pick=lambda *a: persisted.append(a),
+    gm = NS(_persist_captaincy_pick=lambda *a, **k: persisted.append((a, k)),
             _captaincy_choice_pending=True)
     monkeypatch.setattr(cap_mod.modal, "information", lambda *a, **k: None)
     scr, _status = _captains_screen(False, sent, persisted, gm)
     cap_mod.CaptainsScreen._save(scr)
-    assert persisted and persisted[0][1:] == ("Cap", "Alt One", "Alt Two")
+    assert persisted and persisted[0][0][1:] == (
+        "Cap", "Alt One", "Alt Two")
+    assert persisted[0][1] == {"talked": True}
 
 
 def _finances_screen(routed, sent):

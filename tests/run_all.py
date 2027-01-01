@@ -15,6 +15,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+# Seconds for the files that boot whole leagues; 900 for the rest.
+TIMEOUT = {"test_r16b_engine_smoke.py": 2400}
 RESULT = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
 
 
@@ -25,7 +27,8 @@ def run(name, out):
     cmd = [sys.executable, "-m", "pytest", f"tests/{name}", "-q",
            "-rfEs", "--tb=short", "-p", "no:cacheprovider"]
     try:
-        p = subprocess.run(cmd, cwd=ROOT, env=env, text=True, timeout=900,
+        p = subprocess.run(cmd, cwd=ROOT, env=env, text=True,
+                           timeout=TIMEOUT.get(name, 900),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            encoding="utf-8", errors="replace")
         text, code = p.stdout, p.returncode

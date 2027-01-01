@@ -25,8 +25,9 @@ DESIGN CONTRACT (per Muck's directives):
     Rails are per-composite; scoring-adjacent events (finishing, goalie_save,
     chance_creation) carry tighter rails than the rest.
   * ONE DECISION, TWO FIDELITIES: this module is the single shared copy.
-    GameSim (simulation.py) and AdvancedGameSim (quick_sim.py) both import
-    it. There is no second copy of any composite.
+    GameSim (simulation.py), Watch (spatial_hockey_engine.py) and the quick
+    sim (bulk_event_model.py, through game_value) all read it. There is no
+    second copy of any composite.
   * NO NET-BATTLE OR SCORING WEIGHTS TOUCHED: mesh_system composites,
     grade weights, and scoring constants are not imported-and-retuned;
     amplifiers multiply on top of the existing decisions only.
@@ -423,13 +424,13 @@ def bump_composite_to_floor(player, key, floor, max_iter=25, step=4) -> bool:
                     v = float(getattr(player, attr, 50))
                 except Exception:
                     continue
-                if v < lowest_val:
+                if v < min(lowest_val, 96.0):
                     lowest_val, lowest = v, attr
             if lowest is None:
                 return False
             try:
                 setattr(player, lowest,
-                        min(96, int(getattr(player, lowest, 50)) + step))
+                        min(96, getattr(player, lowest, 50) + step))
             except Exception:
                 return False
         try:

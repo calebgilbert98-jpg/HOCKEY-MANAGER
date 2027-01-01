@@ -301,6 +301,11 @@ class AdviseCoachDialog(QDialog):
         if target is None or self._coach is None:
             self._result.setText("No player or no head coach.")
             return
+        from mp_routes import is_mp_client
+        if is_mp_client(self._game):
+            self._result.setText(
+                "The host's game runs this in a multiplayer league.")
+            return
         try:
             from coach_role_requests import request_role
             _gm = getattr(self._game, "game_manager", None) or self._game
@@ -588,10 +593,22 @@ class MoraleScreen(BaseScreen):
         suc_layout.addStretch()
         self._crisis_successor_row.hide()
         crisis_layout.addWidget(self._crisis_successor_row)
+        # Somebody who has turned on management: one talk a month.
+        self._air_row = QWidget()
+        air_layout = QHBoxLayout(self._air_row)
+        air_layout.setContentsMargins(0, 0, 0, 0)
+        self._air_label = QLabel("")
+        self._air_label.setWordWrap(True)
+        air_layout.addWidget(self._air_label, 1)
+        self._air_btn = QPushButton("Clear the air")
+        self._air_btn.clicked.connect(self._clear_the_air)
+        air_layout.addWidget(self._air_btn)
+        self._air_row.hide()
         self._crisis_result = QLabel("")
         self._crisis_result.setWordWrap(True)
         crisis_layout.addWidget(self._crisis_result)
         self._layout.addWidget(self._crisis_frame)
+        self._layout.addWidget(self._air_row)
 
         self._tabs = QTabWidget()
         self._tabs.setTabPosition(QTabWidget.North)
@@ -1780,18 +1797,10 @@ class MoraleScreen(BaseScreen):
 
     @staticmethod
     def _talk_fit(tone, score_state, situation, rival, streak):
-        """Deterministic fit half of give_talk() -- mirrored for preview."""
-        try:
-            fit = _dr.TONE_FIT.get((tone, score_state), 55) if _dr else 55
-        except Exception:
-            fit = 55
-        if streak <= -2 and tone == "calm":
-            fit = min(100, fit + 12)
-        if rival and tone == "fired-up" and situation == "pregame":
-            fit = min(100, fit + 12)
-        if score_state == "leading" and tone == "fired-up":
-            fit = max(5, fit - 10)
-        return fit
+        """The engine's own read of the tone; 55 when it is not there."""
+        if _dr is None:
+            return 55
+        return _dr.talk_fit(tone, score_state, situation, rival, streak)
 
     def _update_talk_preview(self):
         if _dr is None:
@@ -2423,6 +2432,16 @@ class MoraleScreen(BaseScreen):
             style_text(empty, "muted")
             self._carousel_list.addWidget(empty)
 
+    def _host_decides(self, label):
+        """On a multiplayer client these run on the host's league: a local
+        change would vanish on the next sync. True when that is so."""
+        from mp_routes import is_mp_client
+        if not is_mp_client(self.game):
+            return False
+        label.setText("The host's game runs this in a multiplayer league. "
+                      "Ask the host to make the change for your club.")
+        return True
+
     def _disarm_fire(self):
         self._fire_armed = False
         if self._fire_timer is not None:
@@ -2434,6 +2453,8 @@ class MoraleScreen(BaseScreen):
         self._fire_btn.setText("Fire Coach")
 
     def _on_fire_clicked(self):
+        if self._host_decides(self._carousel_current):
+            return
         if not self._fire_armed:
             # First click arms the two-step confirm; auto-disarms after 4s.
             self._fire_armed = True
@@ -2470,6 +2491,8 @@ class MoraleScreen(BaseScreen):
         QTimer.singleShot(1200, self.refresh)
 
     def _hire_candidate(self, idx):
+        if self._host_decides(self._carousel_current):
+            return
         _gm, team, league = self._resolve()
         if team is None or _dr is None:
             return
@@ -2497,7 +2520,39 @@ class MoraleScreen(BaseScreen):
     # ------------------------------------------------------------------
     # Crisis banner
     # ------------------------------------------------------------------
+    def _grudge(self):
+        """The man on the club most set against management, or None."""
+        import captaincy_change as cc
+        _gm, team, _league = self._resolve()
+        men = [p for p in getattr(team, "roster", None) or ()
+               if cc.gm_grudge(p) > 0]
+        return max(men, key=cc.gm_grudge) if men else None
+
+    def _load_grudge(self):
+        import captaincy_change as cc
+        man = self._grudge()
+        self._air_row.setVisible(man is not None)
+        if man is None:
+            return
+        due = cc.clear_the_air_due(man, self._date_str())
+        self._air_label.setText(
+            f"{getattr(man, 'full_name', 'A player')} holds a grudge "
+            "against management." + (
+                "" if due else " You have already tried this month."))
+        self._air_btn.setEnabled(due)
+
+    def _clear_the_air(self):
+        import captaincy_change as cc
+        man = self._grudge()
+        _gm, team, league = self._resolve()
+        if man is None or self._host_decides(self._air_label):
+            return
+        out = cc.clear_the_air(man, team, league, today=self._date_str())
+        self._air_btn.setEnabled(False)
+        self._air_label.setText(" ".join(out.get("lines") or ()))
+
     def _load_crisis(self):
+        self._load_grudge()
         _gm, team, league = self._resolve()
         if team is None or _dr is None:
             self._crisis_frame.hide()
@@ -2585,6 +2640,8 @@ class MoraleScreen(BaseScreen):
         self._resolve_crisis("reassign", str(pid))
 
     def _resolve_crisis(self, choice, new_captain_id):
+        if self._host_decides(self._crisis_result):
+            return
         _gm, team, league = self._resolve()
         if team is None or _dr is None:
             return

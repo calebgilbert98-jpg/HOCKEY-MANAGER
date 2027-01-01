@@ -162,6 +162,8 @@ class DayAdvanceController:
                 try:
                     label = next(self._gen)
                 except StopIteration:
+                    if self.next_phase is not None:
+                        self.completed_phases.append(self.next_phase)
                     self._gen = None
                     self.next_phase = None
                     return "completed"
@@ -262,16 +264,35 @@ class AutomatedSeasonFlow:
         # Season Flow pill / panel buttons. Set by the GUI owner.
         self.on_state_change = None
         
+        self._paused_on = None
         # Initialize season milestones
         self._setup_season_milestones()
         
+    def _last_regular_day(self, year):
+        """The last regular-season date on the schedule."""
+        days = [g.get("date") for g in getattr(
+                    getattr(self.game_manager, "league", None),
+                    "schedule", None) or []
+                if isinstance(g, dict) and not g.get("preseason")
+                and not g.get("playoff")]
+        return max((d for d in days if d and d.year == year + 1),
+                   default=date(year + 1, 4, 15))
+
+    def refresh_milestones(self):
+        """Rebuild the dates once the league moves on to a new season."""
+        year = getattr(getattr(self.game_manager, "league", None),
+                       "season_year", None)
+        if year != getattr(self, "_milestone_year", year):
+            self._setup_season_milestones()
+
     def _setup_season_milestones(self):
         """Setup the key dates and milestones for the season"""
         if hasattr(self.game_manager, 'league') and hasattr(self.game_manager.league, 'season_year'):
             year = self.game_manager.league.season_year
         else:
-            year = 2024  # Default year
+            year = self.game_manager.current_date.year
             
+        self._milestone_year = year
         # Clear existing milestones
         self.milestones = []
         
@@ -322,7 +343,7 @@ class AutomatedSeasonFlow:
                 action=self._playoff_push
             ),
             SeasonMilestone(
-                date=date(year + 1, 4, 15),
+                date=self._last_regular_day(year),
                 name="Regular Season End",
                 phase=SeasonPhase.PLAYOFFS,
                 description="Regular season complete - playoff seeding finalized",
@@ -373,7 +394,7 @@ class AutomatedSeasonFlow:
         self.milestones.sort(key=lambda m: m.date)
         
     @staticmethod
-    def phase_for_date(current_date):
+    def phase_for_date(current_date, deadline=None):
         """Pure date -> phase classification. No mutation, no print:
         UI refresh reads through this; only update_season_phase()
         (automation advance) commits a change. September is
@@ -388,7 +409,8 @@ class AutomatedSeasonFlow:
             return SeasonPhase.PRE_SEASON
         if m >= 10 or m <= 4:
             if m == 3:
-                return SeasonPhase.TRADE_DEADLINE
+                return SeasonPhase.TRADE_DEADLINE if deadline is None \
+                    or current_date <= deadline else SeasonPhase.PLAYOFF_PUSH
             if m == 4 and d >= 15:
                 return SeasonPhase.PLAYOFFS
             return SeasonPhase.REGULAR_SEASON
@@ -403,8 +425,9 @@ class AutomatedSeasonFlow:
     def display_phase(self):
         """Current phase for display. Pure read -- refresh() must
         never mutate phase or fire phase-change hooks."""
-        return self.phase_for_date(
-            getattr(self.game_manager, "current_date", None))
+        today = getattr(self.game_manager, "current_date", None)
+        return self.phase_for_date(today, today and _derived_trade_deadline_date(
+            today.year - 1, self.game_manager))
 
     def update_season_phase(self):
         """Commit the date-derived phase (automation advance only)."""
@@ -445,8 +468,12 @@ class AutomatedSeasonFlow:
         
         # Check for upcoming critical milestones
         if self.settings.pause_at_milestones:
-            upcoming = self.check_upcoming_milestones(1)  # Check tomorrow
-            if any(m.is_critical for m in upcoming):
+            # Stop on the day itself, once: going on from there is the
+            # person's answer.
+            due = [m.name for m in self.check_upcoming_milestones(0)
+                   if m.is_critical]
+            if due and self._paused_on != current_date:
+                self._paused_on = current_date
                 return False
                 
         # Check for user team games
@@ -725,14 +752,6 @@ class AutomatedSeasonFlow:
         try:
             from coach_season_meeting import on_training_camp
             on_training_camp(getattr(self, "game_manager", None))
-        except Exception:
-            pass
-        # Milestones are one-shot dates: re-date camp so it (and the
-        # meeting re-arm) recurs every September.
-        try:
-            for _m in self.milestones:
-                if getattr(_m, "name", "") == "Training Camp":
-                    _m.date = _m.date.replace(year=_m.date.year + 1)
         except Exception:
             pass
         

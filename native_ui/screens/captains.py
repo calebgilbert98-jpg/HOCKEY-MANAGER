@@ -331,6 +331,26 @@ class CaptainsScreen(BaseScreen):
             pass
         return None
 
+    def _speak_first(self, new_captain, team):
+        """Taking the C off an established captain: does he hear it from
+        you first? True/False, or None when the change is called off."""
+        import captaincy_change as cc
+        old, _alts = cc.current_letters(team)
+        if old is None or old is new_captain \
+                or not cc.is_established_captain(old):
+            return False
+        name = getattr(old, "full_name", "your captain")
+        answer = modal.question(
+            self, "Taking the C",
+            f"Speak with {name} before the room finds out? A talk first "
+            "makes him likelier to accept it. No: he hears it with "
+            "everyone else.",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel,
+            QMessageBox.Yes)
+        if answer == QMessageBox.Cancel:
+            return None
+        return answer == QMessageBox.Yes
+
     def _save(self):
         cap = self._combos["c"].currentData()
         a1 = self._combos["a1"].currentData()
@@ -348,6 +368,9 @@ class CaptainsScreen(BaseScreen):
 
         names = [getattr(p, "full_name", "") or ""
                  for p in (cap, a1, a2)]
+        talked = self._speak_first(cap, team)
+        if talked is None:
+            return
         # Multiplayer client: the host owns the letters. Send the pick
         # and leave the local copy alone (a local write vanished on the
         # next sync, and the host's cooldown and fallout never ran).
@@ -355,7 +378,8 @@ class CaptainsScreen(BaseScreen):
             routed = self._mp_route("set_captaincy", {
                 "captain_id": str(getattr(cap, "id", "")),
                 "alt_ids": [str(getattr(a1, "id", "")),
-                            str(getattr(a2, "id", ""))]})
+                            str(getattr(a2, "id", ""))],
+                "deposition": {"talked": talked}})
         except Exception as e:
             self._status.setText(
                 f"Couldn't reach the host ({e}). Nothing changed.")
@@ -376,7 +400,7 @@ class CaptainsScreen(BaseScreen):
             gm = getattr(self.game, "game_manager", None) or self.game
             persist = getattr(gm, "_persist_captaincy_pick", None)
             if persist is not None:
-                persist(team, *names)
+                persist(team, *names, talked=talked)
                 persisted = True
         except Exception as e:
             self._status.setText(f"Save failed: {e}")

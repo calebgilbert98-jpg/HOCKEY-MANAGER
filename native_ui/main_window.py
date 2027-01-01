@@ -7034,14 +7034,17 @@ class MainWindow(QMainWindow):
         screen = tile_map.get(title, "hub")
         self.show_screen(screen)
 
-    def on_continue(self):
+    def on_continue(self, watch=True):
         """Direct Python call -- no HTTP round-trip.
 
+        ``watch=False`` plays your own game without offering to show it.
         The day simulation runs in a worker thread via run_threaded so the
         UI stays responsive (progress dialog with cancel). _ui_notify calls
         from the worker are marshaled to the UI thread automatically.
         """
-        if not self.game:
+        if not self.game or getattr(
+                getattr(self.game, "game_manager", None) or self.game,
+                "state_busy", False):
             return
         if self._user_team() is None:
             # Continue with no career: approved main menu (Continue
@@ -7095,7 +7098,7 @@ class MainWindow(QMainWindow):
             if blockers:
                 self.show_blockers(blockers)
                 return
-            if self._watch_todays_game():
+            if watch and self._watch_todays_game():
                 return
             # Fallback save before the sim (standard pattern). NOTE: a single
             # day is not a heavy sim, so the ask_heavy_sim confirmation gate

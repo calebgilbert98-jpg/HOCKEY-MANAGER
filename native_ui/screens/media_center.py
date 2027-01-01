@@ -710,7 +710,7 @@ class MediaCenterScreen(BaseScreen):
     # ------------------------------------------------------------------
     def _on_engagement_slider(self, value):
         """Engagement slider moved: sync the new level to the MediaSystem
-        (session-only; not serialized into saves)."""
+        (kept with the career's save)."""
         if self._syncing_engagement:
             return
         try:
@@ -1075,14 +1075,6 @@ class MediaCenterScreen(BaseScreen):
         league = safe_call(lambda: gm.league, context="media_center/reporters_league")
         team = safe_call(lambda: gm.user_team, context="media_center/reporters_user_team")
         ms = _media_system(gm)
-
-        # Ensure media state exists
-        try:
-            import media_engine as me
-            if league is not None:
-                me.ensure_media_state(league)
-        except Exception:
-            pass
 
         if ms is not None:
             self._sync_engagement_controls(ms)

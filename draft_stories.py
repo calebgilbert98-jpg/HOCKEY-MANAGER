@@ -644,7 +644,7 @@ def steal_retrospective(league) -> list:
     whose DISPLAYED potential grade has since risen to B+ or better while
     their draft-day hype was modest (draft_hype <= 45) -- the Datsyuk story:
     nobody hyped them then, everyone knows the name now. Narrative-only:
-    never mutates prospects or game state.
+    never changes a prospect; it notes on the league which steals it told.
 
     Returns a list of story dicts {title, text, tags, prospect_id} (max 2 per
     call). Already-covered players (league.steal_retro_posted) are skipped so
@@ -665,7 +665,9 @@ def steal_retrospective(league) -> list:
             for p in pool:
                 try:
                     dround = int(getattr(p, "draft_round", 0) or 0)
-                    if dround < 4:
+                    # The round is a projection until a club has really
+                    # called his name.
+                    if dround < 4 or not getattr(p, "drafted_year", 0):
                         continue
                     if int(getattr(p, "age", 99) or 99) > 26:
                         continue

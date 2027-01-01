@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt
 
 from ..safe import safe_call
-from .base import (BaseScreen, clear_layout, make_tiles,
+from .base import (BaseScreen, _gm, clear_layout, make_tiles,
                    make_section_header, soul_hero, team_accent)
 from .depth_common import (history_of, all_players, pos_label, make_table,
                            fill_table, user_team_of)
@@ -332,6 +332,21 @@ class AlmanacScreen(BaseScreen):
                     rows.append([f"Streak — longest {kind} streak", team,
                                  rec.get("length", ""),
                                  rec.get("season") or "—"])
+        book = getattr(getattr(_gm(self.game), "league", None),
+                       "history_engine", None) or {}
+        for mark in reversed(book.get("landmarks") or []):
+            rows.append([f"Milestone — {mark['kind'].replace('_', ' ')}",
+                         mark["subject"], mark.get("detail") or "—",
+                         str(mark.get("season") or "—")])
+        from accolades import ACCOLADE_LABELS
+        for award in sorted(book.get("award_history") or {}):
+            import history_engine
+            for top in history_engine.most_award_wins(book, award)[:1]:
+                if top["wins"] > 1:
+                    rows.append([
+                        "Most wins — " + ACCOLADE_LABELS.get(award, award),
+                        top["winner"], top["wins"],
+                        str(top["seasons"][-1])])
         fill_table(self.records_table, rows)
         self.records_note.setText(
             f"{len(rows)} records on file for {team}." if rows else

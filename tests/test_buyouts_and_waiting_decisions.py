@@ -35,9 +35,16 @@ def test_bought_out_player_is_a_free_agent():
 
 def test_refused_buyout_changes_nothing():
     lg, team, p = _club_with_player()
-    p.contract.no_movement_clause = True
-    assert not bw.execute_buyout(lg, team, p, 2027)[3]
+    # Only the club that holds his contract can buy him out.
+    assert not bw.execute_buyout(lg, lg.teams[1], p, 2027)[3]
     assert lg.free_agents == [] and team.roster == [p]
+
+
+def test_a_clause_does_not_stop_a_buyout():
+    lg, team, p = _club_with_player()
+    p.contract.no_movement_clause = True
+    assert bw.execute_buyout(lg, team, p, 2027)[3]
+    assert lg.free_agents == [p]
 
 
 def test_full_inbox_keeps_the_open_decision():

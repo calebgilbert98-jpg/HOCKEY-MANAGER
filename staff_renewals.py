@@ -246,3 +246,64 @@ def resolve_pending_renewals(league):
     except Exception:
         pass
     return news
+
+
+OFFERS_A_SEASON = 3
+
+
+def deal_wanted(staff, years=RENEWAL_DEFAULT_YEARS) -> int:
+    """What he would sign for now: between his salary and the market's for
+    his name, give or take his own view of himself, less for security."""
+    salary = int(getattr(staff, "salary", 0) or 0)
+    fair = max(0.9 * salary, (salary + gc.staff_market_ask(staff)) / 2)
+    his_view = gc.random.Random(
+        f"staff-deal|{getattr(staff, 'id', 0)}|{salary}").uniform(0.95, 1.12)
+    security = 1.0 - 0.015 * (max(1, min(5, int(years))) - 1)
+    return int(round(fair * his_view * security / 5_000) * 5_000)
+
+
+def may_talk_terms(team, staff, season=None):
+    """(ok, reason): is there a new deal to talk about?"""
+    if not any(s is staff for s in getattr(team, "staff", None) or []):
+        return False, "He is not on your staff."
+    if int(getattr(staff, "contract_years", 0) or 0) > 1:
+        return False, ("He has more than a year left. New terms wait for the "
+                       "last year of a deal.")
+    talks = getattr(staff, "contract_talks", None) or {}
+    if talks.get("season") == season \
+            and talks.get("offers", 0) >= OFFERS_A_SEASON:
+        return False, ("He has heard three offers this season and will not "
+                       "hear a fourth.")
+    return True, ""
+
+
+def offer_new_deal(league, team, staff, salary, years):
+    """Offer a staffer a new deal; apply it if he takes it.
+    Returns (accepted, what he or the board says)."""
+    season = getattr(league, "season_year", None)
+    ok, reason = may_talk_terms(team, staff, season)
+    if not ok:
+        return False, reason
+    salary, years = int(salary), int(years)
+    if salary <= 0 or not 1 <= years <= 5:
+        return False, "Offer a salary and one to five years."
+    extra = salary - int(getattr(staff, "salary", 0) or 0)
+    if extra > max(0, team.staff_budget_remaining()):
+        return False, "The staff budget does not stretch to that."
+    talks = getattr(staff, "contract_talks", None) or {}
+    count = talks.get("offers", 0) if talks.get("season") == season else 0
+    staff.contract_talks = {"season": season, "offers": count + 1}
+    wanted = deal_wanted(staff, years)
+    if salary < wanted:
+        left = OFFERS_A_SEASON - count - 1
+        return False, (
+            ("He is close: a little more would do it."
+             if salary >= 0.93 * wanted else "He wants a good deal more.")
+            + (f" He will hear {left} more." if left else
+               " He is done talking for this season."))
+    staff.salary, staff.contract_years = salary, years
+    staff.contract_talks = None
+    league.staff_renewal_offers = [
+        o for o in getattr(league, "staff_renewal_offers", None) or []
+        if (o or {}).get("staff") is not staff]
+    return True, f"He signs: ${salary:,} a year for {years}."

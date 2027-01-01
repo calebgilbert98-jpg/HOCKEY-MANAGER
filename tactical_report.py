@@ -214,11 +214,14 @@ def normalize_stats(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     grade_a = pick("grade_a_shots")
     grade_b = pick("grade_b_shots")
     grade_c = pick("grade_c_shots")
+    # High-danger chances alone are a count of chances, not a grade mix:
+    # no xG is worked out from them.
+    _graded = grade_a is not None
     if grade_a is None and has("high_danger_chances"):
         grade_a = s.get("high_danger_chances")
     shots = pick("shots_on_goal", "shots")
     xg = pick("expected_goals_for", "xg_for", "expected_goals")
-    if xg is None and grade_a is not None:
+    if xg is None and _graded:
         # Grade mix is real recorded data; canonical grade xG values
         # are the shared conversion (mesh_system.CHANCE_GRADE_XG_VALUE).
         try:
@@ -743,7 +746,7 @@ def report_from_sim(sim, home_team, away_team, generator=None,
         focus_name=focus_name, date=date, commentary=commentary)
 
 
-def report_from_game_result(result, focus_name=None):
+def report_from_game_result(result, focus_name=None, teams=None):
     """Stored report if present; else rebuild from recorded team_stats."""
     stored = (result or {}).get("tactical_report")
     if isinstance(stored, dict) and stored.get("version") == 1:
@@ -754,8 +757,12 @@ def report_from_game_result(result, focus_name=None):
         if focus_name is None or stored.get("focus_name") == focus_name:
             return stored
         # Rebuild in the requested perspective from the stored lines.
+        # Names become clubs again where the caller has them: systems and
+        # matchup reads come from the Team, and a name has none.
+        by_name = {getattr(t, "team_name", None): t for t in teams or ()}
         return build_report(
-            stored["home_name"], stored["away_name"],
+            by_name.get(stored["home_name"], stored["home_name"]),
+            by_name.get(stored["away_name"], stored["away_name"]),
             stored["home_score"], stored["away_score"],
             _denormalize(stored, stored["focus_home"]),
             _denormalize(stored, not stored["focus_home"]),

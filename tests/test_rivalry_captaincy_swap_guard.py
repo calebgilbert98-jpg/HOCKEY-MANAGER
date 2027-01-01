@@ -145,7 +145,7 @@ def test_midseason_swap_priced_stamped_and_cooldown_blocked():
         rng=random.Random(7))
     assert report["changed"] and report["tier"] in (
         "graceful", "grumbles", "pushback", "extreme")
-    assert young.captaincy == "C" and old.captaincy is None
+    assert young.captaincy == "C" and old.captaincy == ""
     # Deposition fallout landed (every tier dips morale/happiness).
     assert old.morale < 70 and old.happiness < 70
     # Tenure reset: swap-back cannot preserve the streak.
@@ -169,7 +169,7 @@ def test_midseason_swap_priced_stamped_and_cooldown_blocked():
         season_started=True, rng=random.Random(7))
     assert later["changed"] and old.captaincy == "C"
     # Alt Three in, Alt Two out: lost A tenure reset + dip.
-    assert a2.captaincy is None and a2.alternate_tenure_years == 0
+    assert a2.captaincy == "" and a2.alternate_tenure_years == 0
     assert a2.morale < 70
 
 

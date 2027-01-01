@@ -79,6 +79,8 @@ def test_quick_detail_games_book_the_whole_line():
     home, away = _league()
     gm = GameManager.__new__(GameManager)
     gm.league, gm.current_date = None, None
+    gm._check_player_records = lambda player: None
+    gm.user_team, gm.news_log = home, []
     wins = 0
     for seed in range(6):
         result = simulate_bulk_game(home, away, 3.1, 3.1,

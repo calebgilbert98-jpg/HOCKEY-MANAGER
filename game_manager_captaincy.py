@@ -59,15 +59,10 @@ class CaptaincyMixin:
                         gd = g.get("date")
                         is_pre = bool(g.get("preseason"))
                     else:
+                        # An old tuple row has no preseason flag; the
+                        # season itself never starts before October.
                         gd = g[0] if len(g) > 0 else None
-                        is_pre = False
-                        # tuple schedules don't flag preseason; infer by
-                        # month: September games are preseason.
-                        try:
-                            if getattr(gd, "month", 10) == 9:
-                                is_pre = True
-                        except Exception:
-                            _log.debug("suppressed exception", exc_info=True)
+                        is_pre = getattr(gd, "month", 10) == 9
                     if is_pre or gd is None or gd < today:
                         continue
                     if best is None or gd < best:
@@ -275,7 +270,7 @@ class CaptaincyMixin:
             return False
 
     def _persist_captaincy_pick(self, team, captain_name,
-                                alt1_name, alt2_name):
+                                alt1_name, alt2_name, talked=False):
         """Write a validated 1C+2A pick onto the roster's captaincy field,
         the same by-name way the manual Set Captains tool does.
 
@@ -297,7 +292,8 @@ class CaptaincyMixin:
             [by_name[n] for n in (a1, a2) if n in by_name],
             today=getattr(self, "current_date", None),
             league=getattr(self, "league", None),
-            season_started=self._captaincy_season_started(team))
+            season_started=self._captaincy_season_started(team),
+            talked=talked)
         for line in (report.get("news") or []):
             try:
                 self.news_log.append(
@@ -335,7 +331,35 @@ class CaptaincyMixin:
                 return None
             self._require_captaincy_choice(team)
             return None
+        from game_classes import is_human_managed
+        if team is not user_team and is_human_managed(team) \
+                and self._captaincy_needs_choice(team):
+            # Another person's club in a multiplayer league: they pick in
+            # preseason. The host cannot wait for them on opening night, so
+            # anything still missing is filled in then, and they are told.
+            early = getattr(self, "_captaincy_check_phase",
+                            "regular") == "preseason"
+            named = None if early else self._ensure_captaincy(team)
+            self._mail_captaincy(team, early, named)
+            return named
         return self._ensure_captaincy(team)
+
+    def _mail_captaincy(self, team, early, named):
+        from game_classes import EmailMessage
+        send = getattr(self, "send_email_to_team", None) or getattr(
+            getattr(self, "app", None), "send_email_to_team", None)
+        if send is None:
+            return
+        text = ("Name a captain (C) and two alternates (A) before opening "
+                "night. If the letters are still missing then, your coach "
+                "hands them out.") if early else (
+                f"The letters were not set for opening night, so your coach "
+                f"named {named or 'a captain'} and two alternates. You can "
+                "change them from the roster.")
+        send(team, EmailMessage(
+            sender="Assistant GM", sender_type="Staff",
+            subject="Captains for the season", content=text,
+            date_sent=getattr(self, "current_date", None)))
 
     def _require_captaincy_choice(self, team) -> bool:
         """Item 7: modal continuation blocker for the human club.
@@ -417,7 +441,7 @@ class CaptaincyMixin:
             if getattr(team, "_captaincy_auto_assigned", False):
                 for p in (getattr(team, "roster", None) or []):
                     try:
-                        p.captaincy = None
+                        p.captaincy = ""
                     except Exception:
                         _log.debug("suppressed exception", exc_info=True)
                 try:

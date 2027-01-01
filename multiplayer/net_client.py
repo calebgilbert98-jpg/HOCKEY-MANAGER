@@ -97,19 +97,26 @@ def get_machine_token() -> str:
     rejoin. Also used by a host to stamp its own team.
     """
     try:
-        import os
-        _dir = os.path.join(os.path.expanduser("~"), ".puck-dynasty")
+        from user_paths import saves_dir
+        _dir = saves_dir()
         os.makedirs(_dir, exist_ok=True)
         _path = os.path.join(_dir, "mp_client_token")
-        try:
-            with open(_path, "r") as fh:
-                _tok = (fh.read() or "").strip()
-            if _tok:
+        # It used to be one file per computer: a seat claimed then is still
+        # found, unless this profile keeps its own data folder.
+        _old = os.path.join(os.path.expanduser("~"), ".puck-dynasty",
+                            "mp_client_token")
+        _tok = ""
+        for _from in (_path,) if os.environ.get("PD_USER_DATA") \
+                else (_path, _old):
+            try:
+                with open(_from, "r") as fh:
+                    _tok = (fh.read() or "").strip()
+            except OSError:
+                continue
+            if _tok and _from == _path:
                 return _tok
-        except OSError:
-            pass
         import uuid as _uuid
-        _tok = _uuid.uuid4().hex
+        _tok = _tok or _uuid.uuid4().hex
         try:
             with open(_path, "w") as fh:
                 fh.write(_tok)
@@ -366,6 +373,12 @@ class MultiplayerClient:
                         self.lineage_id = w_lineage
                     if w_epoch:
                         self.host_epoch = max(self.host_epoch, w_epoch)
+                    self.host_team_id = payload.get("host_team_id") or ""
+                    if payload.get("successor_order") is not None:
+                        self.successor_order = payload["successor_order"]
+                    else:
+                        payload["successor_order"] = list(
+                            self.successor_order)
                     # Host authenticated: now present the token so a
                     # reserved club is restored (acting-host
                     # reconnect reclaims the same seat).
@@ -751,6 +764,8 @@ class MultiplayerClient:
             except ConnectionError:
                 pass
         elif mtype == P.WELCOME:
+            # Who the host says it is (lineage, epoch, host club, successors)
+            # is taken over in connect(), once it has proved the code.
             self.session_id = msg.get("session_id")
             self.assigned_name = str(msg.get("assigned_name") or "") or None
             self.game_date = msg.get("game_date", "unknown")
@@ -760,22 +775,12 @@ class MultiplayerClient:
                 else []
             self.async_supported = P.CAP_ASYNC in caps
             self.spectator_supported = P.CAP_SPECTATOR in caps
-            if msg.get("lineage_id"):
-                self.lineage_id = str(msg.get("lineage_id"))
-            try:
-                self.host_epoch = max(
-                    self.host_epoch, int(msg.get("host_epoch") or 0))
-            except (TypeError, ValueError):
-                pass
-            self.host_team_id = str(msg.get("host_team_id") or "")
             #: PD-29 host build identity from WELCOME (pin-checked in
             #: connect() before the rejoin token is presented).
             self.host_build_identity = P.normalize_build_identity(
                 {"app_version": msg.get("app_version"),
                  "build_commit": msg.get("build_commit")})
-            if isinstance(msg.get("successor_order"), list):
-                self.successor_order = [
-                    str(t) for t in msg["successor_order"]]
+            order = msg.get("successor_order")
             self.events.put(("welcome", {
                 "session_id": self.session_id,
                 "game_date": self.game_date,
@@ -784,12 +789,13 @@ class MultiplayerClient:
                 "host_proof": msg.get("host_proof", ""),
                 "capabilities": caps,
                 "async_supported": self.async_supported,
-                "lineage_id": self.lineage_id,
-                "host_epoch": self.host_epoch,
-                "host_team_id": self.host_team_id,
+                "lineage_id": str(msg.get("lineage_id") or ""),
+                "host_epoch": msg.get("host_epoch") or 0,
+                "host_team_id": str(msg.get("host_team_id") or ""),
                 "game_started": bool(msg.get("game_started")),
                 "endpoint_port": msg.get("endpoint_port", 0),
-                "successor_order": list(self.successor_order),
+                "successor_order": [str(t) for t in order]
+                if isinstance(order, list) else None,
                 "app_version": self.host_build_identity["app_version"],
                 "build_commit": self.host_build_identity["build_commit"],
             }))
@@ -1096,7 +1102,9 @@ class MultiplayerClient:
         # Re-encode locally in the byte format the game layer and
         # fallback file already consume. These bytes are constructed
         # here from validated, signature-verified data.
-        legacy = SNAP.legacy_bytes(data)
+        # Signed again with the pairing code, so taking over as host can
+        # tell this file from one somebody else put there.
+        legacy = SNAP.encode_snapshot(data, secret=self._join_secret)
         fmt = fmt or "pd-snapshot-1"
         self._write_fallback(legacy)
         payload = {

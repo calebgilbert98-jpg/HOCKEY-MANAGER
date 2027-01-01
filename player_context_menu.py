@@ -3,25 +3,7 @@
 Universal Player Context Menu System
 Provides consistent right-click player interactions across all windows
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
+from tk_compat import ctk, tk, ttk
 
 from popup_system import messagebox, InGamePopup
 
@@ -1546,11 +1528,16 @@ class PlayerContextMenu:
         
         # Get players of same position
         same_position_players = [p for p in self._get_all_players() 
-                               if p.primary_position == player.primary_position and p != player]
+                               if p.primary_position == player.primary_position]
         
         # Sort by overall rating
         same_position_players.sort(key=lambda p: p.overall_rating(), reverse=True)
         
+        rank = same_position_players.index(player) + 1 \
+            if player in same_position_players else "Unknown"
+        same_position_players = [p for p in same_position_players
+                                 if p is not player]
+
         # Display top 10 peers
         peers_text = f"Top {min(10, len(same_position_players))} {player.primary_position.value} players:\n\n"
         
@@ -1561,7 +1548,7 @@ class PlayerContextMenu:
             peers_text += (f"{i:2}. {peer.full_name:<25} "
                            f"{talent_tier_for_player(peer):<12} Age: {peer.age:2}\n")
         
-        peers_text += f"\n{player.full_name} ranks approximately #{same_position_players.index(player) + 1 if player in same_position_players else 'Unknown'} among {player.primary_position.value} players."
+        peers_text += f"\n{player.full_name} ranks approximately #{rank} among {player.primary_position.value} players."
         
         from tkinter import scrolledtext
         peers_display = scrolledtext.ScrolledText(content_frame, wrap=tk.WORD, width=80, height=20,

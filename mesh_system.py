@@ -1848,7 +1848,9 @@ CHANCE_HEAT_BOOST = 0.12   # max +12% grade-A rate from a full heater
 # finishing shutdown gone, the checking response must actually contain
 # a scorching star. Still probabilistic, still no wall. (0.40 was the
 # intended value in the original shot-volume pass; the code never landed it.)
-CHANCE_HEAT_CHECK = 0.40   # up to -40% grade-A rate at full heater
+# At 0.40 a hot hand got a third fewer grade-A looks than a neutral one;
+# now the closer checking takes back most of the +12% below, not more.
+CHANCE_HEAT_CHECK = 0.08   # up to -8% grade-A rate at full heater
 
 
 def _player_heat(player) -> float:
@@ -2093,8 +2095,8 @@ def chance_grade_finish_mult(grade: str) -> float:
 
 
 def chance_grade_clamp(grade: str):
-    """(lo, hi) conversion clamp for a graded chance. Grade A reaches
-    NHL high-danger (~20%+). Never raises."""
+    """(lo, hi) conversion clamp for a graded chance. Grade A tops out at
+    0.18. Never raises."""
     try:
         return CHANCE_GRADE_CLAMP.get(str(grade).upper(), (0.04, 0.16))
     except Exception:
@@ -2111,7 +2113,7 @@ def chance_grade_clamp(grade: str):
 # THE FIX: the league envelope (CHANCE_GRADE_CLAMP -- PROTECTED, never
 # touched; the gate below asserts it) is the hard outer bound. WITHIN it,
 # each shooter's personal ceiling scales with his finishing_rating.
-# A 95+ finisher keeps the full envelope (league max unchanged -- the
+# An 85+ finisher keeps the full envelope (league max unchanged -- the
 # 0.18 grade-A ceiling still exists for the players who earn it); the
 # mid-band compresses convexly so mediocre finishers can't ride volume
 # to 60 goals. Both engines apply this same shared decision at the same
@@ -2122,9 +2124,8 @@ def chance_grade_clamp(grade: str):
 def finishing_ceiling_fraction(finishing: float) -> float:
     """Map a 1-100 finishing rating to [0, 1] of the grade envelope.
 
-    Linear (exponent 1.0, anchored at 35): stars (90+) keep ~95-100% of
-    the envelope, a 75-finishing shooter keeps 80%, a 60-finishing
-    shooter 50%. finishing >= 95 -> 1.0, so the league maximum is
+    Linear (exponent 1.0, from 35 to 85): an 85+ finisher keeps the full
+    envelope, a 75 keeps 80%, a 60 keeps 50%, so the league maximum is
     unchanged. Lifted 2026-10-01 (was 40): the 40-anchor curve left QS
     at 2.43 GPG, ~0.27 short of Muck's 2.70 floor -- the absolute level
     was still too low. The scenario-window cap was tightened at the

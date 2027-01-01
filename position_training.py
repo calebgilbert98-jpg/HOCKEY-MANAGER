@@ -21,10 +21,10 @@ Players can train new positions via practice. Familiarity gains:
 
 The modifier curve: performance_mult = 0.70 + 0.30 * (fam/100)^0.7
   fam=100 -> 1.00x (no penalty)
-  fam= 80 -> 0.95x (wing swap, barely noticeable)
-  fam= 65 -> 0.90x (wing to center, moderate)
-  fam= 35 -> 0.79x (forward to D, significant)
-  fam=  5 -> 0.72x (skater in net, disaster -- but won't happen)
+  fam= 80 -> 0.96x (wing swap, barely noticeable)
+  fam= 65 -> 0.92x (wing to center, moderate)
+  fam= 35 -> 0.84x (forward to D, significant)
+  fam=  5 -> 0.74x (skater in net, disaster -- but won't happen)
 """
 
 import math
@@ -141,8 +141,8 @@ def performance_modifier(player, position):
     1.0 = no penalty. Scales smoothly with familiarity."""
     fam = get_familiarity(player, position)
     # Curve: 0.70 + 0.30 * (fam/100)^0.7
-    # fam=100 -> 1.00, fam=80 -> 0.95, fam=65 -> 0.90,
-    # fam=35 -> 0.79, fam=5 -> 0.72
+    # fam=100 -> 1.00, fam=80 -> 0.96, fam=65 -> 0.92,
+    # fam=35 -> 0.84, fam=5 -> 0.74
     return 0.70 + 0.30 * math.pow(max(0, fam) / 100.0, 0.7)
 
 
@@ -169,6 +169,8 @@ def train_position(player, target_pos, coaching_quality=50, on_date=None):
         return 100, 0.0  # Already native
 
     current = get_familiarity(player, tk)
+    if "G" in (tk, primary):
+        return current, 0.0  # nobody learns to be a goalie, or stops
     if current >= 99.5:
         return 100.0, 0.0
     if trained_today(player, on_date):

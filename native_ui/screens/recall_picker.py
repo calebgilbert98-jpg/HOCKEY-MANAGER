@@ -19,6 +19,8 @@ screen is shown, and the screen auto-shows the healthy state once the
 lineup is covered. Never raises.
 """
 
+import logging
+
 from PySide6.QtWidgets import (
     QFrame, QGroupBox, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
@@ -388,7 +390,7 @@ class RecallPickerScreen(BaseScreen):
 
             self._rows.insertWidget(self._rows.count() - 1, row)
         except Exception:
-            pass
+            logging.getLogger(__name__).exception("recall row failed")
 
     # -- actions -------------------------------------------------------
 
@@ -404,18 +406,27 @@ class RecallPickerScreen(BaseScreen):
             if not ok:
                 self._status.setText(f"Recall blocked: {msg or 'unknown'}")
                 return
-        self._status.setText(f"Recalled {_player_name(player)}.")
+        from mp_routes import is_mp_client
+        self._status.setText(
+            f"{_player_name(player)}: recall sent to the host."
+            if is_mp_client(self.game)
+            else f"Recalled {_player_name(player)}.")
         self.refresh()
 
     def _summon_fillers(self):
         try:
             import roster_limits as _rl
             team = _user_team(self.game)
-            if team is not None:
-                _rl.ensure_dressed_lineup_auto(team)
+            if self._mp_route("emergency_fill", {}, team):
+                self._status.setText("Fill-ins asked for: sent to the host.")
+                return
+            came = _rl.ensure_dressed_lineup_auto(team) if team else []
             self._status.setText(
-                "Emergency fill-ins summoned (league-minimum, released "
-                "automatically when the lineup is healthy).")
+                f"{len(came)} emergency fill-in(s) summoned (league "
+                "minimum, released automatically when the lineup is healthy)."
+                if came else
+                "No fill-ins came: the club can dress a lineup, or nobody "
+                "is available.")
         except Exception as e:
             self._status.setText(f"Couldn't summon fillers: {e}")
         self.refresh()

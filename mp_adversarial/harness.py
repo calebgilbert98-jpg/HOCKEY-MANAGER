@@ -165,7 +165,8 @@ class ChaosNet:
     def set_client_token(self, token):
         """Write a distinct rejoin token (simulates another machine)."""
         import os as _os
-        _dir = _os.path.join(_os.path.expanduser("~"), ".puck-dynasty")
+        from user_paths import saves_dir
+        _dir = saves_dir()
         _os.makedirs(_dir, exist_ok=True)
         with open(_os.path.join(_dir, "mp_client_token"), "w") as fh:
             fh.write(token)

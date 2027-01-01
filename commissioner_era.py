@@ -54,7 +54,7 @@ are required)::
 """
 
 import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 __all__ = [
     "ValidationResult", "CommissionerSettings", "ProtectionRules",
@@ -912,6 +912,10 @@ def run_expansion_draft(pool, num_expansion_teams=1,
 # Commissioner settings
 # --------------------------------------------------------------------------
 
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 @dataclass
 class CommissionerSettings:
     """All commissioner/era knobs for one league. Defaults = modern NHL."""
@@ -930,7 +934,7 @@ class CommissionerSettings:
     dressed_skaters: int = 18
     dressed_goalies: int = 2
     cap_enabled: bool = True
-    salary_cap_millions: object = 95.5   # float when cap_enabled
+    salary_cap_millions: object = 104.0   # the live default, when cap_enabled
     cap_floor_ratio: float = 0.75        # floor = ratio * cap
     # Schedule
     games_per_team: int = 82
@@ -1189,6 +1193,20 @@ class CommissionerSettings:
         if unknown:
             raise ValueError("Unknown commissioner setting keys: %s"
                              % ", ".join(unknown))
+        for key, default in ((f.name, f.default) for f in fields(cls)
+                             if f.name in data):
+            value = data[key]
+            if key in ("custom_scoring_multiplier", "salary_cap_millions"):
+                ok = value is None or _is_number(value)
+            elif isinstance(default, bool) or isinstance(default, str):
+                ok = isinstance(value, type(default))
+            elif default is not None:
+                ok = _is_number(value)
+            else:
+                ok = True
+            if not ok:
+                raise ValueError("Commissioner setting %s cannot be %r"
+                                 % (key, value))
         settings = cls(**{k: copy.deepcopy(v) for k, v in data.items()})
         if validate:
             settings.validate().raise_if_invalid()

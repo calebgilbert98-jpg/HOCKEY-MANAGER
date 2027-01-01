@@ -167,7 +167,10 @@ class TacticalReportTab(QWidget):
         name = getattr(user, "team_name", None)
         try:
             rep = tr.report_from_game_result(self._results[idx],
-                                             focus_name=name)
+                                             focus_name=name,
+                                             teams=getattr(getattr(
+                                                 gm, "league", None),
+                                                 "teams", None))
         except Exception:
             _log.exception("tactical report failed")
             rep = None

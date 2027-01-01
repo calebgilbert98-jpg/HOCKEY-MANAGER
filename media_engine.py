@@ -227,9 +227,7 @@ def _head_coach_of(team: Any) -> Optional[Any]:
 def _captain_of(team: Any) -> Optional[Any]:
     try:
         for p in (getattr(team, "roster", []) or []):
-            role = (getattr(getattr(p, "role", None), "value", "")
-                    or getattr(p, "role", "") or "")
-            if "captain" in str(role).lower() and "assistant" not in str(role).lower():
+            if str(getattr(p, "captaincy", "") or "").upper() == "C":
                 return p
     except Exception:
         pass
@@ -567,33 +565,41 @@ def _presser_question_eligible(entry, gctx):
         return False
 
 
+def _g_won(g):
+    return g["won"] is True
+
+
+def _g_lost(g):
+    return g["won"] is False
+
+
 _STIRRER_QUESTIONS = [
 
-    _q("“There's a sense the room is frustrated — fair or unfair?”"),
-    _q("“Fans are calling this a wasted season. Your response?”"),
-    _q("“Is the coach's message still getting through in here?”"),
+    _q("“There's a sense the room is frustrated — fair or unfair?”", when=_g_lost),
+    _q("“Fans are calling this a wasted season. Your response?”", when=_g_losing_stretch),
+    _q("“Is the coach's message still getting through in here?”", when=_g_lost),
     _q("“Another loss — at what point does this become a pattern?”", when=_g_home_loss_pattern),
-    _q("“The power play has gone quiet. Is it personnel or is it the system?”"),
-    _q("“There's talk the core of this team might not be the answer. Fair?”"),
-    _q("“Your goaltender has been left out to dry a lot lately. What's going on in front of him?”"),
-    _q("“Do you feel the pressure building in this room?”"),
-    _q("“The effort was questioned after that one. What's your take?”"),
+    _q("“The power play has gone quiet. Is it personnel or is it the system?”", when=_g_lost),
+    _q("“There's talk the core of this team might not be the answer. Fair?”", when=_g_lost),
+    _q("“Your goaltender has been left out to dry a lot lately. What's going on in front of him?”", when=_g_lost),
+    _q("“Do you feel the pressure building in this room?”", when=_g_lost),
+    _q("“The effort was questioned after that one. What's your take?”", when=_g_lost),
     _q("“Is this team tough enough to play against when it matters?”"),
     _q("“The fans are losing patience. Do they have a point?”", when=_g_home_skid),
     _q("“The trade rumors are getting louder. Is it a distraction in here?”", when=_g_deadline_window),
-    _q("“You've dropped a lot of points to teams below you in the standings. Why?”"),
-    _q("“Is the leadership group doing enough right now?”"),
-    _q("“The penalty kill is bleeding goals. Who's accountable for that?”"),
-    _q("“Some are saying this team plays soft. Your response?”"),
+    _q("“You've dropped a lot of points to teams below you in the standings. Why?”", when=_g_lost),
+    _q("“Is the leadership group doing enough right now?”", when=_g_lost),
+    _q("“The penalty kill is bleeding goals. Who's accountable for that?”", when=_g_lost),
+    _q("“Some are saying this team plays soft. Your response?”", when=_g_lost),
     _q("“How much longer can this losing stretch go before something has to change?”", when=_g_losing_stretch),
-    _q("“The coach keeps shuffling the lines. Is he searching for answers?”"),
-    _q("“Do you think this group still believes it can turn this around?”"),
-    _q("“Your five-on-five play has dried up. What's missing?”"),
-    _q("“There were some empty seats tonight. What do you say to the fans staying home?”"),
+    _q("“The coach keeps shuffling the lines. Is he searching for answers?”", when=_g_lost),
+    _q("“Do you think this group still believes it can turn this around?”", when=_g_lost),
+    _q("“Your five-on-five play has dried up. What's missing?”", when=_g_lost),
+    _q("“There were some empty seats tonight. What do you say to the fans staying home?”", when=_g_lost),
     _q("“Is the room still together, or is it fracturing?”", when=_g_fracture),
-    _q("“You've been outworked in back-to-back games. Is that effort or execution?”"),
-    _q("“The captain has been quiet on the scoresheet. Is that a concern?”"),
-    _q("“At what point do moral victories stop being enough?”"),
+    _q("“You've been outworked in back-to-back games. Is that effort or execution?”", when=_g_lost),
+    _q("“The captain has been quiet on the scoresheet. Is that a concern?”", when=_g_lost),
+    _q("“At what point do moral victories stop being enough?”", when=_g_lost),
     _q("“The losses keep piling up — is this a slump, or is this just who this team is now?”", when=_g_deep_skid),
 
 ]
@@ -602,22 +608,22 @@ _LOYALIST_QUESTIONS = [
     _q("“What did you like about the group's compete level tonight?”"),
     _q("“How close is this team to putting it all together?”"),
     _q("“How rewarding is it to see the young guys contributing like this?”"),
-    _q("“What does a win like this do for the confidence in the room?”"),
-    _q("“Your penalty kill was outstanding tonight. What was working?”"),
-    _q("“How much fun is this group having right now?”"),
-    _q("“The forecheck was relentless. Is that the identity you want?”"),
+    _q("“What does a win like this do for the confidence in the room?”", when=_g_won),
+    _q("“Your penalty kill was outstanding tonight. What was working?”", when=_g_won),
+    _q("“How much fun is this group having right now?”", when=_g_won),
+    _q("“The forecheck was relentless. Is that the identity you want?”", when=_g_won),
     _q("“What can you say about the play of your goaltender tonight?”"),
     _q("“How important was the start you got in the first period?”"),
-    _q("“This team seems to be finding its game. What changed?”"),
-    _q("“How special is it to win in front of this crowd?”"),
-    _q("“Your depth scoring has come alive. How big is that for this team?”"),
-    _q("“What does it say about the room that you closed this one out?”"),
+    _q("“This team seems to be finding its game. What changed?”", when=_g_won),
+    _q("“How special is it to win in front of this crowd?”", when=_g_won),
+    _q("“Your depth scoring has come alive. How big is that for this team?”", when=_g_won),
+    _q("“What does it say about the room that you closed this one out?”", when=_g_won),
     _q("“How much pride does this group take in its defensive game?”"),
-    _q("“The power play is clicking. What's the key to it right now?”"),
-    _q("“How good does it feel to reward the fans with this kind of effort?”"),
+    _q("“The power play is clicking. What's the key to it right now?”", when=_g_won),
+    _q("“How good does it feel to reward the fans with this kind of effort?”", when=_g_won),
     _q("“What impressed you most about the team's compete tonight?”"),
     _q("“How valuable is the leadership in this room during a stretch like this?”"),
-    _q("“Your team seems to thrive in close games. Why is that?”"),
+    _q("“Your team seems to thrive in close games. Why is that?”", when=_g_won),
     _q("“What does a performance like this say about where this team is headed?”", when=_g_playoff_race),
     _q("“You're right in the thick of a playoff race. How is this group handling the pressure of meaningful games?”", when=_g_playoff_race),
 
@@ -1248,6 +1254,7 @@ def _cover_game_inner(league, home_team, away_team, winner, loser,
     # ---- 1. The interview ----
     interviewee = _pick_interviewee(home_team, league, rng,
                                     loser_side=(not home_won and heated_loss))
+    reporter = None
     if interviewee is not None:
         reporter = _pick_reporter(
             home_name, league, rng,
@@ -1256,6 +1263,18 @@ def _cover_game_inner(league, home_team, away_team, winner, loser,
         if reporter is not None:
             _run_interview(league, home_team, interviewee, reporter,
                            home_won, heated_loss, loser_spiraling,
+                           game_date, rng, events, ctx,
+                           tonight_recorded=tonight_recorded,
+                           playoffs=playoffs)
+
+    # The travelling beat: one man in the other room, some nights.
+    if rng.random() < market_of(_team_name(away_team))["intensity"] / 300.0:
+        visitor = _pick_interviewee(away_team, league, rng,
+                                    loser_side=home_won and heated_loss)
+        follower = _pick_reporter(_team_name(away_team), league, rng)
+        if visitor is not None and follower is not None:
+            _run_interview(league, away_team, visitor, follower,
+                           not home_won, heated_loss, _spiraling(away_team),
                            game_date, rng, events, ctx,
                            tonight_recorded=tonight_recorded,
                            playoffs=playoffs)
@@ -1907,7 +1926,7 @@ def gm_public_backing(league: Any, team: Any, target: str = "room",
     roster = list(getattr(team, "roster", []) or [])
     gm = _gm_of(team)
     gm_name = (getattr(gm, "full_name", getattr(gm, "last_name", None))
-               if gm is not None else None) or f"the {team_name} GM"
+               if gm is not None else None) or f"The {team_name} GM"
     result: Dict[str, Any] = {"ok": True, "target": target}
     if target == "coach":
         coach = _head_coach_of(team)

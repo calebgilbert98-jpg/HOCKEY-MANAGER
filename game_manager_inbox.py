@@ -117,11 +117,9 @@ class InboxMixin:
         items = data.get(items_key) or []
         offered = {str(c.get(id_key)) for c in items
                    if isinstance(c, dict)}
-        # A message carrying its card list (even an empty one -- the
-        # "no buyout candidates" mail) authorizes only named ids.
-        # Only a legacy message with no card list at all falls back
-        # to decided-only guarding.
-        if items_key in data and str(key) not in offered:
+        # A message authorizes only the ids it names; one with no card
+        # list names nobody.
+        if str(key) not in offered:
             return None
         decided = data.get("decided") or {}
         if not isinstance(decided, dict):
@@ -150,8 +148,23 @@ class InboxMixin:
         self._sync_inbox_copies(message, _sync)
         return data
 
+    _PRESSER_CAP = 3
+
+    def _presser_room_left(self, message, kind, wanted):
+        """How much of ``wanted`` this presser may still move the board or
+        the fans; what is used is kept on the message."""
+        cap = self._PRESSER_CAP
+        data = getattr(message, "action_data", None)
+        if not isinstance(data, dict):
+            return max(-cap, min(cap, wanted))
+        used = data.setdefault("presser_used", {})
+        before = used.get(kind, 0) or 0
+        after = max(-cap, min(cap, before + wanted))
+        used[kind] = after
+        return after - before
+
     def _career_apply_press_answers(self, answers, kind,
-                                    morale_used=None):
+                                    morale_used=None, message=None):
         """Apply presser answer effects; returns morale delta applied.
 
         ``morale_used`` is the signed morale already applied by this
@@ -176,6 +189,10 @@ class InboxMixin:
                 m = getattr(pl, "morale", 70)
                 m = 70 if m is None else m
                 pl.morale = max(1, min(100, m + _delta))
+        # Board and fan reactions are capped over a whole presser the same
+        # way, in the presser's own units.
+        total_board = self._presser_room_left(message, "board", total_board)
+        total_fan = self._presser_room_left(message, "fan", total_fan)
         if total_board:
             fn = getattr(getattr(getattr(self, "career", None), "board", None),
                          "apply_press_board_effect", None)
@@ -255,7 +272,8 @@ class InboxMixin:
                 _used = data.get("presser_morale_applied", 0) or 0
                 data["presser_morale_applied"] = _used + \
                     self._career_apply_press_answers(
-                        [ans], "pre-match", morale_used=_used)
+                        [ans], "pre-match", morale_used=_used,
+                        message=message)
             reaction = ans.get("reaction", "")
             data.setdefault("presser_reactions", {})[q_index] = reaction
             message.action_data = data
@@ -462,7 +480,8 @@ class InboxMixin:
                 _used = data.get("presser_morale_applied", 0) or 0
                 data["presser_morale_applied"] = _used + \
                     self._career_apply_press_answers(
-                        [ans], kind, morale_used=_used)
+                        [ans], kind, morale_used=_used,
+                        message=message)
             reaction = ans.get("reaction", "")
             data.setdefault("reactions", {})[q_index] = reaction
             message.action_data = data

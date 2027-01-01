@@ -84,6 +84,12 @@ def _summer_year(on_date: date) -> int:
         else on_date.year
 
 
+def _org(team) -> list:
+    """Everyone a summer program can be set for."""
+    return [p for pool in ("roster", "ahl_roster", "prospects")
+            for p in getattr(team, pool, None) or []]
+
+
 def is_offseason(check_date) -> bool:
     """True during the assignable/run window (June assign, Jul-Aug run)."""
     try:
@@ -103,7 +109,8 @@ def assign_offseason_program(player, focus: str, intensity: str,
         return False, f"Unknown focus: {focus}"
     if intensity not in OFFSEASON_INTENSITIES:
         return False, f"Unknown intensity: {intensity}"
-    when = _as_date(on_date) or date.today()
+    from reputation_system import _now
+    when = _as_date(on_date) or _as_date(_now())
     summer = _summer_year(when)
     try:
         old = get_offseason_program(player) or {}
@@ -381,8 +388,7 @@ def deliver_camp_results(league, on_date, app=None) -> Dict[str, int]:
     """
     summary = {"teams_reported": 0, "players_reported": 0, "inbox": 0}
     for team in _nhl_teams(league):
-        roster = list(getattr(team, "roster", None) or [])
-        due = [p for p in roster
+        due = [p for p in _org(team)
                if (get_offseason_program(p)
                    and _camp_due(get_offseason_program(p), on_date))]
         if not due:
@@ -453,8 +459,7 @@ def daily_offseason_tick(league, on_date, app=None) -> Dict[str, int]:
             summary["prompts"] = _prompt_human_teams(teams, when)
             for team in teams:
                 res = run_offseason_week(
-                    list(getattr(team, "roster", None) or []),
-                    on_date=when, team=team)
+                    _org(team), on_date=when, team=team)
                 summary["ticked"] += len(res)
         elif (when.month == CAMP_REPORT_MONTH
               and when.day >= CAMP_REPORT_DAY) or when.month > 9:
@@ -463,8 +468,7 @@ def daily_offseason_tick(league, on_date, app=None) -> Dict[str, int]:
             # Sep 1-11: last catch-up before camp opens.
             for team in teams:
                 res = run_offseason_week(
-                    list(getattr(team, "roster", None) or []),
-                    on_date=when, team=team)
+                    _org(team), on_date=when, team=team)
                 summary["ticked"] += len(res)
     except Exception:
         pass
@@ -483,6 +487,8 @@ def apply_offseason_action(team, params, on_date=None) -> Tuple[bool, str]:
     set another club's summer. Returns (ok, message) for ACTION_ACK /
     ACTION_REJECT.
     """
+    if not is_offseason(_as_date(on_date) or on_date):
+        return False, "Summer programs can only be set in June, July or August."
     params = params or {}
     pid = params.get("player_id")
     player = None
@@ -503,4 +509,4 @@ def apply_offseason_action(team, params, on_date=None) -> Tuple[bool, str]:
     return assign_offseason_program(
         player, str(params.get("focus") or ""),
         str(params.get("intensity") or "Standard"),
-        on_date=_as_date(on_date) or date.today())
+        on_date=_as_date(on_date))

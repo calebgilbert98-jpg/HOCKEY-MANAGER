@@ -647,6 +647,17 @@ class MultiplayerMixin:
         player.jersey_number = int(params["number"])
         return True, f"{player.full_name} now wears {player.jersey_number}."
 
+    def _mp_set_weekly_practice(self, params, team, manager):
+        """The club's standing weekly practice plan."""
+        from dressing_room import set_practice_plan
+        try:
+            set_practice_plan(team, params.get("focus"),
+                              params.get("intensity"),
+                              params.get("bag_skate"))
+        except (ValueError, TypeError):
+            return False, "That isn't a practice the club can run."
+        return True, "Weekly practice plan set."
+
     def _mp_assign_scout(self, params, team, manager):
         """Assign a scout to a region (scout_region_assignments, keyed by
         scout), or, with ``player_id``, to one player; ``cancel`` calls
@@ -1657,7 +1668,7 @@ class MultiplayerMixin:
         items = data.get(items_key) or []
         offered = {str(c.get(id_key)) for c in items
                    if isinstance(c, dict)}
-        if items_key in data and str(key) not in offered:
+        if str(key) not in offered:
             return None
         decided = data.get("decided") or {}
         if not isinstance(decided, dict):
@@ -1921,7 +1932,8 @@ class MultiplayerMixin:
             _log.debug("suppressed in _mp_offer_sheet", exc_info=True)
         # 2. Compensation + own picks (same fallback the engine uses:
         # walk forward through the club's own upcoming picks).
-        label, picks = _rfa.offer_sheet_compensation(aav, years=years)
+        label, picks = _rfa.offer_sheet_compensation(
+            aav, _rfa._cap_of(getattr(self, "league", None)), years=years)
         try:
             _yr = int(getattr(league, "season_year", 2026) or 2026) + 1
             _missing = []
@@ -2471,11 +2483,22 @@ class MultiplayerMixin:
         """
         import os
         from multiplayer.net_client import CLIENT_FALLBACK_PATH
+        _old = getattr(self, "mp_client", None)
+        _takeover = {
+            "bundle": getattr(_old, "handoff_bundle", None),
+            "secret": getattr(_old, "_join_secret", None)}
+        _club = (getattr(_old, "team_id", None)
+                 or getattr(_old, "_last_team_id", None))
         _ckpt = getattr(getattr(self, "mp_client", None), "_fallback_path",
                         None) or CLIENT_FALLBACK_PATH
         if not os.path.exists(_ckpt):
             raise FileNotFoundError(
                 "No fallback checkpoint found (client_last_sync.hm).")
+        if _takeover["secret"]:
+            from multiplayer import snapshot
+            with open(_ckpt, "rb") as _fh:
+                snapshot.decode_snapshot(_fh.read(),
+                                         secret=_takeover["secret"])
         _ok = False
         try:
             _ok = bool(self.save_manager.load_game(_ckpt))
@@ -2499,7 +2522,13 @@ class MultiplayerMixin:
             raise RuntimeError("Couldn't load the fallback checkpoint.")
         # Native: the UI layer owns host startup (it has the dialogs and
         # the event pump). Hand off via _ui_notify.
-        self._ui_notify("mp_promote_to_host", _ckpt)
+        # The checkpoint is the old host's save: its "user" club is theirs.
+        _mine = self._mp_find_team(_club) if _club else None
+        if _mine is not None:
+            self.user_team = _mine
+            for _t in self.league.teams:
+                _t.is_user_team = _t is _mine
+        self._ui_notify("mp_promote_to_host", _takeover)
 
     def _mp_release_player(self, params, team, manager):
         """Release a player whose deal has expired. A player under
@@ -3044,8 +3073,8 @@ class MultiplayerMixin:
         # The host derives the deposition from canonical letters: a
         # client that simply omits "deposition" (or claims a graceful
         # tier) must not dodge the fallout or the letter-change
-        # cooldown. Only "talked" is taken from the payload, and it
-        # only colours the story line.
+        # cooldown. Only "talked" is taken from the payload: whether
+        # they spoke to him first is theirs to say.
         import captaincy_change as _cc
         old_c, _old_alts = _cc.current_letters(team)
         if cap is None and old_c is None:

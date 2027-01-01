@@ -17,26 +17,7 @@ dropped. Guard: tests/test_item10_delete_debt.py (zero except-pass,
 no shadowed duplicate defs, view surface re-exported) and
 tests/test_r18_bundle_hygiene.py (closure/allowlist).
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module must still import there (it is in the
-# r18 closure via fantasy_draft's lazy re-export). Widget classes
-# subclass stub bases when Tk is absent and are simply never
-# instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
+from tk_compat import tk, ttk
 
 from popup_system import messagebox, InGamePopup, confirm_card
 import random

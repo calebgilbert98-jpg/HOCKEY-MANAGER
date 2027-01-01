@@ -110,14 +110,15 @@ COLLEGE_CONFERENCES = [
 POTENTIAL_GRADES = {
     "A+": {"development_speed": 1.5, "ceiling_modifier": 1.3, "probability": 0.002},
     "A": {"development_speed": 1.4, "ceiling_modifier": 1.25, "probability": 0.005},
-    "A-": {"development_speed": 1.3, "ceiling_modifier": 1.2, "probability": 0.013},
-    "B+": {"development_speed": 1.2, "ceiling_modifier": 1.15, "probability": 0.01},
+    "A-": {"development_speed": 1.3, "ceiling_modifier": 1.2, "probability": 0.010},
+    "B+": {"development_speed": 1.2, "ceiling_modifier": 1.15, "probability": 0.013},
     "B": {"development_speed": 1.1, "ceiling_modifier": 1.1, "probability": 0.032},
     "B-": {"development_speed": 1.0, "ceiling_modifier": 1.05, "probability": 0.075},
     "C+": {"development_speed": 0.9, "ceiling_modifier": 1.0, "probability": 0.165},
     "C": {"development_speed": 0.8, "ceiling_modifier": 0.95, "probability": 0.265},
     "C-": {"development_speed": 0.7, "ceiling_modifier": 0.9, "probability": 0.205},
-    "D": {"development_speed": 0.6, "ceiling_modifier": 0.85, "probability": 0.145},
+    "D+": {"development_speed": 0.65, "ceiling_modifier": 0.87, "probability": 0.060},
+    "D": {"development_speed": 0.6, "ceiling_modifier": 0.85, "probability": 0.085},
     "F": {"development_speed": 0.5, "ceiling_modifier": 0.8, "probability": 0.083}
 }
 
@@ -170,11 +171,6 @@ class PlayerGenerator:
     def __init__(self):
         self.generated_names = set()  # Track generated names to avoid duplicates
         self.player_id_counter = 10000  # Start IDs at 10000
-    
-    def get_unique_id(self) -> str:
-        """Generate a unique player ID."""
-        self.player_id_counter += 1
-        return f"player_{self.player_id_counter}"
     
     def get_unique_name(self, nationality: str, max_attempts: int = 50) -> Tuple[str, str]:
         """Generate a unique name that hasn't been used yet."""
@@ -391,7 +387,10 @@ class PlayerGenerator:
             _entry_years = _elc_yrs(age)
         except Exception:
             _entry_years = 3 if age <= 21 else (2 if age <= 23 else 0)
-        if _entry_years > 0:
+        # An entry deal is a man's first. Anyone good enough at 22-24 to
+        # hold down an NHL job signed his at 18-20, and it has run out.
+        if _entry_years > 0 and not (
+                age >= 22 and overall >= 78 and "AHL" not in skill_tier):
             contract_type = "ENTRY_LEVEL"
         elif "AHL" in skill_tier:
             # Minor-league deal is minor-league money whatever the
@@ -403,12 +402,10 @@ class PlayerGenerator:
             contract_type = "SUPERSTAR"
         elif overall >= 85:
             contract_type = "PREMIUM"
-        elif age <= 25 and overall < 75:
+        elif age <= 25 and overall < 82:
             contract_type = "BRIDGE"
         elif age >= 33 and overall < 79:
             contract_type = "VETERAN"
-        elif "AHL" in skill_tier:
-            contract_type = "AHL"
         else:
             contract_type = "STANDARD"
 

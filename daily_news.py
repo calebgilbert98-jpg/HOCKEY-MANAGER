@@ -23,6 +23,7 @@ Design notes:
 import logging
 import math
 import random
+import zlib
 from datetime import date, datetime, timedelta
 
 _log = logging.getLogger(__name__)
@@ -369,6 +370,74 @@ def _recent_ok(app, entity_key, story_type, game_date, window=None):
         return delta >= window
     except Exception:
         return False
+
+
+def _key_id(obj):
+    """What tells two same-named clubs or players apart in a repeat key.
+    The same after a save and load, which an object's address is not."""
+    own = getattr(obj, "id", None)
+    if own is not None:
+        return own
+    league_name = getattr(obj, "league_name", None)
+    if league_name:
+        return zlib.crc32("|".join(str(part) for part in (
+            league_name, getattr(obj, "conference", ""),
+            getattr(obj, "division", ""),
+            getattr(obj, "team_name", ""))).encode("utf-8"))
+    return id(obj)
+
+
+_SAVED = ("_daily_news_recent", "_daily_news_surfaced", "_daily_news_gp_seen")
+
+
+def saved_state(app) -> dict:
+    """What the news desk remembers, in plain data, so a story told once
+    is not told again after a load."""
+    def plain(value):
+        if isinstance(value, date):
+            return {"d": value.isoformat()[:10]}
+        if isinstance(value, (tuple, list)):
+            return [plain(v) for v in value]
+        return value
+    out = {}
+    for name in _SAVED:
+        kept = getattr(app, name, None)
+        if isinstance(kept, dict):
+            out[name] = [[plain(k), plain(v)] for k, v in kept.items()]
+    return out
+
+
+def restore_state(app, state) -> None:
+    """Back from a save. A save without it starts with a clean memory."""
+    def live(value):
+        if isinstance(value, dict):
+            return date.fromisoformat(value["d"])
+        if isinstance(value, (tuple, list)):
+            return tuple(live(v) for v in value)
+        return value
+    state = state if isinstance(state, dict) else {}
+    for name in _SAVED:
+        kept = {}
+        for pair in state.get(name) or ():
+            try:
+                key, value = pair
+                kept[live(key)] = live(value)
+            except (TypeError, ValueError, KeyError):
+                continue
+        setattr(app, name, kept)
+
+
+def _forget_unpublished(app, dropped, game_date):
+    """A story that did not make the paper has not been told: its repeat
+    mark goes, or a once-a-season story would be lost for good."""
+    recent = getattr(app, "_daily_news_recent", None)
+    pending = getattr(app, "_daily_news_pending", None)
+    if not isinstance(recent, dict) or not isinstance(pending, dict):
+        return
+    for story in dropped:
+        item = pending.pop(story, None)
+        if item is not None:
+            recent.pop((item[0], item[1]), None)
 
 
 def _mark_age_days(v, today):
@@ -1236,24 +1305,24 @@ def _controversies(app, game_date, rng):
                 continue
             story = rng.choice([
                 "RUMOR MILL: {name} is a natural speculation target -- the {team} star has just {pts} {points_word} in {gp} games.",
-                "Is {name}'s time in {team} running out? {pts} {points_word} in {gp} games isn't cutting it for an {ovr} OVR player.",
+                "Is {name}'s time in {team} running out? {pts} {points_word} in {gp} games isn't cutting it for a player of his calibre.",
                 "RUMOR MILL: {name}'s name keeps surfacing -- {pts} {points_word} in {gp} games and the speculation isn't dying down.",
                 "RUMOR MILL: With {pts} {points_word} in {gp} games, {name} is the name that keeps coming up in {team} speculation.",
-                "RUMOR MILL: A change of scenery could unlock {name} -- {ovr} OVR talent always draws trade speculation.",
+                "RUMOR MILL: A change of scenery could unlock {name} -- talent like his always draws trade speculation.",
                 "{pts} {points_word} in {gp} games isn't the {name} {team} paid for -- and it's starting to show.",
                 "RUMOR MILL: {team} won't say {name} is available. They won't say he isn't, either.",
-                "The {name} watch is on: {pts} in {gp} for a {ovr} OVR player rarely stays quiet in {team}.",
+                "The {name} watch is on: {pts} in {gp} for a player this good rarely stays quiet in {team}.",
                 "RUMOR MILL: Could a contender buy low on {name}? {pts} {points_word} in {gp} games makes it a debate worth having.",
                 "Is {name}'s future in {team} in doubt? {pts} {points_word} in {gp} games keeps the rumor mill fed.",
                 "RUMOR MILL: {name}'s production has dipped in {team} -- and the rumor mill is only getting louder.",
                 "Don't be shocked if {name} is wearing different colors by spring -- {pts} in {gp} has {team} rethinking.",
-                "RUMOR MILL: Landing {name} won't come cheap -- {team} knows what a {ovr} OVR star is worth.",
+                "RUMOR MILL: Landing {name} won't come cheap -- {team} knows what a star is worth.",
                 "{name} would look good in a lot of top sixes -- {team} knows it, and {pts} {points_word} in {gp} hasn't scared anyone off.",
-                "RUMOR MILL: If {name} were ever available, {ovr} OVR talent wouldn't stay on the market long.",
+                "RUMOR MILL: If {name} were ever available, a talent like that wouldn't stay on the market long.",
                 "The longer {name} sits at {pts} {points_word} in {gp} games, the louder the {team} rumor mill gets.",
-                "RUMOR MILL: {name} is the big swing -- {ovr} OVR talent at {pts} {points_word} in {gp} games.",
+                "RUMOR MILL: {name} is the big swing -- a top talent at {pts} {points_word} in {gp} games.",
                 "Retool or reload? {team}'s answer may decide {name}'s future -- {pts} {points_word} in {gp} games.",
-                "{team} fans are split on {name} -- but {pts} {points_word} in {gp} games is below the {ovr} OVR bar.",
+                "{team} fans are split on {name} -- but {pts} {points_word} in {gp} games is well short of what they expected.",
                 "RUMOR MILL: If {team} sells, {name} is the headline piece -- {pts} {points_word} in {gp} games.",
             ]).format(name=_pname(p), team=team, pts=pts,
                       gp=_gp(p), ovr=int(_ovr(p)),
@@ -2426,7 +2495,7 @@ def _pr_team_key(season_year, t, name):
     that share a display name (or are both nameless); the dict is
     session-scoped and team objects live in the league, so it is stable
     for the dedup window's purposes."""
-    return f"playoff:{season_year}:{name}#{id(t)}"
+    return f"playoff:{season_year}:{name}#{_key_id(t)}"
 
 
 def _pr_clinch_pending(math, game_date, rng, season_year, app):
@@ -2926,7 +2995,7 @@ def _td_team_key(season_year, t, name, kind):
     share a display name (or are both nameless); the dict is
     session-scoped and team objects live in the league, so it is stable
     for the dedup window's purposes."""
-    return f"deadline:{season_year}:{kind}:{name}#{id(t)}"
+    return f"deadline:{season_year}:{kind}:{name}#{_key_id(t)}"
 
 
 _TD_FRAME_TEMPLATES = [
@@ -3265,7 +3334,7 @@ def _ar_lead(race):
 def _ar_key(season_year, kind, name, player):
     """One-shot repeat key per season per race per leader. id()
     disambiguates players that share a display name."""
-    return f"awards:{season_year}:{kind}:{name}#{id(player)}"
+    return f"awards:{season_year}:{kind}:{name}#{_key_id(player)}"
 
 
 def _ar_trail(race):
@@ -4027,7 +4096,7 @@ def _heroics_stories(app, game_date, rng):
                     else:
                         continue
                     key = (f"heroics:{season_year}:{kind}:{day_iso}:"
-                           f"{name}#{id(p)}")
+                           f"{name}#{_key_id(p)}")
                     if not _recent_ok(app, key, "heroics", game_date,
                                       window=HEROICS_WINDOW_DAYS):
                         continue
@@ -4189,7 +4258,7 @@ def _streaks_stories(app, game_date, rng):
                     team=name, n=n, w=w, l=l, otl=otl, gp=gp)
                 # id(t) disambiguates duplicate team names (R8a lesson);
                 # the name+length shape keeps keys stable day to day.
-                key = f"losing_streak:{season_year}:{name}#{id(t)}:{n}"
+                key = f"losing_streak:{season_year}:{name}#{_key_id(t)}:{n}"
                 if not _recent_ok(app, key, "losing_streak", game_date,
                                   window=STREAKS_WINDOW_DAYS):
                     continue
@@ -4424,7 +4493,7 @@ def _rivalry_hype_stories(app, game_date, rng):
                     story = story + tagbit
                 # Orientation-free key: (t1,t2) and (t2,t1) are the same
                 # pair, matching the within-day dedupe below.
-                i1, i2 = id(home), id(away)
+                i1, i2 = _key_id(home), _key_id(away)
                 kn1, kn2 = (aname, hname) if i1 > i2 else (hname, aname)
                 i1, i2 = (i2, i1) if i1 > i2 else (i1, i2)
                 key = (f"rivalry_hype:{season_year}:{kn1}#{i1}:{kn2}#{i2}:"
@@ -4456,7 +4525,8 @@ def _rivalry_hype_stories(app, game_date, rng):
         deduped.append(cand)
     chosen = deduped[:RIVALRY_HYPE_MAX_PER_DAY]
     for _heat, _h, _a, _ih, _ia, _story, key in chosen:
-        _mark_recent(app, key, "rivalry_hype", game_date)
+        _mark_recent(app, key, "rivalry_hype", game_date,
+                     window=RIVALRY_HYPE_WINDOW_DAYS)
     return [s for _heat, _h, _a, _ih, _ia, s, _k in chosen]
 
 
@@ -4982,13 +5052,13 @@ def _debut_stories(app, game_date, rng):
                     if "Unknown" in story:
                         continue
                     keys = [f"debuts:{season_year}:{kind}:"
-                            f"{name}#{id(p)}"]
+                            f"{name}#{_key_id(p)}"]
                     if kind == "first_goal" and is_debut:
                         # The story delivers the debut news too -- mark
                         # the debut key so a regenerated news day can't
                         # repeat it as a bare debut.
                         keys.append(f"debuts:{season_year}:debut:"
-                                    f"{name}#{id(p)}")
+                                    f"{name}#{_key_id(p)}")
                     if not all(_recent_ok(app, k, "debuts", game_date,
                                           window=DEBUTS_WINDOW_DAYS)
                                for k in keys):
@@ -5453,6 +5523,7 @@ def _generate(app, game_date) -> int:
     gens.sort(key=lambda g: (rng.random() < g[2], rng.random()), reverse=True)
 
     stories = []
+    dropped = []
     for _name, fn, _weight in gens:
         if len(stories) >= target:
             break
@@ -5468,6 +5539,10 @@ def _generate(app, game_date) -> int:
         for s in got:
             if s and len(stories) < target:
                 stories.append(s)
+            elif s:
+                dropped.append(s)
+    # Before the second pass: it may still pick one of these up.
+    _forget_unpublished(app, dropped, game_date)
 
     # Relaxed second pass: if we're still short of the minimum, allow
     # repeats outside a shorter window rather than going dry.
@@ -5488,6 +5563,8 @@ def _generate(app, game_date) -> int:
                     for s in got:
                         if s and len(stories) < lo and s not in stories:
                             stories.append(s)
+                        elif s and s not in stories:
+                            _forget_unpublished(app, [s], game_date)
                 else:
                     break
         finally:

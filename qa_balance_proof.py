@@ -8,7 +8,7 @@ Paired, distribution-reporting measurements in THIS tree:
   ot      AdvancedGameSim vs GameSim regulation-tie (OT) rate, paired
           matchups, margin/total distributions.
   slider  GameSim scoring_rate sweep, paired seeds/pairs across rates.
-  season  lightweight 82-game seasons: standings spread + Art Ross /
+  season  lightweight 84-game seasons: standings spread + Art Ross /
           100-pt / leader distributions across seasons.
   leakage scout displayed-vs-true by JPA band + AI value and salary
           partial correlations with true given displayed (age).
@@ -162,7 +162,8 @@ def play(engine, h, a, seed, rate=None):
         with redirect_stdout(io.StringIO()):
             sim = AdvancedGameSim(h, a, league=W["lg"])
             _w, _l, (hs, ag), _ev, _nt = sim.run()
-        return hs, ag, None, {}
+        ot = bool(getattr(sim, "went_to_overtime", sim.time > 3600))
+        return hs, ag, ot, {"ot": ot}
     # gamesim: capture regulation score via OT hook
     import simulation
     reg = {}
@@ -246,15 +247,10 @@ def ot_task(task):
         hn, an = pairs[i]
         h, a = copy_fast(W["teams"][hn]), copy_fast(W["teams"][an])
         if engine == "adv":
-            from quick_sim import AdvancedGameSim
-            random.seed(SEED + 5000 + i)
-            with redirect_stdout(io.StringIO()):
-                sim = AdvancedGameSim(h, a, league=W["lg"])
-                while sim.time < 3600:
-                    sim._simulate_shift()
-            rh = sim.score[sim.home_team.team_name]
-            ra = sim.score[sim.away_team.team_name]
-            out.append((i, rh, ra))
+            hs, ag, _ot, x = play("adv", h, a, SEED + 5000 + i)
+            # A game that needed overtime was level after regulation.
+            low = min(hs, ag)
+            out.append((i, *((low, low) if x["ot"] else (hs, ag))))
         else:
             _hs, _ag, _ot, x = play("gamesim", h, a, SEED + 5000 + i)
             out.append((i, x["reg_h"], x["reg_a"]))
@@ -332,6 +328,8 @@ def run_slider(n, workers):
     return res
 
 # ---- season -------------------------------------------------------------
+GAMES = 84      # a club's season in the game
+
 def season_task(s):
     init_worker(SEED + s * 101)
     from datetime import date
@@ -351,7 +349,7 @@ def season_task(s):
         _check_for_records=lambda *a, **k: None,
         get_recent_records=lambda *a, **k: []))
     rng = random.Random(SEED + s * 7919)
-    slots = list(range(len(teams))) * 82; rng.shuffle(slots)
+    slots = list(range(len(teams))) * GAMES; rng.shuffle(slots)
     pairs = []
     for i in range(0, len(slots), 2):
         h, a = slots[i], slots[i+1]
@@ -376,7 +374,7 @@ def season_task(s):
             # and every team ticks. ~16 league off-days/season.
             gui._process_injury_recovery({h, a})
             gui._process_suspension_service({h, a})
-            if i % 82 == 81:
+            if i % GAMES == GAMES - 1:
                 gui._process_injury_recovery(None)
                 gui._process_suspension_service(None)
         goals += [hs, ag]; ots += bool(ot)
@@ -438,7 +436,7 @@ def run_season(seasons, workers):
               "ot_rate", "pp_pct", "sv_pct"):
         agg[k] = dist([r[k] for r in rows if r[k] is not None])
     agg["gpg_team_mean"] = dist([r["gpg_team"]["mean"] for r in rows])
-    return {"mode": "season", "seasons": seasons, "games_per_season": 1312,
+    return {"mode": "season", "seasons": seasons, "games_per_season": GAMES * 16,
             "seed": SEED, "agg": agg, "rows": rows}
 
 # ---- leakage ------------------------------------------------------------
@@ -501,6 +499,16 @@ def run_leakage():
                 if len(paid) > 10 else None}
     return out
 
+def failed_flags(res, path=""):
+    """Every pass flag in the report that is off, by its path."""
+    out = []
+    for key, value in res.items() if isinstance(res, dict) else ():
+        if isinstance(value, dict):
+            out += failed_flags(value, f"{path}{key}.")
+        elif value is False and (key.startswith("pass") or key == "monotonic"):
+            out.append(path + str(key))
+    return out
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("mode", choices=["factor", "ot", "slider", "season", "leakage"])
@@ -519,7 +527,10 @@ def main():
     print(txt)
     if a.out:
         with open(a.out, "w") as f: f.write(txt)
-    return 0
+    failed = failed_flags(res)
+    for name in failed:
+        print("FAILED", name)
+    return 1 if failed else 0
 
 if __name__ == "__main__":
     sys.exit(main())

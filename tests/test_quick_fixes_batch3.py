@@ -253,12 +253,14 @@ def test_867_outdoor_opponent_plays_near_the_date(monkeypatch):
     assert og._pick_opponent(None, host, sched, date(2027, 1, 1)) is other
 
 
-def test_568_staff_ask_window_matches_the_engine():
-    from native_ui.screens.staff_detail import _negotiation_preview
-    out = _negotiation_preview(NS(user_team=None),
-                               NS(salary=1_000_000, reputation=50,
-                                  contract_years=1))
-    assert (out["ask_min"], out["ask_max"]) == (900_000, 1_400_000)
+def test_568_staff_deal_is_judged_on_one_number():
+    """The preview once showed a window the engine did not use; both now
+    go by staff_renewals.deal_wanted."""
+    from staff_renewals import deal_wanted
+    staff = NS(salary=1_000_000, reputation=50, contract_years=1, id=7)
+    want = deal_wanted(staff)
+    assert want == deal_wanted(staff)
+    assert 800_000 <= want <= 1_400_000
 
 
 def test_618_camp_invites_only_young_prospects():

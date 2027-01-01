@@ -40,6 +40,8 @@ from __future__ import annotations
 import copy
 import math
 
+from roster_limits import active_roster_count
+
 MAX_ID_LEN = 64
 MAX_ASSETS_PER_SIDE = 12
 MAX_RETENTION_PCT = 50
@@ -569,7 +571,7 @@ def canonical_extras_from_teams(team_objects, waiver_players=(),
             "cap_charge": charge,
             "retention_slots_used": slots,
             "retained_charge": retained,
-            "roster_size": len(getattr(team, "roster", None) or []),
+            "roster_size": active_roster_count(team),
         }
     for player in waiver_players or []:
         pid = str(getattr(player, "id", "") or "")

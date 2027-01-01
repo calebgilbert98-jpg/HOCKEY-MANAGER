@@ -15,13 +15,13 @@ Tiers, mild to extreme:
 
 - graceful:  X accepts; a classy handover, small dip.
 - grumbles:  X sulks; morale/happiness dip, minor controversy bump.
-- pushback:  X goes public; the GM faces a judgment call --
-             stand firm, compromise (name him alternate), or back down.
+- pushback:  X goes public. Keeping him as an alternate in the same
+             change softens this by one step.
 - extreme:   X requests a trade, or goes cold on the organization
              (a GM grudge needing major repair to lose).
 
-User and AI share assess/apply. The user gets the judgment-call dialogs;
-the AI resolves the conversation by die roll.
+User and AI share assess/apply. The Captains screen asks the user whether
+to speak with X first; AI clubs always do.
 """
 import random
 from typing import Any, Dict, List, Optional, Tuple
@@ -110,8 +110,13 @@ def worthiness_gap(old: Any, new: Any) -> float:
     return gap
 
 
+# A word with him first, before the room hears it.
+TALK_FIRST_BONUS = 0.18
+
+
 def assess_deposition(old: Any, new: Any, team: Any,
-                      league: Any = None) -> Dict[str, Any]:
+                      league: Any = None,
+                      talked: bool = False) -> Dict[str, Any]:
     """How will `old` react to losing the C to `new`?
 
     Returns acceptance (0..1), the tier on a neutral roll, the worthiness
@@ -140,6 +145,8 @@ def assess_deposition(old: Any, new: Any, team: Any,
     acceptance += (0.5 - win_pct) * 0.50
     acceptance += (deter - 60) / 100.0 * 0.20
     acceptance += (happy - 70) / 100.0 * 0.30
+    if talked:
+        acceptance += TALK_FIRST_BONUS
     acceptance = max(0.02, min(0.98, acceptance))
 
     reasons: List[str] = []
@@ -470,7 +477,8 @@ def apply_letter_change(team: Any, new_captain: Any,
                               "lines": [], "news": []}
     deposed = old_c is not None and old_c is not new_captain
     if deposed and not free:
-        info = assess_deposition(old_c, new_captain, team, league)
+        info = assess_deposition(old_c, new_captain, team, league,
+                                 talked=talked)
         tier = roll_tier(info["acceptance"], rng)
         compromise = any(p is old_c for p in new_alternates)
         dep = apply_deposition(
@@ -493,7 +501,7 @@ def apply_letter_change(team: Any, new_captain: Any,
     # deposed pair; rewriting the full set keeps one source of truth).
     for p in list(getattr(team, "roster", None) or []):
         try:
-            p.captaincy = None
+            p.captaincy = ""
         except Exception:
             pass
     if new_captain is not None:
@@ -577,9 +585,9 @@ def ai_consider_captaincy_change(team: Any, league: Any,
     if rng.random() > 0.35:
         return None  # GMs are conservative; most years nothing happens
 
-    info = assess_deposition(old, new, team, league)
-    # The AI's "conversation": a closed-door meeting, resolved by roll.
-    tier = roll_tier(min(0.98, info["acceptance"] + 0.18), rng)
+    # The AI has the conversation too: a closed-door meeting.
+    info = assess_deposition(old, new, team, league, talked=True)
+    tier = roll_tier(info["acceptance"], rng)
     report = apply_deposition(team, old, new, tier, talked=True,
                               date_str=date_str)
     report["old_name"] = _name(old)
@@ -592,13 +600,21 @@ def ai_consider_captaincy_change(team: Any, league: Any,
 # Clear-the-air repair (extreme grudge)
 # ---------------------------------------------------------------------------
 
+def clear_the_air_due(old: Any, today: Any) -> bool:
+    """One talk a calendar month."""
+    return (gm_grudge(old) > 0 and getattr(old, "_grudge_talk_stamp", "")
+            != str(today or "")[:7])
+
+
 def clear_the_air(old: Any, team: Any, league: Any,
-                  rng: Any = random) -> Dict[str, Any]:
+                  rng: Any = random, today: Any = None) -> Dict[str, Any]:
     """One direct conversation to repair a fractured relationship.
 
-    Returns {success, lines}. One attempt per 30 days is enforced by the
-    caller via the _grudge_talk_stamp.
+    Returns {success, lines}. The caller asks clear_the_air_due first and
+    passes the date, which is kept so he is not asked twice in a month.
     """
+    if today is not None:
+        old._grudge_talk_stamp = str(today)[:7]
     g = gm_grudge(old)
     win_pct = _win_pct(team, league)
     chance = 0.45 + (win_pct - 0.5) * 0.8 + max(0.0, (30 - g) / 100.0)

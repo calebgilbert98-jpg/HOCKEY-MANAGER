@@ -209,7 +209,8 @@ def _draft_overall(player: Any) -> Optional[int]:
         s = str(getattr(player, "draft_position", "") or "")
         m = re.search(r"Round\s*(\d+)\s*,\s*Pick\s*(\d+)", s, re.IGNORECASE)
         if m:
-            return (int(m.group(1)) - 1) * 32 + int(m.group(2))
+            own = int(getattr(player, "draft_overall", 0) or 0)
+            return own or (int(m.group(1)) - 1) * 32 + int(m.group(2))
     except Exception:
         pass
     return None
@@ -1772,6 +1773,26 @@ def _coach_influence(team: Any) -> int:
     return 65
 
 
+def talk_fit(tone: str, score_state: str, situation: str = "pregame",
+             rival: Any = False, streak: Any = 0) -> float:
+    """How well a tone suits the moment, 0-100. The talk itself and the
+    screens' previews both read this."""
+    fit = TONE_FIT.get((tone, score_state), 55)
+    try:
+        streak = int(streak or 0)
+    except (TypeError, ValueError):
+        streak = 0
+    # Losing streaks crave calm; rivalry games crave fire.
+    if streak <= -2 and tone == "calm":
+        fit = min(100, fit + 12)
+    if rival and tone == "fired-up" and situation == "pregame":
+        fit = min(100, fit + 12)
+    # A fired-up talk when comfortably ahead reads as panic.
+    if score_state == "leading" and tone == "fired-up":
+        fit = max(5, fit - 10)
+    return fit
+
+
 def give_talk(team: Any, tone: str, context: Dict[str, Any],
               speaker: str = "coach", rng: Any = None,
               day_key: Any = None) -> Dict[str, Any]:
@@ -1804,19 +1825,8 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
         speaker_inf = _coach_influence(team)
         speaker_name = "the coach"
 
-    fit = TONE_FIT.get((tone, score_state), 55)
-    # Losing streaks crave calm; rivalry games crave fire.
-    try:
-        streak = int(context.get("streak", 0) or 0)
-    except Exception:
-        streak = 0
-    if streak <= -2 and tone == "calm":
-        fit = min(100, fit + 12)
-    if context.get("rival") and tone == "fired-up" and situation == "pregame":
-        fit = min(100, fit + 12)
-    # A fired-up talk when comfortably ahead reads as panic.
-    if score_state == "leading" and tone == "fired-up":
-        fit = max(5, fit - 10)
+    fit = talk_fit(tone, score_state, situation, context.get("rival"),
+                   context.get("streak", 0))
 
     effectiveness = (0.55 * speaker_inf + 0.45 * fit
                      + rng.uniform(-10, 10))
@@ -3009,6 +3019,19 @@ def assistant_session_match(team: Any, focus: str) -> List[Dict[str, Any]]:
     except Exception:
         pass
     return out
+
+
+def set_practice_plan(team, focus, intensity, bag_skate=False):
+    """The club's standing weekly plan. ValueError for one that is not
+    on the menu."""
+    if focus not in PRACTICE_FOCI or intensity not in PRACTICE_INTENSITIES:
+        raise ValueError("There is no such practice.")
+    room = getattr(team, "dressing_room", None)
+    if not isinstance(room, dict):
+        room = team.dressing_room = {}
+    room["practice_plan"] = {**(room.get("practice_plan") or {}),
+                             "focus": focus, "intensity": intensity,
+                             "bag_skate": bool(bag_skate)}
 
 
 def practice_effectiveness(team: Any, coach: Any, focus: str,

@@ -173,8 +173,10 @@ class LeagueHistory:
 
     @staticmethod
     def career_leaders(players: List[Any], category: str,
-                       limit: int = 25) -> List[Dict[str, Any]]:
-        """All-time leaders from active players' career_* totals plus HOFers.
+                       limit: int = 25, retired=()) -> List[Dict[str, Any]]:
+        """All-time leaders: the active players' career totals, and the
+        career files of the men who have retired (``retired``: the rows of
+        league.retired_players).
 
         category: 'points' | 'goals' | 'assists' | 'wins' | 'shutouts' | 'save_pct'
         """
@@ -226,6 +228,18 @@ class LeagueHistory:
             except Exception:
                 continue
         # Sort descending (higher is better for all categories)
+        for row in retired or ():
+            if not isinstance(row, dict) or category == "save_pct":
+                continue
+            value = row.get(category, 0) or 0
+            games = row.get("games", 0) or 0
+            if not value or bool(row.get("goalie")) != (category in goalies):
+                continue
+            if category in skaters and games < 100 and value < 50:
+                continue
+            results.append({"name": row.get("name", "?"),
+                            "team": row.get("team", ""),
+                            "value": value, "games": games})
         results.sort(key=lambda r: r["value"], reverse=True)
         return results[:limit]
 
@@ -255,12 +269,17 @@ class LeagueHistory:
         """Induct a player into the Hall of Fame. Returns the induction record."""
         name = getattr(player, "full_name", getattr(player, "name", "?"))
         # Avoid double-induction
-        if any(h.get("name") == name for h in self.hall_of_fame):
-            return None
+        pid = str(getattr(player, "id", "") or "")
+        for h in self.hall_of_fame:
+            # Older plaques carry no id; those go by the name.
+            if (h["player_id"] == pid if h.get("player_id") and pid
+                    else h.get("name") == name):
+                return None
         career = career_totals(player)
         pos = getattr(player, "primary_position", None)
         record = {
             "name": name,
+            "player_id": pid,
             "position": getattr(pos, "name", str(pos)),
             "year_inducted": year,
             "teams": clubs_of(player),
@@ -389,7 +408,8 @@ class FranchiseRecords:
 
     # -- season-end update --
 
-    def update_from_season(self, team: Any, season_label: str) -> List[Dict[str, Any]]:
+    def update_from_season(self, team: Any, season_label: str,
+                           league_teams=()) -> List[Dict[str, Any]]:
         """Fold a completed season into franchise records.
 
         Returns a list of newly-set records (for news/inbox).
@@ -399,36 +419,23 @@ class FranchiseRecords:
         if self._folded.get(team_name) == season_label:
             return new_records
         self._folded[team_name] = season_label
+        from game_classes import _team_abbr_safe
+        # Only clubs of the league itself: codes are shared with the AHL.
+        clubs = {}
+        for name in league_teams or ():
+            clubs.setdefault(_team_abbr_safe(name), name)
         rosters = (list(getattr(team, "roster", []) or []) +
                    list(getattr(team, "ahl_roster", []) or []))
 
-        for p in rosters:
-            # Reg-season only (lane F): .stats is playoff-inclusive at
-            # record time (playoff games fold into stats +
-            # playoff_stats, same as history leaders S2); the flat
-            # Player fields are never written (add_game_stats has no
-            # production caller). Subtract the playoff ledger so the
-            # record book matches the leaders/awards basis. AHL-pool
-            # players keep their NHL .stats (ahl_stats is separate),
-            # so both pools still fold exactly once.
-            st0 = (getattr(p, "stats", None)
-                   or getattr(p, "season_stats", None))
-            if st0 is None:
-                continue
-            ps = getattr(p, "playoff_stats", None)
-            class _Reg:
-                pass
-            st = _Reg()
-            for _attr in ("games_played", "goals", "assists", "shots",
-                          "penalty_minutes", "penalties_in_minutes",
-                          "wins", "shutouts", "saves", "shots_against"):
-                _v = getattr(st0, _attr, 0) or 0
-                _pv = getattr(ps, _attr, 0) or 0 if ps is not None else 0
-                setattr(st, _attr, max(0, _v - _pv))
+        class _Line:
+            pass
+
+        def _fold(team_name, p, st):
+            """One man's regular-season line for one club."""
             acc = self._accum(team_name, p)
             gp = getattr(st, "games_played", 0) or 0
             if gp == 0:
-                continue
+                return
             if self._is_goalie(p):
                 for cat, attr in (("games", "games_played"), ("wins", "wins"),
                                   ("shutouts", "shutouts"), ("saves", "saves")):
@@ -481,6 +488,48 @@ class FranchiseRecords:
                         new_records.append({"team": team_name, "type": "season",
                                             "category": cat, "player": self._names[self._pid(p)],
                                             "value": v, "season": season_label})
+
+        for p in rosters:
+            # Reg-season only (lane F): .stats is playoff-inclusive at
+            # record time (playoff games fold into stats +
+            # playoff_stats, same as history leaders S2); the flat
+            # Player fields are never written (add_game_stats has no
+            # production caller). Subtract the playoff ledger so the
+            # record book matches the leaders/awards basis. AHL-pool
+            # players keep their NHL .stats (ahl_stats is separate),
+            # so both pools still fold exactly once.
+            st0 = (getattr(p, "stats", None)
+                   or getattr(p, "season_stats", None))
+            if st0 is None:
+                continue
+            ps = getattr(p, "playoff_stats", None)
+            st = _Line()
+            for _attr in ("games_played", "goals", "assists", "shots",
+                          "penalty_minutes", "penalties_in_minutes",
+                          "wins", "shutouts", "saves", "shots_against"):
+                _v = getattr(st0, _attr, 0) or 0
+                _pv = getattr(ps, _attr, 0) or 0 if ps is not None else 0
+                setattr(st, _attr, max(0, _v - _pv))
+            # What he did for other clubs this season is theirs.
+            for stint in getattr(p, "_stint_pending", None) or []:
+                if not isinstance(stint, dict):
+                    continue
+                club = clubs.get(stint.get("team"))
+                if club is None or club == team_name:
+                    continue
+                other = _Line()
+                for _attr, _key in (("games_played", "gp"), ("goals", "g"),
+                                    ("assists", "a"), ("shots", "shots"),
+                                    ("penalties_in_minutes", "pim"),
+                                    ("wins", "w"), ("shutouts", "so"),
+                                    ("saves", "sv"), ("shots_against", "sa")):
+                    _v = min(int(stint.get(_key, 0) or 0),
+                             getattr(st, _attr))
+                    setattr(other, _attr, _v)
+                    setattr(st, _attr, getattr(st, _attr) - _v)
+                other.penalty_minutes = 0
+                _fold(club, p, other)
+            _fold(team_name, p, st)
 
         # Team season records
         pts = getattr(team, "points", 0) or 0
@@ -591,6 +640,12 @@ class FranchiseRecords:
         norm_seed = {self._normalize_team_name(k): v
                      for k, v in (seed or {}).items()}
         # Canonical team names already present (from simulated seasons)
+        # The fewest-goals-against mark used to go by two names.
+        for recs in self.team_season_records.values():
+            old = recs.pop("fewest_ga", None)
+            now = recs.get("goals_against")
+            if old and (not now or old["value"] < now["value"]):
+                recs["goals_against"] = old
         canon = {self._normalize_team_name(t): t
                  for t in list(self.career_records.keys())
                  + list(self.season_records.keys())}
@@ -641,7 +696,9 @@ class FranchiseRecords:
                 value = tup[0] if isinstance(tup, (list, tuple)) else tup
                 season = (tup[1] if isinstance(tup, (list, tuple))
                           and len(tup) > 1 else "")
-                hib = cat not in ("fewest_ga",)
+                hib = cat not in ("fewest_ga", "goals_against")
+                if cat == "fewest_ga":  # the name the season fold uses
+                    cat = "goals_against"
                 did_any |= _set(self.team_season_records, team, cat,
                                 value, "", season,
                                 higher_is_better=hib)

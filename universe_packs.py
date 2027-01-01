@@ -95,6 +95,13 @@ def _is_num(v):
     return (isinstance(v, (int, float)) and not isinstance(v, bool))
 
 
+def _plain_id(value):
+    """An id as written, or its text when a pack holds a list or an object
+    there (which cannot be looked up and is reported as an error)."""
+    return value if isinstance(value, (str, int)) or value is None \
+        else repr(value)
+
+
 def validate_pack(pack):
     """Validate a pack dict. Returns a report; never raises on bad data.
 
@@ -234,6 +241,9 @@ def validate_pack(pack):
             if not str(t.get(key) or "").strip():
                 errors.append(f"{where}.{key} is required")
         tid = t.get("id")
+        if not isinstance(tid, (str, int)):
+            errors.append(f"{where}.id must be text")
+            continue
         if tid in team_ids:
             errors.append(f"duplicate team id {tid!r}")
         team_ids.add(tid)
@@ -265,6 +275,9 @@ def validate_pack(pack):
             errors.append(f"{where} must be an object")
             continue
         pid = p.get("id")
+        if pid is not None and not isinstance(pid, (str, int)):
+            errors.append(f"{where}.id must be text")
+            continue
         if not str(pid or "").strip():
             errors.append(f"{where}.id is required")
         elif pid in player_ids:
@@ -299,7 +312,7 @@ def validate_pack(pack):
         if pool not in POOLS:
             errors.append(f"{where}.pool must be one of {POOLS}")
             pool = "roster"
-        tid = p.get("team_id")
+        tid = _plain_id(p.get("team_id"))
         if pool in ("roster", "prospect"):
             if tid not in team_ids:
                 errors.append(
@@ -331,7 +344,7 @@ def validate_pack(pack):
     for t in teams:
         if not isinstance(t, dict):
             continue
-        roster = by_team.get(t.get("id"), [])
+        roster = by_team.get(_plain_id(t.get("id")), [])
         label = t.get("name") or t.get("id")
         counts = {pos: sum(1 for p in roster if p.get("position") == pos)
                   for pos in POSITIONS}
@@ -348,7 +361,7 @@ def validate_pack(pack):
         if counts["G"] < 2:
             errors.append(f"{label}: only {counts['G']} goalies (need 2+)")
         payroll = sum(float(p.get("salary") or 0) for p in roster)
-        payrolls[t.get("id")] = payroll
+        payrolls[_plain_id(t.get("id"))] = payroll
         if cap and payroll > cap:
             errors.append(
                 f"{label}: payroll ${payroll:,.0f} exceeds the "
@@ -380,7 +393,7 @@ def validate_pack(pack):
         for key in ("category", "holder"):
             if not str(r.get(key) or "").strip():
                 errors.append(f"{where}.{key} is required")
-        if r.get("team_id") and r["team_id"] not in team_ids:
+        if r.get("team_id") and _plain_id(r["team_id"]) not in team_ids:
             errors.append(
                 f"{where}.team_id {r['team_id']!r} is not a pack team")
         season = r.get("season")
@@ -907,11 +920,15 @@ def _build_player(spec, team_name):
         # Shaping is zero-sum-ish, not exact: re-centre so overall
         # still lands on the rating the pack promises (shape kept,
         # centre restored -- drift was up to 7 OVR uncentred).
+        # What the pack set itself stays as the pack set it.
+        fixed = set(spec.get("attributes") or ())
         for _ in range(3):
             drift = rating - float(player.overall_rating())
             if abs(drift) <= 1.0:
                 break
             for attr in ATTRIBUTE_KEYS:
+                if attr in fixed:
+                    continue
                 value = getattr(player, attr, None)
                 if isinstance(value, (int, float)):
                     setattr(player, attr, int(round(max(

@@ -231,9 +231,8 @@ def period_length(period, is_playoff=False):
 def base_skaters(period, is_playoff=False, any_penalty=False):
     """Even-strength skaters per side before penalties/pull.
 
-    Reg OT is 3v3; a penalty in reg OT makes it 4v3 (the penalized
-    team stays at 3, the other side gains the extra skater) -- so the
-    base rises to 4 whenever any manpower penalty is active in OT.
+    Reg OT is 3v3; a penalty there gives the other side a man instead of
+    taking one away (4v3, then 5v3): see target_skaters.
     """
     if is_reg_ot(period, is_playoff):
         return 4 if any_penalty else 3
@@ -249,9 +248,11 @@ def target_skaters(period=1, is_playoff=False, own_penalties=0,
     penalties queue with frozen clocks (Rule 19.1) instead of
     dropping a team to 2.
     """
-    base = base_skaters(period, is_playoff,
-                        any_penalty=bool(own_penalties or opp_penalties))
-    n = base - int(own_penalties or 0)
+    own, opp = int(own_penalties or 0), int(opp_penalties or 0)
+    if is_reg_ot(period, is_playoff):
+        n = min(5, 3 + max(0, opp - own))
+    else:
+        n = base_skaters(period, is_playoff) - own
     if goalie_pulled:
         n += 1
     return max(MIN_SKATERS, min(MAX_SKATERS, n))
@@ -378,6 +379,29 @@ def _result_team_name(v):
     if v is None:
         return ""
     return str(getattr(v, "team_name", v) or "")
+
+
+def regular_season_results(gm):
+    """This season's regular-season results, oldest first. The list keeps
+    more than one season, exhibitions and playoff games included."""
+    league = getattr(gm, "league", None)
+    year = getattr(league, "season_year", None)
+    playoff_games = {
+        (e.get("date"), _result_team_name(e.get("home_team")))
+        for e in getattr(league, "schedule", None) or ()
+        if isinstance(e, dict) and e.get("playoff")}
+    out = []
+    for r in getattr(gm, "game_results", None) or ():
+        if not isinstance(r, dict) or r.get("preseason") \
+                or r.get("playoff") or r.get("is_playoff"):
+            continue
+        day = r.get("date")
+        if year and day is not None and (day.year, day.month) < (year, 9):
+            continue
+        if (day, _result_team_name(r.get("home_team"))) in playoff_games:
+            continue
+        out.append(r)
+    return out
 
 
 def rw_row_from_results(results):

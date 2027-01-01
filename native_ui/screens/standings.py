@@ -15,6 +15,7 @@ Game attributes used (all real, same as the web bridge read):
   - league.user_team
 """
 
+from engine_contract import regular_season_results
 from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QGridLayout, QGroupBox, QHBoxLayout, QLabel,
@@ -101,9 +102,7 @@ def _streaks_by_team(game):
     reading t.streak rendered "—" for every club all season."""
     gm = _resolve_gm(game)
     seq = {}
-    for r in getattr(gm, "game_results", None) or []:
-        if not isinstance(r, dict) or r.get("preseason"):
-            continue
+    for r in regular_season_results(gm):
         hn = str(getattr(r.get("home_team"), "team_name",
                          r.get("home_team")) or "")
         an = str(getattr(r.get("away_team"), "team_name",
@@ -177,9 +176,7 @@ def _rich_team_rows(game):
             _ovrs = []
             for _p in _roster:
                 try:
-                    _fn = getattr(_p, "overall_rating", None)
-                    _ovrs.append(int(_fn()) if callable(_fn) and _fn()
-                                 else int(getattr(_p, "overall", 0) or 0))
+                    _ovrs.append(int(_p.overall_rating() or 0))
                 except Exception:
                     pass
             _ovrs.sort(reverse=True)
@@ -403,9 +400,7 @@ def _team_analytics_rows(game, category):
         from definitions_ledger import season_special_teams_aggregate
         gm = _resolve_gm(game)
         rows_by_team = {}
-        for res in (getattr(gm, "game_results", None) or []):
-            if not isinstance(res, dict) or res.get("preseason"):
-                continue
+        for res in regular_season_results(gm):
             for tname, ts in (res.get("team_stats") or {}).items():
                 if not isinstance(ts, dict):
                     continue
@@ -704,7 +699,14 @@ class StandingsScreen(BaseScreen):
         try:
             rows = _standings_view_teams(all_rows, self.view, playoff_total,
                                          _playoff_format(self.game))
-            rows = _apply_standings_sort(rows, self.sort)
+            # A playoff view is a race inside each conference: sort there,
+            # never the two together.
+            confs = (list(dict.fromkeys(r["conf"] for r in rows))
+                     if self.view in ("Wild Card Race", "Playoff Picture")
+                     else [None])
+            rows = [r for conf in confs for r in _apply_standings_sort(
+                [r for r in rows if conf is None or r["conf"] == conf],
+                self.sort)]
         except Exception:
             rows = []
         # Both conferences share one table, so a single cut line can't
@@ -1023,7 +1025,7 @@ class StandingsScreen(BaseScreen):
                 pct_item = QTableWidgetItem(f"{s['opp_pt_pct'] * 100:.1f}")
                 pct_item.setData(Qt.UserRole, s["name"])
                 if s["name"] == user_team:
-                    name_item.setForeground(Qt.cyan)
+                    name_item.setForeground(QColor(TOKENS["accent"]))
                 t.setItem(i, 0, name_item)
                 t.setItem(i, 1, gl_item)
                 t.setItem(i, 2, pct_item)

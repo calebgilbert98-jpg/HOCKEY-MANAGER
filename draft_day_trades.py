@@ -238,12 +238,9 @@ def _proposer_accepts_counter(te, gives, gets, want_added, will_add):
 def _sync_pick_lists(giver, receiver, giver_assets, receiver_assets):
     """Move traded pick OBJECTS between the clubs' draft_picks lists.
 
-    trade_engine.execute_trade re-points pick.current_team but leaves the
-    object in the giver's draft_picks list, so League.get_draft_order() --
-    which resolves the owner by list membership -- keeps reporting the old
-    club. That would put the wrong team on the clock after a draft-day
-    deal. This runs the objects through the existing Team.trade_pick /
-    Team.receive_pick API (additive; the engine itself is untouched).
+    trade_engine.execute_trade re-points pick.current_team, which is what
+    the draft order reads, but leaves the object in the giver's draft_picks
+    list, which is what each club's pick list shows.
     """
     from game_classes import DraftPick
     for team_from, team_to, assets in ((giver, receiver, giver_assets),
@@ -556,7 +553,7 @@ def _shop_veterans(seller, league, year, order, app, ai_manager):
     veterans = []
     for p in getattr(seller, 'roster', []) or []:
         try:
-            if p.age > 28 and _bofc_vet(p, team=seller) > 75:
+            if p.age >= 28 and _bofc_vet(p, team=seller) >= 75:
                 veterans.append(p)
         except Exception:
             continue

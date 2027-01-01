@@ -6,10 +6,14 @@ No widgets in here, so the day loop and both interfaces can ask.
 from datetime import date
 
 
+#: (month, day) the entry draft opens; it runs three days.
+DRAFT_OPENS = (6, 23)
+
+
 def is_draft_day(d=None):
-    """Rookie draft runs June 23-25."""
+    """Is this one of the draft's three days?"""
     d = d or date.today()
-    return d.month == 6 and 23 <= d.day <= 25
+    return 0 <= (d - date(d.year, *DRAFT_OPENS)).days <= 2
 
 
 def is_free_agency_day(d=None):

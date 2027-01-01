@@ -5,6 +5,7 @@
 
 import logging
 import random
+import uuid
 
 _log = logging.getLogger(__name__)
 from datetime import date, timedelta
@@ -430,7 +431,7 @@ class MediaSystem:
         
         # Create trade aftermath storyline
         storyline = MediaStoryline(
-            id=f"trade_{random.randint(1000, 9999)}",
+            id=f"trade_{uuid.uuid4().hex}",
             type=StorylineType.TRADE_RUMORS,
             title=f"Trade Aftermath: {trade_details.get('player_out', 'Player')} Deal",
             description=f"How will the trade impact both teams?",
@@ -462,9 +463,57 @@ class MediaSystem:
     
     def get_pending_media_events(self):
         """Get all pending media events for player interaction"""
-        # Return MediaEvent objects that haven't been completed
+        today = getattr(self.game_manager, "current_date", None)
+        for event in self.pending_events:
+            # Past the deadline the press moves on: the club's own people
+            # answered a routine request, a major one goes unanswered.
+            if not event.completed and today and event.deadline \
+                    and today > event.deadline:
+                event.completed = True
+                event.response = "club statement" if event.auto_handled \
+                    else "no comment"
+        del self.pending_events[:-50]
         return [event for event in self.pending_events if not event.completed]
     
+    def saved_state(self):
+        """Standing with the press and the open requests, as plain data."""
+        events = []
+        for event in self.pending_events:
+            if event.completed:
+                continue
+            row = dict(vars(event), journalist=getattr(
+                event.journalist, "name", None))
+            for key in ("date", "deadline"):
+                row[key] = str(row[key])[:10]
+            row["details"] = {k: str(v)[:10] if hasattr(v, "isoformat") else v
+                              for k, v in event.details.items()}
+            events.append(row)
+        return {"gm_reputation": self.gm_reputation,
+                "engagement_level": self.engagement_level.name,
+                "relationships": {j.name: j.relationship
+                                  for j in self.journalists},
+                "pending": events}
+
+    def restore_state(self, data):
+        """Take back what saved_state wrote; an older save has nothing."""
+        data = data or {}
+        self.gm_reputation = data.get("gm_reputation", 50)
+        level = getattr(MediaEngagementLevel,
+                        str(data.get("engagement_level", "")), None)
+        if level is not None:
+            self.set_engagement_level(level)
+        known = {}
+        for j in self.journalists:
+            j.relationship = (data.get("relationships") or {}).get(
+                j.name, j.relationship)
+            known[j.name] = j
+        self.pending_events = [
+            MediaEvent(**dict(
+                row, journalist=known.get(row.get("journalist")),
+                date=date.fromisoformat(row["date"]),
+                deadline=date.fromisoformat(row["deadline"])))
+            for row in data.get("pending") or []]
+
     def handle_media_response(self, event, response_choice):
         """Process player's response to media event"""
         if self.engagement_level == MediaEngagementLevel.DISABLED:
@@ -558,7 +607,7 @@ class MediaSystem:
             if young_players:
                 player = random.choice(young_players)
                 storyline = MediaStoryline(
-                    id=f"dev_{random.randint(1000, 9999)}",
+                    id=f"dev_{uuid.uuid4().hex}",
                     type=selected_type,
                     title=f"Rising Star: {player.full_name}",
                     description=f"How is young {player.full_name} adapting to the NHL?",
@@ -608,7 +657,7 @@ class MediaSystem:
         else:
             # Create interview opportunity
             event = MediaEvent(
-                id=f"trade_{random.randint(1000, 9999)}",
+                id=f"trade_{uuid.uuid4().hex}",
                 type='trade_interview',
                 date=self.game_manager.current_date,
                 deadline=self.game_manager.current_date + timedelta(days=2),
@@ -643,7 +692,7 @@ class MediaSystem:
         else:
             # Create interview opportunity
             event = MediaEvent(
-                id=f"signing_{random.randint(1000, 9999)}",
+                id=f"signing_{uuid.uuid4().hex}",
                 type='signing_interview',
                 date=self.game_manager.current_date,
                 deadline=self.game_manager.current_date + timedelta(days=1),

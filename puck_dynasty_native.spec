@@ -19,54 +19,18 @@ block_cipher = None
 _spec_dir = _os.path.dirname(_os.path.abspath(SPEC))
 
 # --- PD-29 BUILD stamp begin -------------------------------------------
-# Provenance: a release bundle must name the exact commit it was built
-# from. CI sets $GITHUB_SHA automatically (no workflow edit needed);
-# $PD_BUILD_COMMIT overrides for local release builds. The stamp is
-# written into the repo BUILD file before Analysis collects it as
-# datas, so the full zip, the installer payload and the launcher all
-# carry it (update payloads re-stamp the same SHA in
-# packaging/make_update_manifest.py). Fail loud, never silently ship
-# the "dev" placeholder from CI: a malformed SHA, or a GitHub Actions
-# run with no SHA at all, aborts the build. A plain local build with
-# no env keeps the placeholder and is visibly a dev build.
-import re as _re
-_build_sha = (_os.environ.get("PD_BUILD_COMMIT")
-              or _os.environ.get("GITHUB_SHA") or "").strip().lower()
-if _build_sha:
-    if not _re.fullmatch(r"[0-9a-f]{7,64}", _build_sha):
-        raise RuntimeError(
-            "PD-29: PD_BUILD_COMMIT/GITHUB_SHA is not a commit SHA: "
-            f"{_build_sha!r} -- refusing to stamp a bogus BUILD")
-    with open(_os.path.join(_spec_dir, "BUILD"), "w") as _f:
-        _f.write(_build_sha + "\n")
-    print(f"### PD-29 BUILD stamp: {_build_sha}")
-elif _os.environ.get("GITHUB_ACTIONS") == "true":
-    raise RuntimeError(
-        "PD-29: GitHub Actions build with no GITHUB_SHA -- refusing "
-        "to ship a release bundle stamped 'dev'")
+# The commit this bundle is made from (packaging/build_stamp.py).
+import runpy as _runpy
+_build_file = _runpy.run_path(
+    _os.path.join(_spec_dir, "packaging", "build_stamp.py"))[
+        "build_file"](_spec_dir)
 # --- PD-29 BUILD stamp end ---------------------------------------------
-# R18/S1-2: explicit engine allowlist.  This list is the exact closure of
-# the entry script (puck_dynasty_native) + native_ui over BOTH static
-# imports and literal dynamic imports (importlib.import_module("x") /
-# __import__("x")) -- dynamic targets such as popup_system (day-gate
-# pending items), playoff_system, fantasy_draft,
-# enhanced_practice_system, shortlist_system and windows were previously
-# absent from the bundle, so those features silently died in the exe.
-# Every module here imports cleanly with tkinter/customtkinter blocked
-# (guarded Tk imports + stub widget bases; the spec hard-excludes both
-# libraries).  The one excluded dynamic target is the legacy Tk "main"
-# module (guarded optional fallback only).  Regenerate with the r18
-# closure analyzer (tests/test_r18_bundle_hygiene.py asserts completeness
-# and bundle-simulation imports of every dynamic target).
-# 2026-12-30 v0.26.94 closure sync: exploit_rulings_pd21,
-# form_rating entered the closure (PD-21 rulings, PD-14/15 form).
-# 2026-12-29 closure sync: generation_diversity, host_rulings,
-# position_utils, native_ui.app_icon, native_ui.update_dialog,
-# native_ui.updater, native_ui.screens.availability_rows,
-# native_ui.screens.lineup_source, native_ui.screens.spice
-# entered the closure (updater/icon, host rulings, shared
-# position/lineup/availability helpers, screen spice) without
-# an allowlist update; r18 + struct3/4/5/6 laneD guards red.
+# R18/S1-2: every engine module the game can import, static or by a literal
+# importlib/__import__ name, kept in alphabetical order. The modules import
+# cleanly without tkinter, which is left out of the bundle. The old Tk "main"
+# module is the one dynamic target left out on purpose.
+# tests/test_r18_bundle_hygiene.py compares this list with the code; it says
+# what to add when one is missing.
 _ENGINE_ALLOWLIST = [
     "accolades",
     "adaptive_personalities",
@@ -89,45 +53,26 @@ _ENGINE_ALLOWLIST = [
     "async_mp_league",
     "async_trade_assets",
     "attribute_composites",
+    "auto_lineup",
     "auto_resolve",
     "automated_season_flow",
     "awards_ceremony",
     "awards_race",
     "branding",
+    "bulk_event_model",
     "buyout_math",
     "buyout_window",
     "cap_ecosystem",
     "captaincy_change",
     "captaincy_growth",
     "category_overall",
-    "clutch",
     "club_finances",
-    "scout_synthesis",
-    "tactical_report",
-    "workflow_inbox",
-    # Item 10 (2026-12-29): closure modules Items 1-9 + earlier work
-    # added without updating this allowlist (r18 was failing); plus
-    # game_manager_mp, the Item 10 GameManager extract.
-    "auto_lineup",
-    "bulk_event_model",
-    "coach_role_requests",
-    "decision_journal",
-    "development_authority",
-    "draft_engine",
-    "game_manager_mp",
-    "game_manager_captaincy",  # 2026-12-31 captaincy extract
-    "game_manager_inbox",  # PD-30 2026-12-31 inbox/presser extract
-    "gm_difficulty",
-    "event_days",
-    "native_ui.screens.club_finances_tab",
-    "native_ui.screens.decision_journal",
-    "native_ui.screens.universe_packs",
-    "staff_market",
-    "universe_packs",
+    "clutch",
     "coach_checkins",
     "coach_meeting_window",
     "coach_practice",
     "coach_records",
+    "coach_role_requests",
     "coach_season_meeting",
     "commentary_micro_events",
     "commissioner_era",
@@ -143,9 +88,12 @@ _ENGINE_ALLOWLIST = [
     "database_generator",
     "database_manager",
     "day_sim_loading",
+    "decision_journal",
     "definitions_ledger",
     "deployment_policy",
+    "development_authority",
     "draft_day_trades",
+    "draft_engine",
     "draft_generator",
     "draft_lottery",
     "draft_night",
@@ -157,22 +105,23 @@ _ENGINE_ALLOWLIST = [
     "engine_contract",
     "enhanced_practice_system",
     "euro_free_agents",
+    "event_days",
     "expansion_live",
+    "exploit_rulings_pd21",
     "fan_narratives",
     "fan_sentiment",
-    "exploit_rulings_pd21",
     "fantasy_draft",
-    # PD-30 tranche 2 (2026-12-31): Tk FantasyDraftView split out of
-    # fantasy_draft into fantasy_draft_view (verbatim); it stays in
-    # the closure via fantasy_draft's lazy re-export, same shipped
-    # code as before the split. Quarantine = drop re-export + this.
     "fantasy_draft_view",
     "fog_integrity",
     "form_rating",
     "franchise_records_seed",
     "game_classes",
     "game_manager",
+    "game_manager_captaincy",
+    "game_manager_inbox",
+    "game_manager_mp",
     "generation_diversity",
+    "gm_difficulty",
     "goalie_personality",
     "goalie_pull",
     "grade_ladder",
@@ -207,23 +156,20 @@ _ENGINE_ALLOWLIST = [
     "momentum",
     "mp_routes",
     "multiplayer",
+    "multiplayer.acting_host",
     "multiplayer.async_bridge",
+    "multiplayer.fog_redact",
     "multiplayer.net_client",
     "multiplayer.net_host",
     "multiplayer.protocol",
     "multiplayer.snapshot",
+    "multiplayer.spectator",
     "name_safety",
     "narrative_incidents",
     "narrative_ledger",
     "native_ui",
     "native_ui.app_icon",
-    # PD-30 bundle verify: crash_dialog / onboarding_overlay /
-    # user_errors are deferred-imported by the entry script /
-    # main_window but were missing from the allowlist -- r18 red
-    # on the base tree; frozen builds would lose those paths.
     "native_ui.crash_dialog",
-    "native_ui.onboarding_overlay",
-    "native_ui.user_errors",
     "native_ui.degraded",
     "native_ui.depth_registration",
     "native_ui.dialogs",
@@ -235,10 +181,13 @@ _ENGINE_ALLOWLIST = [
     "native_ui.dialogs.sim_progress",
     "native_ui.hub_theme",
     "native_ui.hub_widgets_data",
+    "native_ui.launcher_app",
+    "native_ui.launcher_content",
+    "native_ui.launcher_core",
     "native_ui.main_window",
+    "native_ui.onboarding_overlay",
     "native_ui.palette",
     "native_ui.safe",
-    "native_ui.sim_to_date",
     "native_ui.screens",
     "native_ui.screens.ahl",
     "native_ui.screens.almanac",
@@ -250,11 +199,13 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.calendar",
     "native_ui.screens.camp",
     "native_ui.screens.captains",
+    "native_ui.screens.club_finances_tab",
     "native_ui.screens.coach_checkin",
     "native_ui.screens.compare",
     "native_ui.screens.contract_negotiation",
     "native_ui.screens.contracts",
     "native_ui.screens.deadline",
+    "native_ui.screens.decision_journal",
     "native_ui.screens.depth_common",
     "native_ui.screens.development",
     "native_ui.screens.draft",
@@ -271,9 +222,11 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.history",
     "native_ui.screens.inbox",
     "native_ui.screens.jersey_numbers",
+    "native_ui.screens.launcher",
     "native_ui.screens.lines",
     "native_ui.screens.lineup_source",
     "native_ui.screens.lottery",
+    "native_ui.screens.main_menu",
     "native_ui.screens.manager",
     "native_ui.screens.media_center",
     "native_ui.screens.morale",
@@ -290,16 +243,10 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.records",
     "native_ui.screens.replay",
     "native_ui.screens.roster",
-    "native_ui.screens.main_menu",
-    "native_ui.screens.launcher",
-    "native_ui.launcher_content",
-    "native_ui.launcher_core",
-    "native_ui.launcher_app",
     "native_ui.screens.save",
     "native_ui.screens.schedule",
-    "native_ui.screens.scouting",
     "native_ui.screens.scout_synthesis_tab",
-    "native_ui.screens.tactical_report_tab",
+    "native_ui.screens.scouting",
     "native_ui.screens.season_flow",
     "native_ui.screens.season_goals",
     "native_ui.screens.season_meeting",
@@ -322,20 +269,24 @@ _ENGINE_ALLOWLIST = [
     "native_ui.screens.systems_deployment",
     "native_ui.screens.systems_discipline",
     "native_ui.screens.systems_rivalry",
+    "native_ui.screens.tactical_report_tab",
     "native_ui.screens.tactics",
     "native_ui.screens.team",
     "native_ui.screens.team_analytics",
     "native_ui.screens.trade_block",
     "native_ui.screens.trades",
+    "native_ui.screens.universe_packs",
     "native_ui.screens.waivers",
     "native_ui.screens.watch",
+    "native_ui.sim_to_date",
     "native_ui.sound_hooks",
     "native_ui.team_colors",
     "native_ui.theme",
     "native_ui.update_dialog",
     "native_ui.updater",
-    "native_ui.watch_ledger",
+    "native_ui.user_errors",
     "native_ui.utils",
+    "native_ui.watch_ledger",
     "native_ui.widgets",
     "native_ui.widgets.attribute_bar",
     "native_ui.widgets.context_menu",
@@ -378,7 +329,7 @@ _ENGINE_ALLOWLIST = [
     "progress_window",
     "prospect_accolades",
     "prospect_development",
-    "prospect_world",  # v102 lane E prospect pyramid (2026-12-31)
+    "prospect_world",
     "quick_sim",
     "real_cap_data",
     "real_ntc_data",
@@ -389,11 +340,6 @@ _ENGINE_ALLOWLIST = [
     "roster_limits",
     "salary_cap_system",
     "save_load_system",
-    # Cleanup tranche 3 (2026-12-31): Tk SaveLoadView/SaveLoadWindow
-    # split out of save_load_system into save_load_view (verbatim);
-    # it stays in the closure via save_load_system's lazy re-export,
-    # same shipped code as before the split. Quarantine = drop
-    # re-export + this entry.
     "save_load_view",
     "save_realism",
     "save_references",
@@ -401,6 +347,7 @@ _ENGINE_ALLOWLIST = [
     "scenario_composites",
     "scoring_balance",
     "scout_perception",
+    "scout_synthesis",
     "scout_tiering",
     "scouting",
     "scouting_profiles",
@@ -408,6 +355,7 @@ _ENGINE_ALLOWLIST = [
     "season_goals",
     "season_intensity",
     "season_review",
+    "selftest",
     "settings_store",
     "shift_engine",
     "shortlist_system",
@@ -417,18 +365,21 @@ _ENGINE_ALLOWLIST = [
     "simulation",
     "six_on_five",
     "spatial_hockey_engine",
+    "staff_market",
     "staff_morale",
     "staff_poaching",
     "staff_renewals",
     "star_development",
     "stars",
     "story_arcs",
+    "tactical_report",
     "tactics",
     "team_clutch",
     "team_draft_boards",
     "team_fatigue",
     "team_identity_system",
     "telemetry",
+    "tk_compat",
     "trade_brain",
     "trade_deadline_manager",
     "trade_engine",
@@ -440,12 +391,13 @@ _ENGINE_ALLOWLIST = [
     "transaction_windows",
     "ufa_consideration",
     "ui_scale",
-    "selftest",
     "ui_theme_system",
+    "universe_packs",
     "user_paths",
     "visualizer_engine",
     "waiver_logic",
     "waiver_system",
+    "workflow_inbox",
     "world_event_scheduler",
 ]
 _first_party = _ENGINE_ALLOWLIST
@@ -483,21 +435,15 @@ a = Analysis(
     # dropped in v0.26.29).
     pathex=[_spec_dir],
     binaries=[],
-    # Datas trimmed 2026-12-25 (perf/data/onboarding lane): icons/ and
-    # the Tk-era banners/logo/background (~23MB) have no native-UI
-    # reader; only portraits + theme are loaded at runtime. VERSION +
-    # player docs added so packaged crash reports carry the real
-    # version and testers actually receive the quickstart.
+    # Only what the game reads: portraits, logo and icon, VERSION and BUILD
+    # for crash reports, and the documents a player gets.
     datas=[
-        ('PUCKDYNASTYRINKCOMPLETE.png', '.'),
-        ('hockey_rink.png', '.'),
-        ('assets/portraits', 'assets/portraits'),
         ('assets/web_portraits', 'assets/web_portraits'),
         ('assets/puck_dynasty_theme.json', 'assets'),
         ('puck_dynasty_icon.ico', '.'),
         ('PUCK DYNASTY LOGO.png', '.'),
         ('VERSION', '.'),
-        ('BUILD', '.'),
+        (_build_file, '.'),
         ('QUICKSTART.md', '.'),
         ('CRASH_REPORTING.md', '.'),
         # Tester packet docs: a packaged build must carry the same
@@ -611,7 +557,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -627,7 +573,7 @@ coll = COLLECT(
     a.zipfiles,
     a.datas,
     strip=False,
-    upx=True,
+    upx=False,
     upx_exclude=[],
     name='PuckDynasty',
 )

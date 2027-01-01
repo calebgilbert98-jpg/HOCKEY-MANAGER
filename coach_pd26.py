@@ -1,6 +1,7 @@
+# Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 """PD-26 coach mode -- PREP prototype (2026-12-30). NOT wired into the game.
 
-Caleb's design (see ~/workspace/puck-pd26-coach-audit.md):
+Caleb's design:
   * Watched games must change outcomes or coaching decisions mean nothing.
   * Three modes: bulk / watch / coach. Spatial authoritative for watch+coach.
   * Coach = live inputs (lines, matchups, timeout, pull goalie, tactics,
@@ -46,6 +47,7 @@ import hashlib
 import json
 import math
 import random
+import secrets
 import statistics as st
 import time
 from dataclasses import dataclass, field, replace
@@ -517,25 +519,31 @@ class PregameLock:
     league_live_coaching: str
     orders: tuple = ()              # tuple of StandingOrder.canonical dicts
     commitment: str = ""
+    # Random, kept back until the reveal: without it a short host seed can
+    # be found before the game by trying every seed against the hash.
+    salt: str = field(default="", repr=False)
 
     @classmethod
     def lock(cls, fixture_id, mode, orders=(),
-             league_live_coaching="live", host_seed=None):
+             league_live_coaching="live", host_seed=None, salt=None):
         ok, reason = mode_allowed(mode, league_live_coaching)
         if not ok:
             raise ValueError(reason)
         if host_seed is None:
             raise ValueError("host_seed_required")
+        salt = secrets.token_hex(16) if salt is None else str(salt)
         canon_orders = tuple(o.canonical() if hasattr(o, "canonical") else o
                              for o in orders)
         payload = {"fixture_id": fixture_id, "mode": mode,
                    "league_live_coaching": league_live_coaching,
-                   "orders": list(canon_orders), "host_seed": str(host_seed)}
+                   "orders": list(canon_orders), "host_seed": str(host_seed),
+                   "salt": salt}
         commitment = hashlib.sha256(
             _canonical_json(payload).encode()).hexdigest()
         return cls(fixture_id=fixture_id, mode=mode,
                    league_live_coaching=league_live_coaching,
-                   orders=canon_orders, commitment=commitment)
+                   orders=canon_orders, commitment=commitment,
+                   salt=salt)
 
     def game_seed(self, host_seed):
         """Per-game seed the host sims with. Deterministic from the
@@ -543,10 +551,13 @@ class PregameLock:
         blob = "pd26:%s:%s" % (host_seed, self.fixture_id)
         return int(hashlib.sha256(blob.encode()).hexdigest()[:15], 16)
 
-    def verify_reveal(self, host_seed):
+    def verify_reveal(self, host_seed, salt=None):
+        """True when the revealed seed and salt are the ones locked in.
+        The host holds the salt already; a client passes the one it got."""
         payload = {"fixture_id": self.fixture_id, "mode": self.mode,
                    "league_live_coaching": self.league_live_coaching,
-                   "orders": list(self.orders), "host_seed": str(host_seed)}
+                   "orders": list(self.orders), "host_seed": str(host_seed),
+                   "salt": self.salt if salt is None else str(salt)}
         return hashlib.sha256(
             _canonical_json(payload).encode()).hexdigest() == self.commitment
 

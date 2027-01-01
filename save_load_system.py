@@ -1483,6 +1483,8 @@ class GameSaveManager(SaveReferencesMixin):
                 # save/load wiped narrative state. Now serialized; old saves
                 # default to empty list.
                 'media_storylines': self._serialize_media_storylines(),
+                'media_state': self._media_state(),
+                'daily_news_state': self._daily_news_state(),
                 # What the day loop already did this season: a reload used
                 # to run the season's end and the renewals a second time.
                 'day_loop_marks': getattr(
@@ -1532,6 +1534,7 @@ class GameSaveManager(SaveReferencesMixin):
 
                 # Active training programs (Development Center)
                 'training_programs': getattr(self.game_manager, 'training_programs', {}),
+                'practice_histories': self._practice_histories(),
                 
                 # Trade and contract data
                 'trade_history': getattr(self.game_manager, 'trade_history', []),
@@ -1908,6 +1911,8 @@ class GameSaveManager(SaveReferencesMixin):
             # Names this career's autosave and Continue files, so two
             # careers never overwrite each other.
             'career_id': self._career_id(league),
+            'shortlist_key': getattr(league, 'shortlist_key', None),
+            'draft_shortlist': list(getattr(league, 'draft_shortlist', None) or []),
             # Expired staff waiting for the re-sign or let-go decision.
             'staff_renewal_offers': [
                 [getattr(o.get('team'), 'team_name', ''),
@@ -2068,6 +2073,7 @@ class GameSaveManager(SaveReferencesMixin):
             'ahl_schedule': [list(g) for g in
                              (getattr(league, 'ahl_schedule', None) or [])],
             'ahl_schedule_season': getattr(league, 'ahl_schedule_season', None),
+            'ahl_schedule_clubs': list(getattr(league, 'ahl_schedule_clubs', None) or []),
             'ahl_schedule_label': getattr(league, 'ahl_schedule_label', None),
             'ahl_standings': {str(k): dict(v) for k, v in
                               (getattr(league, 'ahl_standings', None)
@@ -2327,6 +2333,7 @@ class GameSaveManager(SaveReferencesMixin):
                 # data; missing key = old save -> empty ledger.
                 'lc_auditions': {k: dict(v) for k, v in
                                  (getattr(team, '_lc_auditions', None) or {}).items()},
+                'lc_experiments': [dict(e) for e in getattr(team, '_lc_experiments', None) or ()],
                 # Quarterly coach check-ins: the pending flag (+ transient
                 # UI context). History lives on the mandate dict above.
                 'checkin_pending': bool(getattr(team, 'checkin_pending', False)),
@@ -2902,6 +2909,27 @@ class GameSaveManager(SaveReferencesMixin):
             print(f"Error getting settings: {e}")
             return {}
     
+    def _media_system(self):
+        gm = self.game_manager
+        return getattr(gm, 'media_system', None) or getattr(
+            getattr(gm, 'app', None), 'media_system', None)
+
+    def _daily_news_state(self):
+        return __import__("daily_news").saved_state(self.game_manager)
+
+    def _media_state(self):
+        media = self._media_system()
+        return media.saved_state() if hasattr(media, 'saved_state') else {}
+
+    def _practice_histories(self):
+        """Practice work so far; the sessions themselves for your own club."""
+        import sys
+        practice = sys.modules.get('enhanced_practice_system')
+        if practice is None:
+            return {}
+        return practice.saved_histories(
+            getattr(self.game_manager, 'user_team', None))
+
     def _advance_in_progress_elsewhere(self) -> bool:
         """True when a day-advance worker owns the live state.
 
@@ -3358,6 +3386,8 @@ class GameSaveManager(SaveReferencesMixin):
                     print(f"waiver wire rehydration skipped (non-fatal): {_wle}")
 
                 # Update UI if available
+                import parity_engine
+                parity_engine.restore(self.game_manager.league.teams)
                 if hasattr(self.game_manager, 'update_all_views'):
                     self.game_manager.update_all_views()
 
@@ -3751,6 +3781,15 @@ class GameSaveManager(SaveReferencesMixin):
                 logger.exception(
                     "training program registry restore failed")
 
+            import enhanced_practice_system as _eps_h
+            _eps_h.load_histories(save_data.get('practice_histories'))
+            import daily_news
+            daily_news.restore_state(
+                self.game_manager, save_data.get('daily_news_state'))
+            media = self._media_system()
+            if hasattr(media, 'restore_state'):
+                media.restore_state(save_data.get('media_state'))
+
             # Restore FM-style career state
             if 'career_data' in save_data:
                 try:
@@ -4048,6 +4087,8 @@ class GameSaveManager(SaveReferencesMixin):
             # Old saves have no id: clear the previous career's, and the
             # first use makes a new one.
             league.career_id = str(league_data.get('career_id') or '')
+            league.shortlist_key = league_data.get('shortlist_key')
+            league.draft_shortlist = list(league_data.get('draft_shortlist') or [])
             # BUG-018: re-anchor the draft-pick value/expiry clock to the
             # save's upcoming draft (season_year+1 -- the save's season
             # draft was already held). The anchor is process-global, set
@@ -4306,6 +4347,7 @@ class GameSaveManager(SaveReferencesMixin):
                 league.ahl_schedule = []
             league.ahl_schedule_season = league_data.get(
                 'ahl_schedule_season', None)
+            league.ahl_schedule_clubs = list(league_data.get('ahl_schedule_clubs') or [])
             league.ahl_schedule_label = league_data.get(
                 'ahl_schedule_label', None)
             try:
@@ -5090,6 +5132,8 @@ class GameSaveManager(SaveReferencesMixin):
                     (team_data.get('lc_auditions', None) or {}).items()}
             except Exception:
                 team._lc_auditions = {}
+            team._lc_experiments = [dict(e) for e in team_data.get('lc_experiments') or ()
+                                    if isinstance(e, dict)]
             # Annual staff payroll budget. Absent in old saves -> market-tier
             # default so existing leagues get the rule without a wipe.
             try:

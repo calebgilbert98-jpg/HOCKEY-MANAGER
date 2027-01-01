@@ -247,9 +247,9 @@ def enforce_long_run_bounds(league):
     Monthly soft trim (every ~30 calls), immediate trim on hard-cap
     breach (soak: 35-42/team in Nov, 45 in Sep camp, Tampa 65 in
     playtest), and FA-pool cap (rollover prune runs before the July
-    expiry flood: FA census 1,589-1,697 vs 1,200 cap). Called from
-    simulate_ahl_day (Oct-Apr window) AND daily maintenance
-    year-round -- Sep camp inflow previously had no enforcement.
+    expiry flood: FA census 1,589-1,697 vs 1,200 cap). Called once
+    from daily maintenance year-round, and again after the AI clubs'
+    own demotions.
     """
     try:
         teams = getattr(league, "teams", None) or []
@@ -323,7 +323,6 @@ def simulate_ahl_day(league, only_unscheduled=False):
         teams = getattr(league, "teams", None) or []
     except Exception:
         return
-    enforce_long_run_bounds(league)
     scheduled_ids = set()
     if only_unscheduled:
         try:

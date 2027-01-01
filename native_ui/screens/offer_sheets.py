@@ -27,6 +27,7 @@ from .base import BaseScreen, clear_layout, team_accent
 from .spice import (identity_header, severity_pill, spice_empty,
                     timeline_panel)
 from native_ui.safe import safe_call
+from roster_limits import ACTIVE_ROSTER_MAX, active_roster_count
 from native_ui.dialogs import modal
 
 
@@ -210,7 +211,8 @@ def _preview(game, player, aav, years):
         out["error"] = "Offer-sheet engine unavailable."
         return out
     try:
-        label, picks = rfa.offer_sheet_compensation(aav)
+        label, picks = rfa.offer_sheet_compensation(
+            aav, rfa._cap_of(league), years=years)
     except Exception:
         label, picks = "?", []
     year = int(safe_call(lambda: getattr(league, "season_year", 2026),
@@ -223,10 +225,9 @@ def _preview(game, player, aav, years):
     checks.append({"ok": space >= aav,
                    "text": f"Cap space {_fmt_money(space)} vs "
                            f"{_fmt_money(aav)}/yr"})
-    n_roster = safe_call(lambda: len(list(getattr(user, "roster", None) or [])),
-                     0, context='offer_sheets/_preview')
-    checks.append({"ok": n_roster < 23,
-                   "text": f"Roster {n_roster}/23"})
+    n_roster = safe_call(lambda: active_roster_count(user), 0, context='offer_sheets/_preview')
+    checks.append({"ok": n_roster < ACTIVE_ROSTER_MAX,
+                   "text": f"Roster {n_roster}/{ACTIVE_ROSTER_MAX}"})
     if missing:
         checks.append({"ok": False,
                        "text": "Missing own picks — sheet can't be signed"})
@@ -291,7 +292,8 @@ def _present(game, player, aav, years):
         return True, f"Offer sheet for {pname} sent to the host."
     # 2. Compensation + own picks.
     try:
-        label, picks = rfa.offer_sheet_compensation(aav)
+        label, picks = rfa.offer_sheet_compensation(
+            aav, rfa._cap_of(league), years=years)
     except Exception as e:
         return False, f"Could not price compensation: {e}"
     year = int(safe_call(lambda: getattr(league, "season_year", 2026),
@@ -306,10 +308,9 @@ def _present(game, player, aav, years):
     if space < aav:
         return False, (f"Not enough cap space: {_fmt_money(space)} "
                        f"available vs {_fmt_money(aav)}/yr.")
-    n_roster = safe_call(lambda: len(list(getattr(user, "roster", None) or [])),
-                     0, context='offer_sheets/_present')
-    if n_roster >= 23:
-        return False, "Your NHL roster is full (23/23)."
+    n_roster = safe_call(lambda: active_roster_count(user), 0, context='offer_sheets/_present')
+    if n_roster >= ACTIVE_ROSTER_MAX:
+        return False, "Your NHL roster is full."
     # 4. The player must agree to sign (real engine).
     try:
         import player_decision as _pd
@@ -318,7 +319,7 @@ def _present(game, player, aav, years):
             if _pid(p) == _pid(player):
                 original_team = t
                 break
-        rng = safe_call(lambda: getattr(game, "_rng", None), context='offer_sheets/_present')
+        rng = None
         willing, _appeal, reasons = _pd.player_accepts_offer_sheet(
             player, user, aav, years, original_team,
             league=league, app=game, rng=rng)
@@ -350,7 +351,7 @@ def _present(game, player, aav, years):
             return True, msg
         res = rfa.execute_offer_sheet(
             league, user, original_team, player, aav, years,
-            app=game, rng=safe_call(lambda: getattr(game, "_rng", None), context='offer_sheets/_present'))
+            app=game)
         if isinstance(res, dict) and not res.get("ok"):
             return False, (f"The sheet failed: "
                            f"{res.get('reason', 'unknown')}.")
@@ -427,7 +428,7 @@ class OfferSheetsScreen(BaseScreen):
     title = "Offer Sheets"
 
     _AAV_MIN = 1.0
-    _AAV_MAX = 12.0
+    _AAV_MAX = 12.0    # until the cap is known; see _fit_slider
 
     def _build_body(self):
         self._selected = None  # (player, team, market)
@@ -609,8 +610,8 @@ class OfferSheetsScreen(BaseScreen):
                         "gold" if n_targets else "neutral"),
                        (f"Cap space {_fmt_money(space)}",
                         "good" if space > 0 else "bad"),
-                       (f"Roster {n_roster}/23",
-                        "warn" if n_roster >= 23 else "info")]))
+                       (f"Roster {n_roster}/{ACTIVE_ROSTER_MAX}",
+                        "warn" if n_roster >= ACTIVE_ROSTER_MAX else "info")]))
         except Exception as e:
             print(f"[offer_sheets] timeline failed: {e}")
 
@@ -678,7 +679,7 @@ class OfferSheetsScreen(BaseScreen):
             lambda: len(list(getattr(user, "roster", None) or [])), 0,
             context="offer_sheets/_refresh_guide")
         lines.append(f"Your cap space: {_fmt_money(space)} · "
-                     f"Roster: {n_roster}/23")
+                     f"Roster: {n_roster}/{ACTIVE_ROSTER_MAX}")
         picks = _own_picks_text(self.game, user)
         if picks:
             lines.append(picks)
@@ -790,10 +791,19 @@ class OfferSheetsScreen(BaseScreen):
             f"{_tier_label(_player_ovr(player), player)}\n"
             f"Rights held by: {tname}\n"
             f"Engine's market read: {_fmt_money(market)}/yr")
+        self._fit_slider()
         # Start the AAV at his market read (desktop behavior).
         aav = max(self._AAV_MIN, min(self._AAV_MAX, market / 1_000_000))
         self._aav_slider.setValue(int(round(aav * 10)))
         self._schedule_preview()
+
+    def _fit_slider(self):
+        """No contract may pay more than a fifth of the cap."""
+        cap = _cap_total(_user_team(self.game))
+        if cap > 0:
+            self._AAV_MAX = int(cap * 0.20 / 100_000) / 10.0
+            self._aav_slider.setRange(int(self._AAV_MIN * 10),
+                                      int(self._AAV_MAX * 10))
 
     # -- terms -----------------------------------------------------------
 
@@ -822,6 +832,9 @@ class OfferSheetsScreen(BaseScreen):
         if not pv.get("ok"):
             self._comp_lbl.setText(pv.get("error")
                                    or "Preview unavailable.")
+            self._checks_lbl.setText("")
+            clear_layout(self._checks_lay)
+            self._interest_lbl.setText("")
             return
         comp = pv.get("compensation") or {}
         lines = [f"{'✅' if l['ok'] else '❌'} {l['text']}"

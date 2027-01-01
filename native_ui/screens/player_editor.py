@@ -136,7 +136,11 @@ class PlayerEditorScreen(BaseScreen):
         if not folder:
             return
         from csv_roster_importer import write_templates
-        teams, players = write_templates(folder)
+        try:
+            teams, players = write_templates(folder)
+        except OSError as e:
+            self.csv_report.setPlainText(f"Could not write there: {e}")
+            return
         self.teams_path.setText(teams)
         self.players_path.setText(players)
         self.csv_report.setPlainText(
@@ -149,7 +153,11 @@ class PlayerEditorScreen(BaseScreen):
         if not folder:
             return
         from csv_roster_importer import write_playable_template
-        teams, players = write_playable_template(folder)
+        try:
+            teams, players = write_playable_template(folder)
+        except OSError as e:
+            self.csv_report.setPlainText(f"Could not write there: {e}")
+            return
         self.teams_path.setText(teams)
         self.players_path.setText(players)
         self.csv_report.setPlainText(

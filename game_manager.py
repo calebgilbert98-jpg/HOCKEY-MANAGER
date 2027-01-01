@@ -340,6 +340,7 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
             del get_deadline_manager._instance
         import enhanced_practice_system
         enhanced_practice_system.ACTIVE_TRAINING_PROGRAMS.clear()
+        enhanced_practice_system._SHARED_PLAYER_HISTORIES.clear()
 
     #: Once-per-season (or per-month) marks the save must carry.
     DAY_LOOP_MARKS = ("_season_end_handled_year", "_renewals_resolved_year",
@@ -1304,6 +1305,8 @@ NHL League Office""",
         print("Setting up a new game with comprehensive player database...")
         self.reset_career_caches()
         self.league.career_id = ""  # a new career gets its own save names
+        import uuid
+        self.league.shortlist_key = f"new-{uuid.uuid4().hex[:12]}"
         
         # Initialize the comprehensive database system
         if initialize_game_database is None:
@@ -2415,7 +2418,8 @@ NHL League Office""",
                 if not _gc_ir.is_human_managed(team):
                     import ir_system as _irs
                     _ir_done = _irs.ai_manage_ir(
-                        team, getattr(self, 'current_date', None))
+                        team, getattr(self, 'current_date', None),
+                        self)
                     try:
                         self._report_ltir_stuck(
                             team, (_ir_done or {}).get("ltir_still_parked"))
@@ -2442,7 +2446,8 @@ NHL League Office""",
                         continue
                     import ir_system as _irs2
                     _ir_done2 = _irs2.ai_manage_ir(
-                        team, getattr(self, 'current_date', None))
+                        team, getattr(self, 'current_date', None),
+                        self)
                     try:
                         self._report_ltir_stuck(
                             team, (_ir_done2 or {}).get("ltir_still_parked"))
@@ -6115,6 +6120,10 @@ NHL League Office""",
                 print(f"Offseason programs tick failed (non-fatal): {_e}")
             from gm_difficulty import hold_morale_level
             hold_morale_level(getattr(self, "league", None))
+            from deployment_policy import review_featured
+            for _club in getattr(getattr(self, "league", None),
+                                 "teams", None) or ():
+                review_featured(_club)
             try:
                 import season_goals as _sg_tick
                 _sg_tick.daily_season_goals_tick(getattr(self, "league", None), self.current_date, app=self)
@@ -7737,7 +7746,7 @@ NHL League Office""",
                 if bool(getattr(_p, "is_injured", False)):
                     continue
                 ok, msg = _irs.auto_activate_healed_ltir(
-                    team, _p, current_date)
+                    team, _p, current_date, self)
                 msgs.append(msg)
                 if ok and _irs.ir_status_of(_p) == "None":
                     progressed = True
@@ -12217,7 +12226,8 @@ NHL League Office""",
             # Only store if we got actual winners (not empty)
             if awards and any((v or {}).get("name") for v in awards.values() if isinstance(v, dict)):
                 self.league.season_awards_history[season_key] = {
-                    k: {"name": (v or {}).get("name"), "team": (v or {}).get("team")}
+                    k: {"name": (v or {}).get("name"), "team": (v or {}).get("team"),
+                        "stats": (v or {}).get("stats", "")}
                     for k, v in awards.items() if isinstance(v, dict)
                 }
         except Exception:
@@ -12494,6 +12504,7 @@ NHL League Office""",
             "fire_staff": self._mp_fire_staff,
             "assign_scout": self._mp_assign_scout,
             "set_jersey": self._mp_set_jersey,
+            "set_weekly_practice": self._mp_set_weekly_practice,
             "set_practice": self._mp_set_practice,
             "start_practice_plan": self._mp_start_practice_plan,
             "offer_sheet": self._mp_offer_sheet,
@@ -12625,7 +12636,7 @@ NHL League Office""",
                       "send_to_minors", "call_up", "claim_waivers",
                       "buyout_player", "extend_contract", "hire_staff",
                       "fire_staff", "assign_scout", "set_practice",
-                      "set_jersey",
+                      "set_jersey", "set_weekly_practice",
                       "team_talk", "press_conference", "draft_pick",
                       # Adversarial sweep 2026-10-05: these were in
                       # SUPPORTED_ACTIONS with working handlers + UI
@@ -13656,17 +13667,6 @@ NHL League Office""",
             try:
                 from draft_stories import assign_prospect_storylines, deliver_prospect_stories
                 storylines = assign_prospect_storylines(self.league.draft_prospects)
-                # Store on league for draft-day drama (projected ranks)
-                self.league.prospect_storylines = storylines
-                # Projected rank = index in the public consensus order
-                # (draft_ranking), not current overall -- the projection is
-                # about where the prospect is expected to GO.
-                ranked = sorted(self.league.draft_prospects,
-                                key=lambda p: getattr(p, 'draft_ranking', 0),
-                                reverse=True)
-                self.league.prospect_projected_rank = {
-                    id(p): i + 1 for i, p in enumerate(ranked)
-                }
                 deliver_prospect_stories(self, storylines)
             except Exception as _dse:
                 print(f"Draft storylines failed (non-fatal): {_dse}")
@@ -14869,8 +14869,13 @@ NHL League Office""",
         # Runs before end_of_season() wipes per-season stats.
         try:
             season_label = f"{year}-{str(year + 1)[-2:]}"
+            _nhl_names = [
+                t.team_name for t in self.league.teams
+                if getattr(t, "league_name", "National Hockey League")
+                == "National Hockey League"]
             for team in self.league.teams:
-                hist.franchise_records.update_from_season(team, season_label)
+                hist.franchise_records.update_from_season(
+                    team, season_label, _nhl_names)
                 try:
                     _streak = int(getattr(team, "longest_win_streak", 0) or 0)
                     if _streak >= 3:
@@ -15921,7 +15926,7 @@ NHL League Office""",
                                       apply_cap_fix_moves)
             moves, err = auto_fix_salary_cap(team, over_amount)
             applied, skipped = apply_cap_fix_moves(
-                team, moves, getattr(self, 'current_date', None))
+                team, moves, getattr(self, 'current_date', None), self)
             _applied_relief = sum(float(ch) for _p, _k, ch in applied)
             _names = ", ".join(
                 f"{getattr(p, 'full_name', '?')} ({kind})"
@@ -16311,11 +16316,6 @@ NHL League Office""",
             if _stash is None:
                 _stash = self._lightweight_stats_by_game = {}
             _stash[(home_team.team_name, away_team.team_name)] = _pp
-            _mst = getattr(self, "_bulk_matchups_by_game", None)
-            if _mst is None:
-                _mst = self._bulk_matchups_by_game = {}
-            _mst[(home_team.team_name, away_team.team_name)] = \
-                list(result.get("matchups") or [])
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
         return _pp
@@ -16387,6 +16387,34 @@ NHL League Office""",
             record_performance(line["player"], 0, 0, team=team,
                                saves=line["saves"],
                                shots_against=line["shots_against"])
+
+    def _apply_bulk_injuries(self, result):
+        """Hit-event injuries via the shared injury tables."""
+        import random as _random
+        try:
+            import injury_data as _inj
+            for _side, _victim, _hitter in (
+                    result["injuries"] if _inj.injuries_on() else ()):
+                if getattr(_victim, "is_injured", False):
+                    continue
+                _games, _type, _conc = _inj.hit_injury_spec(
+                    _random.randint(1, 4),
+                    {"dirty": False, "big": True}, victim=_victim)
+                _inj.apply_injury(
+                    _victim,
+                    {"games": _games, "type": _type,
+                     "concussion": _conc},
+                    team=_side.team)
+                if hasattr(self, "notable_events"):
+                    self.notable_events.append({
+                        "time": 3600, "period": 3,
+                        "team": _side.name, "player": _victim,
+                        "event": "Injury",
+                        "details": f"{_type} ({_games} games)"})
+                    if len(self.notable_events) > 200:
+                        del self.notable_events[:-200]
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
 
     def _apply_bulk_event_result(self, result, home_team, away_team,
                                  preseason=False):
@@ -16543,31 +16571,7 @@ NHL League Office""",
                 dict(_toi_map), _fat)
             if len(_tstash) > 64:
                 _tstash.clear()
-            # Hit-event injuries via the shared injury tables.
-            try:
-                import injury_data as _inj
-                for _side, _victim, _hitter in (
-                        result["injuries"] if _inj.injuries_on() else ()):
-                    if getattr(_victim, "is_injured", False):
-                        continue
-                    _games, _type, _conc = _inj.hit_injury_spec(
-                        _random.randint(1, 4),
-                        {"dirty": False, "big": True}, victim=_victim)
-                    _inj.apply_injury(
-                        _victim,
-                        {"games": _games, "type": _type,
-                         "concussion": _conc},
-                        team=_side.team)
-                    if hasattr(self, "notable_events"):
-                        self.notable_events.append({
-                            "time": 3600, "period": 3,
-                            "team": _side.name, "player": _victim,
-                            "event": "Injury",
-                            "details": f"{_type} ({_games} games)"})
-                        if len(self.notable_events) > 200:
-                            del self.notable_events[:-200]
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
+            self._apply_bulk_injuries(result)
         # Canonical block: bulk events are canonical counts now
         # (entries/attempts/PP sequences generated, not drawn).
         try:
@@ -16587,6 +16591,14 @@ NHL League Office""",
                     s.team_stats["faceoffs_won"]
                     for s in result["sides"].values()),
             }
+            for _name, _key in (
+                    ("shot_attempts", "shot_attempts"),
+                    ("pp_goals", "power_play_goals"),
+                    ("pp_opportunities", "power_play_opportunities"),
+                    ("entries_controlled", "canonical_entries_controlled"),
+                    ("entries_dump", "canonical_entries_dump")):
+                _counts[_name] = sum(s.team_stats[_key]
+                                     for s in result["sides"].values())
             self._last_lightweight_canonical_block = (
                 _dl_bulk.make_canonical_block(
                     "lightweight", _counts, segments=None,

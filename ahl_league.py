@@ -88,7 +88,20 @@ def ahl_team_list(league):
     """The AHL clubs (32 in a standard world) in stable league.teams order. Never raises."""
     try:
         teams = getattr(league, "teams", None) or []
-        return [t for t in teams if _is_ahl_shell(t)]
+        clubs = [t for t in teams if _is_ahl_shell(t)]
+        order = getattr(league, "ahl_schedule_clubs", None)
+        if not order:
+            return clubs
+        # Schedule and standings refer to clubs by position, so the order
+        # the schedule was made in holds for the season: a club that joins
+        # or moves in league.teams cannot swap two clubs' records. A club
+        # that changed its name takes the place the old name left empty.
+        by_name = {str(getattr(t, "team_name", "")): t for t in clubs}
+        known = set(order)
+        rest = iter([t for t in clubs
+                     if str(getattr(t, "team_name", "")) not in known])
+        out = [by_name.get(name) or next(rest, None) for name in order]
+        return [t for t in out if t is not None] + list(rest)
     except Exception:
         return []
 
@@ -234,6 +247,8 @@ def generate_ahl_schedule(league):
                 for h, a in rd:
                     schedule.append((day.isoformat(), h, a))
             league.ahl_schedule = schedule
+            league.ahl_schedule_clubs = [
+                str(getattr(t, "team_name", "")) for t in teams]
             league.ahl_schedule_season = sy
             league.ahl_schedule_label = _season_label(sy)
             league.ahl_standings = {}
@@ -276,6 +291,8 @@ def generate_ahl_schedule(league):
                     schedule.append((dstr, h, a))
 
         league.ahl_schedule = schedule
+        league.ahl_schedule_clubs = [
+            str(getattr(t, "team_name", "")) for t in teams]
         league.ahl_schedule_season = sy
         league.ahl_schedule_label = _season_label(sy)
         league.ahl_standings = {}

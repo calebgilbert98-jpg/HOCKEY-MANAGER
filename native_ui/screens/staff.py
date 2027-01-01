@@ -499,11 +499,9 @@ class _StaffNegotiationDialog(QDialog):
                 self, "Invalid Offer",
                 "Enter a positive salary and a term of 1\u20135 years.")
             return
-        staff = self._staff
-        try:
-            accepted = bool(staff.negotiate_contract(salary, years))
-        except Exception:
-            accepted = False
+        from staff_renewals import offer_new_deal
+        accepted, answer = offer_new_deal(
+            self._league, self._team, self._staff, salary, years)
         offer = {"salary": int(salary), "years": int(years)}
         # Record the round + write through BEFORE the callback advances.
         offers = list(self._step.get("offers") or [])
@@ -519,8 +517,7 @@ class _StaffNegotiationDialog(QDialog):
         except Exception:
             pass
         if not accepted:
-            self._result_lbl.setText(
-                "Offer rejected. Try adjusting your offer.")
+            self._result_lbl.setText(answer)
             style_text(self._result_lbl, "danger_light", 13)
             self._refresh_state()
 
@@ -568,53 +565,6 @@ def _start_chain_session(game, staff_list):
         return sess
     except Exception:
         return None
-
-
-def _install_pending_session_repair():
-    """Root-cause repair for the parked-session save/load path.
-
-    GameSaveManager._serializable_team_talk_sessions() and
-    _restore_team_talk_sessions() read self.app.pending_sessions, but
-    nothing in mainline ever assigns GameSaveManager.app -- so the
-    whitelisted Tier-B kinds (team_talk, staff_negotiate_chain) silently
-    never survive save/load, in either direction. The fallback uses
-    self.game_manager (the object the manager wraps).
-
-    It only changes the current silent no-op path (self.app is None);
-    when .app is properly assigned, behavior is untouched. In mainline
-    tkinter the fallback is behavior-preserving (the GUI app keeps no
-    pending_sessions on the game manager, so saves still carry {}).
-    save_load_system.py is no longer edited by another dev for this:
-    commit 872f6d7 now assigns GameSaveManager.app at construction, so
-    this patch is a harmless no-op fallback (left in place, untouched).
-    Idempotent; runs at import (this module loads at app startup via
-    the screen registry, i.e. before any load).
-    """
-    try:
-        _GSM = importlib.import_module("save_load_system").GameSaveManager
-        if getattr(_GSM, "_staff_chain_app_fallback", False):
-            return
-
-        def _with_fallback(fn):
-            def _inner(self, *args, **kwargs):
-                if getattr(self, "app", None) is None:
-                    try:
-                        self.app = getattr(self, "game_manager", None)
-                    except Exception:
-                        pass
-                return fn(self, *args, **kwargs)
-            return _inner
-
-        _GSM._serializable_team_talk_sessions = _with_fallback(
-            _GSM._serializable_team_talk_sessions)
-        _GSM._restore_team_talk_sessions = _with_fallback(
-            _GSM._restore_team_talk_sessions)
-        _GSM._staff_chain_app_fallback = True
-    except Exception:
-        pass
-
-
-_install_pending_session_repair()
 
 
 class StaffScreen(BaseScreen):
@@ -809,6 +759,7 @@ class StaffScreen(BaseScreen):
         if hit is not None and hit[0] == fp:
             # _clear() hid it, and a hidden card stays hidden in a layout.
             hit[1].setVisible(True)
+            hit[1].show()       # _clear hid it
             return hit[1]
         card = self._make_staff_card(s)
         self._staff_card_cache[id(s)] = (fp, card)
@@ -1260,12 +1211,8 @@ class StaffScreen(BaseScreen):
 
     # --- actions --------------------------------------------------------------
     def _user_team(self):
-        try:
-            gm = getattr(self.game, "game_manager", None) or self.game
-            return getattr(gm, "user_team", None) or \
-                getattr(self.game, "user_team", None)
-        except Exception:
-            return None
+        from .base import user_team
+        return user_team(self.game)
 
     def _release_staff(self, staff):
         """Release with severance -- mirrors web release_staff op."""
@@ -1313,18 +1260,16 @@ class StaffScreen(BaseScreen):
             return
         self.refresh()
 
-    def _staff_roles(self):
-        """All reassignable roles: (enum_name, display_value)."""
-        try:
-            from game_classes import StaffRole
-            return [(r.name, r.value) for r in StaffRole]
-        except Exception:
-            return []
+    def _staff_roles(self, staff):
+        """Roles in his own line of work: (enum_name, display_value)."""
+        from game_classes import staff_department
+        mine = staff_department(getattr(staff, "role", None))
+        return [(r.name, r.value) for r in mine]
 
     def _show_reassign(self, staff):
         if self._mp_host_only("Reassign"):
             return
-        roles = self._staff_roles()
+        roles = self._staff_roles(staff)
         if not roles:
             modal.warning(self, "Reassign",
                                 "Role list unavailable.")
@@ -1348,6 +1293,10 @@ class StaffScreen(BaseScreen):
                 return False, f"Unknown role: {role_name}"
             if getattr(staff, "role", None) == new_role:
                 return False, "Already in that role."
+            from game_classes import staff_department
+            if new_role not in staff_department(getattr(staff, "role", None)):
+                return False, (f"{_staff_name(staff)} has no background as "
+                               f"{new_role.value}.")
             team = self._user_team()
             if team is None:
                 return False, "No team loaded."
@@ -1478,7 +1427,8 @@ class StaffScreen(BaseScreen):
                 # Labels are "<Spec> assistant: <Name>" or
                 # "Learning from <Name> (franchise icon)" -- match by name.
                 for cname in names:
-                    if cname and cname in label:
+                    if cname and (label.endswith(f": {cname}")
+                                  or f" from {cname} (" in label):
                         grouped.setdefault(cname, []).append(
                             (pname, float(pts), label))
                         break
@@ -1758,6 +1708,12 @@ class StaffScreen(BaseScreen):
             return
         if self._mp_host_only("Negotiate Contract"):
             return
+        from staff_renewals import may_talk_terms
+        ok, reason = may_talk_terms(self._user_team(), staff,
+                                    self.game.league.season_year)
+        if not ok:
+            modal.information(self, "Negotiate Contract", reason)
+            return
         _start_chain_session(self.game, [staff])
         step = self._fresh_step(staff)
         _touch_chain(self.game, step=dict(step))
@@ -1773,11 +1729,6 @@ class StaffScreen(BaseScreen):
             _touch_chain(self.game, step=dict(step))
             if not accepted:
                 return
-            try:
-                staff.salary = int(offer["salary"])
-                staff.contract_years = int(offer["years"])
-            except Exception:
-                pass
             results.append(
                 f"{_staff_name(staff)}: agreement reached")
             dlg.mark_resolved()
@@ -1793,6 +1744,8 @@ class StaffScreen(BaseScreen):
 
         dlg = _StaffNegotiationDialog(self, staff, step, _on_draft,
                                       _on_offer, _on_walk_away)
+        dlg._team = self._user_team()
+        dlg._league = self.game.league
         modal.exec_dialog(dlg)
 
     def _chain_advance(self, results):

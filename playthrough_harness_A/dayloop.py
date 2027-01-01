@@ -54,7 +54,7 @@ def _unsigned_players(team):
     return out
 
 
-def _resolve_unsigned_contracts(team, league, log):
+def _resolve_unsigned_contracts(gm, team, league, log):
     """Offseason unsigned-contract resolution (harness GM policy, 2026-10-01).
 
     Root cause of the S5 salary_cap dead-end: the harness never re-signed or
@@ -133,10 +133,11 @@ def _resolve_unsigned_contracts(team, league, log):
                 salary = int(getattr(getattr(p, "contract", None),
                                      "salary", 0) or 0)
             term = _term_for(p)
-            try:
-                p.contract.salary = salary
-                p.contract.years_remaining = term
-            except Exception:
+            p.salary, p.contract_years = salary, term
+            if gm._handle_contract_offer_staged(
+                    p, extension=True, notify=None) is not True:
+                log(f"  [unsigned] {name} turned down "
+                    f"${salary / 1e6:.2f}M x {term}y")
                 continue
             kept.append((name, salary))
             log(f"  [unsigned] re-signed {name}: "
@@ -186,7 +187,7 @@ def _resolve_salary_cap(app, gm, blocker, log):
     # "overage" was $31.36M of unresolved expired deals. A real GM told
     # "you're over the cap" checks who is actually counting before shedding.
     kept, walked = _resolve_unsigned_contracts(
-        team, getattr(gm, "league", None), log)
+        gm, team, getattr(gm, "league", None), log)
     if kept or walked:
         notes.append(f"resolved {len(kept)} re-signed / {len(walked)} walked "
                      f"unsigned contracts")
@@ -227,6 +228,8 @@ def _resolve_salary_cap(app, gm, blocker, log):
         roster, skaters, goalies = _counts()
         cands = []
         for p in roster:
+            if getattr(p, "on_waivers", False):
+                continue  # already on the wire
             try:
                 c = getattr(p, "contract", None)
                 if c is not None and bool(getattr(c, "no_movement_clause",
@@ -251,14 +254,8 @@ def _resolve_salary_cap(app, gm, blocker, log):
         cands.sort(key=lambda t: t[0], reverse=True)
 
         def _waiver_free(p):
-            # Same rule as main._player_needs_waivers (25+ or 160+ NHL games
-            # must clear the wire); replicated here to avoid importing the
-            # GUI module headless.
-            try:
-                return not (int(getattr(p, "age", 0) or 0) >= 25 or int(
-                    getattr(p, "nhl_games_played", 0) or 0) >= 160)
-            except Exception:
-                return False
+            from waiver_logic import is_waiver_eligible
+            return not is_waiver_eligible(p)
 
         pick = None
         for prefer_floor in (True, False):
@@ -325,10 +322,11 @@ def _resolve_salary_cap(app, gm, blocker, log):
 
 
 def _resolve_captaincy(app, gm, blocker, log):
-    from .boot import _resolve_captaincy_by_seniority
-    letters = _resolve_captaincy_by_seniority(gm, gm.user_team)
-    return (f"seniority pick persisted: C={letters['C']}, "
-            f"A={letters['A'][0]}, {letters['A'][1]}")
+    from auto_resolve import auto_choose_captains
+    picks, error = auto_choose_captains(gm.user_team)
+    if error:
+        raise DayLoopAbort(f"captaincy: {error}")
+    return f"captain {picks[0].full_name}"
 
 
 def _resolve_season_meeting(app, gm, blocker, log):
@@ -346,9 +344,9 @@ def _resolve_season_meeting(app, gm, blocker, log):
 
 
 def _resolve_fantasy_draft(app, gm, blocker, log):
-    from .boot import _auto_fantasy_draft
-    _auto_fantasy_draft(app, gm, log)
-    return "completed via all-AI FantasyDraftManager draft"
+    raise DayLoopAbort(
+        "fantasy_draft: finish the draft before advancing days "
+        "(FantasyDraftManager.make_ai_pick for every club)")
 
 
 def _resolve_salary_floor(app, gm, blocker, log):
@@ -410,7 +408,7 @@ def _resolve_ltir_compliance(app, gm, blocker, log):
     if not auto:
         raise DayLoopAbort("ltir_compliance: blocker has no auto_action")
     _label, _cb = auto
-    if _cb() is False:
+    if not _cb():
         raise DayLoopAbort(
             "ltir_compliance: scripted compliance reports no safe move -- "
             f"detail={blocker.get('detail', '')!r}")
@@ -487,13 +485,14 @@ def advance_days(gm, n, policy=None, tap=None, log=print,
     """
     app = gm.app
     if app is None:
-        raise DayLoopAbort("gm.app is None -- boot via "
-                           "playthrough_harness.boot.new_game")
+        raise DayLoopAbort("gm.app is None -- start a league "
+                           "with GameManager first")
     policy = policy or BlockerPolicy(log=log)
     stats = {
         "days_requested": n,
         "days_advanced": 0,
         "deadline_ticks": 0,
+        "brackets_injected": 0,
         "blockers_resolved": Counter(),
         "per_day_seconds": [],
         "games_simmed": 0,
@@ -637,7 +636,9 @@ def advance_days(gm, n, policy=None, tap=None, log=print,
                                         _o.playoff_bracket = _nb
                                     except Exception:
                                         pass
-                                log("  [transition] generated missing "
+                                stats["brackets_injected"] += 1
+                                log("  [transition] WARNING: the game never "
+                                    "made its bracket; generated missing "
                                     "playoff bracket headless "
                                     "(B2 workaround)")
                         except Exception as e:

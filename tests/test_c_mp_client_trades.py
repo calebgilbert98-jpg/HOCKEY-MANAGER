@@ -76,7 +76,6 @@ def test_flag_reader_takes_a_method_too():
     cls = _trades_cls()
     assert cls._mp_flag(NS(connected=lambda: True), "connected") is True
     assert cls._mp_flag(NS(), "connected") is False
-    assert waivers._mp_flag(NS(connected=lambda: False), "connected") is False
 
 
 def test_waiver_claim_on_a_client_goes_to_the_host(monkeypatch):
@@ -85,20 +84,29 @@ def test_waiver_claim_on_a_client_goes_to_the_host(monkeypatch):
     player = NS(id="p9", full_name="Wire Guy")
     game = NS(mp_host=None, mp_client=client, user_team=team,
               waiver_list=[])
-    monkeypatch.setattr(waivers, "_mp_state", lambda g: (None, client))
     monkeypatch.setattr(waivers, "_user_team", lambda g: team)
     monkeypatch.setattr(waivers, "_resolve_gm", lambda g: None)
-    assert waivers._is_mp_client(game)
     ok, msg = waivers._claim_waiver(game, player)
     assert ok, msg
     assert client.sent == [("claim_waivers",
                             {"player_id": "p9", "team_id": "Client Club"})]
 
 
-def test_host_and_single_player_are_not_clients(monkeypatch):
-    game = NS()
-    monkeypatch.setattr(waivers, "_mp_state",
-                        lambda g: (_Host(True), _Client(True)))
-    assert not waivers._is_mp_client(game)
-    monkeypatch.setattr(waivers, "_mp_state", lambda g: (None, None))
-    assert not waivers._is_mp_client(game)
+def test_a_spectator_sends_no_claim(monkeypatch):
+    client = _Client(True)
+    team = NS(team_name="Client Club")
+    game = NS(mp_host=None, mp_client=client, user_team=team,
+              waiver_list=[], _mp_spectator=True)
+    monkeypatch.setattr(waivers, "_user_team", lambda g: team)
+    monkeypatch.setattr(waivers, "_resolve_gm", lambda g: None)
+    monkeypatch.setattr("mp_routes._messagebox",
+                        lambda: NS(showinfo=lambda *a, **k: None))
+    ok, _msg = waivers._claim_waiver(game, NS(id="p9", full_name="Wire Guy"))
+    assert not ok and client.sent == []
+
+
+def test_host_and_single_player_are_not_clients():
+    from mp_routes import is_mp_client
+    assert not is_mp_client(NS(mp_host=_Host(True), mp_client=_Client(True)))
+    assert not is_mp_client(NS(mp_host=None, mp_client=None))
+    assert is_mp_client(NS(mp_host=None, mp_client=_Client(True)))

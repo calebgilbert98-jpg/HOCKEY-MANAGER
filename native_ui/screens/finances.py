@@ -140,50 +140,28 @@ def _contract_years_left(p):
 
 
 def _contract_status(p, years_left):
-    """Desktop determine_contract_status: RFA / UFA / Expiring / Long-term."""
-    age = safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age")
+    """What he is when the deal ends: RFA or UFA by the league's own rule."""
     if years_left <= 1:
-        return "RFA" if age < 25 else "UFA"
+        from rfa_system import is_ufa_eligible
+        return "UFA" if is_ufa_eligible(p) else "RFA"
     if years_left <= 2:
         return "Expiring"
     return "Long-term"
 
 
 def _estimate_ask(p):
-    """Deterministic port of estimate_contract_ask (web uses the band
-    midpoint so the number is stable and honest)."""
-    try:
-        ovr = float(p.overall_rating())
-    except Exception:
-        ovr = 75.0
-    age = safe_call(lambda: int(getattr(p, "age", 22) or 22), 22, context="finances/get_age")
-    cur = _contract_salary(p)
-    if ovr >= 85:
-        lo, hi = 8_000_000, 12_000_000
-    elif ovr >= 80:
-        lo, hi = 5_000_000, 8_000_000
-    elif ovr >= 75:
-        lo, hi = 3_000_000, 5_000_000
-    elif ovr >= 70:
-        lo, hi = 1_500_000, 3_000_000
-    else:
-        lo, hi = 750_000, 1_500_000
-    base = (lo + hi) / 2
-    if age < 25:
-        base *= 0.9
-    elif age > 32:
-        base *= 0.8
-    if cur > 0:
-        base = max(cur * 0.7, min(cur * 1.5, base))
-    return int(base)
+    """What his agent would ask, from the same estimate the offer screen
+    shows."""
+    from .contracts import _extension_estimate
+    return int(_extension_estimate(
+        p, None, getattr(p, "current_team", None))["aav_estimate"])
 
 
 def _player_cap_hit(p):
-    """Best-effort per-player cap hit: contract AAV first, then .salary."""
-    hit = safe_call(
-        lambda: int(getattr(getattr(p, "contract", None), "salary", 0) or 0)
-        + int(getattr(getattr(p, "contract", None), "signing_bonus", 0) or 0)
-        - int(getattr(p, "retained_amount", 0) or 0), None, context="finances/get_retained_amount")
+    """Per-player cap hit as the cap system counts it, then .salary."""
+    from salary_cap_system import _contract_aav
+    hit = safe_call(lambda: int(_contract_aav(p)), None,
+                    context="finances/get_retained_amount")
     if hit is not None and hit > 0:
         return max(0, hit)
     return safe_call(lambda: int(getattr(p, "salary", 0) or 0), 0, context="finances/get_salary")
@@ -782,7 +760,7 @@ class FinancesScreen(BaseScreen):
         for p in roster:
             try:
                 yl = _contract_years_left(p)
-                salary = _contract_salary(p)
+                salary = _player_cap_hit(p)
                 if yl > years_ahead:
                     committed += salary
                 else:
@@ -805,7 +783,8 @@ class FinancesScreen(BaseScreen):
         self._proj_cap.setText(_fmt_money(cap))
         self._proj_space.setText(_fmt_money(cap - committed))
         self._proj_note.setText(
-            f"{len(expiring)} expiring contract(s) before the {year} season")
+            f"{len(expiring)} expiring contract(s) before the {year} season. "
+            "Space is against today\'s cap; the cap itself may rise.")
         rows = [[e["player"], e["position"], e["age"], e["status"],
                  _fmt_money(e["salary"]), _fmt_money(e["estimated_ask"])]
                 for e in expiring]
@@ -817,7 +796,7 @@ class FinancesScreen(BaseScreen):
             series, labels = [], []
             for ahead in range(6):
                 series.append(sum(
-                    _contract_salary(p) for p in roster
+                    _player_cap_hit(p) for p in roster
                     if _contract_years_left(p) > ahead))
                 labels.append(str(season + ahead))
             spark = sparkline_panel(
@@ -825,7 +804,8 @@ class FinancesScreen(BaseScreen):
                 series, labels=labels, fmt=_fmt_money,
                 accent=team_accent(self.game),
                 team_name=getattr(team, "team_name", "") or "",
-                note="Falls as deals expire; extensions not included.")
+                note="Falls as deals expire; extensions not included.",
+                less_is_better=True)
             if spark is not None:
                 self._proj_spark_lay.addWidget(spark)
         except Exception:
@@ -931,15 +911,10 @@ class FinancesScreen(BaseScreen):
         ahl = safe_call(lambda: list(getattr(team, "ahl_roster", None) or []),
                     [], context="finances/load_ahl_roster") or []
         ahl_payroll = sum(_contract_salary(p) for p in ahl)
-        try:
-            # BURY_EXEMPTION is the real name; BURY_THRESHOLD never
-            # existed, so this always fell through to the hardcoded
-            # fallback (beta11 lane F import sweep).
-            from salary_cap_system import BURY_EXEMPTION as _bt
-            bury_cap = int(_bt)
-        except Exception:
-            bury_cap = 1_150_000
-        buried = sum(max(0, _contract_salary(p) - bury_cap) for p in ahl)
+        from salary_cap_system import (burial_exemption,
+                                       minor_league_cap_charge)
+        bury_cap = burial_exemption(_season_year(self.game))
+        buried = sum(minor_league_cap_charge(p) for p in ahl)
         hdr2 = QLabel("AHL payroll")
         style_text(hdr2, None, None, 700, extra="margin-top: 8px;")
         self._cap_pos_l.addWidget(hdr2)
@@ -1230,95 +1205,9 @@ class FinancesScreen(BaseScreen):
         self._fa_btn.setEnabled(space > 1_000_000)
 
     def _auto_negotiate(self):
-        """Auto-negotiate extensions with every expiring deal.
-
-        Mirrors ContractsScreen._auto_negotiate (native_ui/screens/
-        contracts.py): offers are pre-validated through the game's own
-        gate, run through the real handle_contract_offer(notify="quiet"),
-        and results land in one inbox digest. Confirm-gated.
-        """
-        game = self.game
-        team = self._team or _user_team(game)
-        if team is None:
-            modal.warning(self, "Auto-Negotiate", "No team loaded.")
-            return
-        players = []
-        for lst in ("roster", "ahl_roster"):
-            players.extend(
-                safe_call(lambda: list(getattr(team, lst, None) or []), [], context="finances/load_team_lst") or [])
-        expiring_players = [p for p in players
-                            if _contract_years_left(p) == 1]
-        expiring_staff = [
-            s for s in safe_call(lambda: list(getattr(team, "staff", None)
-                                          or []), [], context="finances/load_staff") or []
-            if safe_call(lambda: int(getattr(s, "contract_years", 0) or 0),
-                     0, context="finances/get_contract_years") == 1]
-        n = len(expiring_players) + len(expiring_staff)
-        if n == 0:
-            modal.information(
-                self, "Auto-Negotiate", "No expiring contracts found.")
-            return
-        reply = modal.question(
-            self, "Auto-Negotiate",
-            f"Auto-negotiate extensions with {n} expiring contract(s)? "
-            "Results will arrive in your inbox.")
-        if reply != QMessageBox.Yes:
-            return
-        results = []
-        for person in expiring_players + expiring_staff:
-            name = safe_call(lambda: getattr(person, "full_name", None),
-                         None, context="finances/get_full_name") or safe_call(
-                             lambda: getattr(person, "name", "Unknown"),
-                             "Unknown", context="finances/get_name")
-            salary = _contract_salary(person) or safe_call(
-                lambda: int(getattr(person, "salary", 750_000) or 750_000),
-                750_000, context="finances/get_salary")
-            years = _contract_years_left(person) or safe_call(
-                lambda: int(getattr(person, "contract_years", 1) or 1), 1, context="finances/get_contract_years")
-            ok, reason = safe_call(
-                lambda: game._validate_contract_terms(
-                    person, salary, years, extension=True),
-                (False, "validation failed"), context="finances/get_validate_contract_terms")
-            if not ok:
-                results.append(f"{name}: Skipped ({reason})")
-                continue
-            _orig = {a: getattr(person, a, None)
-                     for a in ("salary", "contract_years")}
-            try:
-                person.salary = salary
-                person.contract_years = years
-            except Exception:
-                pass
-            try:
-                accepted = game.handle_contract_offer(
-                    person, extension=True, notify="quiet")
-            except Exception as e:
-                results.append(f"{name}: Error ({e})")
-                accepted = None
-            if not accepted:
-                for a, v in _orig.items():
-                    try:
-                        setattr(person, a, v)
-                    except Exception:
-                        pass
-            if accepted is None:
-                continue
-            results.append(
-                f"{name}: {'Accepted' if accepted else 'Rejected'}")
-        try:
-            from game_classes import EmailMessage
-            game.send_email_to_user(EmailMessage(
-                sender="System", sender_type="System", date_sent=date.today(),
-                category="Contracts", priority=2,
-                subject="Auto-Negotiation Results",
-                content="Automatic extension negotiations complete:\n" +
-                        "\n".join(f"\u2022 {r}" for r in results)))
-        except Exception:
-            pass
-        modal.information(
-            self, "Auto-Negotiate",
-            "Auto-negotiation complete — check your inbox for results.")
-        self.refresh()
+        from .contracts import auto_negotiate
+        if auto_negotiate(self, self.game):
+            self.refresh()
 
     # -- buyouts ---------------------------------------------------------
 

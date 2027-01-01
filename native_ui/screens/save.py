@@ -3,7 +3,7 @@
 Replicates web_ui/screens/save.py:
 - Save button with a name input (Enter in the field = save)
 - Save slots list with Load / Delete / Rename / Properties per row;
-  double-clicking a row loads it immediately (no confirm)
+  double-clicking a row asks the same question as Load
 - Quick-save slots 1-6 (desktop _quick_save_to_slot parity)
 - Autosave card: wired (fresh-audit fix2 lane B). GameManager.
   simulate_day() calls GameSaveManager.autosave_game_day() after the
@@ -19,8 +19,8 @@ Replicates web_ui/screens/save.py:
 - Properties dialog per save
 
 Calls GameSaveManager directly on the game object (no HTTP, no queue).
-Long ops run synchronously with a busy cursor and status feedback, exactly
-like the web's poll-until-done flow but without the round trip.
+Saving and loading run on a worker thread behind a modal notice: nothing
+can be clicked, and the multiplayer pump and Continue wait until it is done.
 """
 import contextlib
 import os
@@ -623,8 +623,9 @@ class SaveScreen(BaseScreen):
         before the window froze for the whole op (no elapsed, no
         animation -- indistinguishable from a hang, and no fake
         percent is claimed: just honest elapsed time). fn must not
-        touch widgets; the busy cursor + disabled caller button
-        cover re-entry for the short ops routed here.
+        touch widgets. A modal notice takes every click meanwhile, and
+        ``state_busy`` on the game holds off Continue and the multiplayer
+        pump, which would change the league halfway through the file.
         """
         import threading
         import time as _time
@@ -638,7 +639,16 @@ class SaveScreen(BaseScreen):
             except Exception as e:  # re-raised below, same as inline
                 box["err"] = e
 
+        gm = _gm(self.game) or self.game
+        notice = QDialog(self, Qt.Dialog | Qt.CustomizeWindowHint
+                         | Qt.WindowTitleHint)
+        notice.setWindowTitle(label)
+        notice.reject = lambda: None    # Escape does not stop a save
+        QVBoxLayout(notice).addWidget(QLabel(f"{label}. One moment."))
+        notice.setWindowModality(Qt.ApplicationModal)
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        gm.state_busy = True
+        notice.show()
         QApplication.processEvents()  # paint the note before work
         try:
             t = threading.Thread(target=_run, daemon=True)
@@ -653,6 +663,9 @@ class SaveScreen(BaseScreen):
                 QApplication.processEvents()
                 t.join(0.03)
         finally:
+            gm.state_busy = False
+            notice.hide()
+            notice.deleteLater()
             QApplication.restoreOverrideCursor()
         if "err" in box:
             raise box["err"]
@@ -708,12 +721,17 @@ class SaveScreen(BaseScreen):
         self._do_load(s)
 
     def _on_row_double_clicked(self, row, _col):
-        """Double-click a row = immediate load, no confirm."""
-        if 0 <= row < len(self._rows):
-            self._do_load(self._rows[row])
+        """A double-click is the Load button, question included."""
+        self.do_load_confirm(row)
 
     def _do_load(self, s):
         if self._mp_host_only("Load game"):
+            return
+        if getattr(_gm(self.game) or self.game, "mp_host", None) is not None:
+            modal.information(
+                self, "Load game",
+                "You are hosting a multiplayer league. Stop hosting first: "
+                "everyone else would be left in the league you load over.")
             return
         sm = self._sm
         if sm is None:
@@ -988,7 +1006,7 @@ class SaveScreen(BaseScreen):
                          "screenshot": False,
                          "slot_number": slot},
                         fp))
-            ok = self._busy(_op)
+            ok = self._busy(_op, "Saving")
         except Exception as e:
             self._note(log_and_friendly(e, "Quick-save failed", "save/quicksave"))
             return

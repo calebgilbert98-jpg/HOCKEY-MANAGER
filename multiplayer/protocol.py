@@ -222,6 +222,7 @@ SUPPORTED_ACTIONS = {
     "set_tactics",      # params: {team_id, tactics: {...}}
     "set_captaincy",    # params: {team_id, captain_id, alt_ids: [...]}
     "set_jersey",       # params: {team_id, player_id, number}
+    "set_weekly_practice",  # params: {team_id, focus, intensity, bag_skate}
     "set_trade_block",  # params: {team_id, player_ids: [...]}
     "sign_free_agent",  # params: {team_id, player_id, contract: {...}}
     "propose_trade",    # params: {team_id, partner_team_id, offer: {...}}
@@ -438,6 +439,11 @@ def normalize_build_identity(identity=None) -> Dict[str, str]:
     }
 
 
+def _read_stamp(path) -> str:
+    with open(path, encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def local_build_identity(roots=None) -> Dict[str, str]:
     """This build's {app_version, build_commit} from VERSION + BUILD /
     BUILD.json beside the code, in the frozen bundle (_MEIPASS), beside
@@ -459,14 +465,12 @@ def local_build_identity(roots=None) -> Dict[str, str]:
         for base in (root, os.path.join(root, "..")):
             if not version:
                 try:
-                    version = open(os.path.join(
-                        base, "VERSION")).read().strip()
+                    version = _read_stamp(os.path.join(base, "VERSION"))
                 except OSError:
                     pass
             candidates = []
             try:
-                candidates.append(open(os.path.join(
-                    base, "BUILD")).read().strip())
+                candidates.append(_read_stamp(os.path.join(base, "BUILD")))
             except OSError:
                 pass
             try:

@@ -25,6 +25,7 @@ import threading
 import time
 import urllib.request
 
+import user_paths
 from native_ui import updater
 
 APP_NAME = "Puck Dynasty"
@@ -119,7 +120,19 @@ def default_install_dir(env=None):
     base = env.get("LOCALAPPDATA")
     if base:
         return os.path.join(base, "Programs", "PuckDynasty")
-    return os.path.join(os.path.expanduser("~"), "PuckDynasty")
+    # Careers live in ~/PuckDynasty here, so the program gets a folder of
+    # its own inside it.
+    return os.path.join(os.path.expanduser("~"), "PuckDynasty", "Programs")
+
+
+def refuse_data_dir(target):
+    """Raise when the program folder is, or holds, the careers folder."""
+    place = os.path.normcase(os.path.realpath(target))
+    data = os.path.normcase(os.path.realpath(updater.user_data_dir()))
+    if data == place or data.startswith(place.rstrip(os.sep) + os.sep):
+        raise OSError(
+            "That folder holds your saved careers. Choose another folder "
+            "for the game.")
 
 
 def detect_install(target):
@@ -339,7 +352,9 @@ def install_payload(zip_path, target, expected_sha=None,
     a fresh install copies with progress. User data lives outside
     target (%LOCALAPPDATA%\\PuckDynasty) and PRESERVE names inside
     target are never overwritten."""
+    refuse_data_dir(target)
     stage = updater.stage_payload(zip_path, expected_sha)
+    installed = sorted(set(os.listdir(stage)) - updater.PRESERVE)
     # Lane K: rescue careers/settings from every legacy location
     # inside target before copying over it, even on the fresh-copy
     # path (a folder with careers but no VERSION/exe pair reads as
@@ -356,7 +371,8 @@ def install_payload(zip_path, target, expected_sha=None,
         _copy_tree_progress(stage, target, progress, control)
     version = updater.current_version(target)
     marker = {"version": version, "installed_by": "launcher",
-              "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S")}
+              "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+              "names": installed}
     try:
         with open(os.path.join(target, INSTALL_MARKER), "w") as f:
             json.dump(marker, f)
@@ -365,11 +381,103 @@ def install_payload(zip_path, target, expected_sha=None,
     return version
 
 
+# Top-level names every build has put in the program folder.
+_PROGRAM_NAMES = (EXE_NAME, "_internal", "VERSION", "BUILD", "BUILD.json",
+                  "README.md", "LICENSE", ".rollback", updater.MARKER,
+                  INSTALL_MARKER)
+
+
+def program_paths(target):
+    """What in ``target`` belongs to the game: the names the installer
+    wrote down and the ones every build has. Careers, settings and
+    anything else a person keeps in that folder are not on the list."""
+    names = set(_PROGRAM_NAMES)
+    try:
+        with open(os.path.join(target, INSTALL_MARKER),
+                  encoding="utf-8") as f:
+            names.update(str(n) for n in json.load(f).get("names") or ()
+                         if os.path.basename(str(n)) == str(n))
+    except (OSError, ValueError, AttributeError):
+        pass
+    names -= set(user_paths.USER_DATA_NAMES) | {"", ".", ".."}
+    return sorted(os.path.join(target, n) for n in names
+                  if os.path.lexists(os.path.join(target, n)))
+
+
+def uninstall(target, shortcuts=(), wait_for_pid=None):
+    """Remove the game from ``target``. Careers and settings stay: any
+    still in the program folder are copied out first, and a folder that
+    holds the careers is refused. Returns the paths that go.
+
+    On Windows a running program cannot delete itself, so a small script
+    does it once this process has closed."""
+    if not detect_install(target):
+        raise OSError("No installed game was found in that folder.")
+    refuse_data_dir(target)
+    updater.rescue_user_data(target)
+    paths = program_paths(target)
+    for shortcut in shortcuts:
+        try:
+            os.remove(shortcut["path"])
+        except OSError:
+            pass
+    if sys.platform == "win32" and wait_for_pid:
+        _delete_after_exit_windows(paths, target, wait_for_pid)
+    else:
+        for path in paths:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                os.remove(path)
+        try:
+            os.rmdir(target)  # only when nothing of the player's is left
+        except OSError:
+            pass
+    remove_uninstall_entry_windows(target)
+    return paths
+
+
+def _delete_after_exit_windows(paths, target, pid):
+    import subprocess
+    import tempfile
+
+    def _q(v):
+        return "'" + str(v).replace("'", "''") + "'"
+    lines = [f"Wait-Process -Id {int(pid)} -Timeout 60 "
+             "-ErrorAction SilentlyContinue", "Start-Sleep -Seconds 1"]
+    lines += [f"Remove-Item -LiteralPath {_q(p)} -Recurse -Force "
+              "-ErrorAction SilentlyContinue" for p in paths]
+    lines.append(f"if (-not (Get-ChildItem -LiteralPath {_q(target)} -Force "
+                 "-ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath "
+                 f"{_q(target)} -Force -ErrorAction SilentlyContinue }}")
+    fd, script = tempfile.mkstemp(prefix="pd_uninstall_", suffix=".ps1")
+    with os.fdopen(fd, "w", encoding="utf-8-sig") as f:
+        f.write("\n".join(lines) + "\n")
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-NonInteractive",
+         "-ExecutionPolicy", "Bypass", "-File", script],
+        cwd=tempfile.gettempdir(),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def remove_uninstall_entry_windows(target):
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER,
+                         plan_uninstall_entry(target, "")["key"])
+    except OSError:
+        return False
+    return True
+
+
 def uninstall_plan(target, remove_user_data=False):
     """What --uninstall removes. Careers/settings survive unless
     the player explicitly opts in (same promise as Inno v1)."""
     return {
         "remove_dir": target,
+        "remove_paths": program_paths(target),
         "remove_shortcuts": True,
         "remove_uninstall_entry": True,
         "remove_user_data": bool(remove_user_data),

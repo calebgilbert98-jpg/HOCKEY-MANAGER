@@ -379,6 +379,19 @@ ARCHETYPE_PRACTICE_AFFINITY: Dict[str, Dict[str, float]] = {
                 "skating": 1.05, "faceoffs": 1.0, "teamwork": 1.1,
                 "hockey_iq": 0.9, "passing": 0.8, "shooting": 0.75,
                 "leadership": 1.0},
+    "Skilled Finesse": {"skating": 1.35, "passing": 1.25, "shooting": 1.2,
+                        "hockey_iq": 1.1, "conditioning": 1.0,
+                        "teamwork": 1.0, "leadership": 1.0,
+                        "faceoffs": 0.95, "defense": 0.8, "checking": 0.65},
+    "Depth Forward": {"conditioning": 1.2, "checking": 1.15,
+                      "defense": 1.15, "teamwork": 1.1, "faceoffs": 1.05,
+                      "skating": 1.05, "hockey_iq": 1.0, "passing": 0.9,
+                      "shooting": 0.9, "leadership": 1.0},
+    "Depth Defenseman": {"defense": 1.25, "checking": 1.15,
+                         "conditioning": 1.15, "teamwork": 1.1,
+                         "skating": 1.05, "hockey_iq": 1.05,
+                         "passing": 0.95, "leadership": 1.0,
+                         "shooting": 0.85, "faceoffs": 0.9},
     "Enforcer": {"checking": 1.4, "conditioning": 1.25, "defense": 1.0,
                  "skating": 1.0, "teamwork": 1.0, "leadership": 1.0,
                  "hockey_iq": 0.8, "passing": 0.65, "shooting": 0.65,
@@ -417,6 +430,19 @@ ARCHETYPE_PRACTICE_AFFINITY: Dict[str, Dict[str, float]] = {
                          "shooting": 0.55},
     "Hybrid Goalie": {"hockey_iq": 1.25, "conditioning": 1.2,
                       "skating": 1.15, "defense": 1.1, "teamwork": 1.0,
+                      "leadership": 1.0, "passing": 0.7, "faceoffs": 0.6,
+                      "checking": 0.55, "shooting": 0.55},
+    "Athletic Goalie": {"conditioning": 1.35, "skating": 1.25,
+                        "hockey_iq": 1.1, "defense": 1.1, "teamwork": 1.0,
+                        "leadership": 1.0, "passing": 0.7, "faceoffs": 0.6,
+                        "checking": 0.55, "shooting": 0.55},
+    "Puck-Handling Goalie": {"passing": 1.2, "hockey_iq": 1.25,
+                             "conditioning": 1.1, "skating": 1.15,
+                             "defense": 1.1, "teamwork": 1.05,
+                             "leadership": 1.0, "faceoffs": 0.6,
+                             "checking": 0.55, "shooting": 0.55},
+    "Backup Goalie": {"hockey_iq": 1.2, "conditioning": 1.2,
+                      "skating": 1.15, "defense": 1.1, "teamwork": 1.1,
                       "leadership": 1.0, "passing": 0.7, "faceoffs": 0.6,
                       "checking": 0.55, "shooting": 0.55},
     "Standup Goalie": {"hockey_iq": 1.25, "conditioning": 1.2,
@@ -584,8 +610,6 @@ def system_practice_fit(team: Any,
     drills |= _SYSTEM_DRILLS.get(pp, set())
     drills |= _SYSTEM_DRILLS.get(pk, set())
     if ptype in drills:
-        if even == "Balanced" and not drills:
-            return 1.03, "Balanced system: steady all-round work", True
         return 1.12, f"Fits the {even.lower()} system", True
     if even == "Balanced":
         return 1.03, "Balanced system: steady all-round work", False

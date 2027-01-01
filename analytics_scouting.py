@@ -172,7 +172,7 @@ def _skater_value_signals(p, team_pct: float) -> Tuple[float, List[str], List[st
         risks.append(f"Small sample: only {gp} GP -- could be a hot month")
 
     # --- Risks (the puzzle must be fair) ---
-    if gp < 30:
+    if gp < 30 and not any(r.startswith("Small sample") for r in risks):
         risks.append(f"Small sample: only {gp} GP")
     if age >= 32:
         risks.append(f"Age curve: {age} -- process may be the peak, not the floor")
@@ -591,6 +591,7 @@ def analytics_storylines(players: List[Any], teams: List[Any],
                             f"{tpct:.3f} club. Contenders are circling.",
                         "intensity": 7,
                         "players_involved": [pname],
+                        "player_id": getattr(p, "id", None),
                         "kind": "wasted_prime_goalie",
                     })
                 # Due for regression: gaudy record, shaky underlying.
@@ -602,6 +603,7 @@ def analytics_storylines(players: List[Any], teams: List[Any],
                             f"analytics crowd says regression is coming.",
                         "intensity": 5,
                         "players_involved": [pname],
+                        "player_id": getattr(p, "id", None),
                         "kind": "goalie_regression",
                     })
             else:
@@ -616,6 +618,7 @@ def analytics_storylines(players: List[Any], teams: List[Any],
                             f"hasn't caught up yet.",
                         "intensity": 6,
                         "players_involved": [pname],
+                        "player_id": getattr(p, "id", None),
                         "kind": "breakout_watch",
                     })
                 # Snake-bitten star: the goals will come.
@@ -629,6 +632,7 @@ def analytics_storylines(players: List[Any], teams: List[Any],
                             f"finishing really this cold?",
                         "intensity": 5,
                         "players_involved": [pname],
+                        "player_id": getattr(p, "id", None),
                         "kind": "snake_bitten",
                     })
                 # Carrying the team: elite two-way on a bad club.
@@ -640,6 +644,7 @@ def analytics_storylines(players: List[Any], teams: List[Any],
                             f"{tpct:.3f}. One man can't outskate a roster.",
                         "intensity": 6,
                         "players_involved": [pname],
+                        "player_id": getattr(p, "id", None),
                         "kind": "carrying_bad_team",
                     })
         except Exception:
@@ -774,16 +779,9 @@ def publish_analytics_storylines(media_system: Any, players: List[Any],
 
         log = _analytics_story_log(media_system)
 
-        def _pid_of(seed) -> int:
-            try:
-                nm = (seed.get("players_involved") or ["?"])[0]
-                for p in players or []:
-                    pn = getattr(p, "full_name", getattr(p, "name", "?"))
-                    if pn == nm:
-                        return int(getattr(p, "id", -1) or -1)
-            except Exception:
-                pass
-            return -1
+        def _pid_of(seed):
+            # Two men can share a name, so a story carries its man's id.
+            return seed.get("player_id")
 
         def _cooled_down(pid: int) -> bool:
             try:
@@ -1632,10 +1630,10 @@ def tick_analytics_philosophy(league: Any) -> None:
 _SCOUT_FIRST = ("Adam", "Barry", "Cam", "Doug", "Eddie", "Frank", "Gord",
                 "Howie", "Ian", "Jack", "Ken", "Lorne", "Murray", "Norm",
                 "Pete", "Rick", "Steve", "Terry", "Vic", "Walt")
-_SCOUT_LAST = ("Button", "Clarke", "Dineen", "Esposito", "Ferguson",
-               "Gadsby", "Harvey", "Imlach", "Keon", "Lindsay", "Mikita",
-               "Neely", "Orr", "Park", "Quinn", "Ratelle", "Sittler",
-               "Trottier", "Ullman", "Watson")
+_SCOUT_LAST = ("Barlow", "Cormier", "Dunleavy", "Ellery", "Ferris",
+               "Garner", "Hollis", "Ingram", "Keane", "Lawson", "Mercer",
+               "Nolan", "Osborne", "Parrish", "Quill", "Rowley", "Sadler",
+               "Tierney", "Upton", "Watson")
 
 
 def _make_scout(rng, role, jpa_lo=25, jpa_hi=85):
@@ -1743,7 +1741,8 @@ def ai_scout_staff_review(league: Any, date_str: str, rng=None) -> Dict[str, int
                     try:
                         from game_classes import team_can_afford_staff as _afford
                         cands = [c for c in pool
-                                 if getattr(c, "role", None) in roles]
+                                 if getattr(c, "role", None) in roles
+                                 and c is not s]
                         if cands:
                             cands.sort(key=lambda c: int(
                                 getattr(c, "judging_player_ability",

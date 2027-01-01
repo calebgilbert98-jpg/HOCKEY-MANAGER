@@ -81,12 +81,6 @@ def _staff_tabs(s):
         for a in attrs:
             v = _safe(lambda: getattr(s, a, None))
             if isinstance(v, (int, float)) and v > 0:
-                # Native staff attributes are 1-100 (generation
-                # floors at 25). A value <=20 can only be a legacy
-                # EHM-style 1-20 entry (the old edit dialog invited
-                # exactly that); display it on the 1-100 scale.
-                if v <= 20:
-                    v = v * 5
                 items.append({
                     "name": _ATTR_LABELS.get(
                         a, a.replace("_", " ").title()),
@@ -146,7 +140,7 @@ def _staff_tabs(s):
         "stanley_cup": "Burning to win the Stanley Cup.",
         "climb": "Climbing -- wants a bigger chair.",
         "developer": "Lives to develop young players.",
-        "hometown": "Dreams of coaching his hometown team.",
+        "hometown": "Dreams of coaching the hometown team.",
         "lifer": "A lifer -- happy wherever the game takes him.",
     }.get(str(getattr(s, "ambition", "") or ""), "")
     if ambition_text:
@@ -157,8 +151,8 @@ def _staff_tabs(s):
     try:
         cn = float(getattr(s, "control_need", 50))
         personality["lines"].append(
-            "Runs the room his way -- needs full control." if cn >= 75
-            else "Comfortable sharing the room with his staff." if cn >= 45
+            "Runs the room one way -- needs full control." if cn >= 75
+            else "Comfortable sharing the room with the staff." if cn >= 45
             else "Collaborative -- delegates freely to assistants.")
     except Exception:
         pass
@@ -242,9 +236,8 @@ def _track_record_tab(s):
     out = {"record_line": "", "history": []}
     try:
         import analytics_scouting as _as
-        _as.ensure_analytics_fields(s)
         out["record_line"] = str(_as.scout_record_line(s) or "")
-        hist = list(reversed(list(getattr(s, "tip_history", []) or [])))[-8:]
+        hist = list(reversed(list(getattr(s, "tip_history", []) or [])))[:8]
         for h in hist:
             try:
                 res = h.get("result", "?")
@@ -282,47 +275,13 @@ def _analytics_tab(s):
     return out
 
 
-def _staff_offer_chance(game, s, salary):
-    """Acceptance-chance estimate (desktop StaffContractView parity)."""
-    try:
-        from game_classes import staff_market_ask, to_100_scale
-        import reputation_system as _rs
-        gm = getattr(game, "game_manager", None) or game
-        team = getattr(gm, "user_team", None) or \
-            getattr(game, "user_team", None)
-        ask = staff_market_ask(s)
-        salary_mult = salary / max(1, ask)
-        try:
-            rating = to_100_scale(getattr(s, "overall_rating", 60) or 60)
-        except Exception:
-            rating = 60
-        prestige = _safe(lambda: getattr(team, "prestige", 50), 50)
-        base = (0.45 + (salary_mult - 1.0) * 1.4
-                + (prestige - 50) / 400 - (rating - 60) / 600)
-        try:
-            base += _rs.gm_staff_accept_delta(team) if team else 0
-        except Exception:
-            pass
-        return max(0.05, min(0.98, base))
-    except Exception:
-        return 0.5
-
-
 def _negotiation_preview(game, s):
     """Demands + budget preview data (api_staff_negotiate_preview parity)."""
     gm = getattr(game, "game_manager", None) or game
     team = getattr(gm, "user_team", None) or getattr(game, "user_team", None)
     salary = int(_safe(lambda: getattr(s, "salary", 0), 0) or 0)
-    # The same window Staff.negotiate_contract uses (reputation is 1-100).
-    rep = max(0.0, min(100.0, float(
-        _safe(lambda: getattr(s, "reputation", 50), 50) or 50)))
-    ask_min = int(salary * (0.8 + rep / 100.0 * 0.2))
-    ask_max = int(salary * (1.2 + rep / 100.0 * 0.4))
-    try:
-        from game_classes import staff_market_ask
-        market_ask = int(staff_market_ask(s))
-    except Exception:
-        market_ask = ask_min
+    from game_classes import staff_market_ask
+    market_ask = int(staff_market_ask(s))
     budget = None
     if team is not None:
         budget = _safe(lambda: team.staff_budget_remaining(), None)
@@ -330,7 +289,7 @@ def _negotiation_preview(game, s):
         "current_salary": salary,
         "current_years": int(
             _safe(lambda: getattr(s, "contract_years", 0), 0) or 0),
-        "ask_min": ask_min, "ask_max": ask_max, "market_ask": market_ask,
+        "market_ask": market_ask,
         "budget_remaining": budget,
     }
 
@@ -1088,10 +1047,9 @@ class NegotiateDialog(QDialog):
             return
         self._ask_lbl.setText(
             f"Current: {_fmt_money(p['current_salary'])}/yr x "
-            f"{p['current_years']}y. Asking window: "
-            f"{_fmt_money(p['ask_min'])}–{_fmt_money(p['ask_max'])}/yr "
-            f"(market ask {_fmt_money(p['market_ask'])}/yr). "
-            f"Demands + your offer + his temperament decide the roll.")
+            f"{p['current_years']}y. That reputation gets about "
+            f"{_fmt_money(p['market_ask'])}/yr on the market. You may make "
+            f"three offers a season, in the last year of the deal.")
         if p["budget_remaining"] is not None:
             self._budget_lbl.setText(
                 f"Club staff budget available: "
@@ -1126,13 +1084,15 @@ class NegotiateDialog(QDialog):
         if not offer:
             self._chance_lbl.setText("Enter an offer amount.")
             return
-        chance = _staff_offer_chance(self.game, self.staff, offer)
-        color = (TOKENS["good"] if chance >= 0.75 else
-                 TOKENS["warn"] if chance >= 0.45 else TOKENS["danger"])
+        p = _negotiation_preview(self.game, self.staff)
+        middle = (p["current_salary"] + p["market_ask"]) / 2
+        word, color = (("generous", TOKENS["good"])
+                       if offer >= 1.1 * middle else
+                       ("fair", TOKENS["warn"]) if offer >= 0.95 * middle
+                       else ("low", TOKENS["danger"]))
         self._chance_lbl.setText(
-            f"Estimated acceptance chance: "
-            f"<span style='color:{color}; font-weight:800;'>"
-            f"{round(chance * 100)}%</span>")
+            f"Your assistant calls that <span style='color:{color}; "
+            f"font-weight:800;'>{word}</span>.")
 
     # --- offer ------------------------------------------------------------
     def _make_offer(self):
@@ -1147,23 +1107,19 @@ class NegotiateDialog(QDialog):
         self._result_lbl.setText("Making offer…")
         name = _staff_name(self.staff)
         try:
-            accepted = bool(self.staff.negotiate_contract(offer, self.years))
+            from staff_renewals import offer_new_deal
+            gm = getattr(self.game, "game_manager", None) or self.game
+            accepted, answer = offer_new_deal(
+                gm.league, gm.user_team, self.staff, offer, self.years)
             if accepted:
-                # Apply the new terms (negotiate_staff_contract op parity)
-                try:
-                    self.staff.salary = offer
-                    self.staff.contract_years = self.years
-                except Exception:
-                    pass
                 # Inbox confirmation (web op parity)
                 try:
                     from game_classes import EmailMessage
-                    from datetime import date as _date
                     send = getattr(self.game, "send_email_to_user", None)
                     if callable(send):
                         send(EmailMessage(
                             sender="System", sender_type="System",
-                            date_sent=_date.today(),
+                            date_sent=getattr(gm, "current_date", None),
                             category="Contracts", priority=2,
                             subject=f"Staff re-signed: {name}",
                             content=(f"Contract renegotiated with {name} "
@@ -1179,8 +1135,7 @@ class NegotiateDialog(QDialog):
             else:
                 self._result_lbl.setText(
                     f"<span style='color:{TOKENS['danger_light']}; font-weight:700;'>"
-                    f"{name} turned the offer down. He wants more -- or "
-                    f"is testing you.</span>")
+                    f"{answer}</span>")
         except Exception as e:
             self._result_lbl.setText(
                 f"<span style='color:{TOKENS['danger_light']};'>Offer failed: {e}</span>")

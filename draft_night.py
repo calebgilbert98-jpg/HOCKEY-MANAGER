@@ -200,8 +200,8 @@ def head_scout_pick(team, available, team_board, needs, round_num,
 
     - judging_player_potential: high -> favors ceiling (potential grade),
       more willing to reach for high-upside players.
-    - judging_player_ability: high -> favors NHL-readiness (current
-      overall), safer picks, less noise.
+    - judging_player_ability: high -> favors readiness (the draft
+      ranking, not overall rating), safer picks, less noise.
     - Low ratings -> more randomness, worse picks.
 
     Returns (selected, rationale). rationale is a "Scout's take: ..."

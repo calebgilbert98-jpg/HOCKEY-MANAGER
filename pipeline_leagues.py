@@ -66,6 +66,7 @@ tracked load rather than modelling real junior drafts/rights.
 from __future__ import annotations
 
 import math
+import logging
 import random
 from datetime import date, timedelta
 from functools import lru_cache
@@ -626,12 +627,23 @@ def ensure_season(league, season: int) -> Dict[str, Any]:
     return bucket
 
 
+def _last_day(league, state) -> date:
+    """The last day these leagues were played to; before the first, the
+    start of the league's season."""
+    try:
+        return date.fromisoformat(str(state.get("last_advance")))
+    except ValueError:
+        return date(int(getattr(league, "season_year", 0)
+                        or date.today().year), 9, 1)
+
+
 def _league_state(league, code: str, season: Optional[int] = None):
     state = ensure_state(league)
     if season is None:
         season = state.get("season")
         if season is None:
-            season = _season_of(date.today())
+            season = getattr(league, "season_year", None) \
+                or _season_of(_last_day(league, state))
     bucket = ensure_season(league, int(season))
     return state, bucket, bucket["leagues"][code]
 
@@ -791,15 +803,23 @@ def _tracked_players(league) -> List[Tuple[Any, Any, Dict[str, Any]]]:
     """
     # Cache: weekly refreshes + daily assign_clubs iterate the whole
     # world; rebuilding+sorting 4k rows each time dominated view-only
-    # cost. Fingerprint = pool/team list sizes (moves change sizes;
-    # same-size swaps re-derive on next size change or season).
+    # cost. The fingerprint is who is where: each man, his route and league.
     teams = _nhl_teams(league)
+
+    def _where(group):
+        rows = []
+        for p in group or ():
+            st = getattr(p, "pipeline_state", None)
+            rows.append((id(p), st.get("route"), st.get("league"))
+                        if isinstance(st, dict) else id(p))
+        return hash(tuple(rows))
+
     fingerprint = (
-        len(getattr(league, "prospect_world_pool", None) or []),
-        len(getattr(league, "draft_prospects", None) or []),
-        len(getattr(league, "undrafted_pool", None) or []),
-        sum(len(getattr(t, "ahl_roster", None) or [])
-            + len(getattr(t, "prospects", None) or []) for t in teams))
+        _where(getattr(league, "prospect_world_pool", None)),
+        _where(getattr(league, "draft_prospects", None)),
+        _where(getattr(league, "undrafted_pool", None)),
+        *(_where([*(getattr(t, "ahl_roster", None) or ()),
+                  *(getattr(t, "prospects", None) or ())]) for t in teams))
     cached = _TRACKED_CACHE.get(id(league))
     if cached is not None and cached[0] == fingerprint:
         return cached[1]
@@ -883,7 +903,8 @@ def assign_club(league, player, st: Dict[str, Any]) -> Optional[str]:
                 break
     if club not in _CLUB_INDEX[code]:
         loads = _club_loads(league, code)
-        pid = getattr(player, "id", _name(player))
+        pid = getattr(player, "id", 0) or (
+            f"{_name(player)}-{getattr(player, 'birthdate', '')}")
 
         def score(cid: str) -> float:
             jitter = random.Random(
@@ -1298,8 +1319,17 @@ def _decide_awards(league, state, bucket, code: str, season: int,
                            "club_name": _club(league, code, club)["full"],
                            "detail": "", "tracked": False, "nhl_team": ""})
 
-    add("mvp", "Most Valuable Player", skaters + [
-        (s[0] * 2.2, s[1], s[2], s[3], s[4]) for s in goalies], 0)
+    def standing_out(rows):
+        """The same rows scored by how far each is above his own kind."""
+        if len(rows) < 3:
+            return []
+        scores = [r[0] for r in rows]
+        mean = sum(scores) / len(scores)
+        spread = (sum((v - mean) ** 2 for v in scores) / len(scores)) ** 0.5
+        return [((r[0] - mean) / max(spread, 1e-6), *r[1:]) for r in rows]
+
+    add("mvp", "Most Valuable Player",
+        standing_out(skaters) + standing_out(goalies) or skaters, 0)
     add("scoring", "Scoring Champion", skaters, 0)
     add("goalie", "Top Goaltender", goalies, 1)
     add("prospect", "Top Prospect", prospects, 2)
@@ -1761,15 +1791,18 @@ def advance_day(league, current_date: date, app=None,
                         for i in range(1, span + 1)]
         assign_clubs(league)
         for d in days:
+            # Done once begun: an error half-way through a day must not
+            # have its games played a second time.
+            state["last_advance"] = d.isoformat()
             season = _season_of(d)
             bucket = ensure_season(league, season)
             _advance_one_date(league, state, bucket, season, d, app,
                               report)
             report["days_processed"] += 1
-        state["last_advance"] = current_date.isoformat()
         report["metrics"] = dict(state.get("metrics") or {})
         return report
     except Exception as exc:  # tables must never break the day
+        logging.getLogger(__name__).exception("junior and minor leagues")
         report["error"] = str(exc)
         return report
 
@@ -1882,11 +1915,7 @@ def _view_only_rows(league, code: str, season: int,
     state, _bucket, ls = _league_state(league, code, season)
     spec = LEAGUES[code]
     if as_of is None:
-        last = state.get("last_advance")
-        try:
-            as_of = date.fromisoformat(str(last)) if last else date.today()
-        except Exception:
-            as_of = date.today()
+        as_of = _last_day(league, state)
     start, end = _window_dates(code, season)
     total_games = int(spec["games"])
     if as_of < start:
@@ -2031,10 +2060,9 @@ def upcoming_fixtures(league, code: str, on_date: Optional[date] = None,
     if code not in LEAGUES:
         return []
     state, _b, ls = _league_state(league, code, season)
-    season = int(season or state.get("season") or _season_of(date.today()))
     if on_date is None:
-        last = state.get("last_advance")
-        on_date = date.fromisoformat(str(last)) if last else date.today()
+        on_date = _last_day(league, state)
+    season = int(season or state.get("season") or _season_of(on_date))
     played = {r["id"] for r in ls.get("results") or []}
     out = []
     for f in schedule(code, season, state["base_seed"]):

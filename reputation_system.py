@@ -2314,7 +2314,7 @@ def advise_coach(coach: Any, advice_key: str, team: Any = None,
                 target_player.usage_featured = True
                 # D19 (Wave A): stamp the grant -- the feature is form-gated
                 # and reviewed every FEATURED_REVIEW_GAMES of his own GP
-                # (deployment_policy._reassess_featured), not season-long.
+                # (deployment_policy.review_featured), not season-long.
                 target_player.usage_featured_mult = 1.50
                 try:
                     _fgp = getattr(getattr(target_player, "stats", None),
@@ -2679,11 +2679,13 @@ def suggest_tactics_to_coach(team: Any, changes: Dict[str, str],
 
 def enforce_tactics(team: Any, changes: Dict[str, str],
                     team_context: Optional[Dict[str, Any]] = None,
-                    mid_game: bool = False) -> Dict[str, Any]:
-    """The GM overrules the coach. It works -- and he won't forget it."""
+                    mid_game: bool = False,
+                    summary: str = "") -> Dict[str, Any]:
+    """The GM overrules the coach. It works -- and he won't forget it.
+    ``summary`` names what was enforced when it is not in ``changes``."""
     coach = _tactics_coach(team)
     n = _apply_tactic_changes(team, changes, mid_game=mid_game)
-    summ = _changes_summary(changes)
+    summ = summary or _changes_summary(changes)
     if coach is None:
         return {"applied": True, "n": n,
                 "text": "Changes enforced -- no head coach in place."}

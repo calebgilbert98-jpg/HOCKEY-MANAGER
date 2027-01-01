@@ -1,22 +1,3 @@
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 # sim_progress.py
 # Shared progress dialog + fallback-save helper for long sim operations
@@ -25,6 +6,8 @@ except Exception:  # pragma: no cover - bundle without Tk
 #     so the app shows live progress instead of a freeze;
 #   * threaded (run_threaded): the sim runs in a worker thread while the
 #     dialog stays fully responsive, with Cancel support.
+
+from tk_compat import tk, ttk
 
 import os
 import queue
@@ -207,6 +190,22 @@ def run_threaded(parent, title, worker, on_done=None,
     return dlg
 
 
+FALLBACK_SAVES_KEPT = 5
+
+
+def _trim_fallback_saves(fallback_dir, keep=FALLBACK_SAVES_KEPT):
+    """Keep the newest few snapshots this module wrote. Only its own
+    "fallback_*.hm" files in the fallback folder, never another save."""
+    import glob
+    files = sorted(glob.glob(os.path.join(fallback_dir, 'fallback_*.hm')),
+                   key=os.path.getmtime, reverse=True)
+    for path in files[keep:]:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def create_fallback_save(app, context: str):
     """Save a fallback snapshot before a heavy sim. Returns the filename
     or None. Never raises -- a failed fallback save must not block the sim.
@@ -222,6 +221,7 @@ def create_fallback_save(app, context: str):
         filename = os.path.join('fallback', f'fallback_{context}_{stamp}.hm')
         ok = mgr.save_game(filename, compress=True)
         if ok:
+            _trim_fallback_saves(fallback_dir)
             print(f"Fallback save created: {filename}")
             return filename
     except Exception as e:

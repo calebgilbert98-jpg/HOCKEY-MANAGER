@@ -1224,6 +1224,7 @@ class LinesScreen(BaseScreen):
         self._line_tabs = {}
         self._overview_label = None
         self._saved_snapshot = {}
+        self._stale_tabs = set()
         super().__init__(game, main_window, parent)
 
     def _build_body(self):
@@ -1302,8 +1303,7 @@ class LinesScreen(BaseScreen):
     def _on_tab_changed(self, index):
         """Refresh overview when switching to it; update toolbar state."""
         self._update_toolbar()
-        if index == 0:
-            self._render_overview()
+        self._draw_current_tab()
 
     def _update_toolbar(self):
         """Auto Best works everywhere (Overview = all lines/units).
@@ -1363,11 +1363,35 @@ class LinesScreen(BaseScreen):
             _log.debug("suppressed exception", exc_info=True)
 
     def _on_slots_changed(self):
-        """A slot was filled or cleared — refresh summaries/overview."""
-        for tab in self._line_tabs.values():
-            tab.refresh_summary()
-        if self.tabs.currentIndex() == 0:
+        """A slot was filled or cleared: redraw what is on screen now and
+        the other tabs when they are opened."""
+        self._stale_tabs = set(self._line_tabs)
+        self._draw_current_tab()
+
+    def _draw_current_tab(self):
+        tab = self._current_tab()
+        if tab is None:
             self._render_overview()
+        elif tab.tab_id in self._stale_tabs:
+            self._stale_tabs.discard(tab.tab_id)
+            tab.refresh_summary()
+
+    def _keep_pending_edits(self, team):
+        """True when there are unsaved changes for this club: leaving the
+        screen and coming back must not throw them away. Men who have left
+        the club since come out of them."""
+        if getattr(self, "_edited_team", None) is not team \
+                or not self._saved_snapshot \
+                or all(tab.get_slot_map() == self._saved_snapshot.get(tid)
+                       for tid, tab in self._line_tabs.items()):
+            return False
+        here = {id(p) for p in getattr(team, "roster", None) or ()}
+        for tab in self._line_tabs.values():
+            for slot in tab._slots.values():
+                if slot.player is not None and id(slot.player) not in here:
+                    slot.set_player(None)
+        self._on_slots_changed()
+        return True
 
     def _situation_group(self, tab_id):
         """Situation group ('es', 'pp', 'pk') for a tab_id, or None."""
@@ -1569,8 +1593,10 @@ class LinesScreen(BaseScreen):
         try:
             team = getattr(self.game, "user_team", None)
             from .lineup_source import dress_eligible as _eligible
-            all_players = [p for p in (getattr(team, "roster", None)
-                                       or []) if _eligible(p)] if team else []
+            goalie_slot = slot.slot_id in ("G1", "G2")
+            all_players = [
+                p for p in getattr(team, "roster", None) or []
+                if _eligible(p) and (_pos_group(p) == "G") == goalie_slot]
         except Exception:
             all_players = []
 
@@ -1798,6 +1824,9 @@ class LinesScreen(BaseScreen):
             if user_team is None:
                 self._render_overview()
                 return
+            if self._keep_pending_edits(user_team):
+                return
+            self._edited_team = user_team
             # First visit / fresh career: never land on empty lines.
             # League-wide, not user-only: AI clubs left the fantasy
             # draft with empty lineups (only the user club was ever
@@ -1841,10 +1870,7 @@ class LinesScreen(BaseScreen):
                     except Exception:
                         _log.debug("suppressed exception", exc_info=True)
             self._take_snapshot()
-            for tab in self._line_tabs.values():
-                tab.refresh_summary()
-            # Update overview tab
-            self._render_overview()
+            self._on_slots_changed()
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 

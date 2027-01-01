@@ -186,7 +186,8 @@ class TradeDeadlineManager:
         try:
             return trade_deadline_date(league)
         except Exception:
-            return date(self.DEADLINE_MONTH, self.DEADLINE_DAY)
+            today = self._game_today() or date.today()
+            return date(today.year, self.DEADLINE_MONTH, self.DEADLINE_DAY)
 
     def is_trade_deadline_day(self, current_date=None) -> bool:
         """Check if the current date is trade deadline day (derived).
@@ -775,9 +776,8 @@ class TradeDeadlineManager:
 
     def _generate_deadline_trade_id(self) -> str:
         """Generate unique trade ID for deadline day"""
-        timestamp = datetime.now().strftime("%Y%m%d%H%M%S")
-        random_suffix = f"{random.randint(1000, 9999)}"
-        return f"TDL_{timestamp}_{random_suffix}"
+        day = self._game_today() or date.today()
+        return f"TDL_{day:%Y%m%d}_{self.deadline_stats['total_trades'] + 1:04d}"
     
     def _log_trade_activity(self, trade_data: Dict, trade_id: str):
         """Log trade activity for deadline day tracking"""
@@ -1110,11 +1110,15 @@ class TradeDeadlineManager:
         return counts
 
     def _rental_assets(self, team, need_group=None) -> List[Dict[str, Any]]:
-        """Expiring-contract players (years_remaining == 0), best-first.
+        """Players who can walk this summer, best-first by what the league
+        believes of them: unrestricted, and in the last year of the deal.
 
         need_group: 'Forward' | 'Defense' | 'Goalie' | None (any group).
         These are the real rental chips a seller can offer.
         """
+        from attribute_composites import talent_tier_at
+        from salary_cap_system import _public_belief_overall \
+            as perceived_overall
         want = {"Forward": "F", "Defense": "D", "Goalie": "G"}.get(need_group)
         assets: List[Dict[str, Any]] = []
         try:
@@ -1125,7 +1129,7 @@ class TradeDeadlineManager:
             try:
                 contract = getattr(p, "contract", None)
                 years = int(getattr(contract, "years_remaining", 1) or 0)
-                if years != 0:
+                if years > 1 or int(getattr(p, "age", 27) or 27) < 27:
                     continue
                 pos = str(getattr(getattr(p, "primary_position", None),
                                   "value", "") or "").upper()
@@ -1140,9 +1144,10 @@ class TradeDeadlineManager:
                 else:
                     name = (str(getattr(p, "first_name", "") or "") + " " +
                             str(getattr(p, "last_name", "") or "")).strip() or "?"
-                ovr = int(getattr(p, "overall_rating", 0) or 0)
+                ovr = float(perceived_overall(p))
                 assets.append({"name": name, "pos": pos or "?",
-                               "ovr": ovr, "group": group})
+                               "ovr": ovr, "group": group,
+                               "tier": talent_tier_at(p, ovr)})
             except Exception:
                 continue
         assets.sort(key=lambda a: -a["ovr"])
@@ -1152,7 +1157,7 @@ class TradeDeadlineManager:
         rentals = self._rental_assets(team)
         if rentals:
             top = rentals[0]
-            return (f"Rental: {top['name']} ({top['pos']}, {top['ovr']} OVR)"
+            return (f"Rental: {top['name']} ({top['pos']}, {top['tier']})"
                     " — expiring contract")
         try:
             n_prospects = len(getattr(team, "prospects", None) or [])

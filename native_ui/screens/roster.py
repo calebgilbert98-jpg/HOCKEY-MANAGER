@@ -1872,16 +1872,13 @@ class RosterScreen(BaseScreen):
                             f"{name}: waiver placement failed "
                             f"({msg or 'unknown error'})")
                     continue
-                try:
-                    player.playing_where = "AHL"
-                except Exception:
-                    pass
-                # Stamp the AHL assignment (new-CBA recall gate).
-                try:
-                    import ahl_system as _ahl_stamp
-                    _ahl_stamp.stamp_ahl_assignment(player)
-                except Exception:
-                    pass
+                from .waivers import _demote_exempt
+                ok, msg = _demote_exempt(self.game, player)
+                if ok:
+                    moved += 1
+                else:
+                    errors.append(msg)
+                continue
             elif is_junior_return:
                 if getattr(player, "contract", None) is not None \
                         and _gc is not None:
@@ -1906,7 +1903,7 @@ class RosterScreen(BaseScreen):
             # --- Execute via the Team APIs (never raw list surgery) ---
             if is_recall:
                 import roster_limits as _rl_cap
-                if not _rl_cap._recall_fits_cap(team, player):
+                if not _rl_cap.recall_fits_cap(team, player):
                     player.playing_where = "AHL"
                     errors.append(
                         f"{name}: not enough cap space to recall him")
@@ -2121,8 +2118,10 @@ class RosterScreen(BaseScreen):
                 item = _SortItem(text)
                 if col in (2, 3, 4, 5, 6):
                     item.setData(Qt.UserRole,
-                                 {2: cinfo["ovr"], 4: cinfo["salary"],
-                                  5: cinfo["salary"]}.get(col, 0))
+                                 {2: cinfo["ovr"], 3: cinfo["age"],
+                                  4: cinfo["salary"], 5: cinfo["salary"],
+                                  6: cinfo["yrs"]
+                                  if cinfo["yrs"] != "--" else 0}[col])
                     item.setTextAlignment(Qt.AlignCenter)
                 if col == 0:
                     item.setData(Qt.UserRole + 1, cinfo["player"])

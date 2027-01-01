@@ -87,13 +87,10 @@ def _is_valuable_waiver_eligible(p):
 def rank_demotion_candidates(players):
     """Sort players for demotion: safest first.
     Returns (safe_list, risky_list). Safe = auto-demote OK.
-    Risky = valuable waiver-eligible, never auto-demote."""
+    Risky = a waiver-eligible man somebody would claim."""
     safe, risky = [], []
     for p in players:
-        if _is_valuable_waiver_eligible(p):
-            risky.append(p)
-        else:
-            safe.append(p)
+        (safe if _is_safe_demotion(p) else risky).append(p)
     # Safest first: waiver-exempt before low-value eligible,
     # then lowest overall within each group
     def _key(p):
@@ -584,6 +581,8 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
             _space += _relief  # ceiling rises by relief for the next LTIR
     _chosen = {id(p) for _, p, _ in moves}
 
+    _pair_demoted, _pair_recalled = [], []
+
     # -- Step 2: safe demotions, biggest REAL shed first.
     candidates = [p for p in roster
                   if id(p) not in _chosen
@@ -781,8 +780,8 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
                 return 0
 
         _esc_out = []       # dressable players escalation removes
-        _pair_out = list(locals().get("_pair_demoted") or [])
-        _pair_in = list(locals().get("_pair_recalled") or [])
+        _pair_out = list(_pair_demoted)
+        _pair_in = list(_pair_recalled)
 
         def _esc_dress_ok(p):
             # Healed-IR / AHL players are not dressable: removing them
@@ -1035,7 +1034,7 @@ def auto_fix_salary_cap(team, over_amount, incoming=None):
     return moves, None
 
 
-def apply_cap_fix_moves(team, moves, current_date=None):
+def apply_cap_fix_moves(team, moves, current_date=None, app=None):
     """Apply ('ltir'|'demote'|'release', player, predicted_relief) moves from
     auto_fix_salary_cap().
 
@@ -1051,10 +1050,23 @@ def apply_cap_fix_moves(team, moves, current_date=None):
     below the dressed 18+2 minimum mid-apply) and roll the recall back
     if the demote half fails, so no half-applied pair survives.
 
+    ``app`` is the game manager: with it a demoted man who needs waivers
+    goes on the wire, like any other.
+
     Returns (applied, skipped): applied = [(player, kind, relief)],
     skipped = [(player, reason)]. Never raises.
     """
     applied, skipped = [], []
+
+    def _down(p):
+        from roster_limits import _send_down
+        if app is not None and p in team.roster:
+            _send_down(app, team, p)
+            return
+        if p in team.roster:
+            team.roster.remove(p)
+        if p not in team.ahl_roster:
+            team.ahl_roster.append(p)
     try:
         import ir_system as _irs
     except Exception:
@@ -1145,10 +1157,7 @@ def apply_cap_fix_moves(team, moves, current_date=None):
             continue
         try:
             _shed = max(0, int(_arh(_p) or 0) - int(_mlcc(_p) or 0))
-            if _p in _ros:
-                _ros.remove(_p)
-            if _p not in _ahl:
-                _ahl.append(_p)
+            _down(_p)
             applied.append((_p, 'demote', _shed))
         except Exception as e:
             # Roll back the recall: leave no half-applied pair behind.
@@ -1167,14 +1176,8 @@ def apply_cap_fix_moves(team, moves, current_date=None):
         if kind not in ('demote', 'waive_demote'):
             continue
         try:
-            _ros = getattr(team, 'roster', None)
-            _ahl = getattr(team, 'ahl_roster', None)
-            if _ahl is None:
+            if getattr(team, 'ahl_roster', None) is None:
                 raise RuntimeError("no ahl_roster to receive demotion")
-            if _ros is not None and p in _ros:
-                _ros.remove(p)
-            if p not in _ahl:
-                _ahl.append(p)
             if kind == 'waive_demote':
                 # Waive-and-assign of healed-IR depth: assignment ends
                 # the IR stash (he was activated to be movable).
@@ -1185,6 +1188,7 @@ def apply_cap_fix_moves(team, moves, current_date=None):
                     p.waiver_days = 0
                 except Exception:
                     pass
+            _down(p)
             applied.append((p, kind, ch))
         except Exception as e:
             skipped.append((p, f"demote failed: {e}"))

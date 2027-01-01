@@ -436,6 +436,23 @@ def roll_turnovers(goalie, rng=None):
 # Goalie-coach + goalie-room mesh
 # ---------------------------------------------------------------------------
 
+def goalie_coach_of(team):
+    """The club's own goalie coach; the head coach where there is none."""
+    for member in getattr(team, "staff", None) or ():
+        role = getattr(member, "role", None)
+        if str(getattr(role, "value", role)) == "Goalie Coach":
+            return member
+    return getattr(team, "head_coach", getattr(team, "coach", None))
+
+
+def career_games_of(goalie) -> int:
+    """NHL games he has played, this season's included."""
+    try:
+        return int(getattr(goalie, "nhl_games_played", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def goalie_coach_factor(goalie, coach):
     """0.985 - 1.02. Trust builds with tenure; style fit matters.
 
@@ -446,28 +463,26 @@ def goalie_coach_factor(goalie, coach):
     factor = 1.0
     # Tenure trust: a goalie who has worked with his coach for years plays free.
     try:
-        tenure = int(getattr(coach, "tenure_years",
-                             getattr(coach, "years_with_team", 0)) or 0)
+        tenure = int(getattr(coach, "years_with_team", 0) or 0)
     except (TypeError, ValueError):
         tenure = 0
     factor *= 1.0 + min(tenure, 5) * ((COACH_TRUST_MAX - 1.0) / 5.0)
-    # Style fit: technicians love structure, fiery goalies chafe under
-    # disciplinarians, unorthodox goalies need a coach who lets them be weird.
+    # Style fit (Staff.coaching_philosophy): fiery goalies chafe under
+    # disciplinarians, calm ones in a run-and-gun room, and unorthodox ones
+    # need a coach who lets them be weird.
     temp = goalie_temperament(goalie)
-    style = str(getattr(coach, "coaching_style",
-                        getattr(coach, "style", "")) or "").lower()
+    style = str(getattr(coach, "coaching_philosophy", "") or "").lower()
     clash = False
-    if temp == FIERY and any(w in style for w in ("disciplinarian", "defensive", "strict")):
+    if temp == FIERY and style in ("disciplinarian", "defensive"):
         clash = True
-    elif temp == CALM and any(w in style for w in ("chaotic", "run-and-gun", "offensive")):
+    elif temp == CALM and style == "offensive":
         clash = True
-    elif temp == UNORTHODOX and any(w in style for w in ("structured", "system", "rigid")):
+    elif temp == UNORTHODOX and style == "disciplinarian":
         clash = True
     if clash:
         factor *= COACH_STYLE_CLASH_PENALTY
-    # A real goalie-coach specialty is gold for development AND game trust.
-    specialty = str(getattr(coach, "specialty", "") or "").lower()
-    if "goalie" in specialty:
+    # A coach who really knows the position earns game trust too.
+    if _attr(coach, "coaching_goalies") >= 80:
         factor *= 1.01
     return max(COACH_TRUST_MIN, min(1.03, factor))
 

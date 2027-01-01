@@ -577,6 +577,7 @@ class SeasonFlowScreen(BaseScreen):
                 self.main_window._season_flow_automation = auto
             except Exception:
                 pass
+        auto.refresh_milestones()
         return auto
 
     # ------------------------------------------------------------------

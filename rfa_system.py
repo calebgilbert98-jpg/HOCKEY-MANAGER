@@ -271,6 +271,16 @@ def rfa_rights_at_impasse(player) -> bool:
 # Offer-sheet compensation
 # ---------------------------------------------------------------------------
 
+def _cap_of(league) -> int:
+    """This season's cap, which the compensation bands rise with."""
+    for team in getattr(league, "teams", None) or []:
+        cap = int(getattr(team, "salary_cap", 0) or 0)
+        if cap and str(getattr(team, "league_name", "") or "") in (
+                "", "National Hockey League"):
+            return cap
+    return 0
+
+
 def offer_sheet_compensation(aav: int, cap: int = 0,
                              years: int = 1) -> Tuple[str, List[int]]:
     """(label, picks) for an offer sheet at the given AAV.
@@ -1138,7 +1148,8 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
             if r.random() > OFFER_SHEET_BASE_RATE * score:
                 continue
             years = r.choice([1, 2, 3, 4, 5])
-            label, picks = offer_sheet_compensation(aav, years=years)
+            label, picks = offer_sheet_compensation(
+                aav, _cap_of(league), years=years)
             # --- the PLAYER's side: he must agree to sign the sheet --------
             # Loyalty and bad blood are the classic vetoes (nobody signs
             # with a hated rival lightly -- especially a fan favourite who
@@ -1622,7 +1633,8 @@ def execute_offer_sheet(league, offering_team, original_team, player,
     except Exception:
         pass
     r = rng or random  # career stream (rng_state.py)
-    label, picks = offer_sheet_compensation(aav, years=years)
+    label, picks = offer_sheet_compensation(
+        aav, _cap_of(league), years=years)
     year = int(getattr(league, "season_year", 2026) or 2026) + 1
     # Atomic compensation: gather every required pick FIRST and only
     # transfer once all are found. A shortfall fails the whole sheet
@@ -1811,7 +1823,8 @@ def consider_offer_sheet_trade_alternative(app, league, offering_team,
         return d
 
     try:
-        comp_label, _bands = offer_sheet_compensation(aav, years=years)
+        comp_label, _bands = offer_sheet_compensation(
+            aav, _cap_of(league), years=years)
         comp_value = sum(_te.pick_trade_value(pk)
                          for pk in (compensation_picks or []))
         if comp_value <= 0:
@@ -2433,7 +2446,8 @@ def resolve_user_rfa(app, league, team, player, rng=None) -> Dict[str, Any]:
             if r.random() > OFFER_SHEET_BASE_RATE * score:
                 continue
             years = r.choice([1, 2, 3, 4, 5])
-            label, _picks = offer_sheet_compensation(aav, years=years)
+            label, _picks = offer_sheet_compensation(
+                aav, _cap_of(league), years=years)
             # the player's side: he must want to sign the sheet (loyalty /
             # bad blood vetoes apply to the user's RFAs too)
             try:

@@ -38,9 +38,28 @@ SEVERITY = {
     "violet": ("#4c1d95", "#ddd6fe"),
     "neutral": ("#263449", "#c7d0e0"),
 }
-_KIND_COLOUR = {"good": "#22c55e", "warn": "#f59e0b", "bad": "#ef4444",
-                "gold": "#e8b34b", "info": "#f1f5f9",
-                "violet": "#8b5cf6", "neutral": "#64748b"}
+# Pill fills for the colourblind-safe mode: same words, safe hues.
+_SEVERITY_SAFE = {
+    "good": ("#00513c", "#d5f5ea"),
+    "warn": ("#5c5600", "#fbf6b4"),
+    "bad": ("#7a3500", "#ffdcc4"),
+}
+
+
+def _severity(kind):
+    from native_ui.palette import COLOURBLIND, palette
+    if kind in _SEVERITY_SAFE and palette() is COLOURBLIND:
+        return _SEVERITY_SAFE[kind]
+    return SEVERITY.get(kind, SEVERITY["neutral"])
+
+
+def _kind_colour(kind, default=None):
+    """Accent for a severity word, in the player's colour mode."""
+    from native_ui.palette import semantic
+    fixed = {"info": "#f1f5f9", "violet": "#8b5cf6", "neutral": "#64748b"}
+    if kind in ("good", "warn", "bad", "gold"):
+        return semantic(kind)
+    return fixed.get(kind, default)
 
 
 def tier_colour(value):
@@ -57,8 +76,9 @@ def frac_colour(frac):
     f = float(frac or 0)
     # Same four ramp colours, relative cutoffs: gold near the
     # leader, green strong, white ok, red thin/weak.
-    return ("#e8b34b" if f >= 0.92 else "#22c55e" if f >= 0.78 else
-            "#f1f5f9" if f >= 0.42 else "#ef4444")
+    from native_ui.palette import semantic
+    return semantic("gold" if f >= 0.92 else "good" if f >= 0.78 else
+                    "ok" if f >= 0.42 else "bad")
 
 
 def frac_word(frac):
@@ -69,7 +89,7 @@ def frac_word(frac):
 
 
 def severity_pill(text, kind="neutral", tooltip=""):
-    bg, fg = SEVERITY.get(kind, SEVERITY["neutral"])
+    bg, fg = _severity(kind)
     pill = pill_label(str(text), bg, fg, tooltip)
     pill.setMaximumHeight(24)
     return pill
@@ -204,7 +224,7 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
     _panel_head(lay, title, team_name)
     for raw in rows:
         r = _row_dict(raw)
-        colour = r.get("colour") or _KIND_COLOUR.get(
+        colour = r.get("colour") or _kind_colour(
             r.get("kind") or r.get("pill_kind"), TOKENS["accent"])
         h = QHBoxLayout()
         h.setSpacing(7)
@@ -228,7 +248,7 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
         label = QLabel(str(r.get("label", "")))
         style_text(label, "text_soft", 12, 700 if player else 600)
         if r.get("sub"):
-            label.setText(f"{r.get('label', '')}  "
+            label.setText(f"{_html.escape(str(r.get('label', '')))}  "
                           f"<span style='color:{TOKENS['muted2']}'>"
                           f"{_html.escape(str(r['sub']))}</span>")
         # Fixed label column: variable name lengths made bar starts
@@ -367,8 +387,9 @@ def gauge_colour(frac, invert=False):
     f = float(frac or 0)
     if invert:
         f = 1.0 - f
-    return ("#ef4444" if f > 0.97 else "#f59e0b" if f > 0.88 else
-            "#f1f5f9" if f > 0.7 else "#22c55e")
+    from native_ui.palette import semantic
+    return semantic("bad" if f > 0.97 else "warn" if f > 0.88 else
+                    "ok" if f > 0.7 else "good")
 
 
 # --- QLabel rich-text pills (watch side lineups) ---------------------------
@@ -424,7 +445,7 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
     _panel_head(lay, title, team_name)
     for raw in rows:
         r = _row_dict(raw)
-        colour = r.get("colour") or _KIND_COLOUR.get(
+        colour = r.get("colour") or _kind_colour(
             r.get("kind") or r.get("pill_kind"), TOKENS["accent"])
         h = QHBoxLayout()
         h.setSpacing(7)
@@ -446,7 +467,7 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
         label = QLabel(str(r.get("label", "")))
         style_text(label, "text_soft", 12, 600)
         if r.get("sub"):
-            label.setText(f"{r.get('label', '')}  "
+            label.setText(f"{_html.escape(str(r.get('label', '')))}  "
                           f"<span style='color:{TOKENS['muted2']}'>"
                           f"{_html.escape(str(r['sub']))}</span>")
         h.addWidget(label)
@@ -505,7 +526,7 @@ class _TimelineTrack(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(TOKENS["surface"]))
         p.drawRoundedRect(x0, mid - 5, w, 10, 5, 5)
-        span_col = "#22c55e" if self._open else "#64748b"
+        span_col = _kind_colour("good") if self._open else "#64748b"
         p.setBrush(QColor(span_col))
         p.drawRoundedRect(int(x0 + self._s * w), mid - 5,
                           max(6, int((self._e - self._s) * w)), 10, 5, 5)
@@ -562,7 +583,7 @@ def kpi_card_grid(cards, accent=TOKENS["accent"], columns=3):
     grid.setContentsMargins(0, 0, 0, 0)
     grid.setSpacing(8)
     for i, (label, value, sub, kind) in enumerate(cards):
-        colour = _KIND_COLOUR.get(kind, accent)
+        colour = _kind_colour(kind, accent)
         card = QFrame()
         card.setObjectName("panel")
         card.setStyleSheet(
@@ -620,14 +641,17 @@ class _Sparkline(QWidget):
 
 
 def sparkline_panel(title, values, labels=(), fmt=str,
-                    accent=TOKENS["accent"], team_name="", note=""):
+                    accent=TOKENS["accent"], team_name="", note="",
+                    less_is_better=False):
     """Sparkline from a REAL series (season history, committed-by-year
     from actual contracts). Returns None under 2 points -- never
     invents a trend to fill the panel."""
     vals = [float(v) for v in (values or [])]
     if len(vals) < 2:
         return None
-    colour = "#22c55e" if vals[-1] >= vals[0] else "#ef4444"
+    better = (vals[-1] <= vals[0] if less_is_better
+              else vals[-1] >= vals[0])
+    colour = _kind_colour("good" if better else "bad")
     frame, lay = _panel_frame(accent)
     _panel_head(lay, title, team_name)
     lay.addWidget(_Sparkline(vals, colour))

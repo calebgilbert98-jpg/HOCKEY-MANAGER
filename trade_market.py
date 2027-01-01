@@ -3268,7 +3268,10 @@ def _add_raw_target(pid_str, name, notes, priority=2, league=None):
         return bool(mgr.add_player(str(pid_str), str(name or "?"),
                                    _SHORTLIST_CATEGORY,
                                    notes=(notes or "")[:200],
-                                   priority=priority))
+                                   priority=priority,
+                                   on_date=getattr(
+                                       getattr(league, "_game_manager", None),
+                                       "current_date", None)))
     except Exception:
         return False
 

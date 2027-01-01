@@ -234,7 +234,8 @@ def _eulerian_orientation(edges, n):
     return oriented[:len(edges)]
 
 
-def build_matchups(teams, games_per_team=DEFAULT_GAMES_PER_TEAM, seed=0):
+def build_matchups(teams, games_per_team=DEFAULT_GAMES_PER_TEAM, seed=0,
+                   max_meetings=6):
     """All regular-season matchups for ``teams`` (objects or dicts).
 
     Returns [(home_team, away_team, 'HOME'), ...] -- the shape
@@ -262,10 +263,10 @@ def build_matchups(teams, games_per_team=DEFAULT_GAMES_PER_TEAM, seed=0):
         raise ValueError(
             "%d teams x %d games is an odd team-games total; every game "
             "accounts for 2, so this slate is impossible" % (n, games))
-    if games > 6 * (n - 1):
+    if games > max_meetings * (n - 1):
         raise ValueError(
-            "%d games per team averages over 6 meetings with every "
-            "opponent" % games)
+            "%d games per team averages over %d meetings with every "
+            "opponent" % (games, max_meetings))
     ring = _ordered(teams)
     base = 2 if games >= 2 * (n - 1) else 1
     extra_degree = games - base * (n - 1)
@@ -691,7 +692,9 @@ def plan_expansion(league, specs, scheme=None, games_per_team=None):
                   "division": div}
                  for conf, div, t in ce.structure_teams(structure)]
         try:
-            metrics = matchup_metrics(build_matchups(dummy, games), dummy)
+            metrics = matchup_metrics(build_matchups(
+                dummy, games,
+                max_meetings=settings.max_meetings_per_opponent), dummy)
         except ValueError as exc:
             errors.append(str(exc))
     entry_draft_year = int(getattr(league, "season_year", 0) or 0) + 1
@@ -955,7 +958,7 @@ def execute_expansion(league, specs, scheme=None, games_per_team=None,
             for slot in [s for s, p in lineup.items() if p is player]:
                 del lineup[slot]
             source.remove_player(player)
-            player.captaincy = None
+            player.captaincy = ""
             team.add_player(player, "roster")
             picks.append({"from": pick["team"],
                           "player": "%s %s" % (player.first_name,

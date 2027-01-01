@@ -775,6 +775,75 @@ def submit_offer(game, player, kind, years, aav, extras=None):
     return st
 
 
+def _fair_term(age):
+    """Years a player that age is usually given."""
+    return 3 if age < 25 else 4 if age < 30 else 2 if age < 34 else 1
+
+
+def auto_negotiate(parent, game):
+    """Offer every man on an expiring deal what he is asking, at a term
+    that suits his age, and mail the answers. True when offers went out.
+    One way in for the Contracts and Finances screens."""
+    from salary_cap_system import league_minimum_salary
+    from staff_renewals import deal_wanted, offer_new_deal
+    title = "Auto-Negotiate"
+    gm = _resolve_gm(game) or game
+    team = _user_team(game)
+    if team is None:
+        modal.warning(parent, title, "No team loaded.")
+        return False
+    players = [p for p in [*(team.roster or ()), *(team.ahl_roster or ())]
+               if _contract_years(p) == 1]
+    staff = [] if getattr(game, "mp_client", None) is not None else [
+        s for s in team.staff or ()
+        if int(getattr(s, "contract_years", 0) or 0) == 1]
+    n = len(players) + len(staff)
+    if not n:
+        modal.information(parent, title, "No expiring contracts found.")
+        return False
+    if modal.question(
+            parent, title,
+            f"Offer new deals to all {n} on expiring contracts, at about "
+            "what each is asking? Deals that do not fit under the cap are "
+            "skipped. Results arrive in your inbox.") != QMessageBox.Yes:
+        return False
+    league = getattr(gm, "league", None)
+    floor = league_minimum_salary(getattr(league, "season_year", None))
+    results = []
+    for p in players:
+        years = _fair_term(int(getattr(p, "age", 27) or 27))
+        est = _extension_estimate(p, None, team, years)
+        aav = max(floor, int(round(
+            est["aav_estimate"] * est["term_mult"], -4)))
+        ok, why = _extension_window(game, p)
+        if ok:
+            ok, why = _validate_extension(game, p, aav, years)
+        if not ok:
+            results.append(f"{_player_name(p)}: skipped ({why})")
+            continue
+        status = submit_offer(game, p, "extend", years, aav).get("status")
+        word = {"accepted": "signed", "countered": "made a counter-offer",
+                "awaiting_agent": "offer sent"}.get(status, "said no")
+        results.append(f"{_player_name(p)}: {word} "
+                       f"({years} yr at {_fmt_money(aav)})")
+    for s in staff:
+        salary = deal_wanted(s, 2)
+        ok, said = offer_new_deal(league, team, s, salary, 2)
+        results.append(f"{s.full_name}: {'signed' if ok else 'no deal'} "
+                       f"({said})")
+    from game_classes import EmailMessage
+    gm.send_email_to_user(EmailMessage(
+        sender="System", sender_type="System",
+        date_sent=getattr(gm, "current_date", None),
+        category="Contracts", priority=2,
+        subject="Auto-Negotiation Results",
+        content="The offers are out:\n" + "\n".join(
+            f"\u2022 {r}" for r in results)))
+    modal.information(parent, title,
+                      "Done. Check your inbox for the results.")
+    return True
+
+
 def submit_elc(game, player, salary, signing_bonus=0, performance_bonus=0):
     """An entry-level offer, one way for every screen. On a client the host
     answers it and the verdict here is "sent"."""
@@ -2159,7 +2228,8 @@ class ContractsScreen(BaseScreen):
                 "Committed by season", _series,
                 labels=[str(_season + a) for a in range(6)],
                 fmt=_fmt_money, accent=_ta(self.game), team_name=_tname,
-                note="Signed contracts only; extensions excluded.")
+                note="Signed contracts only; extensions excluded.",
+                less_is_better=True)
             if _spark is not None:
                 self._expiry_lay.addWidget(_spark, 1)
         except Exception as e:
@@ -2199,92 +2269,5 @@ class ContractsScreen(BaseScreen):
     # -- auto-negotiate --------------------------------------------------
 
     def _auto_negotiate(self):
-        """Auto-negotiate extensions with every expiring deal.
-
-        Native equivalent of the game's auto_negotiate_extensions, minus
-        the Tk messageboxes (which must never pop in the Qt UI): offers
-        are pre-validated through the game's own gates, run through the
-        real handle_contract_offer(notify="quiet"), and the results land
-        in one inbox digest. Confirm-gated like the web button.
-        """
-        game = self.game
-        team = _user_team(game)
-        if team is None:
-            modal.warning(self, "Auto-Negotiate", "No team loaded.")
-            return
-        players = []
-        for lst in ("roster", "ahl_roster"):
-            players.extend(
-                safe_call(lambda: list(getattr(team, lst, None) or []),
-                      [], context="contracts/_auto_negotiate") or [])
-        expiring_players = [p for p in players if _contract_years(p) == 1]
-        expiring_staff = [
-            s for s in safe_call(lambda: list(getattr(team, "staff", None)
-                                          or []), [], context="contracts/_auto_negotiate") or []
-            if safe_call(lambda: int(getattr(s, "contract_years", 0) or 0),
-                     0, context="contracts/_auto_negotiate") == 1]
-        n = len(expiring_players) + len(expiring_staff)
-        if n == 0:
-            modal.information(
-                self, "Auto-Negotiate", "No expiring contracts found.")
-            return
-        reply = modal.question(
-            self, "Auto-Negotiate",
-            f"Auto-negotiate extensions with {n} expiring contract(s)? "
-            f"Results will arrive in your inbox.")
-        if reply != QMessageBox.Yes:
-            return
-        results = []
-        for person in expiring_players + expiring_staff:
-            name = safe_call(lambda: getattr(person, "full_name", None),
-                         None, context="contracts/_auto_negotiate") or safe_call(
-                             lambda: getattr(person, "name", "Unknown"),
-                             "Unknown", context="contracts/_auto_negotiate")
-            salary = _contract_salary(person) or safe_call(
-                lambda: int(getattr(person, "salary", 750_000)
-                            or 750_000), 750_000, context="contracts/_auto_negotiate")
-            years = _contract_years(person) or safe_call(
-                lambda: int(getattr(person, "contract_years", 1) or 1), 1, context="contracts/_auto_negotiate")
-            # Pre-validate through the game's own gate so the offer path
-            # never reaches its Tk messagebox fallback.
-            ok, reason = safe_call(
-                lambda: game._validate_contract_terms(
-                    person, salary, years, extension=True),
-                (False, "validation failed"), context="contracts/_auto_negotiate")
-            if not ok:
-                results.append(f"{name}: Skipped ({reason})")
-                continue
-            _orig_sal = getattr(person, "salary", None)
-            _orig_yrs = getattr(person, "contract_years", None)
-            try:
-                person.salary = salary
-                person.contract_years = years
-            except Exception:
-                pass
-            try:
-                accepted = game.handle_contract_offer(
-                    person, extension=True, notify="quiet")
-            except Exception as e:
-                person.salary, person.contract_years = _orig_sal, _orig_yrs
-                results.append(f"{name}: Error ({e})")
-                continue
-            if not accepted:
-                # Staged offer terms must not leak on rejection.
-                person.salary, person.contract_years = _orig_sal, _orig_yrs
-            results.append(
-                f"{name}: {'Accepted' if accepted else 'Rejected'}")
-        try:
-            from game_classes import EmailMessage
-            game.send_email_to_user(EmailMessage(
-                sender="System", sender_type="System",
-                date_sent=getattr(game, "current_date", None) or date.today(),
-                category="Contracts", priority=2,
-                subject="Auto-Negotiation Results",
-                content="Automatic extension negotiations complete:\n" +
-                        "\n".join(f"\u2022 {r}" for r in results)))
-        except Exception:
-            pass
-        modal.information(
-            self, "Auto-Negotiate",
-            "Auto-negotiation complete — check your inbox for results.")
-        self.refresh()
+        if auto_negotiate(self, self.game):
+            self.refresh()

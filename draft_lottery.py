@@ -166,7 +166,10 @@ def expansion_teams_for_year(league: Any, year: int) -> List[Any]:
                 entry_year = int(record.get("season_year")) + 1
             except (TypeError, ValueError):
                 continue
-        if int(entry_year) != int(year):
+        try:
+            if int(entry_year) != int(year):
+                continue
+        except (TypeError, ValueError):
             continue
         for entry in record.get("teams") or []:
             if isinstance(entry, dict):
@@ -178,7 +181,7 @@ def expansion_teams_for_year(league: Any, year: int) -> List[Any]:
                 _add(_team_name(team))
         except (TypeError, ValueError):
             continue
-    return ordered[:EXPANSION_PIN - 1] if len(ordered) > 2 else ordered
+    return ordered[:EXPANSION_PIN]      # a fourth club is seeded as usual
 
 
 def _reverse_standings(league: Any,
@@ -204,7 +207,7 @@ def _pinned_insert(names: List[str], expansion_names: List[str]
                    ) -> List[str]:
     """Insert expansion names at their pinned slots (top-3 in round
     1 projection / 3rd in later rounds): one club at #3, two at
-    #2/#3, ahead of the reverse-standings list."""
+    #2/#3, three at the top, ahead of the reverse-standings list."""
     if not expansion_names:
         return list(names)
     at = max(0, EXPANSION_PIN - len(expansion_names))

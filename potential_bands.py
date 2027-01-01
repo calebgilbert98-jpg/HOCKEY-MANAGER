@@ -104,6 +104,10 @@ BAND_VERSION = 1
 
 # Grade ceilings mirror Player._potential_cap (the live overall scale).
 _GRADE_BASE = {"A": 87.0, "B": 82.0, "C": 76.0, "D": 69.0, "F": 62.0}
+#: Steps between the letters, closer than half a letter so that every rung
+#: is above the one below it (an A- used to cap under a B+).
+_GRADE_STEP = {"A+": 90.0, "A-": 85.0, "B+": 84.0, "B-": 79.0,
+               "C+": 78.0, "C-": 74.0, "D+": 71.0, "D-": 67.0}
 _LADDER = ["F", "D", "D+", "C-", "C", "C+", "B-", "B", "B+",
            "A-", "A", "A+"]
 
@@ -169,13 +173,7 @@ def _overall(player: Any) -> float:
 def grade_cap(grade: Any) -> float:
     """Overall ceiling a potential grade implies (live game scale)."""
     g = str(grade or "C").strip().upper() or "C"
-    cap = _GRADE_BASE.get(g[:1], 76.0)
-    if len(g) > 1:
-        if g[1] == "+":
-            cap += 3.0
-        elif g[1] == "-":
-            cap -= 3.0
-    return cap
+    return _GRADE_STEP.get(g[:2], _GRADE_BASE.get(g[:1], 76.0))
 
 
 def cap_to_grade(cap: float) -> str:
@@ -401,7 +399,8 @@ def seed_band(player: Any, force: bool = False) -> Optional[Dict[str, Any]]:
         center = max(center, _f(getattr(player, "potential", 0)))
     half = band_half_width(age, goalie)
     low = max(52.0, min(center, peak - 2.0) - half)
-    high = min(peak, center + half)
+    # Never below the player he already is.
+    high = max(min(peak, center + half), min(99.0, _overall(player)))
     if high - low < 2.0:                       # degenerate clamp guard
         high = min(peak, low + 2.0)
     mu = _clamp((center - low) / (high - low), _MU_MIN, _MU_MAX)
@@ -425,6 +424,12 @@ def seed_band(player: Any, force: bool = False) -> Optional[Dict[str, Any]]:
     return band
 
 
+def _still_growing(player: Any) -> bool:
+    """Past this age no year is ever scored, so a band set there stays."""
+    kind = "goalie" if _is_goalie(player) else "skater"
+    return _age(player) <= _GROWTH_END[kind]
+
+
 def ensure_band(player: Any,
                 reseed_if_truth_changed: bool = True
                 ) -> Optional[Dict[str, Any]]:
@@ -444,6 +449,7 @@ def ensure_band(player: Any,
         # Returning the stored dict preserves mutation semantics:
         # the old code stored the very copy it returned.
         if (reseed_if_truth_changed and stored.get("years", 0) == 0
+                and _still_growing(player)
                 and str(stored.get("seeded_from", "")).upper()
                 != _true_grade(player)):
             return seed_band(player, force=True)
@@ -452,6 +458,7 @@ def ensure_band(player: Any,
     if band is None:
         return seed_band(player, force=True)
     if (reseed_if_truth_changed and band.get("years", 0) == 0
+            and _still_growing(player)
             and str(band.get("seeded_from", "")).upper() != _true_grade(player)):
         return seed_band(player, force=True)
     # Keep the sanitized copy as the stored state (self-healing saves).

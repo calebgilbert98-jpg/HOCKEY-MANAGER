@@ -828,7 +828,8 @@ class EntityContextMenu(QMenu):
                                    name,
                                    cat.currentText(),
                                    notes=notes.toPlainText().strip(),
-                                   priority=prio_map.get(prio.currentText(), 2))
+                                   priority=prio_map.get(prio.currentText(), 2),
+                                   on_date=getattr(game, "current_date", None))
             if added:
                 modal.information(
                     main_window, "Shortlist",

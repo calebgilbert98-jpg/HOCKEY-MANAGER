@@ -56,20 +56,27 @@ class _NumericItem(QTableWidgetItem):
 
 
 def suggested_target(player, goal_type):
+    """(target, basis) inside the range the rules allow."""
+    target, basis = _suggested_target(player, goal_type)
+    low, high = _sg.GOAL_TARGET_RANGES.get(goal_type, (1, target))
+    return max(low, min(high, target)), basis
+
+
+def _suggested_target(player, goal_type):
     """(target, basis) preseason-usable suggestion.
 
-    Last season scaled to 82 games + ~10% stretch when LS exists;
+    Last season scaled to 84 games + ~10% stretch when LS exists;
     otherwise an OVR/age projection (young players projected up,
     veterans flat). Never a bare default 20 for everyone."""
     ls = last_season_line(player)
     age = int(getattr(player, "age", 26) or 26)
-    try:
-        ovr = int(player.overall_rating())
-    except Exception:
-        ovr = 70
+    from salary_cap_system import _public_belief_overall
+    ovr = int(_public_belief_overall(player))
     stretch = 1.15 if age < 24 else 1.10 if age <= 29 else 1.03
+    if goal_type == "gaa":
+        stretch = 2 - stretch       # fewer is better
     if ls and ls["gp"] >= 20:
-        per82 = lambda v: v / ls["gp"] * 82
+        per82 = lambda v: v / ls["gp"] * 84
         base = {"goals": per82(ls["g"]), "assists": per82(ls["a"]),
                 "points": per82(ls["pts"]), "games_played": 78,
                 "wins": ls["w"] / max(1, ls["gp"]) * 55,
@@ -82,7 +89,7 @@ def suggested_target(player, goal_type):
                 return max(880, min(940, int(base) + 3)), \
                     f"last season .{int(base)} + a nudge"
             return max(1, round(base * stretch)), \
-                (f"last season {ls['gp']} GP pace over 82, "
+                (f"last season {ls['gp']} GP pace over 84, "
                  f"+{int((stretch - 1) * 100)}% stretch (age {age})")
     # Projection from OVR when no LS on file.
     proj = {"goals": max(3, (ovr - 55) * 0.9),
@@ -95,7 +102,7 @@ def suggested_target(player, goal_type):
             "goals", "assists", "points"):
         proj *= 0.55
     return max(1, round(proj * stretch)), \
-        f"projected from {ovr} OVR, age {age} (no last season on file)"
+        f"projected from his reputation, age {age} (no last season on file)"
 
 
 def ls_text(player):

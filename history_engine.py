@@ -279,17 +279,20 @@ def ensure_history_dict(hist: Any) -> Dict[str, Any]:
         for award, rows in ah.items():
             if not isinstance(rows, list):
                 continue
-            clean_rows, seen_seasons = [], set()
+            key = _award_key(award)
+            clean_rows = out["award_history"].get(key) or []
+            seen_seasons = {str(r["season"]) for r in clean_rows}
             for row in rows:
                 if not isinstance(row, dict) or row.get("season") is None \
                         or not row.get("winner"):
                     continue
-                season_key = str(row["season"])
+                season = _award_season(row["season"], row.get("source"))
+                season_key = str(season)
                 if season_key in seen_seasons:
                     continue
                 seen_seasons.add(season_key)
                 clean_rows.append({
-                    "season": row["season"],
+                    "season": season,
                     "winner": str(row["winner"]),
                     "winner_id": row.get("winner_id"),
                     "team": str(row.get("team", "") or ""),
@@ -298,7 +301,7 @@ def ensure_history_dict(hist: Any) -> Dict[str, Any]:
                     "source": str(row.get("source", "sim") or "sim"),
                 })
             if clean_rows:
-                out["award_history"][str(award)] = sorted(
+                out["award_history"][key] = sorted(
                     clean_rows, key=lambda r: str(r["season"]))
     # Seen totals (milestone crossing detection).
     seen_totals = hist.get("_seen_totals")
@@ -739,15 +742,41 @@ def all_retired_numbers(hist: Dict[str, Any]) -> List[Dict[str, Any]]:
 # Award history
 # ---------------------------------------------------------------------------
 
+def _award_key(award: Any) -> str:
+    """One key per trophy, whichever name a source uses for it:
+    "Hart Trophy (MVP)", "Hart Trophy" and "hart" are all "hart"."""
+    from accolades import ACCOLADE_LABELS
+    text = str(award or "").strip().lower()
+    if text == "championship":
+        return "stanley_cup"
+    plain = text.split(" (")[0].replace(" memorial", "")
+    for key, label in ACCOLADE_LABELS.items():
+        if text == key or plain == label.lower().replace(" memorial", ""):
+            return key
+    return text
+
+
+def _award_season(season: Any, source: str = "") -> Any:
+    """The year the season started. "2024-25" is 2024; a trophy case files
+    its awards under the year of the ceremony, one later."""
+    text = str(season)
+    if len(text) == 7 and text[:4].isdigit() and text[4] == "-":
+        return int(text[:4])
+    if isinstance(season, str) and len(text) == 4 and text.isdigit():
+        return int(text) - (1 if source == "accolades" else 0)
+    return season
+
+
 def record_award(hist: Dict[str, Any], award: str, season: Any,
                  winner: str, team: str = "", winner_id: Any = None,
                  finalists: Optional[List[str]] = None,
                  source: str = "sim") -> Dict[str, Any]:
     """Bank one award winner. First record wins; a conflicting
     re-record is reported, never applied. Same winner again = no-op."""
-    award = str(award or "").strip().lower()
+    award = _award_key(award)
     if not award or season is None or not winner:
         return {"ok": False, "reason": "award, season and winner required"}
+    season = _award_season(season, source)
     rows = hist["award_history"].setdefault(award, [])
     for row in rows:
         if str(row["season"]) == str(season):
@@ -768,14 +797,14 @@ def record_award(hist: Dict[str, Any], award: str, season: Any,
 
 
 def award_winners(hist: Dict[str, Any], award: str) -> List[Dict[str, Any]]:
-    return list(hist["award_history"].get(str(award).lower(), []))
+    return list(hist["award_history"].get(_award_key(award), []))
 
 
 def most_award_wins(hist: Dict[str, Any],
                     award: Optional[str] = None) -> List[Dict[str, Any]]:
     """[{winner, wins, seasons}] most first; one award or all combined."""
     tally: Dict[str, Dict[str, Any]] = {}
-    awards = [str(award).lower()] if award else list(hist["award_history"])
+    awards = [_award_key(award)] if award else list(hist["award_history"])
     for key in awards:
         for row in hist["award_history"].get(key, []):
             entry = tally.setdefault(row["winner"],
@@ -854,8 +883,6 @@ def import_award_history(hist: Dict[str, Any], league: Any,
                 year = entry.get("year")
                 if not award or year is None:
                     continue
-                # Accolade years are ceremony years / season labels;
-                # keep them verbatim as the season key.
                 if record_award(hist, award, year, _name(p), team=team_name,
                                 winner_id=getattr(p, "id", None),
                                 source="accolades")["reason"] == "":
@@ -913,7 +940,7 @@ def scan_milestone_beats(hist: Dict[str, Any], league: Any,
             "threshold": threshold, "tier": tier, "scope": scope,
             "season": season, "date": str(date) if date else None,
             "seeded": bool(seeded), "club_nth": nth,
-            "headline": (f"{_name(player)} reaches his {label}"
+            "headline": (f"{_name(player)} reaches the {label} mark"
                          + (f" -- the {_ordinal(nth)} player in save "
                             f"history to do it." if nth > 1 else
                             " -- a first in save history.")),

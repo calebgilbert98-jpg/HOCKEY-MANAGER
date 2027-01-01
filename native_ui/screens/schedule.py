@@ -159,8 +159,6 @@ def _schedule_entries(game):
                     continue
                 if item.get("league", "NHL") != "NHL":
                     continue
-                if item.get("playoff"):
-                    continue
                 yield item
         except Exception:
             continue
@@ -297,6 +295,7 @@ def _load_games(game):
                 # without the stamp are still exhibitions (the raw
                 # read labelled them regular-season games).
                 "preseason": _entry_preseason(entry, key),
+                "playoff": bool(entry.get("playoff")),
                 "is_user": my_name in (home, away),
                 "is_today": is_today,
                 "is_past": is_past,
@@ -364,7 +363,8 @@ def _enrich_games(game, games, my_name, today_key):
                 if g["is_user"]:
                     if winner == my_name:
                         g["result"] = "W"
-                    elif g["overtime"] or g["shootout"]:
+                    elif (g["overtime"] or g["shootout"]) \
+                            and not g["playoff"]:
                         g["result"] = "OTL"
                     else:
                         g["result"] = "L"
@@ -374,7 +374,8 @@ def _enrich_games(game, games, my_name, today_key):
             du = g["days_until"]
             if g["played"]:
                 g["status_text"] = "Final" + (" · Pre" if g["preseason"]
-                                              else "")
+                                              else " · Playoffs"
+                                              if g["playoff"] else "")
             elif du is not None and du < 0:
                 g["status_text"] = "Missed"
             elif du == 0:
@@ -392,32 +393,32 @@ def _enrich_games(game, games, my_name, today_key):
 
 
 def _sim_missed_game(game, date_iso, home_name, away_name):
-    """Quick-sim one past, never-played scheduled game.
-
-    Ported from web_ui/bridge.py::_sim_missed_game (desktop parity with
-    windows.ScheduleView.simulate_selected_game). Never raises.
-    Orchestrator: validate -> locate entry -> run sim -> record -> finalize.
-    """
-    try:
-        resolved = _validate_missed_game(game, date_iso, home_name, away_name)
-        if resolved is None:
-            return
-        gm, league, gdate = resolved
-        found = _find_missed_entry(game, league, gdate, home_name, away_name)
-        if found is None:
-            return
-        entry, home_team, away_team = found
-        preseason = _entry_preseason(entry, gdate)
-        sim, winner, loser, scores, events, notable, went_ot, went_so = \
-            _run_missed_sim(gm, gdate, home_team, away_team,
-                            preseason=preseason)
-        _record_missed_result(game, gm, gdate, home_team, away_team, sim,
-                              winner, loser, scores, events, notable,
-                              went_ot, went_so, preseason=preseason)
-        _finalize_missed_game(game, gm, gdate, entry, sim,
-                              home_name, away_name, scores)
-    except Exception:
-        pass
+    """Play one of your own past games that never was. Returns "" or what
+    went wrong. The schedule is stamped as soon as the game is over, so an
+    error later on can never let it be played twice."""
+    resolved = _validate_missed_game(game, date_iso, home_name, away_name)
+    if resolved is None:
+        return "Only games before today can be played from here."
+    gm, league, gdate = resolved
+    if getattr(getattr(gm, "user_team", None), "team_name", None) not in (
+            home_name, away_name):
+        return "That game belongs to two other clubs."
+    found = _find_missed_entry(game, league, gdate, home_name, away_name)
+    if found is None:
+        return "That game has already been played."
+    entry, home_team, away_team = found
+    preseason = _entry_preseason(entry, gdate)
+    sim, winner, loser, scores, events, notable, went_ot, went_so = \
+        _run_missed_sim(gm, gdate, home_team, away_team,
+                        preseason=preseason)
+    if isinstance(entry, dict):
+        entry["home_score"], entry["away_score"] = scores
+    _record_missed_result(game, gm, gdate, home_team, away_team, sim,
+                          winner, loser, scores, events, notable,
+                          went_ot, went_so, preseason=preseason)
+    _finalize_missed_game(game, gm, gdate, entry, sim,
+                          home_name, away_name, scores)
+    return ""
 
 
 def _validate_missed_game(game, date_iso, home_name, away_name):
@@ -853,7 +854,8 @@ class ScheduleScreen(BaseScreen):
         games = [g for g in self._data["games"] if g["is_user"]]
         my = self._data.get("user_team", "")
         accent = _team_colors(my)["primary"] if my else TOKENS["accent"]
-        played = [g for g in games if g["played"] and not g["preseason"]]
+        played = [g for g in games if g["played"]
+                  and not g["preseason"] and not g["playoff"]]
         w = sum(1 for g in played if g["result"] == "W")
         l = sum(1 for g in played if g["result"] == "L")
         otl = sum(1 for g in played if g["result"] == "OTL")
@@ -989,13 +991,10 @@ class ScheduleScreen(BaseScreen):
             label += f" · {self._data['user_team']}"
         self._count_label.setText(label)
         self._empty.setVisible(not rows)
-        if not rows and not self._empty_panels.isVisible():
-            try:
-                lay = QVBoxLayout(self._empty_panels)
-                lay.setContentsMargins(0, 0, 0, 0)
-                lay.addWidget(empty_state_panels(self.game))
-            except Exception:
-                pass
+        if not rows and self._empty_panels.layout() is None:
+            lay = QVBoxLayout(self._empty_panels)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.addWidget(empty_state_panels(self.game))
         self._empty_panels.setVisible(not rows)
         self._render_footer(rows)
 
@@ -1191,7 +1190,8 @@ class ScheduleScreen(BaseScreen):
             return "box"
         if g["is_today"] and g["is_user"] and not g["played"]:
             return "watch"
-        if not g["played"] and g["is_past"] and g["date_iso"]:
+        if not g["played"] and g["is_past"] and g["date_iso"] \
+                and g["is_user"] and not g.get("playoff"):
             return "sim"
         if g["is_user"] and not g["played"]:
             return "lines"  # future user game: prep, not a dash
@@ -1347,23 +1347,13 @@ class ScheduleScreen(BaseScreen):
             QMessageBox.Yes | QMessageBox.No)
         if resp != QMessageBox.Yes:
             return
-        try:
-            fn = (getattr(self.game, "simulate_day", None)
-                  or getattr(self.game, "_on_continue_pressed", None))
-            if not callable(fn):
-                modal.warning(
-                    self, "Quick Sim",
-                    "The game does not expose a day-advance method.")
-                return
-            fn()
-            self.refresh()
-            dlg = DailyResultsDialog(self.game, parent=self)
-            modal.exec_dialog(dlg)
-        except Exception as e:
-            modal.warning(self, "Quick Sim",
-                                f"Quick sim failed: {e}")
+        # The main window plays the day: worker thread, fallback save,
+        # blockers and the results dialog are all there.
+        self.main_window.on_continue(watch=False)
 
     def _sim_game(self, g):
+        if self._mp_host_only("Simulate Game"):
+            return
         resp = modal.question(
             self, "Simulate Game",
             f"Simulate {g['away']} @ {g['home']} ({g['date_iso']})? "
@@ -1372,8 +1362,12 @@ class ScheduleScreen(BaseScreen):
         if resp != QMessageBox.Yes:
             return
         try:
-            _sim_missed_game(self.game, g["date_iso"], g["home"], g["away"])
+            problem = _sim_missed_game(
+                self.game, g["date_iso"], g["home"], g["away"])
             self.refresh()
+            if problem:
+                modal.information(self, "Simulate Game", problem)
+                return
             dlg = BoxscoreDialog(self.game, parent=self)
             dlg.set_game(g["date_iso"], g["home"], g["away"])
             modal.exec_dialog(dlg)

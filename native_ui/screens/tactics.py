@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer, QEvent
+from PySide6.QtGui import QColor
 
 import time
 
@@ -309,10 +310,28 @@ class TacticsScreen(BaseScreen):
             l = st.get("L", st.get("Losses", 0))
             otl = st.get("OTL", 0)
             ctx["win_pct"] = w / max(1, w + l + otl)
-            ctx["losing_streak"] = int(st.get("losing_streak", st.get("streak", 0)) or 0)
+            ctx["losing_streak"] = self._losing_streak(gm)
         except Exception:
             pass
         return ctx
+
+    def _losing_streak(self, gm):
+        """Games lost in a row, overtime included, from the results."""
+        name = getattr(self._team, "team_name", "")
+        lost = 0
+        for game in reversed(getattr(gm, "game_results", None) or []):
+            home, away = (getattr(game.get(side), "team_name",
+                                  game.get(side))
+                          for side in ("home_team", "away_team"))
+            if name not in (home, away):
+                continue
+            ours, theirs = game.get("home_score", 0), game.get("away_score", 0)
+            if name == away:
+                ours, theirs = theirs, ours
+            if ours >= theirs:
+                break
+            lost += 1
+        return lost
 
     def _push_tactics_news(self, text):
         """Post a tactics headline to the news feed (mainline parity)."""
@@ -1257,7 +1276,7 @@ class TacticsScreen(BaseScreen):
                                  + (f" (+{len(mism) - 4} more)"
                                     if len(mism) > 4 else "")
                                  + "."),
-                        "action_label": "Let him install his systems",
+                        "action_label": "Let the coach install those systems",
                         "action": ("hand_back_whiteboard",),
                     })
         except Exception:
@@ -1330,7 +1349,7 @@ class TacticsScreen(BaseScreen):
             pass
 
         # Roster-fit board: every phase, current vs best fit --
-        # the analyst's working, not just his conclusions.
+        # the analyst's working, not just the conclusions.
         if fit_rows:
             self._section("Roster Fit by Phase", lay)
             fit_table = QTableWidget()
@@ -1351,7 +1370,7 @@ class TacticsScreen(BaseScreen):
                     if j in (2, 4):
                         item.setTextAlignment(Qt.AlignCenter)
                     if j == 4 and best_fit - cur_fit >= 0.04:
-                        item.setForeground(Qt.green)
+                        item.setForeground(QColor(TOKENS["good"]))
                     fit_table.setItem(i, j, item)
             fit_table.horizontalHeader().setSectionResizeMode(
                 QHeaderView.Stretch)
@@ -1512,7 +1531,8 @@ class TacticsScreen(BaseScreen):
             for j, key in (0, "category"), (1, "coach_wants"), (2, "current"):
                 table.setItem(i, j, QTableWidgetItem(str(r[key])))
             tag = QTableWidgetItem("Aligned" if r["match"] else "Differs")
-            tag.setForeground(Qt.green if r["match"] else Qt.yellow)
+            tag.setForeground(QColor(
+                TOKENS["good"] if r["match"] else TOKENS["warn"]))
             table.setItem(i, 3, tag)
         table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         from .base import scaled
@@ -1524,8 +1544,8 @@ class TacticsScreen(BaseScreen):
         self._section("Coach Actions", lay)
         act_sub = QLabel(
             "Stage systems on the Systems tab, then:<br>"
-            "• <b>Suggest</b> — ask him to adopt them<br>"
-            "• <b>Enforce</b> — overrule him once; he keeps the board<br>"
+            "• <b>Suggest</b> — ask the coach to adopt them<br>"
+            "• <b>Enforce</b> — overrule the coach once, who keeps the board<br>"
             "• <b>Take Over</b> — seize the board permanently<br>"
             "• <b>Hand Back</b> — return it; your systems stay up")
         style_text(act_sub, "text_soft", 12.5)
@@ -1566,10 +1586,10 @@ class TacticsScreen(BaseScreen):
                     for r in mism)
                 self._coach_msg = (
                     f"<b>{last}'s recommendation ({style}):</b> switch {parts}. "
-                    "Or hand him the whiteboard and let him install it all.")
+                    f"Or hand over the whiteboard and let {last} install it all.")
             else:
                 self._coach_msg = (
-                    f"He's happy — all seven modules already match his "
+                    f"{last} is happy — all seven modules already match his "
                     f"{style} preferences.")
             self.refresh()
 
@@ -1662,19 +1682,21 @@ class TacticsScreen(BaseScreen):
             ans = modal.question(
                 self, "Enforce Tactics",
                 "Overrule your head coach and enforce these systems?\n"
-                "It works -- and he won't forget it.",
+                "It works -- and will not be forgotten.",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if ans != QMessageBox.Yes:
                 return
             if not self._pending:
-                # Legacy-only enforce: the trust/morale engine is keyed on
-                # whiteboard categories (an empty package would crash its
-                # summary), so commit the staged game-management tweaks
-                # directly -- the GM confirmed the overrule above.
+                # Only game-management sliders: the same overruling, at the
+                # same price.
                 n = self._apply_staged_legacy()
-                self._coach_msg = (
+                res = _rs.enforce_tactics(
+                    team, {}, self._team_context(),
+                    summary=f"{n} game-management tweak"
+                            f"{'s' if n != 1 else ''}") or {}
+                self._coach_msg = res.get("text") or (
                     f"Enforced {n} game-management tweak"
-                    f"{'s' if n != 1 else ''} over the coach's objections.")
+                    f"{'s' if n != 1 else ''}.")
                 self._push_tactics_news(self._coach_msg)
                 self.refresh()
                 return
@@ -1831,7 +1853,7 @@ class TacticsScreen(BaseScreen):
         ans = modal.question(
             self, "Take Over Whiteboard",
             "Take permanent control of tactics from your head coach?\n"
-            "His reaction will depend on his personality.",
+            "The reaction depends on the coach's personality.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if ans != QMessageBox.Yes:
             return False
@@ -2074,21 +2096,17 @@ class TacticsScreen(BaseScreen):
             p.setChecked(p is pill)
 
     def _on_save_practice(self):
-        if self._mp_host_only("Practice plan"):
+        plan = {"focus": self._practice_focus,
+                "intensity": self._practice_intensity,
+                "bag_skate": bool(self._bag_check.isChecked())}
+        if self._mp_route(
+                "set_weekly_practice", dict(plan),
+                on_sent=lambda: self._practice_out.setText(
+                    "Practice plan sent to the host.")):
             return
-        team = self._team
         try:
-            dr = getattr(team, "dressing_room", None)
-            if not isinstance(dr, dict):
-                dr = {}
-            plan = dr.get("practice_plan")
-            if not isinstance(plan, dict):
-                plan = {}
-            plan["focus"] = self._practice_focus
-            plan["intensity"] = self._practice_intensity
-            plan["bag_skate"] = bool(self._bag_check.isChecked())
-            dr["practice_plan"] = plan
-            team.dressing_room = dr
+            from dressing_room import set_practice_plan
+            set_practice_plan(self._team, **plan)
             fl = _humanize(self._foci_labels.get(
                 self._practice_focus, self._practice_focus))
             il = _humanize(self._int_labels.get(

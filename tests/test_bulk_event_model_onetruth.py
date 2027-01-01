@@ -90,15 +90,15 @@ def _agg(rows):
 
 def test_distribution_parity_bands():
     a = _agg(_run(300, seed0=5000))
-    assert 2.65 < a["gpg"] < 3.65, a
+    assert 2.80 < a["gpg"] < 3.30, a
     assert 26.5 < a["sog"] < 35.0, a
     assert 44 < a["att"] < 57, a
     assert 2.3 < a["ppo"] < 3.7, a
     assert 0.13 < a["pp_pct"] < 0.33, a
-    assert 1.35 < a["a_per_g"] < 1.85, a
+    assert 1.55 < a["a_per_g"] < 1.78, a
     assert 42 < a["fo"] < 70, a
     assert 15 < a["hits"] < 27, a
-    assert 0.08 < a["ot"] < 0.32, a
+    assert 0.13 < a["ot"] < 0.29, a
     assert 0.10 < a["inj"] < 0.50, a
     assert 50 < a["entries"] < 85, a
 
@@ -122,10 +122,14 @@ def test_stats_reconcile_with_events():
                 1 for e in goals if e["team"] == s.name
                 and e["strength"] == "pp")
             assert sum(ts["goals_by_period"].values()) == s.goals
-            # plus/minus team sum = 5*(EV+SH+EN for - against) approx
-            # (unit sizes vary on PP/PK transitions; sign must hold)
+            # Every goal that is not on a power play is worth one to each
+            # man on the ice (three to six of them), for or against.
             pm = sum(v["plus_minus"] for v in s.stats.values())
-            assert abs(pm) <= 5 * (s.goals + ts["goals_against"])
+            up = sum(1 for e in goals if e["team"] == s.name
+                     and e["strength"] != "pp")
+            down = sum(1 for e in goals if e["team"] != s.name
+                       and e["strength"] != "pp")
+            assert 3 * up - 6 * down <= pm <= 6 * up - 3 * down, (pm, up, down)
         # goalie line: saves + GA = shots against, per side
         for s in r["sides"].values():
             gl = s.goalie_line
@@ -277,5 +281,5 @@ def test_star_concentration_and_d_share():
     top_f_share = sum(agg[1]) / (tg + ta)
     d_share = sum(sum(v) for k, v in agg.items() if k > 12) / (tg + ta)
     assert top_f_share > 0.10, top_f_share
-    assert d_share < 0.31, d_share
+    assert d_share < 0.27, d_share
     assert sum(agg[1]) > sum(agg[13])  # top F out-points top D

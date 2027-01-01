@@ -3,25 +3,7 @@
 NHL Playoff System Implementation
 Complete Stanley Cup playoff bracket generation and management
 """
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
+from tk_compat import ctk, tk, ttk
 
 from popup_system import messagebox, InGamePopup
 from datetime import date, timedelta
@@ -1142,6 +1124,12 @@ class PlayoffBracket:
         except Exception:
             pass
 
+    def announce_waiting_hype(self):
+        """Headlines a simulation on a worker thread could not post."""
+        waiting, self._waiting_hype = getattr(self, '_waiting_hype', ()), []
+        for key in waiting:
+            self._announce_round_hype(key)
+
     def _announce_round_hype(self, round_key):
         """One inbox story per round for its marquee series.
 
@@ -1154,6 +1142,10 @@ class PlayoffBracket:
         try:
             import threading
             if threading.current_thread() is not threading.main_thread():
+                # A worker must not touch the UI: it is told afterwards
+                # (announce_waiting_hype).
+                self._waiting_hype = [
+                    *getattr(self, '_waiting_hype', ()), round_key]
                 return
             app = getattr(self, 'app', None)
             if app is None:
@@ -2217,14 +2209,14 @@ class PlayoffView(ctk.CTkFrame):
             _headless = False
 
         bracket = self.playoff_bracket
-        round_order = PlayoffBracket.ROUND_ORDER
+        round_order = bracket.round_plan_keys()
 
         def _run_games(cancel_event, progress):
             """Worker body: pure sim, no widgets. Runs off the UI thread."""
             games_done = 0
             for round_name in round_order:
                 bracket.current_round = round_name
-                current_series = bracket.playoff_series[round_name]
+                current_series = bracket.playoff_series.get(round_name) or []
 
                 # Simulate all series in this round
                 for si, series in enumerate(current_series):
@@ -2860,7 +2852,7 @@ class PlayoffView(ctk.CTkFrame):
             bracket = getattr(self, '_tree_bracket_obj', None)
             rkey = None
             if bracket is not None:
-                for r in PlayoffBracket.ROUND_ORDER:
+                for r in bracket.round_plan_keys():
                     try:
                         if any(s is series
                                for s in (bracket.playoff_series.get(r) or [])):

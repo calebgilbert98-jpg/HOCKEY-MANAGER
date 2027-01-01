@@ -4422,13 +4422,11 @@ class AdvancedGameSim:
         try:
             import goalie_personality as _agp
             try:
-                _gcoach = getattr(defending_team, "head_coach",
-                                  getattr(defending_team, "coach", None))
+                _gcoach = _agp.goalie_coach_of(defending_team)
             except Exception:
                 _gcoach = None
             try:
-                _gcgp = int(getattr(getattr(goalie, "stats", None),
-                                    "career_games", 0) or 0)
+                _gcgp = _agp.career_games_of(goalie)
             except Exception:
                 _gcgp = 0
             _gplayoff = bool(getattr(self, "is_playoff", False))

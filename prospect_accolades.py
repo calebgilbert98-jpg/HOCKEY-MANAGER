@@ -796,17 +796,29 @@ def roll_prospect_awards(league: Any, season_label: str,
     juniors = [p for p in prospects
                if int(getattr(p, "age", 99) or 99) <= 19]
     if len(juniors) >= 9:
-        def _w(p: Any) -> float:
+        # Nations win medals, not men: the three best teams take them
+        # and each club's best three are the names worth a line.
+        nations: Dict[str, List[Any]] = {}
+        for p in juniors:
             nat = str(getattr(p, "nationality", "") or "").lower()
-            base = _WJC_POWER.get(nat, 0.9)
-            return max(0.01, _impact(p, nhle) * base
-                       * rng.uniform(0.7, 1.3))
+            if nat:
+                nations.setdefault(nat, []).append(p)
+        for nat, team in nations.items():
+            nations[nat] = sorted(
+                team, key=lambda p: _impact(p, nhle), reverse=True)[:3]
 
-        ordered = sorted(juniors, key=_w, reverse=True)[:9]
-        medals = ([("wjc_gold", 3)] * 3 + [("wjc_silver", 2)] * 3
-                  + [("wjc_bronze", 1)] * 3)
+        def _w(nat: str) -> float:
+            # A nation with one or two known juniors is that much thinner.
+            strength = sum(_impact(p, nhle) for p in nations[nat]) / 3
+            return (strength * _WJC_POWER.get(nat, 0.9)
+                    * rng.uniform(0.7, 1.3))
+
+        podium = sorted(sorted(nations), key=_w, reverse=True)[:3]
+        medals = [("wjc_gold", 3), ("wjc_silver", 2), ("wjc_bronze", 1)]
+        winners = [(p, won) for nat, won in zip(podium, medals)
+                   for p in nations[nat]]
         golds: List[Any] = []
-        for p, (medal, pts) in zip(ordered, medals):
+        for p, (medal, pts) in winners:
             if _bank(p, medal, ceremony_year):
                 _bump_rep(p, pts)
                 if medal == "wjc_gold":

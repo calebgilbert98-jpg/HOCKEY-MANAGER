@@ -195,6 +195,7 @@ class ShortlistScreen(BaseScreen):
                     entry["category"],
                     notes=entry["notes"],
                     priority=entry["priority"],
+                    on_date=getattr(self.game, "current_date", None),
                 )
                 if not ok:
                     modal.warning(

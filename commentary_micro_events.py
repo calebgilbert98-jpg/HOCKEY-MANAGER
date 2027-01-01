@@ -729,7 +729,7 @@ _TEMPLATES.update({
         "Faceoff won by {P}; {T} take possession.",
         "{T} come away with the draw through {P}.",
         "Drawn back by {P} for {T}.",
-        "{P} ties up his man and {T} collect it.",
+        "{P} ties up the other centre and {T} collect it.",
     ],
     "clean_win": [
         "Clean win at the dot by {P}.",
@@ -1525,7 +1525,7 @@ def commentary_for(ev: Dict[str, Any],
         or _team_name_of(ev.get("winner_team") or ev.get("team"),
                          "The winners"),
         V=_name(ev.get("victim") or ev.get("target_player")
-                or ev.get("opponent"), "his man"),
+                or ev.get("opponent"), "the puck carrier"),
         H=_name(ev.get("hitting_player") or ev.get("hitter")
                 or ev.get("player"), "The checker"),
         inf=(f" for {infraction}" if infraction else ""),

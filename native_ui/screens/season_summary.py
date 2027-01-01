@@ -227,6 +227,7 @@ class SeasonSummaryScreen(BaseScreen):
         self._layout.addWidget(self._subtitle)
 
         self._loaded = {}
+        self._figures = None
         self._tabs = QTabWidget()
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
@@ -288,13 +289,25 @@ class SeasonSummaryScreen(BaseScreen):
     # summary data (loaded once per refresh)
     # ------------------------------------------------------------------
     def _summary(self):
+        """This screen's figures, worked out once a refresh."""
+        if self._figures is None:
+            self._figures = self._work_out()
+        return self._figures
+
+    def _work_out(self):
         league = _league(self.game)
         if league is None:
             return None
         season = _season_label(league)
         over = _season_over(league)
         awards = {}
-        if over:
+        recorded = (getattr(league, "season_awards_history", None) or {}
+                    ).get(str(getattr(league, "season_year", 0)))
+        if recorded:
+            # What the league handed out, not a second vote.
+            awards = {k: dict(v, stats=v.get("stats", ""), id=v.get("id", ""))
+                      for k, v in recorded.items()}
+        elif over:
             try:
                 awards = _calc_season_awards_impl(self.game, league) or {}
             except Exception:
@@ -354,10 +367,10 @@ class SeasonSummaryScreen(BaseScreen):
                           or getattr(ut, "otl", 0) or 0)
                 pts = int(getattr(ut, "points", 0) or 0)
                 table = safe_call(lambda: dict(league.standings), {}, context="season_summary/summary_standings") or {}
+                from engine_contract import standings_sort_key
                 ordered = sorted(
-                    table.items(),
-                    key=lambda kv: (-int(kv[1].get("Points", 0) or 0),
-                                    -int(kv[1].get("W", 0) or 0)))
+                    table.items(), reverse=True,
+                    key=lambda kv: standings_sort_key(kv[1]))
                 names = [k for k, _ in ordered]
                 pos = (names.index(ut.team_name) + 1
                        if ut.team_name in names else None)
@@ -765,6 +778,7 @@ class SeasonSummaryScreen(BaseScreen):
             print(f"[season-summary] {name} tab failed: {e}")
 
     def refresh(self):
+        self._figures = None
         idx = self._tabs.currentIndex()
         name = ["awards", "leaders", "team", "ceremony"][idx]
         d = self._summary() if idx < 3 else None

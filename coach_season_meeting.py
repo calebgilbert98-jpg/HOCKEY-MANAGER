@@ -339,7 +339,7 @@ def get_active_mandate(team: Any) -> Optional[Dict[str, Any]]:
 def _mandate_season(mandate: Optional[Dict[str, Any]]) -> Optional[int]:
     try:
         s = (mandate or {}).get("season")
-        return int(s) if s is not None else None
+        return int(str(s).split("-")[0]) if s is not None else None
     except (TypeError, ValueError):
         return None
 

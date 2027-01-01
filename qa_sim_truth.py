@@ -243,6 +243,7 @@ def play_one(job):
     rec["injuries"] = {h.team_name: new_injuries(h, before_h),
                        a.team_name: new_injuries(a, before_a)}
     rec["secs"] = round(time.time() - t0, 2)
+    rec["build"] = _build()
     return rec
 
 
@@ -251,13 +252,29 @@ def init_all(league_seed=SEED):
     setup_gui(Q.W["gui"])
 
 
+def _build():
+    """The commit these games are played on; a record from another one is
+    not resumed."""
+    global _BUILD
+    if _BUILD is None:
+        import subprocess
+        _BUILD = subprocess.run(
+            ["git", "rev-parse", "HEAD"], text=True, capture_output=True,
+            cwd=os.path.dirname(os.path.abspath(__file__))).stdout.strip()
+    return _BUILD
+
+
+_BUILD = None
+
+
 def run_jobs(jobs, workers, out):
     done = set()
     if os.path.exists(out):
         for line in open(out):
             try:
                 r = json.loads(line)
-                done.add((r["engine"], r["idx"], r.get("disc_arm")))
+                if r.get("build") == _build():
+                    done.add((r["engine"], r["idx"], r.get("disc_arm")))
             except Exception:
                 pass
     todo = [j for j in jobs if (j[0], j[1], j[4]) not in done]
@@ -297,11 +314,11 @@ def discipline_jobs():
     jobs = []
     for arm_i, disc in enumerate((20, 95)):
         for i, (hn, an) in enumerate(pairs[:128]):
-            jobs.append(("bulk", 1000 + arm_i * 1000 + i, hn, an, disc))
+            jobs.append(("bulk", 1000 + i, hn, an, disc))
         for i, (hn, an) in enumerate(pairs[:32]):
-            jobs.append(("quick", 1000 + arm_i * 1000 + i, hn, an, disc))
+            jobs.append(("quick", 1000 + i, hn, an, disc))
         for i, (hn, an) in enumerate(pairs[:12]):
-            jobs.append(("watched", 1000 + arm_i * 1000 + i, hn, an, disc))
+            jobs.append(("watched", 1000 + i, hn, an, disc))
     return jobs
 
 
@@ -443,12 +460,21 @@ def load_jsonl(path):
 
 
 def analyze():
-    paired = [r for r in load_jsonl(os.environ.get(
-        "SIM_TRUTH_PAIRED", "qa_output/sim_truth_paired.jsonl"))
+    records = {
+        name: load_jsonl(os.environ.get(var, f"qa_output/{path}"))
+        for name, var, path in (
+            ("paired", "SIM_TRUTH_PAIRED", "sim_truth_paired.jsonl"),
+            ("disc", "SIM_TRUTH_DISC", "sim_truth_discipline.jsonl"))}
+    played = [r for rows in records.values() for r in rows]
+    broken = [r for r in played if r.get("error")]
+    print(f"{len(played)} games, {len(broken)} ended in an error")
+    for r in broken[:5]:
+        print(" ", r["engine"], r["idx"], r["error"])
+    if len(broken) > max(2, 0.01 * len(played)):
+        raise SystemExit("Too many games failed to trust the rest.")
+    paired = [r for r in records["paired"]
               if not r.get("error") and r.get("disc_arm") is None]
-    disc = [r for r in load_jsonl(os.environ.get(
-        "SIM_TRUTH_DISC", "qa_output/sim_truth_discipline.jsonl"))
-            if not r.get("error")]
+    disc = [r for r in records["disc"] if not r.get("error")]
     out = {}
     for eng in ("bulk", "quick", "watched"):
         rs = [r for r in paired if r["engine"] == eng]
@@ -748,10 +774,7 @@ def analyze():
             "lag1_pts": lag1([[x[2] for x in v] for v in seq.values()]),
             "lag1_player_pts": lag1(
                 [v for v in S["player_seq"].values() if len(v) >= 40]),
-            "win_streaks": dict(sorted(Counter(
-                _streaks([x[2] == 2 for x in v])
-                for v in seq.values()).items())) if False else
-                _streak_dist(seq),
+            "win_streaks": _streak_dist(seq),
             "episodes": len(S["episodes"]),
             "episodes_per_team_season": round(len(S["episodes"]) / 32, 2),
             "episode_types": dict(Counter(
@@ -766,10 +789,6 @@ def analyze():
     print(json.dumps(out, indent=1))
     with open("qa_output/sim_truth_analysis.json", "w") as f:
         json.dump(out, f, indent=1)
-
-
-def _streaks(flags):
-    return 0
 
 
 def _streak_dist(seq):
@@ -863,11 +882,11 @@ def main():
         dpairs = Q.pairs_for(1120)[1000:]
         for arm_i, disc in enumerate((20, 95)):
             for i, (hn, an) in enumerate(dpairs[:64]):
-                jobs.append(("bulk", 1000 + arm_i * 1000 + i, hn, an, disc))
+                jobs.append(("bulk", 1000 + i, hn, an, disc))
             for i, (hn, an) in enumerate(dpairs[:24]):
-                jobs.append(("quick", 1000 + arm_i * 1000 + i, hn, an, disc))
+                jobs.append(("quick", 1000 + i, hn, an, disc))
             for i, (hn, an) in enumerate(dpairs[:12]):
-                jobs.append(("watched", 1000 + arm_i * 1000 + i, hn, an, disc))
+                jobs.append(("watched", 1000 + i, hn, an, disc))
         run_jobs(jobs, args.workers,
                  args.out or "qa_output/sim_truth_regress.jsonl")
     elif args.mode == "smoke":

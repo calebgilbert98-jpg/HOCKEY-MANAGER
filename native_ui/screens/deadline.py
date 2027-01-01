@@ -26,7 +26,7 @@ Game methods used (all real, same as the web bridge called):
     clock_display / advance_clock / time_until_close / clock_progress)
   - media_rumors: generate_rumors, get_impact_players
   - league standings (wins/losses/ot_losses) for buyers/sellers thirds
-  - league._web_deadline_stance (declared stance scratch)
+  - game.deadline_stances (your own note, by club)
   - trade_market: list_piece, refresh_trade_blocks, get_trade_blocks,
     resolve_player
   - trade_engine: asset_value, asset_label, evaluate_trade, trade_vetoes
@@ -45,6 +45,7 @@ from PySide6.QtCore import Qt, QTimer
 from .base import BaseScreen
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
+from expansion_live import NHL
 from native_ui.theme import TOKENS, style_text
 
 
@@ -141,7 +142,7 @@ def _compute_stance(game, league, gm):
         return None
     teams = [t for t in (safe_call(lambda: list(league.teams), [],
                                    context="deadline/stance/teams") or [])
-             if hasattr(t, "wins") and hasattr(t, "team_name")]
+             if getattr(t, "league_name", NHL) == NHL]
     ordered = sorted(teams, key=_team_points, reverse=True)
     uname = safe_call(lambda: user.team_name, "",
                       context="deadline/stance/team_name")
@@ -212,7 +213,7 @@ def _market(game, league, gm):
     deadline deals from trade history."""
     teams = [t for t in (safe_call(lambda: list(league.teams), [],
                                    context="deadline/market/teams") or [])
-             if hasattr(t, "wins") and hasattr(t, "team_name")]
+             if getattr(t, "league_name", NHL) == NHL]
     ordered = sorted(teams, key=_team_points, reverse=True)
     n = len(ordered)
 
@@ -280,18 +281,18 @@ def _rumors(game, gm, league):
 
 
 def _declare_stance(game, stance):
-    """Declare deadline stance (mirrors /api/deadline/stance; stored on
-    the league as web scratch). Returns (ok, message)."""
+    """Note your own deadline stance. Returns (ok, message)."""
     stance = str(stance or "").strip().lower()
     if stance not in ("buyer", "seller", "stand pat", "tweener"):
         return False, "stance must be buyer/seller/stand pat/tweener"
-    league = _user_league(game)
-    if league is None:
+    user = _user_team(game)
+    if user is None:
         return False, "no league"
-    try:
-        league._web_deadline_stance = stance
-    except Exception:
-        return False, "could not save"
+    # A note to yourself: nothing in the league reads it, so it stays on
+    # this machine, by club.
+    notes = getattr(game, "deadline_stances", None) or {}
+    notes[getattr(user, "team_name", "")] = stance
+    game.deadline_stances = notes
     return True, stance
 
 
@@ -355,6 +356,16 @@ def _fire_sale(game):
     except Exception:
         return {"ok": False, "listed": 0, "skipped": 0,
                 "message": "Trade market unavailable — nothing was listed."}
+    if getattr(game, "mp_client", None) is not None:
+        from mp_routes import _mp_route
+        ids = [getattr(p, "id", None) for p in getattr(
+            user, "trade_block", None) or []] + \
+            [getattr(p, "id", None) for p in expiring]
+        _mp_route(game, "set_trade_block",
+                  {"player_ids": list(dict.fromkeys(ids))})
+        return {"ok": True, "listed": len(expiring), "skipped": 0,
+                "message": f"Sent to the host: {len(expiring)} expiring "
+                           "contract(s) for the trade block."}
     listed, skipped = 0, 0
     for p in expiring:
         pid = safe_call(lambda: getattr(p, "id", None),
@@ -563,10 +574,6 @@ def _their_pool(game, league, partner):
     user = _user_team(game)
     if partner is None or league is None:
         return []
-    try:
-        tmk.refresh_trade_blocks(gm, league)
-    except Exception:
-        pass
     blocks = safe_call(lambda: tmk.get_trade_blocks(league), {},
                        context="deadline/quicktrade/blocks") or {}
     tname = str(safe_call(lambda: getattr(partner, "team_name", ""),
@@ -837,6 +844,37 @@ class _QuickTradeDialog(QDialog):
                                 "The full Trade Center is unavailable "
                                 "right now.")
 
+    def _send_to_person(self):
+        """In multiplayer the host carries every offer, and a club run by
+        a person answers for itself."""
+        from game_classes import DraftPick
+        from mp_routes import _mp_route
+        offer = {"retention": {}, "pick_protection": {}}
+        for side, assets in (("out", self.user_assets),
+                             ("in", self.partner_assets)):
+            picks = [a for a in assets if isinstance(a, DraftPick)]
+            offer[f"picks_{side}"] = [str(a.id) for a in picks]
+            offer[f"players_{side}"] = [
+                str(a.id) for a in assets if not isinstance(a, DraftPick)]
+        params = {"partner_team_id": self.partner_team.team_name,
+                  "offer": offer}
+
+        def _sent(message):
+            self._sent = True
+            modal.information(self, "Offer sent", message)
+            self.accept()
+
+        if _mp_route(self.game, "propose_trade", params,
+                     on_sent=lambda: _sent("The host passes it on; the "
+                                           "answer comes by mail.")):
+            return
+        ok, detail = self.game._mp_propose_trade(
+            params, self.user_team, getattr(self.game, "gm_name", "Host"))
+        if ok:
+            _sent(detail)
+        else:
+            modal.warning(self, "Offer not sent", detail)
+
     def _send_proposal(self):
         """Send the proposal through the real negotiation machinery."""
         if self.gm is None or self.user_team is None:
@@ -899,6 +937,11 @@ class _QuickTradeDialog(QDialog):
                 return
         except Exception:
             pass
+        from game_classes import is_human_managed
+        if getattr(self.game, "mp_client", None) is not None \
+                or is_human_managed(self.partner_team):
+            self._send_to_person()
+            return
         try:
             import trade_negotiation as tn
             neg = tn.send_offer(self.gm, self.partner_team,
@@ -1295,7 +1338,10 @@ class DeadlineScreen(BaseScreen):
 
         self._clock_timer = QTimer(self)
         self._clock_timer.timeout.connect(self._paint_clock)
-        self.refresh()
+
+    def hideEvent(self, event):
+        self._clock_timer.stop()
+        super().hideEvent(event)
 
     # -- refresh ----------------------------------------------------------
 
@@ -1345,7 +1391,8 @@ class DeadlineScreen(BaseScreen):
             self._today = today
             if is_day and dm is not None:
                 try:
-                    if not dm.clock_active(today):
+                    if getattr(game, "mp_client", None) is None \
+                            and not dm.clock_active(today):
                         dm.start_clock(today)
                 except Exception:
                     pass
@@ -1367,7 +1414,9 @@ class DeadlineScreen(BaseScreen):
             self._advance_btn.setEnabled(False)
             self._advance_btn.setVisible(False)
             return
-        self._advance_btn.setVisible(True)
+        # The host's clock is everyone's.
+        self._advance_btn.setVisible(
+            getattr(self.game, "mp_client", None) is None)
         try:
             info = dm.get_time_until_deadline()
             display = dm.clock_display()
@@ -1427,10 +1476,8 @@ class DeadlineScreen(BaseScreen):
             bits.append(f"Cap space: {_fmt_money(cap)}")
         self._needs_lbl.setText("<br>".join(bits))
 
-        declared = (safe_call(lambda: getattr(
-            _user_league(self.game), "_web_deadline_stance", ""), "",
-            context="deadline/stance/declared")
-                    or "")
+        declared = (getattr(self.game, "deadline_stances", None) or {}).get(
+            getattr(_user_team(self.game), "team_name", ""), "")
         self._declared = str(declared).strip().lower()
         for val, b in self._stance_btns.items():
             b.setChecked(val == self._declared)

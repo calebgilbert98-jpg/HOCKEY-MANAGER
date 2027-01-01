@@ -54,10 +54,9 @@ from typing import Any, Dict, List, Optional, Tuple
 # ---------------------------------------------------------------------------
 
 #: Soft cap: elite skaters should rarely exceed ~30 min/game (NHL-real).
-#: The cap binds when a skater's TOTAL TOI (ES + special teams) reaches
-#: this. Response is exclusion of his ES line (not a relative downweight:
-#: downweighting all lines at once renormalizes back to the original
-#: ratios, which is why a pure multiplier leaks). Special-teams ice is
+#: Nothing reads these two numbers any more: tired lines now shed share
+#: gradually (soft_cap_adjust_shares) instead of sitting out at a limit.
+#: Kept as the record of what the gradient was tuned around. Special-teams ice is
 #: sim-side, so a PP1/PK1 horse in a penalty-filled game can still run to
 #: ~35 min on special teams after his ES line sits -- that seam is
 #: documented, not solved, here; the PP/PK alternation lives in the sim's
@@ -80,11 +79,9 @@ SOFT_CAP_SHORT_S = 35 * 60
 #: Advice is GM-initiated and rare; this window captures standing
 #: instructions without resurrecting ancient history.
 ADVICE_LOG_WINDOW = 20
-def _pd_policy_guard(*_args, **_kwargs):  # reserved: policy override hook (unused)
-    return None
 
-#: Even-strength rank targets: the most talented line gets 40% of the
-#: group's ice at full concentration, the least 12%. Blended with even
+#: Even-strength rank targets: the most talented line gets 36% of the
+#: group's ice at full concentration, the least 15%. Blended with even
 #: shares by the coach's concentration factor.
 RANKED_F = [0.36, 0.29, 0.20, 0.15]
 RANKED_D = [0.42, 0.33, 0.25]
@@ -98,14 +95,6 @@ _STYLE_CONCENTRATION = {
     "players_coach": 0.25,     # rolls 4, keeps the room happy
     "developer": 0.30,        # spreads reps, kids get looks
     "balanced": 0.40,         # adjusts to the room
-}
-
-#: PP specialization exponents per style: stars concentrate in high-leverage
-#: minutes (real hockey: PP1 ~65-70%). PK exponents are milder -- PK rolls
-#: closer to even by design.
-_PP_EXPONENT = {
-    "drill_sergeant": 2.2, "motivator": 2.0, "tactician": 1.6,
-    "players_coach": 1.2, "developer": 1.2, "balanced": 1.5,
 }
 
 
@@ -247,9 +236,7 @@ def _honored_advice(team: Any) -> Dict[str, Any]:
             keys.add("shorten_bench")
     except Exception:
         pass
-    # D19 (Wave A, 2026-10-01, Muck): the feature boost is form-gated, not
-    # season-long -- reassess before returning the honored advice.
-    _reassess_featured(team)
+    # The feature boost is form-gated: review_featured runs after each game.
     return {"keys": keys, "featured_ids": featured}
 
 
@@ -268,8 +255,8 @@ def _featured_log(team: Any, text: str) -> None:
         pass
 
 
-def _reassess_featured(team: Any) -> None:
-    """D19 (2026-10-01, Muck): usage_featured x1.50 must decay realistically.
+def review_featured(team: Any) -> None:
+    """After a game. D19 (2026-10-01, Muck): usage_featured x1.50 must decay realistically.
 
     Every FEATURED_REVIEW_GAMES of the player's own games-played the coach
     reviews the feature against visible form (last-5 star avg, -1..1):
@@ -657,8 +644,7 @@ def _player_deployment_score(player: Any, coach: Any, style_key: str,
         if ovr <= 0:
             ovr = 5.0
         form01 = _norm_form01(player)
-        style = _safe_coach_style(coach)
-        skey = style.get("key") or style_key or "balanced"
+        skey = style_key or "balanced"
         # Form enters ONCE, smoothly, through the base perf term: style x
         # adaptability scales how much recent form moves the base.
         form_sens = (_STYLE_FORM_MULT.get(skey, 1.0)
@@ -1103,6 +1089,7 @@ def deployment_weights(team: Any, coach_style: Dict[str, Any],
         gs = game_state or {}
         coach = _head_coach_for(team)
         advice = _honored_advice(team)
+        direction = _team_direction(team)
         shape = _team_shape(team)
         concentration = _concentration(style_key, family, gs, shape,
                                        advice["keys"])
@@ -1125,7 +1112,7 @@ def deployment_weights(team: Any, coach_style: Dict[str, Any],
         featured_mult: Dict[int, float] = {}
         for i in (1, 2, 3, 4):
             players = [p for p in _line("F", i) if not _is_goalie(p)]
-            s = sum(_player_deployment_score(p, coach, style_key, advice, team=team)
+            s = sum(_player_deployment_score(p, coach, style_key, advice, team, direction)
                     for p in players)
             f_scores.append(s if players else 0.0)
             _fmults = [float(getattr(p, "usage_featured_mult", 1.50) or 1.50)
@@ -1136,13 +1123,13 @@ def deployment_weights(team: Any, coach_style: Dict[str, Any],
                 featured_mult[i] = max(_fmults)
         for i in (1, 2, 3):
             players = [p for p in _line("D", i) if not _is_goalie(p)]
-            s = sum(_player_deployment_score(p, coach, style_key, advice, team=team)
+            s = sum(_player_deployment_score(p, coach, style_key, advice, team, direction)
                     for p in players)
             d_scores.append(s if players else 0.0)
         for i in (1, 2):
             for kind, acc in (("PP", pp_scores), ("PK", pk_scores)):
                 players = [p for p in _line(kind, i) if not _is_goalie(p)]
-                s = sum(_player_deployment_score(p, coach, style_key, advice, team=team)
+                s = sum(_player_deployment_score(p, coach, style_key, advice, team, direction)
                         for p in players)
                 acc.append(s if players else 0.0)
 
@@ -1215,22 +1202,6 @@ def _special_shares(scores: List[float], style_key: str,
     tilt = max(-0.07, min(0.07, (s1 / s2 - 1.0) * 0.6))
     share1 = max(0.50, min(0.80, base + tilt))
     return [share1, 1.0 - share1]
-
-
-def _power_shares(scores: List[float], exponent: float) -> List[float]:
-    """Special-teams shares: score^exponent, normalized (sums to 1)."""
-    n = len(scores)
-    if n == 0:
-        return []
-    even = [1.0 / n] * n
-    try:
-        powered = [max(0.0, s) ** exponent for s in scores]
-        total = sum(powered)
-        if total <= 0:
-            return even
-        return [p / total for p in powered]
-    except Exception:
-        return even
 
 
 def score_state_thresholds(game_state: Dict[str, Any],
@@ -2025,9 +1996,8 @@ def line_trust(sim: Any, team: Any, kind: str, idx: int) -> float:
 #
 # Within PP1/PP2, leverage SHOULD decide who stays the full 2 minutes vs who
 # rotates early (the hot unit overlaps). There is deliberately NO hook here
-# yet: PP units are dressed by the clock alternation PP{(clock//45)%2+1} in
-# simulation._get_on_ice (the sim/lineup region), and the TOI-credit functions
-# above mirror that alternation exactly (the 2026-09-29 ee16b37 lesson: the
+# yet: the units share a power play by pp_unit_shares and the TOI-credit
+# functions above follow the same split (the 2026-09-29 ee16b37 lesson: the
 # dressing source of truth and the credit source of truth must move together).
 #
 # The safe design when the sim owner takes this on: a shared helper here,

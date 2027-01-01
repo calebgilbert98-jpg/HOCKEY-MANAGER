@@ -936,6 +936,9 @@ def available_prospects(game):
                 "position": _prospect_pos(p),
                 "age": safe_call(lambda: int(getattr(p, "age", 0) or 0), 0, context="draft/get_age"),
                 "overall": _player_ovr(p, _ut),
+                "ranking": safe_call(
+                    lambda: float(getattr(p, "draft_ranking", 0) or 0), 0.0,
+                    context="draft/get_ranking"),
                 # Fogged display: range + band, never an exact-
                 # looking prospect OVR/POT (overall above is the
                 # belief centre, kept for sorting only).
@@ -1911,31 +1914,33 @@ def do_trade_pick_propose(game, partner, partner_overall, info=None):
 
 # --- war-room shortlist (in-memory scratch state, desktop caps at 8) ---
 
-_shortlists = {}
-
-
-def _shortlist_key(game):
+def _shortlist(game):
+    """The war-room list, kept (and saved) with the league."""
     league = _league(game)
-    return id(league) if league is not None else 0
+    if league is None:
+        return []
+    if getattr(league, "draft_shortlist", None) is None:
+        league.draft_shortlist = []
+    return league.draft_shortlist
 
 
 def shortlist_get(game):
-    ids = _shortlists.setdefault(_shortlist_key(game), [])
+    ids = _shortlist(game)
     avail = {p["id"]: p for p in available_prospects(game)}
     return [avail[i] for i in ids if i in avail]
 
 
 def shortlist_add(game, pid):
-    ids = _shortlists.setdefault(_shortlist_key(game), [])
+    ids = _shortlist(game)
     pid = str(pid or "")
     if pid and pid not in ids:
         ids.append(pid)
-        _shortlists[_shortlist_key(game)] = ids[:8]
-    return len(_shortlists[_shortlist_key(game)])
+        del ids[8:]
+    return len(ids)
 
 
 def shortlist_remove(game, pid):
-    ids = _shortlists.setdefault(_shortlist_key(game), [])
+    ids = _shortlist(game)
     pid = str(pid or "")
     if pid in ids:
         ids.remove(pid)
@@ -2996,7 +3001,12 @@ class DraftScreen(BaseScreen):
         (summary+preseason+available+assistant). Cache on class size
         + picks made; any pick changes the signature."""
         league=_league(self.game); session=_session(self.game)
-        sig=(len(getattr(league,"draft_prospects",[]) or []),
+        team=_user_team(self.game)
+        cls=getattr(league,"draft_prospects",None) or []
+        # A new class and every new scouting day count too.
+        sig=(len(cls), id(cls[0]) if cls else 0,
+             str(getattr(_resolve_gm(self.game),"current_date","")),
+             len(getattr(team,"scouting_reports",None) or {}),
              int(getattr(session,"current_pick",0) or 0) if session else 0)
         if getattr(self,"_avail_cache_sig",None)!=sig:
             self._avail_cache=available_prospects(self.game)
@@ -3355,7 +3365,9 @@ class DraftScreen(BaseScreen):
                 f"{len(self._avail)} of {len(_all)} prospects match" + (f" — showing first 120, refine to narrow" if len(self._avail)>120 else ""))
         mode = (self._av_sort.currentIndex()
                 if hasattr(self, "_av_sort") else 0)
-        if mode == 1:
+        if mode == 0:
+            self._avail.sort(key=lambda d: -(d.get("ranking") or 0))
+        elif mode == 1:
             self._avail.sort(key=lambda d: -(d.get("overall") or 0))
         elif mode == 2:
             _g = {"A+": 12, "A": 11, "A-": 10, "B+": 9, "B": 8,

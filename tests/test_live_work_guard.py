@@ -30,7 +30,6 @@ KNOWN_UNDEFINED = {
     ("game_manager.py", "_generate_players", "PlayerV2"),
     ("game_manager.py", "_generate_staff", "FIRST_NAMES"),
     ("game_manager.py", "_generate_staff", "LAST_NAMES"),
-    ("game_manager.py", "_lightweight_team_stats", "result"),
     ("simulation.py", "_is_on_power_play", "attacking_team"),
     ("simulation.py", "_is_on_power_play", "defending_team"),
     # Legacy Tk-only paths.

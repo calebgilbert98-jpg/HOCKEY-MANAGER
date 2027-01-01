@@ -42,7 +42,7 @@ SIX_ON_FIVE_MODEL_ENABLED = True
 # -- tuning: all in one place -------------------------------------------
 # Base grade-A tilt from 6v5 chaos (net-front scramble, no structure).
 SCRAMBLE_BASE_TILT = 1.45
-# Personnel edge mapping: +/-20 net-front edge -> tilt x1.18 / x0.85.
+# Personnel edge mapping: +/-20 net-front edge -> tilt x1.18 / x0.82.
 SCRAMBLE_EDGE_SCALE = 0.009
 SCRAMBLE_TILT_MIN = 0.85
 SCRAMBLE_TILT_MAX = 1.65
@@ -218,11 +218,11 @@ def scramble_tilt(attacking_unit, defending_unit):
     """Grade-A tilt for 6v5 chances (multiplier on the grade-A probability
     inside the shared grade roll -- generation side only).
 
-    Base chaos 1.30 (six attackers, scrambling structure) scaled by the
+    Base chaos 1.45 (six attackers, scrambling structure) scaled by the
     personnel edge, attribute-vs-attribute: attack net-front 0.50 +
     shooting 0.25 + IQ 0.25 vs defense box-out. A +20 edge (elite
     net-front unit vs soft coverage) tilts x1.18; a -20 edge (smothered)
-    tilts x0.85. Bounded [0.85, 1.50]. Never raises.
+    tilts x0.82. Bounded [0.85, 1.65]. Never raises.
     """
     try:
         if not SIX_ON_FIVE_MODEL_ENABLED:
@@ -263,7 +263,7 @@ def six_on_five_volume(attacking_unit, defending_unit):
     """Shot-volume edge for the six-man unit (multiplier on the volume
     gate, pre-clamp so the engine's texture clamp still binds).
     Personnel-scaled: net-front 0.40 + shooting 0.35 + IQ 0.25 vs
-    box-out. Base 1.55, bounded [1.30, 1.90]. Never raises."""
+    box-out. Base and bounds: the VOLUME_ constants. Never raises."""
     try:
         if not SIX_ON_FIVE_MODEL_ENABLED:
             return 1.0
@@ -363,8 +363,7 @@ def ot_open_ice_tilt(attacking_unit, defending_unit):
                 _def.append(float(getattr(p, "skating", 75.0) or 75.0) * 0.40
                             + float(getattr(p, "defensive_awareness",
                                             70.0) or 70.0) * 0.35
-                            + float(getattr(p, "defensive_positioning",
-                                            70.0) or 70.0) * 0.25)
+                            + _def_pos(p) * 0.25)
             except Exception:
                 _def.append(72.0)
         if not _att or not _def:

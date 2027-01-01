@@ -1,22 +1,3 @@
-# S1-2 bundle guard: tkinter/customtkinter are hard-excluded from the
-# native bundle; this module's non-UI core must still import there.
-# Widget classes subclass stub bases when Tk is absent and are simply
-# never instantiated by the native UI.
-class _TkStubModule:
-    _cache = {}
-    def __getattr__(self, _name):
-        if _name not in self._cache:
-            self._cache[_name] = type(_name, (object,), {})
-        return self._cache[_name]
-try:
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-except Exception:  # pragma: no cover - bundle without Tk
-    tk = ttk = filedialog = _TkStubModule()
-try:
-    import customtkinter as ctk
-except Exception:  # pragma: no cover - bundle without Tk
-    ctk = _TkStubModule()
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 # modern_ui.py
 # modern modern UI design system for Puck Dynasty.
@@ -30,6 +11,8 @@ except Exception:  # pragma: no cover - bundle without Tk
 # - Teal accent color (#3B82F6 - teal accent)
 # - Minimalist, no clutter
 # - Subtle status indicators (dots, pills)
+
+from tk_compat import tk, ttk
 
 from typing import Optional
 

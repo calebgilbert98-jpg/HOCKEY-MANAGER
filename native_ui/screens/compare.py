@@ -18,6 +18,8 @@ from PySide6.QtCore import Qt, QTimer
 from .base import (BaseScreen, clear_layout, avatar_icon, pos_pill,
                    pill_label, ovr_pill, player_pos, last_season_line,
                    distribute_column_widths)
+from PySide6.QtGui import QColor
+
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
 from native_ui.dialogs import modal
@@ -1004,12 +1006,12 @@ class CompareScreen(BaseScreen):
                     item.setFlags(Qt.NoItemFlags)
                     item.setTextAlignment(Qt.AlignCenter)
                     if i in win_idx:
-                        item.setForeground(Qt.green)
+                        item.setForeground(QColor(TOKENS["good"]))
                         font = item.font()
                         font.setBold(True)
                         item.setFont(font)
                     elif i in lose_idx:
-                        item.setForeground(Qt.red)
+                        item.setForeground(QColor(TOKENS["danger_light"]))
                     t.setItem(r, c, item)
                     if t.rowHeight(r) < 26:
                         t.setRowHeight(r, 26)

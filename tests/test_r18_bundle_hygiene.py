@@ -121,10 +121,10 @@ def _static_imports(path, modname):
         if isinstance(node, ast.Import):
             imports.extend(a.name for a in node.names)
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                imports.append(_abs(node.module, node.level))
-            elif node.level:
-                imports.append(_abs("", node.level))
+            source = _abs(node.module or "", node.level)
+            imports.append(source)
+            # "from . import acting_host" names a module, not an attribute
+            imports.extend(f"{source}.{a.name}" for a in node.names)
     return imports
 
 

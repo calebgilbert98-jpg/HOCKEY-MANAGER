@@ -274,13 +274,15 @@ def _ai_competing_bids(app, league, cons):
             ovr = 75.0
         # Star power drives the frenzy: depth guys get a look or two,
         # stars get the league calling.
+        from game_classes import is_human_managed
         base_p = 0.12 + max(0.0, min(0.45, (ovr - 75.0) * 0.03))
         for team in teams:
             try:
                 if len(existing_ids) >= MAX_BIDDERS:
                     break
                 tid = _team_id(team)
-                if tid in existing_ids or tid == user_tid:
+                if tid in existing_ids or tid == user_tid \
+                        or is_human_managed(team):
                     continue
                 if _random.random() > base_p:
                     continue
@@ -632,14 +634,11 @@ def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
             except Exception:
                 pass
         try:
-            if isinstance(pool, list) and player in pool:
-                pool.remove(player)
-        except Exception:
-            pass
-        try:
             team.add_player(player, "roster")
         except Exception:
-            return
+            return False
+        if isinstance(pool, list) and player in pool:
+            pool.remove(player)
         try:
             import decision_journal as _dj
             _dj.record_signing(
