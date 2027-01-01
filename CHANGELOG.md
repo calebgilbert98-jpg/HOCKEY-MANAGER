@@ -4,6 +4,8 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+
+## [0.26.116] - 2027-01-01
 - Multiplayer: friends pick for their own clubs in the fantasy draft, in the full draft room on their own computer. They get a clock (the room's timer, or 60 seconds) and their own private queue. When time runs out the top of their queue goes, then the Assistant GM's choice. The host still enters the pick of a friend who is offline, and can't undo a friend's pick.
 - Multiplayer: starting a league with a fantasy draft now sends friends into the game first. They used to stay in the lobby without the league until the draft was over.
 - Themes (Game > Themes): ten ready-made looks for the whole app, from Rink Night and Fresh Ice to Nineties and High Contrast. Or make your own from set choices: colours, accent (including your club's), text size, corners, spacing, badges, lettering and movement. Save the ones you like.
