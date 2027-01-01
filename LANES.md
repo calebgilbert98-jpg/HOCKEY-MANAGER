@@ -27,9 +27,8 @@ An old test failing in lane B's files belongs to lane B.
 
 | File | Held by | Branch | Since |
 |---|---|---|---|
-| `game_manager.py` (2 lines: `media_fine_answer` verb; #43/#44 are in 0.26.106) | Claude C | claude/c-mp-remote-decisions | 2027-01-01 |
 | `game_manager.py` (5 lines: pass the feud list to two sim calls), **after** Claude C's PRs merge; I will rebase | Claude B | claude/b-composites-core | 2026-12-31 |
-| `game_manager.py` (about 20 lines in `_notify_event_day`: event mail and the April expiring-contracts reminder go to every human club, not just the host). Queued: PR opens only after #51 merges; B, say here if you want to go first | Claude C | claude/c-mp-event-mail | 2027-01-01 |
+| `game_manager.py` (about 20 lines in `_notify_event_day`: event mail and the April expiring-contracts reminder go to every human club, not just the host). Queued: #51 merged 2027-01-01 03:06 UTC, so B's #52 (and #48) go first; this PR opens after they merge | Claude C | claude/c-mp-event-mail | 2027-01-01 |
 | `game_classes.py` (`_is_user_team` / `tick_staff_contracts` only: human clubs' staff renewals) | Claude C | claude/c-mp-ai-staff | 2027-01-01 |
 
 ## Requests between lanes
