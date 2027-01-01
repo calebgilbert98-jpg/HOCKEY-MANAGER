@@ -113,7 +113,8 @@ def main():
             game.league, game.current_date, phase=phase)
         for v in result["violations"]:
             if v["severity"] == "error":
-                key = (phase, v["code"])
+                # Your own club's open jobs wait for you on Continue.
+                key = ("yours" if v["team"] == CLUB else phase, v["code"])
                 if not broken[key]:
                     print("RULE", game.current_date, phase, v["team"],
                           v["code"], v["detail"][:160], flush=True)

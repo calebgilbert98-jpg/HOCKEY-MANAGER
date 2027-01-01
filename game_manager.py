@@ -6161,6 +6161,8 @@ NHL League Office""",
                 _osp_tick.daily_offseason_tick(getattr(self, "league", None), self.current_date, app=self)
             except Exception as _e:
                 print(f"Offseason programs tick failed (non-fatal): {_e}")
+            from dressing_room import settle_morale
+            settle_morale(getattr(self, "league", None))
             from gm_difficulty import hold_morale_level
             hold_morale_level(getattr(self, "league", None))
             from deployment_policy import review_featured
@@ -6805,14 +6807,14 @@ NHL League Office""",
                             _user_home = home_team == self.user_team
                             _ugoals = scores[0] if _user_home else scores[1]
                             _agoals = scores[1] if _user_home else scores[0]
-                            _ushots = sum(
-                                _ps.get('shots', 0)
-                                for _ps in (sim_engine.stats.get(_uname, {})
-                                            or {}).values()
-                                if isinstance(_ps, dict))
-                            _tx.record_tactical_intel(_qs_adapted, self.user_team,
-                                                      _ugoals, _agoals,
-                                                      _ushots or None, None)
+                            _uts = (getattr(sim_engine, 'team_stats', None)
+                                    or {}).get(_uname, {}) or {}
+                            _uppo = _uts.get('power_play_opportunities') or 0
+                            _tx.record_tactical_intel(
+                                _qs_adapted, self.user_team, _ugoals, _agoals,
+                                _uts.get('shots_on_goal'),
+                                ((_uts.get('power_play_goals') or 0) / _uppo
+                                 if _uppo else None))
                         except Exception:
                             _log.debug("suppressed exception", exc_info=True)
                     # S2-1: GameSim already wrote/flushed season stats

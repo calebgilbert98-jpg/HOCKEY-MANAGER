@@ -1291,7 +1291,13 @@ def resolve_ai_season_meeting(team: Any, league: Any = None,
         assessment = coach_season_assessment(team, coach)
         lines_owner, tactics_owner = _ai_authority(coach)
         stance = _ai_rookie_stance(coach)
-        approach = coach_preset_key(coach)
+        # His club already knows its systems: a new voice puts his own in
+        # when he is hired (tactics.maybe_install_coach_systems). Picking
+        # a stock playbook here each autumn gave 26 of 32 clubs the same
+        # one and sent every room back to school before opening night.
+        from tactics import ensure_team_tactics, matching_identity
+        ensure_team_tactics(team)
+        approach = matching_identity(team)
         notes = _ai_deployer_notes(team, coach, expectation, assessment,
                                    lines_owner, tactics_owner, stance)
         return store_mandate(team, {

@@ -1167,8 +1167,11 @@ def install_coach_systems(team: Any, coach: Any,
     try:
         if get_tactics_control(team) != "coach":
             return installed
-        prefs = ensure_coach_tactics(coach)
         ensure_team_tactics(team)
+        prefs = ensure_coach_tactics(coach, team)
+        if prefs == team_tactics(team):
+            team.tactics_installed_by = getattr(coach, "id", None)
+            return installed            # nothing for the room to learn
         for cat, _label, _attr in ALL_CATEGORIES:
             if prefs.get(cat) and team.tactics.get(cat) != prefs[cat]:
                 team.tactics[cat] = prefs[cat]
@@ -1460,11 +1463,16 @@ def default_coach_prefs(coach: Any) -> Dict[str, str]:
     return dict(STYLE_PREFS.get(style, STYLE_PREFS["Balanced"]))
 
 
-def ensure_coach_tactics(coach: Any) -> Dict[str, str]:
-    """Seed a coach's system preferences from his style (idempotent)."""
+def ensure_coach_tactics(coach: Any, team: Any = None) -> Dict[str, str]:
+    """Seed a coach's system preferences from his style (idempotent).
+    A coach with no style of his own coaches what his club runs."""
     try:
         if not getattr(coach, "tactics_prefs", None):
-            coach.tactics_prefs = default_coach_prefs(coach)
+            prefs = default_coach_prefs(coach)
+            if team is not None and prefs == STYLE_PREFS["Balanced"] \
+                    and getattr(team, "tactics", None):
+                prefs = dict(team_tactics(team))
+            coach.tactics_prefs = prefs
         return dict(coach.tactics_prefs)
     except Exception:
         return dict(STYLE_PREFS["Balanced"])
@@ -1519,7 +1527,7 @@ def resolve_team_tactics(team: Any) -> Dict[str, float]:
     tk = team_tactics(team)
     fam_raw = _get(team, "tactics_familiarity", 85)
     coach = _coach_for(team)
-    prefs = ensure_coach_tactics(coach) if coach is not None else {}
+    prefs = ensure_coach_tactics(coach, team) if coach is not None else {}
     # Cache key must cover EVERY input read below: the legacy sliders
     # (setattr'd directly by the UI, no cache bust) and the roster
     # (team_system_fit reads it; a trade changes fit under identical

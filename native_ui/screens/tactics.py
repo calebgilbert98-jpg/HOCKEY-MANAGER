@@ -1247,7 +1247,7 @@ class TacticsScreen(BaseScreen):
         # 2. Coach fit
         try:
             if coach is not None:
-                prefs = _tx.ensure_coach_tactics(coach)
+                prefs = _tx.ensure_coach_tactics(coach, team)
                 mine = _tx.team_tactics(team)
                 style = "Balanced"
                 if _rs is not None:
@@ -1458,7 +1458,7 @@ class TacticsScreen(BaseScreen):
                 "Balanced", context="tactics/coach_style")))
         except Exception:
             style = "Balanced"
-        prefs = safe_call(lambda: _tx.ensure_coach_tactics(coach), {},
+        prefs = safe_call(lambda: _tx.ensure_coach_tactics(coach, team), {},
                         context="tactics/coach_prefs") or {}
         mine = safe_call(lambda: _tx.team_tactics(team), {},
                          context="tactics/team_tactics") or {}

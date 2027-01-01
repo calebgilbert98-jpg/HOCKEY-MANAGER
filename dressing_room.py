@@ -1795,7 +1795,8 @@ def talk_fit(tone: str, score_state: str, situation: str = "pregame",
 
 def give_talk(team: Any, tone: str, context: Dict[str, Any],
               speaker: str = "coach", rng: Any = None,
-              day_key: Any = None) -> Dict[str, Any]:
+              day_key: Any = None,
+              lasting: bool = True) -> Dict[str, Any]:
     """Deliver a team talk. Returns the outcome dict and queues momentum.
 
     tone: calm | fired-up | cautious.
@@ -1862,8 +1863,9 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
                 f"no further lift.")
 
     # The room absorbs it.
-    for p in _roster(team):
-        _bump(p, room)
+    if lasting:
+        for p in _roster(team):
+            _bump(p, room)
 
     record = {"tone": tone, "speaker": speaker, "speaker_name": speaker_name,
               "outcome": outcome, "boost": boost, "note": note,
@@ -1881,13 +1883,46 @@ def give_talk(team: Any, tone: str, context: Dict[str, Any],
     return record
 
 
+#: Share of the gap to his usual mood a player closes in a day (half of a
+#: lift or a knock is gone in about two weeks).
+MORALE_SETTLE = 0.05
+
+
+def usual_morale(player: Any, team: Any, senior: bool = True) -> float:
+    """Where a player's morale sits when nothing special happened: higher
+    on a winning club and for a man happy with his lot, lower otherwise."""
+    level = 70.0
+    recent = list(getattr(team, "recent_results", None) or [])[-10:]
+    if senior and len(recent) >= 5:
+        points = sum({"W": 2, "OTL": 1}.get(r, 0) for r in recent)
+        level += (points / (2.0 * len(recent)) - 0.55) * 30.0
+    happy = getattr(player, "happiness", 70)
+    level += ((70 if happy is None else float(happy)) - 70.0) * 0.3
+    return max(45.0, min(88.0, level))
+
+
+def settle_morale(league: Any) -> None:
+    """Once a day: every player's morale drifts towards his usual mood."""
+    for team in getattr(league, "teams", None) or ():
+        for bucket, senior in (("roster", True), ("ahl_roster", False)):
+            for p in getattr(team, bucket, None) or ():
+                try:
+                    now = float(getattr(p, "morale", 70) or 70)
+                    p.morale = round(now + MORALE_SETTLE * (
+                        usual_morale(p, team, senior) - now), 2)
+                except Exception:
+                    continue
+
+
 def auto_talk(team: Any, context: Dict[str, Any], rng: Any = None,
               day_key: Any = None) -> Dict[str, Any]:
     """The AI path: the coach addresses the room through give_talk().
 
     Same mechanics as a user talk -- tone chosen by a simple read of the
     situation, effectiveness from real coach influence. Same repeat
-    cooldown as a user talk (see give_talk).
+    cooldown as a user talk (see give_talk). It moves tonight's momentum
+    only: two or three of these a game, every game, used to lift the whole
+    league's morale into the 90s by November and keep it there.
     """
     rng = rng or random
     state = str(context.get("score_state", "tied"))
@@ -1899,7 +1934,7 @@ def auto_talk(team: Any, context: Dict[str, Any], rng: Any = None,
     else:
         tone = "calm"
     return give_talk(team, tone, context, speaker="coach", rng=rng,
-                     day_key=day_key)
+                     day_key=day_key, lasting=False)
 
 
 def consume_pregame_boost(team: Any) -> int:
