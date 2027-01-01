@@ -371,10 +371,14 @@ class AsyncMPLeague:
         return [s for s in self.inbox if s.status == "pending"
                 and (kind is None or s.kind == kind)]
 
-    def find_submission(self, submission_id):
+    def find_submission(self, submission_id, include_archive=False):
         for sub in self.inbox:
             if sub.submission_id == submission_id:
                 return sub
+        if include_archive:
+            for sub in reversed(self.archive):
+                if sub.submission_id == submission_id:
+                    return sub
         return None
 
     # -- host inbox / partner consent / withdraw ---------------------------
@@ -385,8 +389,9 @@ class AsyncMPLeague:
         even if it would otherwise be valid. Approving records the
         host's blessing; it does NOT override validity (ownership,
         first-valid-trade-wins) and does NOT substitute for a human
-        partner's consent -- it only speaks for an AI/caretaker
-        partner club, where the host is the league office.
+        partner's consent, even one an AI caretaker covers -- it only
+        speaks for an AI partner club, where the host is the league
+        office.
         Returns the Submission, or None if unknown/not pending."""
         sub = self.find_submission(submission_id)
         if sub is None or sub.status != "pending":
@@ -573,11 +578,15 @@ class AsyncMPLeague:
         return self.host_gm_id
 
     def refresh_caretakers(self, now):
-        """Flag teams whose GM is absent (silent too long, or repeatedly
-        missing deadlines, or no GM at all) as AI-caretaker run."""
+        """Flag human clubs whose GM is absent (silent too long, or
+        repeatedly missing deadlines) as AI-caretaker run. A club with
+        no GM at all is simply an AI club: it gets default lines but is
+        not listed as "AI caretaker running (GM absent)" in the digest."""
         for team_id in sorted(self.teams):
             gm_id = self.teams[team_id]
-            if (gm_id is None or self.is_gm_absent(gm_id, now)
+            if gm_id is None:
+                continue
+            if (self.is_gm_absent(gm_id, now)
                     or self.missed_rounds.get(team_id, 0) >= self.caretaker_missed_rounds):
                 self.caretaker_teams.add(team_id)
         return sorted(self.caretaker_teams)
@@ -871,13 +880,13 @@ class AsyncMPLeague:
             team_cap=self.team_cap or None)
         if not ok:
             return ok, reason, detail, projection
-        # Host approval speaks only for an AI/caretaker partner (the
-        # host is the league office for clubs no human runs); a human
-        # partner must still consent themselves.
+        # Host approval speaks only for an AI partner (the host is the
+        # league office for clubs no human runs). A human partner must
+        # consent themselves, even while a caretaker covers an absent
+        # GM: caretakers make no trades.
         host_speaks_for_partner = (
             sub.host_decision == "approved"
-            and (self.teams.get(partner) is None
-                 or partner in self.caretaker_teams))
+            and self.teams.get(partner) is None)
         consented = bool(sub.payload.get("partner_accepted")) \
             or host_speaks_for_partner or any(
                 other is not sub and other.status == "pending"
