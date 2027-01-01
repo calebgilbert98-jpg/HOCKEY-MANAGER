@@ -213,7 +213,7 @@ class PracticeEngine:
         # Development Center (and any future caller) share one record.
         self.player_histories: Dict[str, PlayerPracticeHistory] = _SHARED_PLAYER_HISTORIES
         self.practice_effectiveness = self._initialize_effectiveness_map()
-        self.fatigue_recovery_rate = 2  # Points per day
+        self.fatigue_recovery_rate = 5  # Points per day (Caleb, 2027-01-01: moderate at 3 a week runs in full; intense wears players down)
         
     def _initialize_effectiveness_map(self) -> Dict[PracticeType, Dict[str, float]]:
         """Map practice types to attribute improvements"""
