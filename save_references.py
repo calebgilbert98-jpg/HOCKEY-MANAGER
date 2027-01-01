@@ -7,7 +7,7 @@ files apart from every other career's.
 """
 import os
 from enum import Enum
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 
 class SaveReferencesMixin:
