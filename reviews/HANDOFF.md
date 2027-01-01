@@ -12,10 +12,11 @@ each one against the repo before you rely on it, because other Claudes keep work
   (`native_ui/skin.py`, page `native_ui/screens/looks.py`); new house look; ticker, inbox and waivers speed.
   Screens keep writing in the `theme.TOKENS` palette; `skin.py` turns it into the chosen look. Import
   `QColor` from `native_ui.skin`, not PySide6, or the colour won't follow the theme.
-- **Next:** the 58 cleanup rows of the quick-fix queue (deletions and moves). Caleb approved them on
-  2027-01-01 ("You have my permission to fix all the remaining issues. Even the 60 or so"). Small batches,
-  check nothing uses each item first. Then ECHL/KHL as leagues you manage in: short seasons, made-up clubs,
-  no playoffs seen.
+- **Cleanup rows (58, Caleb's OK 2027-01-01):** batch 1 done (11 rows, files and docs); what went where is in
+  `reviews/removed-2027-01.md`. Next: the dead code in `game_manager.py` (1363, 1017), because it is what still
+  imports the old Tk windows; then the Tk modules; then engine rows. Small batches, check nothing uses each item.
+- **Waiting for Caleb:** rebuild Home and Roster with fewer boxes and one accent, and a left sidebar or top menus.
+- **Later:** ECHL/KHL as leagues you manage in: short seasons, made-up clubs, no playoffs seen.
 - **Shipped in 0.26.115** (see CHANGELOG):
   the last queue rows plus Claude A's own audit. It changes balance and needs a new OK to publish:
   scoring constants (`_GAMESIM_OZ_SHOT_GATE` .279 to .309, `GAMESIM_LEVEL_ANCHOR` .93 to 1.00; three careers at 1.04
