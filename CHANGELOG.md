@@ -3,6 +3,10 @@
 All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
+## [0.26.109] - 2026-12-31
+- Hub (Caleb): the default layout fits one screen; hubs with more widgets scroll. Adding or removing widgets now updates the page height at once (it waited for the next refresh, squeezing panels or leaving empty scroll), and panel rows past the sixth get their real height.
+- Tests: no known failures left.
+
 ## [0.26.108] - 2026-12-31
 - Top end (Caleb): Superstar is 88-94, Generational 95+. A player flagged generational keeps that label from 92.
 - Every potential band stopped at 94 and an A+ centred on 90, so nobody could reach 95. Generational players now have a ceiling of 97-99; other A+ players still expect 90 but a great run can reach 96. Nine simulated summers in two leagues: generational picks reached 95-96 by 21-22 (none before).

@@ -2189,7 +2189,16 @@ class HubPage(QWidget):
         self._save_widget_prefs()
         self._relayout_tiles(); self._relayout_strip()
         self._relayout_panels()
+        self._claim_height()
         self._position_paint_buttons()
+
+    def _claim_height(self):
+        """Ask for the height the widgets really need. The default hub
+        fits one screen; a hub with more widgets scrolls instead of
+        squeezing them, and shrinks back when they are removed."""
+        self.setMinimumHeight(0)
+        self.layout().activate()
+        self.setMinimumHeight(self.layout().minimumSize().height())
 
     def _relayout_tiles(self):
         grid = getattr(self, "_tile_grid", None)
@@ -3058,6 +3067,7 @@ class HubPage(QWidget):
         while grid.count():
             grid.takeAt(0)
         row = col = 0
+        row_height = {}
         for i, panel in enumerate(visible):
             span = min(self._hub_size(
                 "panels", panel.property("hub_key")), 4)
@@ -3066,6 +3076,7 @@ class HubPage(QWidget):
             if col + span > 4:
                 row += 1; col = 0
             grid.addWidget(panel, row, col, 1, span)
+            row_height.setdefault(row, []).append(panel)
             col += span
             if col >= 4:
                 row += 1; col = 0
@@ -3103,8 +3114,8 @@ class HubPage(QWidget):
                 pn.layout().activate()
             except Exception:
                 _log.debug("suppressed exception", exc_info=True)
-        for r in range(6):
-            row = visible[r * 4:(r + 1) * 4]
+        for r in range(max(grid.rowCount(), len(row_height))):
+            row = row_height.get(r, [])
             # Rows stretch to fill a tall hub (no dead gap above
             # the ticker when everything fits one screen).
             grid.setRowStretch(r, 1 if row else 0)
@@ -3663,14 +3674,7 @@ class HubPage(QWidget):
                 # reports: claim the layout's real height so the
                 # scroll area scrolls instead of squeezing panels.
                 self._relayout_panels()
-                try:
-                    self.layout().activate()
-                    hint_h = self.layout().minimumSize().height()
-                    if hint_h > 0:
-                        self.setMinimumHeight(hint_h)
-                except Exception:
-                    _log.debug("suppressed in refresh min-height",
-                               exc_info=True)
+                self._claim_height()
 
             stages = [
                 ("standings", _standings),
