@@ -563,7 +563,8 @@ def welcome(session_id: str, game_date: str, teams_taken: Dict[str, str],
             host_team_id: str = "", game_started: bool = False,
             endpoint_port: int = 0,
             successor_order: Optional[List[str]] = None,
-            build_identity: Optional[Dict[str, str]] = None
+            build_identity: Optional[Dict[str, str]] = None,
+            assigned_name: str = ""
             ) -> Dict[str, Any]:
     """WELCOME payload. ``teams`` is the full claimable roster
     (additive optional field -- older hosts simply omit it).
@@ -584,6 +585,9 @@ def welcome(session_id: str, game_date: str, teams_taken: Dict[str, str],
             "game_started": bool(game_started),
             "endpoint_port": int(endpoint_port or 0),
             "successor_order": list(successor_order or []),
+            # The display name the host gave this peer (duplicates get
+            # " (2)"); additive, older clients ignore it.
+            "assigned_name": str(assigned_name or ""),
             "capabilities": list(CAPABILITIES)}
 
 
