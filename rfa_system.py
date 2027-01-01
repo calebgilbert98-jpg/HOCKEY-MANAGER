@@ -761,8 +761,8 @@ def _front_office_acumen(team) -> float:
 
 
 def pending_ufa_reminder(team):
-    """Inbox text naming the user's players who can leave on July 1, or
-    None. Sent in April, while an extension can still be signed: once
+    """Inbox text naming a human club's players who can leave on July 1,
+    or None. Sent in April, while an extension can still be signed: once
     the offseason starts, the same step that expires these deals also
     releases the players."""
     from salary_cap_system import has_pending_extension
@@ -796,8 +796,9 @@ def _run_ufa_resign_window(league, app=None, rng=None) -> Dict[str, Any]:
     OVR 82+ core UFAs). This window is for the USER team, which previously
     got nothing -- UFAs went straight from expired to stripped.
 
-    User team: warned in April by pending_ufa_reminder. By the time this
-    runs the players are about to be released.
+    Human clubs (the user and multiplayer clients): warned in April by
+    pending_ufa_reminder. By the time this runs the players are about to
+    be released, so nothing is mailed here.
 
     Returns {team_name: {"pending": [names]}}. Never raises.
     """
@@ -1213,8 +1214,9 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
     # A short period after the season ends and before the draft for final
     # offers to own pending UFAs. No more insta-losing core players on
     # July 1: teams get a chance to keep their guys first.
-    # AI clubs re-sign key UFAs automatically; the user gets an inbox
-    # message listing pending UFAs with a deadline to make offers.
+    # AI clubs re-sign key UFAs automatically. Human clubs were mailed in
+    # April (GameManager._notify_event_day -> pending_ufa_reminder); this
+    # step only lists their pending UFAs and sends nothing.
     try:
         _run_ufa_resign_window(league, app, r)
     except Exception:

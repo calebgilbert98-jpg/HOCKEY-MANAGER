@@ -38,6 +38,29 @@ def _player_needs_waivers(player):
         return True
 
 
+def other_human_clubs(league, user_team):
+    """Every human-run club except the local user's: the multiplayer
+    clients' clubs, stamped human on the host's canonical teams. Mail
+    that the host's user gets (event days, the April expiring-contract
+    reminder) must reach these clubs too. Single player: []."""
+    try:
+        from game_classes import is_human_managed
+        teams = list(getattr(league, "teams", None) or [])
+    except Exception:
+        _log.debug("human-club probe failed", exc_info=True)
+        return []
+    out = []
+    for team in teams:
+        if team is user_team:
+            continue
+        try:
+            if is_human_managed(team):
+                out.append(team)
+        except Exception:
+            _log.debug("human-club probe failed", exc_info=True)
+    return out
+
+
 class MultiplayerMixin:
     """Host/client multiplayer handlers; mixed into GameManager."""
 
