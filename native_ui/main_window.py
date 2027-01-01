@@ -7110,7 +7110,7 @@ class MainWindow(QMainWindow):
             # click would contradict mainline UX and no-op under automation.
             try:
                 from native_ui.dialogs.sim_progress import (
-                    run_threaded, create_fallback_save)
+                    run_threaded, create_daily_fallback_save)
             except Exception as e:
                 print(f"[native] sim progress import failed: {e}")
                 # Fall back to synchronous sim if the dialog is unavailable.
@@ -7118,8 +7118,6 @@ class MainWindow(QMainWindow):
                     self.game.simulate_day()
                 self._refresh_after_continue()
                 return
-
-            create_fallback_save(self.game, "continue")
 
             # Worker completion channel (mirrors season_flow FIX-D1): the
             # worker always reports done in a finally, even when _on_done
@@ -7129,6 +7127,7 @@ class MainWindow(QMainWindow):
             def _do_sim(cancel_event, progress):
                 # Runs OFF the UI thread. Must not touch widgets.
                 try:
+                    create_daily_fallback_save(self.game)
                     if hasattr(self.game, "simulate_day"):
                         self.game.simulate_day()
                 finally:

@@ -401,6 +401,55 @@ def create_fallback_save(game, context: str):
     return None
 
 
+SAFETY_COPY_DAYS = 3
+
+
+def _club_as_you_left_it(gm):
+    """What a person can change about the club: its men, deals, letters and
+    systems. Different from last time means there is work to lose."""
+    club = getattr(gm, "user_team", None)
+    men = []
+    for shelf in ("roster", "ahl_roster", "prospects", "staff"):
+        for p in getattr(club, shelf, None) or []:
+            deal = getattr(p, "contract", None)
+            men.append((shelf, getattr(p, "id", None),
+                        getattr(deal, "salary", None),
+                        getattr(deal, "pending_extension_years", None),
+                        getattr(p, "captaincy", None)))
+    return men, repr(getattr(club, "tactics", None))
+
+
+def safety_copy_due(game) -> bool:
+    """Whether a single Continue needs a fresh copy first. Writing one takes
+    several times as long as a quiet day, so a copy serves for three days
+    unless you have changed something about your club since."""
+    gm = getattr(game, "game_manager", None) or game
+    try:
+        was_gm, was_day, was_club = getattr(
+            gm, "_safety_copy", None) or (None, None, None)
+        days = (gm.current_date - was_day).days
+        return not (was_gm is gm.league and 0 <= days < SAFETY_COPY_DAYS
+                    and was_club == _club_as_you_left_it(gm))
+    except Exception:
+        return True
+
+
+def create_daily_fallback_save(game):
+    """The copy behind a single Continue, when one is due."""
+    if not safety_copy_due(game):
+        return None
+    gm = getattr(game, "game_manager", None) or game
+    gm.state_busy = True
+    try:
+        name = create_fallback_save(game, "continue")
+        if name:
+            gm._safety_copy = (gm.league, gm.current_date,
+                               _club_as_you_left_it(gm))
+        return name
+    finally:
+        gm.state_busy = False
+
+
 # ---------------------------------------------------------------------------
 # Heavy-sim confirmation gates
 # ---------------------------------------------------------------------------

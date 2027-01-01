@@ -16,6 +16,7 @@ America/Halifax time.
 - Auto-demote no longer picks a healthy man who is still on injured reserve.
 - No two players share a full name when a league starts (183 pairs did), and a season award goes only to the man who won it. A namesake used to get the trophy too, and the jump in potential that can come with it.
 - A prospect whose confidence is shot is no longer rated readier for a call-up because the coach is good with shaken players, and a generated club can't be called the New York Rangers.
+- Continue is much faster on quiet days. It wrote a full safety copy first every time, about six times the work of the day itself, with the window frozen. A copy now serves three days, a new one is written whenever you have changed something about your club, and it is written behind the progress note.
 - A club with no goalie left gets an emergency one at puck drop. The full game sim used to stop, and a simpler one stood in without saying so.
 - Watched games: wingers and defence pairs keep to their own side of the ice. Scoring is unchanged.
 - Rebound second chances count in expected goals, the shot map and chance grades.
