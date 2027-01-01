@@ -144,6 +144,13 @@ class AIDecision:
     visible_fields: Dict = field(default_factory=dict)
 
 
+def _bought_out(player, team, current_date=None):
+    """True while this club may not sign a player it bought out."""
+    from buyout_window import buyout_re_sign_banned
+    return buyout_re_sign_banned(
+        player, getattr(team, "team_name", ""), current_date)
+
+
 class AITeamManager:
     """
     Advanced AI system for managing CPU teams
@@ -3212,7 +3219,7 @@ class AITeamManager:
                 if getattr(p, "id", None) in _live_bids:
                     continue  # open bid: floor signing must not preempt
                 from draft_generator import player_locked_by_draft as _locked
-                if _locked(p):
+                if _locked(p) or _bought_out(p, team, current_date):
                     continue
             except Exception:
                 pass
@@ -3425,7 +3432,7 @@ class AITeamManager:
                             continue
                         from draft_generator import player_locked_by_draft \
                             as _locked2
-                        if _locked2(_pl):
+                        if _locked2(_pl) or _bought_out(_pl, team, current_date):
                             continue
                     except Exception:
                         pass
@@ -3620,7 +3627,7 @@ class AITeamManager:
                 if _market_first(_perceived(fa), current_date, player=fa):
                     continue  # still taking bids
                 from draft_generator import player_locked_by_draft as _locked
-                if _locked(fa):
+                if _locked(fa) or _bought_out(fa, team, current_date):
                     continue
                 _fa_sorted.append(fa)
             except Exception:
@@ -3813,7 +3820,7 @@ class AITeamManager:
                                                      player=p):
                     continue  # still taking bids
                 from draft_generator import player_locked_by_draft as _locked
-                if _locked(p):
+                if _locked(p) or _bought_out(p, team, current_date):
                     continue
                 cands.append(p)
             except Exception:
@@ -3928,7 +3935,7 @@ class AITeamManager:
                     continue
                 from draft_generator import \
                     player_locked_by_draft as _locked
-                if _locked(p):
+                if _locked(p) or _bought_out(p, team, current_date):
                     continue
                 perc = float(_rl.perceived_overall(p, team))
                 if perc > 74:  # NHL talent is not farm depth money

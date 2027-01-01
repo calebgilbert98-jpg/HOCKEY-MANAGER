@@ -3470,6 +3470,8 @@ NHL League Office""",
                     total, annual, byears, _rows = _bw.execute_buyout(
                         self.league, team, person,
                         season_year=season_year)
+                    if not _rows:
+                        return False    # refused: nothing was changed
                     ok = True
                     # D4: buying out a star is a board headline.
                     try:

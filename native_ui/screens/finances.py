@@ -1425,10 +1425,19 @@ class FinancesScreen(BaseScreen):
                                        None), context="finances/get_league")
         try:
             from buyout_window import execute_buyout
-            execute_buyout(league, team, player)
+            # June window: the dead cap starts with the coming season.
+            _rows = execute_buyout(
+                league, team, player,
+                season_year=int(league.season_year) + 1)[3]
         except Exception as e:
             modal.critical(
                 self, "Buyout", f"Buyout failed: {e}")
+            return
+        if not _rows:
+            modal.warning(
+                self, "Buyout",
+                f"{c['name']} can't be bought out. A player with a no-trade "
+                "or no-movement clause has to agree first.")
             return
         modal.information(
             self, "Buyout",

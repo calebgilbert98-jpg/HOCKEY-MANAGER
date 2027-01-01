@@ -170,6 +170,12 @@ def execute_buyout(league, team, player, season_year=None):
     except Exception:
         pass
     player.team_name = "Free Agent"
+    # His deal is over and any other club can sign him. Without this he
+    # belonged to nobody: off the roster, not in free agency.
+    _c.years_remaining = 0
+    pool = getattr(league, "free_agents", None)
+    if pool is not None and not any(q is player for q in pool):
+        pool.append(player)
     # Real NHL CBA: a club cannot re-sign a player it bought out for one
     # year. Stamp the ban (team + expiry date) on the player; the signing
     # paths check it via buyout_re_sign_banned().

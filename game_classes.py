@@ -4331,6 +4331,21 @@ class EmailMessage:
         except Exception:
             return None
 
+# Mail that carries a choice only the GM can make (not notices or links).
+_DECISION_MAIL = frozenset({
+    "staff_renewal", "trade_offer", "trade_counter", "rfa_qualifying",
+    "offer_sheet_trade_alt", "offer_sheet_match", "contract_counter",
+    "buyout_window", "arbitration_walkaway", "media_fine_response"})
+
+
+def _awaits_decision(msg):
+    """An unanswered decision. Tidying the inbox must never remove it."""
+    return bool(getattr(msg, "action_type", None) in _DECISION_MAIL
+                and not getattr(msg, "action_done", False)
+                and not (getattr(msg, "action_data", None) or {})
+                .get("responded"))
+
+
 @dataclass 
 class EmailInbox:
     """Manages the player's email inbox system, similar to EHM."""
@@ -4405,14 +4420,15 @@ class EmailInbox:
     def _enforce_inbox_cap(self, cap: int = 50):
         """Auto-cap the inbox at `cap` messages, ignoring pinned/saved.
 
-        Saved (is_saved) and milestone (is_milestone) messages are exempt:
+        Saved and milestone messages, and decisions still waiting, are exempt:
         they neither count toward the cap nor get removed by it. When the
         number of regular messages exceeds the cap, the oldest regular
         messages (end of the list, newest-first ordering) are dropped.
         """
         def _is_protected(msg):
             return (getattr(msg, "is_saved", False)
-                    or getattr(msg, "is_milestone", False))
+                    or getattr(msg, "is_milestone", False)
+                    or _awaits_decision(msg))
 
         regular = [m for m in self.messages if not _is_protected(m)]
         overflow = len(regular) - cap
@@ -4507,14 +4523,17 @@ class EmailInbox:
     
     def _cleanup_old_messages(self):
         """Remove messages older than the auto-delete threshold."""
-        cutoff_date = date.today() - timedelta(days=self.auto_delete_after_days)
+        # Age runs on the career's calendar: its newest mail, not the PC clock.
+        newest = max((m.date_sent for m in self.messages),
+                     default=date.today())
+        cutoff_date = newest - timedelta(days=self.auto_delete_after_days)
         initial_count = len(self.messages)
-        kept = [msg for msg in self.messages if msg.date_sent >= cutoff_date]
+        kept = [msg for msg in self.messages
+                if msg.date_sent >= cutoff_date or _awaits_decision(msg)]
         # Keep unread_count honest (lane D): dropped unread mail used
         # to leave the badge counting messages that no longer exist.
         dropped_unread = sum(1 for msg in self.messages
-                             if msg.date_sent < cutoff_date
-                             and not msg.is_read)
+                             if msg not in kept and not msg.is_read)
         self.messages = kept
         if dropped_unread:
             self.unread_count = max(0, self.unread_count - dropped_unread)
