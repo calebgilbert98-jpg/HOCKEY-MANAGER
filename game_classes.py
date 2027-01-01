@@ -1127,6 +1127,10 @@ class Player:
     generational_goalie: bool = False
     line_chemistry: int = field(default_factory=lambda: random.randint(10, 20))
 
+    # Set on the few men they are true for; read millions of times a month.
+    # Not fields: a class default keeps them out of saves and costs nothing.
+    emergency_filler = False
+    season_ineligible = False
     # Perfect-mesh form tracker (-1.0 cold .. 1.0 hot) and heater counter.
     # Written by mesh_system.record_performance(), read back as a mesh input:
     # moments -> streaks -> (sometimes) breakouts. Defaults keep old saves fine.

@@ -448,8 +448,8 @@ def _next_game(schedule, team, game_date):
             else:
                 continue
             d = _plain_date(d)
-            if d is None:
-                continue
+            if d is None or isinstance(a, dict):
+                continue    # an event (All-Star Game, deadline), not a game
             for side in (h, a):
                 clubs.setdefault(getattr(side, "team_name", side),
                                  []).append((d, h))

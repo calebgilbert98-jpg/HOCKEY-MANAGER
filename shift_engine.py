@@ -127,6 +127,9 @@ def get_shift_state(sim: Any, team: Any) -> ShiftState:
     # span the intermission — reset the shift clocks so ages stay sane.
     if getattr(st, "_period", period) != period:
         clock = getattr(sim, "clock", 1200)
+        # First of all: crediting the shift below asks for this state again,
+        # and used to find the old period and start over, a thousand deep.
+        st._period = period
         # Record the (truncated) shift that ended at the horn
         try:
             # The clock counts down to 0, so the start time is the length.
@@ -145,7 +148,6 @@ def get_shift_state(sim: Any, team: Any) -> ShiftState:
         st.d_shift_start = clock
         st.st_shift_start = clock
         st._toi_flush_clock = clock
-        st._period = period
     return st
 
 

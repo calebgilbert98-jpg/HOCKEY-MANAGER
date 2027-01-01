@@ -499,6 +499,9 @@ CANONICAL_EVENT_TYPES = frozenset((
     # it was missing here, so validate_events flagged a legitimate
     # bulk stream (found lane A conformance regression run).
     "controversy",
+    # The physical game: an uncalled foul, a debt opened by a hit that hurt
+    # somebody, and the goal that answers one; injuries in watched games.
+    "missed_call", "receipt_open", "statement_goal", "injury",
 ))
 REQUIRED_EVENT_FIELDS = ("type", "period", "clock",
                          "home_score", "away_score")

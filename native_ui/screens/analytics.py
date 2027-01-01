@@ -779,7 +779,11 @@ class AnalyticsScreen(BaseScreen):
 
         if self._game_idx < 0 or self._game_idx >= len(games):
             self._game_idx = len(games) - 1
+        # Quietly: this signal refreshes the page, which fills the list and
+        # picks the game again, without end.
+        self._game_combo.blockSignals(True)
         self._game_combo.setCurrentIndex(self._game_idx)
+        self._game_combo.blockSignals(False)
         rec = games[self._game_idx]
         self._game_label.setText(
             f"{name} · {_game_label(rec, name)}")

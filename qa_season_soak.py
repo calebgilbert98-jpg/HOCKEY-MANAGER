@@ -5,9 +5,10 @@
 
 One line a fortnight: date, games, roster-rule errors, memory and the
 time a day takes. At the end, every game that fell back to a simpler sim,
-every error logged, the rule errors by kind and the season's numbers.
-Exit code 1 when a day failed, a game fell back or a rule was broken in
-the regular season.
+every error logged, the rule errors by kind, moods that ran off to one end
+of their scale and the season's numbers.
+Exit code 1 for a failed day, a fallback, a mood piled up, or a rule broken
+in the regular season (your own club's open jobs are listed, not counted).
 """
 import collections
 import contextlib
@@ -49,6 +50,26 @@ class _Kept(logging.Handler):
         self.seen[what] += 1
 
 
+#: (field, low, high) the league's average should stay inside all season.
+MOODS = (("morale", 55, 85), ("happiness", 50, 85), ("confidence", 35, 85),
+         ("mesh_form", -0.4, 0.4), ("condition", 80, 100.1))
+
+
+def piled_up(game):
+    """Moods whose league average has run off to one end of the scale: a
+    number everyone shares says nothing about anyone."""
+    men = [p for t in game.league.teams for p in t.roster
+           if getattr(t, "league_name", "") == "National Hockey League"]
+    found = []
+    for field, low, high in MOODS:
+        values = [float(getattr(p, field)) for p in men
+                  if isinstance(getattr(p, field, None), (int, float))]
+        mean = sum(values) / len(values) if values else low
+        if values and not low <= mean <= high:
+            found.append(f"{field} averages {mean:.2f}")
+    return found
+
+
 def phase_of(game):
     day = game.current_date
     if game._playoffs_in_progress():
@@ -70,6 +91,7 @@ def main():
     root.addHandler(kept)
     quiet = io.StringIO()
     falls, broken, failed = [], collections.Counter(), []
+    piled = set()
     with contextlib.redirect_stdout(quiet):
         game = GameManager()
         game._headless_sim = True
@@ -127,13 +149,17 @@ def main():
             began_day = game.current_date
             if began_day.day < 15:
                 report(game)
+            if phase == "regular":
+                for what in piled_up(game):
+                    print("   PILED UP", what, flush=True)
+                    piled.add(what.split()[0])
     report(game)
     print("\nFALLBACKS", len(falls), *falls[:20], sep="\n  ")
     print("\nRULES", dict(broken))
     print("\nLOGGED")
     for what, n in kept.seen.most_common(60):
         print(f"  {n:6d}  {what}")
-    bad = failed or falls or any(k[0] == "regular" for k in broken)
+    bad = failed or falls or piled or any(k[0] == "regular" for k in broken)
     print("\nVERDICT", "FAIL" if bad else "PASS")
     return 1 if bad else 0
 

@@ -1,0 +1,101 @@
+"""Things that failed without a sound: found by making every silent
+`except` in a copy of the game report what it swallowed."""
+import contextlib
+import io
+import os
+import random
+import sys
+from datetime import date
+from types import SimpleNamespace as NS
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+@pytest.fixture(scope="module")
+def world():
+    with contextlib.redirect_stdout(io.StringIO()):
+        from game_manager import GameManager
+        gm = GameManager()
+        gm._headless_sim = True
+        gm.apply_startup_settings({
+            "database_size": "Small", "user_team": "Boston Bruins",
+            "rng_seed": 12})
+        gm.set_user_team("Boston Bruins")
+        gm.setup_new_game()
+    return gm
+
+
+def test_rest_is_read_from_a_real_schedule(world):
+    """It holds events (All-Star Game, deadline) next to the games; one of
+    them used to break the lookup, so nobody was ever tired or rested."""
+    import condition_system as cs
+    schedule = world.league.schedule
+    assert any(isinstance(g, tuple) for g in schedule)
+    club = world.league.teams[0]
+    days = sorted(
+        g["date"] for g in schedule if isinstance(g, dict)
+        and club in (g["home_team"], g["away_team"]))
+    found = {cs.rest_days_after(schedule, club, a) for a in days[:30]}
+    assert len(found) > 1, found
+    a, b = next((a, b) for a, b in zip(days, days[1:]) if a != b)
+    assert cs.rest_days_after(schedule, club, a) == min(
+        cs.rest_days_after([{"date": b, "home_team": club,
+                             "away_team": NS(team_name="X")}], club, a),
+        (b - a).days)
+    assert isinstance(a, date)
+
+
+def test_a_period_break_credits_each_shift_once(world):
+    import deployment_policy
+    from simulation import GameSim
+    clubs = [t for t in world.league.teams
+             if t.league_name == "National Hockey League"]
+    random.seed(1)
+    with contextlib.redirect_stdout(io.StringIO()):
+        sim = GameSim(clubs[1], clubs[2])
+        sim.run()
+    minutes = {k: v / 60 for k, v in
+               deployment_policy.finalize_game_toi(sim).items()}
+    length = 20 * sim.period
+    assert max(minutes.values()) < length + 2, max(minutes.values())
+    assert sum(minutes.values()) < 12.5 * length
+
+
+def test_analytics_opens_any_game_and_refreshes_once():
+    pytest.importorskip("PySide6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from native_ui.screens.analytics import AnalyticsScreen
+    me, rival = NS(team_name="A", roster=[]), NS(team_name="B", roster=[])
+    games = [{"home_team": me, "away_team": rival, "home_score": i,
+              "away_score": 1, "date": date(2026, 10, 8 + i),
+              "season": 2026} for i in range(3)]
+    game = NS(user_team=me, league=NS(teams=[me, rival]), game_results=games)
+    page = AnalyticsScreen(game, NS(game=game, show_player=lambda p: None,
+                                    show_screen=lambda *a: None))
+    page._games = lambda: games
+    counted, real = [], page._render_tab
+    page._render_tab = lambda i: (counted.append(i), real(i))[1]
+    page.refresh()
+    app.processEvents()
+    assert len(counted) == 1 and page._game_idx == 2
+    page._game_combo.setCurrentIndex(0)
+    app.processEvents()
+    assert len(counted) == 2 and page._game_idx == 0
+
+
+def test_every_event_an_engine_sends_is_a_known_one():
+    import glob
+    import re
+    from engine_contract import CANONICAL_EVENT_TYPES
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    unknown = set()
+    for path in glob.glob(os.path.join(root, "*.py")):
+        with open(path, encoding="utf-8") as fh:
+            sent = re.findall(r"""_emit_pbp\(\s*["'](\w+)["']""", fh.read())
+        unknown |= {(os.path.basename(path), e) for e in sent
+                    if e not in CANONICAL_EVENT_TYPES}
+    assert not unknown

@@ -1166,7 +1166,7 @@ def _headliner_package_ok(app, league, player, seller, bidder, assets):
 
 
 def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
-                         target):
+                         target, retention=None):
     """Shape a headliner bid into a real package: a young roster player and
     a 1st (or blue-chip prospect) lead the offer. Swaps in from the
     candidate pool when needed; respects MAX_BID_ASSETS and the cap; never
@@ -1183,7 +1183,8 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
                 if len(chosen) < MAX_BID_ASSETS:
                     try:
                         if not te._cap_ok_after(bidder, chosen + [asset],
-                                                [player]):
+                                                [player],
+                                                retention=retention):
                             return
                     except Exception:
                         pass
@@ -1207,7 +1208,8 @@ def _shape_headliner_bid(app, league, bidder, player, seller, chosen, cands,
                 trial = [a for i, a in enumerate(chosen) if i != drop_i]
                 trial.append(asset)
                 try:
-                    if not te._cap_ok_after(bidder, trial, [player]):
+                    if not te._cap_ok_after(bidder, trial, [player],
+                                            retention=retention):
                         return
                 except Exception:
                     pass
@@ -2104,13 +2106,9 @@ def build_bid(app, league, bidder, player, seller, ask_points, n_bidders=1, allo
         # Headliner pieces get package-shaped offers (see overlay
         # above); headliner status is the seller's eye.
         if _is_headliner(player, seller):
-            try:
-                chosen = _shape_headliner_bid(
-                    app, league, bidder, player, seller, chosen, cands,
-                    target, retention=retention or None)
-            except TypeError:
-                chosen = _shape_headliner_bid(app, league, bidder, player,
-                                              seller, chosen, cands, target)
+            chosen = _shape_headliner_bid(
+                app, league, bidder, player, seller, chosen, cands,
+                target, retention=retention or None)
             chosen = list(chosen)
         return Bid(chosen, retention)
     except Exception:
