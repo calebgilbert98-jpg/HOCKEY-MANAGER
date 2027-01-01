@@ -20,7 +20,7 @@ release. Always read the copy on GitHub, not an old local one.
 | H. GM stature, respect, feuds, game pressure (board PD-50) | Claude B | PR #44, merge after #43 (claude/b-relationships, 2026-12-31) | `reputation_system.py`, `controversy_system.py`, `ufa_consideration.py`, `season_review.py` (`_origin_label`); `game_manager.py` (`_fa_asking_price`, `_finalize_contract_signing`) |
 
 | I. Player and coach development wiring (board PD-63; Chris asked 2026-12-31) | Claude B | **PR #70, tests green**, merge after #52 (claude/b-development, 2026-12-31) | `ahl_system.py`, `player_development_system.py`, `development_authority.py`, `star_development.py`, `mesh_system.py`, `coach_records.py`, `database_generator.py` (farm staff list); `roster_limits.py` (call-up order); `manager_career.py` (`check_squad_concerns`); `game_classes.py` (`Team.head_coach`, staff breakthroughs); `game_manager.py` (career set-up, monthly and weekly development, momentum, season results) |
-| J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 shipped in 0.26.112; batches 2 and 3 in draft PR #78 (the 0.26.113 candidate) | only the rows claimed under "Quick-fix queue claims" |
+| J. Quick-fix queue (`reviews/quick-fix-queue.md`, Caleb asked 2027-01-01) | Claude A | batch 1 shipped in 0.26.112; batches 2 and 3 shipped in 0.26.113 (PR #78); batch 4 in progress | only the rows claimed under "Quick-fix queue claims" |
 Other agents on this project should add their own row before editing.
 An old test failing in lane B's files belongs to lane B.
 
@@ -47,7 +47,7 @@ An old test failing in lane B's files belongs to lane B.
 - **Skipped, Claude B's files:** 14, 36, 47, 57, 120, 121, 122.
 - **Waiting for Caleb or Chris:** every row marked as needing an OK, plus 2 (moves a file to the archive), 55 (licence wording), 61 (edits these rules), 67 (changes how the build installs packages) and 125 (injury "rust": removing it changes balance).
 
-**Batches 2 and 3, done 2027-01-01, in draft PR #78** (not published; Caleb, overnight: work down the list and use your judgement on the rows that were waiting):
+**Batches 2 and 3, done 2027-01-01, shipped in 0.26.113 (PR #78)** (Caleb, overnight: work down the list and use your judgement on the rows that were waiting):
 3, 32, 42, 54, 93, 125, 132, 137, 138, 139, 143, 144, 148, 149, 158, 159, 164, 165, 167, 173, 174, 177, 178, 179, 180, 184, 197, 198, 200, 205, 206, 208, 209, 210, 213, 217, 218, 219, 225, 227, 228, 232, 234, 236, 238, 246, 247, 248, 257, 260, 265, 268, 283, 290, 294, 297, 304, 307, 308, 309, 311, 316, 318, 319, 327, 338, 340, 342, 343, 346, 355, 360, 369, 436, 444, 495, 497, 551, 552, 560, 563, 568, 597, 601, 605, 618, 652, 657, 659, 693 and 1117 (host enters a friend's pick; a friend picking from his own computer is still not built), 701, 738, 778, 801 (the `fan_sentiment.py` half is lane B's), 802 (salary floor half), 804, 805, 807, 815, 818, 837, 838, 842, 854, 857, 860, 863, 867, 889, 909, 910, 931, 932, 948, 950, 972, 1044, 1045, 1052, 1100, 1103, 1140, 1190, 1211, 1219, 1228, 1232, 1235, 1255, 1256, 1273, 1278, 1290, 1299 (was already fixed), 1348, 1351, 1354, 1205.
 
 - **Already fixed when I got there:** 647, 723, 744, 745, 806, 830, 852, 888, 974.
@@ -55,6 +55,8 @@ An old test failing in lane B's files belongs to lane B.
 - **Dropped:** 656 (the crash message is right: saves are swapped in whole), 890 (would put clubs over 23 on day one).
 - **Left, they change balance and need their own scoring run:** 195, 226, 235, 237, 733, 782, 861, 968, 1366, 1375.
 - **Still open, not started:** the free rows from 347 on that are not listed above, and the test and harness rows.
+
+**Batch 4, claimed 2027-01-01** (Caleb: 0.26.113 OK'd, OK for the rest, work through the whole list): every remaining row whose file no open PR or lane B holds, High rows first. Row 861 stays with #70 (`Player._potential_cap` has the same ladder). No file is deleted or moved to the archive.
 
 ## Requests between lanes
 
