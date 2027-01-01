@@ -790,7 +790,10 @@ def deliver_followups(app: Any, game_date: date) -> int:
                     age = (game_date - resolved).days
                 except Exception:
                     continue
-                if age < 0 or age > ARC_FOLLOWUP_WINDOW_DAYS:
+                if age > ARC_FOLLOWUP_WINDOW_DAYS:
+                    ledger.close_arc(arc_id)    # too late for a follow-up
+                    continue
+                if age < 0:
                     continue
                 if not _recent_ok(app, key, mtype, game_date,
                                    window=ARC_FOLLOWUP_MARK_WINDOW):

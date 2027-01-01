@@ -261,7 +261,9 @@ def _featured_log(team: Any, text: str) -> None:
     """Dynamics-feed line for feature reviews (the story stays visible)."""
     try:
         from reputation_system import record_team_event as _rte
-        _rte(team, "gm_advice", text, morale_delta=0, tone="neutral")
+        # Not "gm_advice": these lines would push the GM's real advice out
+        # of the window that decides whether it is honoured.
+        _rte(team, "feature_review", text, morale_delta=0, tone="neutral")
     except Exception:
         pass
 

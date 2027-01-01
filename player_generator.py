@@ -805,7 +805,7 @@ class PlayerGenerator:
             pass
         try:
             from player_decision import ensure_decision_fields as _edf
-            _edf(player)
+            _edf(player, random)
         except Exception:
             pass
 

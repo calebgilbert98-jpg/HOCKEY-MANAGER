@@ -26,6 +26,7 @@ import math
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 import random
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
@@ -177,7 +178,7 @@ def seed_identity_fields(players) -> int:
         try:
             if _deal is not None:
                 _deal(player)
-            ensure_decision_fields(player)
+            ensure_decision_fields(player, random)
             seeded += 1
         except Exception:
             continue
@@ -200,12 +201,12 @@ def seed_league_decision_fields(league) -> None:
     for team in getattr(league, "teams", []) or []:
         for p in list(getattr(team, "roster", []) or []):
             try:
-                ensure_decision_fields(p)
+                ensure_decision_fields(p, random)
             except Exception:
                 continue
     for p in list(getattr(league, "free_agents", []) or []):
         try:
-            ensure_decision_fields(p)
+            ensure_decision_fields(p, random)
         except Exception:
             continue
 
@@ -350,7 +351,9 @@ def _hometown_pull(player, team) -> Tuple[float, Optional[str]]:
     if not city:
         return 0.0, None
     birthplace = str(getattr(player, "birthplace", "") or "").lower()
-    if city and city in birthplace:
+    # Whole words: York is not New York, and Nashville is not Ash.
+    if re.search(r"(?<!\w)" + re.escape(city) + r"(?!\w)",
+                 birthplace.split(",")[0]):
         tname = _name(team)
         return 1.0, f"it's home -- {tname} play in his hometown"
     return 0.0, None

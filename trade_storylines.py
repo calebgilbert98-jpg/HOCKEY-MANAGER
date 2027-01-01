@@ -108,8 +108,10 @@ _STREAK_CACHE = {}
 def _streak(app, team_name):
     """Signed streak: +N wins / -N losses, 0 if unknown."""
     league = _league(app)
-    _ck = (id(league), len(getattr(league, 'game_results', []) or []),
-           team_name)
+    _res = getattr(league, 'game_results', []) or []
+    # The list is trimmed, so its length repeats: add the last game.
+    _last = _res[-1] if _res else None
+    _ck = (id(league), len(_res), id(_last), team_name)
     if _ck in _STREAK_CACHE:
         return _STREAK_CACHE[_ck]
     _val = _streak_uncached(app, team_name)

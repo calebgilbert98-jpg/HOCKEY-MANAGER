@@ -268,3 +268,37 @@ def test_1115_a_heavy_sim_question_is_asked_once(monkeypatch):
     sim_progress.ask_heavy_sim(None, "t", "d", on_yes=lambda: got.append("y"),
                                on_answer=got.append)
     assert asked == [1] and got == [False]
+
+
+def test_1091_ordinals():
+    from milestones import _ordinal_suffix
+    assert [f"{n}{_ordinal_suffix(n)}" for n in (1, 2, 3, 4, 11, 12, 21)] == [
+        "1st", "2nd", "3rd", "4th", "11th", "12th", "21st"]
+
+
+def test_880_hometown_matches_whole_names_only():
+    from player_decision import _hometown_pull
+    club = NS(city="York", team_name="York")
+    assert _hometown_pull(NS(birthplace="Yorkton, Canada"), club)[0] == 0.0
+    assert _hometown_pull(NS(birthplace="York, Canada"), club)[0] == 1.0
+
+
+def test_576_1107_starred_games_and_last_season_are_kept():
+    from iconic_games import prune_iconic_games
+    team = NS(iconic_games=[{"id": 1, "season": 2026},
+                            {"id": 2, "season": 2025},
+                            {"id": 3, "season": 2020, "starred": True}])
+    prune_iconic_games(NS(season_year=2027, teams=[team]))
+    assert [e["id"] for e in team.iconic_games] == [1, 3]
+
+
+def test_526_news_categories_use_whole_words():
+    src = (ROOT / "native_ui/screens/news.py").read_text(encoding="utf-8")
+    assert '"fine" in low' not in src and '"sign" in low' not in src
+
+
+def test_874_a_negative_question_is_ignored():
+    from game_manager_inbox import InboxMixin
+    msg = NS(action_data={"presser": [{"answers": [{"reaction": "x"}]}]})
+    assert InboxMixin._answer_bundle_presser(NS(), msg, -1, 0) == ""
+    assert "presser_answered" not in msg.action_data

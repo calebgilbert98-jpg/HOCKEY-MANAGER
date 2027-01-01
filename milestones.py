@@ -180,6 +180,12 @@ def chase_copy(watch: Dict[str, Any]) -> str:
         return ""
 
 
+def _ordinal_suffix(n: int) -> str:
+    if n % 100 in (11, 12, 13):
+        return "th"
+    return {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+
+
 def historical_context(league: Any, kind: str,
                        player: Any) -> Dict[str, str]:
     """Where this milestone sits in history: Nth to do it, fastest ever.
@@ -233,14 +239,15 @@ def historical_context(league: Any, kind: str,
         except Exception:
             pass
         n = achievers + 1
+        nth = f"{n}{_ordinal_suffix(n)}"
         if n == 1:
             out["club_line"] = (f"The first ever to reach {target} "
                                 f"{_label.split(' ', 1)[-1]}.")
         elif n <= 3:
-            out["club_line"] = (f"Joins immortal company -- only the {n}th "
+            out["club_line"] = (f"Joins immortal company -- only the {nth} "
                                 f"to reach {_label}.")
         else:
-            out["club_line"] = (f"Becomes the {n}th to reach {_label}.")
+            out["club_line"] = (f"Becomes the {nth} to reach {_label}.")
         if hitter_games > 0 and (fastest_games is None
                                  or hitter_games <= fastest_games):
             out["pace_line"] = (f"The fastest ever to {_label}, in just "

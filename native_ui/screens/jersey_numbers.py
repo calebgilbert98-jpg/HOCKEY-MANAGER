@@ -208,7 +208,7 @@ class JerseyNumbersScreen(BaseScreen):
         team = getattr(self.game, "user_team", None)
         goalie = self._is_goalie(p)
         blocked_reason = None
-        if _im is not None:
+        if _im is not None and new_number != current:
             try:
                 if not _im.number_selectable(team, new_number, goalie):
                     if (_im.is_number_retired(team, new_number)):

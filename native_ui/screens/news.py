@@ -157,9 +157,9 @@ def _categorize(story):
             return "Rumors"
         if "injur" in low:
             return "Injuries"
-        if "suspend" in low or "fine" in low:
+        if "suspend" in low or re.search(r"\bfine[ds]?\b", low):
             return "Discipline"
-        if "sign" in low or "extension" in low or "buyout" in low:
+        if re.search(r"\b(re-?)?sign(s|ed|ing|ings)?\b", low) or "extension" in low or "buyout" in low:
             return "Signings"
         if "coach" in low or "fired" in low or "hired" in low:
             return "Coaches"

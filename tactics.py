@@ -989,7 +989,8 @@ _normalize_catalogs()
 
 def _get(d: Any, key: str, default: Any = 0.0) -> float:
     try:
-        return float(getattr(d, key, default) or 0.0)
+        value = getattr(d, key, default)
+        return float(default if value is None else value)
     except (TypeError, ValueError):
         return float(default)
 

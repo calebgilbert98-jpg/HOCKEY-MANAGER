@@ -1376,7 +1376,7 @@ def create_prospect(age: int = 18,
         pass
     try:
         from player_decision import ensure_decision_fields as _edf
-        _edf(player)
+        _edf(player, random)
     except Exception:
         pass
 

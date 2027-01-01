@@ -90,8 +90,10 @@ def _mp_route(app, action, params, on_sent=None):
             except Exception:
                 pass
         return True
-    except Exception:
-        return False
+    except Exception as e:
+        # A client never falls back to changing its own copy.
+        print(f"[mp_routes] {action} not sent: {e}")
+        return is_mp_client(app)
 
 
 def is_mp_client(app) -> bool:

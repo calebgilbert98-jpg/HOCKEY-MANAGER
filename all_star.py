@@ -75,7 +75,7 @@ def _popularity(p: Any, rng: random.Random) -> float:
         st = getattr(p, "stats", None)
         pts = float(getattr(st, "points", 0) or 0)
         rep = float(getattr(p, "reputation", 50) or 50)
-        ovr = float(getattr(p, "overall", 70) or 70)
+        ovr = float(p.overall_rating())
     except Exception:
         pts, rep, ovr = 0.0, 50.0, 70.0
     return rep * 1.0 + pts * 1.5 + ovr * 0.4 + rng.uniform(0, 12)
@@ -87,7 +87,7 @@ def _skater_score(p: Any) -> Tuple[float, float]:
         st = getattr(p, "stats", None)
         pts = float(getattr(st, "points", 0) or 0)
         gp = float(getattr(st, "games_played", 0) or 0)
-        ovr = float(getattr(p, "overall", 70) or 70)
+        ovr = float(p.overall_rating())
     except Exception:
         pts, gp, ovr = 0.0, 0.0, 70.0
     ppg = pts / max(gp, 1)
@@ -419,7 +419,7 @@ def skills_winners(rosters: Dict[str, Dict[str, List[Any]]],
         return []
     events = [
         ("Fastest Skater", ("speed", "acceleration")),
-        ("Hardest Shot", ("slap_shot_power", "shot_power", "wrist_shot_power")),
+        ("Hardest Shot", ("slapshot", "shooting_power")),
         ("Accuracy Shooting", ("shooting_accuracy", "offensive_awareness")),
     ]
     out = []
@@ -447,9 +447,15 @@ def play_all_star_game(rosters: Dict[str, Dict[str, List[Any]]],
     divs = list(rosters.keys())
     if len(divs) < 2:
         return {}
+    def _overall(p: Any) -> float:
+        try:
+            return float(p.overall_rating())
+        except Exception:
+            return 75.0
+
     def strength(div: str) -> float:
         r = rosters[div]
-        return sum(float(getattr(p, "overall", 75) or 75)
+        return sum(_overall(p)
                    for p in ([r["captain"]] + r["skaters"])) / 9.0
     weights = [strength(d) for d in divs]
     # Semi-finals: 1v4, 2v3 by strength, then a final.

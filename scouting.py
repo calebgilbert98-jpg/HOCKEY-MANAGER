@@ -62,7 +62,10 @@ _NAT_TO_REGION = {
     'Canada': 'CHL',
     'USA': 'USHL / NCAA',
     'Sweden': 'Europe', 'Finland': 'Europe',
-    'Czech': 'Europe', 'Czech Republic': 'Europe', 'Russia': 'Europe',
+    'Czech': 'Europe', 'Czech Republic': 'Europe', 'Czechia': 'Europe',
+    'Russia': 'Europe', 'Slovakia': 'Europe', 'Switzerland': 'Europe',
+    'Germany': 'Europe', 'Latvia': 'Europe', 'Denmark': 'Europe',
+    'Norway': 'Europe', 'Austria': 'Europe', 'Belarus': 'Europe',
 }
 
 

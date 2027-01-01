@@ -195,7 +195,9 @@ def _sticky_league(player: Any) -> Optional[str]:
     every summer. Nationality routing only matters for the first
     assignment; after that the player stays put until he ages out.
     """
-    last = (getattr(player, "farm_league", "") or "").strip().upper()
+    stored = (getattr(player, "farm_league", "") or "").strip().upper()
+    # Some keys are mixed case (Liiga, Mestis, Allsvenskan).
+    last = next((k for k in LEAGUE_ENVIRONMENTS if k.upper() == stored), "")
     if not last or last not in LEAGUE_ENVIRONMENTS:
         return None
     age = getattr(player, "age", 19) or 19

@@ -367,7 +367,7 @@ def _why_bullets(cand, ctx, components, feasible):
         bullets.append("Age curve: no age supplied, so no aging judgement is baked in.")
     elif cand.age is not None:
         if cand.age < ctx.peak_age - 3:
-            bullets.append(f"Age curve: at {cand.age:.0f} {who.lower() if who != 'He' else 'he'} is "
+            bullets.append(f"Age curve: at {cand.age:.0f} {who if who != 'He' else 'he'} is "
                            "still climbing toward his prime -- you are buying future years too.")
         elif cand.age <= ctx.peak_age + 2:
             bullets.append(f"Age curve: at {cand.age:.0f} he is in his prime window; "

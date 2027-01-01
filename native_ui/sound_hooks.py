@@ -27,7 +27,7 @@ def _settings():
     import user_paths
     path = user_paths.settings_path()
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         return (raw or {}).get("notifications") or {}
     except Exception:

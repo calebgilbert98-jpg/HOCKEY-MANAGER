@@ -672,6 +672,8 @@ def send_counter(app, neg: TradeNegotiation,
 
     retention / pick_protection are the user's CURRENT deal terms from the
     trade screen (the screen is the source of truth each round)."""
+    if not neg.is_open:
+        return neg      # declined or expired talks stay closed
     user_assets = _dedupe_assets(user_assets)
     partner_assets = _dedupe_assets(partner_assets)
     today = _today(app)

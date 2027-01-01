@@ -1242,7 +1242,7 @@ class TacticsScreen(BaseScreen):
                         cat_dict = _tx.CATALOGS.get(cat, {})
                         mism.append(
                             f"{CATEGORY_LABELS.get(cat, _humanize(cat))}: "
-                            f"he wants {_humanize(cat_dict.get(want, {}).get('name', want))}")
+                            f"prefers {_humanize(cat_dict.get(want, {}).get('name', want))}")
                 fit = _tx.coach_tactics_fit(coach, team)
                 cname = str(safe_call(lambda: getattr(coach, "full_name",
                                                  "Coach"), "Coach",
@@ -1625,7 +1625,7 @@ class TacticsScreen(BaseScreen):
                     text += (f" ({n_legacy} game-management tweak"
                              f"{'s' if n_legacy != 1 else ''} applied too.)")
                 if text:
-                    self._push_tactics_news(f"Tactics: {text}")
+                    self._push_tactics_news(text)
                 self._coach_msg = text
             else:
                 self._coach_msg = res.get("text", "")
@@ -1675,7 +1675,7 @@ class TacticsScreen(BaseScreen):
                 self._coach_msg = (
                     f"Enforced {n} game-management tweak"
                     f"{'s' if n != 1 else ''} over the coach's objections.")
-                self._push_tactics_news(f"Tactics: {self._coach_msg}")
+                self._push_tactics_news(self._coach_msg)
                 self.refresh()
                 return
             res = {}
@@ -1698,7 +1698,7 @@ class TacticsScreen(BaseScreen):
                     text += (f" ({n_legacy} game-management tweak"
                              f"{'s' if n_legacy != 1 else ''} applied too.)")
                 if text:
-                    self._push_tactics_news(f"Tactics: {text}")
+                    self._push_tactics_news(text)
                 self._coach_msg = text
             else:
                 self._coach_msg = res.get("text", "")
@@ -1856,7 +1856,7 @@ class TacticsScreen(BaseScreen):
                 pass
             text = res.get("text", "")
             if text:
-                self._push_tactics_news(f"Tactics: {text}")
+                self._push_tactics_news(text)
         self._coach_msg = res.get(
             "text",
             "Whiteboard is yours. He will coach your systems and stop "

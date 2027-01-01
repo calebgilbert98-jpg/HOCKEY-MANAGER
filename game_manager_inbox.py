@@ -230,6 +230,8 @@ class InboxMixin:
     def _answer_bundle_presser(self, message, q_index, ans_index):
         try:
             data = message.action_data or {}
+            if not 0 <= q_index < len(data.get("presser") or []):
+                return ""
             # One-shot: an answered (or skipped) question never applies
             # its morale/board/fan effects twice.
             answered = data.get("presser_answered") or []
@@ -378,8 +380,10 @@ class InboxMixin:
                         message.action_data = data
                         self._sync_bundle_choice_copies(message)
                         return data["talk_reaction"]
-            except Exception:
-                _log.debug("suppressed exception", exc_info=True)
+                    return "Not sent: the host could not be reached."
+            except Exception as e:
+                _log.warning("team talk not sent", exc_info=True)
+                return f"Not sent: {e}"
             # Claim before applying (persisted guard state first).
             data["talk_chosen"] = opt_index
             message.action_data = data
@@ -428,6 +432,8 @@ class InboxMixin:
     def _answer_postmatch_presser(self, message, q_index, ans_index):
         try:
             data = message.action_data or {}
+            if not 0 <= q_index < len(data.get("questions") or []):
+                return ""
             # One-shot per question (persisted answered/action_done).
             answered = data.get("answered") or []
             if getattr(message, "action_done", False) or (

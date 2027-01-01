@@ -133,8 +133,10 @@ def _temperament_term(team):
     vals = []
     for p in players:
         try:
-            pp = float(getattr(p, "pressure_player", 69) or 69)
-            co = float(getattr(p, "composure", 69) or 69)
+            pp = getattr(p, "pressure_player", None)
+            co = getattr(p, "composure", None)
+            pp = 69.0 if pp is None else float(pp)
+            co = 69.0 if co is None else float(co)
             vals.append((pp + co) / 2.0)
         except Exception:
             continue

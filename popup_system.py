@@ -74,6 +74,11 @@ except Exception:  # pragma: no cover - bundle without Tk
 _default_manager = None
 
 
+def _popup_log():
+    import logging
+    return logging.getLogger("popup_system")
+
+
 def register(root):
     """Attach a PopupManager to a tk root and make it the default target."""
     global _default_manager
@@ -1499,7 +1504,7 @@ def ask_card(parent, title, message, buttons, on_answer=None, *,
             try:
                 on_answer(value)
             except Exception:
-                pass
+                _popup_log().exception("card answer failed")
 
     def _dismiss():
         # User actively dismissed: Escape / X / click-out.
@@ -1616,7 +1621,7 @@ def confirm_card(parent, title, message, on_yes, *, on_no=None,
             elif on_no is not None:
                 on_no()
         except Exception:
-            pass
+            _popup_log().exception("confirm card answer failed")
         return None
 
     def _on_answer(value):
@@ -1626,7 +1631,7 @@ def confirm_card(parent, title, message, on_yes, *, on_no=None,
             elif on_no is not None:
                 on_no()
         except Exception:
-            pass
+            _popup_log().exception("confirm card answer failed")
 
     return ask_card(parent, title, message,
                     [(yes_label, True, "primary"),

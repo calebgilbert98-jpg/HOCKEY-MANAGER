@@ -511,9 +511,14 @@ def process_ai_waivers(league, app=None, rng=None, camp_cuts=False):
                                     continue  # fillers never go to farm
                                 if _nmc(p):
                                     continue
+                                # Never below two goalies, as on the wire.
+                                if p in goalies and len(goalies) <= 2:
+                                    continue
                             except Exception:
                                 continue
                             try:
+                                if p in goalies:
+                                    goalies.remove(p)
                                 if p in team.roster: team.roster.remove(p)
                                 if p not in ahl: ahl.append(p)
                                 try:

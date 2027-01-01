@@ -95,7 +95,16 @@ def deliver_digest(app: Any) -> int:
             ranked = sorted(bucket, key=_story_weight, reverse=True)
         except Exception:
             ranked = bucket
-        top = ranked[:_DIGEST_MAX]
+        # One line per game, and no empty ones.
+        top, games = [], set()
+        for st in ranked:
+            game = (st.get("home"), st.get("away"))
+            if not st.get("text") or (any(game) and game in games):
+                continue
+            games.add(game)
+            top.append(st)
+            if len(top) == _DIGEST_MAX:
+                break
         if not top:
             return 0
         try:

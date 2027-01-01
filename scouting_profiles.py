@@ -508,7 +508,7 @@ def fogged_value(player, key: str, scouted: bool, team=None) -> float:
         # Already the viewer's belief value (PD-25 prototype).
         return max(1.0, min(97.0, val))
     if FOG_OF_WAR_OVERRIDE is False or is_own_player(player, team):
-        return min(97.0, val)
+        return min(100.0, val)
     jpa, sid = team_scout(team)
     viewings = _report_viewings(player, team)
     if scouted and team is None:

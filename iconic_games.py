@@ -357,8 +357,10 @@ def record_iconic_game(home: Any, away: Any,
                 while len(lst) > _ICONIC_CAP:
                     drop = next(
                         (i for i, x in enumerate(lst)
-                         if isinstance(x, dict) and not x.get("starred")),
-                        0)
+                         if not (isinstance(x, dict) and x.get("starred"))),
+                        None)
+                    if drop is None:
+                        break       # all starred: he chose to keep them
                     del lst[drop]
                 recorded += 1
             except Exception:
@@ -428,7 +430,8 @@ def prune_iconic_games(league: Any) -> int:
                         eseason = int(e.get("season", season) or season)
                     except Exception:
                         eseason = season
-                    if e.get("starred") or eseason >= season:
+                    # Runs after season_year moved on: keep the season just played.
+                    if e.get("starred") or eseason >= season - 1:
                         kept.append(e)
                     else:
                         pruned += 1

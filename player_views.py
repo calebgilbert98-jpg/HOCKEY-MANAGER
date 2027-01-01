@@ -37,7 +37,7 @@ _CUSTOM_PATH = os.path.join(_CUSTOM_DIR, "player_views.json")
 def load_custom_views():
     """Return {view_name: [column_key, ...]} saved by the user."""
     try:
-        with open(_CUSTOM_PATH, "r") as f:
+        with open(_CUSTOM_PATH, "r", encoding="utf-8") as f:
             data = json.load(f)
         views = data.get("views", {})
         return {str(k): cols for k, v in views.items()
@@ -439,7 +439,7 @@ def column_text(key, player, ctx):
             return "--"
         try:
             m = int(m)
-            return str(m * 10 if m <= 10 else m)
+            return str(m)
         except (TypeError, ValueError):
             return "--"
     if key == "form":
@@ -546,7 +546,7 @@ def column_sort(key, player, ctx):
         m = getattr(player, "morale", None)
         try:
             m = int(m)
-            return float(m * 10 if m <= 10 else m)
+            return float(m)
         except (TypeError, ValueError):
             return None
     if key == "form":
