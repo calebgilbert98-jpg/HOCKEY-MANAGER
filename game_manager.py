@@ -1380,7 +1380,7 @@ NHL League Office""",
         # Initialize all teams with 0 season records for new season start
         print("Initializing clean season records...")
         for team in self.league.teams:
-            if team.league_name == "National Hockey League":  # Only for NHL teams
+            if team.league_name != "American Hockey League":
                 # Reset all season stats to 0 for new season
                 team.wins = 0
                 team.losses = 0
@@ -4727,6 +4727,9 @@ NHL League Office""",
                 # Process schedule with early termination
                 games_found = 0
                 max_games_per_day = 16  # NHL typically has max 16 games per day
+                from managed_leagues import is_managed, is_played_daily
+                if any(is_managed(t.league_name) for t in self.league.teams):
+                    max_games_per_day = 200     # other leagues play too
                 
                 for item in self.league.schedule:
                     # Early termination if we found enough games or past today's date
@@ -4761,7 +4764,7 @@ NHL League Office""",
                             # (ahl_system), not game sims. Letting them into
                             # todays_games burned the 16-game daily budget and
                             # silently dropped real NHL games from the sim.
-                            if item.get('league', 'NHL') != 'NHL':
+                            if not is_played_daily(item.get('league', 'NHL')):
                                 continue
                             # Playoff games live on the schedule for display
                             # but are simmed through the playoff bracket --
@@ -6746,6 +6749,7 @@ NHL League Office""",
                             and not getattr(self, "_bulk_simming", False)
                             and not getattr(self, "_headless_sim", False)),
                         preseason=is_preseason)
+                    self._pick_goalies(sim_engine)
                     if talk_boost != 1.0 and self.user_team is not None:
                         sim_engine.set_team_talk_boost(self.user_team.team_name, talk_boost)
                     # Perf (2026-10-07): suppress position snapshots for
@@ -8457,7 +8461,8 @@ NHL League Office""",
             _enforce_salary_floor signs them back up the same day.
             """
             team = getattr(self, 'user_team', None)
-            if team is None:
+            from managed_leagues import is_managed
+            if team is None or is_managed(team.league_name):
                 return None
             # PD-21 market-first: Jul 1-14 the human floor window is
             # real (no day-blocker); Jul 15 hard floor applies.
@@ -11466,6 +11471,11 @@ NHL League Office""",
         _ec.apply_standings_result(
             self._standings_row(loser.team_name), False,
             overtime=overtime, shootout=shootout)
+        if not (overtime or shootout):
+            from managed_leagues import regulation_bonus
+            bonus = regulation_bonus(getattr(winner, "league_name", ""))
+            self._standings_row(winner.team_name)["Points"] += bonus
+            winner.bonus_points = getattr(winner, "bonus_points", 0) + bonus
 
     def _update_standings_fast(self, home_team, away_team, winner, scores, went_to_ot=False,
                                preseason=False, shootout=False):
@@ -15093,6 +15103,7 @@ NHL League Office""",
         # _emit_skate runs ~2800x/game doing 77k round() calls for the
         # _sniff listener below, which ignores skate data entirely.
         sim._suppress_skate = True
+        self._pick_goalies(sim)
         # Deployment directive: feed today's trade-deadline stances to the
         # ice-time ecosystem so coaches read team direction (buyer/seller).
         # Additive; the stance model lives in trade_storylines.
@@ -15874,6 +15885,12 @@ NHL League Office""",
             _log.debug("suppressed exception", exc_info=True)
 
 
+    def _pick_goalies(self, sim):
+        """Each coach names tonight's starter. Without this every starter
+        played all 82: only the old fast sim ever rested one."""
+        for team in (sim.home_team, sim.away_team):
+            sim.starters[team.team_name] = self._select_starting_goalie(team)
+
     def _select_starting_goalie(self, team):
         """Pick tonight's starting goalie: G1 designation first.
 
@@ -15956,6 +15973,9 @@ NHL League Office""",
         except Exception:
             _log.debug("goalie condition probe failed; using base "
                        "backup probability", exc_info=True)
+        # A close second plays more; a weak one only spells the starter.
+        _gap = starter.overall_rating() - backup.overall_rating()
+        p_backup *= max(0.55, min(1.25, 1.25 - _gap / 40.0))
         p_backup = max(0.02, min(0.85, p_backup))
         if track['last'] == starter.id and random.random() < p_backup:
             pick = backup

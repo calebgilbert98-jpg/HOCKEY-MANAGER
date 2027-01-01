@@ -92,7 +92,10 @@ class TestCallerMigration(unittest.TestCase):
                                  cfg.make_config(**kw)["database_size"]
                              ]["total_players"])
         self.assertEqual(len(cfg.preview_team_names("NHL")), 32)
-        self.assertEqual(cfg.preview_team_names("ECHL"), [])
+        # Real clubs since 0.26.117, so they are known before generation.
+        self.assertEqual(len(cfg.preview_team_names("ECHL")), 30)
+        self.assertIn("Toledo Walleye", cfg.preview_team_names("ECHL"))
+        self.assertEqual(cfg.preview_team_names("XXX"), [])
         self.assertEqual(str(cfg.parse_start_date("November 1, 2026")),
                          "2026-11-01")
         self.assertIsNone(cfg.parse_start_date("whenever"))

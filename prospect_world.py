@@ -326,8 +326,8 @@ def stamp_player(league, player, code: Optional[str] = None,
         by_league = {}
         st["club_by_league"] = by_league
     club = by_league.get(code)
-    clubs = plg.LEAGUES[code]["clubs"]
-    if club not in {c["id"] for c in clubs}:
+    if club not in {c["id"] for c in plg.LEAGUES[code]["clubs"]}:
+        clubs = plg._season_clubs(plg._league_state(league, code)[2], code)
         state = ensure_state(league)
         counter = state["club_counter"]
         n = int(counter.get(code, 0))

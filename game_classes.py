@@ -5196,6 +5196,7 @@ class Team:
     losses: int = 0
     ties: int = 0
     ot_losses: int = 0
+    bonus_points: int = 0        # see managed_leagues.regulation_bonus
     games_played: int = 0
     # Streak tracking (season_review.py builds the year-end story from
     # these; archived to franchise_records at the season review).
@@ -5236,8 +5237,10 @@ class Team:
     
     @property
     def points(self) -> int:
-        """Calculate total points (2 for win, 1 for tie/OT loss)"""
-        return (self.wins * 2) + self.ties + self.ot_losses
+        """Two for a win, one for a tie or an overtime loss, and the third
+        point for a regulation win where the league gives one."""
+        return (self.wins * 2 + self.ties + self.ot_losses
+                + self.bonus_points)
     
     @property
     def winning_percentage(self) -> float:
@@ -5450,6 +5453,7 @@ class Team:
         self.losses = 0
         self.ties = 0
         self.ot_losses = 0
+        self.bonus_points = 0
         self.games_played = 0
         self.win_streak = 0
         self.longest_win_streak = 0
@@ -8242,6 +8246,18 @@ class League:
             "American Hockey League": "AHL",
         }
         league_code = league_codes.get(league_name, league_name)
+
+        from managed_leagues import fixtures, is_managed
+        if is_managed(league_name):
+            from datetime import time as dt_time
+            by_name = {t.team_name: t for t in league_teams}
+            for game_date, home, away in fixtures(
+                    league_name, by_name, self.season_year):
+                self.schedule.append({
+                    'date': game_date, 'home_team': by_name[home],
+                    'away_team': by_name[away], 'time': dt_time(19, 0),
+                    'league': league_code})
+            return
 
         print(f"🏒 Generating schedule for {league_name} ({len(league_teams)} teams)")
         

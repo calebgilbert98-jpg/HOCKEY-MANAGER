@@ -172,3 +172,29 @@ def test_a_tall_home_keeps_its_second_row_while_it_is_edited(win):
     assert hub._hub_visible["panels"] == base | set(HUB_SECOND_ROW)
     hub._hub_sizes["panels"].pop("inbox")
     hub._hub_visible["panels"] = set(base)
+
+
+def test_the_menu_goes_where_the_theme_puts_it(win, monkeypatch):
+    from PySide6.QtCore import Qt
+    from native_ui import skin
+    monkeypatch.setattr(skin._State, "app", skin.clean({}))
+    monkeypatch.setattr(skin._State, "pages", {})
+    main = win
+    bar = main.sidebar
+    for place, area in (("top", Qt.TopToolBarArea),
+                        ("right", Qt.RightToolBarArea),
+                        ("left", Qt.LeftToolBarArea)):
+        skin._State.app = skin.clean({**skin.app(), "menu": place})
+        main.place_menu()
+        assert main.toolBarArea(bar.holder) == area
+        bar.holder.setVisible(True)
+        for width in (1024, 1280, 1600):
+            main.resize(width, 1000)    # the side menu scrolls if short
+            for _ in range(4):
+                QApplication.processEvents()
+            spots = [b.mapTo(bar, b.rect().topLeft()) for b in bar._buttons()]
+            along = [p.x() if place == "top" else p.y() for p in spots]
+            assert along == sorted(set(along)), (place, width, along)
+        if place == "top":
+            last = bar._buttons()[-1]
+            assert last.mapTo(bar, last.rect().topRight()).x() <= bar.width()

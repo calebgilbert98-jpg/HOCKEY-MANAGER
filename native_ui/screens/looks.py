@@ -72,27 +72,61 @@ class ThemePreview(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(t["bg"])
         p.drawRoundedRect(page, 5, 5)
-        # top bar
+        # the page's name, and the menu where this theme puts it
         p.setBrush(t["panel"])
         p.drawRect(QRectF(page.x(), page.y() + 3, page.width(), 13 * k))
-        p.setBrush(t["accent"])
-        p.drawRect(QRectF(page.x(), page.y() + 3 + 13 * k, page.width(), 2))
         p.setPen(t["text_strong"])
         p.setFont(self._font(8 * k, True))
         p.drawText(QRectF(page.x() + 8, page.y() + 3, page.width(), 13 * k),
-                   Qt.AlignVCenter, "HOME   CLUB   LEAGUE")
+                   Qt.AlignVCenter, "Home")
+        p.setPen(Qt.NoPen)
+        place, rail = self._look["menu"], 14 * k
+        body = QRectF(page.x(), page.y() + 16 * k + 3, page.width(),
+                      page.height() - 16 * k - 3)
+        if place == "top":
+            for i in range(5):
+                p.setBrush(t["accent" if not i else "muted"])
+                p.drawRoundedRect(QRectF(
+                    body.x() + 8 + i * 20 * k, body.y() + 2 * k,
+                    14 * k, 2.5 * k), 1, 1)
+            body.adjust(0, 5 * k, 0, 0)
+        else:
+            left = place == "left"
+            side = QRectF(body.x() if left else body.right() - rail,
+                          body.y(), rail, body.height())
+            p.setBrush(t["panel"])
+            p.drawRect(side)
+            for i in range(5):
+                p.setBrush(t["accent" if not i else "muted"])
+                p.drawRoundedRect(QRectF(
+                    side.x() + 3 * k, side.y() + (4 + i * 8) * k,
+                    8 * k, 3 * k), 1, 1)
+            body.adjust(rail if left else 0, 0, 0 if left else -rail, 0)
         # a panel with three players
-        box = QRectF(page.x() + 8, page.y() + 22 * k, page.width() - 16,
-                     page.height() - 29 * k)
-        p.setPen(t["border_strong"])
-        p.setBrush(t["panel"])
+        box = body.adjusted(7, 4 * k, -7, -5 * k)
+        boxes = self._look["boxes"]
+        p.setPen(Qt.NoPen if boxes in ("filled", "open")
+                 else t["border_strong"])
+        p.setBrush(Qt.NoBrush if boxes == "open" else t["panel"])
         p.drawRoundedRect(box, corner, corner)
         line = 12.5 * k * gap
         y = box.y() + 3 * k
-        p.setPen(t["muted"])
-        p.setFont(self._font(7 * k, True))
+        heads = self._look["headings"]
+        p.setPen(Qt.NoPen)
+        if heads == "block":
+            p.setBrush(t["accent_dark"])
+            p.drawRect(QRectF(box.x(), box.y(), box.width(), line + 3 * k))
+        elif heads != "plain":
+            p.setBrush(t["accent"])
+            p.drawRect(QRectF(box.x(), y + line - 1, box.width(), 1.5)
+                       if heads == "ruled" else
+                       QRectF(box.x(), y, 2.5 * k, line))
+        p.setPen(skin.plain(skin.best_text_on(skin.tones(
+            self._look)["accent_dark"])) if heads == "block"
+            else t["text_strong"])
+        p.setFont(self._font(7.5 * k, True))
         p.drawText(QRectF(box.x() + 8, y, box.width(), line),
-                   Qt.AlignVCenter, "ROSTER")
+                   Qt.AlignVCenter, "Roster")
         for i, (name, rating, hue) in enumerate((
                 ("A. Centre", "88", "#e8b34b"), ("B. Winger", "81", "#166534"),
                 ("C. Defender", "67", "#7f1d1d"))):
@@ -174,6 +208,11 @@ class LooksScreen(BaseScreen):
                              "Home, and pick its colours one by one")
         self.home.clicked.connect(lambda _c=False: self._customize_home())
         bar.addWidget(self.home)
+        self.theirs = QPushButton("Use the theme's Home layout")
+        self.theirs.setToolTip("Home's widgets go back to where this theme "
+                               "puts them. Their colours stay.")
+        self.theirs.clicked.connect(lambda _c=False: self._theme_home())
+        bar.addWidget(self.theirs)
         self.note = QLabel("")
         style_text(self.note, "muted", 12)
         bar.addWidget(self.note, 1)
@@ -190,7 +229,7 @@ class LooksScreen(BaseScreen):
         head = QLabel("Make it your own")
         head.setObjectName("panel-title")
         left.addWidget(head)
-        self._chips = {}
+        self._chips, self._rows = {}, {}
         grid = QGridLayout()
         grid.setVerticalSpacing(6)
         for row, (key, (label, choices)) in enumerate(skin.OPTIONS.items()):
@@ -208,6 +247,8 @@ class LooksScreen(BaseScreen):
                     lambda _c=False, k=key, v=value: self._set(k, v))
                 self._chips[key, value] = chip
                 line.addWidget(chip)
+            self._rows[key] = [name, *(self._chips[key, v]
+                                       for v, _t in choices)]
             line.addStretch(1)
             grid.addLayout(line, row, 1)
         grid.setColumnStretch(1, 1)
@@ -267,6 +308,10 @@ class LooksScreen(BaseScreen):
         main.show_screen("hub")
         main.hub._open_customize_menu()
 
+    def _theme_home(self):
+        self.main_window.hub._hub_reset_layout()
+        self.refresh()
+
     def _set(self, key, value):
         self._choose({**self._now(), key: value})
 
@@ -303,6 +348,9 @@ class LooksScreen(BaseScreen):
         self.follow.setVisible(own)
         self.home.setVisible(page in (None, "hub")
                              and bool(getattr(main, "hub", None)))
+        hub = getattr(main, "hub", None)
+        mine_home = bool(getattr(hub, "_hub_own", False))
+        self.theirs.setVisible(mine_home and page in (None, "hub"))
         painted = getattr(getattr(main, "hub", None), "_is_default_theme",
                           lambda: True)()
         if page and not own:
@@ -310,6 +358,11 @@ class LooksScreen(BaseScreen):
         elif page == "hub" and not painted:
             note = ("Home also has its own colours, set in Customize Home "
                     "Screen. Choose Match the app there to use these.")
+        elif page not in (None, "hub"):
+            note = "Only this page looks like this."
+        elif mine_home:
+            note = ("Home keeps the layout you made. Use the theme's to "
+                    "swap it.")
         elif page:
             note = "Only this page looks like this."
         else:
@@ -328,10 +381,15 @@ class LooksScreen(BaseScreen):
             self._cards.addWidget(card, i // _COLUMNS, i % _COLUMNS)
         for (key, value), chip in self._chips.items():
             chip.setChecked(now[key] == value)
+        for key, parts in self._rows.items():
+            shown = (key not in skin.APP_ONLY or not page) and (
+                key != "home" or page in (None, "hub"))
+            for part in parts:
+                part.setVisible(shown)
         self.drop.setVisible(mine is not None)
         self.preview.show_look(now)
         self.preview_head.setText(
-            (self.where.currentText() if page else "THE WHOLE APP").upper())
+            self.where.currentText() if page else "The whole app")
 
 
 def editing(main, page):

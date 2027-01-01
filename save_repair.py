@@ -603,8 +603,11 @@ def _repair_standings(r: _Repairer, league: Any) -> None:
     standings = getattr(league, "standings", None)
     if not isinstance(standings, dict):
         return
-    team_names = {str(getattr(t, "team_name", "")) for t in
-                  getattr(league, "teams", None) or []}
+    from managed_leagues import regulation_bonus, restore_points
+    restore_points(league)
+    clubs = {str(getattr(t, "team_name", "")): t for t in
+             getattr(league, "teams", None) or []}
+    team_names = set(clubs)
     for name, row in list(standings.items()):
         if not isinstance(row, dict):
             continue
@@ -615,11 +618,13 @@ def _repair_standings(r: _Repairer, league: Any) -> None:
             continue
         wins = int(_num(row.get("W")))
         otl = int(_num(row.get("OTL")))
-        expected_points = 2 * wins + otl
+        bonus = int(_num(row.get("RW"))) * regulation_bonus(
+            getattr(clubs.get(name), "league_name", ""))
+        expected_points = 2 * wins + otl + bonus
         if "Points" in row and int(_num(row.get("Points"))) != expected_points:
             r.fix_dict(row, "Points", expected_points,
                        "standings_points_identity", str(name),
-                       f"2*{wins}W + {otl}OTL")
+                       f"2*{wins}W + {otl}OTL + {bonus}")
         if "GP" in row:
             expected_gp = wins + int(_num(row.get("L"))) + otl
             if int(_num(row.get("GP"))) != expected_gp and expected_gp > 0:

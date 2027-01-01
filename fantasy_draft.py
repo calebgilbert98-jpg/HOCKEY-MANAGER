@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import game_classes
 from game_classes import Player, Team, PlayerPosition
 from game_classes import debug_print
+from roster_limits import trade_up_to_floor
 
 def _tier_label(player):
     """User-facing talent tier label (never the numeric overall).
@@ -1345,7 +1346,8 @@ class FantasyDraftManager:
                     break
                 if not swapped:
                     break
-            if hit() < floor:
+            if hit() < floor and not trade_up_to_floor(
+                    self, team, floor, cap, _human):
                 below += 1
         return below
 

@@ -112,3 +112,53 @@ def test_the_screen_shows_a_league_and_changes_its_detail():
     assert gm.sim_detail["SHL"] == "enhanced"
     assert screen.games_note.text() == ""
     assert screen.games.rowCount() > 0
+
+
+def test_the_big_leagues_have_all_their_clubs():
+    sizes = {"OHL": 20, "WHL": 23, "QMJHL": 18, "NCAA": 62, "KHL": 22,
+             "Liiga": 17, "SHL": 14, "ECHL": 30, "NAHL": 36}
+    assert {c: len(plg.LEAGUES[c]["clubs"]) for c in sizes} == sizes
+    names = {c["full"] for c in plg.LEAGUES["OHL"]["clubs"]}
+    assert {"London Knights", "Sarnia Sting"} <= names
+
+
+def test_every_club_plays_its_season_even_with_an_odd_number():
+    from collections import Counter
+    for code, spec in plg.LEAGUES.items():
+        played = Counter(side for f in plg.schedule(code, 2026, 1)
+                         for side in (f["home"], f["away"]))
+        assert set(played) == {c["id"] for c in spec["clubs"]}, code
+        assert set(played.values()) <= {spec["games"], spec["games"] + 1}
+
+
+def test_a_season_under_way_finishes_with_the_clubs_it_started_with():
+    league = _league()
+    plg.ensure_season(league, 2026)
+    state = plg.ensure_state(league)
+    table = state["seasons"]["2026"]["leagues"]["WHL"]["standings"]
+    joined = [c["id"] for c in plg.LEAGUES["WHL"]["clubs"] if c.get("joined")]
+    for cid in joined:
+        del table[cid]
+    state["last_advance"] = "2026-12-01"
+    plg.ensure_season(league, 2026)
+    assert len(table) == 16
+    app = NS(game_manager=NS(sim_detail={"WHL": "enhanced"}))
+    report = plg.advance_day(league, date(2027, 6, 1), app)
+    assert "error" not in report
+    assert len(plg.standings_table(league, "WHL", 2026, app)) == 16
+    plg.advance_day(league, date(2027, 9, 20), app)
+    assert len(plg.standings_table(league, "WHL", 2027, app)) == 23
+
+
+def test_sixteen_go_to_the_playoffs_where_they_do():
+    league = _league()
+    app = NS(game_manager=NS(sim_detail={"OHL": "enhanced",
+                                         "SHL": "enhanced"}))
+    plg.advance_day(league, date(2027, 6, 1), app)
+    rounds = plg.playoff_bracket(league, "OHL")["rounds"]
+    assert [len(r["series"]) for r in rounds] == [8, 4, 2, 1]
+    assert [r["name"] for r in rounds][0::3] == ["First round", "Final"]
+    top = rounds[0]["series"][0]
+    table = plg.standings_table(league, "OHL", 2026, app)
+    assert (top["home"], top["away"]) == (table[0]["club"], table[15]["club"])
+    assert len(plg.playoff_bracket(league, "SHL")["rounds"]) == 3

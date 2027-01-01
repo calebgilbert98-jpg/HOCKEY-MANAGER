@@ -217,3 +217,84 @@ def test_home_widgets_keep_their_paint_place_and_size_in_any_theme(tmp_path):
     hub._set_hub_edit(False)
     hub._set_widget_paint("tiles", "roster", "body", None)
     hub._hub_reset_layout()
+
+
+def test_themes_differ_in_more_than_colour():
+    shapes = {(t[2]["menu"], t[2]["home"], t[2]["boxes"], t[2]["headings"],
+               t[2]["tables"]) for t in skin.THEMES.values()}
+    assert len(shapes) == len(skin.THEMES)
+    # The house look stays as it was made.
+    rink = skin.THEMES["rink"][2]
+    assert (rink["menu"], rink["home"], rink["boxes"], rink["headings"],
+            rink["tables"]) == ("left", "matchup", "filled", "plain", "quiet")
+
+
+def test_every_home_layout_names_real_widgets():
+    from native_ui.main_window import (HUB_LAYOUTS, HUB_WIDGET_GROUPS,
+                                       _hub_arrangement)
+    assert set(HUB_LAYOUTS) == {v for v, _l in skin.OPTIONS["home"][1]}
+    for name, plan in HUB_LAYOUTS.items():
+        for group, defs in HUB_WIDGET_GROUPS.items():
+            keys = {k for k, _l in defs}
+            assert set(plan[group]) <= keys, (name, group)
+            assert sorted(_hub_arrangement(name)[1][group]) == sorted(keys)
+        panels = {k for k, _l in HUB_WIDGET_GROUPS["panels"]}
+        assert set(plan["spare"]) <= panels - set(plan["panels"]), name
+        assert set(plan.get("wide", {})) <= set(plan["panels"]), name
+
+
+def test_boxes_headings_and_tables_are_drawn_as_chosen():
+    css = ("QFrame#panel { background: #0d1320; border: 1px solid #1e2a44; }"
+           " QLabel#panel-title { color: #e8edf5; }"
+           " QTableWidget { background-color: #0d1320; }")
+    house = skin.sheet(css, _look())
+    assert house == skin.sheet(css, skin.THEMES["rink"][2])
+    bare = skin.sheet(css, _look(boxes="open"))
+    assert "border: none" in bare and "background: transparent" in bare
+    assert "border-bottom: 3px" in skin.sheet(css, _look(boxes="raised"))
+    assert "border-left: 4px" in skin.sheet(css, _look(headings="marked"))
+    assert "border-bottom: 2px" in skin.sheet(css, _look(headings="ruled"))
+    assert "alternate-background" in skin.sheet(css, _look(tables="striped"))
+    # A box painted by hand keeps its paint.
+    painted = skin.sheet("#hub-panel { background: rgb(1,2,3); }",
+                         _look(boxes="open"))
+    assert "transparent" not in painted
+
+
+def test_a_theme_kept_before_layouts_is_still_that_theme():
+    new = ("menu", "home", "boxes", "headings", "tables")
+    old = {k: v for k, v in skin.THEMES["broadcast"][2].items()
+           if k not in new}
+    assert skin.theme_of(old) == "broadcast"
+    assert skin.clean(old)["menu"] == "top"
+    mine = skin.clean({**old, "accent": "teal"})
+    assert mine["menu"] == "left" and mine["accent"] == "teal"
+
+
+def test_home_takes_the_themes_layout_until_it_is_arranged(tmp_path):
+    from native_ui.main_window import HUB_LAYOUTS, HubPage
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QWidget
+    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope,
+                      str(tmp_path))
+    QSettings("Puck Dynasty", "Hub").clear()
+    hub = HubPage(QWidget())
+    for theme in ("broadcast", "programme", "film", "navy", "rink"):
+        skin.set_app(skin.THEMES[theme][2])
+        hub._follow_theme_layout()
+        plan = HUB_LAYOUTS[skin.THEMES[theme][2]["home"]]
+        assert hub._hub_visible["panels"] == set(plan["panels"]), theme
+        assert not hub._hub_own
+    hub._hub_move_widget("panels", "inbox", "next")
+    assert hub._hub_own
+    before = [dict(x) for x in hub._arranged()]
+    skin.set_app(skin.THEMES["broadcast"][2])
+    assert hub._follow_theme_layout() is False
+    assert [dict(x) for x in hub._arranged()] == before
+    # After a restart it is still the player's.
+    again = HubPage(QWidget())
+    assert again._hub_own and again._hub_order["panels"][0] == "inbox"
+    # Reset hands Home back to the theme.
+    again._hub_reset_layout()
+    assert not again._hub_own
+    assert again._hub_order["panels"][0] == "around_league"
