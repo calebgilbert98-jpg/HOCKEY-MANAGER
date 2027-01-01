@@ -103,18 +103,56 @@ def _goal_floor(player, goal_type):
                 "save_pct": 890}
     floor = absolute.get(goal_type, 0)
     try:
-        hist = getattr(player, "season_history", None) or []
-        field = ALL_GOAL_TYPES[goal_type][0]
-        for row in reversed(hist):
-            if isinstance(row, dict) and row.get(field):
-                last = float(row[field])
-                if goal_type == "save_pct" and last < 10:
-                    last *= 1000
-                floor = max(floor, int(last * 0.6))
-                break
+        last = _last_season_value(player, goal_type)
+        if last:
+            if goal_type == "save_pct" and last < 10:
+                last *= 1000
+            floor = max(floor, int(last * 0.6))
     except Exception:
         pass
     return floor
+
+
+# season_history rows use short keys (game_classes.Player.season_history:
+# gp/g/a/w/so/sv/sa...). The floor used to look up "goals"/"wins", which
+# no row has, so "60% of last season" never applied.
+_ROW_KEYS = {"goals": ("g",), "assists": ("a",), "points": ("g", "a"),
+             "games_played": ("gp",), "wins": ("w",), "shutouts": ("so",),
+             "hits": ("hits",), "blocked_shots": ("blocked_shots", "blk"),
+             "takeaways": ("takeaways", "tk")}
+
+
+def _last_season_value(player, goal_type):
+    """The player's total for goal_type in his most recent season (all
+    stints that season summed: a traded player has two rows), or 0."""
+    hist = [r for r in (getattr(player, "season_history", None) or [])
+            if isinstance(r, dict)]
+    if not hist:
+        return 0
+    try:
+        season = max(int(r.get("season") or 0) for r in hist)
+    except (TypeError, ValueError):
+        season = 0
+    rows = [r for r in hist if int(r.get("season") or 0) == season] \
+        if season else hist[-1:]
+    if goal_type == "save_pct":
+        sv = sum(float(r.get("sv") or 0) for r in rows)
+        sa = sum(float(r.get("sa") or 0) for r in rows)
+        if sa > 0:
+            return sv / sa * 1000
+        return float(rows[-1].get("save_percentage") or 0)
+    keys = _ROW_KEYS.get(goal_type)
+    if keys is None:
+        field = ALL_GOAL_TYPES[goal_type][0]
+        return float(rows[-1].get(field) or 0)
+    total = 0.0
+    for r in rows:
+        for k in keys:
+            total += float(r.get(k) or 0)
+    if total == 0:   # a row written with long keys (older saves)
+        field = ALL_GOAL_TYPES[goal_type][0]
+        total = sum(float(r.get(field) or 0) for r in rows)
+    return total
 
 
 def set_season_goal(player, goal_type: str, target: int,
