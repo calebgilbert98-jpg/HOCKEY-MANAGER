@@ -565,7 +565,7 @@ def schemed_factor_for_shooter(shooter, attacking_onice, defending_onice,
             # Tier-based (Muck 2026-10-01): the 90 floor reads the tier
             # representative, not the 1-point overall.
             try:
-                from attribute_composites import tier_proxy_overall \
+                from attribute_composites import match_gauge_overall \
                     as _tpo_lm
                 _lm_ovr = float(_tpo_lm(float(_p.overall_rating())))
             except Exception:

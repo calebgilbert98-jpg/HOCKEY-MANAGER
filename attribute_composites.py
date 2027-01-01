@@ -679,6 +679,14 @@ def tier_proxy_overall(overall) -> int:
     return _tier_row(overall)[2]
 
 
+def match_gauge_overall(overall) -> int:
+    """Coarse overall for the match engine (chemistry, matchups, goalie
+    edge). Scoring was tuned with everyone below 76 read as 66, so games
+    keep that reading and the labels can change freely.
+    """
+    return tier_proxy_overall(overall) if int(overall) >= 76 else 66
+
+
 def ai_perceived_tier(player, perceiver_team=None) -> str:
     """The talent tier an AI GM perceives for a player (fog-of-war parity).
 
