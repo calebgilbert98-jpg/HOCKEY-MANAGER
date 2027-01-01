@@ -20,6 +20,7 @@ from dataclasses import dataclass
 import game_classes
 from game_classes import Player, Team, PlayerPosition
 from game_classes import debug_print
+from roster_limits import trade_up_to_floor
 
 def _tier_label(player):
     """User-facing talent tier label (never the numeric overall).
@@ -1345,48 +1346,10 @@ class FantasyDraftManager:
                     break
                 if not swapped:
                     break
-            if hit() < floor and not self._trade_up_to_floor(
-                    team, floor, cap, _human):
+            if hit() < floor and not trade_up_to_floor(
+                    self, team, floor, cap, _human):
                 below += 1
         return below
-
-    def _trade_up_to_floor(self, team, floor, cap, human) -> bool:
-        """Nobody left to sign: swap with clubs that can spare the payroll.
-
-        Same position group both ways, neither a person's club nor one the
-        swap would put under the floor; of the swaps that do it, the one
-        closest in ability."""
-        def payroll(club):
-            return sum(self._aav(p) for p in club.roster)
-        for _ in range(23):
-            need = floor - payroll(team)
-            if need <= 0:
-                return True
-            swaps = []
-            for other in self.teams:
-                if other is team or human(other):
-                    continue
-                spare = payroll(other) - floor
-                for theirs in other.roster:
-                    for ours in team.roster:
-                        gain = self._aav(theirs) - self._aav(ours)
-                        if 0 < gain <= min(spare, need + cap - floor) and \
-                                self._pos_group(theirs) == \
-                                self._pos_group(ours):
-                            gap = abs(self._overall(theirs)
-                                      - self._overall(ours))
-                            # One that is enough, else the biggest step.
-                            swaps.append(((gain < need,
-                                           gap if gain >= need else -gain),
-                                          len(swaps), other, theirs, ours))
-            if not swaps:
-                return False
-            _key, _n, other, theirs, ours = min(swaps, key=lambda s: s[:2])
-            other.roster[other.roster.index(theirs)] = ours
-            team.roster[team.roster.index(ours)] = theirs
-            theirs.team_name, ours.team_name = (team.team_name,
-                                                other.team_name)
-        return payroll(team) >= floor
 
     # Real NHL roster limit.
     NHL_ROSTER_MAX = 23
