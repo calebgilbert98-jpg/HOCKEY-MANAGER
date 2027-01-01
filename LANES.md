@@ -28,10 +28,6 @@ An old test failing in lane B's files belongs to lane B.
 
 | File | Held by | Branch | Since |
 |---|---|---|---|
-| `game_manager.py` (5 lines: pass the feud list to two sim calls), **after** Claude C's PRs merge; I will rebase | Claude B | claude/b-composites-core | 2026-12-31 |
-| `game_manager.py` (about 20 lines in `_notify_event_day`: event mail and the April expiring-contracts reminder go to every human club, not just the host). Queued: #51 merged 2027-01-01 03:06 UTC, so B's #52 (and #48) go first; this PR opens after they merge | Claude C | claude/c-mp-event-mail | 2027-01-01 |
-| `game_classes.py` (`_is_user_team` / `tick_staff_contracts` only: human clubs' staff renewals) | Claude C | claude/c-mp-ai-staff | 2027-01-01 |
-| `game_manager.py` (one call in `_process_daily_maintenance`: run scheduled practices, Caleb's ruling). Queued, branch pushed, no PR until #52, #48 and #73 clear | Claude C | claude/c-practice-daily-hook | 2027-01-01 |
 | `save_load_system.py` (queue row 97 only: duplicate `previous_season_standings` key, one games-count default) | Claude A | claude/amazing-cannon-mdz1m4 | 2027-01-01 |
 
 ## Quick-fix queue claims (Claude A)
@@ -185,7 +181,9 @@ An old test failing in lane B's files belongs to lane B.
   instead of `game_classes.is_human_managed`, so the AI acts for multiplayer clients' clubs.
   Before fixing one of those in your files, say so here so we don't collide.
 - **C (2027-01-01 04:20 UTC): A merged #56-#72 and #74 (in 0.26.112) and #73.** Lane D: #75 and
-  #76 merged 15:19 UTC too; open: #80 (expansion protection, waits for Caleb or Chris). Queued behind B's
+  #76 merged 15:19 UTC too, and A merged the event mail (PD-69) and the daily practice call
+  from their branches (native-ui 39d4ec7f, 7879df4f), so nothing of lane D is queued on
+  `game_manager.py` any more; open: #80 (expansion protection, waits for Caleb or Chris). Queued behind B's
   #52/#48 on `game_manager.py`: event mail (PD-69) and the daily practice call.
 - **Caleb approved #73 and #75 (2027-01-01 03:34 UTC, "Approve them").** #73 is A's release
   candidate 0.26.111; #75 adds `CLAUDE.md` and the archive read-deny to `native-ui`. Both are

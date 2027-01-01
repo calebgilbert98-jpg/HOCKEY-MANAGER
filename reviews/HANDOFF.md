@@ -74,18 +74,11 @@ Every PR has its own tests in `tests/test_c_*.py`. Related test files give the s
 clean `native-ui`.
 
 ## Queued, not started
-- **PD-69, event mail for every human club:** branch `claude/c-mp-event-mail` (5fdd42fe). It waited
-  on #51, which is now merged, but B's #52 and #48 already hold `game_manager.py` (one open PR
-  per shared file). Open it, rebased, after they merge. It is queued in the LANES shared table.
-- **PD-87, client practice actions to the host:** PR #71 (`claude/c-mp-practice`)
-  (`native_ui/screens/practice_center.py`). Host actions `set_practice`, `practice_session`,
-  `start_practice_plan` already exist. Not pushed yet.
-- **Daily practice call:** branch `claude/c-practice-daily-hook` (1ad81ed7) adds the one
-  `game_manager.py` call that makes #76's scheduled practices run. Open it after #76 and once
-  `game_manager.py` is free.
-- **Needs `game_manager.py`:** a client's UFA counter is sent as `extend_contract`
-  (`game_manager.py:3258`); a lobby club switch leaves the old club human-managed
-  (`game_manager.py:12907`).
+- Nothing from lane D. Claude A merged the event mail (PD-69) and the daily practice call
+  straight from their branches.
+- **Still needs `game_manager.py`:** a client's UFA counter is sent as `extend_contract`, and a
+  lobby club switch leaves the old club human-managed. Both were found in the review; check
+  `reviews/quick-fix-queue.md` for whether A has taken them.
 
 ## Waiting on a decision or another owner
 - `ahl_league.prune_long_run` acts on human clubs (lane C, A).
