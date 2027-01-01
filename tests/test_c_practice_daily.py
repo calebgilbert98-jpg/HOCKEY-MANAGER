@@ -102,15 +102,16 @@ def test_a_stalled_schedule_ends():
 def test_full_season_of_daily_practice_does_not_wear_the_team_down():
     """197 game days (Oct 1 to mid-April), 20 players aged 20 to 34.
 
-    What it shows: practice fatigue only gates practice (the game sim
-    doesn't read it), and the engine's 95 cap holds. A light schedule at
-    3 a week never goes past ~40 fatigue and every session runs. A
-    moderate one outpaces the 2-a-day recovery, so fatigue sits near the
-    cap and only about half the sessions run. Gains stay small (the
-    development budget caps them) and morale doesn't move."""
+    Caleb's ruling (2027-01-01): practice recovery is 5 a day, so a
+    moderate schedule at 3 a week runs every session, and intense stays
+    the one that wears players down (only part of it runs). Practice
+    fatigue only gates practice (the game sim doesn't read it). Gains
+    stay small (the development budget caps them) and morale doesn't
+    move."""
     random.seed(7)
     for intensity, per_week, all_run, max_peak in (
-            (PI.LIGHT, 3, True, 60), (PI.MODERATE, 3, False, 95)):
+            (PI.LIGHT, 7, True, 30), (PI.MODERATE, 3, True, 40),
+            (PI.INTENSE, 3, False, 95)):
         team, league, today, eng = _setup(20, ages=(20, 25, 30, 34))
         before = {p.id: (p.overall_rating(), getattr(p, "morale", 70))
                   for p in team.roster}
@@ -123,7 +124,7 @@ def test_full_season_of_daily_practice_does_not_wear_the_team_down():
         if all_run:
             assert ran == 20 * total
         else:
-            assert 20 * total * 0.3 <= ran < 20 * total
+            assert 20 * total * 0.4 <= ran < 20 * total * 0.8
         for p in team.roster:
             ovr0, mor0 = before[p.id]
             assert -1 <= p.overall_rating() - ovr0 <= 3
