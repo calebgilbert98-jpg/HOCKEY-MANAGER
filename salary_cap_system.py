@@ -2371,12 +2371,21 @@ def fa_market_scarcity(league, position):
     except Exception:
         return out
     out["group"] = group
-    # Cache check: same league + group + date = same market.
+    # Cache check: same league + group + date + pool size = same market.
+    # League keeps its manager as `_game_manager`; reading only
+    # `game_manager` made the date key always '', so the first answer
+    # was cached forever. The pool size catches same-day signings.
     try:
-        _gm = getattr(league, "game_manager", None)
+        _gm = (getattr(league, "game_manager", None)
+               or getattr(league, "_game_manager", None))
         _date_key = str(getattr(_gm, "current_date", "") or "")
     except Exception:
         _date_key = ""
+    try:
+        _date_key = (_date_key,
+                     len(getattr(league, "free_agents", None) or []))
+    except Exception:
+        pass
     _token = _scarcity_league_token(league)
     _cache_key = (_token, group, _date_key) if _token is not None else None
     if _cache_key is not None:
