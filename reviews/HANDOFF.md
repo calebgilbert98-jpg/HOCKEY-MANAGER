@@ -75,7 +75,7 @@ clean `native-ui`.
 - **PD-69, event mail for every human club:** branch `claude/c-mp-event-mail` (5fdd42fe). It waited
   on #51, which is now merged, but B's #52 and #48 already hold `game_manager.py` (one open PR
   per shared file). Open it, rebased, after they merge. It is queued in the LANES shared table.
-- **PD-87, client practice actions to the host:** claimed as `claude/c-mp-practice`
+- **PD-87, client practice actions to the host:** PR #71 (`claude/c-mp-practice`)
   (`native_ui/screens/practice_center.py`). Host actions `set_practice`, `practice_session`,
   `start_practice_plan` already exist. Not pushed yet.
 - **Needs `game_manager.py`:** a client's UFA counter is sent as `extend_contract`

@@ -283,7 +283,7 @@ An old test failing in lane B's files belongs to lane B.
   17. PD-86, PR #69: `claude/c-dressing-room` (`native_ui/screens/dressing_room.py`, tests): the team talk
       calls `give_talk` with the wrong arguments and shows a made-up success; Social Groups
       and Room Feed call functions that don't exist.
-  18. PD-87: `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
+  18. PD-87, PR #71: `claude/c-mp-practice` (`native_ui/screens/practice_center.py`, tests): practice actions
       on a multiplayer client change only the client's copy; route them to the host.
   Queued behind the `game_manager.py` rule (not started): `accept_contract_counter` sends a
   client's UFA counters as `extend_contract`, which the host always rejects
