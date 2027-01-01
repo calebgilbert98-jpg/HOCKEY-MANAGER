@@ -205,11 +205,12 @@ class TestHubLeadersLayout(unittest.TestCase):
             os.path.abspath(__file__))), "native_ui", "main_window.py")
         with open(path) as f:
             src = f.read()
-        self.assertIn("hub_short_name(name)", src)
+        self.assertIn("hub_short_name(name", src)
         self.assertIn("vl.ensurePolished()", src)
         # merged hub-themes form: metrics-fixed width, 190 cap
         self.assertIn("vl.fontMetrics().horizontalAdvance(", src)
-        self.assertIn("right_text) + 6, 190)", src)
+        self.assertIn("right_text) + 6, right_max)", src)
+        self.assertIn("right_max=190", src)
         self.assertIn("contentsRect().width()", src)
         # Approved palette untouched.
         self.assertIn('HUB_HEADER_HUE = "navy"', src)

@@ -1288,7 +1288,7 @@ class ReplayScreen(BaseScreen):
             aws = g.get("away_score", 0)
             self._scorebug.setText(
                 f"{an}  {aws}  @  {hs}  {hn}   ·   FINAL")
-            self._clock.setText("FINAL")
+            self._clock.setText("Final")
             live_h, live_aws = self._anim["score"]
             note = ""
             official_total = hs + aws

@@ -16,6 +16,7 @@ from .base import (BaseScreen, apply_table_layout, clear_layout,
                    cross_link_row, make_panel, team_accent)
 from .spice import (apply_table_spice, identity_header, kpi_card_grid,
                     spice_bar_panel, spice_empty)
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -76,7 +77,7 @@ def _section(title):
     lay = QVBoxLayout(box)
     lay.setContentsMargins(14, 12, 14, 12)
     lay.setSpacing(8)
-    head = QLabel(title.upper())
+    head = QLabel(sentence(title))
     head.setObjectName("section-header")
     lay.addWidget(head)
     return box, lay

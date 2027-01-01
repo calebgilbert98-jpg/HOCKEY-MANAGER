@@ -10,6 +10,12 @@ America/Halifax time.
 - Any page can have a theme of its own (Game > Theme for This Page). Windows opened from that page match it.
 - New house look, Rink Night: one accent, calm panels and quiet badges on every page. Dynasty Navy brings the old look back.
 - Home: names and headlines are no longer cut off, the leaders list is longer, and it fits a 1280x720 window. Moving, resizing and painting widgets works as before in every theme. Edit Layout now shows the corner you drag to resize, and a wide widget no longer leaves a hole beside it.
+- A new frame around every page. The menus are a sidebar on the left with names and icons, the open section's pages under it. It folds to icons in a smaller window, or when you say so. The top of each page has its name, your record, the day and Continue.
+- Search (Ctrl+K) opens any page, club or player from a few letters.
+- Home leads with the next game: both crests, records, the last five results and each club's leading scorer. Faces and club marks stand beside leaders, prospects, injuries, the schedule and recent scores. A taller window shows a second row of widgets, and all of them still move, resize and paint.
+- Roster: fewer columns to start with and a Columns button to choose your own. Playing styles are words, not badges.
+- Trades opens on completed trades while trading is shut and says when it opens again.
+- Calmer pages: headings in ordinary letters, fewer boxes and coloured edges, one colour for what can be pressed. One set of icons replaces emoji in the menus.
 - The news ticker glides instead of jumping a letter at a time. It stops under the mouse.
 - The inbox opens in about a quarter of the time and other busy pages open faster. A long waiver wire shows its first 40 players with a button for the rest.
 - World Leagues (League > World Leagues): 46 leagues now run in the background, 23 of them new. Each has a table, leaders, results, playoffs and champions.

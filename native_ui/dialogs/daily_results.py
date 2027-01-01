@@ -22,7 +22,7 @@ class DailyResultsDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        title = QLabel("DAILY RESULTS")
+        title = QLabel("Daily results")
         title.setObjectName("dialog-title")
         layout.addWidget(title)
 

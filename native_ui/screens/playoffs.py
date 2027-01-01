@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
+from native_ui.wording import sentence
 from native_ui.skin import QColor
 
 from .base import (BaseScreen, bar_panel, clear_layout, left_click,
@@ -650,7 +651,7 @@ class PlayoffsScreen(BaseScreen):
         self._proj_banner.setObjectName("tile")
         pb = QHBoxLayout(self._proj_banner)
         pb.setContentsMargins(14, 8, 14, 8)
-        tag = QLabel("PROJECTION")
+        tag = QLabel("Projection")
         style_text(tag, "gold", 12, 800)
         txt = QLabel("Based on current standings — the real bracket locks in "
                      "when the regular season ends.")
@@ -881,7 +882,7 @@ class PlayoffsScreen(BaseScreen):
         cl = QVBoxLayout(col)
         cl.setSpacing(10)
         cl.setAlignment(Qt.AlignTop)
-        title = QLabel(ph["label"].upper()
+        title = QLabel(sentence(ph["label"])
                        + (" (PROJECTED)" if projected else " (TBD)"))
         style_text(title, "muted2", 14, 800)
         title.setAlignment(Qt.AlignCenter)
@@ -915,7 +916,7 @@ class PlayoffsScreen(BaseScreen):
         cl = QVBoxLayout(col)
         cl.setSpacing(10)
         cl.setAlignment(Qt.AlignTop)
-        title = QLabel("STANLEY CUP (PROJECTED)")
+        title = QLabel("Stanley Cup (projected)")
         style_text(title, "gold", 14, 800)
         title.setAlignment(Qt.AlignCenter)
         cl.addWidget(title)
@@ -955,7 +956,7 @@ class PlayoffsScreen(BaseScreen):
         cl.setSpacing(10)
         cl.setAlignment(Qt.AlignTop)
         is_current = data.get("current_round") == rnd["label"]
-        title = QLabel(("● " if is_current else "") + rnd["label"].upper())
+        title = QLabel(("● " if is_current else "") + sentence(rnd["label"]))
         title.setStyleSheet(
             "color: %s; font-size: 14px; font-weight: 800;" %
             (TOKENS["good"] if is_current else TOKENS["muted2"]))

@@ -24,6 +24,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QVBoxLayout, QWidget)
 
+from native_ui.wording import sentence
 from native_ui.theme import TOKENS, style_text
 from .base import POS_PILL, avatar_icon, ovr_pill, pill_label, pos_pill
 
@@ -102,7 +103,8 @@ def team_disc_icon(team_name, size=28):
     if not team_name:
         return None
     from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
-    from native_ui.skin import QColor
+    # The club's own colours: no look repaints them.
+    from native_ui.skin import plain
     from PySide6.QtCore import QRectF
     try:
         from native_ui.team_colors import abbr, colors
@@ -114,10 +116,10 @@ def team_disc_icon(team_name, size=28):
     pm.fill(Qt.transparent)
     pt = QPainter(pm)
     pt.setRenderHint(QPainter.Antialiasing)
-    pt.setBrush(QBrush(QColor(bg)))
+    pt.setBrush(QBrush(plain(bg)))
     pt.setPen(Qt.NoPen)
     pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    pt.setPen(QColor(fg))
+    pt.setPen(plain(fg))
     f = QFont()
     f.setBold(True)
     f.setPixelSize(max(8, size * 3 // 8))
@@ -143,7 +145,8 @@ def initials_disc(name, team_name="", size=30):
     only on hero/main lists/card grids; reports, tables, bars and
     heatmaps get disc/initials/stripe/chips instead."""
     from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
-    from native_ui.skin import QColor
+    # The club's own colours: no look repaints them.
+    from native_ui.skin import plain
     from PySide6.QtCore import QRectF
     from .base import initials
     bg, fg = "#263449", "#ffffff"
@@ -158,10 +161,10 @@ def initials_disc(name, team_name="", size=30):
     pm.fill(Qt.transparent)
     pt = QPainter(pm)
     pt.setRenderHint(QPainter.Antialiasing)
-    pt.setBrush(QBrush(QColor(bg)))
+    pt.setBrush(QBrush(plain(bg)))
     pt.setPen(Qt.NoPen)
     pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    pt.setPen(QColor(fg))
+    pt.setPen(plain(fg))
     f = QFont()
     f.setBold(True)
     f.setPixelSize(max(9, size * 2 // 5))
@@ -197,7 +200,7 @@ def _panel_head(lay, title, team_name=""):
     disc = team_disc(team_name, 24)
     if disc is not None:
         head.addWidget(disc)
-    lab = QLabel(str(title).upper())
+    lab = QLabel(sentence(title))
     lab.setObjectName("panel-title")
     head.addWidget(lab)
     head.addStretch(1)
@@ -597,7 +600,7 @@ def kpi_card_grid(cards, accent=TOKENS["accent"], columns=3):
         cl = QVBoxLayout(card)
         cl.setContentsMargins(10, 6, 10, 8)
         cl.setSpacing(2)
-        lab = QLabel(str(label).upper())
+        lab = QLabel(sentence(label))
         lab.setObjectName("panel-title")
         cl.addWidget(lab)
         val = QLabel(str(value))

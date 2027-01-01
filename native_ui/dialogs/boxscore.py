@@ -733,7 +733,7 @@ class BoxscoreDialog(QDialog):
         self._error.setText(msg)
         self._error.show()
         self._clear_header_row()
-        self._header.setText("BOX SCORE")
+        self._header.setText("Box score")
         self._header.show()
         self._meta.setText("")
         self._stars.setText("")

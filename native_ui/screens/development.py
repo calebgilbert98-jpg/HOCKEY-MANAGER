@@ -1044,7 +1044,7 @@ class DevelopmentScreen(BaseScreen):
             rl.addWidget(rb)
             bar = AttributeBar("", v)
             rl.addWidget(bar, 1)
-            badge = QLabel("TRAINING" if target == pos else "")
+            badge = QLabel("Training" if target == pos else "")
             style_text(badge, "accent", 11, 700)
             rl.addWidget(badge)
             self._pos_fam_lay.addWidget(row)

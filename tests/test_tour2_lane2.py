@@ -84,10 +84,10 @@ def test_camp_screen_battle_board_no_void(app):
     scr = CampScreen(_game(_team(roster=_roster())), _mw())
     scr.refresh()
     text = " | ".join(w.text() for w in scr.findChildren(QLabel))
-    for needle in ("CAMP BATTLES — FORWARDS", "GOALIE BATTLE",
-                   "PROSPECTS TO WATCH", "LOCKS VS BUBBLE",
-                   "DATES & NEXT STEPS", "Starter Goalie"):
-        assert needle in text, needle
+    for needle in ("Camp battles — forwards", "Goalie battle",
+                   "Prospects to watch", "Locks vs bubble",
+                   "Dates & next steps", "Starter Goalie"):
+        assert needle.lower() in text.lower(), needle
     assert "No camp report yet" not in text
 
 
@@ -288,7 +288,7 @@ def test_playoffs_screen_shows_projected_columns(app):
                  "current_round": "Round 1", "rounds": rounds,
                  "is_projection": True})
     text = " | ".join(w.text() for w in scr.findChildren(QLabel))
-    assert "ROUND 2 (PROJECTED)" in text
-    assert "STANLEY CUP (PROJECTED)" in text
+    assert "round 2 (projected)" in text.lower()
+    assert "stanley cup (projected)" in text.lower()
     assert "Projected Cup pick" in text
     assert "Colorado Avalanche" in text

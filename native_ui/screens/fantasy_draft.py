@@ -44,6 +44,7 @@ from PySide6.QtCore import Qt, QTimer
 
 from multiplayer import fantasy_room
 from .base import BaseScreen, clear_layout, draft_people_row, user_team
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
@@ -1794,7 +1795,7 @@ class FantasyDraftScreen(BaseScreen):
         self._board_wrap = QFrame(); self._board_wrap.setObjectName("tile")
         bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(10,6,10,8); bl2.setSpacing(6)
         bh = QHBoxLayout()
-        bt = QLabel("DRAFT BOARD"); style_text(bt, None, 14, "bold")
+        bt = QLabel("Draft board"); style_text(bt, None, 14, "bold")
         bh.addWidget(bt)
         self._board_round_lbl = QLabel(""); style_text(self._board_round_lbl, "muted", 12)
         bh.addWidget(self._board_round_lbl); bh.addStretch()
@@ -2379,7 +2380,7 @@ class FantasyDraftScreen(BaseScreen):
             self._split.setVisible(True)
             self._count_lbl.setText(
                 "Pre-draft — queue and compare now; Begin when ready")
-            self._kicker_lbl.setText("DRAFT PENDING")
+            self._kicker_lbl.setText("Draft pending")
             self._big_lbl.setText("Your league is ready to draft.")
             self._dim_lbl.setText(
                 "Press Begin Draft when you're ready. Queue, "
@@ -2407,13 +2408,13 @@ class FantasyDraftScreen(BaseScreen):
             self._split.setVisible(False)
             self._count_lbl.setText("")
             if st.get("completed"):
-                self._kicker_lbl.setText("DRAFT COMPLETE")
+                self._kicker_lbl.setText("Draft complete")
                 self._big_lbl.setText(
                     f"All {st.get('total_picks', '?')} picks are in.")
                 self._dim_lbl.setText("Rosters have been redistributed.")
                 self._btn_roster.setVisible(True)
             elif st.get("pending"):
-                self._kicker_lbl.setText("DRAFT PENDING")
+                self._kicker_lbl.setText("Draft pending")
                 self._big_lbl.setText("Your league is ready to draft.")
                 self._dim_lbl.setText(
                     "Press Begin Draft when you're ready.")
@@ -2429,7 +2430,7 @@ class FantasyDraftScreen(BaseScreen):
             self._begin_wrap.setVisible(True)
             self._split.setVisible(False)
             self._count_lbl.setText("")
-            self._kicker_lbl.setText("DRAFT PENDING")
+            self._kicker_lbl.setText("Draft pending")
             self._big_lbl.setText("Ready when you are.")
             self._dim_lbl.setText("")
             return
@@ -2439,7 +2440,7 @@ class FantasyDraftScreen(BaseScreen):
             self._begin_wrap.setVisible(False)
             self._split.setVisible(False)
             self._count_lbl.setText("")
-            self._kicker_lbl.setText("DRAFT COMPLETE")
+            self._kicker_lbl.setText("Draft complete")
             self._big_lbl.setText(
                 f"All {st.get('total_picks', '?')} picks are in.")
             self._dim_lbl.setText("Rosters have been redistributed.")
@@ -3678,7 +3679,7 @@ class FantasyDraftScreen(BaseScreen):
             AttributeBar = None
         for gname, rows in card["groups"]:
             col = QVBoxLayout(); col.setSpacing(3)
-            gl = QLabel(gname.upper()); style_text(gl, "muted", 12, "bold")
+            gl = QLabel(sentence(gname)); style_text(gl, "muted", 12, "bold")
             col.addWidget(gl)
             for label, val in rows:
                 if AttributeBar is not None:

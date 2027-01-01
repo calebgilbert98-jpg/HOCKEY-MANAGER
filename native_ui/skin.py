@@ -476,6 +476,8 @@ def _declarations(text, key):
         elif prop == "font-weight" and look["lettering"] != "heavy":
             value = value.replace(
                 value.strip(), _WEIGHT.get(value.strip(), value.strip()))
+        elif prop == "letter-spacing" and look["lettering"] == "clean":
+            value = " 0px"
         elif prop == "font-family":
             value = " " + _FAMILY[look["lettering"]]
         out.append(f"{name}:{value}")
@@ -491,9 +493,28 @@ def _declarations(text, key):
     return ";".join(out)
 
 
+# A coloured bar on every card made every page look like a list of
+# warnings. Only looks with colourful badges keep them on plain panels
+# and tiles; a red, amber or green edge says something and stays.
+_CARD = re.compile(r"#(?:panel|tile)\b[^{}]*\{[^}]*\}")
+_EDGE = re.compile(
+    r"border-(?:top|left):\s*[3-9]px solid\s*(#[0-9a-fA-F]{6})\s*;")
+
+
+def _plain_edges(text):
+    def keep_signals(m):
+        from native_ui.theme import TOKENS
+        signals = {TOKENS[t].lower() for t in (
+            "danger", "danger2", "warn", "warn2", "gold", "good")}
+        return m.group(0) if m.group(1).lower() in signals else ""
+    return _CARD.sub(lambda m: _EDGE.sub(keep_signals, m.group(0)), text)
+
+
 @lru_cache(maxsize=8192)
 def _sheet(text, key):
     text = _COMMENT.sub("", text)
+    if dict(zip(OPTIONS, key))["badges"] == "quiet":
+        text = _plain_edges(text)
     if "{" not in text:
         return _declarations(text, key)
     return _BLOCK.sub(

@@ -21,6 +21,7 @@ from PySide6.QtCore import Qt
 
 from . import season_meeting_helpers as _helpers
 from .base import BaseScreen, clear_layout
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -115,7 +116,7 @@ class SeasonMeetingScreen(BaseScreen):
         # Header row: title + stage step + context-rail toggle.
         head_row = QHBoxLayout()
         head_row.setSpacing(10)
-        header = QLabel("SEASON MEETING")
+        header = QLabel("Season meeting")
         style_text(header, "gold", 20, 800, extra="letter-spacing: 2px;")
         head_row.addWidget(header)
         self._step_lbl = QLabel("")
@@ -213,7 +214,7 @@ class SeasonMeetingScreen(BaseScreen):
         outer = QVBoxLayout(rail)
         outer.setContentsMargins(12, 10, 8, 10)
         outer.setSpacing(6)
-        title = QLabel("CLUB CONTEXT")
+        title = QLabel("Club context")
         title.setObjectName("panel-title")
         outer.addWidget(title)
         note = QLabel("The club you're setting expectations for.")
@@ -242,7 +243,7 @@ class SeasonMeetingScreen(BaseScreen):
                 TOKENS["orange"]]
         for i, (panel_title, rows) in enumerate(spec):
             hue = hues[i % len(hues)]
-            head = QLabel(str(panel_title).upper())
+            head = QLabel(sentence(panel_title))
             head.setObjectName("panel-title")
             style_text(head, hue, 11, 800,
                        extra="letter-spacing: 1.5px;")

@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer, QEvent
+from native_ui.wording import sentence
 from native_ui.skin import QColor
 
 import time
@@ -511,7 +512,7 @@ class TacticsScreen(BaseScreen):
 
     @staticmethod
     def _section(title, lay):
-        head = QLabel(title.upper())
+        head = QLabel(sentence(title))
         head.setObjectName("section-header")
         lay.addWidget(head)
 
@@ -1073,7 +1074,7 @@ class TacticsScreen(BaseScreen):
             head_row.addWidget(tag)
             head_row.addStretch(1)
             if active == key:
-                badge = QLabel("INSTALLED")
+                badge = QLabel("Installed")
                 style_text(badge, GOOD, 11, "bold", extra=f"border:1px solid {GOOD}; border-radius:8px; padding:2px 8px;")
                 head_row.addWidget(badge)
             bl.addLayout(head_row)
@@ -1445,7 +1446,7 @@ class TacticsScreen(BaseScreen):
         for _ci, card in enumerate(cards):
             box = QGroupBox()
             bl = QVBoxLayout(box)
-            kind_lab = QLabel(_humanize(card["kind"]).upper())
+            kind_lab = QLabel(sentence(_humanize(card["kind"])))
             style_text(kind_lab, "muted", 11)
             bl.addWidget(kind_lab)
             title_lab = QLabel(f"<b style='font-size:14px;'>{card['title']}</b>")
@@ -2016,7 +2017,7 @@ class TacticsScreen(BaseScreen):
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
-        focus_head = QLabel("FOCUS")
+        focus_head = QLabel("Focus")
         focus_head.setObjectName("section-header")
         lay.addWidget(focus_head)
         focus_row = FlowLayout(spacing=6)
@@ -2029,7 +2030,7 @@ class TacticsScreen(BaseScreen):
             focus_row.addWidget(pill)
         lay.addLayout(focus_row)
 
-        int_head = QLabel("INTENSITY")
+        int_head = QLabel("Intensity")
         int_head.setObjectName("section-header")
         lay.addWidget(int_head)
         int_row = FlowLayout(spacing=6)
@@ -2099,7 +2100,7 @@ class TacticsScreen(BaseScreen):
             style_text(val, "text_strong", 24, 800)
             val.setAlignment(Qt.AlignCenter)
             tv.addWidget(val)
-            lab = QLabel(label.upper())
+            lab = QLabel(sentence(label))
             style_text(lab, "muted", 10, 700)
             lab.setAlignment(Qt.AlignCenter)
             tv.addWidget(lab)

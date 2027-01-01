@@ -2537,11 +2537,11 @@ class WatchScreen(BaseScreen):
                             context="watch/tactics:control")
 
         hdr = QHBoxLayout()
-        title = QLabel("TACTICS")
+        title = QLabel("Tactics")
         style_text(title, "good_light", 14, "bold")
         hdr.addWidget(title)
         hdr.addStretch()
-        badge = QLabel("YOU CALL IT" if control == "gm"
+        badge = QLabel("You call it" if control == "gm"
                        else "COACH IN CONTROL")
         if control == "gm":
             style_text(badge, "gold", None, "bold")
@@ -4636,7 +4636,7 @@ class WatchScreen(BaseScreen):
             dlg.setWindowTitle("Three Stars")
             dlg.setMinimumWidth(300)
             lay = QVBoxLayout(dlg)
-            title = QLabel("THREE STARS")
+            title = QLabel("Three stars")
             style_text(title, "good_light", 14, "bold")
             title.setAlignment(Qt.AlignCenter)
             lay.addWidget(title)

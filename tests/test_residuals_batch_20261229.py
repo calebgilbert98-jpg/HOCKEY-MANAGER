@@ -157,9 +157,9 @@ def test_analytics_preseason_fills(career):
     screen = AnalyticsScreen(*career)
     screen.refresh()
     shown = _shown(screen)
-    for panel in ("WHAT LIGHTS UP AFTER GAME ONE", "FIRST FIXTURES",
-                  "ROSTER DEPTH BY POSITION", "LAST SEASON'S PRODUCTION"):
-        assert panel in shown
+    for panel in ("What lights up after game one", "First fixtures",
+                  "Roster depth by position", "LAST SEASON'S PRODUCTION"):
+        assert panel.lower() in shown.lower()
 
 
 def test_compare_scorecard(career):
@@ -302,7 +302,7 @@ def test_fantasy_tabs_work_before_the_draft(career):
         screen.refresh()
         assert {"Available", "Assistant GM", "Queue", "Projected Lines",
                 "Compare"} <= set(_tabs(screen))
-        assert "DRAFT PENDING" in _shown(screen)
+        assert "Draft pending" in _shown(screen)
     finally:
         gm.pending_fantasy_draft = False
 

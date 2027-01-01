@@ -470,7 +470,7 @@ class CareerProgressOverlay(QFrame):
     # -- ticking: spinner, elapsed, rotating tips --------------------
     def _show_tip(self):
         self._tip.setText(
-            "TIP  ·  " + _LOADING_TIPS[self._tip_idx % len(_LOADING_TIPS)])
+            "Tip  ·  " + _LOADING_TIPS[self._tip_idx % len(_LOADING_TIPS)])
 
     def _tick(self):
         # Animation heartbeat: spinner glyph + elapsed clock + tip
@@ -706,7 +706,7 @@ class SetupScreen(BaseScreen):
         style_text(crest, None, 22)
         crest.setAlignment(Qt.AlignCenter)
         hero.addWidget(crest)
-        kicker = QLabel("FRANCHISE MODE · OFFLINE")
+        kicker = QLabel("Franchise mode · offline")
         style_text(kicker, "accent", 12, 700, extra="letter-spacing: 3px;")
         kicker.setAlignment(Qt.AlignCenter)
         hero.addWidget(kicker)

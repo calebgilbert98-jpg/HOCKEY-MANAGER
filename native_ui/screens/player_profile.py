@@ -21,6 +21,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 
 from .base import BaseScreen, clear_layout, make_home_button
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
 from .roster import _clean_position, _fmt_money
@@ -418,7 +419,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
     # -- small widget helpers ----------------------------------------------------
 
     def _section_title(self, text):
-        lab = QLabel(text.upper())
+        lab = QLabel(sentence(text))
         style_text(lab, "text_strong", 14, 800, extra="letter-spacing: 1px; background: transparent;")
         return lab
 
@@ -514,7 +515,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
                        extra="background: transparent;")
             val.setAlignment(Qt.AlignCenter)
             tv.addWidget(val)
-            lab = QLabel(str(label).upper())
+            lab = QLabel(sentence(label))
             style_text(lab, "muted", 11, 700,
                        extra="background: transparent; letter-spacing: 1px;")
             lab.setAlignment(Qt.AlignCenter)
@@ -539,7 +540,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
         tv = QHBoxLayout(frame)
         tv.setContentsMargins(16, 10, 16, 10)
         tv.setSpacing(18)
-        head = QLabel(title.upper())
+        head = QLabel(sentence(title))
         style_text(head, "accent_light", 13, 800,
                    extra="background: transparent; letter-spacing: 1px;")
         tv.addWidget(head)
@@ -1041,7 +1042,7 @@ class PlayerProfileScreen(PlayTabs, PersonTabs, BaseScreen):
             col.setContentsMargins(16, 8, 16, 8)
             col.setSpacing(1)
             head = QHBoxLayout()
-            sub = QLabel(gname.upper())
+            sub = QLabel(sentence(gname))
             style_text(sub, "accent_light", 15, 800, extra="letter-spacing: 1px; background: transparent;")
             head.addWidget(sub)
             head.addStretch()

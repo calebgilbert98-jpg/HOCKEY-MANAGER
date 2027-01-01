@@ -149,7 +149,7 @@ def test_depth_chart_soul_and_synced_source(app):
     for name in ("Alpha Wing", "Beta Centre", "Zeta Goalie",
                  "Scratch Forward"):
         assert name in joined, name
-    assert "FORWARDS" in joined and "DEFENCE" in joined
+    assert "Forwards" in joined and "Defence" in joined
     assert "LW" in texts and "LD" in texts and "G" in texts
     assert not any("LEFT_WING" in t or "PlayerPosition" in t for t in texts)
     assert "Synced with Edit Lines" in joined

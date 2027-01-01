@@ -32,6 +32,7 @@ def test_customize_home_screen_dialog(tmp_path,monkeypatch):
     hub,_=_hub(_game()); hub._has_career=True
     from native_ui.main_window import HUB_DEFAULT_VISIBLE
     hub._hub_visible={g:set(v) for g,v in HUB_DEFAULT_VISIBLE.items()}
+    hub._hub_visible["tiles"]={"roster","inbox","schedule","stats"}
     assert "Customize Home Screen" in hub.customize_btn.text()
     dlg=hub._build_customize_dialog()
     assert dlg.windowTitle()=="Customize Home Screen"
@@ -67,6 +68,7 @@ def test_side_list_drag_reorder(tmp_path,monkeypatch):
     st=QSettings("Puck Dynasty","Hub"); st.clear(); st.sync()
     hub,_=_hub(_game()); hub._has_career=True
     hub._hub_visible={g:set(v) for g,v in HUB_DEFAULT_VISIBLE.items()}
+    hub._hub_visible["tiles"]={"roster","inbox","schedule","stats"}
     dlg=hub._build_customize_dialog(); dlg.show(); _app().processEvents()
     lw=dlg._order_lists["tiles"]
     src=lw.visualItemRect(lw.item(0)).center()

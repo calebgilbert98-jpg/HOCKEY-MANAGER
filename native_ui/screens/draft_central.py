@@ -44,11 +44,11 @@ class DraftCentralScreen(BaseScreen):
         # Header: kicker + tagline + quick nav buttons (Tkinter: action bar).
         head = QHBoxLayout()
         title_box = QVBoxLayout()
-        self._kicker = QLabel("PUCK DYNASTY · DRAFT PREVIEW")
+        self._kicker = QLabel("Puck dynasty · draft preview")
         kicker = self._kicker
         style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
         title_box.addWidget(kicker)
-        self._tagline = QLabel("DRAFT DAY CENTRAL")
+        self._tagline = QLabel("Draft day central")
         style_text(self._tagline, "text", 13)
         self._tagline.setWordWrap(True)
         title_box.addWidget(self._tagline)
@@ -368,7 +368,7 @@ class DraftCentralScreen(BaseScreen):
             if not active:
                 self._render_preview()
         self._cols.setVisible(active)
-        self._kicker.setText("PUCK DYNASTY · EVENT DAY" if active
+        self._kicker.setText("Puck dynasty · event day" if active
                              else "PUCK DYNASTY · DRAFT PREVIEW")
         self._btn_trade.setEnabled(active)
         self._btn_trade.setToolTip(

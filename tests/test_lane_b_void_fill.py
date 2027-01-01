@@ -162,7 +162,7 @@ def test_profile_tabs_filled_no_bottom_void(app):
         inner = scr._scrolls[scr._tab_defs[idx]].widget()
         text = _all_text(inner)
         for needle in expect[label]:
-            assert needle in text, (label, needle)
+            assert needle.lower() in text.lower(), (label, needle)
         # Bottom void: content's last row reaches near the inner
         # widget's bottom (read strip pinned), inner fills viewport.
         lay = inner.layout()
@@ -202,7 +202,7 @@ def test_compare_verdict_and_full_width(app):
     scr.show()
     scr.refresh()
     app.processEvents()
-    assert "SUGGESTED COMPARISONS" in _all_text(scr)
+    assert "Suggested comparisons" in _all_text(scr)
     scr.set_players(roster[:2])
     app.processEvents()
     assert "VERDICT" in scr._verdict.text()
@@ -242,9 +242,9 @@ def test_tactics_sparse_tabs_filled(app):
         seen[key] = _all_text(scr._tab_widgets[key][1])
     assert "Install Identity" in seen["identity"]
     assert "Running now" in seen["identity"]
-    assert "ROSTER FIT BY PHASE" in seen["analyst"]
-    assert "STAGED CHANGES" in seen["coach"]
-    assert "ROOM CONTEXT" in seen["practice"]
+    assert "Roster Fit by Phase" in seen["analyst"]
+    assert "staged changes" in seen["coach"].lower()
+    assert "room context" in seen["practice"].lower()
     assert "Familiarity" in seen["why"]
     analyst = scr._tab_widgets["analyst"][1]
     assert analyst.findChildren(QTableWidget)

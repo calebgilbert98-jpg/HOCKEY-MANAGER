@@ -94,13 +94,13 @@ def test_journal_empty_tiles_and_on_deck(app):
     from native_ui.screens.decision_journal import DecisionJournalScreen
     game,_t,_r=_game(); scr=DecisionJournalScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
-    assert "DECISIONS ON FILE" in txt
+    assert "Decisions on file" in txt
 
 def test_coach_idle_shows_room(app):
     from native_ui.screens.coach_checkin import CoachCheckinScreen
     game,_t,_r=_game(); scr=CoachCheckinScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
-    assert "YOU AND THE COACH" in txt and "PAST CHECK-INS" in txt
+    assert "You and the coach" in txt and "Past check-ins" in txt
     assert "arms around game 20" in txt
 
 def test_team_analytics_no_fake_zero(app):
@@ -120,7 +120,7 @@ def test_analytics_preseason_fog_safe(app):
     game,_t,_r=_game(); scr=AnalyticsScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
     assert "No shots tracked yet" in txt
-    assert "FIRST FIXTURES" in txt and "proj" not in txt.lower()
+    assert "First fixtures" in txt and "proj" not in txt.lower()
 
 def test_calendar_month_summary(app):
     from native_ui.screens.calendar import CalendarScreen
@@ -171,7 +171,7 @@ def test_wrapped_locked_preview(app):
     from native_ui.screens.season_wrapped import SeasonWrappedScreen
     game,_t,_r=_game(); scr=SeasonWrappedScreen(game,_mw()); scr.refresh()
     txt=_texts(scr)
-    assert "THE SEASON SO FAR" in txt
+    assert "The season so far" in txt
     assert "Alpha Centre" in txt and not scr.export_btn.isEnabled()
 
 def test_awards_no_fake_finalists(app):

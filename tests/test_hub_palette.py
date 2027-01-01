@@ -82,8 +82,9 @@ def test_team_colour_confined_to_eyebrow_rule_hero_topbar():
     assert main.topbar.accent == accent
     assert accent in hub.eyebrow.styleSheet()
     assert accent in hub._hub_rule.styleSheet()
-    assert accent in hub.hero.styleSheet()
-    assert accent in hub.hero_arrow.styleSheet()
+    # 2027-01: pressable things share one accent; the club is its crest.
+    assert accent not in hub.hero.styleSheet()
+    assert accent not in hub.hero_go.styleSheet()
     # No tile/strip widget carries the club colour in any form.
     for tile in hub._nav_tiles.values():
         assert accent not in tile.styleSheet()

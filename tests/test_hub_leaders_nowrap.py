@@ -170,14 +170,15 @@ def test_inseason_leaders_values_intact_names_elide():
         labels = hub.panel_lead.findChildren(QLabel)
         texts = [lab.text() for lab in labels]
         # values/ranks/positions never squeezed away
-        for want in ("POINTS", "GOALS", "ASSISTS", "90", "69", "52",
+        for want in ("Points", "Goals", "Assists", "90", "69", "52",
                      "35", "55"):
             assert want in texts, (w, want, texts)
         for lab in labels:
-            if lab is hub.panel_lead._head:
+            if lab is hub.panel_lead._head \
+                    or not lab.pixmap().isNull():   # the portraits
                 continue
             assert not lab.wordWrap(), (w, lab.text())
-            assert lab.height() <= 24, (w, lab.text(), lab.height())
+            assert lab.height() <= 30, (w, lab.text(), lab.height())
             # elided/shortened names keep full identity in tooltip:
             # leaders names render initial+surname with tooltip
             # "Full Name · POS" (v93), other rows tooltip == full

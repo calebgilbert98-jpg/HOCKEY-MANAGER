@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 
 from .base import BaseScreen, clear_layout
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -539,7 +540,7 @@ class CoachCheckinScreen(BaseScreen):
         side.setObjectName("tile")
         side.setFixedWidth(280)
         sl = QVBoxLayout(side)
-        side_title = QLabel("THE CHECK-IN SO FAR")
+        side_title = QLabel("The check-in so far")
         style_text(side_title, "muted", 11, 700, extra="letter-spacing: 1px;")
         sl.addWidget(side_title)
 
@@ -678,7 +679,7 @@ class CoachCheckinScreen(BaseScreen):
         self._result.hide()
 
     def _render_beat(self, beat, spec):
-        head = QLabel(spec["title"].upper())
+        head = QLabel(sentence(spec["title"]))
         style_text(head, "text_soft", 13, 700, extra="letter-spacing: 1px;")
         if spec.get("mandatory"):
             head.setText(head.text() + "   •  BRING IT UP")

@@ -145,7 +145,7 @@ def test_unit_tab_layout_nav_chem_rail(app):
     # not-dressed rail exists with rows + title
     rail_texts = [w.text()
                   for w in tab._scratch_frame.findChildren(QLabel)]
-    assert any("NOT DRESSED" in t for t in rail_texts)
+    assert any("Not dressed" in t for t in rail_texts)
     assert any("Skater" in t for t in rail_texts)
 
 

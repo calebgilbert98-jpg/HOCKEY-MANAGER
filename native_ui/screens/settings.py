@@ -34,6 +34,7 @@ from PySide6.QtCore import Qt, QTimer
 import settings_store
 
 from .base import BaseScreen, clear_layout
+from native_ui.wording import sentence
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -877,7 +878,7 @@ class SettingsScreen(BaseScreen):
             for heading, lg in rows:
                 if heading != shown:
                     shown = heading
-                    head = QLabel(heading.upper())
+                    head = QLabel(sentence(heading))
                     style_text(head, "muted", 12)
                     self._detail_rows.addWidget(head)
                 row = QHBoxLayout()

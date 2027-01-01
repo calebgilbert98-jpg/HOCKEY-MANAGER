@@ -1442,7 +1442,7 @@ class SeasonWrappedScreen(BaseScreen):
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        season_lab = QLabel("SEASON")
+        season_lab = QLabel("Season")
         season_lab.setObjectName("caption")
         top.addWidget(season_lab)
         self.season_combo = QComboBox()

@@ -725,7 +725,7 @@ class InboxScreen(BaseScreen):
         # folders | message list | reading pane.
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        title = QLabel("✉  MAIL")
+        title = QLabel("✉  Mail")
         style_text(title, "text_strong", 15, "bold")
         bar.addWidget(title)
         self._unread_lbl = QLabel("")
@@ -2260,7 +2260,7 @@ class InboxScreen(BaseScreen):
         _clear_layout(self._story_layout)
 
         developing = _story_developing(self.game)
-        h = QLabel("DEVELOPING STORYLINES")
+        h = QLabel("Developing storylines")
         h.setObjectName("section-header")
         self._story_layout.addWidget(h)
         if developing:
@@ -2289,7 +2289,7 @@ class InboxScreen(BaseScreen):
                           lambda: self.navigate_to("schedule")),),
                 compact=True))
 
-        h2 = QLabel("STORY FEED")
+        h2 = QLabel("Story feed")
         h2.setObjectName("section-header")
         self._story_layout.addWidget(h2)
         feed = _story_feed(self.game)
@@ -2364,19 +2364,19 @@ class InboxScreen(BaseScreen):
     def _build_special(self, layout, m):
         sa = _special_action(self.game, m)
         if sa == "draft_recap":
-            btn = QPushButton("▶  VIEW DRAFT RECAP")
+            btn = QPushButton("▶  View draft recap")
             btn.setObjectName("primary-btn")
             btn.setMinimumHeight(44)
             btn.clicked.connect(lambda: self.navigate_to("draft_recap"))
             layout.addWidget(btn)
         elif sa == "fantasy_draft":
-            btn = QPushButton("▶  START FANTASY DRAFT")
+            btn = QPushButton("▶  Start fantasy draft")
             btn.setObjectName("primary-btn")
             btn.setMinimumHeight(44)
             btn.clicked.connect(lambda: self.navigate_to("fantasy_draft"))
             layout.addWidget(btn)
         elif sa == "lottery_reveal":
-            btn = QPushButton("▶  WATCH THE REVEAL")
+            btn = QPushButton("▶  Watch the reveal")
             btn.setObjectName("primary-btn")
             btn.setMinimumHeight(44)
             btn.clicked.connect(lambda: self.navigate_to("lottery"))

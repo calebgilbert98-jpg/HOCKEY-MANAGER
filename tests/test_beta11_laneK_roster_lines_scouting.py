@@ -212,7 +212,7 @@ def test_lines_overview_no_slot_codes(app):
                 texts.append(w.text())
     joined = " | ".join(texts)
     assert "Chemistry" in joined
-    assert "NOT DRESSED" in joined
+    assert "Not dressed" in joined
 
 
 # --- scouting ---------------------------------------------------------------

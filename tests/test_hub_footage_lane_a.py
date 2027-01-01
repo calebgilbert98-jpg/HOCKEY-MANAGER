@@ -212,9 +212,9 @@ def test_continue_gradient_is_team_colour_based():
     qss = hub.hero.styleSheet()
     assert "qlineargradient" not in qss
     assert "background: %s" % primary not in qss
-    assert "border-left: 5px solid %s" % primary in qss
+    assert primary not in qss       # 2027-01: it is in the crest instead
     assert hub._hero_fg == "#ffffff"
-    assert "#ffffff" in hub.hero_title.styleSheet()
+    assert "rgb(255,255,255)" in hub.hero_title.styleSheet()
 
 
 def test_atlantic_rows_abbr_only_no_wrap():

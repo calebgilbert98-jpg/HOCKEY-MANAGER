@@ -162,7 +162,7 @@ class OnboardingScreen(BaseScreen):
         lay.addWidget(head)
         self.blockers_host = QVBoxLayout()
         lay.addLayout(self.blockers_host)
-        head2 = QLabel("GOOD TO KNOW")
+        head2 = QLabel("Good to know")
         head2.setObjectName("section-header")
         lay.addWidget(head2)
         for tip in _TIPS:

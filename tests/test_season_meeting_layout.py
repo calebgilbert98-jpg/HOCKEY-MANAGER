@@ -113,7 +113,7 @@ def test_meeting_centre_large_rail_small():
     texts = " ".join(
         lbl.text() for lbl in screen._rail.findChildren(
             type(screen._prompt_label)))
-    for title in ("WATCH LIST", "ROOM STATE", "DIVISION RIVALS"):
+    for title in ("Watch list", "Room state", "Division rivals"):
         assert title in texts
 
 

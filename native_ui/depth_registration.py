@@ -39,6 +39,7 @@ def register_depth_screens(main_window):
         if menu is not None:
             act = QAction(label, main_window)
             act.setToolTip(f"Open {label.replace('&&', '&')}.")
+            act.setData(name)
             act.triggered.connect(
                 lambda _c=False, n=name: main_window.show_screen(n))
             menu.addAction(act)

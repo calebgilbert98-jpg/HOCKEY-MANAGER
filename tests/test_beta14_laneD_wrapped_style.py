@@ -256,7 +256,7 @@ def test_design_tokens_exist_and_qss_uses_them():
 def test_shared_helpers():
     assert make_section_header("Awards").objectName() \
         == "section-subheader"
-    assert make_section_header("Awards").text() == "AWARDS"
+    assert make_section_header("AWARDS").text() == "Awards"
     assert make_section_header("Hub", "title").objectName() \
         == "section-header"
     assert make_section_header("GP", "caption").objectName() \

@@ -19,6 +19,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
                                QStyledItemDelegate, QSizePolicy)
 from PySide6.QtCore import Qt, QRect, QSize, QPoint
 from PySide6.QtWidgets import QLayout
+from native_ui import skin
+from native_ui.wording import sentence
 from native_ui.theme import (TOKENS, style_text, TYPE, SPACE,
                              TABLE_ROW_H, SCREEN_MARGINS,
                              SCREEN_SPACING)
@@ -223,9 +225,8 @@ def make_section_header(text, level="sub"):
     """Panel/screen heading at the shared type step.
 
     level: "title" (17px, screen), "sub" (13px, panel), "caption"
-    (11px muted, table/column group). Text is upper-cased here so
-    callers pass normal case."""
-    lab = QLabel(str(text).upper())
+    (11px muted, table/column group)."""
+    lab = QLabel(sentence(text))
     lab.setObjectName({"title": "section-header",
                        "caption": "caption"}.get(
                            level, "section-subheader"))
@@ -409,7 +410,10 @@ def make_home_button(screen):
         "QPushButton#home-btn:focus {"
         f" border-color: {TOKENS['accent']}; }}")
     btn.clicked.connect(lambda _c=False: screen._go_home())
-    btn.setVisible(user_team(getattr(screen, "game", None)) is not None)
+    btn.setVisible(
+        user_team(getattr(screen, "game", None)) is not None
+        and getattr(getattr(screen, "main_window", None), "sidebar",
+                    None) is None)
     return btn
 
 
@@ -643,7 +647,9 @@ class PillDelegate(QStyledItemDelegate):
         text = str(index.data() or "")
         paint_badge(painter, rect, text, bg,
                     fg if isinstance(fg, (str, plain)) else "#ffffff",
-                    option.font, neutral=text in POS_PILL)
+                    option.font, neutral=text in POS_PILL
+                    or index.model().headerData(
+                        index.column(), Qt.Horizontal) == "ARCHETYPE")
         painter.restore()
 
 
@@ -849,10 +855,13 @@ def avatar_icon(player, team_colours=None, size=28):
 
 
 def pill_label(text, bg, fg, tooltip="", neutral=False):
-    from native_ui.skin import badge, plain
+    from native_ui.skin import active, badge, plain
+    words = neutral and active()["badges"] == "quiet"
     # As rgb(): the look has already chosen these.
     bg, fg = ("rgb(%d,%d,%d)" % plain(c).getRgb()[:3]
               for c in badge(bg, fg, neutral))
+    if words:
+        bg = "transparent"      # a position is something to read
     lab = QLabel(str(text))
     lab.setAlignment(Qt.AlignCenter)
     lab.setStyleSheet(
@@ -1052,7 +1061,7 @@ def player_row_widget(player, team_colours=None, team=None, slot="",
     if num:
         bg = (team_colours or {}).get("primary") or TOKENS["surface"]
         fg = (team_colours or {}).get("on_primary") or "#ffffff"
-        num = pill_label(f"#{num}", bg, fg)
+        num = pill_label(f"#{num}", bg, fg, neutral=True)
         row.addWidget(num)
     if slot:
         row.addWidget(pill_label(slot, TOKENS["surface_alt"],
@@ -1108,7 +1117,7 @@ _GRADE_POT = {"A+":96,"A":93,"A-":90,"B+":87,"B":84,"B-":81,"C+":78,"C":75,"C-":
 
 def _tier_bar(label, value, text):
     from PySide6.QtWidgets import QProgressBar
-    wrap=QWidget(); lay=QHBoxLayout(wrap); lay.setContentsMargins(0,0,0,0); lay.setSpacing(4)
+    wrap=QWidget(); wrap.setObjectName("bare"); lay=QHBoxLayout(wrap); lay.setContentsMargins(0,0,0,0); lay.setSpacing(4)
     lab=QLabel(label); style_text(lab,"muted",10,800); lab.setFixedWidth(28); lay.addWidget(lab)
     bar=QProgressBar(); bar.setRange(40,100); bar.setValue(max(40,min(100,int(value or 40)))); bar.setTextVisible(False); bar.setFixedSize(72,9)
     from native_ui.palette import rating_color
@@ -1182,7 +1191,7 @@ def draft_people_row(d, team_name="", on_name=None, selected=False, badge=""):
             _sl=QLabel(_summ); style_text(_sl,"muted",11,600)
             _sl.setWordWrap(True); _sl.setMaximumWidth(380); _mv.addWidget(_sl)
         _mv.addStretch(1); row.addWidget(_mid_w,1)
-    _bars_w=QWidget(); bars=QVBoxLayout(_bars_w); bars.setSpacing(4); bars.setContentsMargins(0,0,0,0)
+    _bars_w=QWidget(); _bars_w.setObjectName("bare"); bars=QVBoxLayout(_bars_w); bars.setSpacing(4); bars.setContentsMargins(0,0,0,0)
     ovr=d.get("overall") or 0
     ovr_row=_tier_bar("OVR",ovr,d.get("ovr_text") or ovr or "—"); bars.addWidget(ovr_row)
     grade=str(d.get("potential_grade") or d.get("potential") or "")
@@ -1444,8 +1453,9 @@ def section_header_row(title, accent, right=""):
     bar = QFrame()
     bar.setFixedWidth(4)
     bar.setStyleSheet(f"background:{accent}; border-radius:2px;")
+    bar.setVisible(skin.active()["badges"] != "quiet")
     row.addWidget(bar)
-    lab = QLabel(str(title).upper())
+    lab = QLabel(sentence(title))
     lab.setObjectName("section-subheader")
     row.addWidget(lab)
     if right:
@@ -1462,7 +1472,7 @@ def cross_link_row(screen, links):
     Manager/GM) point at each other instead of duplicating panels."""
     row = QHBoxLayout()
     row.setSpacing(6)
-    lab = QLabel("ALSO:")
+    lab = QLabel("Also:")
     lab.setObjectName("caption")
     row.addWidget(lab)
     for label, name in links:
@@ -1532,7 +1542,7 @@ def make_panel(title, rows, accent=TOKENS["accent"], team=None):
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(10, SPACE["sm"], 10, SPACE["md"])
     lay.setSpacing(3)
-    head = QLabel(str(title).upper())
+    head = QLabel(sentence(title))
     head.setObjectName("panel-title")
     lay.addWidget(head)
     _rows = list(rows or [("—", "")])
@@ -1602,7 +1612,7 @@ def make_tiles(items, accent=TOKENS["accent"]):
         cl.setSpacing(0)
         v = QLabel(str(value))
         style_text(v, "text_strong", 19, 900, extra="background:transparent;")  # tile value: display step, denser than TYPE display
-        k = QLabel(str(label).upper())
+        k = QLabel(sentence(label))
         k.setObjectName("tile-title")
         cl.addWidget(v)
         cl.addWidget(k)
@@ -1638,7 +1648,7 @@ def people_panel(title, entries, accent=TOKENS["accent"], team_colours=None,
     frame = QFrame(); frame.setObjectName("panel")
     frame.setStyleSheet(f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
     lay = QVBoxLayout(frame); lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(4)
-    head = QLabel(str(title).upper()); head.setObjectName("panel-title"); lay.addWidget(head)
+    head = QLabel(sentence(title)); head.setObjectName("panel-title"); lay.addWidget(head)
     if not entries:
         lab = QLabel(empty); style_text(lab, "muted", 13); lay.addWidget(lab)
     for player, badge in entries:
@@ -1662,7 +1672,7 @@ def bar_panel(title, rows, accent=TOKENS["accent"], middle=False):
     frame = QFrame(); frame.setObjectName("panel")
     frame.setStyleSheet(f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
     lay = QVBoxLayout(frame); lay.setContentsMargins(10, 6, 10, 8); lay.setSpacing(5)
-    head = QLabel(str(title).upper()); head.setObjectName("panel-title"); lay.addWidget(head)
+    head = QLabel(sentence(title)); head.setObjectName("panel-title"); lay.addWidget(head)
     for label, value, vmax, right in rows:
         h = QHBoxLayout(); h.setSpacing(8)
         ll = QLabel(str(label)); style_text(ll, "text_soft", 12, 600); ll.setMinimumWidth(150)
@@ -2191,7 +2201,7 @@ class BaseScreen(QWidget):
         Was one plain-text label. Updated on every show so record/date
         are never stale."""
         band = QFrame()
-        self._identity_band = band
+        self._identity_band = self._page_band = band
         band.setObjectName("identity-band")
         band.setFixedHeight(42)  # chip stretched into a giant block when band grew
         h = QHBoxLayout(band)
@@ -2204,7 +2214,7 @@ class BaseScreen(QWidget):
         # make_home_button); career-gated in _refresh_home_btn.
         self._home_btn = make_home_button(self)
         h.addWidget(self._home_btn, 0, Qt.AlignVCenter)
-        header = QLabel(self.title.upper())
+        header = QLabel(sentence(self.title))
         header.setObjectName("section-header")
         header.setMinimumWidth(0)  # elides instead of overlapping chip mid-transition
         self._identity_title = header
@@ -2231,7 +2241,8 @@ class BaseScreen(QWidget):
         profile's custom header carries the same button)."""
         btn = getattr(self, "_home_btn", None)
         if btn is not None:
-            want = user_team(self.game) is not None
+            want = (user_team(self.game) is not None and getattr(
+                self.main_window, "sidebar", None) is None)
             if btn.isVisible() != want:
                 btn.setVisible(want)
 
@@ -2245,6 +2256,12 @@ class BaseScreen(QWidget):
                 screen._refresh_home_btn()
 
     def _refresh_identity(self):
+        if getattr(self.main_window, "sidebar", None) is not None:
+            # The window's own header says all of this on every page.
+            band = getattr(self, "_page_band", None)
+            if band is not None:
+                band.hide()
+            return
         self._refresh_home_btn()
         if self._identity_chip is None:
             return

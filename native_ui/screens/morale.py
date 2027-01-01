@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
+from native_ui.wording import sentence
 from native_ui.skin import QColor
 
 from .base import (BaseScreen, clear_layout, SortItem, make_table,
@@ -471,7 +472,7 @@ class LineControlDialog(QDialog):
 
         tone = str(preview.get("tone", "wary"))
         tone_color = TOKENS["good"] if tone in ("welcomes", "accepts") else TOKENS["danger"]
-        tone_lbl = QLabel(f"Likely response: {tone.upper()}")
+        tone_lbl = QLabel(f"Likely response: {sentence(tone)}")
         tone_lbl.setWordWrap(True)
         style_text(tone_lbl, tone_color, 13, "bold")
         layout.addWidget(tone_lbl)
@@ -814,7 +815,7 @@ class MoraleScreen(BaseScreen):
         layout = QVBoxLayout(inner)
         layout.setSpacing(12)
 
-        self._headline = QLabel("DRESSING ROOM")
+        self._headline = QLabel("Dressing room")
         self._headline.setObjectName("section-header")
         layout.addWidget(self._headline)
 
@@ -851,7 +852,7 @@ class MoraleScreen(BaseScreen):
         watch_frame = QFrame()
         watch_frame.setObjectName("tile")
         watch_layout = QVBoxLayout(watch_frame)
-        watch_title = QLabel("WATCH LIST")
+        watch_title = QLabel("Watch list")
         watch_title.setObjectName("section-subheader")
         watch_layout.addWidget(watch_title)
         self._watch_body = QLabel("")
@@ -865,7 +866,7 @@ class MoraleScreen(BaseScreen):
         receipts_frame = QFrame()
         receipts_frame.setObjectName("tile")
         receipts_layout = QVBoxLayout(receipts_frame)
-        receipts_title = QLabel("RECENT ROOM DECISIONS")
+        receipts_title = QLabel("Recent room decisions")
         receipts_title.setObjectName("section-subheader")
         receipts_layout.addWidget(receipts_title)
         receipts_sub = QLabel(
@@ -882,7 +883,7 @@ class MoraleScreen(BaseScreen):
         resp_frame = QFrame()
         resp_frame.setObjectName("tile")
         resp_layout = QVBoxLayout(resp_frame)
-        resp_title = QLabel("PLAYER RESPONSE TO COACH")
+        resp_title = QLabel("Player response to coach")
         resp_title.setObjectName("section-subheader")
         resp_layout.addWidget(resp_title)
         self._response_table = make_table(
@@ -906,7 +907,7 @@ class MoraleScreen(BaseScreen):
         feed_frame = QFrame()
         feed_frame.setObjectName("tile")
         feed_layout = QVBoxLayout(feed_frame)
-        feed_title = QLabel("DYNAMICS FEED")
+        feed_title = QLabel("Dynamics feed")
         feed_title.setObjectName("section-subheader")
         feed_layout.addWidget(feed_title)
         self._feed_body = QLabel("")
@@ -918,7 +919,7 @@ class MoraleScreen(BaseScreen):
         hier_frame = QFrame()
         hier_frame.setObjectName("tile")
         hier_layout = QVBoxLayout(hier_frame)
-        hier_title = QLabel("HIERARCHY")
+        hier_title = QLabel("Hierarchy")
         hier_title.setObjectName("section-subheader")
         hier_layout.addWidget(hier_title)
         self._hierarchy_body = QLabel("")
@@ -1145,7 +1146,7 @@ class MoraleScreen(BaseScreen):
         inner = QWidget()
         layout = QVBoxLayout(inner)
         layout.setSpacing(8)
-        head = QLabel("INJURIES")
+        head = QLabel("Injuries")
         head.setObjectName("section-subheader")
         layout.addWidget(head)
         self._injuries_summary = QHBoxLayout()
@@ -1287,7 +1288,7 @@ class MoraleScreen(BaseScreen):
         atmo_frame = QFrame()
         atmo_frame.setObjectName("tile")
         atmo_layout = QVBoxLayout(atmo_frame)
-        t = QLabel("ROOM ATMOSPHERE")
+        t = QLabel("Room atmosphere")
         t.setObjectName("section-subheader")
         atmo_layout.addWidget(t)
         self._atmosphere_body = QLabel("")
@@ -1304,7 +1305,7 @@ class MoraleScreen(BaseScreen):
         fl_frame = QFrame()
         fl_frame.setObjectName("tile")
         fl_layout = QVBoxLayout(fl_frame)
-        ft = QLabel("FLOATERS")
+        ft = QLabel("Floaters")
         ft.setObjectName("section-subheader")
         fl_layout.addWidget(ft)
         sub = QLabel("No circle of their own — higher integration risk, lower cascade pull.")
@@ -1432,7 +1433,7 @@ class MoraleScreen(BaseScreen):
         log_frame = QFrame()
         log_frame.setObjectName("tile")
         log_layout = QVBoxLayout(log_frame)
-        lt = QLabel("ROOM LOG")
+        lt = QLabel("Room log")
         lt.setObjectName("section-subheader")
         log_layout.addWidget(lt)
         sub = QLabel("Every arrival, departure, talk, and press moment — and how the room absorbed it.")
@@ -1448,7 +1449,7 @@ class MoraleScreen(BaseScreen):
         arr_frame = QFrame()
         arr_frame.setObjectName("tile")
         arr_layout = QVBoxLayout(arr_frame)
-        at = QLabel("RECENT ARRIVALS")
+        at = QLabel("Recent arrivals")
         at.setObjectName("section-subheader")
         arr_layout.addWidget(at)
         sub2 = QLabel("How settled each new face is. Integration grows with games played and having a circle.")
@@ -1537,7 +1538,7 @@ class MoraleScreen(BaseScreen):
         layout = QVBoxLayout(inner)
         layout.setSpacing(10)
 
-        t = QLabel("TEAM TALK")
+        t = QLabel("Team talk")
         t.setObjectName("section-subheader")
         layout.addWidget(t)
         sub = QLabel(
@@ -1555,7 +1556,7 @@ class MoraleScreen(BaseScreen):
         for title, attr, options in (
                 ("Situation", "_talk_situation",
                  [("pregame", "Pregame"), ("intermission", "Intermission")]),):
-            h = QLabel(title.upper())
+            h = QLabel(sentence(title))
             h.setObjectName("section-subheader")
             layout.addWidget(h)
             pills = _PillGroup(options, default=options[0][0])
@@ -1569,7 +1570,7 @@ class MoraleScreen(BaseScreen):
         self._talk_score_label = QLabel("")
         self._talk_score_label.setObjectName("tile")
 
-        h = QLabel("SPEAKER")
+        h = QLabel("Speaker")
         h.setObjectName("section-subheader")
         layout.addWidget(h)
         self._talk_speaker = _PillGroup(
@@ -1578,7 +1579,7 @@ class MoraleScreen(BaseScreen):
         self._talk_speaker.connect(self._update_talk_preview)
         layout.addWidget(self._talk_speaker)
 
-        h = QLabel("CONTEXT (FROM GAME STATE)")
+        h = QLabel("Context (from game state)")
         h.setObjectName("section-subheader")
         layout.addWidget(h)
         layout.addWidget(QLabel(
@@ -1595,7 +1596,7 @@ class MoraleScreen(BaseScreen):
         layout.addLayout(ctx_row)
         layout.addWidget(self._talk_score_label)
 
-        h = QLabel("TONE")
+        h = QLabel("Tone")
         h.setObjectName("section-subheader")
         layout.addWidget(h)
         self._talk_tones = _PillGroup(
@@ -1981,7 +1982,7 @@ class MoraleScreen(BaseScreen):
         blood_frame = QFrame()
         blood_frame.setObjectName("tile")
         blood_layout = QVBoxLayout(blood_frame)
-        bt = QLabel("BAD BLOOD ON RECORD")
+        bt = QLabel("Bad blood on record")
         bt.setObjectName("section-subheader")
         blood_layout.addWidget(bt)
         self._rivalries_body = QLabel("")
@@ -1993,7 +1994,7 @@ class MoraleScreen(BaseScreen):
         decl_frame = QFrame()
         decl_frame.setObjectName("tile")
         decl_layout = QVBoxLayout(decl_frame)
-        dt = QLabel("DECLARE A RIVAL")
+        dt = QLabel("Declare a rival")
         dt.setObjectName("section-subheader")
         decl_layout.addWidget(dt)
         dsub = QLabel(
@@ -2003,7 +2004,7 @@ class MoraleScreen(BaseScreen):
         dsub.setWordWrap(True)
         decl_layout.addWidget(dsub)
 
-        dh = QLabel("TEAM RIVAL")
+        dh = QLabel("Team rival")
         dh.setObjectName("section-subheader")
         decl_layout.addWidget(dh)
         team_row = QHBoxLayout()
@@ -2018,7 +2019,7 @@ class MoraleScreen(BaseScreen):
         team_row.addStretch()
         decl_layout.addLayout(team_row)
 
-        ch = QLabel("PERSONAL BEEF")
+        ch = QLabel("Personal beef")
         ch.setObjectName("section-subheader")
         decl_layout.addWidget(ch)
         csub = QLabel("A personal feud with an opposing head coach — declared through their team.")
@@ -2037,7 +2038,7 @@ class MoraleScreen(BaseScreen):
         coach_row.addStretch()
         decl_layout.addLayout(coach_row)
 
-        decl_layout.addWidget(QLabel("DECLARED RIVALRIES"))
+        decl_layout.addWidget(QLabel("Declared rivalries"))
         self._declared_body = QLabel("")
         self._declared_body.setWordWrap(True)
         decl_layout.addWidget(self._declared_body)
@@ -2267,7 +2268,7 @@ class MoraleScreen(BaseScreen):
         cur_frame = QFrame()
         cur_frame.setObjectName("tile")
         cur_layout = QVBoxLayout(cur_frame)
-        ct = QLabel("BEHIND THE BENCH")
+        ct = QLabel("Behind the bench")
         ct.setObjectName("section-subheader")
         cur_layout.addWidget(ct)
         self._carousel_current = QLabel("")
@@ -2289,7 +2290,7 @@ class MoraleScreen(BaseScreen):
         list_frame = QFrame()
         list_frame.setObjectName("tile")
         list_layout = QVBoxLayout(list_frame)
-        lt = QLabel("THE CAROUSEL")
+        lt = QLabel("The carousel")
         lt.setObjectName("section-subheader")
         list_layout.addWidget(lt)
         lsub = QLabel(

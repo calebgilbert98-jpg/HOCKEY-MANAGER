@@ -1221,7 +1221,7 @@ class NewsScreen(BaseScreen):
                   f"{n['heat']:.0f}") for n in narratives[:8]],
                 team_accent(self.game)))
         if narratives:
-            h = QLabel("ONGOING STORYLINES")
+            h = QLabel("Ongoing storylines")
             h.setObjectName("section-header")
             layout.addWidget(h)
             for n in narratives:
@@ -1257,7 +1257,7 @@ class NewsScreen(BaseScreen):
                 cl.addWidget(AttributeBar("Heat", int(heat)))
                 layout.addWidget(card)
         if beefs:
-            h = QLabel("COACH VS. MEDIA BEEFS")
+            h = QLabel("Coach vs. media beefs")
             h.setObjectName("section-header")
             layout.addWidget(h)
             for b in beefs:

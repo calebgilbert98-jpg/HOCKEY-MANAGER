@@ -396,8 +396,8 @@ def test_compare_no_void_at_1600x1000_two_and_three_players():
         assert scr._scorecard.height() >= 230
         texts = " ".join(lab.text() for lab in
                          scr._scorecard.findChildren(QLabel))
-        for needle in ("BIGGEST ATTRIBUTE GAPS",
-                       "CONTRACT COMPARISON", "CATEGORY SCORECARD",
+        for needle in ("Biggest attribute gaps",
+                       "Contract comparison", "Category scorecard",
                        *(p.full_name for p in roster[:n])):
             assert needle in texts, (n, needle)
         assert scr._scorecard.findChildren(_DiffBars)

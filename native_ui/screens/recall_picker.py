@@ -310,7 +310,7 @@ class RecallPickerScreen(BaseScreen):
         if sk_need <= 0 and go_need <= 0:
             self._healthy = True
             self._cand_group.setVisible(False)
-            self._banner.setText("LINEUP HEALTHY")
+            self._banner.setText("Lineup healthy")
             self._sub.setText(
                 "The club can dress a full 18+2 lineup. "
                 "No recalls needed right now.")

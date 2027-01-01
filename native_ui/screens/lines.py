@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QLinearGradient, QPainter, QPen
+from native_ui.wording import sentence
 from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, left_click
@@ -594,7 +595,7 @@ class LineSlot(QFrame):
                                     f"Age {age}") if b]
             self._sub.setText(" · ".join(sub_bits))
             _arch = archetype_label(player)
-            self._arch.setText(f"◆ {_arch.upper()}")
+            self._arch.setText(f"◆ {sentence(_arch)}")
             self._arch.setToolTip(f"Archetype: {_arch} — how he plays")
             style_text(self._arch, "gold", 13, 900,
                        extra=f"background:{TOKENS['panel_alt']};"
@@ -690,7 +691,7 @@ class LineEditorTab(QWidget):
         head_lay = QHBoxLayout(self._header)
         head_lay.setContentsMargins(14, 7, 14, 7)
         head_lay.setSpacing(10)
-        self._header_title = QLabel(unit_title(tab_id).upper())
+        self._header_title = QLabel(sentence(unit_title(tab_id)))
         head_lay.addWidget(self._header_title)
         self._header_team = QLabel("")
         head_lay.addWidget(self._header_team)
@@ -732,7 +733,7 @@ class LineEditorTab(QWidget):
         nav_lay = QVBoxLayout(nav)
         nav_lay.setContentsMargins(8, 8, 8, 8)
         nav_lay.setSpacing(4)
-        nav_title = QLabel("UNITS")
+        nav_title = QLabel("Units")
         nav_title.setObjectName("tile-title")
         nav_lay.addWidget(nav_title)
         self._nav_btns = {}
@@ -990,7 +991,7 @@ class LineEditorTab(QWidget):
                         f"{lab} <b>{getattr(p, 'full_name', '?')}</b> "
                         f"{int(round(_player_overall(p)))} OVR · "
                         f"{'TOI' if actual else 'Proj. TOI'} {toi}")
-            head = QLabel("GOALIES — UNIT READ · " + " · ".join(bits))
+            head = QLabel("Goalies — unit read · " + " · ".join(bits))
             head.setWordWrap(True)
             style_text(head, "text", 13)
             self._summary_lay.addWidget(head)
@@ -1013,7 +1014,7 @@ class LineEditorTab(QWidget):
             hurt = sum(1 for s in self._slots.values()
                        if s.player is not None and injury_label(s.player))
             head = QLabel(
-                f"{unit_title(self.tab_id).upper()} — UNIT READ · "
+                f"{sentence(unit_title(self.tab_id))} — UNIT READ · "
                 f"Unit OVR <b>{avg}</b> · {chem} · "
                 f"{'TOI' if toi_bits and gp_played(unit) else 'Proj. TOI'} "
                 f"{' / '.join(toi_bits)}"
@@ -1030,7 +1031,7 @@ class LineEditorTab(QWidget):
             self._summary_lay.addWidget(why_lbl)
         else:
             head = QLabel(
-                f"{unit_title(self.tab_id).upper()} — UNIT READ · "
+                f"{sentence(unit_title(self.tab_id))} — UNIT READ · "
                 "Chemistry — · no players dressed in this unit yet; "
                 "click a nameplate or use Auto Best.")
             head.setWordWrap(True)
@@ -1049,7 +1050,7 @@ class LineEditorTab(QWidget):
 
         # Not-dressed rail: every scratch in this situation, best
         # first, INJ marker included; click opens his profile.
-        stitle = QLabel("NOT DRESSED IN THIS SITUATION")
+        stitle = QLabel("Not dressed in this situation")
         stitle.setObjectName("tile-title")
         stitle.setWordWrap(True)
         self._scratch_lay.addWidget(stitle)
@@ -2061,15 +2062,15 @@ class LinesScreen(BaseScreen):
                 warn.setWordWrap(True)
                 style_text(warn, "danger_light", 13, 700)
                 lay.addWidget(warn)
-            _section("EVEN STRENGTH")
+            _section("Even strength")
             for i in range(1, 5):
                 _unit_row(f"Line {i}", [f"LW{i}", f"C{i}", f"RW{i}"])
-            _section("DEFENSE PAIRINGS & GOALIES")
+            _section("Defense pairings & goalies")
             for n in range(1, 4):
                 _unit_row(f"Pair {n}",
                           [f"D{(n - 1) * 2 + 1}", f"D{(n - 1) * 2 + 2}"])
             _unit_row("Goalies", ["G1", "G2"], chem_sids=[])
-            _section("SPECIAL TEAMS")
+            _section("Special teams")
             for unit, sids, sit in [
                 ("Power Play 1", ["PP1_LW", "PP1_C", "PP1_RW", "PP1_D1", "PP1_D2"], "pp"),
                 ("Power Play 2", ["PP2_LW", "PP2_C", "PP2_RW", "PP2_D1", "PP2_D2"], "pp"),
@@ -2091,7 +2092,7 @@ class LinesScreen(BaseScreen):
             notes_frame = QFrame(); notes_frame.setObjectName("tile")
             nl = QVBoxLayout(notes_frame)
             nl.setContentsMargins(9, 6, 9, 6)
-            nt = QLabel("CHEMISTRY NOTES"); nt.setObjectName("tile-title")
+            nt = QLabel("Chemistry notes"); nt.setObjectName("tile-title")
             nl.addWidget(nt)
             if not chem_notes:
                 _none = QLabel("No chemistry flags — every unit is "
@@ -2110,7 +2111,7 @@ class LinesScreen(BaseScreen):
             scr_frame = QFrame(); scr_frame.setObjectName("tile")
             sl = QVBoxLayout(scr_frame)
             sl.setContentsMargins(9, 6, 9, 6)
-            st = QLabel("NOT DRESSED (EVEN STRENGTH)")
+            st = QLabel("Not dressed (even strength)")
             st.setObjectName("tile-title")
             sl.addWidget(st)
             if scratches:

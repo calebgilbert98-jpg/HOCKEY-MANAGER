@@ -168,7 +168,7 @@ class ContractNegotiationScreen(BaseScreen):
         picker = QFrame(); picker.setObjectName("panel")
         play = QVBoxLayout(picker)
         play.setContentsMargins(12, 8, 12, 10); play.setSpacing(6)
-        ph = QLabel("PICK A PLAYER TO NEGOTIATE")
+        ph = QLabel("Pick a player to negotiate")
         ph.setObjectName("panel-title"); play.addWidget(ph)
         self._picker_search = QLineEdit()
         self._picker_search.setPlaceholderText("Search players…")

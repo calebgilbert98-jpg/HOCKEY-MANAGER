@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
+from native_ui.wording import sentence
 from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout
@@ -377,7 +378,7 @@ def _tile(parent_layout, title, row=None, col=None, rowspan=1, colspan=1):
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(14, 12, 14, 12)
     lay.setSpacing(2)
-    head = QLabel(title.upper())
+    head = QLabel(sentence(title))
     head.setObjectName("tile-title")
     lay.addWidget(head)
     if row is not None and col is not None:
@@ -477,13 +478,13 @@ class TeamAnalyticsScreen(BaseScreen):
         game = self.game
         team = _user_team(game)
         if team is None:
-            self._team_lbl.setText("NO TEAM LOADED")
+            self._team_lbl.setText("No team loaded")
             for key, page in self._tab_widgets.items():
                 self._clear(page)
                 _sub(page.layout(), "No user team is loaded yet.")
             return
         name = safe_call(lambda: team.team_name, "?", context="team_analytics/get_team_name") or "?"
-        self._team_lbl.setText(str(name).upper())
+        self._team_lbl.setText(sentence(str(name)))
         # Only the tab in front; the others when they are opened.
         self._stale = set(self._tab_widgets)
         self._fill_open_tab()

@@ -53,6 +53,7 @@ Then 373: the multiplayer host handlers, one module per domain.
 Then 376: the player page's tabs and their shared helpers.
 Then 379: the fantasy draft room, the world leagues and their screen.
 Then 382: the looks (native_ui.skin), the Themes page and the ticker.
+Then 386: the sidebar and search, the matchup, line icons, heading words.
 
 Packaging beta25/26 attempted local-only and halted on
 execution-risk (VERSION mismatch + tree mutating under concurrent
@@ -84,7 +85,7 @@ class TestBundleClosure(unittest.TestCase):
             closure, allow,
             f"missing={sorted(closure - allow)[:10]} "
             f"extra={sorted(allow - closure)[:10]}")
-        self.assertEqual(len(closure), 382)  # see header census
+        self.assertEqual(len(closure), 386)  # see header census
 
     def test_quarantined_stay_out_and_excluded(self):
         _mods, closure, importers = _census()

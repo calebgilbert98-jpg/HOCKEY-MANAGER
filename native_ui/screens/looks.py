@@ -187,7 +187,7 @@ class LooksScreen(BaseScreen):
         lower.setSpacing(18)
         left = QVBoxLayout()
         left.setSpacing(6)
-        head = QLabel("MAKE IT YOUR OWN")
+        head = QLabel("Make it your own")
         head.setObjectName("panel-title")
         left.addWidget(head)
         self._chips = {}

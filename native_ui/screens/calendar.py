@@ -134,7 +134,7 @@ class _DayDetailDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        self._title_label = QLabel("DAY DETAILS")
+        self._title_label = QLabel("Day details")
         self._title_label.setObjectName("dialog-title")
         layout.addWidget(self._title_label)
 
@@ -491,7 +491,7 @@ class CalendarScreen(BaseScreen):
         self._title_lbl = QLabel("—")
         self._title_lbl.setAlignment(Qt.AlignCenter)
         style_text(self._title_lbl, None, 24, 800)
-        kicker = QLabel("SEASON")
+        kicker = QLabel("Season")
         kicker.setAlignment(Qt.AlignCenter)
         style_text(kicker, "muted", 12, None, extra="letter-spacing: 2px;")
         titlebox = QVBoxLayout()
@@ -912,12 +912,12 @@ class CalendarScreen(BaseScreen):
         passed = days_left is not None and days_left < 0
         if is_today:
             self._banner.setVisible(True)
-            self._banner_tag.setText("DEADLINE DAY")
+            self._banner_tag.setText("Deadline day")
             self._banner_text.setText(
                 "Deals lock at 3 PM ET today.")
         elif not passed and days_left is not None:
             self._banner.setVisible(True)
-            self._banner_tag.setText("TRADE DEADLINE")
+            self._banner_tag.setText("Trade deadline")
             label = dd.strftime("%B %d, %Y")
             self._banner_text.setText(
                 f"{label} — {days_left} day"

@@ -24,10 +24,17 @@ from PySide6.QtCore import (
     QEvent)
 from PySide6.QtGui import QAction, QFont, QShortcut, QKeySequence
 from native_ui.skin import QColor
+from native_ui import icons
+from native_ui.widgets.shell import (JumpBox, NavPush, NavTool,
+                                     PageTitle, SideBar)
+from native_ui.widgets.matchup import Matchup, Side
+from native_ui.wording import sentence
 
 from .theme import THEME_QSS, theme_qss, TOKENS, style_text
 from native_ui import hub_theme as _hub_theme
 from native_ui import skin
+from native_ui.palette import semantic
+from native_ui.screens.spice import team_disc_icon
 from native_ui.dialogs import modal as _modal
 from native_ui.screens.base import (clear_layout, left_click,
                                     designed_empty_state)
@@ -251,10 +258,12 @@ HUB_WIDGET_GROUPS = {
         ("headlines","Headlines")),
 }
 HUB_DEFAULT_VISIBLE = {
-    "tiles": ("roster","inbox","schedule","stats"),
+    "tiles": (),            # the sidebar does this; add them in Customize
     "strip": ("record","points","streak","cap"),
     "panels": ("next","stand","lead","inbox"),
 }
+# Joins them when the window has room (HubPage._spare_panels).
+HUB_SECOND_ROW = ("form", "inj", "prosp", "mile")
 # Phase 2 panel catalogue: key -> (Customize category, header,
 # click screen, description).  Builders live in hub_widgets_data.
 HUB_EXTRA_PANELS = {
@@ -306,12 +315,26 @@ def _hub_rgba(hexstr, alpha):
                                   n & 255, alpha)
 
 
+# Portraits and club marks beside the rows of a Home widget.
+_ROW_ICON = 24
+
+
 class _NoteLabel(QLabel):
     """Takes no room while it has nothing to say."""
 
     def setText(self, text):
         super().setText(text)
         self.setVisible(bool(text))
+
+
+class _Heading(QLabel):
+    """A heading in ordinary letters, however the caller typed it."""
+
+    def __init__(self, text=""):
+        super().__init__(sentence(text))
+
+    def setText(self, text):
+        super().setText(sentence(text))
 
 
 class _HubElideLabel(QLabel):
@@ -495,6 +518,8 @@ class TopBar(QWidget):
         # Defaults are the pre-career truth, so a freshly built
         # topbar never flashes career chrome before gating runs.
         self._has_career = False
+        self.sidebar = None     # set by attach()
+        self._page = None
         self._on_main_menu = True
         self._loading = False
 
@@ -545,7 +570,7 @@ class TopBar(QWidget):
         # not exist and duplicated the main menu it landed on.
         # With a career it is reachable from every screen incl.
         # the main menu. Visibility: _apply_chrome_visibility.
-        self.home_btn = QPushButton("HOME")
+        self.home_btn = NavPush("HOME")
         self.home_btn.setObjectName("nav-btn")
         self.home_btn.setCheckable(True)
         self.home_btn.setToolTip("Home (career hub)")
@@ -578,7 +603,7 @@ class TopBar(QWidget):
         self._nav_buttons = {}
         for name in ["CLUB", "FRONT OFFICE", "LEAGUE", "TRANSACTIONS",
                      "FINANCES", "SYSTEMS"]:
-            btn = QToolButton()
+            btn = NavTool()
             btn.setText(name)
             btn.setObjectName("nav-btn")
             btn.setCheckable(True)
@@ -596,6 +621,7 @@ class TopBar(QWidget):
             self._nav_buttons[name] = btn
 
         layout.addStretch()
+        self._end = layout.count()
 
         # Audit2 #7: degraded-counter consumer.  safe_call counted
         # swallowed UI failures but nothing rendered the count, so a
@@ -625,7 +651,7 @@ class TopBar(QWidget):
         self.refresh_degraded()
 
         # Inbox + Save
-        self.inbox_btn = QPushButton("INBOX")
+        self.inbox_btn = NavPush("INBOX")
         self.inbox_btn.setObjectName("nav-btn")
         self.inbox_btn.setCheckable(True)
         self.inbox_btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
@@ -633,7 +659,7 @@ class TopBar(QWidget):
         self.inbox_btn.clicked.connect(self._main.show_inbox)
         layout.addWidget(self.inbox_btn)
 
-        self.save_btn = QPushButton("SAVE")
+        self.save_btn = NavPush("SAVE")
         self.save_btn.setObjectName("nav-btn")
         self.save_btn.setCheckable(True)
         self.save_btn.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
@@ -643,7 +669,7 @@ class TopBar(QWidget):
 
         # GAME menu: setup/load/settings/multiplayer/shortcuts live
         # here (formerly a second menu row + two more topbar buttons).
-        self.game_btn = QToolButton()
+        self.game_btn = NavTool()
         self.game_btn.setText("GAME")
         self.game_btn.setObjectName("nav-btn")
         self.game_btn.setPopupMode(QToolButton.InstantPopup)
@@ -657,6 +683,8 @@ class TopBar(QWidget):
 
         self.shortcuts_btn = QPushButton("?")
         self.shortcuts_btn.setObjectName("nav-btn")
+        # "?" opens it too; it must not be where a page's focus starts.
+        self.shortcuts_btn.setFocusPolicy(Qt.NoFocus)
         self.shortcuts_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         self.shortcuts_btn.setCursor(Qt.PointingHandCursor)
         self.shortcuts_btn.setToolTip("Keyboard shortcuts (?)")
@@ -666,6 +694,78 @@ class TopBar(QWidget):
         layout.addWidget(self.shortcuts_btn)
         self._apply_nav_labels(self.width())
         self._apply_chrome_visibility()
+
+    def attach(self, sidebar):
+        """The sidebar has taken the navigation buttons. What is left is
+        the page's own header: where you are, search, the day, Continue."""
+        self.sidebar = sidebar
+        layout = self.layout()
+        for btn, name in ((self.back_btn, "back"), (self.fwd_btn, "forward"),
+                          (self.shortcuts_btn, "help")):
+            btn.setText("")
+            btn.setFixedWidth(32)
+            btn._glyph = name
+        self.page_title = PageTitle()
+        self.jump = JumpBox(self._main)
+        self.jump.setFixedWidth(300)
+        self.day_label = QLabel("")
+        self.day_label.setObjectName("day-label")
+        self.continue_btn = QPushButton("Continue")
+        self.continue_btn.setObjectName("go-btn")
+        self.continue_btn.setToolTip("Play on to the next day (Space)")
+        self.continue_btn.setCursor(Qt.PointingHandCursor)
+        self.continue_btn.clicked.connect(
+            lambda _c=False: self._main.on_continue())
+        at = layout.indexOf(self.fwd_btn) + 1
+        layout.insertSpacing(at, 8)
+        layout.insertWidget(at + 1, self.page_title)
+        end = layout.indexOf(self.degraded_badge)
+        layout.insertWidget(end, self.jump)
+        layout.insertSpacing(end + 1, 10)
+        layout.insertWidget(layout.indexOf(self.shortcuts_btn),
+                            self.day_label)
+        layout.addWidget(self.continue_btn)
+        self._dress_header()
+        self._apply_chrome_visibility()
+
+    def _dress_header(self):
+        """Glyphs and colours that come from the look being drawn."""
+        if self.sidebar is None:
+            return
+        for btn in (self.back_btn, self.fwd_btn, self.shortcuts_btn):
+            btn.setIcon(icons.icon(btn._glyph, skin.QColor(TOKENS["muted"])))
+        self.continue_btn.setIcon(
+            icons.icon("play", skin.plain("#ffffff"), 14))
+
+    def refresh_context(self):
+        """Record and date, always current, on every page."""
+        if self.sidebar is None:
+            return
+        game = getattr(self._main, "game", None)
+        gm = getattr(game, "game_manager", None) or game
+        team = getattr(gm, "user_team", None) or getattr(
+            game, "user_team", None)
+        day = getattr(gm, "current_date", None) or getattr(
+            game, "current_date", None)
+        bits = []
+        if team is not None:
+            bits.append("%s-%s-%s" % tuple(
+                getattr(team, k, 0) or 0
+                for k in ("wins", "losses", "ot_losses")))
+        if hasattr(day, "strftime"):
+            bits.append(day.strftime("%a %b ") + "%d, %d" % (day.day,
+                                                             day.year))
+        self.day_label.setText("   ".join(bits))
+
+    def set_page(self, name, title):
+        """The page on screen. The main menu and the new-career wizard
+        fill the window; Home has the day and Continue on the page."""
+        self._page = name
+        if self.sidebar is None:
+            return
+        self.page_title.setText(title)
+        self._apply_chrome_visibility()
+        self.refresh_context()
 
     def set_team_accent(self, accent):
         """Top-bar team accent: bottom rule, sub-brand, checked-nav
@@ -677,7 +777,7 @@ class TopBar(QWidget):
         with skin.app_look():
             self.setStyleSheet(
                 "QWidget#topbar { background-color: %s;"
-                " border-bottom: 3px solid %s; }"
+                " border-bottom: 1px solid %s; }"
                 "QLabel#brand-sub { color: %s; }"
                 "QPushButton#nav-btn:checked { color: #ffffff;"
                 " background-color: %s;"
@@ -697,7 +797,9 @@ class TopBar(QWidget):
                 "QToolButton#nav-btn::menu-button { border: none;"
                 " border-left: 1px solid rgba(255,255,255,0.16);"
                 " width: 26px; }"
-                % (HUB_SURFACE["panel"], accent, accent,
+                % (HUB_SURFACE["panel"],
+                   TOKENS["border"] if self.sidebar is not None else accent,
+                   accent,
                    HUB_SURFACE["head"], accent,
                    HUB_SURFACE["head"], HUB_SURFACE["head"], accent))
 
@@ -778,6 +880,20 @@ class TopBar(QWidget):
         # exist. It was omitted here, so it showed pre-career.
         self.home_btn.setVisible(
             bool(self._has_career and not self._loading))
+        if self.sidebar is None:
+            return
+        whole = self._page in ("main_menu", "setup")
+        side = show and not whole
+        # A tool bar shows its widget itself: hide the bar, not the widget.
+        holder = getattr(self.sidebar, "holder", None)
+        if holder is not None:
+            holder.setVisible(side)
+        self._brand.setVisible(not side)
+        self._brand_sub.setVisible(not side)
+        for part in (self.jump, self.day_label, self.back_btn, self.fwd_btn):
+            part.setVisible(side)
+        self.page_title.setVisible(not whole and not self._loading)
+        self.continue_btn.setVisible(side and self._page != "hub")
 
     def set_main_menu_mode(self, on_main_menu):
         """Main menu only: SAVE/GAME/INBOX duplicate the menu's own
@@ -801,6 +917,7 @@ class TopBar(QWidget):
         exist yet). Brand + ? stay -- they are how a career
         starts / help is reached."""
         self._has_career = bool(has_career)
+        self.refresh_context()
         reason = "Start or load a career first (Game > Setup Wizard)."
         for btn in list(self._nav_buttons.values()) + [self.inbox_btn]:
             btn.setEnabled(bool(has_career))
@@ -821,6 +938,12 @@ class TopBar(QWidget):
         # Lane C: brand clipped ("PUCK DYNAS") at 1280 with back/fwd added;
         # drop the sub-brand and tighten spacing on narrow windows.
         w = event.size().width()
+        if self.sidebar is not None:
+            self.sidebar.fit(w)
+            self.jump.setFixedWidth(200 if w < 1280 else 300)
+            self.layout().setContentsMargins(14, 7, 14, 7)
+            super().resizeEvent(event)
+            return
         narrow = w < 1450
         compact = w < 1280
         try:
@@ -959,7 +1082,7 @@ class HubPage(QWidget):
         self._refreshing = False
 
         self._outer = QVBoxLayout(self)
-        self._outer.setContentsMargins(14, 2, 14, 0)
+        self._outer.setContentsMargins(16, 10, 16, 0)
         self._outer.setSpacing(0)
         self._has_career = False
 
@@ -1018,7 +1141,12 @@ class HubPage(QWidget):
     def _build_header(self):
         """Build the franchise header (team name, pills, record)."""
         # ---- franchise header ----
-        fhead = QHBoxLayout()
+        # The window's header says all this; only a hub shown without one
+        # (the pre-career page, tests) draws it here.
+        self._head_box = QWidget()
+        self._head_box.setStyleSheet("background: transparent;")
+        fhead = QHBoxLayout(self._head_box)
+        fhead.setContentsMargins(0, 0, 0, 0)
         fhead.setSpacing(16)
         left = QVBoxLayout()
         left.setSpacing(2)
@@ -1045,11 +1173,14 @@ class HubPage(QWidget):
         self.record_label.setObjectName("hub-record")
         self.record_label.setAlignment(Qt.AlignRight | Qt.AlignBottom)
         fhead.addWidget(self.record_label)
-        self._outer.addLayout(fhead)
+        self._outer.addWidget(self._head_box)
 
         # thin rule
         rule = QFrame()
         self._hub_rule = rule
+        if getattr(self._main, "sidebar", None) is not None:
+            self._head_box.hide()
+            rule.hide()
         rule.setObjectName("hub-rule")
         rule.setFixedHeight(1)
         self._outer.addWidget(rule)
@@ -1067,36 +1198,60 @@ class HubPage(QWidget):
         self.hero.mousePressEvent = left_click(
             lambda: (self._main.on_continue() if self._has_career
                      else self._main.show_screen("setup")))
+        # Left: what is next and whether anything is in the way.
+        # Right: the button that plays it.
         hero_l = QVBoxLayout(self.hero)
-        hero_l.setContentsMargins(18, 4, 18, 4)
-        hero_l.setSpacing(3)
+        hero_l.setContentsMargins(20, 12, 16, 12)
+        hero_l.setSpacing(6)
         hero_top = QHBoxLayout()
-        hero_top.setSpacing(14)
+        hero_top.setSpacing(12)
+        hero_mid = QVBoxLayout()
+        hero_mid.setSpacing(3)
+        self.hero_next = QLabel("Next: \u2014")
+        self.hero_next.setObjectName("hub-hero-next")
+        self.hero_next.setWordWrap(True)
+        self.hero_next.setMinimumWidth(0)
+        hero_mid.addWidget(self.hero_next)
+        # With a game ahead the two clubs say it better than the line.
+        self.matchup = Matchup()
+        hero_mid.addWidget(self.matchup)
+        state = QHBoxLayout()
+        state.setSpacing(12)
         self.ready_pill = QLabel("\u25cf Ready to play")
         self.ready_pill.setObjectName("hub-ready-pill")
         self.ready_pill.setWordWrap(False)
         self.ready_pill.setMaximumWidth(460)
-        hero_title = QLabel("CONTINUE SEASON")
+        state.addWidget(self.ready_pill)
+        # auto-advance status note (mirrors web th-auto-note)
+        self.auto_note = _NoteLabel("")
+        self.auto_note.setAttribute(
+            Qt.WA_TransparentForMouseEvents, True)
+        self.auto_note.setObjectName("hub-auto-note")
+        state.addWidget(self.auto_note)
+        state.addStretch()
+        hero_mid.addLayout(state)
+        hero_top.addLayout(hero_mid, 1)
+        hero_top.addSpacing(14)
+        self.auto_btn = QPushButton("Auto-advance")
+        self.auto_btn.setObjectName("hub-auto-btn")
+        self.auto_btn.setCursor(Qt.PointingHandCursor)
+        self.auto_btn.clicked.connect(self._on_auto_advance)
+        hero_top.addWidget(self.auto_btn)
+        self.hero_go = QFrame()
+        self.hero_go.setObjectName("hub-hero-go")
+        self.hero_go.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        go = QHBoxLayout(self.hero_go)
+        go.setContentsMargins(18, 9, 14, 9)
+        go.setSpacing(10)
+        hero_title = _Heading("CONTINUE SEASON")
         hero_title.setObjectName("hub-hero-title")
         self.hero_title = hero_title
-        hero_top.addWidget(hero_title)
-        # arrow circle + next game
+        go.addWidget(hero_title)
         self.hero_arrow = QLabel("\u2192")
         self.hero_arrow.setObjectName("hub-hero-arrow")
         self.hero_arrow.setAlignment(Qt.AlignCenter)
-        hero_top.addWidget(self.hero_arrow)
-        # The note sits under the pill it explains, not on a line of
-        # its own: Home didn't fit a 720-pixel window.
-        hero_mid = QVBoxLayout()
-        hero_mid.setSpacing(1)
-        hero_mid.addStretch()
-        hero_mid.addWidget(self.ready_pill, 0, Qt.AlignLeft)
-        hero_top.addLayout(hero_mid)
-        self.hero_next = QLabel("Next: \u2014")
-        self.hero_next.setObjectName("hub-hero-next")
-        self.hero_next.setWordWrap(True)
-        self.hero_next.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.hero_next.setMinimumWidth(0)
+        go.addWidget(self.hero_arrow)
+        hero_top.addWidget(self.hero_go, 0, Qt.AlignVCenter)
         # Child labels ate the hero click (only bare frame area
         # continued); make every hero label click-transparent.
         for _lab in (self.ready_pill, hero_title, self.hero_arrow,
@@ -1121,24 +1276,11 @@ class HubPage(QWidget):
         self.load_btn.clicked.connect(
             lambda _c=False: self._main.show_screen("save"))
         hero_foot.addWidget(self.load_btn)
-        self.auto_btn = QPushButton("\u25b6 Auto-advance")
-        self.auto_btn.setObjectName("hub-auto-btn")
-        self.auto_btn.setCursor(Qt.PointingHandCursor)
-        self.auto_btn.clicked.connect(self._on_auto_advance)
-        hero_top.addWidget(self.auto_btn)
-        # auto-advance status note (mirrors web th-auto-note)
-        self.auto_note = _NoteLabel("")
-        self.auto_note.setAttribute(
-            Qt.WA_TransparentForMouseEvents, True)
-        self.auto_note.setObjectName("hub-auto-note")
-        hero_mid.addWidget(self.auto_note)
-        hero_mid.addStretch()
         hero_foot.addStretch()
-        hero_top.addWidget(self.hero_next, 1)
         hero_l.addLayout(hero_top)
         hero_l.addLayout(hero_foot)
         self._outer.addWidget(self.hero)
-        self._outer.addSpacing(3)
+        self._outer.addSpacing(8)
 
 
     def _build_first_tasks(self):
@@ -1154,7 +1296,7 @@ class HubPage(QWidget):
         lay = QVBoxLayout(self.first_tasks)
         lay.setContentsMargins(16, 4, 16, 4)
         lay.setSpacing(2)
-        self.first_tasks_head = QLabel("FIRST TASKS — START HERE")
+        self.first_tasks_head = _Heading("FIRST TASKS — START HERE")
         self.first_tasks_head.setObjectName("hub-first-tasks-head")
         lay.addWidget(self.first_tasks_head)
         self._first_tasks_rows = QVBoxLayout()
@@ -1235,7 +1377,7 @@ class HubPage(QWidget):
         # ---- stat strip (8 blocks) ----
         strip = QHBoxLayout()
         self._strip_layout = strip
-        strip.setSpacing(6)
+        strip.setSpacing(10)
         self._strip = {}
         strip_defs = [
             ("record", "RECORD"), ("points", "POINTS"),
@@ -1256,9 +1398,9 @@ class HubPage(QWidget):
         """Build the panels grid."""
         # ---- panels grid (4 columns, matching HTML .th-panels) ----
         panels = QGridLayout()
-        panels.setSpacing(6)
+        panels.setSpacing(10)
         self._panels_grid = panels
-        self.panel_next = self._make_panel("NEXT GAME", click_screen="schedule", key="next")
+        self.panel_next = self._make_panel("NEXT GAMES", click_screen="schedule", key="next")
         self.panel_next.setMinimumHeight(116)
         # No AlignTop here: aligned widgets overflow their grid cell
         # when taller than the row (Atlantic panel overlapped the
@@ -1329,7 +1471,7 @@ class HubPage(QWidget):
         tick_wrap = QHBoxLayout()
         tick_wrap.setSpacing(0)
         tick_wrap.setContentsMargins(0, 0, 0, 0)
-        tick_label = QLabel("PUCK DYNASTY WIRE")
+        tick_label = QLabel("Scores")
         self._ticker_label = tick_label
         tick_label.setObjectName("hub-ticker-label")
         tick_wrap.addWidget(tick_label)
@@ -1349,16 +1491,8 @@ class HubPage(QWidget):
         foot = QHBoxLayout()
         foot.setContentsMargins(0, 2, 0, 2)
         foot.setSpacing(18)
-        hint1 = QLabel("<b>Click</b> a tile to open")
-        hint1.setObjectName("hub-hint")
-        hint1.setTextFormat(Qt.RichText)
-        foot.addWidget(hint1)
-        hint2 = QLabel("<b>Esc</b> back to hub")
-        hint2.setObjectName("hub-hint")
-        hint2.setTextFormat(Qt.RichText)
-        foot.addWidget(hint2)
         foot.addStretch()
-        self.edit_layout_btn = QPushButton("\u2725 Edit Layout")
+        self.edit_layout_btn = QPushButton("Edit Layout")
         self.edit_layout_btn.setObjectName("hub-exit-btn")
         self.edit_layout_btn.setCheckable(True)
         self.edit_layout_btn.setToolTip(
@@ -1366,14 +1500,14 @@ class HubPage(QWidget):
         self.edit_layout_btn.setCursor(Qt.PointingHandCursor)
         self.edit_layout_btn.toggled.connect(self._set_hub_edit)
         foot.addWidget(self.edit_layout_btn)
-        self.customize_btn = QPushButton("\u2699 Customize Home Screen")
+        self.customize_btn = QPushButton("Customize Home Screen")
         self.customize_btn.setObjectName("hub-exit-btn")
         self.customize_btn.setToolTip(
             "Choose which widgets appear on your home screen")
         self.customize_btn.setCursor(Qt.PointingHandCursor)
         self.customize_btn.clicked.connect(self._open_customize_menu)
         foot.addWidget(self.customize_btn)
-        self.exit_btn = QPushButton("\u23fb Exit")
+        self.exit_btn = QPushButton("Exit")
         self.exit_btn.setObjectName("hub-exit-btn")
         self.exit_btn.setToolTip("Save and quit Puck Dynasty")
         self.exit_btn.setCursor(Qt.PointingHandCursor)
@@ -1595,15 +1729,14 @@ class HubPage(QWidget):
         if self._follows_app():
             if getattr(cell, "_lab", None) is not None:
                 cell._lab.setStyleSheet(
-                    "font-size: 11px; font-weight: 700; color: %s;"
+                    "font-size: 12px; color: %s;"
                     " background: transparent;"
                     % (skin.drawn(ov["header"]) if ov.get("header")
                        else TOKENS["muted"]))
             cell.setStyleSheet(
-                "#hub-strip-cell { background: %s; border: 1px solid %s;"
-                " border-radius: 6px; padding: 4px 10px; }"
-                % (self._painted(ov.get("body"), TOKENS["panel"], 0.3),
-                   TOKENS["border"]))
+                "#hub-strip-cell { background: %s; border: none;"
+                " border-radius: 10px; padding: 4px 10px; }"
+                % self._painted(ov.get("body"), TOKENS["panel"], 0.3))
             return
         if getattr(cell, "_lab", None) is not None:
             lab_fg = ov.get("header") or hue
@@ -1632,13 +1765,11 @@ class HubPage(QWidget):
         if self._follows_app():
             bar = ov.get("header")
             panel._head.setStyleSheet(
-                "font-size: 12px; font-weight: 800; letter-spacing: 1px;"
-                " color: %s; background: %s; padding: 6px 12px;"
-                " border-bottom: 1px solid %s;"
+                "font-size: 14px; font-weight: 800;"
+                " color: %s; background: %s; padding: 9px 14px 5px 14px;"
                 % (skin.drawn(_hub_theme.best_text_on(bar)) if bar
-                   else TOKENS["text_soft"],
-                   skin.drawn(bar) if bar else "transparent",
-                   TOKENS["border"]))
+                   else TOKENS["text_strong"],
+                   skin.drawn(bar) if bar else "transparent"))
             return
         head_fg = (_hub_theme.best_text_on(head_hue) if ov.get("header")
                    else roles["header_text"])
@@ -1659,10 +1790,9 @@ class HubPage(QWidget):
         self._style_panel_head(panel, key)
         if self._follows_app():
             panel.setStyleSheet(
-                "#hub-panel { background: %s; border: 1px solid %s;"
-                " border-radius: 6px; }"
-                % (self._painted(ov.get("body"), TOKENS["panel"], 0.2),
-                   TOKENS["border"]))
+                "#hub-panel { background: %s; border: none;"
+                " border-radius: 10px; }"
+                % self._painted(ov.get("body"), TOKENS["panel"], 0.2))
             return
         panel.setStyleSheet(
             "#hub-panel { background: qlineargradient("
@@ -1760,11 +1890,11 @@ class HubPage(QWidget):
             #hub-hint {{ font-size: 12px; color: {_x["muted"]}; }}
             #hub-hint b {{ color: {_x["text"]}; font-weight: 700; }}
             #hub-exit-btn {{
-                background: transparent; border: 1px solid {TOKENS["border_strong"]};
-                border-radius: 6px; padding: 4px 14px;
-                font-size: 12px; font-weight: 600; color: {_x["text"]};
+                background: transparent; border: 1px solid transparent;
+                border-radius: 6px; padding: 4px 10px;
+                font-size: 12px; font-weight: 600; color: {_x["muted"]};
             }}
-            #hub-exit-btn:hover {{ border-color: {TOKENS["danger"]}; color: {_x["text_strong"]}; }}
+            #hub-exit-btn:hover {{ border-color: {TOKENS["border_strong"]}; color: {_x["text_strong"]}; }}
             #hub-loading {{
                 background: rgba(6,10,19,0.82);
                 font-size: 18px; font-weight: 800; letter-spacing: 3px;
@@ -1801,9 +1931,9 @@ class HubPage(QWidget):
                 background: {_x["head_surface"]}; padding: 8px 12px;
             }}
             #hub-ticker-label {{
-                background: {_accent}; color: {_on_accent};
-                font-size: 11px; font-weight: 800; letter-spacing: 2px;
-                padding: 5px 14px;
+                background: transparent; color: {_x["muted"]};
+                font-size: 12px; font-weight: 700;
+                padding: 5px 10px 5px 2px;
             }}
             #hub-ticker {{
                 background: {_r["background"]}; color: {_x["text"]};
@@ -1869,7 +1999,7 @@ class HubPage(QWidget):
         val = QLabel("\u2014")
         val.setObjectName("hub-strip-val")
         val.setAlignment(Qt.AlignCenter)
-        lab = QLabel(label)
+        lab = _Heading(label)
         lab.setObjectName("hub-strip-label")
         lab.setAlignment(Qt.AlignCenter)
         sub = QLabel("")
@@ -1891,7 +2021,7 @@ class HubPage(QWidget):
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        head = QLabel(title)
+        head = _Heading(title)
         head.setObjectName("hub-panel-head")
         panel._head = head
         panel._hub_key = key or title.lower()
@@ -1906,7 +2036,7 @@ class HubPage(QWidget):
         # app stylesheet otherwise paints it dark on light themes.
         body_wrap.setStyleSheet("background: transparent;")
         body = QVBoxLayout(body_wrap)
-        body.setContentsMargins(10, 4, 10, 4)
+        body.setContentsMargins(14, 2, 14, 8)
         body.setSpacing(3)
         lay.addWidget(body_wrap, 1)
         panel._body = body
@@ -1983,6 +2113,10 @@ class HubPage(QWidget):
         return out
 
     def _set_hub_edit(self, on):
+        if on and not self._hub_edit:
+            self._adopt_spare()
+        elif not on and self._hub_edit:
+            self._release_spare()
         self._hub_edit = bool(on)
         for group, key, w in self._hub_widgets():
             w.setProperty("hub_group", group)
@@ -2004,7 +2138,7 @@ class HubPage(QWidget):
                     w._grip.hide()
         if hasattr(self, "edit_layout_btn"):
             self.edit_layout_btn.setText(
-                "\u2713 Done Editing" if on else "\u2725 Edit Layout")
+                "Done Editing" if on else "Edit Layout")
 
     # ---------- per-widget paint (Phase 2) ----------
     def _ensure_paint_button(self, group, key, widget):
@@ -2220,6 +2354,10 @@ class HubPage(QWidget):
         self._apply_widget_prefs()
 
     def eventFilter(self, obj, event):
+        if obj is getattr(self, "_scroll", None):
+            if event.type() == QEvent.Resize:
+                self.set_view_height(event.size().height())
+            return False
         if not getattr(self, "_hub_edit", False):
             return super().eventFilter(obj, event)
         group = obj.property("hub_group"); key = obj.property("hub_key")
@@ -3128,7 +3266,10 @@ class HubPage(QWidget):
 
 
     def _open_customize_menu(self):
+        self._adopt_spare()
         self._build_customize_dialog().exec()
+        self._release_spare()
+        self._save_widget_prefs()
 
     def _toggle_panel(self, key, visible):
         (self._hub_visible["panels"].add if visible else
@@ -3168,7 +3309,8 @@ class HubPage(QWidget):
             panel = getattr(self, attr, None)
             if panel is None:
                 continue
-            show = (key in self._hub_visible["panels"]
+            show = ((key in self._hub_visible["panels"]
+                     or key in self._spare_panels())
                     and not getattr(panel, "_hub_auto_hidden", False))
             panel.setVisible(show and self._has_career)
             if show:
@@ -3213,7 +3355,14 @@ class HubPage(QWidget):
                                or body.itemAt(i).layout())
                             for i in range(body.count())
                             if body.itemAt(i).spacerItem() is None)
-                if (getattr(pn, "_hub_dist_sig", None) != sig
+                if self._follows_app():
+                    # Rows sit together at the top, like every list.
+                    body.setSpacing(12 if self._roomy(950)
+                                    else 7 if self._roomy(780) else 3)
+                    if sig and body.itemAt(
+                            body.count() - 1).spacerItem() is None:
+                        body.addStretch(1)
+                elif (getattr(pn, "_hub_dist_sig", None) != sig
                         and 2 <= len(sig) <= 14):
                     pn._hub_dist_sig = sig
                     for i in range(body.count() - 1, 0, -1):
@@ -3244,6 +3393,54 @@ class HubPage(QWidget):
                         for pn in row), default=0))
         grid.invalidate()
         self.updateGeometry()
+
+    _has_form = False
+
+    def _spare_panels(self):
+        """More widgets while Home is as it came and the window is tall
+        enough for a second row of them. Any choice in Customize or Edit
+        Layout is the player's own and is left exactly as made."""
+        if (self._hub_edit or self._hub_visible["panels"]
+                != set(HUB_DEFAULT_VISIBLE["panels"])
+                or getattr(self, "_view_height", 0) < 780):
+            return ()
+        # Before the first game there is no form, only the same fixtures
+        # Next Games lists.
+        return tuple(k for k in HUB_SECOND_ROW
+                     if k != "form" or self._has_form)
+
+    _adopted = None
+
+    def _layout_now(self):
+        return copy.deepcopy((self._hub_visible, self._hub_order,
+                              self._hub_sizes, self._hub_paint))
+
+    def _adopt_spare(self):
+        """Editing starts from what is on screen: the second row becomes
+        part of the layout, to move, size and paint like the rest."""
+        extra = self._spare_panels()
+        if extra:
+            self._hub_visible["panels"] = (
+                set(self._hub_visible["panels"]) | set(extra))
+            self._adopted = (extra, self._layout_now())
+
+    def _release_spare(self):
+        """Nothing was changed: Home goes back to fitting the window."""
+        adopted, self._adopted = self._adopted, None
+        if adopted and self._layout_now() == adopted[1]:
+            self._hub_visible["panels"] = (
+                set(self._hub_visible["panels"]) - set(adopted[0]))
+            self._relayout_panels()
+
+    def _roomy(self, height):
+        return getattr(self, "_view_height", 0) >= height
+
+    def set_view_height(self, height):
+        """How much of Home can be seen at once (from its scroll area)."""
+        before = self._spare_panels()
+        self._view_height = height
+        if self._spare_panels() != before and self._has_career:
+            self._relayout_panels()
 
     def _clear_panel(self, panel):
         clear_layout(panel._body)
@@ -4117,39 +4314,45 @@ class HubPage(QWidget):
         # border/accent only; text stays white.
         fg = self._extras()["text_strong"]
         self._hero_fg = fg
+        # One colour for everything that can be pressed. The club's own is
+        # for the club: its name and its mark.
+        house = self._follows_app()
+        go = TOKENS["accent_dark"] if house else accent
+        on_go = skin.drawn("#ffffff") if house else self._contrast_text(accent)
         self.hero.setStyleSheet(
             "#hub-hero { background: %s; border: 1px solid %s;"
-            " border-left: 5px solid %s; border-radius: 12px; }"
-            % (self._extras()["surface_alt"],
-               self._extras()["border"], accent))
+            " border-radius: 10px; }"
+            % (TOKENS["panel"] if house else self._extras()["surface_alt"],
+               TOKENS["panel"] if house else self._extras()["border"]))
+        self.hero_go.setStyleSheet(
+            "#hub-hero-go { background: %s; border-radius: 9px; }" % go)
         self.hero_title.setStyleSheet(
-            "font-size: 23px; font-weight: 900; color: %s;"
-            " letter-spacing: 1px; background: transparent;" % fg)
+            "font-size: 15px; font-weight: 800; color: %s;"
+            " background: transparent;" % on_go)
+        self.hero_arrow.setStyleSheet(
+            "font-size: 18px; font-weight: 800; color: %s;"
+            " background: transparent; min-width: 0px; min-height: 0px;"
+            % on_go)
         self.hero_next.setStyleSheet(
-            "font-size: 14px; font-weight: 700; color: %s;"
+            "font-size: 18px; font-weight: 700; color: %s;"
             " background: transparent;" % fg)
         self.ready_pill.setStyleSheet(
-            "background: %s; color: %s; border: 1px solid %s;"
-            " border-radius: 14px; padding: 5px 12px;"
-            " font-size: 12px; font-weight: 700;"
-            % (_hub_rgba(accent, 0.18), fg, accent))
-        self.hero_arrow.setStyleSheet(
-            "background: %s; color: %s; border-radius: 22px;"
-            " min-width: 44px; min-height: 44px;"
-            " max-width: 44px; max-height: 44px;"
-            " font-size: 22px; font-weight: 800;"
-            % (accent, self._contrast_text(accent)))
+            "font-size: 13px; font-weight: 700; color: %s;"
+            " background: transparent; border: none; padding: 0px;"
+            % (TOKENS["warn2"] if getattr(self, "_blocker_count", 0)
+               else TOKENS["good_light"]))
         for btn in (self.auto_btn, self.load_btn):
             btn.setStyleSheet(
                 "background: transparent; color: %s;"
                 " border: 1px solid %s; border-radius: 8px;"
-                " padding: 6px 14px; font-size: 13px;"
-                " font-weight: 700;" % (fg, accent))
+                " padding: 8px 14px; font-size: 13px;"
+                " font-weight: 700;"
+                % (fg, TOKENS["border_strong"] if house else accent))
         self.new_career_btn.setStyleSheet(
             "background: %s; color: %s; border: none;"
             " border-radius: 8px; padding: 8px 22px;"
             " font-size: 15px; font-weight: 800;"
-            % (accent, self._contrast_text(accent)))
+            % (go, on_go))
         self.auto_note.setStyleSheet(
             "font-size: 12px; font-weight: %d; color: %s;"
             " background: transparent;"
@@ -4539,6 +4742,58 @@ class HubPage(QWidget):
             return bool(g.get("preseason"))
         return bool(gd is not None and getattr(gd, "month", None) == 9)
 
+    def _skater_points(self, p):
+        return self._pstat(p, "goals") + self._pstat(p, "assists")
+
+    def _matchup_side(self, gm, league, name):
+        """A club as the matchup draws it: record, form, leading man."""
+        from native_ui.screens.base import avatar_icon, _ovr
+        from native_ui.team_colors import colors
+        from native_ui.utils import hub_short_name
+        tint = colors(name)
+        team = next((t for t in (getattr(league, "teams", None) or [])
+                     if getattr(t, "team_name", "") == name), None)
+        wins, losses, otl = (
+            int(getattr(team, k, 0) or 0)
+            for k in ("wins", "losses", "ot_losses"))
+        record = "%d-%d-%d" % (wins, losses, otl)
+        if wins + losses + otl:
+            record += "  \u00b7  %d pts" % (2 * wins + otl)
+        skaters = [p for p in (getattr(team, "roster", None) or [])
+                   if not getattr(p, "is_goalie", False)]
+        star = None
+        if skaters:
+            best = max(skaters, key=self._skater_points)
+            points = self._skater_points(best)
+            if not points:
+                best = max(skaters, key=_ovr)
+            star = (avatar_icon(best, tint, 100).pixmap(100, 100),
+                    hub_short_name(getattr(best, "full_name", "?"), 9),
+                    "%d pts" % points if points else "%d OVR" % _ovr(best))
+        return Side(name, _team_abbr(name), tint, record,
+                    self._team_recent_results(gm, team, 5) if team else (),
+                    star)
+
+    def _fill_matchup(self, next_game, game, gm, team_name):
+        shown = False
+        try:
+            if next_game is not None and self._follows_app():
+                home, away = self._sched_teams(next_game)
+                day = self._sched_date(next_game)
+                league = (getattr(game, "league", None)
+                          or getattr(gm, "league", None))
+                self.matchup.show_game(
+                    self._matchup_side(gm, league, away),
+                    self._matchup_side(gm, league, home),
+                    day.strftime("%a %b ") + str(day.day),
+                    "Preseason" if self._entry_is_preseason(next_game, day)
+                    else "Home" if home == team_name else "On the road")
+                shown = True
+        except Exception:
+            _log.warning("the matchup could not be drawn", exc_info=True)
+        self.matchup.setVisible(shown)
+        self.hero_next.setVisible(not shown)
+
     def _refresh_next_game(self, game, gm, team_name):
         """Hero 'next game' line and the next-game side panel."""
         # ---- next game (date-driven) ----
@@ -4595,6 +4850,7 @@ class HubPage(QWidget):
         except Exception:
             _log.debug("suppressed in _refresh_next_game", exc_info=True)
         self.hero_next.setText(next_txt)
+        self._fill_matchup(next_game, game, gm, team_name)
         if next_game is not None:
             self._fill_next_panel(next_game, team_name, today=today)
         else:
@@ -4914,82 +5170,10 @@ class HubPage(QWidget):
 
 
     def _fill_next_panel(self, g, team_name, today=None):
+        """The games ahead. The next one leads the page already, so it
+        is the first line here and not a second billboard."""
         panel = self.panel_next
         self._clear_panel(panel)
-        home, away = self._sched_teams(g)
-        is_home = (home == team_name)
-        try:
-            when = self._game_val(g, "date", default="")
-            datestr = when.strftime("%a %b %d").upper()
-        except Exception:
-            datestr = str(self._game_val(g, "date", default="")).upper()
-        date_l = QLabel(datestr or "")
-        style_text(date_l, self._tok("muted"), 12, None, extra="letter-spacing: 1px; background: transparent;")
-        panel._body.addWidget(date_l)
-
-        def _team_col(abbr, name):
-            # Compact, shrinkable columns: 26px abbr + wrapping full
-            # name overflowed the narrow first panel column and the
-            # matchup was cut at the panel edge.
-            col = QVBoxLayout()
-            col.setSpacing(1)
-            a = QLabel(abbr)
-            a.setMinimumWidth(0)
-            a.setMinimumHeight(27)
-            style_text(a, self._tok("text_strong"), 22, 800, extra="background: transparent;")
-            n = QLabel(name)
-            n.setMinimumWidth(0)
-            n.setMinimumHeight(15)
-            n.setToolTip(name)
-            style_text(n, self._tok("muted"), 11, None, extra="background: transparent;")
-            n.setWordWrap(True)
-            col.addWidget(a)
-            col.addWidget(n)
-            return col
-
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        my_abbr = _team_abbr(team_name)
-        if is_home:
-            opp_abbr = _team_abbr(away)
-            row.addLayout(_team_col(opp_abbr, away))
-            at = QLabel("@")
-            style_text(at, HUB_POP["orange"], 18, 800, extra="background: transparent;")
-            row.addWidget(at)
-            row.addLayout(_team_col(my_abbr, team_name))
-        else:
-            opp_abbr = _team_abbr(home)
-            row.addLayout(_team_col(my_abbr, team_name))
-            at = QLabel("@")
-            style_text(at, HUB_POP["orange"], 18, 800, extra="background: transparent;")
-            row.addWidget(at)
-            row.addLayout(_team_col(opp_abbr, home))
-        panel._body.addLayout(row)
-        opp = away if is_home else home
-        venue = QLabel(("HOME · vs %s" % _team_abbr(opp)) if is_home
-                       else ("AWAY · at %s" % _team_abbr(opp)))
-        venue.setWordWrap(True)
-        venue.setMinimumWidth(0)
-        style_text(venue, HUB_POP["orange"], 11, 800, extra=f"letter-spacing: 1px; border: 1px solid {_hub_rgba(HUB_POP['orange'], 0.65)}; background: {_hub_rgba(HUB_POP['orange'], 0.14)}; border-radius: 4px; padding: 2px 8px;")
-        panel._body.addWidget(venue)
-        _gd = self._sched_date(g)
-        if (today is not None and _gd is not None and _gd > today
-                and getattr(today, "month", None) == 9
-                and today.day < 22
-                and self._entry_is_preseason(g, _gd)):
-            _mu_text = ("Training camp \u2014 preseason opener %s"
-                        % _gd.strftime("%b %d"))
-        elif self._entry_is_preseason(g, _gd):
-            _mu_text = "%s at %s \u2014 preseason" % (
-                _team_abbr(away), _team_abbr(home))
-        else:
-            _mu_text = "%s at %s \u2014 regular season" % (
-                _team_abbr(away), _team_abbr(home))
-        _mu = QLabel(_mu_text)
-        style_text(_mu, self._tok("muted"), 12, None,
-                   extra="background: transparent;")
-        _mu.setWordWrap(True)
-        panel._body.addWidget(_mu)
         # Opening stretch fills the panel middle in preseason
         # (real fixtures, exhibitions labelled) instead of void.
         try:
@@ -5009,29 +5193,25 @@ class HubPage(QWidget):
                 _fx.append((_gd, _home, _away,
                             self._entry_is_preseason(_g, _gd)))
             _fx.sort(key=lambda r: r[0])
-            if len(_fx) > 1:
-                _head = QLabel("OPENING STRETCH")
-                style_text(_head, self._tok("faint"), 11, 800,
-                           extra="letter-spacing: 1px;"
-                                 " background: transparent;"
-                                 " padding-top: 6px;")
-                panel._body.addWidget(_head)
-                for _gd, _home, _away, _pre in _fx[1:5]:
+            if (_fx and _today and _today.month == 9 and _today.day < 22
+                    and _fx[0][0] > _today):
+                _camp = QLabel("Training camp until %s %d" % (
+                    _fx[0][0].strftime("%b"), _fx[0][0].day))
+                style_text(_camp, self._tok("muted"), 12, None,
+                           extra="background: transparent;")
+                panel._body.addWidget(_camp)
+            if _fx:
+                for _gd, _home, _away, _pre in _fx[:7]:
                     _opp = _away if _home == team_name else _home
                     panel._body.addLayout(self._hub_row(
-                        _gd.strftime("%a %b %d"),
-                        "%s %s%s" % (
-                            "vs" if _home == team_name else "at",
-                            _team_abbr(_opp),
-                            " · PRE" if _pre else "")))
+                        "%s %s" % (
+                            "vs" if _home == team_name else "at", _opp),
+                        ("Pre · " if _pre else "")
+                        + _gd.strftime("%b ") + str(_gd.day),
+                        icon=team_disc_icon(_opp, _ROW_ICON)))
         except Exception:
             _log.debug("suppressed opening stretch", exc_info=True)
         panel._body.addStretch()
-        hint = QLabel("🏒 Click NEXT GAME for the full schedule ›")
-        style_text(hint, self._tok("faint"), 11, None,
-                   extra="background: transparent;")
-        hint.setWordWrap(True)
-        panel._body.addWidget(hint)
 
     def _fill_standings(self, div_rows, team_name, division, primary, wash):
         """Division standings mini-panel from canonical standings rows.
@@ -5101,14 +5281,14 @@ class HubPage(QWidget):
         # "BOS  Boston Bruins" cell wrapped to two lines at hub
         # widths, inflating every row and cutting the 8th Atlantic
         # row off the panel bottom.  GP added with the freed width.
-        headers = ["#", "TEAM", "GP", "W", "L", "OTL", "PTS"]
+        headers = ["#", "", "TEAM", "GP", "W", "L", "OTL", "PTS"]
         for j, h in enumerate(headers):
             l = QLabel(h)
             l.setObjectName("hub-stand-cell")
             l.setWordWrap(False)
             l.setMinimumHeight(15)
             style_text(l, self._tok("faint"), 11, None, extra="letter-spacing: 1px; background: transparent;")
-            l.setAlignment(Qt.AlignLeft if j == 1 else Qt.AlignRight)
+            l.setAlignment(Qt.AlignLeft if j == 2 else Qt.AlignRight)
             grid.addWidget(l, 0, j)
         for i, r in enumerate(div_rows[:8]):
             w = r["w"]
@@ -5118,7 +5298,7 @@ class HubPage(QWidget):
             tn = r["name"] or "?"
             abbr = _team_abbr(tn)
             me = (tn == team_name)
-            vals = [str(i + 1), abbr, str(w + lv + o),
+            vals = [str(i + 1), "", abbr, str(w + lv + o),
                     str(w), str(lv), str(o), str(pts)]
             for j, v in enumerate(vals):
                 lab = QLabel(v)
@@ -5130,6 +5310,8 @@ class HubPage(QWidget):
                 # height and rows overlapped (screenshot).
                 lab.setMinimumHeight(15)
                 if j == 1:
+                    lab.setPixmap(team_disc_icon(tn, 20).pixmap(20, 20))
+                if j in (1, 2):
                     lab.setToolTip(tn)
                 st = f"font-size: 12px; color: {self._tok('text')}; padding: 1px 4px;" \
                      " background: transparent;"
@@ -5137,20 +5319,20 @@ class HubPage(QWidget):
                     st = ("font-size: 12px; color: %s;"
                           " padding: 1px 4px; background: %s;"
                           " border-radius: 0px; font-weight: 700;"
-                          % (HUB_POP["gold"] if j in (1, 6)
+                          % (HUB_POP["gold"] if j in (2, 7)
                              else self._tok("text_strong"),
                              _hub_rgba(HUB_POP["gold"], 0.16)))
-                if j in (1, 6):
+                if j in (2, 7):
                     st += " font-weight: 800;"
                 lab.setStyleSheet(st)
-                lab.setAlignment((Qt.AlignLeft if j == 1 else Qt.AlignRight)
+                lab.setAlignment((Qt.AlignLeft if j == 2 else Qt.AlignRight)
                                  | Qt.AlignVCenter)
                 grid.addWidget(lab, i + 1, j)
-        for _j in range(7):
+        for _j in (0, 2, 3, 4, 5, 6, 7):
             grid.setColumnStretch(_j, 1)
         for _r in range(9):
             grid.setRowStretch(_r, 1)
-        for _j, _w in enumerate((16, 44, 30, 22, 22, 34, 36)):
+        for _j, _w in enumerate((16, 30, 44, 30, 22, 22, 34, 36)):
             grid.setColumnMinimumWidth(_j, _w)
         panel._body.addLayout(grid)
 
@@ -5319,13 +5501,18 @@ class HubPage(QWidget):
                     ("GOALS", HUB_POP["coral"], lambda p: self._pstat(p, "goals")),
                     ("ASSISTS", HUB_POP["teal"], lambda p: self._pstat(p, "assists"))]:
                 col = QVBoxLayout()
-                col.setSpacing(2)
-                t = QLabel(title)
-                style_text(t, _hue, 11, 800, extra="letter-spacing: 1px; background: transparent;")
+                col.setSpacing(
+                    10 if self._roomy(950) else
+                    6 if self._roomy(780) else 2)
+                t = QLabel(sentence(title))
+                style_text(t, self._tok("muted"), 12, 700, extra="background: transparent;")
                 col.addWidget(t)
-                _n = 8 + max(0, self._hub_size("panels", "lead") - 1)
+                _n = 6 + max(0, self._hub_size("panels", "lead") - 1)
                 top3 = sorted(roster, key=keyfn, reverse=True)[:_n]
-                for i, p in enumerate(top3):
+                if self._follows_app():
+                    col.addLayout(self._leader_card(top3[0], keyfn(top3[0])))
+                    top3 = top3[1:]
+                for i, p in enumerate(top3, _n - len(top3)):
                     name = getattr(p, "full_name", "?") or "?"
                     # No p.position attr; primary_position is the enum.
                     try:
@@ -5361,7 +5548,7 @@ class HubPage(QWidget):
                     vl.setWordWrap(False)
                     vl.setSizePolicy(QSizePolicy.Fixed,
                                      QSizePolicy.Preferred)
-                    style_text(vl, self._tok("text_strong"), 15, 800, extra="background: transparent;")
+                    style_text(vl, self._tok("text_strong"), 13, 800, extra="background: transparent;")
                     row.addWidget(rk)
                     row.addWidget(nm, 1)
                     row.addWidget(vl)
@@ -5372,14 +5559,46 @@ class HubPage(QWidget):
         except Exception as e:
             print("[hub] leaders failed: %s" % e)
 
+    def _leader_card(self, player, value):
+        """The man in front: his face, the number, his name."""
+        from native_ui.screens.base import avatar_icon
+        from native_ui.team_colors import colors
+        from native_ui.utils import hub_short_name
+        name = getattr(player, "full_name", "?") or "?"
+        tint = colors(getattr(self._user_team(), "team_name", "") or "")
+        box = QVBoxLayout()
+        box.setContentsMargins(0, 2, 0, 6)
+        box.setSpacing(3)
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        face = QLabel()
+        face.setPixmap(avatar_icon(player, tint, 44).pixmap(44, 44))
+        face.setFixedSize(44, 44)
+        face.setStyleSheet("background: transparent;")
+        top.addWidget(face)
+        number = QLabel(str(value))
+        style_text(number, self._tok("text_strong"), 22, 900,
+                   extra="background: transparent;")
+        number.setFixedHeight(30)
+        top.addWidget(number, 0, Qt.AlignVCenter)
+        top.addStretch()
+        box.addLayout(top)
+        who = _HubElideLabel(hub_short_name(name, 9), elide=Qt.ElideRight)
+        who.setToolTip(name)
+        style_text(who, self._tok("text_strong"), 13, 700,
+                   extra="background: transparent;")
+        box.addWidget(who)
+        return box
+
     def _fill_form(self, team, gm=None, team_name=""):
         panel = self.panel_form
         self._clear_panel(panel)
         try:
             gm = gm or getattr(self._main, "game", None)
             recent = self._team_recent_results(gm, team, 82)
+            self._has_form = bool(recent)
             if recent:
-                streak_l = QLabel("STREAK   " + self._streak_str(recent))
+                streak_l = QLabel("Streak   " + self._streak_str(recent))
                 style_text(streak_l, self._tok("muted"), 12, None, extra="letter-spacing: 2px; background: transparent;")
                 panel._body.addWidget(streak_l)
             if not recent:
@@ -5454,14 +5673,28 @@ class HubPage(QWidget):
                 elif s.startswith("L"):
                     res, bg = "L", TOKENS["danger"]
                 else:
-                    res, bg = "OTL", TOKENS["warn2"]
+                    res, bg = "OT", TOKENS["warn2"]
                 cell = QLabel(res)
                 cell.setAlignment(Qt.AlignCenter)
                 cell.setStyleSheet(
                     "font-size: 13px; font-weight: 800; color: #ffffff;"
-                    " background: %s; border-radius: 3px; padding: 6px 4px;" % bg)
+                    " background: %s; border-radius: 4px; padding: 6px 2px;" % bg)
+                cell.setMinimumWidth(0)
+                cell.setFixedHeight(28)
                 row.addWidget(cell, 1)
             panel._body.addLayout(row)
+            from native_ui.screens.team import results_for_team
+            for res, mine, theirs, opp, where in reversed(results_for_team(
+                    gm, getattr(team, "team_name", ""),
+                    regular_only=False)[-5:]):
+                panel._body.addLayout(self._hub_row(
+                    "%s %s" % ("vs" if where == "vs" else "at", opp),
+                    "%s %d-%d" % ("OT" if res == "OTL" else res, mine,
+                                  theirs),
+                    right_color=semantic("good") if res == "W" else
+                    semantic("bad") if res == "L" else TOKENS["warn2"],
+                    icon=team_disc_icon(opp, _ROW_ICON)))
+            panel._body.addStretch()
         except Exception as e:
             print("[hub] form failed: %s" % e)
 
@@ -5550,7 +5783,7 @@ class HubPage(QWidget):
         return e
 
     def _hub_row(self, left_text, right_text, left_bold=False,
-                 right_color=None):
+                 right_color=None, right_max=190, icon=None):
         """One-line name | stat row for every hub panel (leaders,
         ones-to-watch, opening stretch, injuries/morale,
         prospects, milestones, inbox).  Left elides, right is
@@ -5559,7 +5792,8 @@ class HubPage(QWidget):
         the Team Leaders panel."""
         row = QHBoxLayout()
         row.setSpacing(6)
-        nm = _HubElideLabel(left_text)
+        nm = _HubElideLabel(left_text, elide=Qt.ElideRight if icon
+                            is not None else Qt.ElideMiddle)
         nm.setToolTip(left_text)
         nm.setStyleSheet(
             f"font-size: 12.5px; %s color: {HubPage._tok(self, 'text')}; background: transparent;"
@@ -5568,7 +5802,7 @@ class HubPage(QWidget):
         style_text(vl, right_color or "muted", 12,
                    700 if right_color else None,
                    extra="background: transparent;")
-        vl.setAlignment(Qt.AlignRight)
+        vl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         # Full stat width guaranteed (longest leaders line,
         # '18 W · 0.907 SV% · 41 GP', measures ~165-175px in the
         # bold 12px stylesheet font -- the old 175px cap clipped
@@ -5584,12 +5818,29 @@ class HubPage(QWidget):
         # 190px cap only bites freak-long right sides.
         vl.ensurePolished()
         _cap = min(vl.fontMetrics().horizontalAdvance(
-            right_text) + 6, 190)
+            right_text) + 6, right_max)
         vl.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         vl.setFixedWidth(max(_cap, 24))
+        if icon is not None:
+            pic = QLabel()
+            pic.setPixmap(icon.pixmap(_ROW_ICON, _ROW_ICON))
+            pic.setFixedSize(_ROW_ICON, _ROW_ICON)
+            pic.setStyleSheet("background: transparent;")
+            row.addWidget(pic)
         row.addWidget(nm, 1)
         row.addWidget(vl)
         return row
+
+    def _face(self, player):
+        """The player's portrait, ringed in the club's colour."""
+        from native_ui.screens.base import avatar_icon
+        from native_ui.team_colors import colors
+        return avatar_icon(player, colors(getattr(
+            self._user_team(), "team_name", "") or ""), _ROW_ICON)
+
+    def _user_team(self):
+        game = getattr(self._main, "game", None)
+        return getattr(game, "user_team", None)
 
     def _fill_availability(self, team):
         """INJURIES & MORALE in one panel (same destination).
@@ -5658,7 +5909,11 @@ class HubPage(QWidget):
             self._compact_panel(panel, False)
             if injured:
                 for name, desc in injured[:4]:
-                    panel._body.addLayout(self._hub_row(name, desc))
+                    who = next((p for p in (team.roster or []) if getattr(
+                        p, "full_name", None) == name), None)
+                    panel._body.addLayout(self._hub_row(
+                        name, desc, right_max=110,
+                        icon=self._face(who) if who else None))
                 if len(injured) > 4:
                     panel._body.addWidget(self._hub_empty_label(
                         "+%d more injured" % (len(injured) - 4)))
@@ -5776,7 +6031,8 @@ class HubPage(QWidget):
                     except Exception:
                         _log.debug("suppressed in _fill_prospects", exc_info=True)
                 panel._body.addLayout(self._hub_row(
-                    left, right, right_color=HUB_POP["teal"]))
+                    left, right, right_color=self._tok("muted"),
+                    icon=self._face(p)))
         except Exception as e:
             print("[hub] prospects panel failed: %s" % e)
 
@@ -5805,13 +6061,13 @@ class HubPage(QWidget):
                         if pts < m <= pts + 8:
                             hits.append((m - pts, name,
                                          "%d PTS from %d"
-                                         % (m - pts, m)))
+                                         % (m - pts, m), p))
                     cg = int(getattr(p, "career_games", 0) or 0)
                     for m in (500, 1000, 1500):
                         if cg < m <= cg + 10:
                             hits.append((m - cg, name,
                                          "%d GP from %d career"
-                                         % (m - cg, m)))
+                                         % (m - cg, m), p))
                 except Exception:
                     continue
             hits.sort(key=lambda h: h[0])
@@ -5832,9 +6088,9 @@ class HubPage(QWidget):
                 return
             panel._hub_auto_hidden = False
             self._compact_panel(panel, False)
-            for _, name, text in hits[:3]:
+            for _, name, text, p in hits[:3]:
                 panel._body.addLayout(
-                    self._hub_row(name, "\u25c6 " + text,
+                    self._hub_row(name, text, icon=self._face(p),
                                   right_color=HUB_POP["gold"]))
             for e in entries[:3]:
                 star = "\u2b50 " if e.get("starred") else ""
@@ -5877,7 +6133,7 @@ class HubPage(QWidget):
                         screen="inbox",
                         action_label="Open inbox ›"))
                 else:
-                    _head = QLabel("WHILE CAMP ROLLS")
+                    _head = QLabel("While camp rolls")
                     style_text(_head, self._tok("faint"), 11, 800,
                                extra="letter-spacing: 1px;"
                                      " background: transparent;"
@@ -5922,7 +6178,8 @@ class HubPage(QWidget):
                         prefix += "\u25cf "
                     if is_urgent:
                         prefix += "\u25d0 "
-                    left = prefix + subject
+                    # Mail opens with a pictogram; a list of them is noise.
+                    left = prefix + re.sub(r"^[^\w\s(\"'$]+\s+", "", subject)
                     # Headline on its own line, or the sender's name
                     # leaves it no room ("OT thri…lo Sabres").
                     line = _HubElideLabel(left, elide=Qt.ElideRight)
@@ -5931,8 +6188,8 @@ class HubPage(QWidget):
                                extra="background: transparent;")
                     by = QLabel(str(sender))
                     style_text(by, self._tok("faint"), 11, None,
-                               extra="background: transparent;"
-                                     " padding-bottom: 5px;")
+                               extra="background: transparent;")
+                    by.setMinimumHeight(17)
                     panel._body.addWidget(line)
                     panel._body.addWidget(by)
                 except Exception:
@@ -5942,7 +6199,7 @@ class HubPage(QWidget):
                     self._hub_empty_label("%d unread" % unread))
             panel._body.addStretch()
             if len(ext) + len(msgs) < 5:
-                _head = QLabel("WHILE CAMP ROLLS")
+                _head = QLabel("While camp rolls")
                 style_text(_head, self._tok("faint"), 11, 800,
                            extra="letter-spacing: 1px;"
                                  " background: transparent;"
@@ -6155,6 +6412,12 @@ class MainWindow(QMainWindow):
         # Menu-bar directory: every registered screen reachable by click
         self._setup_menu_nav()
 
+        # The sidebar takes the top bar's buttons in.
+        self.sidebar = SideBar(self, self.topbar)
+        self.topbar.attach(self.sidebar)
+        self.sidebar.holder = self._wrap_bar(self.sidebar)
+        self.addToolBar(Qt.LeftToolBarArea, self.sidebar.holder)
+
         # Central stacked widget for screens
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
@@ -6165,6 +6428,8 @@ class MainWindow(QMainWindow):
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.hub)
         scroll.setFrameShape(QFrame.NoFrame)
+        scroll.installEventFilter(self.hub)
+        self.hub._scroll = scroll
         self.stack.addWidget(scroll)
 
         # Screen registry: name -> widget
@@ -6615,6 +6880,11 @@ class MainWindow(QMainWindow):
             section = None
         return section, label
 
+    def _page_title(self, name):
+        if name == "hub":
+            return getattr(self._user_team(), "team_name", "") or "Home"
+        return sentence(self._breadcrumb_for(name)[1])
+
     @classmethod
     def _section_for_screen(cls, screen_name):
         """Topbar section for a screen (Lane C: all screens, was 6)."""
@@ -6737,6 +7007,9 @@ class MainWindow(QMainWindow):
                 # career exists, not whenever refresh() next runs.
                 self.topbar.refresh_gating(bool(getattr(
                     getattr(self, "game", None), "user_team", None)))
+                with skin.app_look():
+                    self.topbar.set_page(name, self._page_title(name))
+                    self.sidebar.go_to(self._section_for_screen(name), name)
         except Exception:
             _log.debug("suppressed in show_screen", exc_info=True)
         # Beta9 perf: _navigating suppresses BaseScreen.showEvent's
@@ -6950,6 +7223,8 @@ class MainWindow(QMainWindow):
         with skin.app_look():
             self.setStyleSheet(theme_qss(self._ui_scale))
             skin.redraw(self.topbar)
+            skin.redraw(self.sidebar)
+            self.topbar._dress_header()
         page = self.stack.currentWidget()
         name = self._current_screen
         if page is not None and name in self._screens:
@@ -7002,10 +7277,15 @@ class MainWindow(QMainWindow):
         super().mousePressEvent(event)
 
     def _wrap_topbar(self):
+        return self._wrap_bar(self.topbar)
+
+    @staticmethod
+    def _wrap_bar(widget):
         from PySide6.QtWidgets import QToolBar
         tb = QToolBar()
         tb.setMovable(False)
-        tb.addWidget(self.topbar)
+        tb.setContextMenuPolicy(Qt.PreventContextMenu)
+        tb.addWidget(widget)
         tb.setStyleSheet("QToolBar { border: none; padding: 0; margin: 0; }")
         return tb
 
@@ -7316,6 +7596,7 @@ class MainWindow(QMainWindow):
         Continue. Unwrap, refresh it, and refresh the hub too.
         """
         self.invalidate_name_index()
+        self.topbar.refresh_context()
         try:
             current = self.stack.currentWidget() \
                 if hasattr(self, "stack") else None
@@ -8370,6 +8651,9 @@ class MainWindow(QMainWindow):
         """
         act = QAction(label, self)
         act.triggered.connect(navigate)
+        # The screen it opens, so the sidebar can mark the page you are on.
+        act.setData(next((c for c in navigate.__code__.co_consts
+                          if isinstance(c, str)), None))
         menu.addAction(act)
         if not hasattr(self, "_menu_actions"):
             self._menu_actions = []
@@ -8609,6 +8893,7 @@ class MainWindow(QMainWindow):
         _bind("Space", self._shortcut_continue)
         # Ctrl+S: Quick save
         _bind("Ctrl+S", self._shortcut_save)
+        _bind("Ctrl+K", self._shortcut_search)
         # Esc: Back to hub
         _bind("Escape", self._shortcut_escape)
         _bind("Alt+Left", lambda: self.go_back())
@@ -8684,6 +8969,11 @@ class MainWindow(QMainWindow):
         except Exception:
             _log.debug("suppressed in _shortcut_continue", exc_info=True)
         self.on_continue()
+
+    def _shortcut_search(self):
+        if self.topbar.jump.isVisible() and not self._modal_dialog_open():
+            self.topbar.jump.setFocus()
+            self.topbar.jump.selectAll()
 
     def _shortcut_save(self):
         self.save_game()

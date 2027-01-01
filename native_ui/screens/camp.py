@@ -303,7 +303,7 @@ class CampScreen(BaseScreen):
         # after) any storyline exists -- paper depth chart, labelled.
         self._timeline_layout.addWidget(self._battle_board())
         if stories:
-            head = QLabel("CAMP STORYLINES")
+            head = QLabel("Camp storylines")
             head.setObjectName("section-header")
             self._timeline_layout.addWidget(head)
             for date_str, text in stories:
