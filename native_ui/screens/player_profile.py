@@ -377,7 +377,7 @@ class PlayerProfileScreen(BaseScreen):
                                 [], context='player_profile/_find_team') or []):
                     if q is p:
                         return team
-        return user_team
+        return None     # a free agent, or playing elsewhere
 
     # -- refresh ----------------------------------------------------------------
 
@@ -425,6 +425,8 @@ class PlayerProfileScreen(BaseScreen):
         if p is None:
             if hasattr(self, "_actions_row"):
                 clear_layout(self._actions_row)
+            clear_layout(self._pills, keep_stretch=True)
+            clear_layout(self._hero_tiles, keep_stretch=True)
             self._name.setText("No player selected")
             self._set_portrait_fallback("?")
         else:
@@ -704,7 +706,10 @@ class PlayerProfileScreen(BaseScreen):
             _log.warning("profile: part left out", exc_info=True)
         try:
             import condition_ui as _cu
-            cond = safe_call(lambda: _cu.get_condition(p), None, context='player_profile/_build_header')
+            # How fresh a man is, his own club knows.
+            cond = safe_call(
+                lambda: _cu.get_condition(p) if self._is_own(p) else None,
+                None, context='player_profile/_build_header')
             if cond is not None:
                 add_pill(f"{cond} {_cu.condition_label(cond)}",
                          safe_call(lambda: _cu.condition_color(cond), TOKENS["good_light"], context='player_profile/_build_header'))
@@ -880,27 +885,9 @@ class PlayerProfileScreen(BaseScreen):
             self._hero_tiles.addWidget(tile)
 
     def _edit_jersey(self, p, user_team):
-        cur = safe_call(lambda: int(getattr(p, "jersey_number", 0) or 0), 0, context='player_profile/_edit_jersey')
-        name = safe_call(lambda: getattr(p, "full_name", "?"), "?", context='player_profile/_edit_jersey')
-        n, ok = modal.get_int(
-            self, "Jersey Number",
-            f"Number for {name} (current #{cur}).\n"
-            f"Retired numbers stay retired; goalie numbers stay with "
-            f"goalies; duplicates blocked.",
-            cur, 1, 98)
-        if not ok or n == cur:
-            return
-        valid, reason = _jersey_validation(user_team, p, n)
-        if not valid:
-            modal.warning(self, "Jersey Number", reason)
-            return
-        try:
-            p.jersey_number = n
-        except Exception as e:
-            modal.warning(self, "Jersey Number",
-                                f"Could not set number: {e}")
-            return
-        self.refresh()
+        from native_ui.screens.roster import change_jersey
+        if change_jersey(self, self._resolve_gm(), user_team, p):
+            self.refresh()
 
     # -- overview ------------------------------------------------------------------
 
@@ -1368,14 +1355,16 @@ class PlayerProfileScreen(BaseScreen):
         avail = [h for h in hist_seasons if isinstance(h, dict)
                  and int(h.get("gp", 0) or 0) > 0]
         if avail:
+            season = int(getattr(getattr(self._resolve_gm(), "league", None),
+                                 "season_games_count", 0) or 84)
             hv.addWidget(self._section_title("Availability by Season"))
             for h in avail[-5:]:
                 hv.addWidget(AttributeBar(
                     _history_season_label(h.get("season")),
                     min(100, int(round(int(h.get("gp", 0) or 0)
-                                       / 82 * 100))), card=True))
+                                       / season * 100))), card=True))
             hv.addWidget(self._note(
-                "Bar is share of an 82-game season dressed."))
+                f"Bar is share of a {season}-game season dressed."))
         self._finish_panel(hv, "Games missed is career-to-date; it is "
                                "the honest price of his availability.")
         self._cols(lay, [(med, 1), (durp, 1), (hist, 1)])
@@ -1644,10 +1633,20 @@ class PlayerProfileScreen(BaseScreen):
                 ("Blocked shots", str(safe_call(lambda: int(getattr(st, 'blocked_shots', 0) or 0), 0, context='player_profile/_tab_analytics'))),
                 ("PIM", str(safe_call(lambda: int(getattr(st, 'penalties_in_minutes', 0) or 0), 0, context='player_profile/_tab_analytics'))),
             ]
-            toi = str(safe_call(lambda: getattr(p, "avg_toi", "") or "", "",
-                                context='player_profile/_tab_analytics'))
-            if toi and toi != "0:00":
-                rows.append(("Avg ice time", toi))
+            seconds = getattr(st, "time_on_ice", 0) / max(
+                1, getattr(st, "games_played", 0) or 0)
+            if seconds:
+                rows.append(("Ice time a game",
+                             f"{int(seconds) // 60}:{int(seconds) % 60:02d}"))
+            for label, name in (("Game-winning goals", "game_winning_goals"),
+                                ("Shorthanded goals", "shorthanded_goals"),
+                                ("Empty-net goals", "empty_net_goals")):
+                if getattr(st, name, 0):
+                    rows.append((label, str(getattr(st, name))))
+            won = getattr(st, "faceoff_wins", 0)
+            taken = won + getattr(st, "faceoff_losses", 0)
+            if taken >= 10:
+                rows.append(("Faceoffs", f"{won / taken:.1%} of {taken}"))
         else:
             rows += [
                 ("Shutouts", str(safe_call(lambda: int(getattr(st, 'shutouts', 0) or 0), 0, context='player_profile/_tab_analytics'))),
@@ -2073,13 +2072,15 @@ class PlayerProfileScreen(BaseScreen):
                 roster, {"team": team}).get("score"), None,
                 context='player_profile/_tab_dynamics')
         self._hero_row(lay, [
-            (my_tier or "—", "Room tier", TOKENS["accent_light"]),
-            (fit or "—", "Coach fit", TOKENS["good"]),
-            ((f"{risk:.0%}" if isinstance(risk, (int, float)) else "—"),
+            # What goes on in another club's room stays there.
+            ((own and my_tier) or "—", "Room tier", TOKENS["accent_light"]),
+            ((own and fit) or "—", "Coach fit", TOKENS["good"]),
+            ((f"{risk:.0%}" if own and isinstance(risk, (int, float))
+              else "—"),
              "Trade-request risk",
              TOKENS["danger"] if isinstance(risk, (int, float))
              and risk >= 0.5 else TOKENS["warn2"]),
-            ((f"{chem:.0f}/100" if isinstance(chem, (int, float))
+            ((f"{chem:.0f}/100" if own and isinstance(chem, (int, float))
               else "—"), "Team chemistry", TOKENS["text_strong"]),
         ])
         # Hierarchy panel (people rows)

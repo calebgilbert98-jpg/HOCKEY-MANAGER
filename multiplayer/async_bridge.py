@@ -25,8 +25,9 @@ is the trust boundary between the wire and the rules core:
 
 State is one plain dict (``to_state``/``from_state``) persisted by
 the game layer in ``league.revolutionary_state["async_mp"]``, so it
-rides saves and the signed STATE_SYNC envelope to every client.
-No secrets are ever stored in it.
+rides saves and the signed STATE_SYNC envelope to every client, there
+without the submissions still waiting: those go to the designated
+successor only, in its handoff bundle. No secrets are stored in it.
 """
 
 from __future__ import annotations

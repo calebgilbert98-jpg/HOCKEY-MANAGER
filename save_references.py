@@ -94,18 +94,30 @@ class SaveReferencesMixin:
         written. Reports become pickle-free dicts with player/scout stored by
         id (see ScoutingReport.to_dict)."""
         try:
-            user_team = getattr(self.game_manager, 'user_team', None)
-            reports = getattr(user_team, 'scouting_reports', None) or {}
-            out: Dict[str, Any] = {}
-            for pid, rep in reports.items():
-                try:
-                    out[str(pid)] = rep.to_dict()
-                except Exception:
-                    continue
-            return out
+            return self._reports_of(getattr(self.game_manager, 'user_team',
+                                            None))
         except Exception as e:
             print(f"Error serializing scouting reports: {e}")
             return {}
+
+    @staticmethod
+    def _reports_of(team) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        for pid, rep in (getattr(team, 'scouting_reports', None)
+                         or {}).items():
+            try:
+                out[str(pid)] = rep.to_dict()
+            except Exception:
+                continue
+        return out
+
+    def _serialize_club_reports(self) -> Dict[str, Dict[str, Any]]:
+        """Reports of the other clubs people run, by club name."""
+        from scouting import human_clubs
+        own = getattr(self.game_manager, 'user_team', None)
+        rows = {t.team_name: self._reports_of(t)
+                for t in human_clubs(self.game_manager) if t is not own}
+        return {name: reports for name, reports in rows.items() if reports}
 
     def _serialize_media_storylines(self) -> List[Dict[str, Any]]:
         """Serialize active media storylines (Bucket 1: cross-season bleed).
@@ -231,13 +243,25 @@ class SaveReferencesMixin:
             for s in getattr(league, name, None) or []:
                 staff.setdefault(getattr(s, 'id', None), s)
         try:
+            clubs = save_data.get('club_scouting_reports') or {}
+            for team in teams:
+                if team is not user_team and clubs.get(team.team_name):
+                    self._restore_scouting_reports(
+                        clubs[team.team_name], team)
+            # A remote manager loads the host's save: their own reports are
+            # under their club.
             self._restore_scouting_reports(
-                save_data.get('scouting_reports') or {})
-            gm.scouting_assignments = {
-                players[pid]: staff[sid]
-                for pid, sid in (save_data.get('scouting_assignments') or [])
-                if pid in players and sid in staff
-                and staff[sid] in (getattr(user_team, 'staff', None) or [])}
+                clubs.get(getattr(user_team, 'team_name', None))
+                or save_data.get('scouting_reports') or {}, user_team)
+            from scouting import assignments_for
+            gm.scouting_assignments = {}
+            gm.club_scouting_assignments = {}
+            club_of = {getattr(s, 'id', None): t for t in teams
+                       for s in (getattr(t, 'staff', None) or [])}
+            for pid, sid in save_data.get('scouting_assignments') or []:
+                if pid in players and sid in club_of:
+                    assignments_for(gm, club_of[sid])[
+                        players[pid]] = staff[sid]
         except Exception as e:
             self._note_restore_warning(
                 f"scouting work could not be restored: {e}")
@@ -274,15 +298,14 @@ class SaveReferencesMixin:
             self._note_restore_warning(
                 f"trade block or coach list could not be relinked: {e}")
 
-    def _restore_scouting_reports(self, data: Any) -> None:
-        """Rebuild user_team.scouting_reports from plain dicts.
+    def _restore_scouting_reports(self, data: Any, user_team) -> None:
+        """Rebuild a club's scouting_reports from plain dicts.
 
         Re-links player/scout by id against the freshly restored league (which
         rebuilds Player/Staff objects, so pickled live refs would identity-split).
         Entries whose player or scout no longer exists are dropped."""
         try:
             from game_classes import ScoutingReport
-            user_team = getattr(self.game_manager, 'user_team', None)
             if user_team is None:
                 return
             # Index every player the restored league knows about.

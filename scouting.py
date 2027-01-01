@@ -159,13 +159,39 @@ def set_scout_region(gm, scout, region: Optional[str]):
         gm.scout_region_assignments.pop(getattr(scout, 'id', None), None)
 
 
-def pick_scout_target(pool, reports, rng=None):
+def human_clubs(gm) -> list:
+    """Every club a person runs: the local one first, then, on a
+    multiplayer host, the remote managers'."""
+    from game_classes import is_human_managed
+    own = getattr(gm, 'user_team', None)
+    others = [t for t in getattr(getattr(gm, 'league', None), 'teams',
+                                 None) or []
+              if t is not own and is_human_managed(t)]
+    return ([own] if own is not None else []) + others
+
+
+def assignments_for(gm, team) -> dict:
+    """{player: scout} for one club. The local club's is the dict the
+    screens use; remote managers' are kept beside it."""
+    if team is None or team is getattr(gm, 'user_team', None):
+        if getattr(gm, 'scouting_assignments', None) is None:
+            gm.scouting_assignments = {}
+        return gm.scouting_assignments
+    clubs = getattr(gm, 'club_scouting_assignments', None)
+    if clubs is None:
+        clubs = gm.club_scouting_assignments = {}
+    return clubs.setdefault(team.team_name, {})
+
+
+def pick_scout_target(pool, reports, rng=None, first=40):
     """Choose who a scout files on this tick: deepen or open new.
 
     Existing reports below DEEPEN_VIEWINGS_CAP are revisit
     candidates (thinnest first, so F reports climb toward D/C);
     unseen players are new files. With both available, deepen
-    with DEEPEN_PROBABILITY. Returns None for an empty pool."""
+    with DEEPEN_PROBABILITY. New files come from the ``first`` unseen of
+    the pool, which is for pools in order of interest; None takes any.
+    Returns None for an empty pool."""
     rng = rng or random
     if not pool:
         return None
@@ -179,7 +205,7 @@ def pick_scout_target(pool, reports, rng=None):
         deepen.sort(key=lambda p: getattr(reports[p.id], 'viewings', 0))
         return rng.choice(deepen[:40])
     if unseen:
-        return rng.choice(unseen[:40])
+        return rng.choice(unseen[:first])
     if deepen:
         deepen.sort(key=lambda p: getattr(reports[p.id], 'viewings', 0))
         return rng.choice(deepen[:40])
@@ -191,7 +217,6 @@ def pick_scout_target(pool, reports, rng=None):
 
 def process_regional_scouting(gm):
     """Each region-assigned scout files viewings on prospects from that region."""
-    from game_classes import ScoutingReport
     prospects = getattr(getattr(gm, 'league', None), 'draft_prospects', [])
     if not prospects:
         return
@@ -199,9 +224,14 @@ def process_regional_scouting(gm):
     regions: Dict[str, list] = getattr(gm, 'scout_region_assignments', {})
     if not regions:
         return
-    user_team = getattr(gm, 'user_team', None)
-    reports = getattr(user_team, 'scouting_reports', {}) if user_team else {}
-    scouts = [s for s in getattr(user_team, 'staff', []) if is_scout(s)]
+    for team in human_clubs(gm):
+        _regional_tick(team, regions, prospects)
+
+
+def _regional_tick(team, regions, prospects):
+    from game_classes import ScoutingReport
+    reports = team.scouting_reports
+    scouts = [s for s in getattr(team, 'staff', []) if is_scout(s)]
     by_id = {getattr(s, 'id', None): s for s in scouts}
 
     for scout_id, region in regions.items():
@@ -279,6 +309,12 @@ def _default_beat_for_role(role, euro_slot, amateur_slot=0):
 
 
 def ensure_default_pro_beats(gm):
+    """Default beats for the scouts of every club a person runs."""
+    for team in human_clubs(gm):
+        _ensure_club_beats(gm, team)
+
+
+def _ensure_club_beats(gm, team):
     """Idempotent: every scout with no region assignment gets a
     sensible default beat (pro, amateur and head scout alike).
     Covers new games, old saves, and hired scouts without touching
@@ -286,15 +322,12 @@ def ensure_default_pro_beats(gm):
     first day on staff, i.e. from hire. A user assignment always
     wins: only unassigned scouts are touched."""
     from game_classes import StaffRole
-    user_team = getattr(gm, 'user_team', None)
-    if user_team is None:
-        return
     regions = getattr(gm, 'scout_region_assignments', None)
     if regions is None:
         gm.scout_region_assignments = regions = {}
     euro_slot = 0
     amateur_slot = 0
-    for s in getattr(user_team, 'staff', None) or []:
+    for s in getattr(team, 'staff', None) or []:
         try:
             if not is_scout(s):
                 continue
@@ -318,20 +351,22 @@ def process_pro_scouting(gm):
     """Each pro-beat-assigned scout files viewings on pro players from
     that beat. Mirrors process_regional_scouting's tick shape:
     efficiency-scaled daily chance, prefers thin reports, writes into
-    user_team.scouting_reports via ScoutingReport.update_report."""
-    from game_classes import ScoutingReport
+    the club's scouting_reports via ScoutingReport.update_report."""
     league = getattr(gm, 'league', None)
     if league is None:
         return
-    user_team = getattr(gm, 'user_team', None)
-    if user_team is None:
-        return
     ensure_default_pro_beats(gm)
     regions: Dict[str, list] = getattr(gm, 'scout_region_assignments', {}) or {}
-    reports = getattr(user_team, 'scouting_reports', None)
+    for team in human_clubs(gm):
+        _pro_tick(team, regions, league)
+
+
+def _pro_tick(team, regions, league):
+    from game_classes import ScoutingReport
+    reports = getattr(team, 'scouting_reports', None)
     if reports is None:
-        user_team.scouting_reports = reports = {}
-    scouts = [s for s in getattr(user_team, 'staff', []) if is_scout(s)]
+        team.scouting_reports = reports = {}
+    scouts = [s for s in getattr(team, 'staff', []) if is_scout(s)]
     by_id = {getattr(s, 'id', None): s for s in scouts}
 
     for scout_id, region in regions.items():
@@ -350,8 +385,9 @@ def process_pro_scouting(gm):
         if not pool:
             continue
         # Deepen thin reports or open new files (pick_scout_target);
-        # one report per player, first scout to file owns it.
-        player = pick_scout_target(pool, reports)
+        # one report per player, first scout to file owns it. The pool is
+        # in club order, so anyone in it may be next.
+        player = pick_scout_target(pool, reports, first=None)
         if player is None:
             continue
         if player.id not in reports:

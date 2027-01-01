@@ -32,6 +32,7 @@ try:
 except Exception:  # pragma: no cover - bundle without Tk
     ctk = _TkStubModule()
 
+import logging
 import math
 import random
 import threading
@@ -357,11 +358,8 @@ _DETAIL_EXTENDED_ROUTINE = {
 
 
 def _detail_prefs_path():
-    try:
-        import user_paths
-        return user_paths.settings_path()
-    except Exception:
-        return "settings.json"
+    import user_paths
+    return user_paths.settings_path()
 
 
 def _load_detail_pref():
@@ -390,10 +388,10 @@ def _save_detail_pref(mode):
         ui = data.get("ui_preferences") or {}
         ui["visualizer_detail"] = mode
         data["ui_preferences"] = ui
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        import settings_store
+        settings_store.write_settings(data, p)
     except Exception:
-        pass
+        logging.getLogger(__name__).exception("detail setting not saved")
 
 try:
     from modern_widgets import RoundedButton
@@ -479,8 +477,10 @@ def faceoff_dot(zone, winner_is_home):
 # ----------------------------------------------------------------------------
 def _best_line(team):
     """Return dict with 5 skaters (C, LW, RW, D1, D2) + goalie for visualization."""
+    from ir_system import dress_eligible
     skaters = [p for p in team.roster
-               if p.primary_position != PlayerPosition.GOALIE]
+               if p.primary_position != PlayerPosition.GOALIE
+               and dress_eligible(p)]
     used = set()
     line = {}
 
@@ -498,8 +498,8 @@ def _best_line(team):
     line["C"] = pick([PlayerPosition.CENTER])
     line["LW"] = pick([PlayerPosition.LEFT_WING])
     line["RW"] = pick([PlayerPosition.RIGHT_WING])
-    line["D1"] = pick([PlayerPosition.LEFT_DEFENSE])
-    line["D2"] = pick([PlayerPosition.RIGHT_DEFENSE])
+    line["D1"] = pick([PlayerPosition.LEFT_DEFENSE, PlayerPosition.DEFENSE])
+    line["D2"] = pick([PlayerPosition.RIGHT_DEFENSE, PlayerPosition.DEFENSE])
     try:
         line["G"] = team.get_starting_goalie()
     except Exception:
@@ -1395,8 +1395,8 @@ class PBPVisualSim(tk.Toplevel):
                           ko=key_of: self._on_tac_pick(c, v.get(), ko))
 
         fam = float(getattr(my, "tactics_familiarity", 85) or 85)
-        tk.Label(f, text=f"Familiarity {fam:.0f}% -- changes take effect "
-                         f"live (new reads are messy mid-game).",
+        tk.Label(f, text=f"Familiarity {fam:.0f}% -- tonight's game is "
+                         f"already played out; changes count from the next.",
                  bg=CONTENT_BG, fg="#AEB6C8", font=_vfont(10),
                  wraplength=290, justify="left").pack(anchor="w", padx=10, pady=(4, 0))
         try:
@@ -4918,7 +4918,14 @@ class PBPVisualSim(tk.Toplevel):
             from matchups import (set_shadow, preset_shutdown, preset_shelter_scorers, preset_auto, report)
         except Exception:
             return
+        # Matchups belong to the club with the last change.
         home = self.home_team
+        if self._my_team() is not home:
+            tk.Label(body, text="The home club has the last change tonight, "
+                                "so it picks the matchups.",
+                     bg=CONTENT_BG, fg=MUTED,
+                     font=_vfont(10)).pack(anchor="w")
+            return
 
         top = tk.Frame(body, bg=CONTENT_BG)
         top.pack(fill="x", pady=(0, 4))
@@ -5005,8 +5012,8 @@ class PBPVisualSim(tk.Toplevel):
             set_shadow(self.home_team, away_line, home_line, unit)
             who = "my %s" % home_line if home_line else "coach's auto"
             what = "line" if unit == "F" else "pair"
-            self._feed("Matchup set: %s %s vs their %s -- takes effect "
-                        "at the next stoppage." % (who, what, away_line),
+            self._feed("Matchup set: %s %s vs their %s, from the "
+                        "next home game." % (who, what, away_line),
                        tag="info")
         except Exception:
             pass
@@ -5015,8 +5022,8 @@ class PBPVisualSim(tk.Toplevel):
         try:
             fn(self.home_team)
             self._render_matchup_panel()
-            self._feed("Matchup preset applied -- takes effect at the next "
-                       "stoppage.", tag="info")
+            self._feed("Matchup preset applied from the next home "
+                       "game.", tag="info")
         except Exception:
             pass
 
@@ -5381,11 +5388,12 @@ class PBPVisualSim(tk.Toplevel):
             pass
 
     def _sim_to_end(self):
+        if self.closed:
+            return
+        if not self.sim_done:       # look again once it has had a moment
+            self.after(50, self._sim_to_end)
+            return
         self._cancel_replay()
-        # wait for sim, then consume everything instantly
-        while not self.sim_done:
-            self.update()
-            self.after(50)
         self._instant = True
         try:
             while self.cursor < len(self.events):
@@ -5463,8 +5471,12 @@ class PBPVisualSim(tk.Toplevel):
             return
         try:
             self._step()
-        except Exception:
-            pass
+        except Exception as error:
+            # Thirty times a second: say each kind of trouble once.
+            seen = self.__dict__.setdefault("_tick_errors", set())
+            if repr(error) not in seen:
+                seen.add(repr(error))
+                logging.getLogger(__name__).exception("playback step failed")
         if self.closed:
             return
         try:

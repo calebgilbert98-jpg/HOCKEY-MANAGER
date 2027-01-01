@@ -33,8 +33,7 @@ def test_beat_menu_only_offers_regions_the_engine_scouts():
     import scouting
     src = _src("native_ui/screens/scouting.py")
     assert "REGIONS = list(_ALL_SCOUT_REGIONS)" in src
-    assert "_sm.set_scout_region(_resolve_gm(self.game), scout, region)" \
-        in src
+    assert "_scout_logic.set_scout_region(gm, scout, region)" in src
     assert "apply_region_assignment" not in src
     gm = NS()
     scout = NS(id="s1")

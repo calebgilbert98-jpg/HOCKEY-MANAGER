@@ -641,7 +641,9 @@ def plan_expansion(league, specs, scheme=None, games_per_team=None):
     and matchup metrics for the resulting league. No mutation."""
     settings = commissioner_settings(league)
     scheme = scheme or settings.protection_scheme
-    games = int(games_per_team or DEFAULT_GAMES_PER_TEAM)
+    games = int(games_per_team
+                or getattr(league, "season_games_count", 0)
+                or DEFAULT_GAMES_PER_TEAM)
     specs = _normalize_specs(league, specs)
     errors, warnings = [], []
     if not settings.expansion_enabled:
@@ -993,7 +995,7 @@ def execute_expansion(league, specs, scheme=None, games_per_team=None,
         affiliate.league_level = 2
         affiliate.parent_team = team
         team.affiliate_team = affiliate
-        league.teams.append(affiliate)
+        league.add_team(affiliate)      # standings row and staff too
         results.append({
             "team": team.team_name, "city": spec["city"],
             "division": spec["division"],
@@ -1021,8 +1023,8 @@ def execute_expansion(league, specs, scheme=None, games_per_team=None,
 
     integrity = None
     schedule_error = None
+    league.season_games_count = games
     if regenerate_schedule:
-        league.season_games_count = games
         try:
             league.generate_schedule(season_year=season_year)
             integrity = schedule_integrity(
@@ -1043,9 +1045,8 @@ def execute_expansion(league, specs, scheme=None, games_per_team=None,
 
     record = {"season_year": season_year,
               "entry_draft_year": entry_draft_year,
-              "date": (current_date or date.today()).isoformat()
-              if hasattr(current_date or date.today(), "isoformat")
-              else str(current_date),
+              # The game's date; the season says when if nobody gave one.
+              "date": str(current_date or f"{season_year}-07-01")[:10],
               "scheme": scheme, "games_per_team": games,
               "teams": [{k: v for k, v in r.items() if k != "picks"}
                         for r in results],
@@ -1129,9 +1130,89 @@ def run_expansion(league, specs, mode="auto", scheme=None,
 # Relocation
 # ---------------------------------------------------------------------------
 
+def rename_everywhere(roots, old, new):
+    """Replace a club's name wherever it is stored whole: as a value, as a
+    key, or as part of a "one|other" pair, in everything ``roots`` holds.
+
+    Much of the game files things under club names, in more places than a
+    list here could keep up with. Text that only mentions the club (news,
+    mail) is left as it was written."""
+    import types
+    plain = (str, int, float, bool, bytes, type(None), type,
+             types.ModuleType, types.FunctionType, types.MethodType,
+             types.BuiltinFunctionType)
+    seen, todo = set(), list(roots)
+
+    def swap(value):
+        if isinstance(value, str):
+            if value == old:
+                return new
+            if "|" in value and len(value) < 300:
+                parts = value.split("|")
+                if old in parts:
+                    return "|".join(new if p == old else p for p in parts)
+            return value
+        if isinstance(value, (tuple, frozenset)):
+            items = [swap(v) for v in value]
+            if any(a is not b for a, b in zip(items, value)):
+                return (type(value)(*items) if hasattr(value, "_fields")
+                        else type(value)(items))
+        return value
+
+    while todo:
+        thing = todo.pop()
+        if isinstance(thing, plain) or id(thing) in seen:
+            continue
+        seen.add(id(thing))
+        if isinstance(thing, dict):
+            rows = [(k, v, swap(k), swap(v)) for k, v in thing.items()]
+            if any(a is not k for k, _v, a, _b in rows):
+                # Same order as before, under the new key.
+                thing.clear()
+                thing.update((a, b) for _k, _v, a, b in rows)
+            else:
+                for k, v, _a, b in rows:
+                    if b is not v:
+                        thing[k] = b
+            todo.extend(k for k in thing if not isinstance(k, plain))
+            todo.extend(thing.values())
+        elif isinstance(thing, list):
+            for i, v in enumerate(thing):
+                b = swap(v)
+                if b is not v:
+                    thing[i] = b
+            todo.extend(thing)
+        elif isinstance(thing, set):
+            if old in thing:
+                thing.discard(old)
+                thing.add(new)
+            todo.extend(thing)
+        elif isinstance(thing, (tuple, frozenset)):
+            todo.extend(thing)
+        elif type(thing).__module__.partition(".")[0] in (
+                "PySide6", "shiboken6", "threading", "_thread", "logging",
+                "random", "socket", "datetime", "enum", "tkinter",
+                "native_ui", "multiplayer", "queue"):
+            continue
+        elif hasattr(thing, "__dict__"):
+            todo.append(vars(thing))
+        elif hasattr(thing, "__iter__") and hasattr(thing, "append"):
+            for i, v in enumerate(thing):       # deque
+                b = swap(v)
+                if b is not v:
+                    thing[i] = b
+            todo.extend(thing)
+
+
 def relocate_live(league, team_name, new_city, new_name=None,
-                  to_conference=None, to_division=None):
-    """Relocate/rename a live club, updating name-keyed state."""
+                  to_conference=None, to_division=None, game=None):
+    """Relocate/rename a live club, updating name-keyed state: the
+    league's, and the career's too when ``game`` is given."""
+    if getattr(game, "mp_host", None) is not None \
+            or getattr(game, "mp_client", None) is not None:
+        raise ValueError("Clubs can't be moved or renamed during a "
+                         "multiplayer game: the managers' seats go by club "
+                         "name.")
     settings = commissioner_settings(league)
     if not settings.relocation_enabled:
         raise ValueError("Relocation is disabled in commissioner settings")
@@ -1165,40 +1246,12 @@ def relocate_live(league, team_name, new_city, new_name=None,
         standings[new_team_name] = standings.pop(old_name)
     standings.setdefault(new_team_name,
                          {"W": 0, "L": 0, "OTL": 0, "Points": 0})
-    for club in getattr(league, "teams", []) or []:
-        for pool in ("roster", "ahl_roster", "prospects"):
-            for p in getattr(club, pool, None) or []:
-                if getattr(p, "team_name", "") == old_name:
-                    p.team_name = new_team_name
-                if getattr(p, "rights_team", "") == old_name:
-                    p.rights_team = new_team_name
-                if getattr(p, "retained_team_name", "") == old_name:
-                    p.retained_team_name = new_team_name
-        for year_picks in (getattr(club, "draft_picks", None)
-                           or {}).values():
-            for pick in year_picks or []:
-                for attr in ("original_team", "current_team",
-                             "traded_from"):
-                    if getattr(pick, attr, "") == old_name:
-                        setattr(pick, attr, new_team_name)
-    blocks = getattr(league, "trade_blocks", None)
-    if isinstance(blocks, dict) and old_name in blocks:
-        blocks[new_team_name] = blocks.pop(old_name)
-    for rows in (getattr(league, "lottery_results", None) or {}).values():
-        for row in rows or []:
-            for key in ("team", "original_team"):
-                if row.get(key) == old_name:
-                    row[key] = new_team_name
     affiliate = getattr(team, "affiliate_team", None)
-    # Keep expansion history pointing at the renamed club so save
-    # migration can re-link the affiliate after a load.
-    for record in expansion_state(league).get("history") or []:
-        for entry in record.get("teams") or []:
-            if entry.get("team") == old_name:
-                entry["team"] = new_team_name
-        if old_name in (record.get("picks") or {}):
-            record["picks"][new_team_name] = \
-                record["picks"].pop(old_name)
+    earlier = [dict(r) for r in expansion_state(league)["relocations"]]
+    rename_everywhere([league] + ([game] if game is not None else []),
+                      old_name, new_team_name)
+    # What earlier moves were called at the time stays.
+    expansion_state(league)["relocations"][:] = earlier
     _sync_commissioner_structure(league)
     record = {"from": old_name, "to": new_team_name,
               "conference": team.conference, "division": team.division,

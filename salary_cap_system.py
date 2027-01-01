@@ -667,7 +667,7 @@ _agent_noise_cache = {}
 
 
 def _public_belief_overall(player) -> float:
-    """Market consensus overall: JPA-7 belief, never exact."""
+    """Market consensus overall: the league's belief, never exact."""
     global _market_scout
     try:
         from scouting_profiles import belief_overall
@@ -845,7 +845,7 @@ def salary_prior_weight(player, perceiver_team=None) -> float:
 # salary fit (database_generator), so no truth-priced salary feeds
 # back into who is generated.
 #
-# GEN_PRICING_EXPAND=1.10 partially undoes belief shrinkage
+# GEN_PRICING_EXPAND partially undoes belief shrinkage
 # (k~0.78 x MARKET_SHRINK 0.85) so salary dispersion/star-money
 # shape survives perceived pricing -- the first-pass probe's
 # ask-curve reprice destroyed it (max $11.2M, zero >=$14M) because
@@ -1001,7 +1001,8 @@ def reset_contract_terms(player) -> None:
     player.elc_seasons_completed = 0
 
 
-def _assign_gen_contract(player, terms, salary, with_clause=False) -> None:
+def _assign_gen_contract(player, terms, salary, with_clause=False,
+                         signed=True) -> None:
     pricing, _raw, years, two_way, ahl_sal = terms
     c = getattr(player, "contract", None)
     if c is None:
@@ -1022,6 +1023,12 @@ def _assign_gen_contract(player, terms, salary, with_clause=False) -> None:
     sal = int(round(float(salary) / 25_000.0) * 25_000)
     c.salary = max(floor_sal, min(ceil_sal, sal))
     c.years_remaining = years
+    c.entry_level = signed and age <= 24
+    if c.entry_level:
+        # Priced as an entry-level deal, so it is one: three years signed
+        # at 18 to 21, two at 22 or 23, one at 24.
+        c.years_remaining = min(years, 3 if age <= 21 else
+                                2 if age <= 23 else 1)
     c.two_way = two_way
     c.ahl_salary = ahl_sal
     # Clauses follow perceived leverage + public UFA eligibility,
@@ -1280,14 +1287,14 @@ def apply_generation_perceived_salaries(teams, free_agents=None,
             _assign_gen_contract(p, t, t[1])
     for p in list(free_agents or []):
         t = _gen_contract_terms(p)
-        _assign_gen_contract(p, t, t[1], with_clause=True)
+        _assign_gen_contract(p, t, t[1], with_clause=True, signed=False)
     for p in list(draft_prospects or []):
         # Unsigned draft pool: reprice the ELC-band salary perceived,
         # keep the generated term structure (age-only ELC table).
         _yrs = getattr(getattr(p, "contract", None),
                        "years_remaining", None)
         t = _gen_contract_terms(p)
-        _assign_gen_contract(p, t, t[1])
+        _assign_gen_contract(p, t, t[1], signed=False)
         if _yrs is not None:
             p.contract.years_remaining = _yrs
 
@@ -1921,7 +1928,8 @@ def signing_fits(team, player, aav, years, season_year=None,
     """Shared roster/cap guard for every signing path (offer sheet,
     UFA, RFA re-sign, human finalize). Returns (ok, reason).
 
-    Terms: league minimum .. 20% of cap, 1..7 years. Cap: the DELTA
+    Terms: league minimum .. 20% of cap, and up to seven years for a
+    club's own player, six for anyone else's. Cap: the DELTA
     this deal adds to gate_charge (new hit minus the charge the
     player already carries on this club) must fit cap_headroom --
     re-signing your own man cheaper always fits, signing a $10M UFA
@@ -1936,12 +1944,16 @@ def signing_fits(team, player, aav, years, season_year=None,
         cap = int(getattr(team, "salary_cap", DEFAULT_CAP) or DEFAULT_CAP)
     except Exception:
         cap = DEFAULT_CAP
-    if not (1 <= years <= MAX_TERM_RESIGN):
+    roster = getattr(team, "roster", None) or []
+    ahl = getattr(team, "ahl_roster", None) or []
+    own = any(player is p for p in (
+        *roster, *ahl, *(getattr(team, "prospects", None) or []))) or (
+        bool(getattr(player, "rights_team", ""))
+        and player.rights_team == getattr(team, "team_name", None))
+    if not (1 <= years <= max_contract_term(own)):
         return False, "illegal_terms"
     if aav < league_minimum_salary(season_year) or aav > int(0.20 * cap):
         return False, "illegal_terms"
-    roster = getattr(team, "roster", None) or []
-    ahl = getattr(team, "ahl_roster", None) or []
     if any(player is p for p in roster):
         delta = aav - _active_roster_hit(player)
     elif any(player is p for p in ahl):

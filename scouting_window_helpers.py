@@ -256,8 +256,14 @@ def reports_of(app):
 # Real assignment create / cancel
 # ----------------------------------------------------------------------
 
-def create_scout_assignment(app, player, scout):
-    """Write a REAL scouting assignment into app.scouting_assignments.
+def _club_assignments(app, team):
+    from scouting import assignments_for
+    return assignments_for(app, team)
+
+
+def create_scout_assignment(app, player, scout, team=None):
+    """Write a REAL scouting assignment into app.scouting_assignments, or
+    into ``team``'s own when the host does it for a remote manager.
 
     Returns (ok: bool, message: str). Honors the standing 30-assignment cap
     and refuses duplicates, like the war-room quick scout and ScoutingView.
@@ -268,7 +274,13 @@ def create_scout_assignment(app, player, scout):
     if scout is None:
         return False, "No scout selected."
     try:
-        assigns = assignments_of(app)
+        from mp_routes import _mp_route
+        if _mp_route(app, "assign_scout", {
+                "scout_id": str(getattr(scout, "id", "")),
+                "player_id": str(getattr(player, "id", ""))}):
+            return True, "Sent to the host."
+        assigns = assignments_of(app) if team is None else \
+            _club_assignments(app, team)
         if player in assigns:
             other = assigns[player]
             return False, (
@@ -289,12 +301,18 @@ def create_scout_assignment(app, player, scout):
         return False, f"Could not create the assignment: {e}"
 
 
-def cancel_scout_assignment(app, player):
+def cancel_scout_assignment(app, player, team=None):
     """Remove a REAL scouting assignment. Returns (ok: bool, message: str)."""
     if player is None:
         return False, "No assignment selected."
     try:
-        assigns = assignments_of(app)
+        from mp_routes import _mp_route
+        if _mp_route(app, "assign_scout", {
+                "player_id": str(getattr(player, "id", "")),
+                "cancel": True}):
+            return True, "Sent to the host."
+        assigns = assignments_of(app) if team is None else \
+            _club_assignments(app, team)
         if player not in assigns:
             return False, "That assignment is no longer active."
         scout = assigns.pop(player)

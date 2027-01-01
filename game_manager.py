@@ -6234,12 +6234,12 @@ NHL League Office""",
                     # Item 5 scout synthesis monthly: harvest filed
                     # reports as opinions, cross-check one-voice
                     # players (bounded), grade matured snapshots vs
-                    # realized outcomes. User club only -- AI boards
-                    # already carry private beliefs (file_ai_belief).
+                    # realized outcomes. Clubs run by a person only -- AI
+                    # boards already carry private beliefs (file_ai_belief).
                     try:
                         import scout_synthesis as _ss
-                        _ut = getattr(self, "user_team", None)
-                        if _ut is not None:
+                        from scouting import human_clubs
+                        for _ut in human_clubs(self):
                             _season = int(getattr(
                                 self.league, "season_year", 0) or 0)
                             _ss.sync_from_reports(
@@ -6535,59 +6535,21 @@ NHL League Office""",
                 # team talk, no lore, no board/morale, no stats, no standings.
                 is_preseason = isinstance(game, dict) and bool(game.get('preseason'))
 
-                # How should this user game be presented? Quick sim, watch live,
-                # or ask the GM each game day. Never ask during bulk sims.
-                # When the game-day inbox bundle resolved the choice, its stored
-                # answers (presser, team talk boost, watch/quick) are used --
-                # no modal popups.
-                settings = self.get_settings()
-                mode = self._get_user_game_mode()
+                # A game somebody watches is played on the Watch screen, which
+                # records it itself; one that gets here is simulated.
+                # MainWindow asks which it is to be before the day starts.
+                # When the game-day inbox bundle was answered, its talk boost
+                # and coach instruction apply.
+                use_game_viewer = False
                 _bundle_res = getattr(self, '_game_day_resolution', None)
                 _bundle_active = (_bundle_res is not None
                                   and _bundle_res.get("date") == self.current_date)
                 _bundle_instruction = None  # D1: only the bundle carries one
                 if _bundle_active:
-                    # Web UI (Batch A, 2026-10-05): a web-set resolution is
-                    # consumed by the /watch page, never by the desktop Tk
-                    # PBP viewer -- opening it server-side would hang the day
-                    # advance on a window nobody can see. Degrade to quick sim;
-                    # the bundle's talk boost and instruction still apply.
-                    if _bundle_res.get("web"):
-                        use_game_viewer = False
-                    else:
-                        use_game_viewer = bool(_bundle_res.get("watch"))
                     _bundle_talk_boost = float(_bundle_res.get("talk_boost", 1.0) or 1.0)
                     # D1: the user's explicit coach instruction from the bundle.
                     _bundle_instruction = _bundle_res.get("instruction")
                     self._game_day_resolution = None  # consume once
-                elif getattr(self, '_bulk_simming', False):
-                    use_game_viewer = False
-                elif mode == 'watch':
-                    use_game_viewer = True
-                elif mode == 'ask':
-                    # Hide the loading toast before the Watch/Quick choice:
-                    # the sim is paused on the user now, and the toast must
-                    # never cover or block the Game Day dialog (Muck
-                    # 2026-10-02). Overlay-only -- the Continue button stays
-                    # disabled until the day finishes.
-                    try:
-                        self._update_day_sim_overlay(False)
-                    except Exception:
-                        _log.debug("suppressed exception", exc_info=True)
-                    use_game_viewer = self._ask_game_mode_dialog(home_team, away_team) == 'watch'
-                    if not use_game_viewer:
-                        # Quick Sim picked: re-show the toast for the rest of
-                        # the day. (Watch Live opens the visualizer, which
-                        # owns the UI from here.)
-                        try:
-                            self._update_day_sim_overlay(True, "Simulating games...")
-                        except Exception:
-                            _log.debug("suppressed exception", exc_info=True)
-                else:
-                    use_game_viewer = False
-                if is_preseason:
-                    # September hockey is never appointment viewing.
-                    use_game_viewer = False
 
                 # Legacy events: Winter Classic / Stadium Series. The stamp rides
                 # on the schedule entry; read it before the sim branches so both
@@ -11917,30 +11879,41 @@ NHL League Office""",
         Ported from HockeyManagerGUI.process_scouting_assignments (main.py);
         Tk window refresh replaced with the _ui_notify hook.
         """
-        import random
-        assignments = getattr(self, "scouting_assignments", None)
-        if not assignments:
-            return  # No assignments to process
-        user_team = getattr(self, "user_team", None)
-        if user_team is None:
+        from scouting import assignments_for, human_clubs
+        busy = False
+        for team in human_clubs(self):
+            assignments = assignments_for(self, team)
+            if assignments:
+                busy = True
+                self._scout_assignments_of(team, assignments)
+        if not busy:
             return
-        if not hasattr(user_team, "scouting_reports"):
-            user_team.scouting_reports = {}
+
+        # Notify UI (native Qt or Tk) to refresh any open scouting view
+        try:
+            self._ui_notify("scouting_reports_updated", {})
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+
+    def _scout_assignments_of(self, team, assignments):
+        """One club's scouts watch the players they were sent to see."""
+        import random
+        from game_classes import EmailMessage
 
         # Each day, scouts have a chance to watch the players they're assigned to
         for player, scout in list(assignments.items()):
             try:
                 pid = getattr(player, "id", None) or getattr(player, "player_id", None)
                 # Check if player already has a scouting report
-                if pid not in user_team.scouting_reports:
+                if pid not in team.scouting_reports:
                     # Create new report if none exists
-                    user_team.scouting_reports[pid] = ScoutingReport(
+                    team.scouting_reports[pid] = ScoutingReport(
                         player=player,
                         scout=scout
                     )
 
                 # Get the existing report
-                report = user_team.scouting_reports[pid]
+                report = team.scouting_reports[pid]
 
                 # Determine if scout makes progress today (random chance)
                 # Better scouts work faster
@@ -11962,15 +11935,19 @@ NHL League Office""",
                             + f"evaluation of {getattr(player, 'full_name', 'a prospect')}. "
                             + f"Projected potential: {getattr(report, 'scouted_potential', 'unknown')}."
                         }
-                        self.add_news(news_item['story'])
+                        if team is self.user_team:
+                            self.add_news(news_item['story'])
+                        else:
+                            self.send_email_to_team(team, EmailMessage(
+                                sender=getattr(scout, 'full_name', 'A scout'),
+                                sender_type="Scout",
+                                subject="Scouting report complete",
+                                content=news_item['story'],
+                                category="Scouting",
+                                game_date_sent=self.current_date))
             except Exception:
+                _log.debug("suppressed exception", exc_info=True)
                 continue
-
-        # Notify UI (native Qt or Tk) to refresh any open scouting view
-        try:
-            self._ui_notify("scouting_reports_updated", {})
-        except Exception:
-            _log.debug("suppressed exception", exc_info=True)
 
     def _audit_season_slate(self):
         """SLATE GUARANTEE, Part 2 (2026-10-02, BUG-003/004/005).
@@ -12516,6 +12493,7 @@ NHL League Office""",
             "hire_staff": self._mp_hire_staff,
             "fire_staff": self._mp_fire_staff,
             "assign_scout": self._mp_assign_scout,
+            "set_jersey": self._mp_set_jersey,
             "set_practice": self._mp_set_practice,
             "start_practice_plan": self._mp_start_practice_plan,
             "offer_sheet": self._mp_offer_sheet,
@@ -12647,6 +12625,7 @@ NHL League Office""",
                       "send_to_minors", "call_up", "claim_waivers",
                       "buyout_player", "extend_contract", "hire_staff",
                       "fire_staff", "assign_scout", "set_practice",
+                      "set_jersey",
                       "team_talk", "press_conference", "draft_pick",
                       # Adversarial sweep 2026-10-05: these were in
                       # SUPPORTED_ACTIONS with working handlers + UI
@@ -12876,9 +12855,12 @@ NHL League Office""",
                         _log.debug("suppressed exception", exc_info=True)
                     team.mp_gm_token = _gtok
                     team.mp_gm_name = _gname
+            _beside = payload.get("same_address_as") or []
             self._mp_toast(
                 f"{payload.get('name', '?')} "
-                f"claimed {payload.get('team_id', '')}")
+                f"claimed {payload.get('team_id', '')}"
+                + (f", from the same address as {', '.join(_beside)}"
+                   if _beside else ""))
         elif kind == "manager_left":
             team = self._mp_find_team(payload.get("team_id", ""))
             held = getattr(self.mp_host, "reservation_holder",
@@ -16418,8 +16400,14 @@ NHL League Office""",
         """
         import random as _random
         from game_classes import sync_player_stat_mirrors
+        from game_classes import winning_goal
         _pp = {}
         _toi_map = {}
+        _score = [result["sides"][t.team_name].goals
+                  for t in (home_team, away_team)]
+        _winner = winning_goal(
+            [(e["team"] == home_team.team_name, e["shooter"].id)
+             for e in result["events"] if e["type"] == "goal"], *_score)
         for _team, _opp in ((home_team, away_team),
                             (away_team, home_team)):
             _side = result["sides"][_team.team_name]
@@ -16444,6 +16432,10 @@ NHL League Office""",
                 _st.plus_minus = int(getattr(_st, "plus_minus", 0)
                                      or 0) + _row["plus_minus"]
                 _st.games_played += 1
+                _st.book_game_extras(
+                    seconds=_row["toi_s"], won=_row["fo_wins"],
+                    lost=_row["fo_losses"], shorthanded=_row["sh_goals"],
+                    empty_net=_row["en_goals"], winner=_p.id == _winner)
                 _toi_map[_p.id] = _row["toi_s"]
                 if _row["goals"] >= 3:
                     _notable = getattr(self, "notable_events", None)

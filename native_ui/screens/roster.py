@@ -140,41 +140,29 @@ def _contract_years(p):
     return safe_call(lambda: int(getattr(c, "years_remaining", 0) or 0), 0, context="roster/get_contract_years")
 
 
-def _jersey_validation(team, player, number):
-    """(ok, reason) -- desktop rulebook for a jersey number change.
-    Never raises. Ported from web_ui/screens/roster.py."""
-    try:
-        n = int(number)
-    except (TypeError, ValueError):
-        return False, "Enter a number between 1 and 98."
-    if not (1 <= n <= 98):
-        return False, "Numbers run 1-98."
-    try:
-        import immortality as _im
-        from game_classes import PlayerPosition as _PP
-        goalie = getattr(player, "primary_position", None) == _PP.GOALIE
-        if _im.is_number_retired(team, n) or n in _im.LEAGUE_RETIRED_NUMBERS:
-            return False, (f"No. {n} is retired by "
-                           f"{getattr(team, 'team_name', 'the club')} "
-                           f"-- pick another.")
-        if not goalie and n in _im.SKATER_BARRED_NUMBERS:
-            return False, (f"No. {n} is reserved for goaltenders "
-                           f"-- pick another.")
-        taken = set()
-        for attr in ("roster", "ahl_roster"):
-            for q in (getattr(team, attr, None) or []):
-                if q is player:
-                    continue
-                try:
-                    taken.add(int(getattr(q, "jersey_number", 0) or 0))
-                except Exception:
-                    continue
-        if n in taken:
-            return False, (f"No. {n} is already worn on the NHL/AHL roster "
-                           f"-- pick another.")
-        return True, ""
-    except Exception:
-        return False, "Could not validate the number."
+def change_jersey(screen, gm, team, player):
+    """Ask for a new number and set it, or send it to the multiplayer
+    host. True when the number changed here."""
+    from immortality import jersey_number_ok
+    from mp_routes import _mp_route
+    current = int(getattr(player, "jersey_number", 0) or 0)
+    number, ok = modal.get_int(
+        screen, "Jersey Number",
+        f"Number for {player.full_name} (current #{current}).\n"
+        f"Retired numbers stay retired; goalie numbers stay with "
+        f"goalies; duplicates blocked.",
+        current, 1, 98)
+    if not ok or number == current:
+        return False
+    ok, reason = jersey_number_ok(team, player, number)
+    if not ok:
+        modal.warning(screen, "Jersey Number", reason)
+        return False
+    if _mp_route(gm, "set_jersey", {"player_id": str(player.id),
+                                    "number": number}):
+        return False
+    player.jersey_number = number
+    return True
 
 
 def _unit_label(slot_prefix, idx):
@@ -1562,28 +1550,8 @@ class RosterScreen(BaseScreen):
         player = table.row_player(row)
         if player is None:
             return
-        cur = safe_call(lambda: int(getattr(player, "jersey_number", 0) or 0), 0, context="roster/get_jersey_number")
-        name = safe_call(lambda: getattr(player, "full_name", "?"), "?", context="roster/get_full_name")
-        n, ok = modal.get_int(
-            self, "Jersey Number",
-            f"Number for {name} (current #{cur}).\n"
-            f"Retired numbers stay retired; goalie numbers stay with "
-            f"goalies; duplicates blocked.",
-            cur, 1, 98)
-        if not ok or n == cur:
-            return
-        team = self._user_team()
-        valid, reason = _jersey_validation(team, player, n)
-        if not valid:
-            modal.warning(self, "Jersey Number", reason)
-            return
-        try:
-            player.jersey_number = n
-        except Exception as e:
-            modal.warning(
-                self, "Jersey Number", f"Could not set number: {e}")
-            return
-        self._render_table(key)
+        if change_jersey(self, self._resolve_gm(), self._user_team(), player):
+            self._render_table(key)
 
     # -- context menu ----------------------------------------------------------
 

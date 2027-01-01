@@ -3470,8 +3470,13 @@ def refresh_scout_suggestions(app, league):
                 players.extend(list(getattr(t, "roster", None) or []))
         except Exception:
             pass
+        # The scouts have one look a day: asking again gives the same
+        # answer, and the same tips are not added twice.
         import random
-        rng = random  # career stream (rng_state.py)
+        rng = random.Random("|".join(str(x) for x in (
+            "scout-tips", getattr(app, "rng_seed", None),
+            getattr(user_team, "team_name", ""),
+            getattr(app, "current_date", None))))
         added = 0
         for scout in scouts[:4]:  # cap: 4 scouts contribute
             try:

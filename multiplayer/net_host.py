@@ -59,6 +59,7 @@ the other clients rediscover/reconnect to it. See that module.
 from __future__ import annotations
 
 import collections
+import logging
 import os
 import queue
 import socket
@@ -73,6 +74,8 @@ from . import protocol as P
 from . import snapshot as SNAP
 from . import spectator as SPEC
 from .protocol import MessageReader, ProtocolError
+
+_log = logging.getLogger(__name__)
 
 DEFAULT_PORT = 27107
 HEARTBEAT_INTERVAL = 15.0
@@ -98,6 +101,10 @@ REQUEST_STATE_COOLDOWN = 3.0
 #: bulk UI flows (auto-answer presser, inbox decision sweeps);
 #: sustained human click rates are far below the refill.
 ACTION_RATE = (40.0, 20.0)
+#: Connections that have not said who they are yet, held at one time.
+MAX_UNGREETED = 32
+#: Answers remembered per manager, for an action sent twice.
+ACTIONS_REMEMBERED = 256
 CHAT_RATE = (10.0, 2.0)
 CLAIM_RATE = (6.0, 0.2)
 
@@ -207,7 +214,10 @@ class MultiplayerHost:
         # PD-25 prototype, DEFAULT OFF: per-viewer fog-redacted
         # snapshots (multiplayer/fog_redact.py). None = env flag
         # PUCK_MP_FOG_REDACT. Off = today's serialize-once broadcast
-        # of the full-truth save to every client, byte for byte.
+        # of the full-truth save, less the mail: each club's inbox goes
+        # only to whoever runs it (see _take_private). Exact ratings and
+        # potential do travel, so it is not proof against a client that
+        # reads the save.
         if fog_redact is None:
             from . import fog_redact as _fr
             fog_redact = _fr.enabled_from_env()
@@ -238,6 +248,14 @@ class MultiplayerHost:
         self._running = threading.Event()
         self._listener: Optional[socket.socket] = None
         self._threads: List[threading.Thread] = []
+        #: Inboxes and scouting reports cut from the snapshot last made:
+        #: {club: {"inbox": [...], "reports": {...}}}.
+        self._private_rows: Dict[str, Dict[str, Any]] = {}
+        #: (manager, action id) -> None while it waits, then the answer.
+        self._actions_seen: collections.OrderedDict = \
+            collections.OrderedDict()
+        #: (session, frame number) -> that key, for resolve_action.
+        self._action_keys: Dict[Tuple[str, int], Tuple[str, str]] = {}
         self._last_game_date = "unknown"
         # Once start_game() fires, the lobby is over: late joiners get the
         # live state immediately instead of waiting for another start.
@@ -936,8 +954,18 @@ class MultiplayerHost:
         views: Dict[Optional[str], bytes] = {}
         for peer in peers:
             if peer.team_id not in views:
-                views[peer.team_id] = self._encode_view(
-                    stripped, peer.team_id)
+                try:
+                    views[peer.team_id] = self._encode_view(
+                        stripped, peer.team_id)
+                except Exception as exc:
+                    # One club's view must not cost the others theirs.
+                    _log.exception("view for %s failed", peer.team_id)
+                    views[peer.team_id] = b""
+                    self.events.put(("error", {"message": (
+                        f"{peer.name} could not be sent the league: "
+                        f"{exc}")}))
+            if not views[peer.team_id]:
+                continue
             self._send_state_sync(peer, views[peer.team_id],
                                   game_date, used_label,
                                   "pd-snapshot-1")
@@ -950,8 +978,50 @@ class MultiplayerHost:
                           viewer_team_id=None):
         stripped, game_date, auto_label = \
             self._produce_snapshot_data(label, checkpoint)
+        self._private_rows = self._take_private(stripped)
         return (self._encode_view(stripped, viewer_team_id),
                 game_date, auto_label, "pd-snapshot-1")
+
+    @staticmethod
+    def _take_private(
+            stripped: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        """Cut every club's mail and scouting reports, and the async
+        league's waiting submissions, out of a snapshot meant for
+        everyone. Returns what was cut, by club. ``stripped`` is the copy strip_mp_tokens made."""
+        league = stripped.get("league")
+        if not isinstance(league, dict):
+            return {}
+        rows: Dict[str, Dict[str, Any]] = {}
+        for row in league.get("teams") or []:
+            if isinstance(row, dict) and row.get("inbox"):
+                rows[row.get("team_name")] = {"inbox": row["inbox"]}
+                row["inbox"] = []
+        for name, reports in (stripped.pop("club_scouting_reports", None)
+                              or {}).items():
+            rows.setdefault(name, {})["reports"] = reports
+        session = ((league.get("revolutionary_state") or {})
+                   .get("async_mp") or {})
+        if stripped.get("scouting_reports"):
+            # The host's own; nobody else has a use for them.
+            stripped["scouting_reports"] = {}
+        if (session.get("league") or {}).get("inbox"):
+            # The successor has them in its handoff bundle.
+            session["league"]["inbox"] = []
+        return rows
+
+    def _private_for(self, peer: "_Peer") -> bytes:
+        """What only this peer may read, signed like the snapshot. The
+        designated successor gets every club's: it may have to host."""
+        rows = self._private_rows
+        if not peer.team_id or not rows:
+            return b""
+        if peer.team_id not in self.successor_order()[:1]:
+            rows = {name: row for name, row in rows.items()
+                    if name == peer.team_id}
+        if not rows:
+            return b""
+        return SNAP.encode_signed_payload({"clubs": rows},
+                                          secret=self._join_secret)
 
     def _produce_snapshot_data(self, label: str, checkpoint: bool):
         """Serialize once -> (stripped_dict, game_date, auto_label).
@@ -1428,6 +1498,14 @@ class MultiplayerHost:
         ``ok`` True  -> ACTION_ACK (+ fresh STATE_SYNC to everyone).
         ``ok`` False -> ACTION_REJECT with ``detail`` as the reason.
         """
+        key = self._action_keys.pop((client_id, msg_seq), None)
+        if key is not None:
+            self._actions_seen[key] = (ok, detail)
+            # The same action sent again meanwhile, over a new connection.
+            for (other, seq), waiting in list(self._action_keys.items()):
+                if waiting == key:
+                    self.resolve_action(other, seq, ok, detail,
+                                        broadcast=False)
         peer = self._find_peer(client_id)
         if peer is None:
             return
@@ -1449,7 +1527,7 @@ class MultiplayerHost:
 
     def _spawn(self, target, name: str) -> None:
         t = threading.Thread(target=target, name=name, daemon=True)
-        self._threads.append(t)
+        self._threads = [x for x in self._threads if x.is_alive()] + [t]
         t.start()
 
     def _accept_loop(self) -> None:
@@ -1472,7 +1550,14 @@ class MultiplayerHost:
                 pass
             peer = _Peer(conn, addr)
             with self._peers_lock:
-                self._peers[peer.session_id] = peer
+                waiting = sum(not p.handshake_done
+                              for p in self._peers.values())
+                full = waiting >= MAX_UNGREETED
+                if not full:
+                    self._peers[peer.session_id] = peer
+            if full:
+                conn.close()
+                continue
             self._spawn(lambda p=peer: self._peer_loop(p),
                         f"mp-peer-{peer.session_id}")
 
@@ -1794,12 +1879,12 @@ class MultiplayerHost:
         # Unique-ify duplicate display names.
         with self._peers_lock:
             taken = {p.name for p in self._peers.values() if p is not peer}
-        base, i = name, 2
-        while name in taken:
-            name = f"{base} ({i})"
-            i += 1
-        peer.name = name
-        peer.handshake_done = True
+            base, i = name, 2
+            while name in taken:
+                name = f"{base} ({i})"
+                i += 1
+            peer.name = name
+            peer.handshake_done = True
         peer.snapshot_formats = formats
         caps = msg.get("capabilities")
         peer.capabilities = [str(c) for c in caps] \
@@ -1968,6 +2053,18 @@ class MultiplayerHost:
                 f"{team_id} is already managed by {taken[team_id]}"))
             return
         _tok = getattr(peer, "rejoin_token", "") or ""
+        same_place = []
+        if self._game_started:
+            with self._peers_lock:
+                others = [p for p in self._peers.values()
+                          if p is not peer and p.team_id]
+            if _tok and any(p.rejoin_token == _tok for p in others):
+                self._send(peer, P.ERROR, P.error_msg(
+                    "you already run a club in this league from another "
+                    "window; close it first"))
+                return
+            same_place = [p.team_id for p in others
+                          if p.addr[0] == peer.addr[0]]
         # Good-faith multiplayer (Chris, 2026-10-05): no persistent
         # reservation refusals. Anyone may claim any claimable club
         # that isn't held by a currently-connected peer (or the host).
@@ -1998,6 +2095,7 @@ class MultiplayerHost:
                          {"session_id": peer.session_id,
                           "name": peer.name, "team_id": team_id,
                           "previous_team_id": previous_team_id,
+                          "same_address_as": same_place,
                           "gm_token": _tok}))
         # A newly active manager joins the advance gate for this cycle.
         self.events.put(("advance_changed", {}))
@@ -2036,6 +2134,26 @@ class MultiplayerHost:
                         "action_seq": msg.get("seq", 0),
                         "reason": "you can only manage your own team"})
             return
+        seq = msg.get("seq", 0)
+        action_id = str(msg.get("action_id", "") or "")[:64]
+        if action_id:
+            key = (peer.rejoin_token or peer.session_id, action_id)
+            if key in self._actions_seen:
+                # Sent twice: the first one's answer, or its turn to come.
+                answer = self._actions_seen[key]
+                if answer is None:
+                    self._action_keys[(peer.session_id, seq)] = key
+                else:
+                    self.resolve_action(peer.session_id, seq, *answer,
+                                        broadcast=False)
+                return
+            self._actions_seen[key] = None
+            self._action_keys[(peer.session_id, seq)] = key
+            while len(self._actions_seen) > ACTIONS_REMEMBERED * max(
+                    1, self.peer_count()):
+                self._actions_seen.popitem(last=False)
+            while len(self._action_keys) > 4 * ACTIONS_REMEMBERED:
+                self._action_keys.pop(next(iter(self._action_keys)))
         params = dict(params)
         params.setdefault("team_id", peer.team_id)
         # Queue for the main thread -- game objects are never touched here.
@@ -2083,16 +2201,27 @@ class MultiplayerHost:
                          fmt) -> bool:
         # Pre-envelope peers are refused at HELLO, so every peer here
         # speaks signed envelopes. No legacy format is ever sent.
+        private = b"" if self.fog_redact else self._private_for(peer)
         return self._send(peer, P.STATE_SYNC,
                           P.state_sync(save_bytes, game_date, label,
-                                       snapshot_format=fmt))
+                                       snapshot_format=fmt,
+                                       private=private))
 
     def _broadcast_state_sync(self, save_bytes, game_date, label,
                               fmt) -> None:
-        """Broadcast STATE_SYNC, encoding the frame exactly once."""
-        self._broadcast(P.STATE_SYNC,
-                        P.state_sync(save_bytes, game_date, label,
-                                     snapshot_format=fmt))
+        """Broadcast STATE_SYNC: one frame for everyone, unless there is
+        mail to go with it for each of them."""
+        if self._private_rows:
+            with self._peers_lock:
+                peers = [p for p in self._peers.values()
+                         if p.handshake_done]
+            for peer in peers:
+                self._send_state_sync(peer, save_bytes, game_date, label,
+                                      fmt)
+        else:
+            self._broadcast(P.STATE_SYNC,
+                            P.state_sync(save_bytes, game_date, label,
+                                         snapshot_format=fmt))
         # Every broadcast is also a handoff refresh: the successor's
         # bundle must never be older than the last synced state.
         try:

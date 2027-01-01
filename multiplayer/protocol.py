@@ -75,6 +75,7 @@ import pickle
 import struct
 import sys
 import time
+import uuid
 from typing import Any, Dict, Iterator, List, Optional
 
 # ---------------------------------------------------------------------------
@@ -220,6 +221,7 @@ SUPPORTED_ACTIONS = {
     "set_lines",        # params: {team_id, lines: {...}}
     "set_tactics",      # params: {team_id, tactics: {...}}
     "set_captaincy",    # params: {team_id, captain_id, alt_ids: [...]}
+    "set_jersey",       # params: {team_id, player_id, number}
     "set_trade_block",  # params: {team_id, player_ids: [...]}
     "sign_free_agent",  # params: {team_id, player_id, contract: {...}}
     "propose_trade",    # params: {team_id, partner_team_id, offer: {...}}
@@ -256,7 +258,8 @@ SUPPORTED_ACTIONS = {
     # Staff / scouting / practice / room (Phase 2).
     "hire_staff",       # params: {team_id, staff_id, role, salary, years, assignment: nhl|ahl}
     "fire_staff",       # params: {team_id, staff_id}
-    "assign_scout",     # params: {team_id, scout_id, region}
+    "assign_scout",     # params: {team_id, scout_id, region} or
+                        #   {scout_id, player_id} or {player_id, cancel}
     "set_practice",
     "start_practice_plan",  # params: {team_id, player_id, practice_type,
                            #          intensity, total_sessions}
@@ -641,16 +644,23 @@ def lobby_state(managers: List[Dict[str, str]],
             "host_epoch": int(host_epoch or 1)}
 
 
-def action(action_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
-    return {"type": ACTION, "action": action_name, "params": params}
+def action(action_name: str, params: Dict[str, Any],
+           action_id: str = "") -> Dict[str, Any]:
+    """``action_id`` names one decision: sent again with the same one, it
+    is answered again and not done again."""
+    return {"type": ACTION, "action": action_name, "params": params,
+            "action_id": action_id or uuid.uuid4().hex}
 
 
 def state_sync(save_bytes: bytes, game_date: str, label: str,
-               snapshot_format: str = "pd-snapshot-1") -> Dict[str, Any]:
+               snapshot_format: str = "pd-snapshot-1",
+               private: bytes = b"") -> Dict[str, Any]:
     """STATE_SYNC payload. ``save_bytes`` is a signed data-only
     snapshot envelope (multiplayer/snapshot.py). There is no legacy
-    fallback format on the wire any more."""
+    fallback format on the wire any more. ``private`` is a second signed
+    envelope with what only this viewer may read: their club's inbox and scouting reports."""
     return {"type": STATE_SYNC, "save_bytes": save_bytes,
+            "private": private,
             "game_date": game_date, "label": label,
             "snapshot_format": snapshot_format}
 

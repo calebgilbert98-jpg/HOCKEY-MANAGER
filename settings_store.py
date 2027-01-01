@@ -47,6 +47,7 @@ def default_settings():
             'simulation_speed': 'Fast (Current)',
             'auto_continue_non_game_days': False,
             'always_show_daily_results': True,
+            'user_game_mode': 'ask',        # quick, ask or watch
             'use_game_viewer': False,
             'game_viewer_mode': 'Full Game',
             'draft_class_quality': 'Normal',
@@ -103,3 +104,19 @@ def load_settings(path=None):
     except Exception as e:
         _log.warning("could not load settings, using defaults: %s", e)
     return settings
+
+
+def write_settings(settings, path=None):
+    """Save the settings file in one step: a crash half-way leaves the old
+    one whole. Raises OSError when it can't be written."""
+    path = path or user_paths.settings_path()
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    part = f"{path}.{os.getpid()}.part"
+    try:
+        with open(part, "w", encoding="utf-8") as f:
+            json.dump(settings, f, indent=2)
+        os.replace(part, path)
+    except BaseException:
+        if os.path.exists(part):
+            os.remove(part)
+        raise

@@ -30,6 +30,8 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
 
+import settings_store
+
 from .base import BaseScreen, clear_layout
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -107,20 +109,23 @@ _FIELDS = {
 
 
 # ----------------------------------------------------------------------
-# Watch mode (native equivalent of web_ui.bridge._watch_mode)
+# Game days: simulate the club's own games, watch them, or ask each time
 # ----------------------------------------------------------------------
-_watch_mode = "quick"
+WATCH_MODES = ("watch", "ask", "quick")
 
 
 def get_watch_mode():
-    """Current game-day mode: 'watch' or 'quick'. Hub/continue reads this."""
-    return _watch_mode
+    """'watch', 'ask' or 'quick'. Continue reads this on a game day."""
+    return get_setting("simulation", "user_game_mode", "ask")
 
 
-def set_watch_mode(mode):
-    global _watch_mode
-    if mode in ("watch", "quick"):
-        _watch_mode = mode
+def set_watch_mode(mode, game=None):
+    """Save the choice, and tell a career that is already open."""
+    ok, message = set_setting("simulation", "user_game_mode", mode)
+    settings = getattr(game, "user_settings", None)
+    if ok and isinstance(settings, dict):
+        settings.setdefault("simulation", {})["user_game_mode"] = mode
+    return ok, message
 
 
 # ----------------------------------------------------------------------
@@ -169,6 +174,7 @@ def _local_defaults():
             'simulation_speed': 'Fast (Current)',
             'auto_continue_non_game_days': False,
             'always_show_daily_results': True,
+            'user_game_mode': 'ask',
             'use_game_viewer': False,
             'game_viewer_mode': 'Full Game',
             'draft_class_quality': 'Normal',
@@ -325,9 +331,7 @@ def reset_to_defaults():
             else:
                 sec[key] = coerced
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            json.dump(settings, f, indent=2)
+        settings_store.write_settings(settings, path)
     except Exception as e:
         return False, [("", "", f"could not save settings.json: {e}")]
     # Verify VALUES through the game's loader, not just keys on disk.
@@ -359,6 +363,9 @@ def _field_value(tab, key, settings):
 
 def _validate(tab, key, value):
     """Mirror of web's _validate. Returns (ok, coerced, error)."""
+    if (tab, key) == ("simulation", "user_game_mode"):
+        # Has a control of its own, not a row in _FIELDS.
+        return value in WATCH_MODES, value, "unknown game-day mode"
     fields = {f[1]: f for f in _FIELDS.get(tab, [])}
     if key not in fields:
         return False, None, f"unknown setting {tab}.{key}"
@@ -460,9 +467,7 @@ def set_setting(tab, key, value):
     else:
         settings[tab][key] = coerced
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            json.dump(settings, f, indent=2)
+        settings_store.write_settings(settings, path)
     except Exception as e:
         return False, f"could not save settings.json: {e}"
     try:
@@ -505,8 +510,8 @@ class SettingsScreen(BaseScreen):
         row = QHBoxLayout()
         lab = QLabel("How to handle games")
         style_text(lab, None, None, 700)
-        hint = QLabel("Watch opens the live visualizer on game days. "
-                      "Quick sim resolves them instantly.")
+        hint = QLabel("On your own game days, Continue opens the game to "
+                      "watch, plays it at once, or asks you which.")
         hint.setWordWrap(True)
         style_text(hint, "muted", 12)
         lab_col = QVBoxLayout()
@@ -519,8 +524,11 @@ class SettingsScreen(BaseScreen):
         self._watch_group = QButtonGroup(self)
         self._watch_group.setExclusive(True)
         self._watch_btn = QPushButton("Watch games")
+        self._ask_btn = QPushButton("Ask each time")
         self._quick_btn = QPushButton("Quick sim all")
-        for i, btn in enumerate((self._watch_btn, self._quick_btn)):
+        self._watch_btns = dict(zip(WATCH_MODES, (
+            self._watch_btn, self._ask_btn, self._quick_btn)))
+        for i, btn in enumerate(self._watch_btns.values()):
             btn.setCheckable(True)
             btn.setCursor(Qt.PointingHandCursor)
             btn.setStyleSheet(
@@ -532,10 +540,9 @@ class SettingsScreen(BaseScreen):
                 f"QPushButton:hover {{ color: {TOKENS['text_strong']}; }}")
             self._watch_group.addButton(btn, i)
             seg.addWidget(btn)
-        self._watch_btn.toggled.connect(
-            lambda checked: checked and self._set_watch("watch"))
-        self._quick_btn.toggled.connect(
-            lambda checked: checked and self._set_watch("quick"))
+        for mode, btn in self._watch_btns.items():
+            btn.toggled.connect(lambda checked, mode=mode:
+                                checked and self._set_watch(mode))
         row.addLayout(seg)
         gl.addLayout(row)
         self._layout.addWidget(gd)
@@ -634,13 +641,10 @@ class SettingsScreen(BaseScreen):
             # (tabs have 1-5 fields; the rest was a void).
             layout.addWidget(self._tab_fill(tab_id, settings), 1)
         # sync watch-mode buttons without firing toggles
-        for btn in (self._watch_btn, self._quick_btn):
+        for btn in self._watch_btns.values():
             btn.blockSignals(True)
-        if get_watch_mode() == "watch":
-            self._watch_btn.setChecked(True)
-        else:
-            self._quick_btn.setChecked(True)
-        for btn in (self._watch_btn, self._quick_btn):
+        self._watch_btns.get(get_watch_mode(), self._ask_btn).setChecked(True)
+        for btn in self._watch_btns.values():
             btn.blockSignals(False)
         self._refresh_world_detail()
 
@@ -980,8 +984,8 @@ class SettingsScreen(BaseScreen):
             f"QPushButton#set-toggle:hover {{ color: {TOKENS['text_strong']}; }}")
 
     def _set_watch(self, mode):
-        set_watch_mode(mode)
-        self._save_state.setText("Saved ✓")
+        ok, message = set_watch_mode(mode, self.game)
+        self._save_state.setText("Saved ✓" if ok else message)
         self._clear_timer.start(2000)
 
     def _on_reset_clicked(self):

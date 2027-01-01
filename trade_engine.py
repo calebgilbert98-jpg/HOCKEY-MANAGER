@@ -2304,11 +2304,12 @@ def _cap_ok_after(team, outgoing, incoming, retention=None) -> bool:
     # placement), and acquiring one raises it by his. Pricing the deal
     # against the pre-trade ceiling let a compliant club swap a $10M
     # LTIR hit for a $9M player and land $9M over the real ceiling.
-    def _ltir_contrib(p):
+    def _ltir_contrib(p, space=None):
         try:
             if str(getattr(p, "ir_status", "None") or "None") != "LTIR":
                 return 0
-            space = int(getattr(p, "ltir_space_at_placement", 0) or 0)
+            if space is None:
+                space = int(getattr(p, "ltir_space_at_placement", 0) or 0)
             return max(0, _player_cap_hit(p) - space)
         except Exception:
             return 0
@@ -2316,8 +2317,10 @@ def _cap_ok_after(team, outgoing, incoming, retention=None) -> bool:
     cap_after -= sum(_ltir_contrib(p) for p in outgoing
                      if not _is_pick(p)
                      and p in (getattr(team, "roster", None) or []))
-    cap_after += sum(_ltir_contrib(p) for p in incoming
-                     if not _is_pick(p))
+    # A man arriving on LTIR relieves his new club by what it has no room
+    # for, not by what his old one lacked (execute_trade stamps the same).
+    cap_after += sum(_ltir_contrib(p, max(0, cap - current))
+                     for p in incoming if not _is_pick(p))
     if current <= cap:
         return resulting <= cap_after
     # Over the cap: only a strict reduction of the OVERAGE is legal
@@ -3377,12 +3380,14 @@ def _shop_package(cands, budget, max_assets):
 
 
 def shop_player(player, seller_team, teams=None, league=None,
-                max_assets=4):
+                max_assets=4, date_str=""):
     """Shop `player` to all clubs in one action -> ranked [ShopOffer].
 
     teams defaults to league.teams; the seller is excluded. Only offers
-    the buying club's ai_consider_trade accepts (and that leave the
-    seller cap-legal) are returned, best-for-seller first. Pure: no
+    the buying club's ai_consider_trade accepts are returned,
+    best-for-seller first. The cap is no bar: execute_trade lets a deal
+    take the seller over it, and Continue waits until he is back under.
+    Pure: no
     assets move until accept_best_shop_offer(). Never raises on a
     malformed club -- that club simply makes no offer.
     """
@@ -3406,7 +3411,10 @@ def shop_player(player, seller_team, teams=None, league=None,
     if _own_cache:
         begin_day_cache()
     try:
+        from game_classes import is_human_managed
         for buyer in teams or []:
+            if is_human_managed(buyer):
+                continue        # answers for itself, on the Trades screen
             if buyer is seller_team or getattr(buyer, "team_name", None) \
                     == getattr(seller_team, "team_name", None):
                 continue
@@ -3440,8 +3448,6 @@ def shop_player(player, seller_team, teams=None, league=None,
                     pkg = _shop_package(cands, target * frac, max_assets)
                     if not pkg:
                         continue
-                    if not _cap_ok_after(seller_team, [player], pkg):
-                        continue
                     # Dress-minimum preflight (same guard execute_trade
                     # applies): a shopped offer the buyer/seller cannot
                     # legally dress after is not a real offer -- the
@@ -3465,7 +3471,7 @@ def shop_player(player, seller_team, teams=None, league=None,
                     try:
                         if _flip_blocked_reason(
                                 league, seller_team, buyer,
-                                [player], pkg, ""):
+                                [player], pkg, date_str):
                             continue
                     except Exception:
                         pass
@@ -3591,6 +3597,7 @@ def shop_and_accept_best(player, seller_team, teams=None, league=None,
     """The whole lever in one action: shop to all clubs, accept best.
     Returns (offers, accepted_offer_or_None, CompletedTrade_or_None)."""
     offers = shop_player(player, seller_team, teams=teams, league=league,
+                         date_str=date_str,
                          max_assets=max_assets)
     offer, result = accept_best_shop_offer(
         player, seller_team, offers, date_str=date_str, league=league,
@@ -3972,7 +3979,8 @@ def apply_clause_to_contract(contract, kind, list_size=10, player=None):
 
 
 def execute_trade(user_team, partner_team, user_assets, partner_assets,
-                  date_str="", league=None, board=None, retention=None) -> CompletedTrade:
+                  date_str="", league=None, board=None, retention=None,
+                  consented=False) -> CompletedTrade:
     """Move players and picks. Assumes the deal was accepted.
 
     league/board are optional: when provided (user-involved deals), the
@@ -3981,6 +3989,9 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     movement itself is untouched.
 
     retention (optional, player id -> pct): retained-salary terms.
+    consented: both clubs' managers agreed. Without it a deal between two
+    clubs that people run is blocked; only an AI's yes comes from here.
+
     Preflighted BEFORE the move (an illegal term blocks the whole deal);
     applied after, with the retaining club being whichever side traded the
     player away. Real NHL limits (50% per deal, 3 slots, 15% aggregate,
@@ -4023,6 +4034,11 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     if not user_assets or not partner_assets:
         return _blocked("Both sides must put at least one asset "
                         "on the table.")
+    from game_classes import is_human_managed
+    if not consented and is_human_managed(user_team) \
+            and is_human_managed(partner_team):
+        return _blocked(f"{partner_team.team_name} has a manager of its own, "
+                        "who hasn't agreed to this.")
     _u_keys = {(("pick" if _is_pick(a) else "player"),
                 str(getattr(a, "id", "") or id(a))) for a in user_assets}
     _both = _u_keys & {(("pick" if _is_pick(a) else "player"),
@@ -4352,6 +4368,8 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
             partner_team.team_name: _tr.read_trade(
                 partner_team, partner_assets, user_assets, _ev.user_value,
                 _ev.partner_value, league, _today)}
+    from salary_cap_system import cap_headroom
+    _rooms = {id(t): cap_headroom(t) for t in (user_team, partner_team)}
     for a in user_assets:
         if isinstance(a, DraftPick):
             _move_pick(a, user_team, partner_team)
@@ -4402,6 +4420,11 @@ def execute_trade(user_team, partner_team, user_assets, partner_assets,
     # here silently dropped every MP retention term after the cap check
     # had already modeled it. Failures are unexpected -- still guarded,
     # never fatal to the completed move.
+    for _club, _came in ((partner_team, user_assets),
+                         (user_team, partner_assets)):
+        for a in _came:
+            if str(getattr(a, "ir_status", "") or "") == "LTIR":
+                a.ltir_space_at_placement = max(0, _rooms[id(_club)])
     retention_notes = []
     if _all_terms:
         for _src_team, _assets in ((user_team, user_assets),

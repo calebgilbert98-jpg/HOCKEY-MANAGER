@@ -3020,6 +3020,9 @@ class GameSim:
             for _dp in players_to_credit:
                 _credited.add(getattr(_dp, 'id', None))
 
+        from game_classes import winning_goal
+        _winner_id = winning_goal(getattr(self, "_goal_order", ()),
+                                  self.home_score, self.away_score)
         # Flush per-game skater shots into season stats (goals/assists/PIM
         # are written live; shots were only in game_stats and never flushed).
         for stats in self.game_stats.values():
@@ -3039,6 +3042,13 @@ class GameSim:
                 player.stats.power_play_assists = int(
                     getattr(player.stats, 'power_play_assists', 0) or 0) \
                     + int(stats.get('power_play_assists', 0) or 0)
+                player.stats.book_game_extras(
+                    seconds=stats.get('time_on_ice'),
+                    won=stats.get('faceoffs_won'),
+                    lost=stats.get('faceoffs_lost'),
+                    shorthanded=stats.get('short_handed_goals'),
+                    empty_net=stats.get('empty_net_goals'),
+                    winner=player.id == _winner_id)
             except Exception:
                 pass
 
@@ -9855,6 +9865,8 @@ class GameSim:
             self.game_stats[assist_player.id]['a'] += 1
             assist_str.append(assist_player.last_name)
         
+        self.__dict__.setdefault("_goal_order", []).append(
+            (scoring_team is self.home_team, shooter.id))
         if scoring_team is self.home_team:
             self.home_score += 1
         else:

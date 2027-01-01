@@ -634,23 +634,13 @@ class EntityContextMenu(QMenu):
         scout = combo.currentData()
         if scout is None:
             return
-        # Same write the Scouting screen performs (dict player -> scout),
-        # with the module-function fallback the screen uses when the
-        # dict is absent.
+        # Same call the Scouting screen makes.
         try:
-            assignments = getattr(game, "scouting_assignments", None)
-            if assignments is not None:
-                assignments[player] = scout
-            else:
-                import scouting as _sm
-                if hasattr(_sm, "apply_player_assignment"):
-                    _sm.apply_player_assignment(
-                        game, getattr(player, "id", None),
-                        getattr(scout, "id", None))
-            modal.information(
-                main_window, "Scout Assigned",
-                f"{getattr(scout, 'full_name', '?')} assigned to scout "
-                f"{getattr(player, 'full_name', '?')}.")
+            from scouting_window_helpers import create_scout_assignment
+            ok, text = create_scout_assignment(game, player, scout)
+            (modal.information if ok else modal.warning)(
+                main_window,
+                "Scout Assigned" if ok else "Assignment Failed", text)
         except Exception as exc:
             modal.warning(
                 main_window, "Assignment Failed",

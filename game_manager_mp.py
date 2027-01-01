@@ -635,10 +635,30 @@ class MultiplayerMixin:
                 "Award accepted.") if (res or {}).get("ok") else \
             (False, str((res or {}).get("reason", "decision failed")))
 
+    def _mp_set_jersey(self, params, team, manager):
+        """Give one of the club's players another number."""
+        from immortality import jersey_number_ok
+        player = self._mp_team_player(team, params.get("player_id", "") or "")
+        if player is None:
+            return False, "That player isn't on your club."
+        ok, reason = jersey_number_ok(team, player, params.get("number"))
+        if not ok:
+            return False, reason
+        player.jersey_number = int(params["number"])
+        return True, f"{player.full_name} now wears {player.jersey_number}."
+
     def _mp_assign_scout(self, params, team, manager):
-        """Assign a scout to a region: same storage the scouting screen
-        writes (game_manager.scout_region_assignments, keyed by scout)."""
+        """Assign a scout to a region (scout_region_assignments, keyed by
+        scout), or, with ``player_id``, to one player; ``cancel`` calls
+        whoever watches that player home."""
         sid = str(params.get("scout_id", "") or "")
+        pid = str(params.get("player_id", "") or "")
+        if pid and params.get("cancel"):
+            from scouting import assignments_for
+            from scouting_window_helpers import cancel_scout_assignment
+            player = next((p for p in assignments_for(self, team)
+                           if str(getattr(p, "id", "")) == pid), None)
+            return cancel_scout_assignment(self, player, team)
         region = params.get("region")
         scout = None
         try:
@@ -651,10 +671,23 @@ class MultiplayerMixin:
                 break
         if scout is None:
             return False, "That scout isn't on your staff."
+        if pid:
+            from scouting_window_helpers import create_scout_assignment
+            lg = self.league
+            player = next(
+                (p for group in (
+                    getattr(lg, "draft_prospects", None),
+                    getattr(lg, "draft_reentries", None),
+                    getattr(lg, "free_agents", None),
+                    *(getattr(t, attr, None) for t in lg.teams
+                      for attr in ("roster", "ahl_roster", "prospects")))
+                 for p in group or []
+                 if str(getattr(p, "id", "")) == pid), None)
+            return create_scout_assignment(self, player, scout, team)
         if region is not None:
-            # Regions are free-form names; only reject an empty string,
-            # never a real region name.
             region = str(region).strip() or None
+            if region and region not in _sc.ALL_SCOUT_REGIONS:
+                return False, "That isn't a region your scouts cover."
         try:
             _sc.set_scout_region(
                 getattr(self, "game_manager", self), scout, region)
@@ -1217,7 +1250,7 @@ class MultiplayerMixin:
                 in_players + in_picks, date_str=date_str,
                 league=getattr(self, "league", None),
                 board=getattr(self, "board", None),
-                retention=retention or None)
+                retention=retention or None, consented=True)
         except Exception as e:
             self._mp_clear_proposal_waivers(proposal)
             return False, f"Trade engine refused: {e}"

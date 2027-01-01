@@ -825,7 +825,8 @@ class MultiplayerClient:
             self.stats["syncs_received"] += 1
             pending = (bytes(msg.get("save_bytes", b"") or b""),
                        self.game_date, msg.get("label", ""),
-                       msg.get("snapshot_format", "") or "")
+                       msg.get("snapshot_format", "") or "",
+                       bytes(msg.get("private", b"") or b""))
             with self._sync_cond:
                 if self._pending_sync is not None:
                     # Decoder hasn't taken the previous sync yet:
@@ -1059,11 +1060,21 @@ class MultiplayerClient:
                         return
 
     def _decode_and_queue_sync(self, pending) -> None:
-        save_bytes, game_date, label, fmt = pending
+        save_bytes, game_date, label, fmt, private = pending
         try:
             # Signed envelopes only: unsigned/legacy always reject.
             data = SNAP.decode_snapshot(
                 save_bytes, secret=self._join_secret)
+            if private:
+                clubs = SNAP.decode_signed_payload(
+                    private, secret=self._join_secret).get("clubs") or {}
+                for row in (data.get("league") or {}).get("teams") or []:
+                    mine = clubs.get(row.get("team_name")) or {}
+                    if "inbox" in mine:
+                        row["inbox"] = mine["inbox"]
+                data["club_scouting_reports"] = {
+                    name: club["reports"] for name, club in clubs.items()
+                    if club.get("reports")}
         except SNAP.SnapshotTrustError as exc:
             # Trust rejection (legacy pickle / bad signature): never
             # queue it, never write it to the fallback file, and

@@ -1470,9 +1470,15 @@ class GameSaveManager(SaveReferencesMixin):
                 # saved: every load sent the scouts home.
                 'scouting_assignments': [
                     [getattr(_p, 'id', None), getattr(_s, 'id', None)]
-                    for _p, _s in (getattr(
-                        self.game_manager, 'scouting_assignments', None)
-                        or {}).items()],
+                    for _jobs in [
+                        getattr(self.game_manager, 'scouting_assignments',
+                                None) or {},
+                        *(getattr(self.game_manager,
+                                  'club_scouting_assignments', None)
+                          or {}).values()]
+                    for _p, _s in _jobs.items()],
+                # Remote managers' reports, by club (multiplayer host).
+                'club_scouting_reports': self._serialize_club_reports(),
                 # Media storylines (Bucket 1): were never persisted — every
                 # save/load wiped narrative state. Now serialized; old saves
                 # default to empty list.

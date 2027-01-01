@@ -364,6 +364,23 @@ class PlayerStats:
     # GameSim tracked it per-game and dropped it at the whistle, the
     # other engines never generated it, and every screen read 0.
     plus_minus: int = 0
+    # Written by book_game_extras; the spatial engine adds to the same names.
+    time_on_ice: float = 0.0        # seconds
+    faceoff_wins: int = 0
+    faceoff_losses: int = 0
+    shorthanded_goals: int = 0
+    empty_net_goals: int = 0
+    game_winning_goals: int = 0
+
+    def book_game_extras(self, seconds=0, won=0, lost=0, shorthanded=0,
+                         empty_net=0, winner=False) -> None:
+        """Add one game's ice time, faceoffs and kinds of goal."""
+        self.time_on_ice += float(seconds or 0)
+        self.faceoff_wins += int(won or 0)
+        self.faceoff_losses += int(lost or 0)
+        self.shorthanded_goals += int(shorthanded or 0)
+        self.empty_net_goals += int(empty_net or 0)
+        self.game_winning_goals += int(bool(winner))
 
     @property
     def points(self) -> int:
@@ -423,6 +440,15 @@ def record_goalie_decision(stats, won, went_ot=False, is_playoff=False):
         return "OTL"
     stats.losses = int(getattr(stats, "losses", 0) or 0) + 1
     return "L"
+
+
+def winning_goal(scorers, home_goals, away_goals):
+    """Who scored the winner: ``scorers`` is [(home side?, player)] in the
+    order the goals came. None for a tie or a shootout."""
+    home = [who for is_home, who in scorers if is_home]
+    away = [who for is_home, who in scorers if not is_home]
+    won, lost = (home, away) if home_goals > away_goals else (away, home)
+    return won[len(lost)] if len(won) > len(lost) else None
 
 
 def sync_player_stat_mirrors(player) -> None:
@@ -6060,6 +6086,10 @@ class League:
             except Exception as _e:
                 print(f"⚠️ Queued expansion not applied ({_e}); "
                       f"schedule continues with current clubs.")
+        # Rollover keeps this up to date; a new league has no rollover yet.
+        for team in self.teams:
+            if not getattr(team, "_cap_season_year", 0):
+                team._cap_season_year = int(season_year)
         print(f"🏒 Generating league schedule for {season_year}-{season_year+1} season...")
 
         # NHL slate length, persisted on the league so season-completion,

@@ -7095,6 +7095,8 @@ class MainWindow(QMainWindow):
             if blockers:
                 self.show_blockers(blockers)
                 return
+            if self._watch_todays_game():
+                return
             # Fallback save before the sim (standard pattern). NOTE: a single
             # day is not a heavy sim, so the ask_heavy_sim confirmation gate
             # is deliberately NOT applied here -- gating every Continue
@@ -7228,6 +7230,29 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[native] season wrapped prompt failed: {e}")
         self._maybe_auto_continue()
+
+    def _watch_todays_game(self):
+        """Game day, and the GM would rather see it: open it on the Watch
+        screen, which plays and records it. True when it was opened."""
+        from mp_routes import is_mp_client
+        from native_ui.screens.settings import get_watch_mode
+        gm = getattr(self.game, "game_manager", None) or self.game
+        answered = getattr(gm, "_game_day_resolution", None) or {}
+        mode = get_watch_mode()
+        if (mode == "quick" or is_mp_client(gm)
+                or answered.get("date") == gm.current_date):
+            return False
+        game = next((g for g in gm.league.schedule or []
+                     if isinstance(g, dict) and g.get("date") == gm.current_date
+                     and gm.user_team in (g.get("home_team"),
+                                          g.get("away_team"))), None)
+        if game is None or game.get("preseason") or game.get("watched"):
+            return False
+        if mode == "ask" and self._notify_ask_game_mode(
+                game["home_team"], game["away_team"]) != "watch":
+            return False
+        self.show_screen("watch")
+        return True
 
     def _user_game_today(self):
         try:

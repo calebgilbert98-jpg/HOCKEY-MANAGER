@@ -362,36 +362,10 @@ class GMOptionsScreen(BaseScreen):
         key = self._mode_combo.itemData(index)
         if key not in ("quick", "watch", "ask"):
             return
-        app = self._app()
-        setter = getattr(app, "_set_user_game_mode", None)
-        if callable(setter):
-            try:
-                setter(key)
-                return
-            except Exception:
-                pass
-        # Fallback: replicate mainline's settings persistence.
-        try:
-            settings = self._settings()
-            settings.setdefault("simulation", {})["user_game_mode"] = key
-            settings["simulation"]["use_game_viewer"] = (key == "watch")
-            self._persist_settings(settings)
-        except Exception:
-            pass
-
-    @staticmethod
-    def _persist_settings(settings):
-        import json
-        import os
-        # Lane K: settings.json lives in user_data_dir() (outside
-        # the install folder when frozen); the __file__-relative
-        # path landed in _internal and was deleted by updates.
-        import user_paths
-        path = user_paths.settings_path()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            json.dump(settings, f, indent=2)
-
+        from native_ui.screens.settings import set_watch_mode
+        ok, message = set_watch_mode(key, self._app())
+        if not ok:
+            print(f"[gm_options] game-day mode not saved: {message}")
 
     # ------------------------------------------------------------------
     # league office (lane F): expansion / relocation / era presets.
@@ -549,7 +523,7 @@ class GMOptionsScreen(BaseScreen):
         try:
             result = ex.relocate_live(
                 league, team, city.strip(),
-                new_name=name.strip() or None)
+                new_name=name.strip() or None, game=self._app())
         except Exception as e:
             modal.warning(self, "Relocate Team", str(e))
             return

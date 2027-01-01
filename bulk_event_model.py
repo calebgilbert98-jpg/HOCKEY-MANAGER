@@ -135,9 +135,7 @@ def _attr(p, name, default=50.0):
         v = float(getattr(p, name, default) or default)
     except Exception:
         v = default
-    # Attribute scales in this codebase are mixed 1-20 / 1-100 by era;
-    # squash 1-20 onto 1-100 so weights never explode either way.
-    return v * 5.0 if 0 < v <= 20 else v
+    return v        # 1-100; saves from the 1-20 days are converted on load
 
 
 def dress(team):
@@ -289,11 +287,13 @@ def _lineup_dress(team):
     if not fwds and not defs and not goalies:
         return None
 
+    dressed = {id(q) for q in (*fwds, *defs)}
+
     def _unit(unit_slots):
         unit, pos_map, seen = [], {}, set()
         for slot in unit_slots:
             q = _designated(slot)
-            if q is None or id(q) in seen:
+            if q is None or id(q) in seen or id(q) not in dressed:
                 continue
             seen.add(id(q))
             unit.append(q)
@@ -438,9 +438,8 @@ class _Side:
             p, "defensive_awareness"))[:2]
             + sorted(self.defs, key=lambda p: -_attr(
                 p, "defensive_awareness"))[:2])
-        # Designated special-teams units dress as designated (their
-        # members may include ES scratches -- stats rows are added
-        # for them below); constructed units remain the fallback.
+        # Designated special-teams units play as designated, less anyone
+        # not dressed; constructed units remain the fallback.
         if self._pp_designated:
             self.pp_units = (self._pp_designated
                              + self.pp_units)[:2]
@@ -830,7 +829,8 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             minutes = 2 if roll < 0.85 else (4 if roll < 0.95 else 5)
             penalties.append({"side": 1 - atk_idx,
                               "expiry": t + minutes * 60.0,
-                              "major": minutes == 5, "culprit": culprit})
+                              "major": minutes == 5, "culprit": culprit,
+                              "double": minutes == 4})
             dfn.stats[culprit.id]["pim"] += minutes
             dfn.stats[culprit.id]["penalties"] += 1
             events.append({"t": t, "type": "penalty", "team": dfn.name,
@@ -1081,7 +1081,11 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
             minors = [p for p in penalties
                       if p["side"] != atk_idx and not p["major"]]
             if minors:
-                penalties.remove(min(minors, key=lambda p: p["expiry"]))
+                first = min(minors, key=lambda p: p["expiry"])
+                if first.get("double") and first["expiry"] - t > 120:
+                    first["expiry"] = t + 120.0     # the second minor starts
+                else:
+                    penalties.remove(first)
         elif kind == "pk":
             atk.stats[shooter.id]["sh_goals"] += 1
         elif kind == "en":

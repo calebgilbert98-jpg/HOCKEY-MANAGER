@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 
 from scouting import (ALL_SCOUT_REGIONS as _ALL_SCOUT_REGIONS,
                       get_scout_region as _get_scout_region)
@@ -65,39 +65,22 @@ def _create_assignment(game, player, scout):
     scouting_window_helpers.create_scout_assignment: refuses duplicates,
     enforces the 30-assignment cap with a message, and reports the ETA
     pace. Returns (ok: bool, message: str)."""
-    if _MAINLINE_SCOUT_HELPERS:
-        try:
-            return _scout_helpers.create_scout_assignment(game, player, scout)
-        except Exception as e:
-            return False, f"Could not create the assignment: {e}"
-    # Local fallback: identical semantics to the mainline helper.
-    if player is None:
-        return False, "No player selected."
-    if scout is None:
-        return False, "No scout selected."
     try:
-        assigns = getattr(game, "scouting_assignments", None)
-        if assigns is None:
-            assigns = {}
-            game.scouting_assignments = assigns
-        if player in assigns:
-            other = assigns[player]
-            return False, (
-                f"{getattr(player, 'full_name', 'That player')} is already "
-                f"being scouted by {getattr(other, 'full_name', 'a scout')}.")
-        if len(assigns) >= _MAX_ACTIVE_ASSIGNMENTS:
-            return False, (
-                f"You have {_MAX_ACTIVE_ASSIGNMENTS} active assignments "
-                "already. Cancel one to free up a scout.")
-        assigns[player] = scout
-        days = _estimate_days(game, player, scout)
-        pace = f" (~{days} days at this scout's pace)" if days else ""
-        return True, (
-            f"{getattr(scout, 'full_name', 'Scout')} will scout "
-            f"{getattr(player, 'full_name', 'the player')}{pace}.\n"
-            "The report builds up day by day in the Reports tab.")
+        return _scout_helpers.create_scout_assignment(game, player, scout)
     except Exception as e:
         return False, f"Could not create the assignment: {e}"
+
+
+def _set_beat(game, scout, region):
+    """Put a scout on a region's beat, or off it with None. True when the
+    order went to the multiplayer host instead."""
+    from mp_routes import _mp_route
+    gm = _resolve_gm(game)
+    if _mp_route(gm, "assign_scout", {
+            "scout_id": str(getattr(scout, "id", "")), "region": region}):
+        return True
+    _scout_logic.set_scout_region(gm, scout, region)
+    return False
 
 
 def _cancel_assignment(game, player):
@@ -105,22 +88,8 @@ def _cancel_assignment(game, player):
     scouting_window_helpers.cancel_scout_assignment: pops the player from
     the assignments dict, freeing the scout; filed reports are kept.
     Returns (ok: bool, message: str)."""
-    if _MAINLINE_SCOUT_HELPERS:
-        try:
-            return _scout_helpers.cancel_scout_assignment(game, player)
-        except Exception as e:
-            return False, f"Could not cancel the assignment: {e}"
-    # Local fallback: identical semantics to the mainline helper.
-    if player is None:
-        return False, "No assignment selected."
     try:
-        assigns = getattr(game, "scouting_assignments", None) or {}
-        if player not in assigns:
-            return False, "That assignment is no longer active."
-        scout = assigns.pop(player)
-        return True, (
-            f"Assignment cancelled: {getattr(scout, 'full_name', 'Scout')} "
-            f"is no longer scouting {getattr(player, 'full_name', 'the player')}.")
+        return _scout_helpers.cancel_scout_assignment(game, player)
     except Exception as e:
         return False, f"Could not cancel the assignment: {e}"
 
@@ -544,14 +513,12 @@ class BeatDialog(QDialog):
                 self, "Recall", "Select a scout to recall.")
             return
         try:
-            gm = _resolve_gm(self.game)
-            import scouting as _sm
-            if hasattr(_sm, "set_scout_region"):
-                _sm.set_scout_region(gm, scout, None)
+            sent = _set_beat(self.game, scout, None)
             modal.information(
                 self, "Recall",
                 f"{getattr(scout, 'full_name', getattr(scout, 'name', '?'))} "
-                "recalled from regional beat.")
+                + ("will be called home: sent to the host." if sent
+                   else "recalled from regional beat."))
             self.accept()
         except Exception as e:
             modal.warning(self, "Recall", f"Failed: {e}")
@@ -1051,6 +1018,7 @@ class ScoutingScreen(BaseScreen):
         self._db_filter_ovr = "all"
         self._db_filter_profile = None  # ScoutingProfile or None
         self._db_cache = []
+        self._db_pool_cache = None
         super().__init__(game, main_window, parent)
         # Sync the cached filter state from the actual widget defaults.
         # The seeds above cannot be trusted to match what the widgets say
@@ -1381,7 +1349,13 @@ class ScoutingScreen(BaseScreen):
         filter_row = QHBoxLayout()
         self._db_search = QLineEdit()
         self._db_search.setPlaceholderText("Search name…")
-        self._db_search.textChanged.connect(self._on_db_filter)
+        # A list this long waits until the typing pauses.
+        self._db_typing = QTimer(self)
+        self._db_typing.setSingleShot(True)
+        self._db_typing.setInterval(200)
+        self._db_typing.timeout.connect(self._on_db_filter)
+        self._db_search.textChanged.connect(
+            lambda _text: self._db_typing.start())
         filter_row.addWidget(self._db_search)
 
         self._db_pos = QComboBox()
@@ -1596,8 +1570,8 @@ class ScoutingScreen(BaseScreen):
                 modal.warning(self, "Beat", "Select a scout.")
                 return
             try:
-                import scouting as _sm
-                _sm.set_scout_region(_resolve_gm(self.game), scout, region)
+                if _set_beat(self.game, scout, region):
+                    modal.information(self, "Beat", "Sent to the host.")
                 self.refresh()
             except Exception as e:
                 modal.warning(self, "Beat", f"Failed: {e}")
@@ -1705,6 +1679,8 @@ class ScoutingScreen(BaseScreen):
         status is one of "draft", "nhl", "ahl", "prospects", "free";
         team_name is None for prospects and free agents.
         """
+        if self._db_pool_cache is not None:
+            return self._db_pool_cache
         gm = _resolve_gm(self.game)
         league = safe_call(lambda: gm.league,
                            context="scouting/load_league")
@@ -1747,6 +1723,7 @@ class ScoutingScreen(BaseScreen):
                 lambda: list(getattr(league, "free_agents", None) or []), [],
                 context="scouting/load_free_agents"):
             _add(p, "free", None)
+        self._db_pool_cache = out
         return out
 
     # Combo-index -> (lo, hi) bands; unknown index = no band applied.
@@ -1868,6 +1845,7 @@ class ScoutingScreen(BaseScreen):
 
     # --- Refresh ---
     def refresh(self):
+        self._db_pool_cache = None      # who is where may have changed
         team = _user_team(self.game)
         try:
             from native_ui.team_colors import colors
@@ -2038,6 +2016,8 @@ class ScoutingScreen(BaseScreen):
         reports = safe_call(
             lambda: list((getattr(team, "scouting_reports", None) or {}).items()), [],
             context="scouting/load_reports")
+        reports.sort(key=lambda row: str(
+            getattr(row[1], "last_viewed", None) or ""), reverse=True)
         for pid, r in reports[:50]:
             player = by_id.get(str(pid))
             if player is None:

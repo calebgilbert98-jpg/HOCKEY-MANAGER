@@ -1,10 +1,10 @@
 # Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
 """quick_sim.py -- the fast ("quick") simulation engine.
 
-DEPRECATION NOTICE (2026-10-04): Production code now uses GameSim
-(simulation.py) as the single unified engine (main.py's game dispatch
-constructs GameSim for watched and quick-simmed games alike).
-AdvancedGameSim is retained for backward compatibility with QA scripts
+The game runs three engines: spatial_hockey_engine for watched games,
+GameSim (simulation.py) for simulated ones, and bulk_event_model where
+the league is set to quick detail. AdvancedGameSim here is none of them.
+It is retained for backward compatibility with QA scripts
 and as a reference implementation; it is NOT the production quick-sim
 path. New code should use GameSim directly. Parity fixes here keep the
 reference honest; they do not change production outcomes by themselves.
@@ -180,7 +180,9 @@ def best_lines(team):
     
     # Build Power Play units
     # Use top offensive forwards and offensive defensemen
-    offensive_forwards = sorted(forwards, key=lambda p: (
+    # Only from men on a line: a thirteenth forward is not dressed.
+    _on_lines = [p for p in forwards if p in assigned_forwards]
+    offensive_forwards = sorted(_on_lines, key=lambda p: (
         getattr(p, 'offensive_awareness', 0) * 0.4 + 
         getattr(p, 'shooting', 0) * 0.3 + 
         getattr(p, 'passing', 0) * 0.3
@@ -200,7 +202,7 @@ def best_lines(team):
     
     # Build Penalty Kill units
     # Use defensively strong forwards
-    defensive_forwards = sorted(forwards, key=lambda p: (
+    defensive_forwards = sorted(_on_lines, key=lambda p: (
         getattr(p, 'defensive_awareness', 0) * 0.4 + 
         getattr(p, 'shot_blocking', 0) * 0.3 + 
         getattr(p, 'work_rate', 0) * 0.3
@@ -233,6 +235,7 @@ def best_lines(team):
     # what the fill-in dressed). PP/PK units intentionally untouched (a
     # separate known seam, out of scope for this repair).
     def _repair_es_slots():
+        from player_archetypes import get_archetype
         try:
             assigned = []
             seen = set()
@@ -298,9 +301,7 @@ def best_lines(team):
             _cond = {}
             for _p in assigned:
                 try:
-                    _r = _p.get_role()
-                    _role_name[id(_p)] = (getattr(_r, "value", "")
-                                          or str(_r))
+                    _role_name[id(_p)] = str(get_archetype(_p))
                 except Exception:
                     _role_name[id(_p)] = ""
                 try:

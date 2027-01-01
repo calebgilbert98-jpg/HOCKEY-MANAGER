@@ -1207,3 +1207,38 @@ def build_cup_recap(champ: Any, bracket: Any, league: Any) -> str:
         f"{hero_bit}\n\n{quote}\n\nThe parade route will be announced "
         f"tomorrow. {cname} -- champions.")
     return story
+
+
+def jersey_number_ok(team, player, number):
+    """(ok, reason): may this player take this number at his club?"""
+    try:
+        n = int(number)
+    except (TypeError, ValueError):
+        return False, "Enter a number between 1 and 98."
+    if not (1 <= n <= 98):
+        return False, "Numbers run 1-98."
+    try:
+        from game_classes import PlayerPosition as _PP
+        goalie = getattr(player, "primary_position", None) == _PP.GOALIE
+        if is_number_retired(team, n) or n in LEAGUE_RETIRED_NUMBERS:
+            return False, (f"No. {n} is retired by "
+                           f"{getattr(team, 'team_name', 'the club')} "
+                           f"-- pick another.")
+        if not goalie and n in SKATER_BARRED_NUMBERS:
+            return False, (f"No. {n} is reserved for goaltenders "
+                           f"-- pick another.")
+        taken = set()
+        for attr in ("roster", "ahl_roster"):
+            for q in (getattr(team, attr, None) or []):
+                if q is player:
+                    continue
+                try:
+                    taken.add(int(getattr(q, "jersey_number", 0) or 0))
+                except Exception:
+                    continue
+        if n in taken:
+            return False, (f"No. {n} is already worn on the NHL/AHL roster "
+                           f"-- pick another.")
+        return True, ""
+    except Exception:
+        return False, "Could not validate the number."

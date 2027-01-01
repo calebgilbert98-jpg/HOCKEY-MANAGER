@@ -518,6 +518,11 @@ def redact_save_data(save_data: Dict[str, Any],
     if viewer_team_name != view.get("user_team"):
         if "scouting_reports" in view:
             view["scouting_reports"] = {}
+    clubs = view.get("club_scouting_reports")
+    if clubs:
+        view["club_scouting_reports"] = {
+            name: reports for name, reports in clubs.items()
+            if name == viewer_team_name}
     # Scout region assignments are keyed by scout id across clubs.
     assignments = view.get("scout_region_assignments")
     if isinstance(assignments, dict) and viewer_row is not None:

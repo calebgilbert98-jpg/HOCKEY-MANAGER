@@ -1940,7 +1940,7 @@ def execute_offer_sheet_trade(league, offering_team, original_team, player,
                      journal=False)
         done = _te.execute_trade(offering_team, original_team, package,
                                  [player], date_str=_date_str,
-                                 league=league)
+                                 league=league, consented=True)
         if done is None or str(getattr(done, "summary", "")) \
                 .startswith("BLOCKED"):
             # Trade failed: he is the unsigned RFA he was.
