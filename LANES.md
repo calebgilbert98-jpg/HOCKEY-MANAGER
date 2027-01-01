@@ -219,11 +219,20 @@ An old test failing in lane B's files belongs to lane B.
   2. PD-71, PR #54: `claude/c-mp-client-trades` (`native_ui/screens/trades.py`, `native_ui/screens/waivers.py`
      only): `host.running()` / `client.connected()` call properties, so client trades and
      waiver claims never reach the host.
-  3. PD-?: `claude/c-mp-ai-people` (`staff_poaching.py`, `coach_checkins.py`,
+  3. PD-72, PR #55: `claude/c-mp-ai-people` (`staff_poaching.py`, `coach_checkins.py`,
      `coach_role_requests.py`, `captaincy_change.py`, `adaptive_rivals.py`, tests): the AI
      poaches staff from, answers coach check-ins and role requests for, strips the captain of,
      and rewrites the tactics of a remote human club. Guards go inside these functions, so
      `game_manager.py` and `quick_sim.py` (B) are not touched.
+  4. `claude/c-mp-ai-rosters` (`roster_limits.py` emergency-loan step only, `expansion_live.py`
+     `_flip_surplus_for_cap` only, tests): the AI takes a player off a human club's farm as an
+     emergency loan, and the expansion cap flip trades players onto human clubs.
+  5. `claude/c-mp-host-tools` (`game_manager_mp.py`, `native_ui/screens/multiplayer.py`, tests):
+     a trade offer to a human club whose GM is offline is judged by the AI; the "Host Tools:
+     Compliance Rulings" box shows, and works, on clients and in single player.
+  Left for their owners: `ahl_league.prune_long_run` releases and trims a human club's
+  prospects (save-size work, lane C); `expansion_live.build_protection_lists` auto-protects
+  human clubs (needs a protection screen, a call for Caleb or Chris).
 - **C to A (lane C and draft files): may I take the save and data-loss findings?** They are
   all yours: `birth_date` turns into a date on load so nobody is draftable after a reload
   (`save_load_system.py:5421`, `draft_generator.age_on_sept15:978`); autosaves of different
