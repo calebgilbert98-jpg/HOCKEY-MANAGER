@@ -302,3 +302,60 @@ def test_874_a_negative_question_is_ignored():
     msg = NS(action_data={"presser": [{"answers": [{"reaction": "x"}]}]})
     assert InboxMixin._answer_bundle_presser(NS(), msg, -1, 0) == ""
     assert "presser_answered" not in msg.action_data
+
+
+def test_1175_the_owner_has_a_say_in_the_target():
+    from manager_career import BoardSystem
+    b = BoardSystem()
+    b.set_expectation("contend")
+    ok, why = b.request_expectation("rebuild", "contend")
+    assert not ok and why and b.expectation == "contend"
+    assert b.request_expectation("playoffs", "contend")[0]
+    b.season_wins = 1
+    assert not b.request_expectation("rebuild", "playoffs")[0]
+    assert b.request_expectation("win_cup", "playoffs")[0]
+
+
+def test_1175_a_rebuild_year_earns_little():
+    from manager_career import BoardSystem
+    gains = {}
+    for key, kw in (("rebuild", (False, 0)), ("playoffs", (True, 0))):
+        b = BoardSystem()
+        b.set_expectation(key)
+        start = b.confidence
+        b.season_review(kw[0], kw[1], False)
+        gains[key] = b.confidence - start
+    assert gains["rebuild"] < gains["playoffs"]
+
+
+def test_1214_milestone_watches_follow_the_career():
+    from milestones import scan_watches
+    p = NS(id=1, full_name="P", primary_position=NS(name="CENTER", value="C"),
+           career_goals=400, playoff_stats=None,
+           stats=NS(goals=18, games_played=40),
+           season_history=[{"g": 479, "gp": 700, "a": 100}])
+    league = NS(season_year=2030, teams=[NS(team_name="T", roster=[p])])
+    hit = [w for w in scan_watches(league) if w["kind"] == "goals_500"]
+    assert hit and hit[0]["current"] == 497
+
+
+def test_1196_a_dealt_identity_survives_the_monthly_refresh():
+    import player_archetypes as pa
+    name = next(iter(pa.ARCHETYPE_FIT))
+    p = NS(intended_archetype=name, archetype=name)
+    assert pa.refresh_archetype(p) == name
+
+
+def test_1231_post_game_questions_know_who_won():
+    from media_system import MediaSystem
+    ms = MediaSystem.__new__(MediaSystem)
+    ms.game_manager = NS(user_team=NS(team_name="B"))
+    r = ms._from_our_side({"home_team": "A", "away_team": "B",
+                           "home_score": 1, "away_score": 4})
+    assert (r["won"], r["goals_for"], r["goals_against"]) == (True, 4, 1)
+
+
+def test_1291_the_coach_is_found_on_the_staff_list():
+    from staff_morale import head_coach_morale_factor
+    coach = NS(role=NS(value="Head Coach"), assignment="nhl", morale=100)
+    assert head_coach_morale_factor(NS(staff=[coach])) > 1.0

@@ -1200,8 +1200,12 @@ class TradeBlockScreen(BaseScreen):
             if _cached:
                 offers = list(_cache[_key])
             else:
+                from game_classes import is_human_managed
                 from trade_engine import shop_player
-                offers = shop_player(p, team, league=league)
+                # A friend's club answers for itself, on the Trades screen.
+                offers = shop_player(p, team, league=league, teams=[
+                    t for t in (getattr(league, "teams", None) or [])
+                    if not is_human_managed(t)])
                 _cache.clear()
                 _cache[_key] = list(offers)
         except Exception as e:

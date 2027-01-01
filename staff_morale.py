@@ -278,7 +278,12 @@ def morale_factor(morale: Any) -> float:
 def head_coach_morale_factor(team: Any) -> float:
     """Effectiveness multiplier from the head coach's morale. Never raises."""
     try:
+        # Only clubs that hired in-game have the field; the rest have him
+        # on the staff list.
         coach = getattr(team, "head_coach", None)
+        if coach is None:
+            from reputation_system import _head_coach_of
+            coach = _head_coach_of(team)
         if coach is None:
             return 1.0
         return morale_factor(_num(coach, "morale", BASELINE))

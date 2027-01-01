@@ -720,7 +720,9 @@ def _lens_entry(player: Any, quality: int, date_str: str) -> Dict[str, Any]:
             rng = _r.Random(f"{pid}|{date_str}|{f.name}")
             noisy = float(v) * (1.0 + rng.gauss(0, sigma))
             values[f.name] = noisy
-            ci[f.name] = 1.64 * abs(float(v)) * sigma
+            # Around the number shown: built on the true one, the width
+            # gave the true value away.
+            ci[f.name] = 1.64 * abs(noisy) * sigma
         else:
             values[f.name] = v
     return {"values": values, "ci": ci, "modeled": modeled,

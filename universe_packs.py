@@ -1132,6 +1132,8 @@ def apply_pack_to_game(game, pack, user_team_name, gm_name="General Manager",
     league.set_game_manager(game)
     game.gm_name = gm_name or "General Manager"
     game.fog_of_war = bool(fog_of_war)
+    import scouting_profiles
+    scouting_profiles.FOG_OF_WAR_OVERRIDE = game.fog_of_war
     game.user_league = pack["manifest"]["league_name"]
     game.scoring_rate = float(pack["rules"].get("scoring_rate", 1.0))
     try:

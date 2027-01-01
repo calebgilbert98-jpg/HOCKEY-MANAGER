@@ -58,6 +58,25 @@ def _player_name(player: Any) -> str:
         return "A player"
 
 
+_CAREER_KEYS = {"career_goals": "goals", "career_assists": "assists",
+                "career_games": "games_played", "career_wins": "wins",
+                "career_shutouts": "shutouts"}
+
+
+def _career_value(player: Any, attr: str) -> int:
+    """Where he stands today. The flat career_* fields are dealt once at
+    generation and never move; season counters are read as they are."""
+    if not attr.startswith("career_"):
+        return int(getattr(player, attr, 0) or 0)
+    from league_history import career_totals
+    totals = career_totals(player)
+    if attr == "career_points":
+        return max(int(totals["goals"] + totals["assists"]),
+                   int(getattr(player, attr, 0) or 0))
+    return int(totals.get(_CAREER_KEYS.get(attr, attr), 0)
+               or getattr(player, attr, 0) or 0)
+
+
 def scan_watches(league: Any) -> List[Dict[str, Any]]:
     """One scan per game day: every active watch in the league.
 
@@ -85,7 +104,7 @@ def scan_watches(league: Any) -> List[Dict[str, Any]]:
                         continue
                     if not goalie_only and goalie and kind != "games_1000":
                         continue
-                    current = int(getattr(player, attr, 0) or 0)
+                    current = _career_value(player, attr)
                     remaining = target - current
                     if 0 < remaining <= window:
                         watches.append({
@@ -201,7 +220,7 @@ def historical_context(league: Any, kind: str,
         if not _def:
             return out
         _label, attr, target = _def[0], _def[1], _def[2]
-        hitter_games = int(getattr(player, "career_games", 0) or 0)
+        hitter_games = _career_value(player, "career_games")
         hitter_id = getattr(player, "id", None)
         achievers = 0
         fastest_games = None
@@ -218,9 +237,9 @@ def historical_context(league: Any, kind: str,
                 try:
                     if getattr(p, "id", None) == hitter_id:
                         continue
-                    if int(getattr(p, attr, 0) or 0) >= target:
+                    if _career_value(p, attr) >= target:
                         achievers += 1
-                        pg = int(getattr(p, "career_games", 0) or 0)
+                        pg = _career_value(p, "career_games")
                         if pg > 0 and (fastest_games is None
                                        or pg < fastest_games):
                             fastest_games = pg

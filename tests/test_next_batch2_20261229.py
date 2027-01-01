@@ -32,8 +32,8 @@ def test_game_manager_except_pass_zero():
     total = src.count('_log.debug("suppressed exception"') + \
         _src("game_manager_inbox.py").count(
             '_log.debug("suppressed exception"')
-    # Exact, so it can only be moved on purpose: 518 since v0.26.102.
-    assert total == 518
+    # Exact, so it can only be moved on purpose: 517 since v0.26.114.
+    assert total == 517
 
 
 # -- scout reliability: outcome from the real career ledger ------------

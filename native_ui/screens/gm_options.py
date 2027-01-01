@@ -441,9 +441,12 @@ class GMOptionsScreen(BaseScreen):
             return
         try:
             import expansion_live as ex
+            mine = self._choose_protected(league)
+            if mine is None:
+                return
             result = ex.run_expansion(
                 league, [{"city": city.strip(), "name": name.strip()}],
-                mode="auto")
+                mode="auto", overrides=mine)
         except Exception as e:
             modal.warning(self, "Expansion Team", str(e))
             return
@@ -453,6 +456,72 @@ class GMOptionsScreen(BaseScreen):
             "%s %s %s." % (city.strip(), name.strip(),
                            "queued for next season rollover"
                            if queued else "joined the league"))
+
+    def _choose_protected(self, league):
+        """Our expansion-draft list: {club: [ids]}, or None if cancelled.
+        Starts from the automatic list; other clubs pick their own."""
+        import commissioner_era as ce
+        import expansion_live as ex
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QLabel,
+                                       QListWidget, QListWidgetItem,
+                                       QVBoxLayout)
+        team = getattr(self._app(), "user_team", None)
+        scheme = ex.commissioner_settings(league).protection_scheme
+        bodies = {id(p): p for p in
+                  list(getattr(team, "roster", None) or [])
+                  + list(getattr(team, "ahl_roster", None) or [])
+                  if not getattr(p, "emergency_filler", False)}
+        rows = [dict(ex.player_expansion_dict(p), name=p.full_name)
+                for p in bodies.values()]
+        if not rows:
+            return {}
+        auto, _result = ce.auto_protect(rows, scheme)
+        open_rows = [r for r in rows if not ce.is_exempt(r, scheme)]
+        open_rows.sort(key=lambda r: (r["id"] not in auto,
+                                      str(r["position"]), str(r["name"])))
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Protect your players")
+        dlg.setMinimumSize(460, 560)
+        lay = QVBoxLayout(dlg)
+        note = QLabel(
+            f"Scheme {scheme}. Ticked players cannot be drafted by the new "
+            "club. First and second year pros are exempt and not listed.")
+        note.setWordWrap(True)
+        lay.addWidget(note)
+        box = QListWidget()
+        for r in open_rows:
+            item = QListWidgetItem(f"{r['position']}   {r['name']}"
+                                   + ("   (NMC)" if r.get("nmc") else ""))
+            item.setData(Qt.UserRole, r["id"])
+            item.setCheckState(
+                Qt.Checked if r["id"] in auto else Qt.Unchecked)
+            box.addItem(item)
+        lay.addWidget(box, 1)
+        problem = QLabel("")
+        problem.setWordWrap(True)
+        lay.addWidget(problem)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        lay.addWidget(buttons)
+
+        def chosen():
+            return [box.item(i).data(Qt.UserRole) for i in range(box.count())
+                    if box.item(i).checkState() == Qt.Checked]
+
+        def accept():
+            check = ce.validate_protection_list(rows, chosen(), scheme)
+            errors = [e for e in check.errors if "exposed" not in e]
+            if errors:
+                problem.setText("\n".join(errors))
+                return
+            dlg.accept()
+
+        buttons.accepted.connect(accept)
+        buttons.rejected.connect(dlg.reject)
+        if modal.exec_dialog(dlg) != QDialog.Accepted:
+            return None
+        return {team.team_name: chosen()}
 
     def league_office_relocation(self):
         league = self._league_or_warn()

@@ -222,8 +222,12 @@ def get_archetype(player) -> str:
 
 
 def refresh_archetype(player) -> str:
-    """Re-classify from current attributes (call after development)."""
-    a = classify_player(player)
+    """Re-classify from current attributes (call after development). A
+    player who was dealt an identity keeps it: the classifier's absolute
+    thresholds misread depth players."""
+    dealt = getattr(player, "intended_archetype", None)
+    a = dealt if dealt in ARCHETYPE_FIT \
+        or dealt in FALLBACK_ARCHETYPE.values() else classify_player(player)
     try:
         player.archetype = a
     except Exception:

@@ -473,11 +473,18 @@ class ManagerScreen(BaseScreen):
             modal.warning(self, "Board", "Unknown expectation.")
             return
         try:
-            board.set_expectation(key)
+            from ai_gm_identity import league_relative_expectation
+            gm = getattr(self.game, "game_manager", None) or self.game
+            clubs = [t for t in gm.league.teams
+                     if int(getattr(t, "league_level", 1) or 1) == 1]
+            ok, msg = board.request_expectation(
+                key, league_relative_expectation(self._user_team(), clubs))
         except Exception as exc:
             modal.warning(self, "Board",
                                 f"Could not save: {exc}")
             return
+        if not ok:
+            modal.information(self, "Board", msg)
         self.refresh()
 
     def _on_request_patience(self):
@@ -1871,8 +1878,7 @@ class ManagerScreen(BaseScreen):
         cands.sort(key=lambda c: c[0])
         return cands[0][1], cands[0][2]
 
-    @staticmethod
-    def _team_facet_avgs(team):
+    def _team_facet_avgs(self, team):
         """Average shooting/defense/physicality/skating/goaltending."""
         roster = [p for p in (safe_call(
             lambda: list(getattr(team, "roster", []) or []), [], context='manager/_team_facet_avgs') or [])
@@ -1880,8 +1886,15 @@ class ManagerScreen(BaseScreen):
         if not roster:
             return None
 
+        # What our scouts believe; our own players are read exactly.
+        from scouting_profiles import displayed_attribute
+        mine = self._user_team()
+
+        def _read(p, attr):
+            return float(displayed_attribute(p, attr, mine) or 0)
+
         def _avg(players, attr):
-            vals = [float(getattr(p, attr, 0) or 0) for p in players]
+            vals = [_read(p, attr) for p in players]
             return round(sum(vals) / len(vals), 1) if vals else 0.0
 
         skaters = [p for p in roster
@@ -1893,7 +1906,7 @@ class ManagerScreen(BaseScreen):
         def _avg2(players, attrs):
             vals = []
             for pl in players:
-                got = [float(getattr(pl, a, 0) or 0) for a in attrs
+                got = [_read(pl, a) for a in attrs
                        if getattr(pl, a, None)]
                 if got:
                     vals.append(sum(got) / len(got))

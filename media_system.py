@@ -256,10 +256,25 @@ class MediaSystem:
             Journalist("The Hockey Analyst", "Blog", JournalistType.CRITICAL, 0, "Analytics", "Performance")
         ]
     
+    def _from_our_side(self, result):
+        """The engine's result plus won / goals_for / goals_against /
+        score_diff as the user's club sees them."""
+        me = getattr(getattr(self.game_manager, "user_team", None),
+                     "team_name", None)
+        if "won" in result or me not in (result.get("home_team"),
+                                         result.get("away_team")):
+            return result
+        home, away = (int(result.get(k, 0) or 0)
+                      for k in ("home_score", "away_score"))
+        gf, ga = (home, away) if me == result["home_team"] else (away, home)
+        return dict(result, won=gf > ga, goals_for=gf, goals_against=ga,
+                    score_diff=gf - ga)
+
     def process_game_result(self, game_result):
         """Process post-game media opportunities"""
         if self.engagement_level == MediaEngagementLevel.DISABLED:
             return
+        game_result = self._from_our_side(game_result)
         
         # Only process if minimal+ engagement
         if self.engagement_level in [MediaEngagementLevel.MINIMAL, MediaEngagementLevel.STANDARD, MediaEngagementLevel.FULL]:
