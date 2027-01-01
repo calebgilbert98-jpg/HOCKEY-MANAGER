@@ -48,6 +48,14 @@ class QBrush:
         self._args = args
 
 
+class QLinearGradient:
+    def __init__(self, *args):
+        self._args = args
+
+    def setColorAt(self, *a):
+        pass
+
+
 class QPolygon:
     def __init__(self, points=()):
         self._points = list(points)

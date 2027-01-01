@@ -180,6 +180,11 @@ class QRectF(QRect):
     pass
 
 
+class QPointF:
+    def __init__(self, *args):
+        self._args = args
+
+
 class QSettings:
     _store = {}
 

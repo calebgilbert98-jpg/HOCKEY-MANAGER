@@ -1980,6 +1980,23 @@ class LinesScreen(BaseScreen):
                     f"dressed — {details}. Replace them or activate "
                     f"them from IR first.")
                 return
+            # Multiplayer client: the host owns the lineup. Send it and
+            # leave the local copy alone; the next sync shows what the
+            # host stored. (A local write here vanished on that sync.)
+            try:
+                routed = self._mp_route(
+                    "set_lines", {"lines": self._mp_lines_payload(full_map)})
+            except Exception as e:
+                modal.warning(self, "Lines",
+                              f"Couldn't reach the host ({e}). Nothing "
+                              "changed -- try again.")
+                return
+            if routed:
+                modal.information(
+                    self, "Lines",
+                    "Lines sent to the host. They show here after the "
+                    "next sync.")
+                return
             # Convert native slot IDs (LW1, C1, RW1) to sim format (F1_LW, F1_C, F1_RW)
             # The sim reads F1_LW..F4_RW / D1_L..D3_R / G1..G2 keys
             sim_map = self._to_sim_format(full_map)
@@ -1999,6 +2016,35 @@ class LinesScreen(BaseScreen):
             modal.information(self, "Lines", "Lines saved.")
         except Exception as e:
             modal.warning(self, "Lines", f"Save failed: {e}")
+
+    @staticmethod
+    def _mp_lines_payload(slot_map):
+        """The host's set_lines shape (GameManager._mp_set_lines), as
+        player ids: Forwards 4 x [LW, C, RW], Defense 3 x [L, R],
+        Goalies [G1, G2], and PP1/PP2/PK1/PK2 as {Forwards, Defense}."""
+        def pid(key):
+            p = slot_map.get(key)
+            return None if p is None else str(getattr(p, "id", ""))
+
+        def listed(keys):
+            return [x for x in (pid(k) for k in keys) if x]
+
+        payload = {
+            "Forwards": [[pid(f"{pos}{i}") for pos in ("LW", "C", "RW")]
+                         for i in range(1, 5)],
+            "Defense": [[pid(f"D{2 * i - 1}"), pid(f"D{2 * i}")]
+                        for i in range(1, 4)],
+            "Goalies": [pid("G1"), pid("G2")],
+        }
+        for unit in ("PP1", "PP2"):
+            payload[unit] = {
+                "Forwards": listed(f"{unit}_{pos}" for pos in ("LW", "C", "RW")),
+                "Defense": listed((f"{unit}_D1", f"{unit}_D2"))}
+        for unit in ("PK1", "PK2"):
+            payload[unit] = {
+                "Forwards": listed((f"{unit}_F1", f"{unit}_F2")),
+                "Defense": listed((f"{unit}_D1", f"{unit}_D2"))}
+        return payload
 
     @staticmethod
     def _to_sim_format(slot_map):

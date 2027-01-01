@@ -3074,10 +3074,25 @@ class MultiplayerMixin:
             return False, "Lineup machinery unavailable."
         nested = {}
         seen = set()
+        bad = []
+
         def _resolve(pid):
+            """Only a healthy player on the NHL roster dresses. The
+            lookup also finds AHL players and prospects, and the sim
+            dresses a stored lineup as it is."""
             if pid in (None, "", "None"):
                 return None
             p = self._mp_team_player(team, pid)
+            if p is None:
+                return None
+            if not any(q is p for q in (getattr(team, "roster", None) or [])):
+                bad.append(f"{p.full_name} isn't on your NHL roster")
+                return None
+            if (bool(getattr(p, "is_injured", False))
+                    or str(getattr(p, "ir_status", "None") or "None")
+                    in ("IR", "LTIR")):
+                bad.append(f"{p.full_name} is injured")
+                return None
             return p
         # Forwards: 4 x 3 — skaters only.
         fw = lines.get("Forwards") or []
@@ -3166,6 +3181,8 @@ class MultiplayerMixin:
                     resolved.append(p)
                 out_units[ukey] = resolved
             nested[key] = out_units
+        if bad:
+            return False, "Lines not saved: " + "; ".join(bad[:3]) + "."
         team.lineup = flatten_lineup(nested)
         return True, "Lines saved."
 
