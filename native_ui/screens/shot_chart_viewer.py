@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QPoint
-from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QPolygon
+from PySide6.QtGui import QPainter, QPen, QBrush, QPolygon
+# The rink picture is the same in every look.
+from native_ui.skin import plain as QColor, tone
 
 from .base import BaseScreen, clear_layout
 from native_ui.theme import TOKENS, style_text
@@ -45,69 +47,17 @@ class RinkWidget(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
 
-        # Fit the 200x85 rink inside the widget, centred -- the old
-        # paint stretched it to whatever rectangle it was given.
-        avail_w, avail_h = self.width(), self.height()
-        scale = min(avail_w / 200.0, avail_h / 85.0)
-        w, h = int(200 * scale), int(85 * scale)
-        ox, oy = (avail_w - w) // 2, (avail_h - h) // 2
-        p.fillRect(0, 0, avail_w, avail_h, QColor(TOKENS["panel"]))
-
-        # Ice
-        margin = 10
-        p.setPen(QPen(QColor(TOKENS["text"]), 2))
-        p.setBrush(QBrush(QColor("#dbe7f3")))
-        p.drawRoundedRect(ox + margin, oy + margin,
-                          w - 2 * margin, h - 2 * margin, 30, 30)
-
-        # Center line (red) and blue lines
-        p.setPen(QPen(QColor(TOKENS["danger"]), 3))
-        p.drawLine(ox + w // 2, oy + margin, ox + w // 2,
-                   oy + h - margin)
-        p.setPen(QPen(QColor("#2456c8"), 5))
-        # Blue lines at 75/125 ft of 200 (3/8 and 5/8), not quarters.
-        p.drawLine(ox + margin + 3 * (w - 2 * margin) // 8, oy + margin,
-                   ox + margin + 3 * (w - 2 * margin) // 8,
-                   oy + h - margin)
-        p.drawLine(ox + margin + 5 * (w - 2 * margin) // 8, oy + margin,
-                   ox + margin + 5 * (w - 2 * margin) // 8,
-                   oy + h - margin)
-        # Goal lines at 11/189 ft
-        p.setPen(QPen(QColor(TOKENS["danger"]), 2))
-        for frac in (11 / 200.0, 189 / 200.0):
-            gx = ox + margin + int(frac * (w - 2 * margin))
-            p.drawLine(gx, oy + margin, gx, oy + h - margin)
-
-        # Center circle + faceoff circles/dots
-        p.setPen(QPen(QColor("#2456c8"), 2))
-        p.setBrush(QBrush(Qt.NoBrush))
-        r_c = max(14, int(15 * scale))
-        p.drawEllipse(ox + w // 2 - r_c, oy + h // 2 - r_c,
-                      2 * r_c, 2 * r_c)
-        for fx in (31 / 200.0, 169 / 200.0):
-            for fy in (20.5 / 85.0, 64.5 / 85.0):
-                cx = ox + margin + int(fx * (w - 2 * margin))
-                cy = oy + margin + int(fy * (h - 2 * margin))
-                p.setPen(QPen(QColor(TOKENS["danger"]), 2))
-                p.drawEllipse(cx - r_c, cy - r_c, 2 * r_c, 2 * r_c)
-                p.fillRect(cx - 3, cy - 3, 6, 6,
-                           QColor(TOKENS["danger"]))
-
-        # Goals (nets at each end)
-        p.setPen(QPen(QColor(TOKENS["danger"]), 3))
-        net_w, net_h = 8, max(20, int(36 * scale))
-        p.drawRect(ox + margin - net_w, oy + h // 2 - net_h // 2,
-                   net_w, net_h)
-        p.drawRect(ox + w - margin, oy + h // 2 - net_h // 2,
-                   net_w, net_h)
+        from native_ui.widgets.rink import LENGTH, WIDTH, paint_rink
+        p.fillRect(self.rect(), QColor(tone("panel")))
+        place, k = paint_rink(p, self.rect().adjusted(8, 8, -8, -8))
 
         # Shots
         for s in self._shots:
             try:
                 x = float(s.get("x", 50)) / 100.0  # 0-100 -> 0-1
                 y = float(s.get("y", 50)) / 100.0
-                px = ox + margin + x * (w - 2 * margin)
-                py = oy + margin + y * (h - 2 * margin)
+                spot = place(x * LENGTH, y * WIDTH)
+                px, py = spot.x(), spot.y()
                 side = s.get("side", "home")
                 result = s.get("result", "miss")
                 base = QColor("#0a7d4f") if side == "home" \
@@ -142,9 +92,11 @@ class RinkWidget(QWidget):
             font.setPointSize(15)
             font.setBold(True)
             p.setFont(font)
-            p.drawText(ox + margin, oy + margin, w - 2 * margin,
-                       h - 2 * margin, Qt.AlignCenter,
-                       self._empty_text)
+            # On a plate: lines and circles run under the words.
+            box = p.boundingRect(self.rect(), Qt.AlignCenter,
+                                 self._empty_text)
+            p.fillRect(box.adjusted(-14, -8, 14, 8), QColor("#eef3f8"))
+            p.drawText(self.rect(), Qt.AlignCenter, self._empty_text)
 
         p.end()
 

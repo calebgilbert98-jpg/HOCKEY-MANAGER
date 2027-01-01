@@ -791,6 +791,14 @@ _REGIONS = (
     "Lowmarch", "Midland Vale", "Northfold", "Outer Isles", "Polar",
     "Ridgeline", "Saltcoast", "Southmere", "Stormcoast", "Sunset Range",
     "Timberline", "Upland", "Westmark", "Whitewater", "Winterlands")
+# For leagues added after a career could already have invented names.
+_MORE_REGIONS = (
+    "Amber Coast", "Barrens", "Brightwater", "Canyonlands", "Crown Hills",
+    "Deepwood", "Dunmark", "Emberlands", "Far Isles", "Foothills",
+    "Greywater", "Heathlands", "Ironvale", "Juniper Flats", "Longshore",
+    "Moorland", "New Harbor", "Old Quarry", "Prairie Gate", "Quiet Bay",
+    "Redstone", "Silverrun", "Stonefield", "Tidewater", "Umber Plains",
+    "Verdant", "Whitecap", "Yonder Hills")
 _LEAGUE_KIND = {"juniors": ("Junior League", "JL"),
                 "college": ("Collegiate League", "CL"),
                 "europe": ("Elite League", "EL"),
@@ -809,21 +817,29 @@ def fictional_prospect_leagues(seed_text, leagues):
     "full"}}}}, the same for the same seed. Uses its own random stream,
     so building a universe never shifts the game's.
     """
+    first = {c: s for c, s in leagues.items() if not s.get("added")}
+    added = {c: s for c, s in leagues.items() if s.get("added")}
     rng = random.Random("fictional-prospect-leagues|%s" % seed_text)
     places = [h + t for h in _PLACE_HEAD for t in _PLACE_TAIL]
     rng.shuffle(places)
     regions = list(_REGIONS)
     rng.shuffle(regions)
-    trophy_places = [places.pop() for _ in leagues]
+    trophy_places = [places.pop() for _ in first]
     out, shorts = {}, set()
-    for code in sorted(leagues):
+    # The leagues a saved career already named come first and draw first,
+    # so they keep their names.
+    for code in sorted(first) + sorted(added):
+        if code in added and added and len(out) == len(first):
+            regions = list(_MORE_REGIONS)
+            rng.shuffle(regions)
+            trophy_places = [places.pop() for _ in added]
         spec = leagues[code]
         kind, suffix = _LEAGUE_KIND.get(
             spec.get("route"), _LEAGUE_KIND["minor"])
         region = regions.pop()
         initials = "".join(w[0] for w in region.split())
         short, n = initials + suffix, 2
-        while short in shorts or short in leagues:
+        while short in shorts or short in first:
             word = region.replace(" ", "")
             short = word[:n].upper() + suffix
             n += 1

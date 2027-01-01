@@ -741,7 +741,7 @@ class TradeBlockScreen(BaseScreen):
         remove_btn.clicked.connect(self._on_remove)
         self._remove_btn = remove_btn
         act_row.addWidget(remove_btn)
-        self._shop_btn = QPushButton("🛒 Shop to All Clubs")
+        self._shop_btn = QPushButton("Shop to All Clubs")
         self._shop_btn.clicked.connect(self._on_shop)
         act_row.addWidget(self._shop_btn)
         self._value_btn = QPushButton("Suggest Value")

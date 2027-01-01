@@ -117,6 +117,9 @@ def colors(name):
         "abbr": abbr(key),
     }
     _cache[key] = out
+    from native_ui.skin import keep, wash
+    keep(primary, secondary, accent, out["deep"])
+    wash(out["soft"], primary)
     return out
 
 

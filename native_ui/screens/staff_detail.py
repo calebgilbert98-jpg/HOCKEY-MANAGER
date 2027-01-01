@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
     QScrollArea,
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor
+from native_ui.wording import sentence
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, clear_tab_pages
 from native_ui.theme import TOKENS, style_text
@@ -388,7 +389,7 @@ class StaffDetailScreen(BaseScreen):
 
     # --- small widget helpers (player card parity) --------------------
     def _section_title(self, text):
-        lab = QLabel(text.upper())
+        lab = QLabel(sentence(text))
         style_text(lab, "text_strong", 14, 800,
                    extra="letter-spacing: 1px; background: transparent;")
         return lab
@@ -447,7 +448,7 @@ class StaffDetailScreen(BaseScreen):
                        extra="background: transparent;")
             val.setAlignment(Qt.AlignCenter)
             tv.addWidget(val)
-            lab = QLabel(str(label).upper())
+            lab = QLabel(sentence(label))
             style_text(lab, "muted", 11, 700,
                        extra="background: transparent;"
                              " letter-spacing: 1px;")
@@ -685,7 +686,7 @@ class StaffDetailScreen(BaseScreen):
             card, cl = self._card()
             cl.setSpacing(1)
             head = QHBoxLayout()
-            sub = QLabel(group["label"].upper())
+            sub = QLabel(sentence(group["label"]))
             style_text(sub, "text_strong", 15, 800,
                        extra="letter-spacing: 1px;"
                              " background: transparent;")
@@ -712,7 +713,7 @@ class StaffDetailScreen(BaseScreen):
             # Sixth cell: room standing, instead of a void panel.
             card, cl = self._card()
             cl.setSpacing(1)
-            sub_h = QLabel("ROOM STANDING")
+            sub_h = QLabel("Room standing")
             style_text(sub_h, "text_strong", 15, 800,
                        extra="letter-spacing: 1px;"
                              " background: transparent;")

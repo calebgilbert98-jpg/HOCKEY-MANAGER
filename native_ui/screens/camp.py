@@ -303,7 +303,7 @@ class CampScreen(BaseScreen):
         # after) any storyline exists -- paper depth chart, labelled.
         self._timeline_layout.addWidget(self._battle_board())
         if stories:
-            head = QLabel("CAMP STORYLINES")
+            head = QLabel("Camp storylines")
             head.setObjectName("section-header")
             self._timeline_layout.addWidget(head)
             for date_str, text in stories:
@@ -580,7 +580,8 @@ class CampScreen(BaseScreen):
                     vals.append("--")
                 vals.append(self._condition_str(p))
                 vals.append(self._note_for(p, ratings, avg, standout))
-                from PySide6.QtGui import QColor, QFont
+                from PySide6.QtGui import QFont
+                from native_ui.skin import QColor
                 from native_ui.palette import rating_color
                 for col, v in enumerate(vals):
                     item = SortItem(v)

@@ -183,6 +183,12 @@ def make_config(mode="quick", database_size="medium", leagues=None,
     for k in leagues:
         want = (sim_detail or {}).get(k)
         detail[k] = want if want in SIM_DETAILS else WIZARD_LEAGUES[k]["detail_default"]
+    # The rest of the world runs at its own levels.
+    from sim_detail_levels import PROSPECT_LEAGUES, PROSPECT_VALUES
+    for k, want in (sim_detail or {}).items():
+        if k not in detail and k in PROSPECT_LEAGUES \
+                and want in PROSPECT_VALUES:
+            detail[k] = want
 
     if user_league not in leagues:
         user_league = leagues[0]

@@ -317,8 +317,6 @@ def test_sync_is_idempotent(both_games):
 # ------------------------------------------------------------ dead engine
 _PRODUCTION_SKIP_DIRS = {"archive", "__pycache__", "tests"}
 _PRODUCTION_SKIP_FILES = {"quick_sim.py", "coordinate_simulation.py",
-                          "playtest_driver.py",
-                          "validate_scoring_season.py",
                           "engine_contract.py"}
 
 

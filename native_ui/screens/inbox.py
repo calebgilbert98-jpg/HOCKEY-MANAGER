@@ -306,7 +306,7 @@ _FOLDER_SECTIONS = [
               ("⛔", "Blockers", "blocker"),
               ("⏳", "Decisions", "decision"),
               ("●", "Unread", "unread"),
-              ("❗", "Important", "important"),
+              ("!", "Important", "important"),
               ("🔥", "Urgent", "urgent"),
               ("📰", "FYI", "fyi")]),
     ("LIBRARY", [("🗂", "All", "all"), ("★", "Saved", "saved"),
@@ -725,7 +725,7 @@ class InboxScreen(BaseScreen):
         # folders | message list | reading pane.
         bar = QHBoxLayout()
         bar.setSpacing(8)
-        title = QLabel("✉  MAIL")
+        title = QLabel("✉  Mail")
         style_text(title, "text_strong", 15, "bold")
         bar.addWidget(title)
         self._unread_lbl = QLabel("")
@@ -887,7 +887,10 @@ class InboxScreen(BaseScreen):
         page.setWidgetResizable(True)
         page.setFrameShape(QFrame.NoFrame)
         host = QWidget()
-        host.setStyleSheet(f"background: {TOKENS['bg']};")
+        # By name: unscoped, it painted over the main button's colour.
+        host.setObjectName("reader")
+        host.setStyleSheet(
+            f"QWidget#reader {{ background: {TOKENS['bg']}; }}")
         layout = QVBoxLayout(host)
         layout.setContentsMargins(18, 14, 18, 14)
         layout.setSpacing(10)
@@ -971,7 +974,7 @@ class InboxScreen(BaseScreen):
         self._r_save = QPushButton("★ Save")
         self._r_save.clicked.connect(self._on_toggle_save)
         btn_row.addWidget(self._r_save)
-        self._r_important = QPushButton("❗ Important")
+        self._r_important = QPushButton("Important")
         self._r_important.clicked.connect(self._on_toggle_important)
         btn_row.addWidget(self._r_important)
         self._r_read = QPushButton("Mark as read")
@@ -1019,7 +1022,7 @@ class InboxScreen(BaseScreen):
         totals = external = None    # worked out once, for every part below
         try:
             external = _external_blockers(self.game)
-            self._ensure_name_index()
+            self._ensure_name_index(recheck=True)
             # Same totals as the pills (_tier_totals): decision count
             # includes blockers, exactly like the Decisions view, or
             # pill and summary contradict each other on screen.
@@ -1269,7 +1272,7 @@ class InboxScreen(BaseScreen):
                          "Archive a message from its reading pane and "
                          "it lives here, out of your way."]
             elif self._filter == "important":
-                lines = ["❗  Nothing flagged important.",
+                lines = ["Nothing flagged important.",
                          "Mark a message important and it collects here."]
             elif self._filter != "all":
                 lines = ["Nothing in this folder yet.",
@@ -1452,7 +1455,7 @@ class InboxScreen(BaseScreen):
                 f'{_esc(str(getattr(m, "category", "General") or "General"))}</span>')
         if bool(getattr(m, "is_important", False)):
             badges.append(f'<span style="color:{TOKENS["danger"]}">'
-                          '❗ Important</span>')
+                          'Important</span>')
         if bool(getattr(m, "is_saved", False)):
             badges.append(f'<span style="color:{TOKENS["warn2"]}">'
                           '★ Saved</span>')
@@ -1492,7 +1495,7 @@ class InboxScreen(BaseScreen):
             star.clicked.connect(
                 lambda _c, i=mid: self._toggle_flag(i, "saved"))
             flags.addWidget(star)
-            bang = QPushButton("❗")
+            bang = QPushButton("!")
             bang.setFlat(True)
             bang.setCheckable(True)
             bang.setChecked(important)
@@ -1666,10 +1669,14 @@ class InboxScreen(BaseScreen):
     # left unlinked rather than mislinked).  Links are link-coloured,
     # underline on hover, and carry a pointing-hand cursor.
 
-    def _ensure_name_index(self):
+    def _ensure_name_index(self, recheck=False):
         # Reuse the mention index until the pools actually change
         # (trade/signing/call-up/new career): rebuilding ~10k name
         # forms on every inbox visit was a visible hitch.
+        # Checking the pools walks every player in the world, so once for
+        # a refresh, not once for a name.
+        if self._name_index is not None and not recheck:
+            return self._name_index
         import workflow_inbox as _wi
         try:
             fp = _wi.name_index_fingerprint(self.game)
@@ -2101,7 +2108,7 @@ class InboxScreen(BaseScreen):
         elif tier == "decision":
             chips.append("⏳ Decision")
         if bool(getattr(m, "is_important", False)):
-            chips.append("❗ Important")
+            chips.append("Important")
         if _is_archived(m):
             chips.append("Archived")
         self._set_link_html(self._r_meta,
@@ -2158,7 +2165,7 @@ class InboxScreen(BaseScreen):
         archived = _is_archived(m)
         self._r_save.setText("★ Saved" if saved else "★ Save")
         self._r_important.setText(
-            "❗ Important" if important else "❗ Mark important")
+            "Important" if important else "Mark important")
         self._r_read.setText(
             "Mark as unread" if bool(getattr(m, "is_read", False))
             else "Mark as read")
@@ -2253,12 +2260,13 @@ class InboxScreen(BaseScreen):
         _clear_layout(self._story_layout)
 
         developing = _story_developing(self.game)
-        h = QLabel("DEVELOPING STORYLINES")
+        h = QLabel("Developing storylines")
         h.setObjectName("section-header")
         self._story_layout.addWidget(h)
         if developing:
             for s in developing:
                 card = QGroupBox()
+                card.setProperty("untitled", "true")
                 cl = QVBoxLayout(card)
                 title = self._make_link_label(
                     _esc(s.get('icon', '📰')) + "  "
@@ -2282,7 +2290,7 @@ class InboxScreen(BaseScreen):
                           lambda: self.navigate_to("schedule")),),
                 compact=True))
 
-        h2 = QLabel("STORY FEED")
+        h2 = QLabel("Story feed")
         h2.setObjectName("section-header")
         self._story_layout.addWidget(h2)
         feed = _story_feed(self.game)
@@ -2357,19 +2365,19 @@ class InboxScreen(BaseScreen):
     def _build_special(self, layout, m):
         sa = _special_action(self.game, m)
         if sa == "draft_recap":
-            btn = QPushButton("▶  VIEW DRAFT RECAP")
+            btn = QPushButton("▶  View draft recap")
             btn.setObjectName("primary-btn")
             btn.setMinimumHeight(44)
             btn.clicked.connect(lambda: self.navigate_to("draft_recap"))
             layout.addWidget(btn)
         elif sa == "fantasy_draft":
-            btn = QPushButton("▶  START FANTASY DRAFT")
+            btn = QPushButton("▶  Start fantasy draft")
             btn.setObjectName("primary-btn")
             btn.setMinimumHeight(44)
             btn.clicked.connect(lambda: self.navigate_to("fantasy_draft"))
             layout.addWidget(btn)
         elif sa == "lottery_reveal":
-            btn = QPushButton("▶  WATCH THE REVEAL")
+            btn = QPushButton("▶  Watch the reveal")
             btn.setObjectName("primary-btn")
             btn.setMinimumHeight(44)
             btn.clicked.connect(lambda: self.navigate_to("lottery"))

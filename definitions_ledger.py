@@ -1,6 +1,6 @@
 """definitions_ledger.py -- ONE definitions truth for every result generator.
 
-Fresh-audit fix lane A (2026-12-27).  The audit (FRESH_AUDIT_20261227.md,
+Fresh-audit fix lane A (2026-12-27).  The audit (archive/docs_2026-12/FRESH_AUDIT_20261227.md,
 qa_fresh_laneB/REPORT.md) found 4+ live NHL result generators feeding one
 ledger with *different definitions of the same metric names*: zone time,
 entries, assists/goal, PP%, offside and faceoffs were incommensurable

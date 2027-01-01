@@ -268,7 +268,7 @@ class DecisionJournalScreen(BaseScreen):
                     break
             tone = _GRADE_TONE.get(grade)
             if tone:
-                from PySide6.QtGui import QColor
+                from native_ui.skin import QColor
                 cells[4].setForeground(QColor(TOKENS[tone]))
             table.insertRow(r)
             for c, item in enumerate(cells):

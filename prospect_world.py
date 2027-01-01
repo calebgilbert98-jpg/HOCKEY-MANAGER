@@ -66,6 +66,8 @@ from collections import Counter
 from datetime import date, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from world_leagues import codes_on
+
 __all__ = [
     "CORE_COHORT", "DEPTH_COHORT", "DEPTH_DISTRIBUTION", "POOL_CAP",
     "ensure_state", "pool", "seed_initial", "generate_cohort",
@@ -102,19 +104,25 @@ _ROUTES: Dict[str, List[Tuple[str, float]]] = {
     "Finland": [("U20FIN", 4), ("Liiga", 2), ("Mestis", 2)],
     "Russia": [("MHL", 5), ("KHL", 1.5), ("VHL", 1.5)],
     "Czechia": [("CZE-U20", 4), ("CZE", 3)],
-    "Slovakia": [("SVK", 4), ("CZE", 1), ("ICEHL", 1)],
-    "Switzerland": [("NL", 5)],
-    "Germany": [("DEL", 5)],
-    "Latvia": [("MHL", 2), ("KHL", 1), ("ICEHL", 1)],
+    "Slovakia": [("SVK-U20", 3), ("SVK", 2), ("CZE", 1), ("ICEHL", 1)],
+    "Switzerland": [("U20-Elit", 3), ("NL", 3)],
+    "Germany": [("DNL", 3), ("DEL", 3)],
+    "Latvia": [("LAT", 3), ("MHL", 2), ("KHL", 1)],
     "Austria": [("ICEHL", 5)],
     "Slovenia": [("ICEHL", 5)],
-    "Hungary": [("ICEHL", 5)],
-    "Norway": [("J20", 2), ("Allsvenskan", 2), ("ICEHL", 1)],
-    "Denmark": [("J20", 2), ("Allsvenskan", 2), ("DEL", 1)],
-    "France": [("NL", 2), ("ICEHL", 2), ("DEL", 1)],
-    "Belarus": [("MHL", 3), ("KHL", 2)],
-    "Kazakhstan": [("MHL", 3), ("KHL", 2)],
-    "Ukraine": [("MHL", 2), ("ICEHL", 2), ("SVK", 1)],
+    "Hungary": [("Erste", 3), ("ICEHL", 2)],
+    "Norway": [("NOR", 3), ("J20", 2), ("Allsvenskan", 1)],
+    "Denmark": [("DEN", 3), ("J20", 2), ("Allsvenskan", 1)],
+    "France": [("Magnus", 3), ("NL", 2)],
+    "Belarus": [("BLR", 3), ("MHL", 2), ("KHL", 1)],
+    "Kazakhstan": [("KAZ", 3), ("MHL", 2), ("KHL", 1)],
+    "Ukraine": [("UKR", 3), ("SVK", 1), ("ICEHL", 1)],
+    "Italy": [("AlpsHL", 3), ("ICEHL", 2)],
+    "Great Britain": [("EIHL", 5)],
+    "Japan": [("ALIH", 5)],
+    "Netherlands": [("BeNe", 4), ("DEL2", 1)],
+    "Lithuania": [("LAT", 4), ("MHL", 1)],
+    "Poland": [("PHL", 4), ("CZE-U20", 1)],
 }
 _DEFAULT_ROUTE = [("OHL", 2), ("WHL", 2), ("QMJHL", 2), ("USHL", 1),
                   ("ICEHL", 1)]
@@ -123,13 +131,23 @@ _DEFAULT_ROUTE = [("OHL", 2), ("WHL", 2), ("QMJHL", 2), ("USHL", 1),
 _DEPTH_SHIFT = {
     "OHL": "CJHL", "WHL": "CJHL", "QMJHL": "CJHL", "USHL": "NAHL",
     "NCAA": "NAHL", "SHL": "Allsvenskan", "Liiga": "Mestis",
-    "KHL": "VHL", "CZE": "CZE-U20", "NL": "ICEHL", "DEL": "ICEHL",
-    "SVK": "ICEHL",
+    "KHL": "VHL", "CZE": "CZE-U20", "NL": "U20-Elit", "DEL": "DNL",
+    "SVK": "SVK-U20",
 }
 _JUNIOR_LEAGUES = {"OHL", "WHL", "QMJHL", "USHL", "CJHL", "NAHL",
-                   "J20", "U20FIN", "MHL", "CZE-U20"}
+                   "J20", "U20FIN", "MHL", "CZE-U20", *codes_on("juniors")}
+# The junior leagues that are their nation's development tier.
+_EURO_JUNIOR = {"J20", "U20FIN", "MHL", "CZE-U20", "DNL", "U20-Elit",
+                "SVK-U20"}
+# Where a depth player of 21 or more plays instead of the top league.
+_PRO_DEPTH_SHIFT = {
+    "SHL": "Allsvenskan", "Allsvenskan": "HockeyEttan", "Liiga": "Mestis",
+    "KHL": "VHL", "CZE": "CZE2", "NL": "SL", "DEL": "DEL2",
+    "SVK": "AlpsHL", "ICEHL": "AlpsHL",
+}
 _PRO_LEAGUES = {"SHL", "Liiga", "KHL", "NL", "DEL", "CZE", "SVK",
-                "ICEHL", "Allsvenskan", "Mestis", "VHL", "ECHL"}
+                "ICEHL", "Allsvenskan", "Mestis", "VHL", "ECHL",
+                *codes_on("europe"), *codes_on("minor")}
 
 
 def catalogue() -> List[Dict[str, Any]]:
@@ -240,12 +258,16 @@ def league_for(player, rng: random.Random = random) -> str:
         # Turn pro: NA kids to the ECHL (AHL is org-owned), Euros to
         # their men's league (depth tier if not core quality).
         if nat in ("Canada", "USA"):
-            return "ECHL"
+            if core_quality:
+                return "ECHL"
+            return rng.choices(("ECHL", "SPHL", "FPHL"),
+                               weights=(5, 3, 2), k=1)[0]
         if code in _JUNIOR_LEAGUES:
             code = {"J20": "Allsvenskan", "U20FIN": "Mestis",
-                    "MHL": "VHL", "CZE-U20": "CZE"}.get(code, "ICEHL")
+                    "MHL": "VHL", "CZE-U20": "CZE", "DNL": "DEL",
+                    "U20-Elit": "NL", "SVK-U20": "SVK"}.get(code, "ICEHL")
         if not core_quality:
-            code = _DEPTH_SHIFT.get(code, code)
+            code = _PRO_DEPTH_SHIFT.get(code, code)
         return code
     if age == 20 and code == "USHL":
         code = "NCAA"
@@ -257,13 +279,16 @@ def league_for(player, rng: random.Random = random) -> str:
         # tier down (real CHL rosters are mostly depth kids; CJHL/
         # NAHL/Allsvenskan carry the rest). Euro junior leagues ARE
         # the development tier for their nations -- no shift.
-        if code not in ("J20", "U20FIN", "MHL", "CZE-U20") \
-                and rng.random() < 0.55:
+        if code not in _EURO_JUNIOR and rng.random() < 0.55:
             code = _DEPTH_SHIFT.get(code, code)
-    elif age <= 16 and code in ("SHL", "Liiga", "KHL", "CZE", "NCAA"):
+            if code == "NAHL" and rng.random() < 0.35:
+                code = "NCDC"
+    elif age <= 16 and code in ("SHL", "Liiga", "KHL", "CZE", "NCAA",
+                                 "DEL", "NL", "SVK"):
         # 16-year-old core kids start in junior, not men's/college.
         code = {"SHL": "J20", "Liiga": "U20FIN", "KHL": "MHL",
-                "CZE": "CZE-U20", "NCAA": "USHL"}[code]
+                "CZE": "CZE-U20", "NCAA": "USHL", "DEL": "DNL",
+                "NL": "U20-Elit", "SVK": "SVK-U20"}[code]
     return code
 
 

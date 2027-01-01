@@ -24,6 +24,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QVBoxLayout, QWidget)
 
+from native_ui.wording import sentence
 from native_ui.theme import TOKENS, style_text
 from .base import POS_PILL, avatar_icon, ovr_pill, pill_label, pos_pill
 
@@ -101,7 +102,9 @@ def team_disc_icon(team_name, size=28):
     pick paints a stock portrait face inside the disc."""
     if not team_name:
         return None
-    from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
+    from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
+    # The club's own colours: no look repaints them.
+    from native_ui.skin import plain
     from PySide6.QtCore import QRectF
     try:
         from native_ui.team_colors import abbr, colors
@@ -113,10 +116,10 @@ def team_disc_icon(team_name, size=28):
     pm.fill(Qt.transparent)
     pt = QPainter(pm)
     pt.setRenderHint(QPainter.Antialiasing)
-    pt.setBrush(QBrush(QColor(bg)))
+    pt.setBrush(QBrush(plain(bg)))
     pt.setPen(Qt.NoPen)
     pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    pt.setPen(QColor(fg))
+    pt.setPen(plain(fg))
     f = QFont()
     f.setBold(True)
     f.setPixelSize(max(8, size * 3 // 8))
@@ -141,7 +144,9 @@ def initials_disc(name, team_name="", size=30):
     """Initials disc in club colour -- NO portrait. Caleb: portraits
     only on hero/main lists/card grids; reports, tables, bars and
     heatmaps get disc/initials/stripe/chips instead."""
-    from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
+    from PySide6.QtGui import QBrush, QFont, QIcon, QPainter, QPixmap
+    # The club's own colours: no look repaints them.
+    from native_ui.skin import plain
     from PySide6.QtCore import QRectF
     from .base import initials
     bg, fg = "#263449", "#ffffff"
@@ -156,10 +161,10 @@ def initials_disc(name, team_name="", size=30):
     pm.fill(Qt.transparent)
     pt = QPainter(pm)
     pt.setRenderHint(QPainter.Antialiasing)
-    pt.setBrush(QBrush(QColor(bg)))
+    pt.setBrush(QBrush(plain(bg)))
     pt.setPen(Qt.NoPen)
     pt.drawEllipse(QRectF(1, 1, size - 2, size - 2))
-    pt.setPen(QColor(fg))
+    pt.setPen(plain(fg))
     f = QFont()
     f.setBold(True)
     f.setPixelSize(max(9, size * 2 // 5))
@@ -195,7 +200,7 @@ def _panel_head(lay, title, team_name=""):
     disc = team_disc(team_name, 24)
     if disc is not None:
         head.addWidget(disc)
-    lab = QLabel(str(title).upper())
+    lab = QLabel(sentence(title))
     lab.setObjectName("panel-title")
     head.addWidget(lab)
     head.addStretch(1)
@@ -210,6 +215,16 @@ def _row_dict(row):
             "colour": row[4] if len(row) > 4 else None}
 
 
+def _line_up(columns):
+    """Labels, bars and figures of a panel's rows start and end together."""
+    for widgets in columns:
+        for w in widgets:
+            w.ensurePolished()
+        width = max((w.sizeHint().width() for w in widgets), default=0)
+        for w in widgets:
+            w.setMinimumWidth(min(width, 260))
+
+
 def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
                     note=""):
     """Coloured bars with identity + word pills.
@@ -222,6 +237,7 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
     """
     frame, lay = _panel_frame(accent)
     _panel_head(lay, title, team_name)
+    labels, figures, pills = [], [], []
     for raw in rows:
         r = _row_dict(raw)
         colour = r.get("colour") or _kind_colour(
@@ -257,6 +273,7 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
                               0 if (r.get("pos") or r.get("team"))
                               else 110)
         h.addWidget(label)
+        labels.append(label)
         vmax = float(r.get("max") or 0)
         frac = (max(0.0, min(1.0, float(r.get("value") or 0) / vmax))
                 if vmax else 0.0)
@@ -264,21 +281,25 @@ def spice_bar_panel(title, rows, accent=TOKENS["accent"], team_name="",
         bar.setRange(0, 1000)
         bar.setValue(int(frac * 1000))
         bar.setTextVisible(False)
-        bar.setFixedHeight(12)
+        bar.setFixedHeight(6)
         bar.setMinimumWidth(50)
         bar.setStyleSheet(
             f"QProgressBar{{background:{TOKENS['surface']};border:none;"
-            f"border-radius:5px;}}QProgressBar::chunk{{background:"
-            f"{colour};border-radius:5px;}}")
+            f"border-radius:3px;}}QProgressBar::chunk{{background:"
+            f"{colour};border-radius:3px;}}")
         h.addWidget(bar, 1)
         if r.get("right") not in (None, ""):
             rl = QLabel(str(r["right"]))
             style_text(rl, colour, 12, 800)
+            rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(rl)
+            figures.append(rl)
         if r.get("pill"):
-            h.addWidget(severity_pill(r["pill"],
-                                      r.get("pill_kind") or "neutral"))
+            pills.append(severity_pill(r["pill"],
+                                       r.get("pill_kind") or "neutral"))
+            h.addWidget(pills[-1])
         lay.addLayout(h)
+    _line_up((labels, figures, pills))
     if note:
         n = QLabel(str(note))
         n.setWordWrap(True)
@@ -369,15 +390,20 @@ def spice_empty(title, body, accent=TOKENS["accent"], team_name="",
     return frame
 
 
-def style_gauge(bar, colour):
+def style_gauge(bar, colour, share=None):
     """Semantic chunk colour + track for a QProgressBar gauge
-    (default Qt/theme blue regardless of what it measures)."""
-    bar.setFixedHeight(14)
+    (default Qt/theme blue regardless of what it measures).
+    share (0 to 1) fills it."""
+    if share is not None:
+        bar.setRange(0, 1000)
+        bar.setValue(int(share * 1000))
+        bar.setMinimumWidth(50)
+    bar.setFixedHeight(8)
     bar.setTextVisible(False)
     bar.setStyleSheet(
         f"QProgressBar{{background:{TOKENS['surface']};border:none;"
-        f"border-radius:6px;}}QProgressBar::chunk{{background:{colour};"
-        "border-radius:6px;}")
+        f"border-radius:4px;}}QProgressBar::chunk{{background:{colour};"
+        "border-radius:4px;}")
     return bar
 
 
@@ -394,7 +420,10 @@ def gauge_colour(frac, invert=False):
 
 # --- QLabel rich-text pills (watch side lineups) ---------------------------
 
-def html_pill(text, bg, fg):
+def html_pill(text, bg, fg, neutral=False):
+    from native_ui.skin import badge, plain
+    bg, fg = ("rgb(%d,%d,%d)" % plain(c).getRgb()[:3]
+              for c in badge(bg, fg, neutral))
     return (f"<span style='background:{bg};color:{fg};font-weight:800;'>"
             f"&nbsp;{_html.escape(str(text))}&nbsp;</span>")
 
@@ -402,7 +431,7 @@ def html_pill(text, bg, fg):
 def html_pos_pill(pos):
     pos = str(pos or "?").upper()
     bg, fg = POS_PILL.get(pos, ("#263449", "#c7d0e0"))
-    return html_pill(pos, bg, fg)
+    return html_pill(pos, bg, fg, neutral=True)
 
 
 def html_ovr_pill(ovr):
@@ -443,6 +472,9 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
     unlike a smooth bar. Same row dicts as spice_bar_panel."""
     frame, lay = _panel_frame(accent)
     _panel_head(lay, title, team_name)
+    from native_ui.skin import active
+    cells_on = active()["badges"] == "colour"
+    labels, figures, pills = [], [], []
     for raw in rows:
         r = _row_dict(raw)
         colour = r.get("colour") or _kind_colour(
@@ -465,19 +497,22 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
         if r.get("pos"):
             h.addWidget(pos_pill(r["pos"]))
         label = QLabel(str(r.get("label", "")))
-        style_text(label, "text_soft", 12, 600)
+        style_text(label, "text_soft", 12.5, 600)
         if r.get("sub"):
             label.setText(f"{_html.escape(str(r.get('label', '')))}  "
                           f"<span style='color:{TOKENS['muted2']}'>"
                           f"{_html.escape(str(r['sub']))}</span>")
         h.addWidget(label)
+        labels.append(label)
         vmax = float(r.get("max") or 0)
         frac = (max(0.0, min(1.0, float(r.get("value") or 0) / vmax))
                 if vmax else 0.0)
+        if not cells_on:
+            h.addWidget(style_gauge(QProgressBar(), colour, frac), 1)
         filled = int(round(frac * segments))
         cells = QHBoxLayout()
         cells.setSpacing(2)
-        for i in range(segments):
+        for i in range(segments if cells_on else 0):
             cell = QFrame()
             cell.setFixedHeight(14)
             cell.setMinimumWidth(7)
@@ -489,15 +524,20 @@ def heatmap_panel(title, rows, accent=TOKENS["accent"], team_name="",
             cell.setStyleSheet(
                 f"background:{bg};border-radius:3px;")
             cells.addWidget(cell, 1)
-        h.addLayout(cells, 1)
+        if cells_on:
+            h.addLayout(cells, 1)
         if r.get("right") not in (None, ""):
             rl = QLabel(str(r["right"]))
             style_text(rl, colour, 12, 800)
+            rl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             h.addWidget(rl)
+            figures.append(rl)
         if r.get("pill"):
-            h.addWidget(severity_pill(r["pill"],
-                                      r.get("pill_kind") or "neutral"))
+            pills.append(severity_pill(r["pill"],
+                                       r.get("pill_kind") or "neutral"))
+            h.addWidget(pills[-1])
         lay.addLayout(h)
+    _line_up((labels, figures, pills))
     if note:
         n = QLabel(str(note))
         n.setWordWrap(True)
@@ -518,7 +558,8 @@ class _TimelineTrack(QWidget):
         self.setMinimumHeight(34)
 
     def paintEvent(self, _ev):
-        from PySide6.QtGui import QColor, QPainter, QPen
+        from PySide6.QtGui import QPainter, QPen
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, mid = self.width() - 16, 14
@@ -591,7 +632,7 @@ def kpi_card_grid(cards, accent=TOKENS["accent"], columns=3):
         cl = QVBoxLayout(card)
         cl.setContentsMargins(10, 6, 10, 8)
         cl.setSpacing(2)
-        lab = QLabel(str(label).upper())
+        lab = QLabel(sentence(label))
         lab.setObjectName("panel-title")
         cl.addWidget(lab)
         val = QLabel(str(value))
@@ -615,7 +656,8 @@ class _Sparkline(QWidget):
         self.setMinimumHeight(44)
 
     def paintEvent(self, _ev):
-        from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+        from PySide6.QtGui import QPainter, QPen, QPolygonF
+        from native_ui.skin import QColor
         from PySide6.QtCore import QPointF
         vals = self._vals
         if len(vals) < 2:

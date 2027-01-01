@@ -113,7 +113,7 @@ def test_meeting_centre_large_rail_small():
     texts = " ".join(
         lbl.text() for lbl in screen._rail.findChildren(
             type(screen._prompt_label)))
-    for title in ("WATCH LIST", "ROOM STATE", "DIVISION RIVALS"):
+    for title in ("Watch list", "Room state", "Division rivals"):
         assert title in texts
 
 
@@ -170,8 +170,8 @@ def test_watch_list_names_clickable_colour_pop():
     assert "#e8b34b" in qss  # gold hover
     frames = [f.styleSheet() for f in screen._rail.findChildren(
         type(screen._rail)) if f.objectName() == "rail-row"]
-    assert any("#0ea5b7" in s for s in frames)  # teal panel stripe
-    assert any("#a78bfa" in s for s in frames)  # violet panel stripe
+    # Plain rows since the redesign: no coloured stripe down the side.
+    assert frames and not any("border-left: " in s for s in frames)
 
 
 if __name__ == "__main__":

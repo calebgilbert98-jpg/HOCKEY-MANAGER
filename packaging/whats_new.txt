@@ -1,3 +1,17 @@
+What's new in Puck Dynasty 0.26.116
+==================================
+0.26.116 (2027-01-01)
+- A new look for the whole game: a sidebar on the left, calmer pages, and player faces and club marks on every screen.
+- Ten themes to pick from under Game > Themes, or build your own. Any page can have its own theme.
+- Home leads with your next game. You can still move, resize and paint its widgets.
+- Press Ctrl+K to jump to any page, club or player.
+- 46 leagues now run around the world, 23 of them new. Follow them under League > World Leagues.
+- Choose how much detail each league gets when you start a career, the ECHL and KHL included.
+- The shot map is drawn on a real NHL rink, and every shot shows.
+- Online: friends pick for their own clubs in the fantasy draft.
+- The news ticker glides, and the inbox and other busy pages open faster.
+- Still a playtest build, not beta.
+
 What's new in Puck Dynasty 0.26.115
 ==================================
 0.26.115 (2027-01-01)

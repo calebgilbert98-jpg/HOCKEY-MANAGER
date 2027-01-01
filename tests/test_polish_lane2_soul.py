@@ -93,8 +93,8 @@ def test_camp_ratings_and_scrimmages_soul(app):
     scr = CampScreen(game, _mw(game))
     scr.refresh()
     text = " | ".join(w.text() for w in scr.findChildren(QLabel))
-    for needle in ("Camp Ratings — Red vs White", "TOP AVERAGE",
-                   "Scrimmages — Red vs White", "RED WINS"):
+    for needle in ("Camp Ratings — Red vs White", "Top average",
+                   "Scrimmages — Red vs White", "Red wins"):
         assert needle in text, needle
     table = scr._ratings_table
     assert table.rowCount() == 3

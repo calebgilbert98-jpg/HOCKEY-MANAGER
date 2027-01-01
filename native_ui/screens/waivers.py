@@ -545,6 +545,25 @@ class WaiversScreen(BaseScreen):
     def _clear_rows(self, rows):
         clear_layout(rows)
 
+    _FEW = 40
+    _all_wire = False
+
+    def _some(self, wire):
+        """Late in camp 150 men are on the wire, and each row is a
+        dozen widgets: the page took over a second to open."""
+        return wire if self._all_wire else wire[:self._FEW]
+
+    def _add_more(self, rows, count):
+        if self._all_wire or count <= self._FEW:
+            return
+        more = QPushButton(f"Show all {count}")
+        more.clicked.connect(lambda _c=False: self._show_all())
+        rows.addWidget(more)
+
+    def _show_all(self):
+        self._all_wire = True
+        self._refresh_wire()
+
     def _make_row(self):
         row = QFrame()
         row.setObjectName("tile")
@@ -696,7 +715,7 @@ class WaiversScreen(BaseScreen):
             self._wire_rows.addWidget(row)
             self._fit_scroll_body(self._wire_body, self._wire_rows)
             return
-        for p in wire:
+        for p in self._some(wire):
             wteam = safe_call(lambda: getattr(p, "waiver_team", ""), "", context="waivers/get_waiver_team") or ""
             caption = (f"Age {safe_call(lambda: int(getattr(p, 'age', 0) or 0), 0, context='waivers/get_age')} · "
                        f"{_fmt_money(safe_call(lambda: int(getattr(p, 'salary', 0) or 0), 0, context='waivers/get_salary'))}"
@@ -712,6 +731,7 @@ class WaiversScreen(BaseScreen):
                 lambda _c, b=btn, pl=p: self._on_claim(b, pl))
             lay.addWidget(btn)
             self._wire_rows.addWidget(row)
+        self._add_more(self._wire_rows, len(wire))
         self._fit_scroll_body(self._wire_body, self._wire_rows)
 
     def _refresh_eligible(self):

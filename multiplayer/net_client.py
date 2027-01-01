@@ -889,6 +889,8 @@ class MultiplayerClient:
                 "round_num": msg.get("round_num", 0),
                 "available_ids": msg.get("available_ids", []) or [],
                 "shortlist": msg.get("shortlist", []) or [],
+                "seconds": msg.get("seconds", 60),
+                "epoch": msg.get("epoch", 0),
             }))
         elif mtype == P.DRAFT_UPDATE:
             self.events.put(("draft_update", {
@@ -897,6 +899,8 @@ class MultiplayerClient:
                 "round_num": msg.get("round_num", 0),
                 "team_id": msg.get("team_id", ""),
                 "player_name": msg.get("player_name", ""),
+                "player_id": msg.get("player_id", ""),
+                "epoch": msg.get("epoch", 0),
             }))
         elif mtype == P.ACTION_ACK:
             seq = msg.get("action_seq")

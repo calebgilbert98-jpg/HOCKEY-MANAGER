@@ -71,7 +71,7 @@ def test_grouped_rows_ls_stats_pills_icons(app):
     headers = [tbl.item(r, 0).text() for r in range(tbl.rowCount())
                if tbl.row_player(r) is None]
     assert [h.split("·")[0].strip() for h in headers] == \
-        ["FORWARDS", "DEFENCE", "GOALIES"]
+        ["Forwards", "Defence", "Goalies"]
     assert "avg" in headers[0] and "Alpha Wing" in headers[0]
     # Preseason: LS headers + last-season numbers, not zeros
     assert tbl.stats_ls is True
@@ -154,7 +154,7 @@ def test_screen_identity_band_filters_click(app):
     app.processEvents()
     texts = " | ".join(w.text() for w in scr.findChildren(QLabel))
     assert "Boston Bruins" in texts and "Preseason" in texts
-    assert "CAP SPACE" in texts and "5/23 NHL" in texts
+    assert "Cap space" in texts and "5/23 NHL" in texts
     assert "last season (LS)" in scr._views["nhl"]["summary"].text()
     # Rows fill the table height (no black void) at 23-man scale:
     # here 8 rows cap at 34px, so just assert growth beyond 22px base.

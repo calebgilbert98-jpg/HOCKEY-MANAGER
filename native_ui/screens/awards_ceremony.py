@@ -510,7 +510,7 @@ class AwardsCeremonyScreen(BaseScreen):
         self._body_layout.addWidget(row_wrap)
 
         if self._revealed:
-            wtitle = QLabel("AND THE WINNER IS…")
+            wtitle = QLabel("And the winner is…")
             style_text(wtitle, "gold", 15, 800)
             wtitle.setAlignment(Qt.AlignCenter)
             self._body_layout.addWidget(wtitle)

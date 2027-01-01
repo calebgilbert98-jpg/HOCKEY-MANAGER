@@ -32,16 +32,18 @@ Every data read is _safe-wrapped: a fresh (0-game) season shows
 placeholders, never tracebacks.
 """
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
-from PySide6.QtGui import QColor
+from native_ui.wording import sentence
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout
 
 from native_ui.safe import safe_call
-from native_ui.theme import TOKENS
+from native_ui.theme import TOKENS, style_text
 
 
 # ---------------------------------------------------------------------------
@@ -376,9 +378,10 @@ def _tile(parent_layout, title, row=None, col=None, rowspan=1, colspan=1):
     frame.setObjectName("tile")
     lay = QVBoxLayout(frame)
     lay.setContentsMargins(14, 12, 14, 12)
-    lay.setSpacing(2)
-    head = QLabel(title.upper())
-    head.setObjectName("tile-title")
+    lay.setSpacing(4)
+    lay.setAlignment(Qt.AlignTop)
+    head = QLabel(sentence(title))
+    style_text(head, "text_strong", 13, 700)
     lay.addWidget(head)
     if row is not None and col is not None:
         try:
@@ -477,13 +480,13 @@ class TeamAnalyticsScreen(BaseScreen):
         game = self.game
         team = _user_team(game)
         if team is None:
-            self._team_lbl.setText("NO TEAM LOADED")
+            self._team_lbl.setText("No team loaded")
             for key, page in self._tab_widgets.items():
                 self._clear(page)
                 _sub(page.layout(), "No user team is loaded yet.")
             return
         name = safe_call(lambda: team.team_name, "?", context="team_analytics/get_team_name") or "?"
-        self._team_lbl.setText(str(name).upper())
+        self._team_lbl.setText(sentence(str(name)))
         # Only the tab in front; the others when they are opened.
         self._stale = set(self._tab_widgets)
         self._fill_open_tab()

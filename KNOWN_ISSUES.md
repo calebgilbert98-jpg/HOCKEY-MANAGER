@@ -1,13 +1,13 @@
 # Known issues
 
-Current version is **0.26.115** (the `VERSION` file is the source of
+Current version is **0.26.116** (the `VERSION` file is the source of
 truth). This list was last fully audited at 0.26.48 on 2026-12-26
-(beta8; BETA8_AUDIT_20261226.md) and has **not** been re-audited line
+(beta8; archive/docs_2026-12/BETA8_AUDIT_20261226.md) and has **not** been re-audited line
 by line since. Some items below may
 already be fixed, and newer issues live in `CHANGELOG.md`. Treat it
 as a floor, not the whole truth. If it's here, we know; "me too +
-version" still helps. Detail/evidence: BETA_CLOSURE_20261225.md,
-NUMBERS_LEDGER.md, AUDIT_EVIDENCE_PACK.md, BETA_RELEASE_GATE.md.
+version" still helps. Detail/evidence: archive/docs_2026-12/BETA_CLOSURE_20261225.md,
+archive/docs_2026-12/NUMBERS_LEDGER.md, archive/docs_2026-12/AUDIT_EVIDENCE_PACK.md, BETA_RELEASE_GATE.md.
 
 **Status: late-alpha / playtest build, not beta.** The beta gate
 ledger (BETA_RELEASE_GATE.md) is HOLD: most gates are BLOCKED or
@@ -51,7 +51,7 @@ is still no attribute editing and no category-average header.
 ## Design calls pending (behaviour is intentional until decided)
 
 - **Scoring environment:** PP% / OT rate / standings spread
-  final targets are a Caleb/Chris call (BETA_QUESTIONS.md).
+  final targets are a Caleb/Chris call (archive/docs_2026-12/BETA_QUESTIONS.md).
 - **Save-scumming:** no ironman mode. The random state is saved, so
   reloading and doing the same things gives the same results; doing
   something different first can change them. Accepted for now.

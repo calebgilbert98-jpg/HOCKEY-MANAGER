@@ -46,7 +46,8 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer, QEvent
-from PySide6.QtGui import QColor
+from native_ui.wording import sentence
+from native_ui.skin import QColor
 
 import time
 
@@ -511,7 +512,7 @@ class TacticsScreen(BaseScreen):
 
     @staticmethod
     def _section(title, lay):
-        head = QLabel(title.upper())
+        head = QLabel(sentence(title))
         head.setObjectName("section-header")
         lay.addWidget(head)
 
@@ -568,7 +569,7 @@ class TacticsScreen(BaseScreen):
                     else f"{gp} GP — still building" if fam_capped
                     else "")
         fam_lab = QLabel(
-            f"<span style='color:{DIM};font-size:11px;'>FAMILIARITY</span><br>"
+            f"<span style='color:{DIM};font-size:11px;'>Familiarity</span><br>"
             f"<b style='color:{fam_col};font-size:15px;'>{fam:.0f}/100</b>"
             + (f"<br><span style='color:{DIM};font-size:11px;'>"
                f"{fam_note}</span>" if fam_note else ""))
@@ -576,18 +577,18 @@ class TacticsScreen(BaseScreen):
         fam_bar.setRange(0, 100)
         fam_bar.setValue(int(fam))
         fam_bar.setTextVisible(False)
-        fam_bar.setFixedWidth(90)
+        fam_bar.setFixedSize(90, 6)
         fam_bar.setStyleSheet(
             f"QProgressBar {{ background: {TOKENS['panel_alt']}; border-radius: 4px; "
-            f"height: 8px; }} "
+            f"height: 6px; }} "
             f"QProgressBar::chunk {{ background: {fam_col}; "
-            f"border-radius: 4px; }}")
+            f"border-radius: 3px; }}")
         fam_box = QVBoxLayout()
         fam_box.addWidget(fam_lab)
         fam_box.addWidget(fam_bar)
         bar.addLayout(fam_box)
         self._status_chip(bar, "Whiteboard",
-                          "YOU (GM)" if control == "gm" else "Coach")
+                          "You (GM)" if control == "gm" else "Coach")
         self._status_chip(bar, "Roster fit",
                           f"{_fit_pct(roster_fit)}%"
                           if roster_fit is not None else "—")
@@ -795,9 +796,9 @@ class TacticsScreen(BaseScreen):
     def _status_chip(self, lay, label, value):
         lab = QLabel(
             f"<span style='color:{DIM};font-size:11px;'>"
-            f"{label.upper()}</span><br>"
+            f"{label}</span><br>"
             f"<b style='font-size:15px;'>{value}</b>")
-        lay.addWidget(lab)
+        lay.addWidget(lab, 0, Qt.AlignTop)
 
     def _impact_lines(self, team):
         es = safe_call(lambda: getattr(team, 'tactic_even_strength', 'Balanced'), 'Balanced',
@@ -1073,7 +1074,7 @@ class TacticsScreen(BaseScreen):
             head_row.addWidget(tag)
             head_row.addStretch(1)
             if active == key:
-                badge = QLabel("INSTALLED")
+                badge = QLabel("Installed")
                 style_text(badge, GOOD, 11, "bold", extra=f"border:1px solid {GOOD}; border-radius:8px; padding:2px 8px;")
                 head_row.addWidget(badge)
             bl.addLayout(head_row)
@@ -1444,8 +1445,9 @@ class TacticsScreen(BaseScreen):
             _col.setSpacing(12)
         for _ci, card in enumerate(cards):
             box = QGroupBox()
+            box.setProperty("untitled", "true")
             bl = QVBoxLayout(box)
-            kind_lab = QLabel(_humanize(card["kind"]).upper())
+            kind_lab = QLabel(sentence(_humanize(card["kind"])))
             style_text(kind_lab, "muted", 11)
             bl.addWidget(kind_lab)
             title_lab = QLabel(f"<b style='font-size:14px;'>{card['title']}</b>")
@@ -2016,7 +2018,7 @@ class TacticsScreen(BaseScreen):
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
-        focus_head = QLabel("FOCUS")
+        focus_head = QLabel("Focus")
         focus_head.setObjectName("section-header")
         lay.addWidget(focus_head)
         focus_row = FlowLayout(spacing=6)
@@ -2029,7 +2031,7 @@ class TacticsScreen(BaseScreen):
             focus_row.addWidget(pill)
         lay.addLayout(focus_row)
 
-        int_head = QLabel("INTENSITY")
+        int_head = QLabel("Intensity")
         int_head.setObjectName("section-header")
         lay.addWidget(int_head)
         int_row = FlowLayout(spacing=6)
@@ -2094,12 +2096,13 @@ class TacticsScreen(BaseScreen):
                     self._practice_intensity,
                     self._practice_intensity)), "Current intensity")):
             tile = QGroupBox()
+            tile.setProperty("untitled", "true")
             tv = QVBoxLayout(tile)
             val = QLabel(str(value))
             style_text(val, "text_strong", 24, 800)
             val.setAlignment(Qt.AlignCenter)
             tv.addWidget(val)
-            lab = QLabel(label.upper())
+            lab = QLabel(sentence(label))
             style_text(lab, "muted", 10, 700)
             lab.setAlignment(Qt.AlignCenter)
             tv.addWidget(lab)

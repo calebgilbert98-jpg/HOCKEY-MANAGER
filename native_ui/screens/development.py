@@ -29,6 +29,7 @@ from .base import (BaseScreen, clear_layout, cross_link_row, pos_pill,
 from .spice import (heatmap_panel, initials_disc, severity_pill,
                     sparkline_panel, tier_colour)
 from ..widgets.attribute_bar import AttributeBar
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -145,10 +146,11 @@ class DevelopmentScreen(BaseScreen):
 
     def _make_section(self, title, sub=""):
         grp = QGroupBox()
+        grp.setProperty("untitled", "true")
         lay = QVBoxLayout(grp)
         lay.setSpacing(8)
-        head = QLabel(title)
-        head.setObjectName("section-header")
+        head = QLabel(sentence(title))
+        head.setObjectName("panel-title")
         lay.addWidget(head)
         if sub:
             note = QLabel(sub)
@@ -1044,7 +1046,7 @@ class DevelopmentScreen(BaseScreen):
             rl.addWidget(rb)
             bar = AttributeBar("", v)
             rl.addWidget(bar, 1)
-            badge = QLabel("TRAINING" if target == pos else "")
+            badge = QLabel("Training" if target == pos else "")
             style_text(badge, "accent", 11, 700)
             rl.addWidget(badge)
             self._pos_fam_lay.addWidget(row)

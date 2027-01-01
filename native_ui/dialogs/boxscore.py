@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 
 # ----------------------------------------------------------------------
@@ -733,7 +733,7 @@ class BoxscoreDialog(QDialog):
         self._error.setText(msg)
         self._error.show()
         self._clear_header_row()
-        self._header.setText("BOX SCORE")
+        self._header.setText("Box score")
         self._header.show()
         self._meta.setText("")
         self._stars.setText("")

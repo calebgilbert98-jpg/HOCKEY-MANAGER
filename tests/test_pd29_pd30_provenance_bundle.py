@@ -306,6 +306,5 @@ def test_docs_version_agree():
     version_info = read("packaging/version_info.txt")
     assert f"StringStruct('FileVersion', '{version}')" in version_info
     assert f"StringStruct('ProductVersion', '{version}')" in version_info
-    assert f'!define APP_VERSION "{version}"' in read("installer.nsi")
     iss = read("packaging/installer.iss")
     assert f'#define AppVersion "{version}"' in iss

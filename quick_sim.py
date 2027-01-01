@@ -22,7 +22,7 @@ Contents:
 
 Ownership: the quick-sim engine. Coordinate with the tactics/mesh owners
 before changing scoring-affecting code here -- balance changes must be made
-in BOTH engines (see docs/TACTICS_REWORK_GUIDE.md).
+in BOTH engines (see archive/docs_2026-09/TACTICS_REWORK_GUIDE.md).
 """
 import importlib  # R18 deferred Tk-module imports
 import math

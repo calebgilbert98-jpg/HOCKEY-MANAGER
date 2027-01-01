@@ -1,5 +1,8 @@
 # Multiplayer Fantasy Draft Bug — Root Cause
 
+> Fixed after 0.26.115: joined players draft in the room on their own
+> computer. See `multiplayer/fantasy_room.py`. The notes below are history.
+
 **Reported by Caleb (Oct 6):** Friend could join the MP game, but they couldn't
 start a fantasy draft.
 

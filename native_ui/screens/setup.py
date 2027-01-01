@@ -172,8 +172,8 @@ class _RinkAccent(QFrame):
 
     def paintEvent(self, event):
         from PySide6.QtCore import QPointF, QRectF
-        from PySide6.QtGui import (QColor, QLinearGradient, QPainter,
-                                   QPen)
+        from PySide6.QtGui import QLinearGradient, QPainter, QPen
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
@@ -378,7 +378,7 @@ class CareerProgressOverlay(QFrame):
                 c = colors(team_name)
                 # Near-black primaries (BOS/LAK) would vanish on the
                 # track; their secondary is the visible identity.
-                from PySide6.QtGui import QColor
+                from native_ui.skin import QColor
                 primary = QColor(c["primary"])
                 lum = (0.299 * primary.red() + 0.587 * primary.green()
                        + 0.114 * primary.blue()) / 255.0
@@ -470,7 +470,7 @@ class CareerProgressOverlay(QFrame):
     # -- ticking: spinner, elapsed, rotating tips --------------------
     def _show_tip(self):
         self._tip.setText(
-            "TIP  ·  " + _LOADING_TIPS[self._tip_idx % len(_LOADING_TIPS)])
+            "Tip  ·  " + _LOADING_TIPS[self._tip_idx % len(_LOADING_TIPS)])
 
     def _tick(self):
         # Animation heartbeat: spinner glyph + elapsed clock + tip
@@ -683,6 +683,10 @@ _SIM_DETAILS = [(v, _detail_picker_label(v)) for v, _l, _d, _s
                 in _DETAIL_LEVELS]
 _SIM_DEFAULTS = {"NHL": "full", "AHL": "quick",
                  "ECHL": "quick", "KHL": "quick"}
+# Every other league in the world runs in the background of a career.
+from sim_detail_levels import (PROSPECT_DEFAULT, PROSPECT_LEVELS,
+                               prospect_picker_label)
+from world_leagues import GROUPS as _WORLD_GROUPS
 
 
 
@@ -702,7 +706,7 @@ class SetupScreen(BaseScreen):
         style_text(crest, None, 22)
         crest.setAlignment(Qt.AlignCenter)
         hero.addWidget(crest)
-        kicker = QLabel("FRANCHISE MODE · OFFLINE")
+        kicker = QLabel("Franchise mode · offline")
         style_text(kicker, "accent", 12, 700, extra="letter-spacing: 3px;")
         kicker.setAlignment(Qt.AlignCenter)
         hero.addWidget(kicker)
@@ -1025,7 +1029,7 @@ class SetupScreen(BaseScreen):
         self._diff_pills.set_selected(["Amateur"])
         lay.addWidget(self._diff_pills)
 
-        lay.addWidget(self._section_label("Leagues"))
+        lay.addWidget(self._section_label("Leagues you can manage in"))
         self._league_pills = PillGroup([(lg, lg) for lg in _LEAGUES], multi=True)
         self._league_pills.set_selected(["NHL", "AHL"])
         for _v, _b in self._league_pills._buttons.items():
@@ -1046,6 +1050,9 @@ class SetupScreen(BaseScreen):
         _est.setWordWrap(True)
         style_text(_est, "muted", 12)
         lay.addWidget(_est)
+
+        lay.addWidget(self._section_label("Rest of the world"))
+        lay.addWidget(self._make_world_leagues())
 
         lay.addWidget(self._section_label("Scoring rate"))
         try:
@@ -1277,6 +1284,79 @@ class SetupScreen(BaseScreen):
         self._rebuild_sim_detail()
         self._populate_teams()
 
+    def _make_world_leagues(self):
+        """A detail picker for every league the world runs by itself."""
+        import pipeline_leagues as plg
+        from world_leagues import country_of
+        box = QWidget()
+        col = QVBoxLayout(box)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        note = QLabel(
+            f"{len(plg.LEAGUES)} leagues run alongside yours and feed the "
+            "draft and free agency. Enhanced plays every game; View Only "
+            "keeps tables and prospect stats week by week; Background "
+            "keeps prospect stats only. Follow any of them on League → "
+            "World Leagues.")
+        note.setWordWrap(True)
+        style_text(note, "muted", 12)
+        col.addWidget(note)
+        every = _NoWheelCombo()
+        every.addItem("Set every league to…", None)
+        for val, _l, _d, _s in PROSPECT_LEVELS:
+            every.addItem(prospect_picker_label(val), val)
+        every.activated.connect(
+            lambda _i: self._set_world_detail(every.currentData()))
+        col.addWidget(every)
+        self._world_all_combo = every
+        self._world_combos, self._world_rows = {}, {}
+        for heading, codes in _WORLD_GROUPS:
+            col.addWidget(self._field_label(heading))
+            grid = QGridLayout()
+            grid.setContentsMargins(0, 0, 0, 0)
+            grid.setHorizontalSpacing(12)
+            grid.setVerticalSpacing(4)
+            grid.setColumnStretch(0, 1)
+            grid.setColumnStretch(1, 1)
+            for i, code in enumerate(codes):
+                cell = QWidget()
+                line = QHBoxLayout(cell)
+                line.setContentsMargins(0, 0, 0, 0)
+                name = QLabel(code)
+                name.setMinimumWidth(88)
+                name.setToolTip(f"{plg.LEAGUES[code]['name']}, "
+                                f"{country_of(code)}")
+                style_text(name, "muted_blue", 13)
+                line.addWidget(name)
+                combo = _NoWheelCombo()
+                combo.setMinimumWidth(0)
+                combo.setSizePolicy(QSizePolicy.Ignored,
+                                    QSizePolicy.Preferred)
+                for val, _l, _d, _s in PROSPECT_LEVELS:
+                    combo.addItem(prospect_picker_label(val), val)
+                combo.setCurrentIndex(combo.findData(PROSPECT_DEFAULT))
+                line.addWidget(combo, 1)
+                grid.addWidget(cell, i // 2, i % 2)
+                self._world_combos[code] = combo
+                self._world_rows[code] = cell
+            col.addLayout(grid)
+        self._sync_world_rows()
+        return box
+
+    def _set_world_detail(self, level):
+        if not level:
+            return
+        for combo in self._world_combos.values():
+            combo.setCurrentIndex(combo.findData(level))
+
+    def _sync_world_rows(self):
+        """A league ticked above has its detail picker up there."""
+        ticked = self._league_pills.selected()
+        for code, row in getattr(self, "_world_rows", {}).items():
+            row.setEnabled(code not in ticked)
+            row.setToolTip("Set under Simulation detail above."
+                           if code in ticked else "")
+
     def _rebuild_sim_detail(self):
         # clear
         clear_layout(self._sim_detail_box)
@@ -1301,6 +1381,7 @@ class SetupScreen(BaseScreen):
             wrap.setLayout(row)
             self._sim_detail_box.addWidget(wrap)
             self._sim_detail_combos[lg] = combo
+        self._sync_world_rows()
 
     def _on_league_changed(self):
         self._populate_teams()
@@ -1893,6 +1974,9 @@ class SetupScreen(BaseScreen):
             combo = self._sim_detail_combos.get(lg)
             sim_detail[lg] = (combo.currentData()
                               if combo else _SIM_DEFAULTS.get(lg, "quick"))
+        for lg, combo in self._world_combos.items():
+            if lg not in sim_detail:
+                sim_detail[lg] = combo.currentData()
         team = self._team_combo.currentData()
         gm = self._gm_profile_dict()
         return {
@@ -2013,7 +2097,8 @@ class SetupScreen(BaseScreen):
         cfg.update({
             "database_size": "default",
             "leagues": ["NHL", "AHL"],
-            "sim_detail": {"NHL": "full", "AHL": "quick"},
+            "sim_detail": {**cfg["sim_detail"],
+                           "NHL": "full", "AHL": "quick"},
             "fog_of_war": True,
             "fantasy_draft": False,
             "salary_cap": True,

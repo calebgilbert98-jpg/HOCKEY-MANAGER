@@ -25,6 +25,8 @@ This is the yearly ENTRY draft only: it never reads or writes
 ``pending_fantasy_draft``, which belongs to the fantasy draft screen.
 """
 
+from native_ui import skin
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QDialog, QDialogButtonBox, QFrame, QGroupBox,
@@ -49,7 +51,8 @@ import trade_engine as _te
 import draft_day_trades as _ddt
 import scouting as _scmod
 from game_classes import DraftPick
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush
+from native_ui.skin import QColor
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -178,9 +181,9 @@ def _spice_panel(title, accent):
     rule = QFrame(); rule.setFixedWidth(4); rule.setMinimumHeight(16)
     rule.setStyleSheet(f"background:{accent}; border-radius:2px;")
     hrow.addWidget(rule)
-    head = QLabel(str(title).upper())
-    style_text(head, "text_strong", 12, 900,
-               extra="letter-spacing:1px;")
+    rule.setVisible(skin.active()["badges"] != "quiet")
+    head = QLabel(sentence(title))
+    style_text(head, "text_strong", 14, 800)
     hrow.addWidget(head); hrow.addStretch()
     lay.addLayout(hrow)
     return frame, lay
@@ -276,9 +279,9 @@ def _light_person_row(rank, name, pid, position, meta, right_widgets,
     stripe = accent or TOKENS["border"]
     bg = TOKENS["surface"] if zebra else TOKENS["panel_alt"]
     frame.setStyleSheet(
-        f"QFrame#draft-light-row {{ background:{bg};"
-        f" border:1px solid {TOKENS['border']};"
-        f" border-left:4px solid {stripe}; border-radius:6px; }}")
+        "QFrame#draft-light-row { background:transparent; border:none;"
+        f" border-bottom:1px solid {TOKENS['border']};"
+        f" border-left:4px solid {stripe}; border-radius:0; }}")
     outer = QVBoxLayout(frame)
     outer.setContentsMargins(6, 3, 6, 4 if bottom is not None else 3)
     outer.setSpacing(3)
@@ -352,7 +355,8 @@ def class_panel(cls, accent, title="Top of the class (scout belief)",
     hero = QFrame(); hero.setObjectName("draft-hero-card")
     hero.setStyleSheet(
         f"QFrame#draft-hero-card {{ background:{TOKENS['surface']};"
-        f" border:1px solid {accent}; border-left:6px solid {accent};"
+        f" border:1px solid {TOKENS['border_strong']};"
+        f" border-left:6px solid {accent};"
         " border-radius:8px; }")
     hl = QVBoxLayout(hero)
     hl.setContentsMargins(8, 6, 8, 6); hl.setSpacing(4)
@@ -465,7 +469,7 @@ def capital_panel(capital, accent, user_team_name="",
         f" border-bottom:2px solid {accent};")
     head = QHBoxLayout(head_frame)
     head.setContentsMargins(2, 2, 2, 2); head.setSpacing(3)
-    corner = QLabel("YEAR")
+    corner = QLabel("Year")
     style_text(corner, "muted", 10, 800); corner.setFixedWidth(46)
     head.addWidget(corner)
     for rnd in range(1, max_round + 1):
@@ -545,10 +549,10 @@ def capital_panel(capital, accent, user_team_name="",
     by_round = [(f"R{r}", sum(1 for v in capital.values()
                               for rnd, _o in v if int(rnd or 0) == r))
                 for r in range(1, max_round + 1)]
-    sub = QLabel("PICKS BY ROUND")
+    sub = QLabel("Picks by round")
     style_text(sub, "muted", 11, 800)
     lay.addWidget(sub)
-    lay.addWidget(_sparkline(by_round, accent))
+    lay.addWidget(_sparkline(by_round, TOKENS["accent"]))
     lay.addStretch()
     return frame
 
@@ -622,7 +626,7 @@ def needs_panel(needs_rows, holes_rows, accent, team_name="",
                 f"color:{fg}; font-size:15px; font-weight:900;")
             top.addWidget(big)
             tl.addLayout(top)
-            sev = QLabel(label.upper())
+            sev = QLabel(sentence(label))
             sev.setStyleSheet(
                 f"color:{fg}; font-size:10px; font-weight:800;"
                 " letter-spacing:1px;")
@@ -638,7 +642,7 @@ def needs_panel(needs_rows, holes_rows, accent, team_name="",
             lay.addWidget(lab)
     holes = list(holes_rows or [])
     if holes:
-        sub = QLabel("HOLES OPENING UP — EXPIRING DEALS")
+        sub = QLabel("Holes opening up — expiring deals")
         style_text(sub, "muted", 11, 800)
         lay.addWidget(sub)
     for hi, (left, right) in enumerate(holes[:holes_n]):
@@ -753,7 +757,7 @@ def age_panel(age_rows, cls, accent,
             style_text(lab, "muted", 12)
             lay.addWidget(lab)
     if cls:
-        sub = QLabel("CLASS SNAPSHOT")
+        sub = QLabel("Class snapshot")
         style_text(sub, "muted", 11, 800)
         lay.addWidget(sub)
         prow = QHBoxLayout()
@@ -780,7 +784,7 @@ def age_panel(age_rows, cls, accent,
         ages = sorted(Counter(
             c.get("age") for c in cls if c.get("age")).items())
         if len(ages) > 1:
-            sub = QLabel("CLASS AGE SPARKLINE")
+            sub = QLabel("Class age sparkline")
             style_text(sub, "muted", 11, 800)
             lay.addWidget(sub)
             lay.addWidget(_sparkline(
@@ -3656,7 +3660,7 @@ class DraftScreen(BaseScreen):
         bl.addLayout(chips)
         layout.addWidget(band)
         if d["haul"]:
-            title = QLabel("DRAFTED THIS YEAR")
+            title = QLabel("Drafted this year")
             style_text(title, "muted", 12, "bold"); layout.addWidget(title)
             for h in d["haul"]:
                 from .base import draft_people_row
@@ -3672,7 +3676,7 @@ class DraftScreen(BaseScreen):
             bar.setStyleSheet(
                 f"background:{accent}; border-radius:2px;")
             grow.addWidget(bar)
-            title = QLabel(label.upper())
+            title = QLabel(sentence(label))
             style_text(title, "text_strong", 13, 900)
             grow.addWidget(title)
             cnt = pill_label(str(len(rows)), TOKENS["surface_alt"],
@@ -3698,7 +3702,7 @@ class DraftScreen(BaseScreen):
         # Needs read under the depth chart (was a bottom void).
         recs = assistant_recommendations(self.game, 3)
         if recs:
-            title = QLabel("ASSISTANT GM — DRAFT FOR THE HOLES")
+            title = QLabel("Assistant GM — draft for the holes")
             style_text(title, "muted", 12, "bold")
             layout.addWidget(title)
             for p in recs:
@@ -3752,6 +3756,7 @@ class DraftScreen(BaseScreen):
             return
         for it in items:
             box = QGroupBox()
+            box.setProperty("untitled", "true")
             bl = QVBoxLayout(box)
             top = QHBoxLayout()
             kind = QLabel(_BUZZ_KINDS.get(it.get("kind"), "Pick"))
@@ -3806,6 +3811,7 @@ class DraftScreen(BaseScreen):
             return
         for d in deals:
             box = QGroupBox()
+            box.setProperty("untitled", "true")
             bl = QVBoxLayout(box)
             top = QHBoxLayout()
             kind = QLabel("Rumor" if d["kind"] == "rumor" else "Deal")

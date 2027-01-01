@@ -1442,7 +1442,7 @@ class SeasonWrappedScreen(BaseScreen):
 
         top = QHBoxLayout()
         top.setSpacing(8)
-        season_lab = QLabel("SEASON")
+        season_lab = QLabel("Season")
         season_lab.setObjectName("caption")
         top.addWidget(season_lab)
         self.season_combo = QComboBox()
@@ -1690,7 +1690,9 @@ class SeasonWrappedScreen(BaseScreen):
         if self._anim is not None:
             self._anim.stop()
         anim = QPropertyAnimation(self.canvas, b"flip", self)
-        anim.setDuration(340)
+        from native_ui import skin
+        anim.setDuration({"slow": 700, "off": 1}.get(
+            skin.active()["motion"], 340))
         anim.setEasingCurve(QEasingCurve.InOutQuad)
         anim.setKeyValueAt(0.0, 1.0)
         anim.setKeyValueAt(0.5, 0.02)

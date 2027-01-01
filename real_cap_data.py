@@ -8,7 +8,7 @@ reality (cap upper limit $104M).
 
 Research: 2026-09-28. Primary source: PuckPedia team pages (2026-27 column).
 Cross-check: Pro Hockey Rumors 2026-27 Salary Cap Deep Dive series and
-Daily Faceoff. Full per-team notes live in deadcap_2026_27_reference.md.
+Daily Faceoff. Full per-team notes live in archive/docs_2026-12/deadcap_2026_27_reference.md.
 
 Normalizations (excluded for consistency):
 - Performance-bonus cushion rows (not dead cap).

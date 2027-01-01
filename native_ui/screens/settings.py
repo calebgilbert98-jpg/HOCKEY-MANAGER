@@ -34,6 +34,7 @@ from PySide6.QtCore import Qt, QTimer
 import settings_store
 
 from .base import BaseScreen, clear_layout
+from native_ui.wording import sentence
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -528,7 +529,7 @@ class SettingsScreen(BaseScreen):
         gd = QFrame()
         gd.setObjectName("tile")
         gl = QVBoxLayout(gd)
-        gl.addWidget(self._section_label("GAME DAY"))
+        gl.addWidget(self._section_label("Game day"))
         row = QHBoxLayout()
         lab = QLabel("How to handle games")
         style_text(lab, None, None, 700)
@@ -702,12 +703,13 @@ class SettingsScreen(BaseScreen):
                     ("Applies", "immediately"),
                     ("Reset", "footer button below"),
                     ("Game day mode", get_watch_mode()),
-                    ("Interface scale", str(_field_value(
-                        "ui_preferences", "ui_scale", settings))),
-                    ("Sound", str(_field_value(
-                        "notifications", "enable_sounds", settings))),
-                    ("GM can be sacked", str(_field_value(
-                        "career", "gm_can_be_sacked", settings)))]
+                    ("Interface scale",
+                     f"{get_ui_scale():.0%}"),
+                    ("Sound", "On" if _field_value(
+                        "notifications", "enable_sounds", settings)
+                     else "Off"),
+                    ("GM can be sacked", "Yes" if _field_value(
+                        "career", "gm_can_be_sacked", settings) else "No")]
         if tab_id == "game_results":
             sched = list(getattr(league, "schedule", []) or [])
             results = list(getattr(gm, "game_results", []) or [])
@@ -831,18 +833,18 @@ class SettingsScreen(BaseScreen):
             return
         self._detail_note.setText(
             "Applies from the next sim day and is saved with your "
-            "career. Prospect leagues (junior/college/Europe/minors) "
+            "career. The world's other leagues "
             "default to View Only — standings and prospect "
             "stats/development update weekly; upgrade any league to "
             "Enhanced for the full daily sim. " + estimate_note())
         detail = getattr(gm, "sim_detail", None) or {}
-        try:
-            from sim_detail_levels import PROSPECT_LEAGUES as _PL
-        except Exception:
-            _PL = ()
-        leagues = ["NHL", "AHL"] + [k for k in detail
-                                    if k not in ("NHL", "AHL")
-                                    and k not in _PL]
+        # ECHL and KHL clubs exist only when the career was set up with
+        # them; otherwise those leagues run with the rest of the world.
+        clubs_in = {getattr(t, "league_name", "") for t in
+                    getattr(getattr(gm, "league", None), "teams", None) or []}
+        managed = ["NHL", "AHL"] + [k for k in ("ECHL", "KHL")
+                                    if k in clubs_in]
+        leagues = managed
         for lg in leagues:
             row = QHBoxLayout()
             lab = QLabel(lg)
@@ -866,18 +868,26 @@ class SettingsScreen(BaseScreen):
             self._detail_combos[lg] = combo
         # Lane E v102: per-prospect-league EHM detail levels.
         try:
-            from sim_detail_levels import (PROSPECT_LEAGUES,
-                                           PROSPECT_LEVELS,
+            import pipeline_leagues as plg
+            from sim_detail_levels import (PROSPECT_LEVELS,
                                            normalize_prospect_level,
                                            prospect_picker_label)
-            head = QLabel("PROSPECT LEAGUES — VIEW ONLY / ENHANCED")
-            style_text(head, "muted", 12)
-            self._detail_rows.addWidget(head)
-            for lg in PROSPECT_LEAGUES:
+            from world_leagues import GROUPS, country_of
+            rows = [(heading, lg) for heading, codes in GROUPS
+                    for lg in codes if lg not in managed]
+            shown = None
+            for heading, lg in rows:
+                if heading != shown:
+                    shown = heading
+                    head = QLabel(sentence(heading))
+                    style_text(head, "muted", 12)
+                    self._detail_rows.addWidget(head)
                 row = QHBoxLayout()
                 lab = QLabel(lg)
+                lab.setToolTip(f"{plg.LEAGUES[lg]['name']}, "
+                               f"{country_of(lg)}")
                 style_text(lab, "muted_blue", 13)
-                lab.setMinimumWidth(60)
+                lab.setMinimumWidth(96)
                 row.addWidget(lab)
                 combo = QComboBox()
                 for val, _l, _d, _s in PROSPECT_LEVELS:

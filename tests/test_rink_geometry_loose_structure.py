@@ -26,13 +26,54 @@ def test_blue_lines_at_nhl_positions():
     assert "ItemClipsChildrenToShape" in src
 
 
+def _drawn(width, height, x0=0.0, x1=200.0):
+    """The shared rink painted on a picture, and where its feet land."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtWidgets import QApplication
+    global _qt
+    _qt = QApplication.instance() or QApplication([])
+    from native_ui.widgets.rink import paint_rink
+    image = QImage(width, height, QImage.Format_RGB32)
+    image.fill(0)
+    painter = QPainter(image)
+    place, scale = paint_rink(painter, QRectF(0, 0, width, height), x0, x1)
+    painter.end()
+
+    def ink(x, y):
+        at = place(x, y)
+        return image.pixelColor(int(at.x()), int(at.y()))
+    return ink, place, scale
+
+
 def test_shot_chart_blue_lines_at_three_eighths():
+    """Blue lines at 75 and 125 ft, goal lines at 11 and 189, and the ice
+    keeps its shape in a box of any shape."""
+    for box in ((1000, 425), (900, 900), (1600, 300)):
+        ink, place, scale = _drawn(*box)
+        for x in (75, 125):
+            tone = ink(x, 30)
+            assert tone.blue() > tone.red() + 60, (box, x)
+        assert ink(50, 30).red() > 200      # quarter ice: nothing there
+        for x in (11, 189):
+            tone = ink(x, 32)
+            assert tone.red() > tone.blue() + 40, (box, x)
+        across = place(200, 0).x() - place(0, 0).x()
+        down = place(0, 85).y() - place(0, 0).y()
+        assert abs(across / down - 200 / 85) < 0.01
     src = open(os.path.join(os.path.dirname(__file__), "..",
                             "native_ui", "screens",
                             "shot_chart_viewer.py")).read()
-    assert "3 * (w - 2 * margin) // 8" in src
-    assert "5 * (w - 2 * margin) // 8" in src
-    assert "w // 4" not in src
+    assert "paint_rink(" in src
+
+
+def test_shot_map_marks_from_one_spot_do_not_hide_each_other():
+    from native_ui.widgets.rink import spread
+    laid = spread([(178.0, 42.5)] * 12, 11)
+    for i, (ax, ay) in enumerate(laid):
+        for bx, by in laid[:i]:
+            assert ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5 > 8
 
 
 class _P:

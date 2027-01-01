@@ -393,13 +393,15 @@ def record_stories(home: Any, away: Any, home_score: int, away_score: int,
         if gs["kind"] == "shutout":
             _rec("shutout", _SHUTOUT_WEIGHT,
                  f"{gs['player']} ({gs['team']}) stopped all {gs['saves']} "
-                 f"shots in a {home_score}-{away_score} win.",
+                 f"shots in a {max(home_score, away_score)}-"
+                 f"{min(home_score, away_score)} win.",
                  {"player": gs["player"], "saves": gs["saves"]},
                  player=gs.get("player_obj"))
         else:
             _rec("goalie_steal", _STEAL_WEIGHT,
                  f"{gs['player']} ({gs['team']}) made {gs['saves']} saves "
-                 f"to steal a {home_score}-{away_score} win.",
+                 f"to steal a {max(home_score, away_score)}-"
+                 f"{min(home_score, away_score)} win.",
                  {"player": gs["player"], "saves": gs["saves"]},
                  player=gs.get("player_obj"))
 
@@ -422,7 +424,8 @@ def record_stories(home: Any, away: Any, home_score: int, away_score: int,
         how = "a shootout" if shootout else "overtime"
         _rec("ot_thriller", w,
              f"{winner} edged {an if winner == hn else hn} "
-             f"{home_score}-{away_score} in {how}"
+             f"{max(home_score, away_score)}-"
+                 f"{min(home_score, away_score)} in {how}"
              f"{' -- a rivalry classic' if rivalry_game else ''}.",
              {"shootout": bool(shootout), "rivalry": rivalry_game})
 

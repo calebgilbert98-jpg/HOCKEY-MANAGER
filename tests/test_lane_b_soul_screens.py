@@ -187,7 +187,7 @@ def test_draft_central_preseason_not_event_day(app):
     scr = DraftCentralScreen(game, _mw())
     scr.refresh()
     assert scr._draft_active() is False
-    assert "PREVIEW" in scr._kicker.text()
+    assert "PREVIEW" in scr._kicker.text().upper()
     assert not scr._btn_trade.isEnabled()
     assert not any("buzz" in line.lower() for line in scr._wire_lines())
 

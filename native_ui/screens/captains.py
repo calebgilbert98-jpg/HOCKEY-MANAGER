@@ -57,7 +57,7 @@ class CaptainsScreen(BaseScreen):
         self._layout.addLayout(cur_row)
 
         # Picker
-        pick_head = QLabel("CHOOSE NEW CAPTAINCY")
+        pick_head = QLabel("Choose new captaincy")
         pick_head.setObjectName("section-header")
         self._layout.addWidget(pick_head)
         picker = QHBoxLayout()
@@ -93,7 +93,7 @@ class CaptainsScreen(BaseScreen):
         self._layout.addLayout(btn_row)
 
         # Candidates (by leadership word, then name)
-        cand_head = QLabel("CANDIDATES")
+        cand_head = QLabel("Candidates")
         cand_head.setObjectName("section-header")
         self._layout.addWidget(cand_head)
         note = QLabel("Grouped by leadership, then by name. Click "

@@ -1903,7 +1903,7 @@ class NegotiationDialog(QDialog):
 # ---------------------------------------------------------------------------
 
 from PySide6.QtWidgets import QTableWidgetItem
-from PySide6.QtGui import QColor
+from native_ui.skin import QColor
 
 
 class ContractsTable(PlayerTable):

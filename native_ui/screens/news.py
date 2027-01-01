@@ -917,6 +917,7 @@ class NewsScreen(BaseScreen):
         layout.addWidget(d)
         for r in rows:
             card = QGroupBox()
+            card.setProperty("untitled", "true")
             cl = QVBoxLayout(card)
             cl.setSpacing(4)
             head = QHBoxLayout()
@@ -1221,11 +1222,12 @@ class NewsScreen(BaseScreen):
                   f"{n['heat']:.0f}") for n in narratives[:8]],
                 team_accent(self.game)))
         if narratives:
-            h = QLabel("ONGOING STORYLINES")
+            h = QLabel("Ongoing storylines")
             h.setObjectName("section-header")
             layout.addWidget(h)
             for n in narratives:
                 card = QGroupBox()
+                card.setProperty("untitled", "true")
                 cl = QVBoxLayout(card)
                 top = QHBoxLayout()
                 top.setSpacing(8)
@@ -1257,13 +1259,14 @@ class NewsScreen(BaseScreen):
                 cl.addWidget(AttributeBar("Heat", int(heat)))
                 layout.addWidget(card)
         if beefs:
-            h = QLabel("COACH VS. MEDIA BEEFS")
+            h = QLabel("Coach vs. media beefs")
             h.setObjectName("section-header")
             layout.addWidget(h)
             for b in beefs:
                 color = (TOKENS["danger"] if b["level"] >= 3
                          else TOKENS["warn2"] if b["level"] == 2 else TOKENS["muted"])
                 card = QGroupBox()
+                card.setProperty("untitled", "true")
                 cl = QVBoxLayout(card)
                 lvl = QLabel(f"⚔️ {b['level_label']}")
                 style_text(lvl, color, 11, None, extra=f"border: 1px solid {color}; border-radius: 8px; padding: 1px 8px;")
@@ -1406,6 +1409,7 @@ class NewsScreen(BaseScreen):
         for t in teams:
             color = _SENT_COLORS.get(t["label"], TOKENS["muted"])
             card = QGroupBox()
+            card.setProperty("untitled", "true")
             cl = QVBoxLayout(card)
             head = QHBoxLayout()
             head.setSpacing(8)

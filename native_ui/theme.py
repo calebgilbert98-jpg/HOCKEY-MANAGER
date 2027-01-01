@@ -191,6 +191,36 @@ QLabel#brand-sub {
     letter-spacing: 4px;
 }
 
+/* Only holds other things: no floor of its own */
+QWidget#bare { background: transparent; }
+/* The page's header: name, search, the day, Continue */
+QLabel#page-title {
+    color: #ffffff;
+    font-size: 19px;
+    font-weight: 800;
+}
+QLabel#day-label {
+    color: #c7d0e0;
+    font-size: 13px;
+    padding: 0px 10px;
+}
+QLineEdit#jump-box {
+    border-radius: 8px;
+    padding: 6px 12px;
+}
+QPushButton#go-btn {
+    background-color: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 800;
+    padding: 8px 16px;
+}
+QPushButton#go-btn:hover {
+    background-color: #1d4ed8;
+}
+
 /* Nav buttons */
 QPushButton#nav-btn {
     background: transparent;
@@ -287,8 +317,8 @@ QLabel#muted-note {
 QTableWidget {
     background-color: #0d1320;
     alternate-background-color: #111a2e;
-    gridline-color: #1e2a44;
-    border: 1px solid #1e2a44;
+    gridline-color: #0d1320; /* the panel's own: no spreadsheet lines */
+    border: none;
     border-radius: 8px;
     selection-background-color: #1e3a5f;
     font-size: 12.5px;
@@ -398,6 +428,15 @@ QPushButton#primary-btn:focus {
     border: 2px solid #ffffff;
     padding: 4px 14px;
 }
+QTableView::indicator, QListView::indicator, QTreeView::indicator,
+QCheckBox::indicator {
+    width: 13px; height: 13px; border-radius: 3px;
+    border: 1px solid #5b6b8c; background: #0a0e17;
+}
+QTableView::indicator:checked, QListView::indicator:checked,
+QTreeView::indicator:checked, QCheckBox::indicator:checked {
+    border-color: #3B82F6; background: #3B82F6;
+}
 QCheckBox:focus, QRadioButton:focus {
     border: 1px solid #93c5fd;
     border-radius: 4px;
@@ -419,19 +458,20 @@ QTreeWidget::item:selected {
     color: #ffffff;
 }
 QTabBar::tab {
-    background-color: #111827;
+    background-color: transparent;
     color: #9aa4b8;
-    padding: 5px 12px;
-    border: 1px solid #1e2a44;
+    padding: 7px 4px;
+    margin-right: 18px;
+    border: none;
+    border-bottom: 2px solid transparent;
 }
 QTabBar::tab:selected {
-    background-color: #1a2740;
     color: #ffffff;
-    border-bottom: 3px solid #3B82F6;
+    border-bottom: 2px solid #3B82F6;
 }
 QTabBar::tab:focus {
-    border: 2px solid #93c5fd;
-    padding: 4px 11px;
+    color: #93c5fd;
+    border-bottom: 2px solid #93c5fd;
 }
 QSlider::handle:horizontal:focus {
     border: 2px solid #93c5fd;
@@ -460,9 +500,8 @@ QTabWidget::pane {
     border: 1px solid #1e2a44; border-radius: 6px;
     background: #0d1320; top: -1px;
 }
-QTabBar::tab { font-size: 12px; font-weight: 700; letter-spacing: 0.5px;
-    margin-right: 2px; border-top-left-radius: 6px; border-top-right-radius: 6px; }
-QTabBar::tab:hover:!selected { background: #162032; color: #e8edf5; }
+QTabBar::tab { font-size: 13px; font-weight: 700; }
+QTabBar::tab:hover:!selected { color: #e8edf5; }
 QPushButton {
     background: #162032; color: #e8edf5;
     border: 1px solid #2a3550; border-radius: 5px;
@@ -479,11 +518,16 @@ QTextEdit, QTextBrowser {
 QListWidget::item { padding: 4px 8px; border-bottom: 1px solid #141e33; }
 QListWidget::item:hover { background: #162032; }
 QGroupBox {
-    border: 1px solid #1e2a44; border-radius: 6px;
-    margin-top: 10px; padding: 8px 6px 6px 6px;
-    font-size: 11px; font-weight: 800; letter-spacing: 1px; color: #8b95ab;
+    background: #0d1320; border: 1px solid #1e2a44; border-radius: 6px;
+    margin-top: 0px; padding: 28px 6px 6px 6px;
+    font-size: 13px; font-weight: 800; color: #e8edf5;
 }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
+QGroupBox::title { subcontrol-origin: padding; subcontrol-position: top left;
+    left: 10px; top: 8px; padding: 0; }
+QGroupBox[untitled="true"] { padding-top: 6px; }
+/* A plain holder inside a card shows the card, not a strip of page. */
+QGroupBox .QWidget, QFrame#panel .QWidget, QFrame#tile .QWidget,
+QCheckBox, QRadioButton, QSlider { background: transparent; }
 QProgressBar { background: #141e33; border: none; border-radius: 3px; height: 6px; }
 QProgressBar::chunk { background: #f1f5f9; border-radius: 3px; } /* white ok-ramp default: unstyled bars never read light blue */
 QCheckBox, QRadioButton { spacing: 6px; color: #c7d0e0; }
@@ -531,7 +575,7 @@ QPushButton#chip-btn:focus { border: 2px solid #93c5fd; padding: 3px 11px; }
 QPushButton#danger-btn:focus { border: 2px solid #ffffff; padding: 4px 11px; }
 QPushButton#link-btn:focus { border: 2px solid #93c5fd; padding: 0px 2px; }
 QFrame#panel { background: #0d1320; border: 1px solid #1e2a44; border-radius: 6px; }
-QLabel#panel-title { color: #8b95ab; font-size: 11px; font-weight: 800; letter-spacing: 1.5px; }
+QLabel#panel-title { color: #e8edf5; font-size: 14px; font-weight: 800; }
 QLabel#panel-row { color: #c7d0e0; font-size: 12.5px; }
 QLabel#panel-row-b { color: #ffffff; font-size: 12.5px; font-weight: 700; }
 
@@ -575,3 +619,9 @@ def theme_qss(scale: float = 1.0) -> str:
 
     return re.sub(r"(font-size|padding)\s*:([^;]+);", _scale_decl,
                   qss)
+
+
+# Every screen imports this module, so from here on whatever a screen
+# writes in the house palette is drawn in the look being used.
+from native_ui.skin import install as _install_look  # noqa: E402
+_install_look()

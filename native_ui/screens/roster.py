@@ -15,14 +15,16 @@ from PySide6.QtWidgets import (
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
-from PySide6.QtCore import Qt, QSize, QRectF, QPoint
-from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient,
-                           QPainter, QPen, QPixmap)
+from PySide6.QtCore import Qt, QSettings, QSize, QRectF, QPoint
+from PySide6.QtGui import (QBrush, QFont, QIcon, QLinearGradient, QPainter,
+                           QPen, QPixmap)
+from native_ui.skin import QColor, paint_badge
 
 from .base import BaseScreen, FlowLayout, clear_layout, tier_label
 from .fog_display import (archetype_label, morale_tip, morale_word,
                           pot_band, slot_label)
 from ..widgets.player_table import PlayerTable
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
@@ -490,6 +492,12 @@ class _PillDelegate(QStyledItemDelegate):
     """Rounded pill for jersey / position / OVR cells. Colours ride
     on the item (UserRole+2 bg, +3 fg) so sorting keeps them."""
 
+    def _words(self, index):
+        """A playing style is something to read, not a badge."""
+        columns = getattr(self.parent(), "COLUMNS", ())
+        at = index.column()
+        return at < len(columns) and columns[at][0] == "archetype"
+
     def paint(self, painter, option, index):
         bg = index.data(Qt.UserRole + 2)
         if not bg:
@@ -504,14 +512,10 @@ class _PillDelegate(QStyledItemDelegate):
                                 painter, opt.widget)
         rect = QRectF(option.rect).adjusted(3, 3, -3, -3)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.setBrush(QBrush(QColor(bg)))
-        painter.setPen(Qt.NoPen)
-        painter.drawRoundedRect(rect, rect.height() / 2, rect.height() / 2)
-        painter.setPen(QColor(index.data(Qt.UserRole + 3) or "#ffffff"))
-        f = QFont(option.font)
-        f.setBold(True)
-        painter.setFont(f)
-        painter.drawText(rect, Qt.AlignCenter, str(index.data() or ""))
+        text = str(index.data() or "")
+        paint_badge(painter, rect, text, bg,
+                    index.data(Qt.UserRole + 3) or "#ffffff", option.font,
+                    neutral=text in _POS_PILL or self._words(index))
         painter.restore()
 
 
@@ -529,6 +533,15 @@ class _SortItem(QTableWidgetItem):
             except (TypeError, ValueError):
                 pass
         return self.text() < other.text()
+
+
+_COLUMN_NAMES = {
+    "jersey": "Number", "pos": "Position", "archetype": "Playing style",
+    "age": "Age", "ovr": "Overall", "tier": "Level", "pot": "Potential",
+    "role": "Line", "salary": "Cap hit", "yrs": "Years left",
+    "gp": "Games", "goals": "Goals (wins)", "assists": "Assists (losses)",
+    "pts": "Points (save %)", "plusminus": "Plus/minus", "form": "Form",
+    "morale": "Morale", "health": "Health"}
 
 
 class RosterTable(PlayerTable):
@@ -557,11 +570,52 @@ class RosterTable(PlayerTable):
     ]
     # key -> (min, max) when fitting columns to the viewport
     _FLEX = {"name": (188, 238), "archetype": (138, 190),
-             "role": (96, 160), "pot": (84, 118),
+             "role": (96, 190), "pot": (84, 118),
              "morale": (92, 134), "health": (92, 134),
-             "salary": (80, 108), "tier": (92, 108), "form": (64, 88),
+             "salary": (80, 120), "tier": (92, 108), "form": (64, 100),
+             "gp": (44, 80), "goals": (44, 80), "assists": (44, 80),
+             "age": (42, 64), "yrs": (42, 64),
              "jersey": (40, 52), "pos": (48, 62), "ovr": (48, 62)}
     _LS_KEYS = ("gp", "goals", "assists", "pts", "plusminus")
+    # Nineteen columns cut each other off. These wait in the Columns menu.
+    _SPARE = ("jersey", "tier", "plusminus", "morale")
+    _FIXED = ("name",)
+
+    @staticmethod
+    def _stored():
+        return QSettings("Puck Dynasty", "Roster")
+
+    def hidden_keys(self):
+        raw = self._stored().value("hidden_columns", None)
+        keys = {k for k, _l, _w in self.COLUMNS} - set(self._FIXED)
+        return set(self._SPARE) if raw is None else {
+            k for k in str(raw).split(",") if k in keys}
+
+    def apply_columns(self):
+        hidden = self.hidden_keys()
+        for c, (key, _l, _w) in enumerate(self.COLUMNS):
+            self.setColumnHidden(c, key in hidden)
+        self._fit_columns()
+
+    def set_column(self, key, shown):
+        hidden = self.hidden_keys()
+        (hidden.discard if shown else hidden.add)(key)
+        self._stored().setValue("hidden_columns", ",".join(sorted(hidden)))
+        self.apply_columns()
+
+    def columns_menu(self, parent):
+        """Tick the columns you want; every roster table follows."""
+        from PySide6.QtWidgets import QMenu
+        menu, hidden = QMenu(parent), self.hidden_keys()
+        for key, label, _w in self.COLUMNS:
+            if key in self._FIXED:
+                continue
+            act = menu.addAction(_COLUMN_NAMES.get(key, label))
+            act.setCheckable(True)
+            act.setChecked(key not in hidden)
+            act.toggled.connect(
+                lambda on, k=key: self.set_column(k, on))
+        return menu
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -586,6 +640,8 @@ class RosterTable(PlayerTable):
         header.setStretchLastSection(False)
         header.sectionClicked.connect(self._header_clicked)
         self.verticalHeader().setDefaultSectionSize(30)
+        self.setShowGrid(False)
+        self.apply_columns()
 
     # -- grouping / sorting -------------------------------------------------
 
@@ -700,7 +756,7 @@ class RosterTable(PlayerTable):
     def _set_group_row(self, row, label, ps):
         avg = round(sum(_player_ovr(p) for p in ps) / len(ps)) if ps else 0
         best = max(ps, key=_player_ovr) if ps else None
-        text = f"{label}  ·  {len(ps)}  ·  avg {avg} OVR"
+        text = f"{sentence(label)}  ·  {len(ps)}  ·  avg {avg} OVR"
         if best is not None:
             text += f"  ·  best {getattr(best, 'full_name', '?')} " \
                     f"{_player_ovr(best)}"
@@ -734,7 +790,10 @@ class RosterTable(PlayerTable):
         vw = self.viewport().width()
         if vw < 400:
             return
-        widths = [w for _k, _l, w in self.COLUMNS]
+        gone = {c for c in range(len(self.COLUMNS))
+                if self.isColumnHidden(c)}
+        widths = [0 if c in gone else w
+                  for c, (_k, _l, w) in enumerate(self.COLUMNS)]
         delta = vw - sum(widths)
         # Spread surplus over flexible columns (capped); shrink the
         # same set (floored) on narrow windows instead of scrolling
@@ -743,7 +802,8 @@ class RosterTable(PlayerTable):
             if abs(delta) < 2:
                 break
             flex = [(i, self._FLEX[k]) for i, (k, _l, _w)
-                    in enumerate(self.COLUMNS) if k in self._FLEX]
+                    in enumerate(self.COLUMNS)
+                    if k in self._FLEX and i not in gone]
             room = [(i, (mx - widths[i]) if delta > 0
                      else (widths[i] - mn)) for i, (mn, mx) in flex]
             total_room = sum(max(0, r) for _i, r in room)
@@ -758,7 +818,7 @@ class RosterTable(PlayerTable):
                 widths[i] += share
             delta = vw - sum(widths)
         for c, w in enumerate(widths):
-            if abs(self.columnWidth(c) - w) > 1:
+            if c not in gone and abs(self.columnWidth(c) - w) > 1:
                 self.setColumnWidth(c, w)
 
     def _fit_rows(self):
@@ -814,7 +874,9 @@ class RosterTable(PlayerTable):
             g_txt, a_txt, pts_txt = str(g), str(a), str(pts)
         vals = {
             "jersey": f"#{safe_call(lambda: getattr(p, 'jersey_number', ''), '', context='roster/get_jersey_number')}",
-            "name": name, "pos": pos, "archetype": archetype_label(p),
+            "name": name, "pos": pos,
+            # "Offensive Defenseman" was cut off; the POS column says D.
+            "archetype": archetype_label(p).replace(" Defenseman", " D"),
             "age": str(safe_call(lambda: getattr(p, "age", "?"), "?",
                                  context="roster/get_age")),
             "ovr": str(ovr), "tier": tier_label(ovr, p), "pot": pot_text,
@@ -968,37 +1030,19 @@ class _IdentityBand(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._colours = {}
-        self.setMinimumHeight(86)
+        self.setMinimumHeight(64)
 
     def set_colours(self, colours):
         self._colours = colours or {}
         self.update()
 
     def paintEvent(self, event):
-        c = self._colours
         pt = QPainter(self)
-        # Neutral surface behind text (Caleb: club-colour wash
-        # behind text boxes awful); colour = base rule only.
-        grad = QLinearGradient(0, 0, self.width(), 0)
-        grad.setColorAt(0, QColor(TOKENS["panel_alt"]))
-        grad.setColorAt(1, QColor(TOKENS["panel"]))
-        pt.fillRect(self.rect(), QBrush(grad))
-        # Watermark abbr, right side, behind the strength block.
-        abbr = c.get("abbr") or ""
-        if abbr:
-            pt.save()
-            col = QColor(c.get("primary") or TOKENS["accent"])
-            col.setAlpha(14)
-            pt.setPen(col)
-            f = QFont()
-            f.setBold(True)
-            f.setPixelSize(76)
-            pt.setFont(f)
-            pt.drawText(self.rect().adjusted(0, 0, -480, 0),
-                        Qt.AlignRight | Qt.AlignVCenter, abbr)
-            pt.restore()
-        pt.fillRect(0, self.height() - 3, self.width(), 3,
-                    QColor(c.get("primary") or TOKENS["accent"]))
+        # A plain panel. The crest carries the club's colour.
+        pt.setRenderHint(QPainter.Antialiasing)
+        pt.setPen(Qt.NoPen)
+        pt.setBrush(QColor(TOKENS["panel"]))
+        pt.drawRoundedRect(self.rect(), 10, 10)
         pt.end()
 
 
@@ -1092,6 +1136,7 @@ class RosterScreen(BaseScreen):
 
     def _make_table_view(self, key):
         w = QWidget()
+        view_table = []
         layout = QVBoxLayout(w)
         layout.setContentsMargins(0, 4, 0, 4)
         layout.setSpacing(6)
@@ -1134,6 +1179,11 @@ class RosterScreen(BaseScreen):
                     _key, _to))
             bulk_bar.addWidget(btn)
         if key == "nhl":
+            cols = QPushButton("Columns")
+            cols.setToolTip("Choose the columns the roster shows")
+            cols.clicked.connect(lambda _c=False: view_table[0].columns_menu(
+                cols).exec(cols.mapToGlobal(cols.rect().bottomLeft())))
+            bulk_bar.addWidget(cols)
             edit = QPushButton("Edit Lines")
             edit.setObjectName("primary-btn")
             edit.clicked.connect(lambda: self._try_navigate("lines"))
@@ -1142,6 +1192,7 @@ class RosterScreen(BaseScreen):
 
         # table
         table = RosterTable()
+        view_table.append(table)
         table.player_clicked.connect(self._open_profile)
         table.cellClicked.connect(
             lambda r, c, _key=key: self._on_cell_clicked(_key, r, c))
@@ -1322,20 +1373,23 @@ class RosterScreen(BaseScreen):
             # Crest chip: abbr disc in club colours.
             crest = QLabel(c["abbr"])
             crest.setAlignment(Qt.AlignCenter)
-            crest.setFixedSize(62, 62)
+            crest.setFixedSize(46, 46)
             crest.setStyleSheet(
                 f"background:{TOKENS['panel_alt']}; color:{c['primary']};"
-                f"border:2px solid {c['primary']}; border-radius:31px;"
-                "font-size:19px; font-weight:900; letter-spacing:1px;")
+                f"border:2px solid {c['primary']}; border-radius:23px;"
+                "font-size:14px; font-weight:900;")
             h.addWidget(crest, 0, Qt.AlignVCenter)
             # Name / record / context.
             mid = QVBoxLayout()
             mid.setSpacing(2)
             name = QLabel(getattr(team, "team_name", "") if team else "")
-            style_text(name, "text_strong", 22, 900,
+            style_text(name, "text_strong", 18, 900,
                        extra="background:transparent; letter-spacing:0.5px;")
             mid.addWidget(name)
-            sub_bits = [record] + ([place] if place else []) + [
+            # Record and date are in the page header.
+            framed = getattr(self.main_window, "sidebar", None) is not None
+            sub_bits = ([] if framed else [record]) + (
+                [place] if place else []) + [
                 f"{counts.get('nhl', 0)}/23 NHL · {counts.get('ahl', 0)} "
                 f"AHL · {counts.get('prospects', 0)} prospects",
                 f"Top-18 {avg(top[:18]) or '—'} OVR · Best {best}"]
@@ -1388,7 +1442,7 @@ class RosterScreen(BaseScreen):
                 cap_box = QVBoxLayout()
                 cap_box.setSpacing(4)
                 cap_lab = QLabel(
-                    f"CAP SPACE  <b>{_fmt_money(space)}</b>")
+                    f"Cap space  <b>{_fmt_money(space)}</b>")
                 style_text(cap_lab,
                            "danger_light" if space < 0 else
                            "warn2" if space < 5_000_000 else "text_soft",
@@ -1402,7 +1456,7 @@ class RosterScreen(BaseScreen):
                 cap_bar.setFixedSize(196, 10)
                 chunk = (TOKENS["danger"] if space < 0 else
                          TOKENS["warn2"] if space < 5_000_000
-                         else c["primary"])
+                         else TOKENS["muted_blue"])
                 cap_bar.setStyleSheet(
                     f"QProgressBar {{ background:{TOKENS['bg']};"
                     "border:none; border-radius:5px; }"

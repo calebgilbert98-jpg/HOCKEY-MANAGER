@@ -1642,7 +1642,7 @@ class PlayoffBracket:
              Leach '76: 24 pts, 19 goals).
         Narrative exceptions the numbers can't capture (Crosby '16,
         Hedman '20, Crozier '66, Hextall '87) are documented in
-        docs/CONN_SMYTHE_COACHES_GUIDE.md as a known limitation.
+        archive/docs_2026-09/CONN_SMYTHE_COACHES_GUIDE.md as a known limitation.
 
         The winner is banked into his trophy case immediately and stashed
         on the bracket (``conn_smythe_winner`` / ``conn_smythe_name``)

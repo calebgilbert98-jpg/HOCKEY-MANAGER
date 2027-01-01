@@ -29,6 +29,8 @@ import math
 import random
 from typing import Any, Dict, List, Optional, Tuple
 
+from world_leagues import codes_on, prospect_environments
+
 # ---------------------------------------------------------------------------
 # League environments.
 #
@@ -87,6 +89,7 @@ LEAGUE_ENVIRONMENTS: Dict[str, Dict[str, float]] = {
     "VHL":   {"nhle": 0.40, "par": 59, "games": 56, "dev_junior": 0.90, "dev_pro": 1.05},
     "ECHL":  {"nhle": 0.30, "par": 56, "games": 72, "dev_junior": 0.80, "dev_pro": 0.95},
     "DEL":   {"nhle": 0.48, "par": 64, "games": 52, "dev_junior": 0.90, "dev_pro": 1.05},
+    **prospect_environments(),
 }
 NHL_PAR_OVERALL = 73.0  # rough NHL mean, for the role/opportunity leg
 
@@ -202,7 +205,8 @@ def _sticky_league(player: Any) -> Optional[str]:
         return None
     age = getattr(player, "age", 19) or 19
     junior_leagues = {"OHL", "WHL", "QMJHL", "USHL", "NCAA", "CJHL",
-                      "NAHL", "J20", "U20FIN", "MHL", "CZE-U20"}
+                      "NAHL", "J20", "U20FIN", "MHL", "CZE-U20",
+                      *codes_on("juniors")}
     if age <= 20 and last in junior_leagues:
         # USHL is a pre-college league; everyone else stays through 20.
         if last == "USHL" and age >= 19:

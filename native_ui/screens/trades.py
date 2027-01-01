@@ -35,6 +35,8 @@ Game methods used (all real, same as the web bridge called):
       partner teams flagged via team.is_human_managed.
 """
 
+import re
+
 from native_ui.safe import safe_call
 from datetime import date
 
@@ -45,7 +47,8 @@ from PySide6.QtWidgets import (
     QSizePolicy, QTabWidget, QTableWidget, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
+from native_ui.skin import QColor
 
 from .base import (BaseScreen, clear_layout, SortItem, FlowLayout,
                    empty_state_panels)
@@ -531,6 +534,7 @@ class _ConsentDialog(QDialog):
 
         def flag_card(f, ours):
             card = QGroupBox()
+            card.setProperty("untitled", "true")
             cl = QVBoxLayout(card)
             head = QLabel(f"{f['name']}  —  "
                           f"{f.get('clause_label') or f.get('clause', '')}")
@@ -613,6 +617,17 @@ class _ConsentDialog(QDialog):
 # ---------------------------------------------------------------------------
 # Trades screen
 # ---------------------------------------------------------------------------
+
+def _plain_freeze(game, reason):
+    """When trading comes back, in words."""
+    day = safe_call(lambda: re.search(r"\d{4}-\d\d-\d\d", reason), None,
+                    context="trades/freeze")
+    if day is None or "deadline" not in str(reason):
+        return str(reason or "Trades are frozen.")
+    when = date.fromisoformat(day.group(0))
+    return (f"Trading is closed. The deadline was {when:%B} {when.day}; it "
+            "opens again once the Stanley Cup has been won.")
+
 
 class TradesScreen(BaseScreen):
     title = "Trades"
@@ -780,7 +795,7 @@ class TradesScreen(BaseScreen):
         players.itemChanged.connect(
             lambda item, s=side: self._on_asset_toggled(item, s))
         lay.addWidget(players, 3)
-        khdr = QLabel("DRAFT PICKS")
+        khdr = QLabel("Draft picks")
         style_text(khdr, "muted2", 10.5, "bold",
                    extra="letter-spacing: 1px;")
         lay.addWidget(khdr)
@@ -820,7 +835,7 @@ class TradesScreen(BaseScreen):
         rail_l = QVBoxLayout(rail)
         rail_l.setContentsMargins(6, 6, 6, 6)
         rail_l.setSpacing(5)
-        rail_hdr = QLabel("TRADE PARTNER")
+        rail_hdr = QLabel("Trade partner")
         style_text(rail_hdr, "muted2", 10.5, "bold",
                    extra="letter-spacing: 1px;")
         rail_l.addWidget(rail_hdr)
@@ -994,11 +1009,12 @@ class TradesScreen(BaseScreen):
         if team_name:
             c = _team_colors(team_name)
             label.setText(text)
-            style_text(label, c["on_primary"], 12.5, 800,
-                       extra=f"background: {c['primary']};"
-                             f" border: 1px solid {c['secondary']};"
-                             " border-radius: 4px; padding: 4px 8px;"
-                             " letter-spacing: 0.5px;")
+            # The club's colour is a mark at the edge, not the floor the
+            # words stand on.
+            style_text(label, "text_strong", 13, 800,
+                       extra=f"background: {TOKENS['panel_alt']};"
+                             " border-radius: 4px; padding: 6px 10px;"
+                             f" border-left: 2px solid {c['primary']};")
         else:
             label.setText(text)
             style_text(label, "muted2", 12.5, "bold",
@@ -1015,20 +1031,17 @@ class TradesScreen(BaseScreen):
             cap_txt = (f" · cap space {_fmt_money(space)}"
                        if space is not None else "")
             self._band(self._my_name_lbl,
-                       f"YOU GIVE · {_team_colors(my_name)['abbr']} "
+                       f"You give · {_team_colors(my_name)['abbr']} "
                        f"{my_name}"
                        + (f"  {rec}" if rec != "0-0-0" else "")
                        + cap_txt, my_name)
             c = _team_colors(my_name)
             self._my_chip.setText(f"{c['abbr']}  {my_name}")
             self._my_chip.setToolTip(my_name)
-            style_text(self._my_chip, c["on_primary"], 12, 800,
-                       extra=f"background: {c['primary']};"
-                             f" border: 1px solid {c['secondary']};"
-                             " border-radius: 4px; padding: 4px 10px;"
-                             " letter-spacing: 1px;")
+            style_text(self._my_chip, "text_strong", 13, 800,
+                       extra="background: transparent; padding: 4px 2px;")
         else:
-            self._band(self._my_name_lbl, "YOU GIVE · your roster", "")
+            self._band(self._my_name_lbl, "You give · your roster", "")
         partner = self._partner
         if partner is not None and self._partner_name:
             rec, pts = _team_record(partner)
@@ -1040,7 +1053,7 @@ class TradesScreen(BaseScreen):
                 context='trades/side_headers') or "")
             self._band(
                 self._partner_name_lbl,
-                f"YOU GET · {_team_colors(self._partner_name)['abbr']} "
+                f"You get · {_team_colors(self._partner_name)['abbr']} "
                 f"{self._partner_name}"
                 + (f"  {rec} · {pts} pts" if rec != "0-0-0" else "")
                 + f"{(' · ' + div) if div else ''}{cap_txt}",
@@ -1049,14 +1062,11 @@ class TradesScreen(BaseScreen):
             self._partner_chip.setText(
                 f"{c['abbr']}  {self._partner_name}")
             self._partner_chip.setToolTip(self._partner_name)
-            style_text(self._partner_chip, c["on_primary"], 12, 800,
-                       extra=f"background: {c['primary']};"
-                             f" border: 1px solid {c['secondary']};"
-                             " border-radius: 4px; padding: 4px 10px;"
-                             " letter-spacing: 1px;")
+            style_text(self._partner_chip, "text_strong", 13, 800,
+                       extra="background: transparent; padding: 4px 2px;")
         else:
             self._band(self._partner_name_lbl,
-                       "YOU GET · select a partner team", "")
+                       "You get · select a partner team", "")
             self._partner_chip.setText("Pick a trade partner →")
             style_text(self._partner_chip, "muted2", 12, "bold",
                        extra=f"background: {TOKENS['panel_alt']};"
@@ -1110,7 +1120,14 @@ class TradesScreen(BaseScreen):
             self._terms_area.setMaximumHeight(scaled(260))
 
     def refresh(self):
+        was = self._frozen
         self._check_window()
+        if self._frozen and not was:
+            # Nothing can be built while trading is shut: start with what
+            # has been done.
+            self._tabs.setCurrentIndex(self._tabs.count() - 1)
+        elif was and not self._frozen:
+            self._tabs.setCurrentIndex(0)
         self._load_teams()
         self._load_my_assets()
         if self._partner is not None:
@@ -2078,7 +2095,7 @@ class TradesScreen(BaseScreen):
         self._freeze_banner.setVisible(frozen)
         if frozen:
             self._freeze_banner.setText(
-                f"⛔ {reason or 'Trades are frozen.'}")
+                _plain_freeze(self.game, reason))
             self._propose_btn.setEnabled(False)
             self._propose_btn.setToolTip(reason or "Trades are frozen")
             if hasattr(self, "_propose_reason"):

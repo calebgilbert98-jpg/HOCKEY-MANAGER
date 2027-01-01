@@ -69,9 +69,6 @@ class TestQuarantine(unittest.TestCase):
             for f in files:
                 if f.startswith("qa_") or f.startswith("test_"):
                     continue
-                # Not shipped and can't run; waits on a yes to delete it.
-                if f == "validate_scoring_season.py":
-                    continue
                 if not f.endswith(".py"):
                     continue
                 tree = ast.parse(open(os.path.join(dirpath, f),

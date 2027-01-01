@@ -38,9 +38,8 @@ from PySide6.QtWidgets import (
     QGraphicsRectItem, QSlider, QSplitter, QVBoxLayout,
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import (
-    QBrush, QColor, QPen, QPainter, QKeySequence, QShortcut,
-)
+from PySide6.QtGui import QBrush, QPen, QPainter, QKeySequence, QShortcut
+from native_ui.skin import QColor, plain
 
 from .base import BaseScreen
 from ..dialogs.boxscore import BoxscoreDialog
@@ -85,9 +84,9 @@ _SHOT_SPOTS = {
 }
 
 # Dot colors (watch.py parity).
-_HOME_COLOR = QColor(TOKENS["accent"])
-_AWAY_COLOR = QColor(TOKENS["danger"])
-_POSS_COLOR = QColor(TOKENS["gold"])
+_HOME_COLOR = plain(TOKENS["accent"])
+_AWAY_COLOR = plain(TOKENS["danger"])
+_POSS_COLOR = plain(TOKENS["gold"])
 
 
 def _team_name(t):
@@ -434,7 +433,7 @@ class ReplayScreen(BaseScreen):
         self._anim_timer.timeout.connect(self._pump_anim)
 
         # Keyboard: Space = play/pause, Left/Right = step one event
-        # (REPLAYABLE_EVIDENCE_DESIGN.md: arrows step event-by-event).
+        # (archive/docs_2026-09/REPLAYABLE_EVIDENCE_DESIGN.md: arrows step event-by-event).
         QShortcut(QKeySequence(Qt.Key_Space), self,
                   activated=self._toggle_play,
                   context=Qt.WidgetWithChildrenShortcut)
@@ -1296,7 +1295,7 @@ class ReplayScreen(BaseScreen):
             aws = g.get("away_score", 0)
             self._scorebug.setText(
                 f"{an}  {aws}  @  {hs}  {hn}   ·   FINAL")
-            self._clock.setText("FINAL")
+            self._clock.setText("Final")
             live_h, live_aws = self._anim["score"]
             note = ""
             official_total = hs + aws

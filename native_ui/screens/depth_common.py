@@ -104,7 +104,9 @@ def fill_table(t, rows):
                 item.setData(Qt.UserRole + 9, val)
             else:
                 item = QTableWidgetItem(str(val))
-            if c > 0:
+            words = isinstance(val, str) and len(val) > 7 \
+                and val[0].isalpha()
+            if c > 0 and not words:
                 item.setTextAlignment(Qt.AlignCenter)
             t.setItem(i, c, item)
     t.setSortingEnabled(True)
@@ -121,7 +123,8 @@ def fill_table(t, rows):
     headers = [(t.horizontalHeaderItem(c).text().upper()
                 if t.horizontalHeaderItem(c) else "")
                for c in range(t.columnCount())]
-    from PySide6.QtGui import QColor, QFont
+    from PySide6.QtGui import QFont
+    from native_ui.skin import QColor
     from .base import team_icon
     for r in range(t.rowCount()):
         for c, h in enumerate(headers):

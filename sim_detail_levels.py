@@ -18,6 +18,8 @@ games always run lightweight, so preseason days cost ~1.1 either way.
 A player's PC will differ; the relative gap is the point.
 """
 
+from world_leagues import MORE_LEAGUES
+
 # (value, short label, what it does, estimated speed shown to player)
 LEVELS = [
     ("full", "Full",
@@ -38,6 +40,10 @@ MEASURED_CPU_S_PER_DAY = {"full": 6.1, "quick": 2.0}
 def normalize_level(value):
     """Map any stored/configured value to a real engine level."""
     v = str(value or "").strip().lower()
+    # "enhanced" is how a save stores Full for a league (ECHL, KHL) that
+    # can be either managed in or left to the background world.
+    if v == "enhanced":
+        return "full"
     return v if v in VALUES else "quick"
 
 
@@ -112,7 +118,7 @@ PROSPECT_LEAGUES = (
     "SHL", "Liiga", "KHL", "NL", "DEL", "CZE", "SVK", "ICEHL",
     "Allsvenskan", "Mestis", "VHL",                          # pro Euro
     "ECHL",                                                  # minor NA
-)
+) + tuple(MORE_LEAGUES)
 
 PROSPECT_DEFAULT = "view_only"
 

@@ -18,7 +18,8 @@ from PySide6.QtCore import Qt, QTimer
 from .base import (BaseScreen, clear_layout, avatar_icon, pos_pill,
                    pill_label, ovr_pill, player_pos, last_season_line,
                    distribute_column_widths)
-from PySide6.QtGui import QColor
+from native_ui.wording import sentence
+from native_ui.skin import QColor
 
 from native_ui.safe import safe_call
 from ..widgets.attribute_bar import AttributeBar
@@ -177,7 +178,8 @@ class _DiffBars(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def paintEvent(self, _e):
-        from PySide6.QtGui import QColor, QFont, QPainter
+        from PySide6.QtGui import QFont, QPainter
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w = self.width()
@@ -433,7 +435,7 @@ class CompareScreen(BaseScreen):
         if not hasattr(self, "_suggest_layout"):
             return
         clear_layout(self._suggest_layout)
-        head = QLabel("SUGGESTED COMPARISONS — CLICK TO LOAD")
+        head = QLabel("Suggested comparisons — click to load")
         head.setObjectName("section-subheader")
         self._suggest_layout.addWidget(head)
         sugg = self._suggestions()
@@ -1110,7 +1112,7 @@ class CompareScreen(BaseScreen):
             f"QFrame#panel {{ border-top: 3px solid {accent}; }}")
         dl = QVBoxLayout(diff_frame)
         dl.setContentsMargins(10, 8, 10, 10); dl.setSpacing(4)
-        head = QLabel("Biggest attribute gaps".upper())
+        head = QLabel(sentence("Biggest attribute gaps"))
         head.setObjectName("panel-title")
         dl.addWidget(head)
         legend = QLabel("  ".join(

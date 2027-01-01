@@ -215,7 +215,7 @@ class OnboardingOverlay(QWidget):
         lay = QVBoxLayout(card)
         lay.setContentsMargins(28, 24, 28, 24)
         lay.setSpacing(12)
-        eyebrow = QLabel("WELCOME TO THE FRONT OFFICE")
+        eyebrow = QLabel("Welcome to the front office")
         eyebrow.setObjectName("onboarding-eyebrow")
         lay.addWidget(eyebrow)
         self.title = QLabel("Your first shift starts now")

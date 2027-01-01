@@ -13,7 +13,7 @@ Run these locally on the `native-ui` branch before `git push`:
       (PyInstaller can't see dynamic `__import__` calls; without this, the exe
       ships with zero screens and the setup wizard never appears)
 - [ ] `VERSION`, `native_ui/VERSION`, `packaging/version_info.txt`,
-      `packaging/installer.iss`, `installer.nsi`, README and the
+      `packaging/installer.iss`, README and the
       CHANGELOG top entry all agree (grep the old version string
       in user-facing files; historical closure/audit docs keep theirs)
 - [ ] No `git add -A` used; `ARTIFACT_TARGET.jpg`, `PORT_GAP_AUDIT_2026-10-06.md`,

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer
 
 from .base import BaseScreen, clear_layout
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -481,6 +482,11 @@ class CoachCheckinScreen(BaseScreen):
     # ------------------------------------------------------------------
     # layout
     # ------------------------------------------------------------------
+    def _fit_transcript(self):
+        said = bool(self._transcript.toPlainText())
+        self._transcript.setVisible(said)
+        self._gap.setVisible(not said)
+
     def _build_body(self):
         self._empty = QLabel("")
         self._empty.setAlignment(Qt.AlignCenter)
@@ -507,7 +513,9 @@ class CoachCheckinScreen(BaseScreen):
 
         self._transcript = QTextEdit()
         self._transcript.setReadOnly(True)
-        self._transcript.setMinimumHeight(280)
+        # Nothing said yet: no empty box, the first question stands on top.
+        self._transcript.textChanged.connect(self._fit_transcript)
+        self._transcript.hide()
         cl.addWidget(self._transcript, 1)
 
         self._beat_box = QWidget()
@@ -533,13 +541,15 @@ class CoachCheckinScreen(BaseScreen):
         self._result.setWordWrap(True)
         self._result.hide()
         cl.addWidget(self._result)
+        self._gap = QWidget()
+        cl.addWidget(self._gap, 1)
 
         # -- sidebar --
         side = QFrame()
         side.setObjectName("tile")
         side.setFixedWidth(280)
         sl = QVBoxLayout(side)
-        side_title = QLabel("THE CHECK-IN SO FAR")
+        side_title = QLabel("The check-in so far")
         style_text(side_title, "muted", 11, 700, extra="letter-spacing: 1px;")
         sl.addWidget(side_title)
 
@@ -678,7 +688,7 @@ class CoachCheckinScreen(BaseScreen):
         self._result.hide()
 
     def _render_beat(self, beat, spec):
-        head = QLabel(spec["title"].upper())
+        head = QLabel(sentence(spec["title"]))
         style_text(head, "text_soft", 13, 700, extra="letter-spacing: 1px;")
         if spec.get("mandatory"):
             head.setText(head.text() + "   •  BRING IT UP")

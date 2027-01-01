@@ -39,7 +39,7 @@ class TestVersionCensus(unittest.TestCase):
                     "KNOWN_ISSUES.md", "SAVE_COMPATIBILITY.md",
                     "Puck Dynasty.bat", "Launch_Puck_Dynasty.bat",
                     "requirements.txt", "puck_dynasty_native.py",
-                    "VERSION", "native_ui/VERSION", "installer.nsi",
+                    "VERSION", "native_ui/VERSION", "packaging/installer.iss",
                     "puck_dynasty_native.spec", "CHANGELOG.md",
                     "BETA_CHECKLIST.md", "CRASH_REPORTING.md",
                     ".github/ISSUE_TEMPLATE/bug_report.md"):

@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.wording import sentence
+from native_ui.skin import QColor
 
 from .base import BaseScreen, left_click
 from native_ui.safe import safe_call
@@ -1053,7 +1054,7 @@ class StaffScreen(BaseScreen):
         lay = self._org_lay
         self._clear(lay)
         title = QLabel(
-            f"{self._team_name or 'Club'} Organizational Chart"
+            f"{self._team_name or 'Club'} organizational chart"
             .upper())
         title.setObjectName("section-subheader")
         lay.addWidget(title)
@@ -1068,7 +1069,7 @@ class StaffScreen(BaseScreen):
         tree = dict(self._org_tree())
 
         def level_label(text):
-            lbl = QLabel(text.upper())
+            lbl = QLabel(sentence(text))
             style_text(lbl, "muted2", 13, 800,
                        extra="margin-top: 8px; letter-spacing: 1px;")
             lay.addWidget(lbl)
@@ -1198,7 +1199,7 @@ class StaffScreen(BaseScreen):
 
         expiring = [s for s in staff if _expiry_badge_text(s)]
         if expiring:
-            header = QLabel("CONTRACT EXPIRATIONS")
+            header = QLabel("Contract expirations")
             header.setObjectName("section-subheader")
             lay.addWidget(header)
             for s in expiring:
@@ -1448,7 +1449,7 @@ class StaffScreen(BaseScreen):
         v = QVBoxLayout(card)
         v.setContentsMargins(10, 8, 10, 8)
         v.setSpacing(6)
-        head = QLabel("THE BENCH — RANKED BY EFFECTIVENESS")
+        head = QLabel("The bench — ranked by effectiveness")
         head.setObjectName("section-subheader")
         v.addWidget(head)
         note = QLabel("Assistants grow players at their position group "

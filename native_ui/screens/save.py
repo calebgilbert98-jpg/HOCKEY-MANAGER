@@ -264,7 +264,7 @@ class SaveScreen(BaseScreen):
         save_row = QFrame()
         save_row.setObjectName("tile")
         sl = QVBoxLayout(save_row)
-        sl.addWidget(self._section("SAVE GAME"))
+        sl.addWidget(self._section("Save game"))
         name_row = QHBoxLayout()
         self._name_edit = QLineEdit()
         self._name_edit.setPlaceholderText(
@@ -287,7 +287,7 @@ class SaveScreen(BaseScreen):
         list_card.setObjectName("tile")
         ll = QVBoxLayout(list_card)
         hdr = QHBoxLayout()
-        hdr.addWidget(self._section("SAVED GAMES"))
+        hdr.addWidget(self._section("Saved games"))
         hdr.addStretch()
         self._save_count = QLabel("")
         style_text(self._save_count, "muted")
@@ -322,7 +322,7 @@ class SaveScreen(BaseScreen):
         qs_card = QFrame()
         qs_card.setObjectName("tile")
         ql = QVBoxLayout(qs_card)
-        ql.addWidget(self._section("QUICK SAVES"))
+        ql.addWidget(self._section("Quick saves"))
         self._qs_grid = QGridLayout()
         self._qs_grid.setSpacing(10)
         ql.addLayout(self._qs_grid)
@@ -333,7 +333,7 @@ class SaveScreen(BaseScreen):
         auto_card = QFrame()
         auto_card.setObjectName("tile")
         al = QVBoxLayout(auto_card)
-        al.addWidget(self._section("AUTOSAVE"))
+        al.addWidget(self._section("Autosave"))
         self._auto_status = QLabel("")
         style_text(self._auto_status, "muted", 12)
         al.addWidget(self._auto_status)
@@ -365,7 +365,7 @@ class SaveScreen(BaseScreen):
         imp_card = QFrame()
         imp_card.setObjectName("tile")
         il2 = QVBoxLayout(imp_card)
-        il2.addWidget(self._section("IMPORT SAVE"))
+        il2.addWidget(self._section("Import save"))
         il2.addWidget(QLabel("Import copies a .hm file from your computer "
                              "into the saves folder."),
                       )
@@ -470,7 +470,7 @@ class SaveScreen(BaseScreen):
             t.setItem(i, 2, QTableWidgetItem(s["game_date"]))
             t.setItem(i, 3, QTableWidgetItem(s["modified"]))
             t.setItem(i, 4, QTableWidgetItem(_fmt_size(s["size_kb"])))
-            badge = QLabel("AUTO" if s["is_autosave"] else "MANUAL")
+            badge = QLabel("Auto" if s["is_autosave"] else "MANUAL")
             badge.setAlignment(Qt.AlignCenter)
             badge.setStyleSheet(
                 "font-size: 11px; font-weight: 800; padding: 3px 8px; "

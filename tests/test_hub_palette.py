@@ -82,8 +82,9 @@ def test_team_colour_confined_to_eyebrow_rule_hero_topbar():
     assert main.topbar.accent == accent
     assert accent in hub.eyebrow.styleSheet()
     assert accent in hub._hub_rule.styleSheet()
-    assert accent in hub.hero.styleSheet()
-    assert accent in hub.hero_arrow.styleSheet()
+    # 2027-01: pressable things share one accent; the club is its crest.
+    assert accent not in hub.hero.styleSheet()
+    assert accent not in hub.hero_go.styleSheet()
     # No tile/strip widget carries the club colour in any form.
     for tile in hub._nav_tiles.values():
         assert accent not in tile.styleSheet()
@@ -119,7 +120,11 @@ def test_standings_own_row_ice_not_club_wash():
               for l in hub.panel_stand.findChildren(QLabel)]
     assert not any("rgba(0,40,104" in s for s in sheets)
     assert "#002868" not in hub.panel_stand._head.styleSheet()
-    assert any("#7fb0ff" in s for s in sheets)  # own row ice
+    # Own row in the look's accent, never the club's colour. The house
+    # accent is the ice blue #7fb0ff; a theme draws it in its own.
+    from native_ui import skin
+    assert any(skin.sheet("color: #7fb0ff;") in s for s in sheets)
+    assert "#002868" not in "".join(sheets)
 
 
 def test_hub_row_stat_never_wraps_name_elides():

@@ -13,9 +13,10 @@ from PySide6.QtWidgets import (
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from native_ui.wording import sentence
+from native_ui.skin import QColor
 
-from .base import (BaseScreen, bar_panel, clear_layout, left_click,
+from .base import (BaseScreen, bar_panel, clear_layout, left_click, team_icon,
                    people_panel, soul_hero, team_accent, user_team, _ovr)
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
@@ -650,7 +651,7 @@ class PlayoffsScreen(BaseScreen):
         self._proj_banner.setObjectName("tile")
         pb = QHBoxLayout(self._proj_banner)
         pb.setContentsMargins(14, 8, 14, 8)
-        tag = QLabel("PROJECTION")
+        tag = QLabel("Projection")
         style_text(tag, "gold", 12, 800)
         txt = QLabel("Based on current standings — the real bracket locks in "
                      "when the regular season ends.")
@@ -873,7 +874,8 @@ class PlayoffsScreen(BaseScreen):
         if is_projection and (finalists or cup_pick):
             self._bracket_layout.addWidget(
                 self._cup_pick_col(finalists, cup_pick))
-        self._bracket_layout.addStretch()
+        for i in range(self._bracket_layout.count()):
+            self._bracket_layout.setStretch(i, 1)
         self._refresh_hero(data, rounds, cup_pick)
 
     def _placeholder_col(self, ph, projected):
@@ -881,21 +883,21 @@ class PlayoffsScreen(BaseScreen):
         cl = QVBoxLayout(col)
         cl.setSpacing(10)
         cl.setAlignment(Qt.AlignTop)
-        title = QLabel(ph["label"].upper()
-                       + (" (PROJECTED)" if projected else " (TBD)"))
+        title = QLabel(sentence(ph["label"])
+                       + (" (projected)" if projected else " (to come)"))
         style_text(title, "muted2", 14, 800)
         title.setAlignment(Qt.AlignCenter)
         cl.addWidget(title)
         for card_data in ph["cards"]:
             card = QFrame()
             card.setObjectName("tile")
-            card.setMinimumWidth(300)
+            card.setMinimumWidth(150)
             lay = QVBoxLayout(card)
-            lay.setContentsMargins(14, 10, 14, 10)
+            lay.setContentsMargins(10, 8, 10, 8)
             lay.setSpacing(6)
             for side in ("a", "b"):
                 lbl = QLabel(card_data[side])
-                style_text(lbl, "muted2", 14, 600)
+                style_text(lbl, "muted2", 13, 600)
                 lbl.setWordWrap(True)
                 lay.addWidget(lbl)
                 if side == "a":
@@ -915,15 +917,15 @@ class PlayoffsScreen(BaseScreen):
         cl = QVBoxLayout(col)
         cl.setSpacing(10)
         cl.setAlignment(Qt.AlignTop)
-        title = QLabel("STANLEY CUP (PROJECTED)")
+        title = QLabel("Stanley Cup (projected)")
         style_text(title, "gold", 14, 800)
         title.setAlignment(Qt.AlignCenter)
         cl.addWidget(title)
         card = QFrame()
         card.setObjectName("tile")
-        card.setMinimumWidth(300)
+        card.setMinimumWidth(150)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(6)
         trophy = QLabel("🏆")
         style_text(trophy, None, 32)
@@ -940,8 +942,7 @@ class PlayoffsScreen(BaseScreen):
             style_text(pick, "gold", 15, 800)
             pick.setWordWrap(True)
             lay.addWidget(pick)
-        note = QLabel("Projection by roster strength (top-18 skater "
-                      "OVR + top goalie) — not a result.")
+        note = QLabel("A projection by roster strength, not a result.")
         style_text(note, "muted2", 12)
         note.setWordWrap(True)
         lay.addWidget(note)
@@ -955,7 +956,7 @@ class PlayoffsScreen(BaseScreen):
         cl.setSpacing(10)
         cl.setAlignment(Qt.AlignTop)
         is_current = data.get("current_round") == rnd["label"]
-        title = QLabel(("● " if is_current else "") + rnd["label"].upper())
+        title = QLabel(("● " if is_current else "") + sentence(rnd["label"]))
         title.setStyleSheet(
             "color: %s; font-size: 14px; font-weight: 800;" %
             (TOKENS["good"] if is_current else TOKENS["muted2"]))
@@ -969,7 +970,7 @@ class PlayoffsScreen(BaseScreen):
     def _series_card(self, s):
         card = QFrame()
         card.setObjectName("tile")
-        card.setMinimumWidth(300)
+        card.setMinimumWidth(150)
         team = user_team(self.game)
         tname = getattr(team, "team_name", "") if team else ""
         if tname and tname in (s.get("team1_name"), s.get("team2_name")):
@@ -978,7 +979,7 @@ class PlayoffsScreen(BaseScreen):
                 % team_accent(self.game))
         card.setCursor(Qt.PointingHandCursor)
         cl = QVBoxLayout(card)
-        cl.setContentsMargins(14, 10, 14, 10)
+        cl.setContentsMargins(10, 8, 10, 8)
         cl.setSpacing(6)
 
         t1w = s["complete"] and s["winner"] == s["team1"]
@@ -1018,10 +1019,15 @@ class PlayoffsScreen(BaseScreen):
                     dim=False, to_win=4):
         row = QHBoxLayout()
         row.setSpacing(8)
-        name = QLabel(f"{abbr}  {full_name}" if full_name else abbr)
+        mark = team_icon(full_name, 24)
+        if mark is not None:
+            disc = QLabel()
+            disc.setPixmap(mark.pixmap(24, 24))
+            row.addWidget(disc)
+        name = QLabel(full_name or abbr)
         name.setToolTip(full_name)
         name.setStyleSheet(
-            "color: %s; font-size: 15px; font-weight: %s;" %
+            "color: %s; font-size: 13px; font-weight: %s;" %
             (TOKENS["faint"] if dim else TOKENS["text_strong"], "800" if winner else "600"))
         row.addWidget(name)
         row.addStretch()
@@ -1034,6 +1040,6 @@ class PlayoffsScreen(BaseScreen):
         style_text(pips, "gold" if winner else "muted2", 11, 700)
         row.addWidget(pips)
         w = QLabel(str(wins))
-        style_text(w, "text_strong", 18, 800)
+        style_text(w, "text_strong", 16, 800)
         row.addWidget(w)
         return row

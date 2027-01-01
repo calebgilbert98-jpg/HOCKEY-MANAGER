@@ -387,7 +387,7 @@ class ClubFinancesTab(QWidget):
         _set_rows(self._league_table, rows)
         try:
             from .spice import team_disc_icon as _team_icon
-            from PySide6.QtGui import QColor as _QColor
+            from native_ui.skin import QColor as _QColor
             _mine = getattr(team, "team_name", "")
             for _r, _row in enumerate(rows):
                 _item = self._league_table.item(_r, 0)

@@ -4,15 +4,16 @@ Your team's rivalries ranked by intensity (with the story behind
 each) plus the league's hottest team feuds. Reads the live rivalry
 store (league.rivalries) via reputation_system.
 """
-from PySide6.QtWidgets import (QLabel, QFrame, QVBoxLayout, QScrollArea,
-                               QWidget)
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QFrame, QVBoxLayout,
+                               QScrollArea, QWidget)
 
-from .base import BaseScreen
+from .base import BaseScreen, team_icon
 from .systems_common import (user_team, league_of, tone_color, heat_band,
                              explainer_label, section_title, no_game_label,
                              clear_layout)
 from .systems_common import systems_nav_bar
 from native_ui.theme import style_text
+from native_ui.wording import sentence
 
 
 class SystemsRivalryScreen(BaseScreen):
@@ -85,22 +86,40 @@ class SystemsRivalryScreen(BaseScreen):
         card = QFrame()
         card.setObjectName("tile")
         cl = QVBoxLayout(card)
-        title = QLabel(f"{a}  vs  {b}")
-        title.setObjectName("tile-title")
+        cl.setContentsMargins(12, 9, 12, 9)
+        cl.setSpacing(3)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        for name, lead in ((a, ""), (b, "vs")):
+            if lead:
+                vs = QLabel(lead)
+                style_text(vs, "faint", 12)
+                head.addWidget(vs)
+            if r.get("kind") == "team_team":
+                disc = QLabel()
+                disc.setPixmap(team_icon(name, 26).pixmap(26, 26))
+                head.addWidget(disc)
+            who = QLabel(name)
+            style_text(who, "text_strong", 14, 700)
+            head.addWidget(who)
+        head.addStretch()
         band_lbl = QLabel(f"{band}  \u00b7  Intensity {intensity}")
         style_text(band_lbl, tone_color(tone), 13, 700)
-        meta_bits = [x for x in (kind, origin, date) if x]
-        meta = QLabel("  \u00b7  ".join(meta_bits) +
-                      (f"  \u00b7  Grudge {grudge}" if grudge else ""))
-        meta.setObjectName("tile-sub")
-        story_lbl = QLabel(story)
-        story_lbl.setObjectName("tile-sub")
-        story_lbl.setWordWrap(True)
-        cl.addWidget(title)
-        cl.addWidget(band_lbl)
-        if meta_bits or grudge:
+        head.addWidget(band_lbl)
+        cl.addLayout(head)
+        meta_bits = [x for x in (kind, sentence(origin.replace("_", " ")),
+                                 date and f"since {date}") if x]
+        if grudge:
+            meta_bits.append(f"Grudge {grudge}")
+        if meta_bits:
+            meta = QLabel("  \u00b7  ".join(meta_bits))
+            style_text(meta, "muted", 12)
             cl.addWidget(meta)
-        if story:
+        # The stock opening line only repeats the two names above it.
+        if story and not story.endswith("bad blood started here."):
+            story_lbl = QLabel(story)
+            style_text(story_lbl, "text_soft", 13)
+            story_lbl.setWordWrap(True)
             cl.addWidget(story_lbl)
         return card
 

@@ -98,11 +98,18 @@ def _mw(game):
     return main
 
 
+class _Any(str):
+    """Headings may change their letters, not their words."""
+
+    def __contains__(self, words):
+        return str.__contains__(self.lower(), words.lower())
+
+
 def _texts(widget):
     from PySide6.QtWidgets import QLabel, QPushButton
     out = [w.text() for w in widget.findChildren(QLabel)]
     out += [w.text() for w in widget.findChildren(QPushButton)]
-    return " | ".join(out)
+    return _Any(" | ".join(out))
 
 
 def test_draft_preseason_board_fills_with_real_class_and_capital(app):

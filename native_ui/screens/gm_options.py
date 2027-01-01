@@ -29,6 +29,7 @@ from PySide6.QtCore import Qt
 
 from .base import (BaseScreen, clear_layout, cross_link_row, soul_hero,
                    team_accent)
+from native_ui.wording import sentence
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS, style_text
 
@@ -131,7 +132,7 @@ class GMOptionsScreen(BaseScreen):
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(6)
 
-        head = QLabel(title.upper())
+        head = QLabel(sentence(title))
         head.setObjectName("section-header")
         layout.addWidget(head)
 
@@ -167,7 +168,7 @@ class GMOptionsScreen(BaseScreen):
         layout.setContentsMargins(16, 12, 16, 14)
         layout.setSpacing(6)
 
-        head = QLabel("GAME PRESENTATION")
+        head = QLabel("Game presentation")
         head.setObjectName("section-header")
         layout.addWidget(head)
 

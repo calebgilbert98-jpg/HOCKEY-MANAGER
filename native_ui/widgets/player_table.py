@@ -6,7 +6,8 @@ scouting, draft, and other screens. Replaces the HTML tables in web UI.
 from PySide6.QtWidgets import QTableWidget, QTableWidgetItem, QMenu
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont
+from PySide6.QtGui import QAction, QFont
+from native_ui.skin import QColor
 
 from native_ui.screens.base import (SortItem, POS_PILL, ARCHETYPE_PILL, ovr_pill,
                                     avatar_icon, apply_table_layout,

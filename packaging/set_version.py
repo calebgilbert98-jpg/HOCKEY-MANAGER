@@ -22,7 +22,6 @@ PLACES = {
     "VERSION": [(rf"()({_V})()", "text")],
     "native_ui/VERSION": [(rf"()({_V})()", "text")],
     "README.md": [(rf"(\*\*Version:\*\* )({_V})()", "text")],
-    "installer.nsi": [(rf'(!define APP_VERSION ")({_V})(")', "text")],
     "packaging/installer.iss": [
         (rf'(#define AppVersion ")({_V})(")', "text"),
         (rf"(/DAppVersion=)({_V})()", "text")],

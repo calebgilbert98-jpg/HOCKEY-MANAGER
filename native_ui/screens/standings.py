@@ -23,9 +23,10 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget, QHeaderView,
 )
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtGui import QFont
+from native_ui.skin import QColor
 
-from .base import BaseScreen, clear_layout
+from .base import BaseScreen, clear_layout, team_icon
 from native_ui.dialogs import modal
 from native_ui.theme import TOKENS
 
@@ -499,24 +500,19 @@ def _fmt_num(v):
 
 
 def _team_cell(name, is_user=False):
-    """Team identity cell: coloured abbr block text + bold name;
-    user club gets its colour wash across the row (see _wash_row)."""
-    from native_ui.team_colors import colors
-    c = colors(name)
-    item = QTableWidgetItem(f"▮ {c['abbr']}  {name}")
+    """Club mark and name. The user's club gets a lit row (_wash_row)."""
+    item = QTableWidgetItem(name)
+    icon = team_icon(name, 24)
+    if icon is not None:
+        item.setIcon(icon)
     item.setData(Qt.UserRole, name)
     item.setForeground(QColor(TOKENS["text_strong"]))
     f = QFont(); f.setBold(True); item.setFont(f)
-    # abbr colour carried as background tint on the cell's left via
-    # foreground of the block char is not per-char in Qt items; use a
-    # soft team wash so identity reads at a glance.
-    item.setBackground(QColor(c["soft"]))
     return item
 
 
 def _wash_row(t, row, name):
-    from native_ui.team_colors import colors
-    bg = QColor(colors(name)["soft"])
+    bg = QColor(TOKENS["selection"])
     for c in range(t.columnCount()):
         it = t.item(row, c)
         if it is not None:

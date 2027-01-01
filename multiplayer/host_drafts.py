@@ -86,71 +86,10 @@ class DraftHandlers:
             self._mp_toast(f"Draft pick failed: {e}")
 
     def _mp_fantasy_draft_pick(self, params, team, manager):
-        """Client's live fantasy-draft pick: validate the clock, the turn,
-        and availability, then commit and resume the draft."""
-        import uuid as _uuid  # noqa (kept for symmetry; unused)
-        dm = getattr(self, "_mp_fantasy_dm", None)
-        st = getattr(self, "_mp_fantasy_clock", None)
-        if dm is None or st is None or st.get("done"):
-            return False, "No fantasy pick is waiting on you."
-        if str(params.get("clock_id", "") or "") != str(
-                st.get("clock_id", "")):
-            return False, "Stale draft clock."
-        if getattr(team, "team_name", "") != st.get("team_name", ""):
-            return False, "It's not your club's pick."
-        pick = dm.get_current_pick()
-        if pick is None or getattr(
-                getattr(pick, "team", None), "team_name", "") != \
-                st.get("team_name", ""):
-            return False, "The draft moved on."
-        pid = str(params.get("player_id", "") or "")
-        try:
-            available = {str(getattr(p, "id", "")): p
-                         for p in (dm.get_available_players() or [])}
-        except Exception:
-            available = {}
-        player = available.get(pid)
-        if player is None:
-            return False, "That player is already drafted."
-        # Same cap/quota legality as single-player human picks,
-        # checked BEFORE the clock is consumed so a blocked pick
-        # can be retried with a legal player.
-        try:
-            _legal, _why = dm.pick_legality(pick.team, player)
-        except Exception:
-            _legal, _why = True, ""
-        if not _legal:
-            return False, _why
-        try:
-            ok = dm.make_pick(player, enforce_legality=True)
-        except Exception as e:
-            return False, f"Pick failed: {e}"
-        if not ok:
-            return False, "Pick didn't commit."
-        st["done"] = True   # only now: a refused pick keeps the clock
-        try:
-            dm.assign_drafted_player(pick.team, player)
-        except Exception:
-            _log.debug("suppressed in _mp_fantasy_draft_pick", exc_info=True)
-        try:
-            if getattr(self, "mp_host", None) is not None:
-                self.mp_host.broadcast_draft_update(
-                    "fantasy", int(st.get("overall", 0) or 0),
-                    int(dm.get_current_round() or 0) if hasattr(
-                        dm, "get_current_round") else 0,
-                    str(getattr(getattr(pick, "team", None),
-                                "team_name", "") or ""),
-                    str(getattr(player, "full_name", "?") or "?"))
-        except Exception:
-            _log.debug("suppressed in _mp_fantasy_draft_pick", exc_info=True)
-        view = getattr(self, "_mp_fantasy_view", None)
-        if view is not None:
-            try:
-                self._mp_resume_fantasy_draft(view)
-            except Exception:
-                _log.debug("suppressed in _mp_fantasy_draft_pick", exc_info=True)
-        return True, (f"Drafted {getattr(player, 'full_name', '?')} "
-                      f"(#{st.get('overall', '?')}).")
+        """A joined player's fantasy pick: checked against their clock, the
+        turn and the draft's cap and position rules, then made."""
+        from multiplayer import fantasy_room
+        return fantasy_room.take_pick(self, team, params)
 
     @staticmethod
     def _mp_resume_fantasy_draft(view):
@@ -169,9 +108,12 @@ class DraftHandlers:
             _ov = payload.get("overall", 0)
             _team = str(payload.get("team_id", "") or "?")
             _player = str(payload.get("player_name", "") or "?")
-            self._mp_toast(
-                f"Draft pick #{_ov}: {_team} selects {_player}.")
+            if _draft != "fantasy":     # over 1,000 picks: the board shows them
+                self._mp_toast(
+                    f"Draft pick #{_ov}: {_team} selects {_player}.")
             if _draft == "fantasy":
+                from multiplayer import fantasy_room
+                fantasy_room.on_update(self, payload)
                 view = getattr(self, "_mp_fantasy_view", None)
                 if view is not None:
                     try:
@@ -254,48 +196,10 @@ class DraftHandlers:
             extra_columns=("rank", "pot"))
 
     def _mp_show_fantasy_clock(self, payload):
-        """Fantasy draft: you're on the clock (60s, then auto-pick).
-
-        Eastside-standard UI: filterable/sortable available list with
-        player cards, plus My Picks / All Picks tabs from the board.
-        The host sends the available player ids; this client resolves
-        them against its snapshot for full Player objects.
-        """
-        clock_id = payload.get("clock_id", "")
-        overall = payload.get("overall", 0)
-        round_num = payload.get("round_num", 0)
-        available_ids = payload.get("available_ids", []) or []
-        shortlist = payload.get("shortlist", []) or []
-        board = payload.get("board") or []
-        team_id = payload.get("team_id", "")
-        if not available_ids:
-            return
-        # Resolve ids -> snapshot Player objects (kept as objects so
-        # filters, sorting, and player cards work on real data).
-        try:
-            _all = []
-            _lg = getattr(self, "league", None)
-            for _t in (getattr(_lg, "teams", None) or []):
-                for _attr in ("roster", "ahl_roster", "prospects"):
-                    _all.extend(getattr(_t, _attr, None) or [])
-            _all.extend(getattr(_lg, "free_agents", None) or [])
-            _by_id = {str(getattr(p, "id", "")): p for p in _all}
-        except Exception:
-            _by_id = {}
-        players = [_by_id[str(_pid)] for _pid in available_ids
-                   if str(_pid) in _by_id]
-        if not players and shortlist:
-            # Shortlist-only fallback: dicts can't drive filters/cards,
-            # so there is nothing useful to show.
-            return
-        if not players:
-            return
-        self._mp_draft_pick_window(
-            title=f"Fantasy pick #{overall} (Round {round_num}) -- "
-                  f"your selection",
-            players=players, board=board, my_team_id=team_id,
-            clock_id=clock_id, action_name="fantasy_draft_pick",
-            answer_attr="_mp_fantasy_answer",
-            expire_toast="Fantasy clock expired -- auto-pick.",
-            draft_button_text="DRAFT SELECTED PLAYER",
-            extra_columns=())
+        """You're on the clock in the fantasy draft: open the draft room,
+        which holds the pool, the board and your queue."""
+        from multiplayer import fantasy_room
+        fantasy_room.on_clock(self, payload)
+        self._mp_toast(f"You're on the clock: pick "
+                       f"#{payload.get('overall', '?')}.")
+        self._ui_notify("open_fantasy_draft")

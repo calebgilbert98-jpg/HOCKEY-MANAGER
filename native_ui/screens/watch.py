@@ -30,9 +30,9 @@ from PySide6.QtWidgets import (
     QScrollArea, QWidget, QVBoxLayout, QFrame,
 )
 from PySide6.QtCore import Qt, QObject, QTimer, QRectF, Signal
-from PySide6.QtGui import (
-    QBrush, QColor, QPen, QPainter, QPainterPath, QKeySequence, QShortcut,
-)
+from PySide6.QtGui import (QBrush, QPen, QPainter, QPainterPath, QKeySequence,
+                           QShortcut)
+from native_ui.skin import QColor, plain
 
 from .base import BaseScreen, clear_layout
 from ..dialogs.boxscore import BoxscoreDialog
@@ -393,10 +393,10 @@ def _is_goalie(p):
 # Rink drawing (shared by the visualizer and the shot chart)
 # ----------------------------------------------------------------------
 
-_ICE = QColor(TOKENS["text"])
-_ICE_EDGE = QColor(TOKENS["text_soft"])
-_RED = QColor(TOKENS["danger"])
-_BLUE = QColor(TOKENS["accent"])
+_ICE = plain(TOKENS["text"])
+_ICE_EDGE = plain(TOKENS["text_soft"])
+_RED = plain(TOKENS["danger"])
+_BLUE = plain(TOKENS["accent"])
 
 
 def draw_rink(scene):
@@ -1718,7 +1718,7 @@ class WatchScreen(BaseScreen):
         self._btn_start.clicked.connect(self._start)
         ctrl.addWidget(self._btn_start)
 
-        self._btn_pause = QPushButton("⏸ Pause")
+        self._btn_pause = QPushButton("Pause")
         self._btn_pause.setCursor(Qt.PointingHandCursor)
         self._btn_pause.setEnabled(False)
         self._btn_pause.setToolTip("Start the game first, then pause")
@@ -1726,7 +1726,7 @@ class WatchScreen(BaseScreen):
         ctrl.addWidget(self._btn_pause)
 
         # D-11: sim-to-end (mainline PBPVisualSim._sim_to_end parity).
-        self._btn_simend = QPushButton("⏩ Sim End")
+        self._btn_simend = QPushButton("Sim End")
         self._btn_simend.setCursor(Qt.PointingHandCursor)
         self._btn_simend.setEnabled(False)
         self._btn_simend.setToolTip("Skip ahead: consume the rest of the "
@@ -1755,43 +1755,43 @@ class WatchScreen(BaseScreen):
             lambda i: setattr(self, "_speed",
                               float(self._speed_box.itemData(i))))
         ctrl.addWidget(self._speed_box)
-        self._btn_camera = QPushButton("🎥 Full Rink")
+        self._btn_camera = QPushButton("Full Rink")
         self._btn_camera.setCursor(Qt.PointingHandCursor)
         self._btn_camera.clicked.connect(self._toggle_camera)
         ctrl.addWidget(self._btn_camera)
 
-        self._btn_stats = QPushButton("📊 Stats")
+        self._btn_stats = QPushButton("Stats")
         self._btn_stats.setCheckable(True)
         self._btn_stats.setCursor(Qt.PointingHandCursor)
         self._btn_stats.setToolTip(
             "Toggle the live stats overlay (goals, shots, hits, penalties)")
         self._btn_stats.toggled.connect(self._toggle_stats_overlay)
         ctrl.addWidget(self._btn_stats)
-        self._btn_strip = QPushButton("📈 Meters")
+        self._btn_strip = QPushButton("Meters")
         self._btn_strip.setCheckable(True)
         self._btn_strip.setCursor(Qt.PointingHandCursor)
         self._btn_strip.setToolTip(
             "Win probability / momentum / tension / matchup (opt-in)")
         self._btn_strip.toggled.connect(self._strip_widget.setVisible)
         ctrl.addWidget(self._btn_strip)
-        self._btn_labels = QPushButton("🏷 Numbers")
+        self._btn_labels = QPushButton("Numbers")
         self._btn_labels.setCursor(Qt.PointingHandCursor)
         self._btn_labels.setToolTip("Cycle token labels: numbers / names / off")
         self._btn_labels.clicked.connect(self._cycle_labels)
         ctrl.addWidget(self._btn_labels)
-        self._btn_fx = QPushButton("✨ FX")
+        self._btn_fx = QPushButton("FX")
         self._btn_fx.setCheckable(True)
         self._btn_fx.setCursor(Qt.PointingHandCursor)
         self._btn_fx.setToolTip("Shot/puck trails + hit/goal bursts (opt-in)")
         self._btn_fx.toggled.connect(self._toggle_fx)
         ctrl.addWidget(self._btn_fx)
-        self._btn_shot = QPushButton("📷")
+        self._btn_shot = QPushButton("Photo")
         self._btn_shot.setCursor(Qt.PointingHandCursor)
         self._btn_shot.setToolTip("Save rink screenshot (PNG)")
         self._btn_shot.clicked.connect(self._save_screenshot)
         ctrl.addWidget(self._btn_shot)
 
-        self._btn_replay = QPushButton("📼 Past")
+        self._btn_replay = QPushButton("Past")
         self._btn_replay.setToolTip("Past games / replays")
         self._btn_replay.setCursor(Qt.PointingHandCursor)
         self._btn_replay.clicked.connect(self._go_replay)
@@ -1891,12 +1891,12 @@ class WatchScreen(BaseScreen):
         self._pbp_strip.setWordWrap(True)
         style_text(self._pbp_strip, "muted", 12, None, extra=f"background:{TOKENS['panel']}; border:1px solid {TOKENS['border']}; border-radius:6px; padding:5px 9px;")
         vl.addWidget(self._pbp_strip)
-        self._tabs.addTab(visual, "📺 Visual")
+        self._tabs.addTab(visual, "Visual")
 
         # Text
         self._text_feed = QTextBrowser()
         self._text_feed.setOpenExternalLinks(False)
-        self._tabs.addTab(self._text_feed, "📝 Text")
+        self._tabs.addTab(self._text_feed, "Text")
 
         # Chart
         chart = QWidget()
@@ -1925,7 +1925,7 @@ class WatchScreen(BaseScreen):
         side.addWidget(self._chart_detail)
         side.addStretch()
         cl.addLayout(side, 1)
-        self._tabs.addTab(chart, "🎯 Shot Chart")
+        self._tabs.addTab(chart, "Shot Chart")
         self._chart_markers = []  # [(item, ev_dict)]
 
         # Box
@@ -1937,7 +1937,7 @@ class WatchScreen(BaseScreen):
         self._box_layout.setAlignment(Qt.AlignTop)
         self._box_layout.setSpacing(8)
         box_scroll.setWidget(box_inner)
-        self._tabs.addTab(box_scroll, "📊 Box Score")
+        self._tabs.addTab(box_scroll, "Box Score")
         self._box_tab_index = self._tabs.count() - 1
 
         # D-11: in-game tactics whiteboard (mainline PBPVisualSim parity).
@@ -1949,7 +1949,7 @@ class WatchScreen(BaseScreen):
         self._tac_layout.setAlignment(Qt.AlignTop)
         self._tac_layout.setSpacing(4)
         tac_scroll.setWidget(tac_inner)
-        self._tabs.addTab(tac_scroll, "♟ Tactics")
+        self._tabs.addTab(tac_scroll, "Tactics")
         self._tac_tab_index = self._tabs.count() - 1
 
         self._tabs.currentChanged.connect(self._on_tab_changed)
@@ -2053,8 +2053,8 @@ class WatchScreen(BaseScreen):
             self._set_coach_enabled(True)
             self._btn_pause.setEnabled(True)
             self._btn_simend.setEnabled(True)
-            self._btn_pause.setText("⏸ Pause")
-            self._btn_simend.setText("⏩ Sim to End")
+            self._btn_pause.setText("Pause")
+            self._btn_simend.setText("Sim to End")
             self._status.setText("Live sim running in the background — "
                                  "Space pauses, C toggles the camera.")
             # D-11: pre-game tension drivers (mainline parity).
@@ -2208,7 +2208,7 @@ class WatchScreen(BaseScreen):
         if not self._watching or self._finished:
             return
         self._paused = not self._paused
-        self._btn_pause.setText("▶ Resume" if self._paused else "⏸ Pause")
+        self._btn_pause.setText("▶ Resume" if self._paused else "Pause")
         self._ticker.setText("Paused — press Space to resume."
                              if self._paused else "")
 
@@ -2216,9 +2216,9 @@ class WatchScreen(BaseScreen):
         self._follow_puck = not self._follow_puck
         # Clear player-follow when switching to puck/full-rink modes.
         self._follow_player_pid = None
-        self._btn_camera.setText("🎥 Follow Puck"
+        self._btn_camera.setText("Follow Puck"
                                  if self._follow_puck
-                                 else "🎥 Full Rink")
+                                 else "Full Rink")
         self._apply_camera()
 
     def _toggle_stats_overlay(self, checked):
@@ -2246,7 +2246,7 @@ class WatchScreen(BaseScreen):
                 with _watch_lock:
                     meta = _watch["id_meta"]
                 name = meta.get(best_pid, {}).get("name", "Player")
-                self._btn_camera.setText(f"🎥 {name}")
+                self._btn_camera.setText(f"{name}")
                 self._apply_camera()
                 # D-11: player card popup (mainline InGamePopup port).
                 self._show_player_card(best_pid)
@@ -2254,7 +2254,7 @@ class WatchScreen(BaseScreen):
                 # Empty ice: release follow, back to full rink.
                 if self._follow_player_pid:
                     self._follow_player_pid = None
-                    self._btn_camera.setText("🎥 Full Rink")
+                    self._btn_camera.setText("Full Rink")
                     self._apply_camera()
         except Exception as e:
             print(f"[watch] rink click failed: {e}")
@@ -2541,11 +2541,11 @@ class WatchScreen(BaseScreen):
                             context="watch/tactics:control")
 
         hdr = QHBoxLayout()
-        title = QLabel("TACTICS")
+        title = QLabel("Tactics")
         style_text(title, "good_light", 14, "bold")
         hdr.addWidget(title)
         hdr.addStretch()
-        badge = QLabel("YOU CALL IT" if control == "gm"
+        badge = QLabel("You call it" if control == "gm"
                        else "COACH IN CONTROL")
         if control == "gm":
             style_text(badge, "gold", None, "bold")
@@ -2824,7 +2824,7 @@ class WatchScreen(BaseScreen):
         self._fast_forward = True
         self._suppress_beats = True
         self._btn_simend.setEnabled(False)
-        self._btn_simend.setText("⏩ Fast-forwarding…")
+        self._btn_simend.setText("Fast-forwarding…")
         self._status.setText("Fast-forwarding to the final whistle…")
         self._set_coach_enabled(False)
         self._sync_pace()  # don't wait for the next render tick
@@ -4003,7 +4003,7 @@ class WatchScreen(BaseScreen):
         i = modes.index(self._label_mode)
         self._label_mode = modes[(i + 1) % len(modes)]
         self._btn_labels.setText(
-            f"🏷 {self._label_mode.title()}")
+            f"{self._label_mode.title()}")
         for item in self._dots.values():
             self._apply_label(item)
 
@@ -4495,7 +4495,7 @@ class WatchScreen(BaseScreen):
                         gl.setItem(i, j, QTableWidgetItem(str(v)))
                 self._box_layout.addWidget(gl)
             # Full box score once the game is recorded.
-            btn = QPushButton("📊 Open Full Box Score")
+            btn = QPushButton("Open Full Box Score")
             btn.setObjectName("primary-btn")
             btn.setCursor(Qt.PointingHandCursor)
             btn.setEnabled(self._finished)
@@ -4640,7 +4640,7 @@ class WatchScreen(BaseScreen):
             dlg.setWindowTitle("Three Stars")
             dlg.setMinimumWidth(300)
             lay = QVBoxLayout(dlg)
-            title = QLabel("THREE STARS")
+            title = QLabel("Three stars")
             style_text(title, "good_light", 14, "bold")
             title.setAlignment(Qt.AlignCenter)
             lay.addWidget(title)

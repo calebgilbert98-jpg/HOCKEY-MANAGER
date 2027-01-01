@@ -57,10 +57,10 @@ class FaFrenzyScreen(BaseScreen):
         # Header: title tagline + quick nav buttons (web: frenzy-head).
         head = QHBoxLayout()
         title_box = QVBoxLayout()
-        kicker = QLabel("PUCK DYNASTY · EVENT DAY")
+        kicker = QLabel("Puck dynasty · event day")
         style_text(kicker, "muted", 11, None, extra="letter-spacing: 2px;")
         title_box.addWidget(kicker)
-        self._tagline = QLabel("FREE AGENT FRENZY")
+        self._tagline = QLabel("Free agent frenzy")
         style_text(self._tagline, "text", 13)
         self._tagline.setWordWrap(True)
         title_box.addWidget(self._tagline)
@@ -192,7 +192,7 @@ class FaFrenzyScreen(BaseScreen):
             _cl(self._empty_lay)
             self._empty_lay.addWidget(empty_state_panels(
                 self.game, "Cap picture and core while the market sleeps:"))
-        self._tagline.setText("FREE AGENT FRENZY")
+        self._tagline.setText("Free agent frenzy")
         if active:
             self._tagline.setText("The market is open. Every contender is "
                                   "on the phone. Don't get left behind.")

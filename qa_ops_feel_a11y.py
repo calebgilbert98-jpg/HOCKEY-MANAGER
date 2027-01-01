@@ -299,8 +299,8 @@ check("localization metric counted (full translation deferred)",
 ver = open(os.path.join(ROOT, "VERSION")).read().strip()
 check("VERSION == native_ui/VERSION == installer",
       ver == open(os.path.join(ROOT, "native_ui/VERSION")).read().strip()
-      and f'APP_VERSION "{ver}"' in open(
-          os.path.join(ROOT, "installer.nsi")).read(), ver)
+      and f'#define AppVersion "{ver}"' in open(
+          os.path.join(ROOT, "packaging/installer.iss")).read(), ver)
 changelog = open(os.path.join(ROOT, "CHANGELOG.md")).read()
 check("CHANGELOG top entry is current version or Unreleased",
       changelog.split("## [")[1].startswith((ver, "Unreleased")),

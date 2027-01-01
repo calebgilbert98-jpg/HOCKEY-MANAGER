@@ -65,3 +65,6 @@ telemetry/games.jsonl
 playthrough_harness*
 /.legacy_rescued.json
 test-results/
+
+# A run from source saves the player's settings here
+/settings.json

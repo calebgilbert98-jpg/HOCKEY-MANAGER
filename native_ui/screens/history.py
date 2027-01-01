@@ -765,8 +765,7 @@ class HistoryScreen(BaseScreen):
             "league starts writing history in season one.",
             [("Champions on file", len(seasons)),
              ("Latest champion", latest.get("champion") or "—"),
-             ("Hall of Fame", len(hof)),
-             ("Tabs", "Champions · Awards · Leaders · HoF")],
+             ("Hall of Fame", len(hof))],
             team_accent(self.game)))
         # invalidate loaded state for the current tab so nav-returns refresh
         idx = self._tabs.currentIndex()

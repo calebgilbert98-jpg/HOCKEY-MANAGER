@@ -15,11 +15,13 @@ _logger = _logging.getLogger(__name__)
 from collections import Counter, defaultdict
 
 from PySide6.QtWidgets import (
-    QComboBox, QGroupBox, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+    QComboBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea,
     QTabWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QBrush
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QPainter, QPen, QBrush
+from native_ui.skin import plain
+from native_ui.skin import QColor
 
 from .base import BaseScreen, clear_layout, soul_hero, team_accent
 from native_ui.safe import safe_call
@@ -420,7 +422,8 @@ class RinkMapWidget(QWidget):
         self._entries = []    # [{x, y, type}]
         self._x_range = x_range
         self._full_rink = full_rink
-        self.setMinimumSize(640, 300)
+        # Room for the ice at its true shape, and for a legible crease.
+        self.setMinimumSize(420, 440 if not full_rink else 400)
 
     def set_shots(self, shots):
         self._shots = list(shots or [])
@@ -432,110 +435,58 @@ class RinkMapWidget(QWidget):
         self._shots = []
         self.update()
 
-    def _transform(self, w, h):
-        x0, x1 = self._x_range
-        pad = 14
-        def f(x, y):
-            cx = pad + (x - x0) / (x1 - x0) * (w - 2 * pad)
-            cy = pad + y / 85.0 * (h - 2 * pad)
-            return cx, cy
-        return f
-
     def paintEvent(self, event):
+        from native_ui.widgets.rink import paint_rink, spread
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor(TOKENS["panel"]))
+        place, k = paint_rink(
+            p, self.rect().adjusted(4, 4, -4, -4), *self._x_range)
 
-        # Rink outline
-        p.setPen(QPen(QColor(TOKENS["text"]), 2))
-        p.setBrush(QBrush(Qt.NoBrush))
-        margin = 10
-        p.drawRoundedRect(margin, margin, w - 2 * margin, h - 2 * margin,
-                          30, 30)
+        def f(x, y):
+            at = place(x, y)
+            return at.x(), at.y()
 
-        f = self._transform(w, h)
-        x0, x1 = self._x_range
-
-        # Lines: red line, blue line, goal line
-        for x, color in ((100.0, TOKENS["danger"]), (125.0, TOKENS["accent"]),
-                         (189.0, TOKENS["danger"])):
-            if x0 <= x <= x1:
-                ax, ay = f(x, 0)
-                _, by = f(x, 85)
-                p.setPen(QPen(QColor(color), 3))
-                p.drawLine(int(ax), int(ay), int(ax), int(by))
-
-        # Faceoff circles (attacking zone)
-        for cy0 in (20.5, 64.5):
-            ax, ay = f(169, cy0)
-            r = 15 / (x1 - x0) * (w - 28)
-            p.setPen(QPen(QColor(TOKENS["faint"]), 1))
-            p.drawEllipse(int(ax - r), int(ay - r), int(2 * r), int(2 * r))
-            p.fillRect(int(ax - 2), int(ay - 2), 4, 4, QColor(TOKENS["faint"]))
-
-        # Crease + net
-        if x1 >= 189:
-            ax, ay = f(189, 42.5)
-            r = 6 / (x1 - x0) * (w - 28)
-            p.setPen(QPen(Qt.NoPen))
-            p.setBrush(QBrush(QColor("#3d6b8c")))
-            p.drawPie(int(ax - r), int(ay - r), int(2 * r), int(2 * r),
-                      270 * 16, 180 * 16)
-            nx, _ = f(190.5, 42.5)
-            p.setBrush(QBrush(QColor(TOKENS["danger"])))
-            p.drawRect(int(nx - 3), int(ay - 8), 6, 16)
-
-        # Shots
+        # Shots. The ice is white in every look, so are the marks' tones.
         outcome_colors = {
-            "goal": TOKENS["good"], "save": TOKENS["accent"],
-            "blocked": TOKENS["faint"], "block": TOKENS["faint"],
-            "disallowed": TOKENS["warn"], "miss": TOKENS["text"],
-            "pending": TOKENS["text"],
+            "goal": "#12924a", "save": "#1f5fc4",
+            "blocked": "#7b8798", "block": "#7b8798",
+            "disallowed": "#d98a00", "miss": "#7b8798",
+            "pending": "#7b8798",
         }
-        for s in self._shots:
-            try:
-                x = float(s.get("x", 160))
-                y = float(s.get("y", 42.5))
+
+        def dots(marks, size, colour, ring):
+            """Biggest first, so no small one is buried."""
+            spots = [(float(m.get("x", 160)), float(m.get("y", 42.5)))
+                     for m in marks]
+            for m, (x, y), (dx, dy) in sorted(
+                    zip(marks, spots, spread(spots, 11)),
+                    key=lambda t: -size(t[0])):
                 cx, cy = f(x, y)
-                r = 3 + float(s.get("xg", 0) or 0) * 14
-                outcome = str(s.get("outcome", ""))
-                col = outcome_colors.get(outcome, TOKENS["text"])
-                if outcome == "disallowed":
-                    p.setPen(QPen(QColor(col), 2))
-                    p.setBrush(QBrush(Qt.NoBrush))
-                    p.drawEllipse(int(cx - r), int(cy - r),
-                                  int(2 * r), int(2 * r))
-                else:
-                    p.setPen(QPen(Qt.NoPen))
-                    p.setBrush(QBrush(QColor(col)))
-                    p.drawEllipse(int(cx - r), int(cy - r),
-                                  int(2 * r), int(2 * r))
-                if outcome == "goal":
-                    p.setPen(QPen(QColor(TOKENS["warn"]), 2))
-                    p.setBrush(QBrush(Qt.NoBrush))
-                    p.drawEllipse(int(cx - r - 2), int(cy - r - 2),
-                                  int(2 * r + 4), int(2 * r + 4))
-            except Exception:
-                continue
+                r, hue = size(m), plain(colour(m))
+                fill = plain(hue)
+                fill.setAlpha(215)
+                hollow = ring(m)
+                p.setPen(QPen(hue if hollow else plain("#ffffff"),
+                              2 if hollow else 1.2))
+                p.setBrush(Qt.NoBrush if hollow else fill)
+                p.drawEllipse(QPointF(cx + dx, cy + dy), r, r)
+
+        dots(self._shots,
+             lambda s: 4 + float(s.get("xg", 0) or 0) * 16,
+             lambda s: outcome_colors.get(str(s.get("outcome", "")),
+                                          "#7b8798"),
+             lambda s: str(s.get("outcome", "")) == "disallowed")
 
         # Zone entries
         type_colors = {
-            "CONTROLLED_CARRY": TOKENS["good"],
-            "DUMP_IN": TOKENS["warn2"],
-            "CONTROLLED_PASS": TOKENS["accent"],
+            "CONTROLLED_CARRY": "#12924a",
+            "DUMP_IN": "#d98a00",
+            "CONTROLLED_PASS": "#1f5fc4",
         }
-        for e in self._entries:
-            try:
-                x = float(e.get("x", 125))
-                y = float(e.get("y", 42.5))
-                cx, cy = f(x, y)
-                col = type_colors.get(str(e.get("type", "")), TOKENS["faint"])
-                p.setPen(QPen(Qt.NoPen))
-                p.setBrush(QBrush(QColor(col)))
-                p.drawEllipse(int(cx - 4), int(cy - 4), 8, 8)
-            except Exception:
-                continue
+        dots(self._entries, lambda e: 5,
+             lambda e: type_colors.get(str(e.get("type", "")), "#7b8798"),
+             lambda e: False)
+        p.end()
 
 
 class MomentumWidget(QWidget):
@@ -767,8 +718,7 @@ class AnalyticsScreen(BaseScreen):
             "momentum chart light up after game one. Play or sim "
             "a game from the hub.",
             [("Games tracked", len(games)),
-             ("Latest", _game_label(games[-1], name) if games else "—"),
-             ("Tabs", "Shots · Momentum · Entries · Lines")],
+             ("Latest", _game_label(games[-1], name) if games else "—")],
             team_accent(self.game)))
         if not games:
             self._game_idx = -1
@@ -1008,7 +958,14 @@ class AnalyticsScreen(BaseScreen):
         shots = _shots_for(rec, name)
         xg, goals = _team_xg(shots)
 
-        card = self._card(layout,
+        # The map on the left, what it adds up to beside it.
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        left, right = QVBoxLayout(), QVBoxLayout()
+        row.addLayout(left, 5)
+        row.addLayout(right, 4)
+        layout.addLayout(row)
+        card = self._card(left,
                           f"Shot map · {_game_label(rec, name)}")
         card.addWidget(QLabel(
             f"{len(shots)} shots · {xg:.2f} xG · {goals} goals"
@@ -1017,17 +974,19 @@ class AnalyticsScreen(BaseScreen):
             "and no xG is invented to fill the space."))
         rink = RinkMapWidget()
         rink.set_shots(shots)
-        card.addWidget(rink)
-        self._legend(card, [("Goal", TOKENS["good"]), ("Save", TOKENS["accent"]),
-                            ("Blocked", TOKENS["faint"]),
-                            ("Disallowed", TOKENS["warn"])])
+        card.addWidget(rink, 1)
+        self._legend(card, [("Goal", "#12924a"), ("Save", "#1f5fc4"),
+                            ("Blocked", "#7b8798"),
+                            ("Disallowed", "#d98a00")])
         note = QLabel("Dot size = chance quality (xG). "
-                      "All shots shown attacking right.")
+                      "All shots shown attacking right; "
+                      "shots from one spot are laid side by side.")
+        note.setWordWrap(True)
         style_text(note, "faint", 12)
         card.addWidget(note)
 
         # Player xG table
-        card2 = self._card(layout,
+        card2 = self._card(right,
                            "Chance creation by player (engine xG)")
         rows = _player_xg_rows(shots)
         card2.addWidget(self._make_table(
@@ -1036,12 +995,25 @@ class AnalyticsScreen(BaseScreen):
               r["goals"], f"{r['diff']:+.2f}"] for r in rows[:14]]))
 
         # Grade breakdown
-        card3 = self._card(layout, "xG by chance grade")
+        card3 = self._card(right, "xG by chance grade")
         grows = _grade_xg_rows(shots)
         card3.addWidget(self._make_table(
             ["Grade", "Shots", "xG", "Goals", "Conv", "G-xG"],
             [[r["grade"], r["shots"], f"{r['xg']:.2f}", r["goals"],
               f"{r['conv']:.3f}", f"{r['diff']:+.2f}"] for r in grows]))
+
+        for side in (card2, card3):     # every column, no sideways scroll
+            for table in side.parentWidget().findChildren(QTableWidget):
+                head = table.horizontalHeader()
+                table._keep_stretch = True
+                head.setMinimumSectionSize(40)
+                head.setSectionResizeMode(QHeaderView.Fixed)
+                head.setSectionResizeMode(0, QHeaderView.Stretch)
+                for column in range(1, table.columnCount()):
+                    table.setColumnWidth(column, 66)
+        card2.parentWidget().setMinimumHeight(300)
+        right.setStretch(0, 3)
+        right.setStretch(1, 2)
 
         # Per-player grade profile
         card4 = self._card(layout,
@@ -1097,9 +1069,9 @@ class AnalyticsScreen(BaseScreen):
         rink = RinkMapWidget(x_range=(0.0, 200.0), full_rink=True)
         rink.set_entries(entries)
         card.addWidget(rink)
-        self._legend(card, [("Carry-in", TOKENS["good"]),
-                            ("Dump-in", TOKENS["warn2"]),
-                            ("Pass entry", TOKENS["accent"])])
+        self._legend(card, [("Carry-in", "#12924a"),
+                            ("Dump-in", "#d98a00"),
+                            ("Pass entry", "#1f5fc4")])
 
         if eb["counts"]:
             card2 = self._card(layout, "Entry mix")

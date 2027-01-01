@@ -24,6 +24,7 @@ from PySide6.QtCore import Qt
 
 from .base import BaseScreen, clear_layout
 
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.theme import TOKENS, style_text
 
@@ -157,7 +158,7 @@ class DraftRecapScreen(BaseScreen):
         clear_layout(layout)
 
     def _section_title(self, text):
-        lab = QLabel(text.upper())
+        lab = QLabel(sentence(text))
         style_text(lab, "muted", 12, "bold", extra="letter-spacing: 1px;")
         self._content_layout.addWidget(lab)
 

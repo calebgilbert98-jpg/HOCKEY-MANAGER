@@ -186,11 +186,11 @@ def test_loading_team_colour_rink_accent_and_rotating_tips():
     ov._set_team_accent("Boston Bruins")
     # Tips rotate on the tick clock.
     first = ov._tip.text()
-    assert first.startswith("TIP")
+    assert first.upper().startswith("TIP")
     ov._t0 = time.time() - (ov._TIP_EVERY_S + 0.1)
     ov._tick()
     assert ov._tip.text() != first
-    assert ov._tip.text().startswith("TIP")
+    assert ov._tip.text().upper().startswith("TIP")
     # Rink accent actually paints (grab forces paintEvent).
     _host.show()
     _app().processEvents()

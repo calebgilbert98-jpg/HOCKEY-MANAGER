@@ -27,7 +27,7 @@ def test_version_agrees_everywhere_user_facing():
         "packaging", "version_info.txt")
     assert f'AppVersion "{VERSION}"' in _read(
         "packaging", "installer.iss")
-    assert f'APP_VERSION "{VERSION}"' in _read("installer.nsi")
+    assert f'#define AppVersion "{VERSION}"' in _read("packaging/installer.iss")
     assert f"What's new in Puck Dynasty {VERSION}" in _read(
         "packaging", "whats_new.txt")
     changelog = _read("CHANGELOG.md")

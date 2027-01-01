@@ -471,7 +471,7 @@ class SimToDateDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
-        title = QLabel("SIM TO DATE")
+        title = QLabel("Sim to date")
         title.setObjectName("dialog-title")
         layout.addWidget(title)
         sub = QLabel(f"Today is {self._today.strftime('%A, %B %d, %Y')}. "
@@ -567,7 +567,7 @@ class SimToDateSummaryDialog(QDialog):
         head, lines = summary_lines(result, decisions)
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
-        title = QLabel("SIM SUMMARY")
+        title = QLabel("Sim summary")
         title.setObjectName("dialog-title")
         layout.addWidget(title)
         head_lbl = QLabel(head)

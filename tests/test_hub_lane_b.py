@@ -153,8 +153,13 @@ def test_continue_neutral_hero_team_accent_contrast_text():
     hub, _main = _hub(game)
     hub._refresh_apply_theming("#0038A8", "#001", "#335")
     assert "background: #0038A8" not in hub.hero.styleSheet()
-    assert hub._team_accent_hex in hub.hero.styleSheet()
-    assert hub._team_accent_hex in hub.hero_arrow.styleSheet()
+    # 2027-01: the button wears the app's one accent; the club's colour
+    # is in the crests of the matchup, never behind the words.
+    from native_ui.theme import TOKENS
+    from native_ui import skin
+    go = skin.sheet("#x { color: %s; }" % TOKENS["accent_dark"])
+    assert go.split(": ")[1].split(";")[0] in hub.hero_go.styleSheet()
+    assert hub._team_accent_hex not in hub.hero.styleSheet()
     assert "qlineargradient" not in hub.hero.styleSheet()
     assert hub._hero_fg == "#ffffff"
     assert "#ffffff" in hub.hero_next.styleSheet()
@@ -167,9 +172,9 @@ def test_preseason_strip_shows_strength_cap_prospects():
                                  "Boston Bruins")
     labels = {k: c._lab.text() for k, c in hub._strip.items()}
     vals = {k: c._val.text() for k, c in hub._strip.items()}
-    assert labels["record"] == "ROSTER STRENGTH"
-    assert labels["pp"] == "PROSPECTS"
-    assert labels["cap"] == "CAP SPACE"
+    assert labels["record"] == "Roster strength"
+    assert labels["pp"] == "Prospects"
+    assert labels["cap"] == "Cap space"
     assert vals["pp"] == "8"
     assert vals["streak"] == "Sep 22"
     assert "preseason" in hub._strip["streak"]._sub.text()
@@ -183,7 +188,7 @@ def test_atlantic_compact_all_zero_then_full_table():
             for n in ATLANTIC]
     hub._fill_standings(rows, "Boston Bruins", "Atlantic",
                         "#ffb81c", "rgba(0,0,0,0.1)")
-    assert "PRESEASON" in hub.panel_stand._head.text()
+    assert "preseason" in hub.panel_stand._head.text()
     texts = _texts(hub.panel_stand)
     assert any("0-0-0" in t and "Oct 8" in t for t in texts)
     # Polish lane 3: full club rows (abbr + name + 0-0-0) fill the
@@ -194,7 +199,7 @@ def test_atlantic_compact_all_zero_then_full_table():
     rows[0].update(w=3, l=1, pts=6)
     hub._fill_standings(rows, "Boston Bruins", "Atlantic",
                         "#ffb81c", "rgba(0,0,0,0.1)")
-    assert hub.panel_stand._head.text() == "ATLANTIC DIVISION"
+    assert hub.panel_stand._head.text() == "Atlantic division"
     assert "GP" in _texts(hub.panel_stand)
     assert hub.panel_stand.minimumHeight() == 182
 
@@ -207,7 +212,7 @@ def test_schedule_panels_merged_camp_gap_explained():
     assert hub.panel_sched.isHidden()
     assert hub.panel_morale.isHidden()
     assert hub.panel_iconic.isHidden()
-    assert hub.panel_form._head.text() == "OPENING STRETCH"
+    assert hub.panel_form._head.text() == "Opening stretch"
     form_texts = _texts(hub.panel_form)
     assert any("Training camp" in t and "Sep 22" in t
                for t in form_texts)
@@ -306,7 +311,11 @@ def test_default_hub_fits_one_screen_and_extra_widgets_scroll():
     game.user_team.roster += fillers
     game.user_team.lineup.update(
         {str(100 + i): p for i, p in enumerate(fillers)})
-    hub, main = _hub(game)
+    from native_ui.main_window import HubPage
+    main = _hub(game)[1]
+    main.sidebar = QWidget()    # the window's own header says the rest
+    hub = HubPage(main)
+    hub._has_career = True
     main.show_inbox = lambda: None
     main.show_section = lambda s: None
     main.go_back = lambda: None

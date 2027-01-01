@@ -13,10 +13,10 @@ per-prospect Draft buttons (only on the user's pick). Polling: a
 2s QTimer runs while the draft is active and it is NOT the user's
 pick (AI picks appear live) and stops on the user's turn.
 
-Multiplayer: the host runs the draft here (remote GMs' clubs wait for
-their pick) and a client is refused. multiplayer.py only reads
-pending_fantasy_draft, to warn the host; clients don't draft remotely yet
-(native_ui/MP_FANTASY_DRAFT_BUG.md).
+Multiplayer: the host runs the draft here. A connected friend drafts for
+their own club in the same room on their computer, on a clock; the host
+enters the pick of a friend who is offline. multiplayer/fantasy_room.py
+carries the picks between the two.
 
 Game methods used (all real, same as the web bridge called):
   - fantasy_draft.get_fantasy_draft_manager / fantasy_session_valid /
@@ -42,7 +42,9 @@ import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
 from PySide6.QtCore import Qt, QTimer
 
+from multiplayer import fantasy_room
 from .base import BaseScreen, clear_layout, draft_people_row, user_team
+from native_ui.wording import sentence
 from native_ui.safe import safe_call
 from native_ui.dialogs import modal
 from native_ui.theme import style_text
@@ -129,6 +131,35 @@ def _other_human(mgr, team):
         return False
     from game_classes import is_human_managed
     return bool(is_human_managed(team))
+
+
+HOST_RUNS_IT = "The host runs the draft."
+
+
+def _is_client(game):
+    from mp_routes import is_mp_client
+    return is_mp_client(game)
+
+
+def _friend_online(game, mgr, team):
+    """A friend who is connected picks on their own computer."""
+    return bool(_other_human(mgr, team)
+                and fantasy_room.peer_for(_resolve_gm(game), team))
+
+
+def friend_tick(game, now=None):
+    """Once a second on the host: run a friend's clock (see host_tick) and
+    close the draft when their pick was the last one."""
+    gm = _resolve_gm(game)
+    mgr = fantasy_room.manager_of(gm)
+    if mgr is not None and mgr.draft_started and mgr.is_draft_complete():
+        before = mgr.current_pick - 1
+        _complete_draft(game, mgr)
+        fantasy_room.share_picks(gm, mgr, before)
+        return "picked"
+    return fantasy_room.host_tick(
+        gm, _other_human, lambda: auto_pick_user(game, clock_ran_out=True),
+        now=now)
 
 
 def _fmt_salary(v):
@@ -342,11 +373,16 @@ def _get_manager(game, create=False):
             mgr.user_team = safe_call(lambda: gm.user_team, context="fantasy_draft/_get_manager")
         except Exception:
             _logger.debug("suppressed exception", exc_info=True)
+        if _is_client(game):
+            fantasy_room.own_queue(gm, mgr)
+            fantasy_room.catch_up(gm)
         return mgr, ""
     if mgr is not None:
         return None, ("The saved fantasy draft session is damaged and "
                       "can't be resumed. No new draft was started -- your "
                       "rosters are untouched.")
+    if _is_client(game):
+        fantasy_room.room_closed(gm)
     if not create:
         return None, "no live draft session"
     pending = bool(safe_call(lambda: getattr(gm, "pending_fantasy_draft",
@@ -486,6 +522,7 @@ def begin_fantasy_draft(game):
         mgr.draft_started = True
     except Exception as e:
         return f"could not start draft: {e}"
+    fantasy_room.sync_all(_resolve_gm(game), "Fantasy draft started")
     # Caleb 2026-12-29: do NOT auto-sim to the user's pick. Draft
     # pauses on pick #1; GM steps / sims to my pick / sims rest.
     if mgr.is_draft_complete():
@@ -641,9 +678,18 @@ def advance_fantasy_draft(game, whole=False, step=False):
     """GM-controlled advance: step = one AI pick (watch it land),
     default = sim to user's next pick, whole = sim rest (user club
     auto-picks too). Nothing advances without the GM asking."""
+    if _is_client(game):
+        return HOST_RUNS_IT
     mgr, err = _get_manager(game, create=False)
     if mgr is None:
         return err or "no live draft session"
+    before = getattr(mgr, "current_pick", 0)
+    err = _advance(game, mgr, whole, step)
+    fantasy_room.share_picks(_resolve_gm(game), mgr, before)
+    return err
+
+
+def _advance(game, mgr, whole, step):
     if not getattr(mgr, "all_players", None):
         return "Fantasy draft pool is empty -- no picks can be made."
     if step:
@@ -684,12 +730,25 @@ def advance_fantasy_draft(game, whole=False, step=False):
     return ""
 
 
-def make_fantasy_pick(game, player_id):
+def make_fantasy_pick(game, player_id, clock_ran_out=False):
     """Human pick, then PAUSE on the next pick (no auto-sim).
     Returns "" on success, else an error message."""
     mgr, err = _get_manager(game, create=False)
     if mgr is None:
         return err or "no live draft session"
+    gm = _resolve_gm(game)
+    if _is_client(game):
+        return fantasy_room.send_pick(gm, player_id)
+    team = getattr(mgr.get_current_pick(), "team", None)
+    if not clock_ran_out and _friend_online(game, mgr, team):
+        return f"{team.team_name} pick on their own computer."
+    before = getattr(mgr, "current_pick", 0)
+    err = _make_pick(game, mgr, player_id)
+    fantasy_room.share_picks(gm, mgr, before)
+    return err
+
+
+def _make_pick(game, mgr, player_id):
     try:
         cur = mgr.get_current_pick()
     except Exception:
@@ -757,6 +816,8 @@ def draft_settings(game, mgr=None):
 
 
 def set_room_setting(game, key, value):
+    if _is_client(game):
+        return HOST_RUNS_IT
     mgr, err = _get_manager(game, create=False)
     if mgr is None:
         return err or "no live draft session"
@@ -809,7 +870,7 @@ def queue_action(game, action, player_id):
     return "Unknown queue action."
 
 
-def auto_pick_user(game):
+def auto_pick_user(game, clock_ran_out=False):
     """Tool auto-pick: top queued available, else Assistant GM #1."""
     mgr, _ = _get_manager(game, create=False)
     if mgr is None:
@@ -830,13 +891,15 @@ def auto_pick_user(game):
         except Exception:
             legal = True
         if legal:
-            return make_fantasy_pick(game, str(getattr(qp, "id", "")))
+            return make_fantasy_pick(game, str(getattr(qp, "id", "")),
+                                     clock_ran_out)
     team = (cur.team if other else
             getattr(mgr, "user_team", None) or _user_team(game))
     recs = mgr.assistant_recommendations(team, 1) if team else []
     if not recs:
         return "No recommendation available."
-    return make_fantasy_pick(game, str(getattr(recs[0][1], "id", "")))
+    return make_fantasy_pick(game, str(getattr(recs[0][1], "id", "")),
+                             clock_ran_out)
 
 
 
@@ -845,17 +908,30 @@ def undo_last_user_pick(game):
     deterministic on the manager (undo_last_user_pick): AI picks
     rewound are re-taken identically on redo, max UNDO_LIMIT such
     undos per draft, free before any AI pick lands."""
+    if _is_client(game):
+        return HOST_RUNS_IT
     mgr, _ = _get_manager(game, create=False)
     if mgr is None: return "No active draft."
     if getattr(mgr, "user_team", None) is None:
         mgr.user_team = _user_team(game)
-    return mgr.undo_last_user_pick()
+    # A friend's pick is theirs: it is never rewound with yours.
+    for pk in reversed(mgr.draft_picks[:mgr.current_pick]):
+        if _same_team(pk.team, mgr.user_team):
+            break
+        if _other_human(mgr, pk.team):
+            return f"{pk.team.team_name} have picked since, so it stands."
+    err = mgr.undo_last_user_pick()
+    if not err:
+        fantasy_room.rewound(_resolve_gm(game), mgr)
+    return err
 
 
 def trade_pick_swap(game, target_overall):
     """Tool pick trade (simple swap): swap user's next upcoming pick
     slot with target upcoming slot; AI accepts within pick-value
     tolerance (earlier pick worth more, curve 1000/overall^0.7)."""
+    if _is_client(game):
+        return HOST_RUNS_IT
     mgr, _ = _get_manager(game, create=False)
     if mgr is None: return "No active draft."
     picks = mgr.draft_picks or []
@@ -883,6 +959,7 @@ def trade_pick_swap(game, target_overall):
         return f"{target.team.team_name} rejects: pick value too far apart."
     mine.team, target.team = target.team, mine.team
     mgr.pick_swaps = used + 1
+    fantasy_room.rewound(_resolve_gm(game), mgr)
     return ""
 
 
@@ -1106,7 +1183,17 @@ def get_fantasy_status(game):
                 "is_user_pick": (_same_team(cteam, user_team)
                                  or _other_human(mgr, cteam)),
                 "for_friend": _other_human(mgr, cteam),
+                "friend_picking": _friend_online(game, mgr, cteam),
             }
+            now = status["current"]
+            if _is_client(game):
+                clock = (fantasy_room.my_clock(gm)
+                         if _same_team(cteam, user_team) else None)
+                now["is_user_pick"] = bool(clock and not clock["answered"])
+                now["for_friend"] = now["friend_picking"] = False
+                now["my_club"] = _same_team(cteam, user_team)
+            elif now["friend_picking"]:
+                now["is_user_pick"] = False
         try:
             status["draft_order"] = [
                 safe_call(lambda t=t: getattr(t, "team_name", "?"), "?", context="fantasy_draft/get_fantasy_status")
@@ -1502,7 +1589,8 @@ class _VsBar(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
     def paintEvent(self, _e):
-        from PySide6.QtGui import QColor, QFont, QPainter
+        from PySide6.QtGui import QFont, QPainter
+        from native_ui.skin import QColor
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
@@ -1707,7 +1795,7 @@ class FantasyDraftScreen(BaseScreen):
         self._board_wrap = QFrame(); self._board_wrap.setObjectName("tile")
         bl2 = QVBoxLayout(self._board_wrap); bl2.setContentsMargins(10,6,10,8); bl2.setSpacing(6)
         bh = QHBoxLayout()
-        bt = QLabel("DRAFT BOARD"); style_text(bt, None, 14, "bold")
+        bt = QLabel("Draft board"); style_text(bt, None, 14, "bold")
         bh.addWidget(bt)
         self._board_round_lbl = QLabel(""); style_text(self._board_round_lbl, "muted", 12)
         bh.addWidget(self._board_round_lbl); bh.addStretch()
@@ -1892,6 +1980,12 @@ class FantasyDraftScreen(BaseScreen):
         self._state = None
         self._away = False   # the room was left: its clocks wait
         self._timer_left = None
+        # Multiplayer: a friend's clock on the host, the host's picks on a
+        # friend's computer.
+        self._room_mp_timer = QTimer(self)
+        self._room_mp_timer.setInterval(1000)
+        self._room_mp_timer.timeout.connect(self._mp_tick)
+        self._mp_seen = None
         self._pick_timer = QTimer(self)
         self._pick_timer.setInterval(1000)
         self._pick_timer.timeout.connect(self._timer_tick)
@@ -2017,10 +2111,14 @@ class FantasyDraftScreen(BaseScreen):
             self._pace_timer.stop()
             self._pick_timer.stop()
             self._poll.stop()
+            self._room_mp_timer.stop()
         super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)
+        gm = _resolve_gm(self.game)
+        if getattr(gm, "mp_host", None) or _is_client(self.game):
+            self._room_mp_timer.start()
         if self._away:
             self._away = False
             self.refresh()
@@ -2073,6 +2171,10 @@ class FantasyDraftScreen(BaseScreen):
             # Never fire early: re-arm for the true remainder.
             self._pace_timer.start(int(round(due * 1000)))
             return
+        if getattr(getattr(_resolve_gm(self.game), "mp_host", None),
+                   "snapshot_busy", False):
+            self._pace_timer.start(250)     # friends are being sent the room
+            return
         # Roll the grid BEFORE the pick + refresh work so that work
         # is inside the interval, not added after it.
         self._pace_sched.advance_grid()
@@ -2080,6 +2182,46 @@ class FantasyDraftScreen(BaseScreen):
         self.refresh()  # arms for (deadline - now): exact spacing
         if err:
             self._stop_pace(clear=True)
+
+    def _mp_tick(self):
+        """Once a second in multiplayer. Redraws only when the draft moved."""
+        gm = _resolve_gm(self.game)
+        if _is_client(self.game):
+            status = self._client_tick(gm)
+        else:
+            status = friend_tick(self.game)
+        mgr = fantasy_room.manager_of(gm)
+        seen = (id(mgr), getattr(mgr, "current_pick", None),
+                getattr(mgr, "room_epoch", 0),
+                (fantasy_room.my_clock(gm) or {}).get("answered"))
+        if seen != self._mp_seen:
+            self._mp_seen = seen
+            if not _is_client(self.game):
+                self._reset_pace_grid()
+            self.refresh()
+        elif status:
+            self._kicker_lbl.setText(status if _is_client(self.game) else {
+                "syncing": "SENDING THE ROOM TO YOUR FRIEND",
+                "offline": "FRIEND'S TURN · OFFLINE",
+                "waiting": f"FRIEND'S TURN · {self._friend_left(gm)}s",
+            }.get(status, self._kicker_lbl.text()))
+
+    @staticmethod
+    def _friend_left(gm):
+        clock = getattr(gm, "_mp_fantasy_clock", None) or {}
+        return max(0, int(clock.get("deadline", 0) - _time.time()))
+
+    def _client_tick(self, gm):
+        fantasy_room.catch_up(gm)
+        clock = fantasy_room.my_clock(gm)
+        if clock is None:
+            return ""
+        if clock["answered"]:
+            return "PICK SENT"
+        left = int(clock["deadline"] - _time.time())
+        if left <= 2:       # your queue first, then the Assistant GM
+            auto_pick_user(self.game)
+        return f"YOUR TURN · {max(0, left)}s"
 
     def _poll_tick(self):
         try:
@@ -2238,12 +2380,18 @@ class FantasyDraftScreen(BaseScreen):
             self._split.setVisible(True)
             self._count_lbl.setText(
                 "Pre-draft — queue and compare now; Begin when ready")
-            self._kicker_lbl.setText("DRAFT PENDING")
+            self._kicker_lbl.setText("Draft pending")
             self._big_lbl.setText("Your league is ready to draft.")
             self._dim_lbl.setText(
                 "Press Begin Draft when you're ready. Queue, "
                 "Assistant GM, Projected Lines and Compare below "
                 "work right now.")
+            self._btn_begin.setVisible(not _is_client(self.game))
+            if _is_client(self.game):
+                self._count_lbl.setText("Queue and compare now")
+                self._dim_lbl.setText(
+                    "The host starts the draft. You pick for your own club "
+                    "here when it's your turn.")
             pst = pending_status(self.game)
             self._state = pst
             for _src in (pst.get("available") or [],
@@ -2260,13 +2408,13 @@ class FantasyDraftScreen(BaseScreen):
             self._split.setVisible(False)
             self._count_lbl.setText("")
             if st.get("completed"):
-                self._kicker_lbl.setText("DRAFT COMPLETE")
+                self._kicker_lbl.setText("Draft complete")
                 self._big_lbl.setText(
                     f"All {st.get('total_picks', '?')} picks are in.")
                 self._dim_lbl.setText("Rosters have been redistributed.")
                 self._btn_roster.setVisible(True)
             elif st.get("pending"):
-                self._kicker_lbl.setText("DRAFT PENDING")
+                self._kicker_lbl.setText("Draft pending")
                 self._big_lbl.setText("Your league is ready to draft.")
                 self._dim_lbl.setText(
                     "Press Begin Draft when you're ready.")
@@ -2282,7 +2430,7 @@ class FantasyDraftScreen(BaseScreen):
             self._begin_wrap.setVisible(True)
             self._split.setVisible(False)
             self._count_lbl.setText("")
-            self._kicker_lbl.setText("DRAFT PENDING")
+            self._kicker_lbl.setText("Draft pending")
             self._big_lbl.setText("Ready when you are.")
             self._dim_lbl.setText("")
             return
@@ -2292,7 +2440,7 @@ class FantasyDraftScreen(BaseScreen):
             self._begin_wrap.setVisible(False)
             self._split.setVisible(False)
             self._count_lbl.setText("")
-            self._kicker_lbl.setText("DRAFT COMPLETE")
+            self._kicker_lbl.setText("Draft complete")
             self._big_lbl.setText(
                 f"All {st.get('total_picks', '?')} picks are in.")
             self._dim_lbl.setText("Rosters have been redistributed.")
@@ -2311,12 +2459,20 @@ class FantasyDraftScreen(BaseScreen):
             f"Pick {cur.get('overall', '?')} of {st.get('total_picks', '?')} "
             f"· Round {cur.get('round', '?')}")
         friend = bool(cur.get("for_friend"))
+        theirs = bool(cur.get("friend_picking"))
+        client = _is_client(self.game)
+        for w in (self._pace, self._btn_pause, self._btn_step,
+                  self._btn_advance, self._btn_sim_rest, self._btn_undo,
+                  self._room_live, self._room_timer):
+            w.setVisible(not client)
         self._kicker_lbl.setText("FRIEND'S TURN" if friend else
                                  "YOUR TURN" if mine else "ON THE CLOCK")
         self._big_lbl.setText(
             f"Pick #{cur.get('overall', '?')}: {cur.get('team', '')} "
-            + ("— ask their GM, then draft for them" if friend else
-               "— you are up!" if mine else "selecting…"))
+            + ("— their GM is picking now" if theirs else
+               "— their GM is offline: ask them, then draft for them"
+               if friend else "— you are up!" if mine else
+               "— get ready" if cur.get("my_club") else "selecting…"))
         _nd = st.get("needs") or {}
         self._dim_lbl.setText(
             f"{st.get('picks_made', 0)} of {st.get('total_picks', 0)} "
@@ -2328,7 +2484,7 @@ class FantasyDraftScreen(BaseScreen):
             f"of {_fmt_salary((st.get('needs') or {}).get('cap'))}")
 
         secs = (st.get("settings") or {}).get("timer_seconds", 0)
-        if mine and secs and not friend:
+        if mine and secs and not friend and not client:
             if self._timer_left is None:
                 self._timer_left = secs
             self._count_base = self._count_lbl.text()
@@ -2352,7 +2508,9 @@ class FantasyDraftScreen(BaseScreen):
         # the deadline fixed before the last pick/refresh, so
         # refresh time counts inside the 5.0s, never on top of it.
         pace = float(self._pace.currentData() or 0)
-        if pace and not mine and not self._btn_pause.isChecked():
+        if client or theirs:        # the host's pace, or a friend's clock
+            self._stop_pace(clear=True)
+        elif pace and not mine and not self._btn_pause.isChecked():
             self._arm_pace(pace)
             self._count_lbl.setText(self._count_lbl.text()
                                     + f" · AI pace {pace:g}s/pick")
@@ -2363,8 +2521,8 @@ class FantasyDraftScreen(BaseScreen):
             self._count_lbl.setText(self._count_lbl.text() + " · PAUSED")
         else:
             self._stop_pace(clear=True)
-        self._btn_step.setEnabled(not mine)
-        self._btn_advance.setEnabled(not mine)
+        self._btn_step.setEnabled(not mine and not theirs)
+        self._btn_advance.setEnabled(not mine and not theirs)
         self._btn_auto.setEnabled(mine)
 
     # -- tab renderers ---------------------------------------------------
@@ -3018,11 +3176,15 @@ class FantasyDraftScreen(BaseScreen):
         # mid-glyph and overlapped at card width): pick/team on
         # line 1, face+pos+name+OVR on line 2, each elides to
         # the card's real width with the full text as tooltip.
-        top = _ElideLabel(f"#{c['overall']} {col['abbr']} {_nick}"
+        if c["player"]:
+            _nick = ""          # his position and rating need the room
+        top = _ElideLabel(f"#{c['overall']} {col['abbr']} {_nick}".rstrip()
                           + (" (you)" if c["is_user"] else ""))
         style_text(top, "muted", 11, 700)
         top.setMinimumHeight(16)
-        v.addWidget(top)
+        head = QHBoxLayout(); head.setSpacing(6)
+        head.addWidget(top, 1)
+        v.addLayout(head)
         if c["player"]:
             from .base import avatar_icon
             from types import SimpleNamespace
@@ -3042,11 +3204,11 @@ class FantasyDraftScreen(BaseScreen):
             nm = _ElideLabel(_disp)
             style_text(nm, None, 13, 700)
             _pr.addWidget(nm, 1)
-            # Pos+OVR as one compact label: a pos pill + OVR
-            # ate ~72px and starved the name at card width.
+            # Pos+OVR beside the club: a scouts' range ("RW 91-97") on
+            # the name's line left no room for the name.
             ov = QLabel(f"{c['position']} {c.get('ovr_text') or c['ovr']}")
             style_text(ov, "muted", 12, 800)
-            _pr.addWidget(ov)
+            head.addWidget(ov)
             v.addLayout(_pr)
         elif c["is_current"]:
             nm = _ElideLabel("ON THE CLOCK"
@@ -3439,7 +3601,8 @@ class FantasyDraftScreen(BaseScreen):
         table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         table.setStyleSheet("QTableWidget{background:transparent;border:none;}"
                             "QTableWidget::item{border:none;padding:0;}")
-        from PySide6.QtGui import QColor as _QC, QFont as _QF
+        from PySide6.QtGui import QFont as _QF
+        from native_ui.skin import QColor as _QC
         from PySide6.QtWidgets import QHeaderView as _QHV
         hdr = table.horizontalHeader()
         if two:
@@ -3516,7 +3679,7 @@ class FantasyDraftScreen(BaseScreen):
             AttributeBar = None
         for gname, rows in card["groups"]:
             col = QVBoxLayout(); col.setSpacing(3)
-            gl = QLabel(gname.upper()); style_text(gl, "muted", 12, "bold")
+            gl = QLabel(sentence(gname)); style_text(gl, "muted", 12, "bold")
             col.addWidget(gl)
             for label, val in rows:
                 if AttributeBar is not None:

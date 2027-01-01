@@ -853,10 +853,10 @@ class MediaCenterScreen(BaseScreen):
             header_row.addWidget(title)
             header_row.addStretch(1)
             if view.get("optional"):
-                badge = QLabel("OPTIONAL")
+                badge = QLabel("Optional")
                 style_text(badge, "good", None, "bold")
             else:
-                badge = QLabel("REQUIRED")
+                badge = QLabel("Required")
                 style_text(badge, None, None, "bold", extra="color: #FF5722;")
             header_row.addWidget(badge)
             card_l.addLayout(header_row)

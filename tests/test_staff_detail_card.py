@@ -87,7 +87,10 @@ def main():
     for blue in BLUE:
         assert blue not in sheets, blue
     for colour in ("#e8b34b", "#22c55e", "#f1f5f9", "#ef4444"):
-        assert colour in sheets, colour
+        from native_ui import skin  # as the look draws it
+        drawn = skin.sheet("#x { color: %s; }" % colour)
+        drawn = drawn.split(": ")[1].split(";")[0].lower()
+        assert drawn in sheets, colour
     by_val = {b._val_label.text(): b._bar.value() for b in bars}
     assert by_val["88"] == rescale(88) == 80
     assert by_val["71"] == rescale(71)

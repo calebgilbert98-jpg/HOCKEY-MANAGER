@@ -104,7 +104,7 @@ def test_pending_gates_lines_practice_and_strength_tiles():
                 or "Roster not drafted yet" in cell._sub.text()), \
             (key, cell._sub.text())
         assert "\u2588" not in cell._sub.text()  # no strength bar
-    assert hub._strip["record"]._lab.text() == "ROSTER STRENGTH"
+    assert hub._strip["record"]._lab.text() == "Roster strength"
     # Schedule truth stays live.
     assert hub._strip["streak"]._val.text() == "Sep 22"
 
