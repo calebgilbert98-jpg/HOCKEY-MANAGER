@@ -75,7 +75,7 @@ no `.exe` or installer inside it — don't hunt for one.
 1. **Prerequisites:** Python 3.11+ (tick "Add python.exe to PATH"
    on Windows).
 2. **Launch:** double-click `Puck Dynasty.bat`, or run
-   `pip install -r requirements.txt` once (PySide6, Pillow,
+   `pip install -r requirements-lock.txt` once (PySide6, Pillow,
    Flask, customtkinter) then `python puck_dynasty_native.py`.
 3. **New game:** New Career, pick your team, set the scoring-rate
    slider, and drop the puck. See `QUICKSTART.md`.

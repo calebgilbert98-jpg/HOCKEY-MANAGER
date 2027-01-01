@@ -9,8 +9,8 @@ and funnels management intent back as ACTION messages.
 Threading model
 ---------------
 * One daemon receive thread decodes the stream and pushes UI-ready
-  events onto ``events``. The tkinter main thread drains it with
-  ``after()`` polling -- network threads never touch widgets.
+  events onto ``events``. The UI thread drains it with
+  a polling timer -- network threads never touch widgets.
 * Sends are serialized with a lock; ``send_action`` returns the
   message seq so ACTION_ACK / ACTION_REJECT can be correlated.
 
@@ -535,7 +535,7 @@ class MultiplayerClient:
         return self._running.is_set()
 
     def poll_events(self) -> List[Tuple[str, Dict]]:
-        """Drain queued events. Call from the tkinter main thread.
+        """Drain queued events. Call from the UI thread.
 
         Latest-only snapshot coalescing: if several state_sync
         events queued since the last poll (host broadcast faster

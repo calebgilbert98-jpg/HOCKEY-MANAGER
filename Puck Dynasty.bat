@@ -8,10 +8,10 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-python -c "import PySide6" >nul 2>&1
+python -c "import PySide6, PIL" >nul 2>&1
 if errorlevel 1 (
-    echo Installing dependencies ^(first run only^)...
-    python -m pip install -r requirements.txt
+    echo Installing what the game needs ^(first run only^)...
+    python -m pip install -r requirements-lock.txt
     if errorlevel 1 ( echo Dependency install failed. & pause & exit /b 1 )
 )
 python puck_dynasty_native.py

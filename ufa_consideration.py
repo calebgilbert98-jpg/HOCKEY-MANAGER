@@ -618,12 +618,11 @@ def _sign_ai_winner(app, league, player, team, aav, years, signing_bonus=0):
         contract = getattr(player, "contract", None)
         if contract is not None:
             try:
+                from salary_cap_system import reset_contract_terms
+                reset_contract_terms(player)
                 contract.salary = aav
                 contract.years_remaining = years
                 contract.signing_bonus = 0  # no stale bonus rides along
-                contract.pending_extension_salary = 0
-                contract.pending_extension_years = 0
-                contract.pending_extension_base_salary = 0
                 # Signing bonus: charged against the owner's cash budget.
                 _sb = int(signing_bonus or 0)
                 if _sb > 0:

@@ -5623,6 +5623,8 @@ NHL League Office""",
             _log.debug("suppressed exception", exc_info=True)
         _contract = getattr(person, "contract", None)
         if _contract is not None:
+            from salary_cap_system import reset_contract_terms
+            reset_contract_terms(person)
             _contract.salary = salary
             _contract.years_remaining = years
             # Trade protection negotiated at the table lands on the deal.
@@ -5641,12 +5643,9 @@ NHL League Office""",
         # Track market-setting contracts (star + top-5 AAV)
         _set_market = False
         try:
-            _ovr = person.overall_rating()
-            try:
-                from game_classes import to_100_scale
-                _ovr100 = int(to_100_scale(_ovr))
-            except Exception:
-                _ovr100 = int(_ovr * 2)
+            # As the league sees him, like every other signing.
+            from scouting_profiles import belief_overall_fail_closed
+            _ovr100 = int(round(belief_overall_fail_closed(person)))
             _pos = getattr(person, "primary_position", "")
             _pos_name = _pos.value if hasattr(_pos, "value") else str(_pos)
             if _cap_sys is not None:
@@ -6039,6 +6038,10 @@ NHL League Office""",
                         del _blive[:]
                 except Exception:
                     _log.debug("suppressed exception", exc_info=True)
+                # Coaches and scouts who retired this summer.
+                for _m in getattr(_league, "staff_retirement_news", None) or []:
+                    self.add_news("👋 " + str(_m))
+                _league.staff_retirement_news = []
                 # ELC slide headlines (same pattern).
                 try:
                     _smsgs = list(getattr(_league, "elc_slide_news", None) or [])

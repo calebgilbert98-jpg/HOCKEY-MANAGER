@@ -8854,7 +8854,7 @@ class League:
                         player.elc_slides_used = \
                             int(getattr(player, "elc_slides_used", 0) or 0) + 1
                         try:
-                            _nm = getattr(player, "name", "A prospect")
+                            _nm = player.full_name
                             _box = getattr(self, "elc_slide_news", None)
                             if not isinstance(_box, list):
                                 _box = []

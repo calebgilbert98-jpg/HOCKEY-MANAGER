@@ -676,7 +676,6 @@ class AnalyticsScreen(BaseScreen):
         # construct; the old call rebuilt everything twice on
         # first visit. Lazy tabs: visible tab only per refresh.
         self._dirty_tabs = set(range(len(self._tab_names)))
-        self._empty_data = None
         self._rec = None
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
@@ -758,7 +757,6 @@ class AnalyticsScreen(BaseScreen):
         self._game_combo.blockSignals(False)
 
         self._dirty_tabs = set(range(len(self._tab_names)))
-        self._empty_data = None
         clear_layout(self._hero)
         self._hero.addWidget(soul_hero(
             f"Analytics — {name}" if games else "Analytics Hub",
@@ -791,7 +789,6 @@ class AnalyticsScreen(BaseScreen):
 
     def _on_tab_changed(self, idx):
         if idx in getattr(self, "_dirty_tabs", set()):
-            self._empty_data = None
             self._render_tab(idx)
 
     def _render_tab(self, idx):

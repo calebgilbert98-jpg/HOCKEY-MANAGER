@@ -26,10 +26,10 @@ no `.exe` or installer inside it**, so don't hunt for one. To run it:
 1. Install Python 3.11+ from python.org (tick
    "Add python.exe to PATH").
 2. Unzip, then double-click `Puck Dynasty.bat`.
-   First run installs everything in `requirements.txt`
+   First run installs everything in `requirements-lock.txt`
    (PySide6, Pillow, Flask and customtkinter), so the first
    launch downloads more and takes longer than later ones.
-   Manual equivalent: `pip install -r requirements.txt` then
+   Manual equivalent: `pip install -r requirements-lock.txt` then
    `python puck_dynasty_native.py`.
 3. Your version is in the `VERSION` file beside the `.bat`
    (the window title just says "Puck Dynasty"). Installed builds

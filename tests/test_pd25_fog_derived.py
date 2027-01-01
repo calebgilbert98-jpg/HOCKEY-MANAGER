@@ -124,7 +124,8 @@ class TestDerivedScrub(unittest.TestCase):
         self.assertEqual(data, before)  # host dict unaffected
         blob = json.dumps(view, default=str)
         self.assertNotIn(SENTINEL, blob)
-        self.assertNotIn("987654", blob)
+        # As a number of its own: saved random states hold any digits.
+        self.assertNotRegex(blob, r"(?<!\d)987654(321)?(?!\d)")
         alpha, beta = view["league"]["teams"]
         for key, blank in fr._RIVAL_TEAM_BLANKS.items():
             self.assertEqual(alpha[key], blank, key)
@@ -317,7 +318,8 @@ class TestAdversarialGeneratedCareer(unittest.TestCase):
         blob = json.dumps(view, default=str)
         # Grep: zero sentinel / sealed-scalar hits anywhere.
         self.assertNotIn(SENTINEL, blob)
-        self.assertNotIn("987654", blob)
+        # As a number of its own: saved random states hold any digits.
+        self.assertNotRegex(blob, r"(?<!\d)987654(321)?(?!\d)")
         self.assertEqual(fr.sealed_audit(view, viewer), [])
         # Structural sealed-field invariants on every rival row.
         own_ids = set()

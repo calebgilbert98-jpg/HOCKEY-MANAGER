@@ -17,28 +17,19 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [1/4] Checking dependencies...
-python -c "import PySide6; print('PySide6 OK')" 2>nul
+echo [1/5] Installing the pinned dependencies...
+python -m pip install --quiet -r requirements-lock.txt
 if errorlevel 1 (
-    echo   PySide6 not found, installing...
-    echo   Removing any broken PySide6 install...
-    python -m pip uninstall --quiet -y PySide6 PySide6-Addons PySide6-Essentials 2>nul
-    echo   Installing pinned versions...
-    python -m pip install --quiet --force-reinstall --no-cache-dir PySide6==6.12.1 pyinstaller==6.22.3 Pillow==11.0.0
-    if errorlevel 1 (
-        echo ERROR: pip install failed
-        echo.
-        echo If pip is broken, run this in Command Prompt first:
-        echo   python -m ensurepip --upgrade
-        echo Then try again.
-        pause
-        exit /b 1
-    )
-) else (
-    echo   PySide6 already installed, skipping pip install.
+    echo ERROR: pip install failed
+    echo.
+    echo If pip is broken, run this in Command Prompt first:
+    echo   python -m ensurepip --upgrade
+    echo Then try again.
+    pause
+    exit /b 1
 )
 
-echo [2/4] Running PyInstaller...
+echo [2/5] Building the game...
 pyinstaller --clean --noconfirm --workpath pyi_build puck_dynasty_native.spec
 if errorlevel 1 (
     echo ERROR: PyInstaller build failed
@@ -46,14 +37,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/4] Verifying bundle...
+echo [3/5] Verifying bundle...
 if not exist "dist\PuckDynasty\PuckDynasty.exe" (
     echo ERROR: PuckDynasty.exe not found in dist\PuckDynasty\
     pause
     exit /b 1
 )
 
-echo [4/4] Build complete!
+echo [4/5] Building the update files and the Setup program...
+set /p APP_VERSION=<VERSION
+python packaging/make_update_manifest.py "%APP_VERSION%"
+if errorlevel 1 ( echo ERROR: update files failed & pause & exit /b 1 )
+pyinstaller --noconfirm --workpath pyi_build puck_dynasty_setup.spec
+if errorlevel 1 ( echo ERROR: Setup build failed & pause & exit /b 1 )
+
+echo [5/5] Build complete!
 echo.
 echo   EXE: %CD%\dist\PuckDynasty\PuckDynasty.exe
 echo.

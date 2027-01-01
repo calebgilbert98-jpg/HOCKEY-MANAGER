@@ -982,6 +982,25 @@ def _gen_contract_terms(player, skill_tier="NHL_DEPTH"):
     return pricing, int(sal), int(years), bool(two_way), int(ahl_sal)
 
 
+def reset_contract_terms(player) -> None:
+    """Clear what belonged to his last deal, before a new one is written.
+
+    Salary, years and signing bonus are the signing's own to set; clauses,
+    the farm salary and the entry-level marker were negotiated in the old
+    contract and end with it."""
+    contract = player.contract
+    fresh = type(contract)()
+    for name in ("performance_bonus", "no_trade_clause",
+                 "no_movement_clause", "modified_ntc_teams", "no_trade_list",
+                 "ntc_waiver_for", "two_way", "ahl_salary", "entry_level",
+                 "pending_extension_salary", "pending_extension_years",
+                 "pending_extension_base_salary", "modified_ntc_approved"):
+        if hasattr(fresh, name):
+            setattr(contract, name, getattr(fresh, name))
+    player.elc_slides_used = 0
+    player.elc_seasons_completed = 0
+
+
 def _assign_gen_contract(player, terms, salary, with_clause=False) -> None:
     pricing, _raw, years, two_way, ahl_sal = terms
     c = getattr(player, "contract", None)

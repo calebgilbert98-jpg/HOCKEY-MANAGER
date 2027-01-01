@@ -492,8 +492,6 @@ class StatsScreen(BaseScreen):
         # refresh marks tabs dirty and renders only the visible one;
         # switching renders that tab fresh (same visible content).
         self._dirty_tabs = set(range(5))
-        self._empty_data = None
-        self._empty_fp = None
         self._fp = None
         self._rendered_key = {}
         self._metrics_cache = {}
@@ -564,15 +562,7 @@ class StatsScreen(BaseScreen):
         return lbl
 
     def _empty(self, text="No data yet."):
-        from .base import empty_state_panels, empty_state_data
-        # Beta10: cache across refreshes keyed by the state
-        # fingerprint (beta9's named next step) instead of
-        # rescanning every roster for League Best each refresh.
-        fp = getattr(self, "_fp", None)
-        if getattr(self, "_empty_data", None) is None or \
-                getattr(self, "_empty_fp", None) != fp:
-            self._empty_data = empty_state_data(self.game)
-            self._empty_fp = fp
+        from .base import empty_state_panels
         return empty_state_panels(self.game, text, context="stats")
 
     # -- soul helpers (hero/people/bars, neutral + club accent) --

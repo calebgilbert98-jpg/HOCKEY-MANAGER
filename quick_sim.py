@@ -701,7 +701,8 @@ def _apply_coach_role_requests(team, lineup):
     try:
         from coach_role_requests import (ai_gm_role_requests,
                                          apply_role_requests)
-        if not getattr(team, "is_user_team", False):
+        from game_classes import is_human_managed
+        if not is_human_managed(team):   # people send their own requests
             coach = None
             for stf in getattr(team, "staff", []) or []:
                 if "Head Coach" in str(getattr(

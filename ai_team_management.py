@@ -241,34 +241,37 @@ class AITeamManager:
     def initialize_team_strategies(self, teams: List[Team]):
         """Initialize AI strategies for all CPU teams"""
         for team in teams:
-            if is_human_managed(team):  # Skip human clubs (local + MP clients)
-                continue
+            if not is_human_managed(team):   # people plan for themselves
+                self._seat_gm(team, teams)
 
-            # Identity first: the strategy describes THIS GM, not a random one.
-            identity = gm_identity_from_staff(team.team_name, self._team_gm(team))
-            self.gm_identities[team.team_name] = identity
-            roster_analysis = self._analyze_roster(team)
-            # Dynamic expectations (Chris 2026-10-04): league-relative, age-aware.
-            # Only the top ~5 true contenders get a Cup mandate.
-            sec = GMJobSecurity(
-                team_name=team.team_name,
-                expectation=league_relative_expectation(team, teams),
-            )
-            self.gm_security[team.team_name] = sec
-            self._sec_flags[team.team_name] = (sec.hot_seat, sec.tenured_winner,
-                                               sec.owner_warning)
+    def _seat_gm(self, team: Team, teams: List[Team]) -> TeamStrategy:
+        """A GM's identity, job security and plan for one club."""
+        # Identity first: the strategy describes THIS GM, not a random one.
+        identity = gm_identity_from_staff(team.team_name, self._team_gm(team))
+        self.gm_identities[team.team_name] = identity
+        roster_analysis = self._analyze_roster(team)
+        # Dynamic expectations (Chris 2026-10-04): league-relative, age-aware.
+        # Only the top ~5 true contenders get a Cup mandate.
+        sec = GMJobSecurity(
+            team_name=team.team_name,
+            expectation=league_relative_expectation(team, teams),
+        )
+        self.gm_security[team.team_name] = sec
+        self._sec_flags[team.team_name] = (sec.hot_seat, sec.tenured_winner,
+                                           sec.owner_warning)
 
-            strategy = self._generate_team_strategy(team, identity, sec,
-                                                    roster_analysis)
-            self.team_strategies[team.team_name] = strategy
+        strategy = self._generate_team_strategy(team, identity, sec,
+                                                roster_analysis)
+        self.team_strategies[team.team_name] = strategy
 
-            _logger.debug(
-                "AI strategy for %s: GM %s; board %s; priority %s; trades %s; "
-                "needs %s; prefers youth %s",
-                team.team_name, identity.describe(), sec.describe(),
-                strategy.priority.value, strategy.trade_preference.value,
-                [pos.value for pos in strategy.position_needs],
-                strategy.prefer_youth)
+        _logger.debug(
+            "AI strategy for %s: GM %s; board %s; priority %s; trades %s; "
+            "needs %s; prefers youth %s",
+            team.team_name, identity.describe(), sec.describe(),
+            strategy.priority.value, strategy.trade_preference.value,
+            [pos.value for pos in strategy.position_needs],
+            strategy.prefer_youth)
+        return strategy
 
     def _generate_team_strategy(self, team: Team, identity: Optional[GMIdentity] = None,
                                 sec: Optional[GMJobSecurity] = None,
@@ -609,6 +612,11 @@ class AITeamManager:
                         # the pass declared "no legal shed" residue
                         # with movable money still on the roster --
                         # AI cap_over errors persisted for days.
+                        # The league's buyout window binds every club;
+                        # outside it money moves by waivers and demotion.
+                        from transaction_windows import buyout_window
+                        if not buyout_window(current_date):
+                            return True
                         c = getattr(p, "contract", None)
                         return bool(
                             getattr(c, "no_movement_clause", False)
@@ -1188,9 +1196,7 @@ class AITeamManager:
             if is_human_managed(team):
                 continue
 
-            strategy = self.team_strategies.get(team.team_name)
-            if not strategy:
-                continue
+            strategy = self._strategy_for(team)
 
             # Weekly board review: the GM's job security moves with results,
             # and a change in seat status rewrites his strategy.
@@ -1444,6 +1450,21 @@ class AITeamManager:
             # strategy around who he is now.
             self.team_strategies[team.team_name] = self._generate_team_strategy(
                 team, identity, sec)
+
+    def _strategy_for(self, team: Team) -> TeamStrategy:
+        """This club's plan, made on first use: a club a person gave up
+        mid-career had none and was never managed again."""
+        strategy = self.team_strategies.get(team.team_name)
+        if strategy is None:
+            identity = self.gm_identities.get(team.team_name)
+            security = self.gm_security.get(team.team_name)
+            if identity is None or security is None:
+                league = getattr(self, "_league_ref", None)
+                return self._seat_gm(team, list(
+                    getattr(league, "teams", None) or [team]))
+            strategy = self._generate_team_strategy(team, identity, security)
+            self.team_strategies[team.team_name] = strategy
+        return strategy
 
     def _hire_replacement_gm(self, team: Team):
         """Hire a real GM from the free-agent pool after a firing (D20).
@@ -2674,6 +2695,8 @@ class AITeamManager:
                 pass
             _contract = getattr(p, "contract", None)
             if _contract is not None:
+                from salary_cap_system import reset_contract_terms
+                reset_contract_terms(p)
                 _contract.salary = salary
                 _contract.signing_bonus = 0  # new deal: no stale bonus rides along
                 _contract.years_remaining = years
@@ -2724,11 +2747,9 @@ class AITeamManager:
                 if _cap_sys2 is not None:
                     _p2 = getattr(p, "primary_position", "")
                     _pn2 = _p2.value if hasattr(_p2, "value") else str(_p2)
-                    try:
-                        from game_classes import to_100_scale as _t100b
-                        _ovr100b = int(_t100b(p.overall_rating()))
-                    except Exception:
-                        _ovr100b = 75
+                    # As the league sees him, like every other signing.
+                    from scouting_profiles import belief_overall_fail_closed
+                    _ovr100b = int(round(belief_overall_fail_closed(p)))
                     _set_market = bool(_cap_sys2.register_signing(
                         getattr(p, "full_name", "Unknown"), salary,
                         _ovr100b, _pn2,
@@ -3163,9 +3184,13 @@ class AITeamManager:
                 except Exception:
                     pass
             if not _rl.ai_can_sign_spc(team):
+                # By mutual consent, which a player gives when his deal
+                # is nearly up; the club still carries what was left of it.
                 _farm = [p for p in (getattr(team, "ahl_roster", None)
                                      or [])
-                         if _counts_active(p)]
+                         if _counts_active(p) and getattr(
+                             getattr(p, "contract", None),
+                             "years_remaining", 0) == 1]
                 if _farm:
                     _worst = min(_farm, key=lambda p: (
                         float(p.overall_rating())
@@ -3173,6 +3198,13 @@ class AITeamManager:
                     team.remove_player(_worst)
                     _c = getattr(_worst, "contract", None)
                     if _c is not None:
+                        from salary_cap_system import (
+                            minor_league_cap_charge)
+                        _year = int(league.season_year)
+                        _owed = dict(team.buyout_cap_hits or {})
+                        _owed[_year] = (_owed.get(_year, 0)
+                                        + minor_league_cap_charge(_worst))
+                        team.buyout_cap_hits = _owed
                         _c.years_remaining = 0
                     _worst.team_name = "Free Agent"
                     if not _contains_identity(fa_pool, _worst):
@@ -3181,7 +3213,7 @@ class AITeamManager:
                     return 0
         except Exception:
             pass
-        strategy = self.team_strategies.get(team.team_name)
+        strategy = self._strategy_for(team)
         budget = None
         needs = ()
         if strategy is not None:
@@ -4528,7 +4560,7 @@ class AITeamManager:
         Young stars get max term up front -- the 2026 market pays for
         prime years early (Cooley 8x$80M at 21, Carlsson offered 8x$84M
         at 21, Gauthier 6x$13.5M) because waiting a year only raises the
-        ask as the cap climbs. Prompt-pack lane C: the star tier is the
+        ask as the cap climbs. The CBA's longest deal is now seven years. Prompt-pack lane C: the star tier is the
         perceiver's scout belief (exact for own players via
         belief_overall), never sealed truth for a free agent.
         """
@@ -4545,7 +4577,7 @@ class AITeamManager:
         except Exception:
             _star_tier = ovr100 >= 84  # RE-ANCHOR Elite floor
         if player.age <= 24 and _star_tier:
-            _term = random.randint(6, 8)  # Lock up the young star now
+            _term = random.randint(6, 7)  # Lock up the young star now
         elif player.age < 26:
             _term = random.randint(2, 5)  # Bridge or long-term for youth
         elif player.age < 30:
@@ -4577,7 +4609,8 @@ class AITeamManager:
             priority += 0.4
 
         # Overall rating bonus
-        priority += min(ovr / 170, 0.3)  # 51 OVR -> full 0.3
+        # From a depth player (66) to a star (84).
+        priority += 0.3 * max(0.0, min(1.0, (ovr - 66) / 18))
 
         # Age preference
         if strategy.prefer_youth and player.age < 26:
@@ -4650,9 +4683,9 @@ class AITeamManager:
         if strategy.priority == ManagementPriority.REBUILD:
             return player.age < 26  # Only extend young players
         elif strategy.priority == ManagementPriority.CONTEND:
-            return player.overall_rating() > 40  # Extend quality players
+            return player.overall_rating() >= 72  # regulars and up
 
-        return player.overall_rating() > 37  # Default threshold
+        return player.overall_rating() >= 69  # anyone who can hold a job
     
     def _create_veteran_trade_offer(self, veteran: Player, team: Team,
                                   strategy: TeamStrategy, current_date: date,

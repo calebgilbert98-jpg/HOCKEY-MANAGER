@@ -109,6 +109,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
+import threading
 from dataclasses import dataclass, field
 
 __all__ = [
@@ -874,6 +875,30 @@ def _safe_pair(value):
     if x is None or y is None:
         return None
     return (x, y)
+
+
+_SPOT_KEYS = ("puck", "receiver_pos", "passer_pos", "shooter_pos",
+              "puck_spot", "rebound_pos", "goalie_pos")
+
+
+def _mirror_ends(data):
+    """Turn an event round, in place.
+
+    The board always shows the home club attacking to the right. The engine
+    for watched games changes ends every period, as real clubs do, and says
+    so on each event."""
+    def turned(spot):
+        return None if spot is None else (200.0 - spot[0], 85.0 - spot[1])
+    for key in _SPOT_KEYS:
+        if key in data:
+            data[key] = turned(data[key])
+    if data.get("positions"):
+        data["positions"] = {pid: turned(spot)
+                             for pid, spot in data["positions"].items()}
+    for key, far in (("faceoff_x", 200.0), ("faceoff_y", 85.0)):
+        if data.get(key) is not None:
+            data[key] = far - data[key]
+    data["attack_dir_home"] = 1.0
 
 
 def _safe_period(value):
@@ -1706,25 +1731,39 @@ def assign_formation(players, slots, side="home", current=None):
         by_player = len(players) <= len(names)
         n_outer = len(players) if by_player else len(names)
         n_inner = len(names) if by_player else len(players)
-        INF=float("inf"); size=1<<n_inner
-        dp=[INF]*size; dp[0]=0.0; parents=[]
+        # Cheapest full assignment by dynamic programming over the set of
+        # slots already used.
+        full = 1 << n_inner
+        infinite = float("inf")
+        best = [infinite] * full
+        best[0] = 0.0
+        parents = []
         for i in range(n_outer):
-            ndp=[INF]*size; par=[None]*size
-            for mask,total in enumerate(dp):
-                if total==INF: continue
-                avail=(~mask)&(size-1)
-                while avail:
-                    bit=avail & -avail; j=bit.bit_length()-1; avail^=bit
-                    pi,ni=(i,j) if by_player else (j,i)
-                    key=mask|bit; cand=total+costs[pi][ni]
-                    if cand < ndp[key]-1e-9:
-                        ndp[key]=cand; par[key]=(mask,j)
-            dp=ndp; parents.append(par)
-        mask=min(range(size),key=lambda m:dp[m]); choices=[]
-        for i in range(n_outer-1,-1,-1):
-            prev,j=parents[i][mask]; pi,ni=(i,j) if by_player else (j,i)
-            choices.append((players[pi][0],names[ni])); mask=prev
-        return {pid:(name,slots[name]) for pid,name in reversed(choices)}
+            following = [infinite] * full
+            parent = [None] * full
+            for mask, total in enumerate(best):
+                if total == infinite:
+                    continue
+                free = ~mask & (full - 1)
+                while free:
+                    bit = free & -free
+                    free ^= bit
+                    j = bit.bit_length() - 1
+                    pi, ni = (i, j) if by_player else (j, i)
+                    cost = total + costs[pi][ni]
+                    if cost < following[mask | bit] - 1e-9:
+                        following[mask | bit] = cost
+                        parent[mask | bit] = (mask, j)
+            best = following
+            parents.append(parent)
+        mask = min(range(full), key=lambda m: best[m])
+        choices = []
+        for i in range(n_outer - 1, -1, -1):
+            previous, j = parents[i][mask]
+            pi, ni = (i, j) if by_player else (j, i)
+            choices.append((players[pi][0], names[ni]))
+            mask = previous
+        return {pid: (name, slots[name]) for pid, name in reversed(choices)}
     pairs = []
     for i, player in enumerate(players):
         for j, name in enumerate(names):
@@ -1968,19 +2007,11 @@ _TYPE_PRIORITY = {
 #     nothing is ever dropped (stats/box/text history stay complete).
 #
 # Rates are game-seconds per wall-second at speed multiplier 1.0.
-# Beta13 lane A clock-rate trade (qa_beta13_laneA sweep, seed-7 real
-# stream incl. watch slow-mo factor): beta12 base 4.0 modelled eff.
-# 4.74 game-s/wall-s full-game and achieved only 4.37 in tester
-# footage (88%, VM tick starvation) vs the old ~6 design -- still
-# read as slow motion.  Base 4.6 / dead 11 / min 1.6 models eff.
-# 5.30, full game 11.3 wall-min, commentary lag p50 0.79 / p95 3.11
-# game-s (beta12: 0.67/2.59) and gap p50 unchanged 0.35 wall-s:
-# dwell, not clock, sets readability, so the clock can run hotter
-# while dwell holds the words.  Base 5.2 (eff. 5.59) pushed lag p95
-# to 3.49 for +0.3 rate -- rejected.  Dwell lives on events only:
-# the clock never freezes, never rewinds, and its floor rose
-# 1.1 -> 1.6 so dense action slows without lying about time.
-PRESENT_BASE_RATE = 5.0  # beta15 Caleb beta14 too fast; EHM clock/action split, middle of 4.0/6.0
+# The base sits between two that testers turned down: 4.0 read as slow
+# motion, 6.0 ran ahead of the commentary. Dwell lives on events only, so
+# the clock can run fast while the words stay up long enough to read; it
+# never freezes or rewinds, and its floor keeps dense action readable.
+PRESENT_BASE_RATE = 5.0
 PRESENT_DEAD_RATE = 15.0    # fast-forward ceiling in commentary-free gaps
 PRESENT_MIN_RATE = 1.6      # floor while a visual/commentary queue drains
 # Legibility floors at the fastest user speed: dwell scales with
@@ -2327,8 +2358,10 @@ class VisualizerEngine:
         self._seen_keys = {}                # fingerprint -> _Recorded
         self._slot_cache = {}               # formation_slots memo
         self._assign_cache = {}
-        self._cp_lock = __import__('threading').RLock()
-        self._prebuild_thread=None; self._prebuild_stop=None
+        # Held by whoever reads or changes the checkpoints and the builder.
+        self._cp_lock = threading.RLock()
+        self._prebuild_thread = None
+        self._prebuild_stop = None
         self._checkpoints = {}              # int -> (t, state, next_idx)
         self.playhead = 0.0
         self.playing = False
@@ -2416,11 +2449,12 @@ class VisualizerEngine:
         self.roster[pid] = info
         if self._events and before != (info.side, info.role, info.name,
                                        info.number, info.archetype):
-            self._checkpoints.clear()
-            self._live_state = None
-            self._live_t = None
-            self._builder_state = None
-            self._builder_t = None
+            with self._cp_lock:
+                self._checkpoints.clear()
+                self._live_state = None
+                self._live_t = None
+                self._builder_state = None
+                self._builder_t = None
         return info
 
     def register_team(self, side, team):
@@ -2477,6 +2511,10 @@ class VisualizerEngine:
         Ordering is canonical -- (t, type priority, content
         fingerprint) -- so the same event set presents identically
         regardless of arrival order."""
+        with self._cp_lock:
+            return self._feed_locked(ev)
+
+    def _feed_locked(self, ev):
         if not isinstance(ev, dict) or len(self._events) >= MAX_EVENTS:
             return None
         try:
@@ -2487,6 +2525,8 @@ class VisualizerEngine:
                     data[skey] = self._normalize_value(skey, value)
         except Exception:
             return None
+        if _safe_float(data.get("attack_dir_home"), default=1.0) < 0:
+            _mirror_ends(data)
         etype = _safe_str(data.get("type"), limit=64)
         etype = etype.strip().lower() if etype else "unknown"
         if not etype.replace("_", "").isalnum():
@@ -2601,8 +2641,7 @@ class VisualizerEngine:
             return {(_safe_str(k, 200) or ""):
                     (_safe_str(v, 64) or "")
                     for k, v in list(value.items())[:16]}
-        if key in ("puck", "receiver_pos", "passer_pos", "shooter_pos",
-                   "puck_spot", "rebound_pos", "goalie_pos"):
+        if key in _SPOT_KEYS:
             return _safe_pair(value)
         if key == "period":
             return _safe_period(value)
@@ -2709,7 +2748,8 @@ class VisualizerEngine:
             if self.playhead >= self.duration:
                 self.playing = False
         frame = self.playback_frame()
-        (None if ((self._prebuild_thread and self._prebuild_thread.is_alive()) or not getattr(self,'_frame_headroom',True)) else self._build_checkpoints_budget(0.00015))
+        if not self._prebuilding():
+            self._build_checkpoints_budget(0.00015)
         return frame
 
     def playback_frame(self):
@@ -2730,20 +2770,27 @@ class VisualizerEngine:
 
     def seek_ready(self, t):
         """True when frame_at(t) is cheap (checkpoint within 10 game-s)."""
-        t=self._clamp_t(t); cp=int(t//self.CHECKPOINT_DT)
-        return cp==0 or cp in self._checkpoints or (cp-1) in self._checkpoints
+        cp = int(self._clamp_t(t) // self.CHECKPOINT_DT)
+        return (cp == 0 or cp in self._checkpoints
+                or cp - 1 in self._checkpoints)
+
     def seek_async(self, t):
         """Non-blocking seek: set playhead, kick prebuild, return ready.
         Caller shows progress + keeps last frame until seek_ready()."""
-        self.playhead=self._clamp_t(t)
-        if not self.seek_ready(self.playhead): self.start_checkpoint_prebuild()
+        self.playhead = self._clamp_t(t)
+        if not self.seek_ready(self.playhead):
+            self.start_checkpoint_prebuild()
         return self.seek_ready(self.playhead)
+
     def build_toward(self, t, budget_s=0.008):
         """Spend <=~budget_s building checkpoints toward t (UI slice)."""
-        if self.seek_ready(t): return True
+        if self.seek_ready(t):
+            return True
         if self._cp_lock.acquire(timeout=0.002):
-            try: self._build_checkpoints_budget(max(0.0005,budget_s))
-            finally: self._cp_lock.release()
+            try:
+                self._build_checkpoints_budget(max(0.0005, budget_s))
+            finally:
+                self._cp_lock.release()
         return self.seek_ready(t)
 
     def scrub_fraction(self, frac):
@@ -2852,26 +2899,49 @@ class VisualizerEngine:
             self._checkpoints[0] = (0.0, _State(), 0)
         return self._checkpoints[0]
 
+    def _prebuilding(self):
+        return self._prebuild_thread is not None \
+            and self._prebuild_thread.is_alive()
+
     def start_checkpoint_prebuild(self):
-        import threading
-        if self._prebuild_thread and self._prebuild_thread.is_alive(): return False
-        self._prebuild_stop=threading.Event(); stop=self._prebuild_stop
+        """Build the scrub checkpoints on a thread of their own. False when
+        one is already at work."""
+        if self._prebuilding():
+            return False
+        stop = self._prebuild_stop = threading.Event()
+
         def run():
             while not stop.is_set():
-                # Adaptive duty: fast while paused/seeking, light during
-                # playback so prebuild never causes frame spikes (GIL).
-                _playing=getattr(self,'playing',False)
+                # Quick while paused or seeking, light while playing, so
+                # it never costs the picture a frame.
+                playing = self.playing
                 with self._cp_lock:
-                    before=len(self._checkpoints); self._build_checkpoints_budget(0.001 if _playing else 0.004)
-                    done=len(self._checkpoints)>=int(self.duration//self.CHECKPOINT_DT)+1  # checkpoint 0 too
-                if done: return
-                stop.wait(0.009 if _playing else 0.002)
-        self._prebuild_thread=threading.Thread(target=run,daemon=True,name='pd-cp-prebuild'); self._prebuild_thread.start(); return True
+                    self._build_checkpoints_budget(
+                        0.001 if playing else 0.004)
+                    done = self.checkpoint_progress() >= 1.0
+                if done:
+                    return
+                stop.wait(0.009 if playing else 0.002)
+
+        self._prebuild_thread = threading.Thread(
+            target=run, daemon=True, name="pd-cp-prebuild")
+        self._prebuild_thread.start()
+        return True
+
     def stop_checkpoint_prebuild(self):
-        if self._prebuild_stop: self._prebuild_stop.set()
+        if self._prebuild_stop is not None:
+            self._prebuild_stop.set()
+
     def checkpoint_progress(self):
-        total=int(self.duration//self.CHECKPOINT_DT)+1; return min(1.0,len(self._checkpoints)/total)
+        # Checkpoint 0 counts too.
+        total = int(self.duration // self.CHECKPOINT_DT) + 1
+        return min(1.0, len(self._checkpoints) / total)
+
     def _state_at(self, t):
+        with self._cp_lock:
+            return self._state_at_locked(t)
+
+    def _state_at_locked(self, t):
         # Nearest checkpoint at or before t; build checkpoints on the way.
         self._checkpoint0()
         cp_idx = int(t // self.CHECKPOINT_DT)
@@ -3759,13 +3829,18 @@ class VisualizerEngine:
             1.6 if mouth else 2.0)
         self._cue(st, "shot", side=side, pid=shooter, dur=1.5)
 
-    def _release_pp_minor(self, st, scoring_side):
+    def _release_pp_minor(self, st, scoring_side, strength=None):
         """A power-play goal ends the earliest minor on the defending
         side (one per goal; majors and coincidental minors stay).
         A double minor loses its first two minutes instead."""
         def_side = "away" if scoring_side == "home" else "home"
-        if len(st.on_ice[scoring_side]) <= len(st.on_ice[def_side]):
-            return                      # not a power-play goal
+        if strength in ("pp", "ev", "sh", "en"):
+            power_play = strength == "pp"   # the game says so itself
+        else:
+            power_play = (len(st.on_ice[scoring_side])
+                          > len(st.on_ice[def_side]))
+        if not power_play:
+            return
         candidates = []
         for pid, exp in st.penalty_box.items():
             start, minutes, side = st.penalty_meta.get(
@@ -3915,7 +3990,8 @@ class VisualizerEngine:
             st.possession_side = side
             st.celebration_until = st.t + 4.0
             st.celebration_side = side
-            self._release_pp_minor(st, side)
+            self._release_pp_minor(
+                st, side, _safe_str(data.get("strength"), limit=8))
             for s in ("home", "away"):
                 if st.pulled[s]:
                     # Empty-net / delayed-extra-attacker goal: the
@@ -4219,18 +4295,13 @@ class VisualizerEngine:
         sk = self._ensure_skater(st, pid, side=side)
         if sk is not None:
             side = sk.side
-            # Duplicate penalty replay (Slice C7): the same minor
-            # re-emitted while he is already serving it does not
-            # extend the box or re-cue.  A genuinely longer penalty
-            # (major added) extends to the later expiry.
+            # A second penalty while he sits is served after the first.
+            # An event sent twice never gets here: feed() drops it.
             if pid in st.penalty_box and st.penalty_box[pid] > st.t:
                 _start, old_minutes, _side = st.penalty_meta.get(
                     pid, (st.t, minutes, side))
-                if minutes <= old_minutes + 1e-9:
-                    return
-                st.penalty_box[pid] = max(st.penalty_box[pid],
-                                          st.t + minutes * 60.0)
-                st.penalty_meta[pid] = (st.t, minutes, side)
+                st.penalty_box[pid] += minutes * 60.0
+                st.penalty_meta[pid] = (_start, old_minutes + minutes, side)
                 sk.state_until = st.penalty_box[pid]
                 self._cue(st, "penalty", side=side, pid=pid,
                           label="Penalty", dur=4.0)

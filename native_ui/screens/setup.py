@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
                   # (invisible to PyInstaller's static analysis).
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 
 from .base import BaseScreen, clear_layout
 
@@ -77,12 +77,16 @@ class _QtDatabaseGenerationProgress:
                 pass
         QApplication.processEvents()
         if ov is not None and getattr(ov, "cancelled", False):
-            raise RuntimeError("Database generation cancelled.")
+            raise CareerCancelled
 
 
 class _ProgressShimModule:
     """Fake module object exposing DatabaseGenerationProgress."""
     DatabaseGenerationProgress = _QtDatabaseGenerationProgress
+
+
+class CareerCancelled(Exception):
+    """The player pressed Cancel while a career was being built."""
 
 
 def _install_overlay(overlay):
@@ -435,9 +439,30 @@ class CareerProgressOverlay(QFrame):
         self.raise_()
         self._notify_topbar(True)
         self._timer.start(120)
+        QApplication.instance().installEventFilter(self)
         QApplication.processEvents()
 
+    #: What reaches the rest of the game while a career is being built:
+    #: nothing. Keys and clicks would act on half a league.
+    _INPUT = frozenset((
+        QEvent.Type.KeyPress, QEvent.Type.KeyRelease,
+        QEvent.Type.ShortcutOverride, QEvent.Type.Shortcut,
+        QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease,
+        QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel,
+        QEvent.Type.ContextMenu))
+
+    def eventFilter(self, obj, event):
+        if event.type() in self._INPUT:
+            if event.type() == QEvent.Type.Shortcut:
+                return True
+            if isinstance(obj, QWidget) and obj is not self \
+                    and not self.isAncestorOf(obj) \
+                    and obj.window() is not QApplication.activeModalWidget():
+                return True
+        return super().eventFilter(obj, event)
+
     def stop(self):
+        QApplication.instance().removeEventFilter(self)
         self._timer.stop()
         self.hide()
         self._notify_topbar(False)
@@ -572,6 +597,9 @@ class PillGroup(QWidget):
         """
         super().__init__(parent)
         self._multi = multi
+        # One choice: clicking the chosen one again must not clear it.
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(not multi)
         self._buttons = {}  # value -> QPushButton
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -590,23 +618,20 @@ class PillGroup(QWidget):
             if tip:
                 btn.setToolTip(tip)
             btn.setObjectName("chip-btn")
-            btn.toggled.connect(lambda checked, v=value: self._on_toggled(v, checked))
+            self._group.addButton(btn)
             lay.addWidget(btn)
             self._buttons[value] = btn
         lay.addStretch(1)
-
-    def _on_toggled(self, value, checked):
-        if checked and not self._multi:
-            for v, b in self._buttons.items():
-                if v != value and b.isChecked():
-                    b.setChecked(False)
 
     def set_selected(self, values):
         if isinstance(values, str):
             values = [values]
         values = set(values)
+        # An exclusive group only lets go of a button when told to.
+        self._group.setExclusive(False)
         for v, b in self._buttons.items():
             b.setChecked(v in values)
+        self._group.setExclusive(not self._multi)
 
     def selected(self):
         vals = [v for v, b in self._buttons.items() if b.isChecked()]
@@ -632,8 +657,6 @@ _DB_SIZES = [
 ]
 _START_DATES = ["August 1, 2026", "September 1, 2026",
                 "October 1, 2026", "November 1, 2026"]
-_SEASON_LENGTHS = ["Default (84 Games)", "Short Season (20 Games)",
-                   "Half Season (41 Games)", "Extended Season (100 Games)"]
 # Four pills = the engine's four real levels. "Realistic" used to sit
 # beside "Professional" while mapping to the identical Veteran level.
 _DIFFICULTIES = [
@@ -1705,6 +1728,8 @@ class SetupScreen(BaseScreen):
                 self._load_note("Delete cancelled.")
                 return
             os.remove(path)
+            if os.path.exists(path + ".meta.json"):
+                os.remove(path + ".meta.json")
             self._load_note(f"Deleted {name}.")
             self._refresh_save_list()
         except Exception as e:
@@ -1795,6 +1820,8 @@ class SetupScreen(BaseScreen):
         """Start a career in a validated, test-sim-gated universe pack."""
         import universe_packs as _up
         manifest = pack.get("manifest") or {}
+        saves = getattr(self.game, "save_manager", None)
+        held = saves._hold_world() if saves is not None else None
         try:
             self._progress.start(
                 title="Building your universe…", team_name=team_name,
@@ -1841,6 +1868,8 @@ class SetupScreen(BaseScreen):
                     "Save screen before you quit, or this career "
                     "won't be there next launch.")
         except Exception as e:
+            if held is not None:
+                saves._put_world_back(held)
             modal.warning(self, "Universe Packs", log_and_friendly(
                 e, "Couldn't start a career in this pack",
                 "setup/pack-career"))
@@ -2046,6 +2075,14 @@ class SetupScreen(BaseScreen):
             modal.warning(self, "New Career", "Please select a team.")
             return False
         settings = self._build_engine_settings(cfg)
+        # Building works on the live game, so the career that is open now
+        # goes back in place if this one is cancelled or fails.
+        saves = getattr(self.game, "save_manager", None)
+        held = saves._hold_world() if saves is not None else None
+
+        def _stop_if_cancelled():
+            if self._progress.cancelled:
+                raise CareerCancelled
 
         # Pass11 defect 3: no modal QProgressDialog here -- the
         # CareerProgressOverlay below is the single progress
@@ -2060,8 +2097,7 @@ class SetupScreen(BaseScreen):
                 f"database \u00b7 {', '.join(cfg.get('leagues') or [])}")
             QApplication.processEvents()
             self.game.apply_startup_settings(settings)
-            if getattr(self._progress, "cancelled", False):
-                return False
+            _stop_if_cancelled()
             # Wire the wizard's gameplay options into the engine.
             # apply_startup_settings only consumes database/fog/sim
             # detail/scoring; difficulty, trade difficulty, salary
@@ -2099,6 +2135,7 @@ class SetupScreen(BaseScreen):
             self._progress.set_progress(None, "Setting up your team",
                                         str(team))
             QApplication.processEvents()
+            _stop_if_cancelled()
             self.game.set_user_team(settings.get("user_team") or team)
             # stash the GM profile for MP display + career screens
             try:
@@ -2109,6 +2146,7 @@ class SetupScreen(BaseScreen):
             self._progress.set_progress(None, "Starting game",
                                         "Schedule, camp and media")
             QApplication.processEvents()
+            _stop_if_cancelled()
             self.game.setup_new_game()
             # Onboarding: dress the club immediately -- a new GM must
             # not land on four empty lines (blind-lane quit point).
@@ -2136,11 +2174,14 @@ class SetupScreen(BaseScreen):
                         "Simulating to start date",
                         f"day {done}/{total} ({cur})")
                     QApplication.processEvents()
+                    _stop_if_cancelled()
 
                 QApplication.processEvents()
                 self._ff_report = _ngs_ff.fast_forward_to_start_date(
                     self.game, cfg.get("start_date"),
                     progress=_ff_progress)
+            except CareerCancelled:
+                raise
             except Exception as e:
                 print(f"[setup] start-date fast-forward failed: {e}")
                 self._ff_report = {"reached": False,
@@ -2150,6 +2191,7 @@ class SetupScreen(BaseScreen):
             # Lane J persist: a career that was played but never
             # explicitly saved used to vanish ("No saves found" next
             # launch). Save the fresh career now, named and findable.
+            _stop_if_cancelled()
             try:
                 self._progress.set_progress(
                     None, "Saving your career",
@@ -2177,10 +2219,15 @@ class SetupScreen(BaseScreen):
                 self._progress.stop()
             except Exception:
                 pass
-            if getattr(self._progress, "cancelled", False):
+            if held is not None:
+                saves._put_world_back(held)
+            if isinstance(e, CareerCancelled):
                 modal.information(
                     self, "New Career",
-                    "Career creation cancelled. Nothing was saved.")
+                    "Career creation cancelled. Nothing was saved"
+                    + (", and your open career is as you left it."
+                       if getattr(self.game, "user_team", None) is not None
+                       else "."))
             else:
                 modal.warning(self, "New Career", log_and_friendly(
                     e, "Couldn't start your career",

@@ -47,6 +47,8 @@ class SaveReferencesMixin:
                 holder.__dict__[name] = value
         random.setstate(rng)
         _gmd.set_career_rules(rules)
+        if getattr(self.game_manager, "user_team", None) is None:
+            return True   # no career was open: nothing more to set again
         # The load also changed settings that live outside these objects
         # (ledger, scoring rate, pick clock). Loading the old world from
         # its own data sets them all again.

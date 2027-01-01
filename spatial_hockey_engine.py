@@ -661,7 +661,7 @@ class SpatialHockeySim:
               "elapsed":max(0.0,self._period_length-self.clock),
               "t":(self.period-1)*1200+max(0.0,self._period_length-self.clock),
               "home_score":self.home_score,"away_score":self.away_score,
-              "spatial":True}
+              "spatial":True,"attack_dir_home":self._dir("home")}
         ev.update(kw)
         if etype != "skate":
             # Item 8 event-grain commentary: table-driven category /
@@ -671,7 +671,6 @@ class SpatialHockeySim:
             # event stream order are untouched.
             ev.setdefault("home_team", self.home_name)
             ev.setdefault("away_team", self.away_name)
-            ev.setdefault("attack_dir_home", self._dir("home"))
             try:
                 import commentary_micro_events as _cme_sp
                 _cme_sp.enrich_event(ev)

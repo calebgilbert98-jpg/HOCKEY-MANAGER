@@ -351,7 +351,6 @@ class PlayerProfileScreen(BaseScreen):
         # league roster). Now refresh builds the visible tab only;
         # switching builds that tab fresh. Header always fills.
         self._dirty_tabs = set(self._tab_defs)
-        self._empty_data = None
         self._tabs.currentChanged.connect(self._on_tab_changed)
 
     # -- context ---------------------------------------------------------------
@@ -385,7 +384,6 @@ class PlayerProfileScreen(BaseScreen):
     def _on_tab_changed(self, idx):
         key = self._tab_defs[idx]
         if key in getattr(self, "_dirty_tabs", set()):
-            self._empty_data = None
             self._build_tab(key)
 
     def _build_tab(self, key):
@@ -394,14 +392,11 @@ class PlayerProfileScreen(BaseScreen):
         lay = QVBoxLayout(inner)
         if p is None:
             lay.setContentsMargins(8, 4, 8, 4)
-            from .base import empty_state_panels, empty_state_data
-            if getattr(self, "_empty_data", None) is None:
-                self._empty_data = empty_state_data(self.game)
+            from .base import empty_state_panels
             lay.addWidget(empty_state_panels(
                 self.game,
                 "Select a player from the roster, free agents or "
-                "scouting to view their profile. Club at a glance:",
-                _data=self._empty_data))
+                "scouting to view their profile. Club at a glance:"))
         else:
             lay.setContentsMargins(14, 6, 14, 6)
             lay.setSpacing(6)
@@ -427,7 +422,6 @@ class PlayerProfileScreen(BaseScreen):
     def refresh(self):
         p = self.player
         self._dirty_tabs = set(self._tab_defs)
-        self._empty_data = None
         if p is None:
             if hasattr(self, "_actions_row"):
                 clear_layout(self._actions_row)

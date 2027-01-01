@@ -13492,7 +13492,7 @@ class GameSim:
         )
         
         # Tactical system bonuses
-        tactical_bonus = self._get_tactical_system_bonus(situation)
+        tactical_bonus = self._get_tactical_system_bonus(team, situation)
         
         # Special situation coaching
         situational_bonus = 1.0
@@ -14739,8 +14739,8 @@ class GameSim:
             
             # Slight momentum adjustment toward neutral
             current_momentum_index = list(GameMomentum).index(self.momentum)
-            if current_momentum_index < 3:  # Favoring away
-                new_index = min(current_momentum_index + 1, 6)
+            if current_momentum_index > 3:  # Favoring away
+                new_index = current_momentum_index - 1
                 self.momentum = list(GameMomentum)[new_index]
 
 # =============================================================================

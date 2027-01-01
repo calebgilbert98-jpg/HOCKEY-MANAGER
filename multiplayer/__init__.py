@@ -20,9 +20,9 @@ Modules:
                   latest-only coalescing)
 
 Threading rule (hard): all socket I/O lives on daemon threads.
-tkinter UI updates are NEVER done from network threads -- push
+UI updates are NEVER done from network threads -- push
 events into a queue.Queue and let the main thread drain it via
-``after()`` polling.
+a polling timer.
 """
 
 __version__ = "0.1.0"

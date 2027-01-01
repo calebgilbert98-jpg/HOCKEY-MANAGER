@@ -37,6 +37,7 @@ Design rules:
 """
 
 from __future__ import annotations
+import copy
 import importlib  # R18 deferred Tk-module imports
 
 import math
@@ -91,6 +92,19 @@ def qualifying_offer_amount(prior_salary: int,
     else:
         amt = min(s, QO_TOP_AAV_MULT * a)
     return int(round(amt / 1000.0) * 1000)
+
+
+def _minimum() -> int:
+    """The least a new deal may pay this season."""
+    from salary_cap_system import league_minimum_salary
+    return league_minimum_salary()
+
+
+def qualifying_offer_for(player) -> int:
+    """The offer that keeps his rights: never under the league minimum,
+    which has moved past what old deals qualify at."""
+    prior = int(getattr(getattr(player, "contract", None), "salary", 0) or 0)
+    return max(_minimum(), qualifying_offer_amount(prior))
 
 
 # Offer-sheet compensation (2025 offseason bands, re-indexed yearly to
@@ -543,13 +557,11 @@ def _sign_player(team, player, aav: int, years: int,
             pass
     c = getattr(player, "contract", None)
     if c is not None:
+        from salary_cap_system import reset_contract_terms
+        reset_contract_terms(player)
         c.salary = int(aav)
         c.signing_bonus = 0  # new deal: no stale bonus rides along
         c.years_remaining = int(years)
-        # A fresh SPC kills any parked extension from the old deal.
-        c.pending_extension_salary = 0
-        c.pending_extension_years = 0
-        c.pending_extension_base_salary = 0
     try:
         player.contract_years = int(years)
     except Exception:
@@ -669,10 +681,8 @@ def _ai_qualify_decision(team, player, qo_amount: int) -> bool:
     anyone who is a plausible NHL contributor and non-tender fringe/
     replacement-level RFAs (who then become UFAs)."""
     ovr = _belief_ovr(player, team)
-    age = _age(player)
     core = _is_core_keep(player, team)
-    contributor = core or (age <= 24 and ovr >= 74) or ovr >= 77 or ovr >= 72
-    if not contributor:
+    if not core and ovr < 72:
         return False  # fringe: non-tender, he walks
     # Cap-conscious: stars are worth dipping into the reserve for;
     # everyone else must fit inside the plan (reserve + roster math).
@@ -863,7 +873,8 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
     # late June: offer sheets are judged on July 1 of the new league year.
     from datetime import date as _date
     try:
-        _july_year = int(getattr(league, "season_year", 2026) or 2026) + 1
+        # season_year has already rolled over to the new league year.
+        _july_year = int(league.season_year)
     except Exception:
         _july_year = 2027
     summary: Dict[str, Any] = {
@@ -907,9 +918,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
         for player in list(getattr(team, "roster", []) or []):
             if not is_rfa(player):
                 continue
-            prior = int(getattr(getattr(player, "contract", None),
-                                "salary", 0) or 0)
-            qo = qualifying_offer_amount(prior)
+            qo = qualifying_offer_for(player)
             if _ai_qualify_decision(team, player, qo):
                 try:
                     player.qo_extended = True
@@ -941,7 +950,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
         except Exception:
             pass
         budget = _spending_budget(team, core=_is_core_keep(player))
-        if budget < LEAGUE_MIN_SALARY:
+        if budget < qo:
             # Doesn't fit the plan: he holds out (stays unsigned) rather
             # than the club wrecking its cap structure.
             still_unsigned.append((team, player, qo))
@@ -1195,7 +1204,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
             continue  # holdout: offer-sheet / late-signing pool
         budget = _spending_budget(original_team,
                                     core=_is_core_keep(player))
-        if budget < LEAGUE_MIN_SALARY:
+        if budget < qo:
             continue  # still doesn't fit the plan: the holdout continues
         aav, years = _ai_rfa_deal(player, qo, r, league=league)
         _sign_player(original_team, player, min(aav, int(budget)), years, league=league, source='rfa:ai_rfa_signing')
@@ -1270,7 +1279,7 @@ def process_rfa_offseason(league, app=None, rng=None) -> Dict[str, Any]:
                     continue
                 prior = int(getattr(getattr(player, "contract", None),
                                     "salary", 0) or 0)
-                qo = qualifying_offer_amount(prior)
+                qo = qualifying_offer_for(player)
                 cards.append({
                     "player_id": getattr(player, "id", None),
                     "name": getattr(player, "full_name",
@@ -1923,6 +1932,10 @@ def execute_offer_sheet_trade(league, offering_team, original_team, player,
         # "available" for the dress-minimum gate (an unsigned RFA's rights
         # don't count as a roster player, which would incorrectly block
         # the trade).
+        before = {name: copy.copy(getattr(player, name, None)) for name in (
+            "contract", "contract_years", "qo_extended", "arbitration_filed",
+            "offer_sheet_pending", "elc_slides_used",
+            "elc_seasons_completed")}
         _sign_player(original_team, player, aav, years, _binding=True,
                      journal=False)
         done = _te.execute_trade(offering_team, original_team, package,
@@ -1930,13 +1943,9 @@ def execute_offer_sheet_trade(league, offering_team, original_team, player,
                                  league=league)
         if done is None or str(getattr(done, "summary", "")) \
                 .startswith("BLOCKED"):
-            # Trade failed: undo the signing (restore unsigned RFA state)
-            try:
-                c = getattr(player, "contract", None)
-                if c is not None:
-                    c.years_remaining = 0
-            except Exception:
-                pass
+            # Trade failed: he is the unsigned RFA he was.
+            for name, value in before.items():
+                setattr(player, name, value)
             return None
         # He signs with the offering club at the sheet terms (this also
         # clears the offer-sheet-pending flag).
@@ -2381,8 +2390,7 @@ def apply_qualifying_decision(app, league, team, player_id,
             except Exception:
                 pass
         return {"ok": True, "qualified": False, "story": story}
-    prior = int(getattr(getattr(player, "contract", None), "salary", 0) or 0)
-    qo = qualifying_offer_amount(prior)
+    qo = qualifying_offer_for(player)
     try:
         player.qo_extended = True
         player.qo_amount = qo
@@ -2729,7 +2737,6 @@ def _cap_room(team) -> float:
 # the roster at league minimum. Core keeps may dip into the reserve;
 # everything discretionary must preserve it.
 CAP_RESERVE_PCT = 0.015
-LEAGUE_MIN_SALARY = 775_000
 MIN_ROSTER_SIZE = 20
 
 
@@ -2761,7 +2768,7 @@ def _spending_budget(team, core: bool = False,
     except Exception:
         size = MIN_ROSTER_SIZE
     open_spots = max(0, MIN_ROSTER_SIZE - size)
-    need = open_spots * LEAGUE_MIN_SALARY
+    need = open_spots * _minimum()
     if not core:
         need += _reserve_amount(team)
     return _cap_room(team) - need
@@ -2859,11 +2866,14 @@ def _ai_backfill_roster(team, league, r, target: int = 21) -> None:
             break
         # ELC promotions are how real cap-strapped teams fill holes --
         # allowed to dip into the reserve, but never below roster math.
-        if _spending_budget(team, core=True, incoming=True) < 825_000:
+        pay = _minimum()
+        if _spending_budget(team, core=True, incoming=True) < pay:
             break
         c = getattr(p, "contract", None)
         if c is None or int(getattr(c, "years_remaining", 0) or 0) <= 0:
-            _sign_player(team, p, 825_000, 2, league=league, source='rfa:backfill')
+            if not _sign_player(team, p, pay, 2, league=league,
+                                source='rfa:backfill'):
+                continue
         try:
             if _rl is not None:
                 _rl.remove_player_identity(

@@ -22,7 +22,7 @@ about them, and keep a backup of your save (SAVE_COMPATIBILITY.md).
    **Source zip instead:** it is a source build — there is
    no `.exe` or installer inside it. Install
    Python 3.11+ (tick "Add python.exe to PATH"), then double-click
-   `Puck Dynasty.bat`; first run installs `requirements.txt`
+   `Puck Dynasty.bat`; first run installs `requirements-lock.txt`
    (PySide6, Pillow, Flask, customtkinter). Details:
    `QUICKSTART.md`.
 2. **New Career** → pick your team → set the scoring-rate slider

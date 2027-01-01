@@ -10,7 +10,7 @@ Threading model
 ---------------
 * One daemon accept thread, one daemon thread per peer, one daemon
   heartbeat monitor thread.
-* ALL game-state mutation happens on the caller's (tkinter main) thread:
+* ALL game-state mutation happens on the caller's (UI) thread:
   incoming ACTIONs are placed on ``events`` and only applied when the
   UI calls :meth:`resolve_action`. Network threads never touch game
   objects.
@@ -30,7 +30,7 @@ Typical wiring (done by the game, not here)::
             protocol=pickle.HIGHEST_PROTOCOL)),
         str(gui.current_date), "manual"))
     host.start()
-    # in the tkinter event loop:
+    # in the UI event loop:
     root.after(250, poll_host_events)
 
 Snapshot trust: whatever the provider returns, clients are sent a
@@ -523,7 +523,8 @@ class MultiplayerHost:
 
         Call right after host start: teams whose saves carry an mp_gm_token
         are reserved for that GM. A returning GM auto-reclaims on HELLO;
-        anyone else is refused the reserved club.
+        someone else who claims the club gets it with a notice to the
+        table (the friends agree who runs what; _on_claim_team).
         """
         try:
             with self._rejoin_lock:
@@ -734,7 +735,7 @@ class MultiplayerHost:
                     for p in self._peers.values() if p.handshake_done]
 
     def poll_events(self) -> List[Tuple[str, Dict]]:
-        """Drain queued events. Call from the tkinter main thread via after()."""
+        """Drain queued events. Call from the UI thread (a Qt timer does)."""
         out = []
         try:
             while True:

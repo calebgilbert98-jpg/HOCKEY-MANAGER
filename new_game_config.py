@@ -294,11 +294,9 @@ def fast_forward_to_start_date(game, start_date, progress=None):
                 stuck = 0
                 report["days_simmed"] += 1
                 if progress is not None:
-                    try:
-                        progress(report["days_simmed"], total,
-                                 game.current_date)
-                    except Exception:
-                        pass
+                    # May raise: that is how the wizard's Cancel stops it.
+                    progress(report["days_simmed"], total,
+                             game.current_date)
     finally:
         game._headless_sim = prev_headless
         game._wizard_caretaker = False
