@@ -240,14 +240,18 @@ An old test failing in lane B's files belongs to lane B.
      that collides with `claude/b-development`.
   7. PD-76, PR #59: `claude/c-ticket-pricing` (`club_finances.py` `set_pricing` only, tests): pressing Apply
      Pricing again at the same cheap price adds fan sentiment every time (farm to 100).
-  8. PR #60: `claude/c-mp-client-lines` (`native_ui/screens/lines.py` `_save` only,
+  8. PD-77, PR #60: `claude/c-mp-client-lines` (`native_ui/screens/lines.py` `_save` only,
      `game_manager_mp.py` `_mp_set_lines`, tests): a client's saved lines only change its
      own copy and vanish on the next sync; and the host's `set_lines` dresses AHL players,
      unsigned prospects and injured players.
-  9. PR #61: `claude/c-mp-client-actions` (`native_ui/screens/finances.py` buyout,
+  9. PD-78, PR #61: `claude/c-mp-client-actions` (`native_ui/screens/finances.py` buyout,
      `native_ui/screens/captains.py`, tests): a client's buyout and captaincy change ran on
      its own copy only. `coach_checkin.py` is released: per-beat trust is applied on the
      client, so routing needs the host to replay beats; still open for whoever takes it.
+  10. `claude/c-mp-pairing` (`multiplayer/protocol.py` `welcome`, `multiplayer/net_host.py`
+      `_on_hello` and WELCOME send only (not `get_lobby`), `multiplayer/net_client.py`, tests):
+      a captured HELLO can be replayed to join; two clients with the same name both adopt
+      the first one's club.
   Left for their owners: `ahl_league.prune_long_run` releases and trims a human club's
   prospects (save-size work, lane C); `expansion_live.build_protection_lists` auto-protects
   human clubs (needs a protection screen, a call for Caleb or Chris); `ir_system.py:683`
