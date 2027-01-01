@@ -1,6 +1,6 @@
 ; Puck Dynasty Installer Script for NSIS
 !define APP_NAME "Puck Dynasty"
-!define APP_VERSION "0.26.108"
+!define APP_VERSION "0.26.109"
 !define APP_PUBLISHER "Hockey Manager Studios"
 ; No public URL for beta builds -- do not publish.
 !define APP_DESCRIPTION "Professional Hockey Management Simulation"

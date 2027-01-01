@@ -292,10 +292,12 @@ def test_customize_toggle_hides_and_restores_panel():
     assert not hub.panel_prosp.isHidden()
 
 
-def test_hub_fits_one_screen_1600x1000_no_scroll():
+def test_default_hub_fits_one_screen_and_extra_widgets_scroll():
+    """Caleb, 2026-12-31: no scrolling by default; players who add
+    many widgets get a hub that scrolls to hold them."""
     from PySide6.QtWidgets import (QFrame, QScrollArea,
                                    QVBoxLayout, QWidget)
-    from native_ui.main_window import TopBar
+    from native_ui.main_window import HUB_WIDGET_GROUPS, TopBar
     from native_ui.theme import THEME_QSS
     game = _game()
     # Realistic dressed lineup (18+) so no set-your-lines task row.
@@ -329,11 +331,32 @@ def test_hub_fits_one_screen_1600x1000_no_scroll():
     _app().processEvents()
     hub.refresh(game)
     _app().processEvents()
+    hub._save_widget_prefs = lambda: None  # leave real settings alone
+
+    def settle(w, h):
+        host.resize(w, h)
+        for _ in range(3):
+            _app().processEvents()
+        return scroll.verticalScrollBar().maximum()
     try:
-        assert scroll.verticalScrollBar().maximum() == 0, (
-            hub.height(), scroll.viewport().height())
+        hub._hub_reset_layout()
+        over = {size: settle(*size) for size in (
+            (1280, 720), (1366, 768), (1600, 1000), (1920, 1080))}
+        assert not any(over.values()), (over, hub.minimumHeight())
         assert scroll.horizontalScrollBar().maximum() == 0
         assert main.topbar.inbox_btn.text() == "INBOX 2"
         assert hub.inbox_badge.text() == "2"
+        # Everything on: it scrolls, and no panel is squeezed.
+        hub._hub_visible = {g: {k for k, _l in d}
+                            for g, d in HUB_WIDGET_GROUPS.items()}
+        hub._apply_widget_prefs()
+        assert settle(1600, 1000) > 0
+        for key, _label, attr in hub._PANEL_DEFS:
+            panel = getattr(hub, attr)
+            if panel.isVisible():
+                assert panel.height() >= panel.minimumSizeHint().height(), key
+        # Back to the default: one screen again, no leftover scroll.
+        hub._hub_reset_layout()
+        assert settle(1600, 1000) == 0
     finally:
         host.hide()
