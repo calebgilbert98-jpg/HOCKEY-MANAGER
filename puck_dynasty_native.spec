@@ -158,6 +158,7 @@ _ENGINE_ALLOWLIST = [
     "multiplayer",
     "multiplayer.acting_host",
     "multiplayer.async_bridge",
+    "multiplayer.fantasy_room",
     "multiplayer.fog_redact",
     "multiplayer.host_contracts",
     "multiplayer.host_drafts",

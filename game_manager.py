@@ -12817,6 +12817,9 @@ NHL League Office""",
             self._mp_toast(f"Accepted: {payload.get('action', '')} "
                             f"({payload.get('result', '')})")
         elif kind == "action_rejected":
+            if payload.get("action") == "fantasy_draft_pick":
+                from multiplayer import fantasy_room
+                fantasy_room.on_rejected(self)
             self._mp_toast(f"Rejected: {payload.get('action', '')} -- "
                             f"{payload.get('reason', '')}")
         elif kind == "checkpoint":

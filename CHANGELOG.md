@@ -4,6 +4,8 @@ All notable changes to Puck Dynasty are documented here. Dates are in
 America/Halifax time.
 
 ## [Unreleased]
+- Multiplayer: friends pick for their own clubs in the fantasy draft, in the full draft room on their own computer. They get a clock (the room's timer, or 60 seconds) and their own private queue. When time runs out the top of their queue goes, then the Assistant GM's choice. The host still enters the pick of a friend who is offline, and can't undo a friend's pick.
+- Multiplayer: starting a league with a fantasy draft now sends friends into the game first. They used to stay in the lobby without the league until the draft was over.
 
 ## [0.26.115] - 2027-01-01
 - Player faces are cropped to the head: the shipped pictures carried NHL, EA Sports and maker's logos. They take 0.8 MB instead of 8.5.

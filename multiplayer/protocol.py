@@ -727,12 +727,13 @@ def fantasy_draft_clock_msg(clock_id: str, team_id: str, overall: int,
                             round_num: int,
                             available_ids: List[str],
                             shortlist: List[Dict[str, Any]],
-                            board: List[Dict[str, Any]] = None
+                            board: List[Dict[str, Any]] = None,
+                            seconds: int = 60, epoch: int = 0
                             ) -> Dict[str, Any]:
     return {"type": FANTASY_DRAFT_CLOCK, "clock_id": clock_id,
             "team_id": team_id, "overall": overall, "round_num": round_num,
             "available_ids": available_ids, "shortlist": shortlist,
-            "board": board or []}
+            "board": board or [], "seconds": seconds, "epoch": epoch}
 
 
 def async_envelope_msg(msg_type: str, envelope: bytes) -> Dict[str, Any]:

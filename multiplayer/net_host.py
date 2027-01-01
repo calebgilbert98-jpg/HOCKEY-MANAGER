@@ -1255,11 +1255,13 @@ class MultiplayerHost:
 
     def broadcast_draft_update(self, draft: str, overall: int,
                                round_num: int, team_id: str,
-                               player_name: str) -> None:
+                               player_name: str, player_id: str = "",
+                               epoch: int = 0) -> None:
         """Lightweight pick notice so spectators see draft progress."""
         self._broadcast(P.DRAFT_UPDATE, {
             "draft": draft, "overall": overall, "round_num": round_num,
-            "team_id": team_id, "player_name": player_name})
+            "team_id": team_id, "player_name": player_name,
+            "player_id": player_id, "epoch": epoch})
 
     def broadcast_spectator_events(self, game_id: str, events,
                                    meta: Optional[Dict] = None) -> int:
@@ -1483,7 +1485,8 @@ class MultiplayerHost:
                                  team_id: str, overall: int, round_num: int,
                                  available_ids: list,
                                  shortlist: list,
-                                 board: list = None) -> bool:
+                                 board: list = None, seconds: int = 60,
+                                 epoch: int = 0) -> bool:
         """Put a client's team on the fantasy-draft clock for one pick."""
         peer = self._find_peer(session_id)
         if peer is None:
@@ -1491,7 +1494,8 @@ class MultiplayerHost:
         return self._send(peer, P.FANTASY_DRAFT_CLOCK,
                            P.fantasy_draft_clock_msg(
                                clock_id, team_id, overall, round_num,
-                               available_ids, shortlist, board))
+                               available_ids, shortlist, board,
+                               seconds, epoch))
 
     def resolve_action(self, client_id: str, msg_seq: int, ok: bool,
                        detail: str = "", broadcast: bool = True) -> None:

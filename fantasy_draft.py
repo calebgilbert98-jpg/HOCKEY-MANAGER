@@ -1742,6 +1742,7 @@ class FantasyDraftManager:
             'room_timer_seconds': int(getattr(self, 'room_timer_seconds', 0) or 0),
             'gm_difficulty': str(getattr(self, 'gm_difficulty', 'Normal') or 'Normal'),
             'undo_count': int(getattr(self, 'undo_count', 0) or 0),
+            'room_epoch': int(getattr(self, 'room_epoch', 0) or 0),
             'pick_swaps': int(getattr(self, 'pick_swaps', 0) or 0),
             'undo_replay': {str(k): v for k, v in
                             (getattr(self, '_undo_replay', None)
@@ -1868,6 +1869,7 @@ class FantasyDraftManager:
         mgr.room_timer_seconds = int(state.get('room_timer_seconds', 0) or 0)
         mgr.gm_difficulty = str(state.get('gm_difficulty', 'Normal') or 'Normal')
         mgr.undo_count = int(state.get('undo_count', 0) or 0)
+        mgr.room_epoch = int(state.get('room_epoch', 0) or 0)
         mgr.pick_swaps = int(state.get('pick_swaps', 0) or 0)
         mgr._undo_replay = {}
         for _k, _v in (state.get('undo_replay') or {}).items():

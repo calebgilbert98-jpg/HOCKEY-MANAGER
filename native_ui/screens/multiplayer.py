@@ -815,32 +815,29 @@ class MultiplayerScreen(BaseScreen):
             if pending_draft:
                 reply = modal.question(
                     self, "Fantasy Draft",
-                    "A fantasy draft is pending. Start it now? It runs on "
-                    "this computer: when a friend's club is up, the draft "
-                    "waits for you to enter the player they ask for.",
+                    "A fantasy draft is pending. Open it now? You run the "
+                    "draft from this computer. Friends who are connected "
+                    "pick for their own clubs on theirs, with a clock.",
                     QMessageBox.Yes | QMessageBox.No)
-                if reply == QMessageBox.Yes:
-                    self._start_mp_fantasy_draft()
-                    return
+                pending_draft = reply == QMessageBox.Yes
+            # First of all, so friends have the league to draft in.
             self._host.start_game()
             self._status.setText("Game started!")
             self._start_btn.setVisible(False)
             self._log_msg("Game started")
+            if pending_draft:
+                self._start_mp_fantasy_draft()
         except Exception as e:
             modal.warning(self, "Start", f"Failed to start: {e}")
 
     def _start_mp_fantasy_draft(self):
         try:
-            game = self._game()
-            gm = getattr(game, "game_manager", None) or game
-            if gm is not None and hasattr(gm, "start_interactive_fantasy_draft"):
-                gm.start_interactive_fantasy_draft()
             try:
                 self.main_window.show_screen("fantasy_draft")
             except Exception:
                 pass
-            self._status.setText("Fantasy draft starting...")
-            self._log_msg("Fantasy draft started")
+            self._status.setText("Game started, fantasy draft open")
+            self._log_msg("Fantasy draft opened")
         except Exception as e:
             modal.warning(self, "Draft", f"Failed to start draft: {e}")
 
