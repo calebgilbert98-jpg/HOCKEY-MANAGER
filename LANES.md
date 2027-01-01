@@ -305,7 +305,7 @@ An old test failing in lane B's files belongs to lane B.
       then"):** the Standings Playoff Picture, Wild Card Race and "Playoff Teams" filter follow
       the bracket's rule (division top 3 plus 2 wild cards per conference), not top-N by
       conference.
-  21. PR #76 (stacked on #71): `claude/c-practice-daily` (`enhanced_practice_system.py` scheduled runs, a daily-tick
+  21. PD-90, PR #76 (stacked on #71; **Caleb's ruling 2027-01-01 03:39 UTC, "Yes, do that": practice recovery 5 a day so moderate at 3 a week runs in full, intense still wears players down**): `claude/c-practice-daily` (`enhanced_practice_system.py` scheduled runs, a daily-tick
       hook outside `game_manager.py` if one exists, tests). **Caleb's ruling, 2027-01-01 03:12
       UTC ("Do it then"):** scheduled practices run each day. Includes a full-season test that
       daily practice doesn't wear teams down.
