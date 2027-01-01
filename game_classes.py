@@ -3057,9 +3057,18 @@ def _release_expired_staff(league, pool, team, tname, staff,
 
 
 def _is_user_team(league, team) -> bool:
-    """True when this team is the human player's club."""
+    """True when a person runs this club: the local user's or a
+    multiplayer client's. tick_staff_contracts holds their expiring
+    staff for the renewal message; only AI clubs auto-renew or release.
+    (It checked the local user only, so a client's staff were decided by
+    the AI and the routed staff_renew action had nothing to apply.)"""
     try:
         if team is getattr(league, "user_team", None):
+            return True
+    except Exception:
+        pass
+    try:
+        if is_human_managed(team):
             return True
     except Exception:
         pass
