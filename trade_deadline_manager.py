@@ -81,8 +81,7 @@ class TradeDeadlineManager:
     # used to be a plain flag on a process-wide singleton, so after one
     # save passed its deadline, loading another save (or starting a new
     # career) in the same session kept the AI trade market shut.
-    @property
-    def deadline_passed(self):
+    def _get_deadline_passed(self):
         key = getattr(self, "_passed_key", None)
         if key is None:
             return False
@@ -91,9 +90,10 @@ class TradeDeadlineManager:
             return False
         return True
 
-    @deadline_passed.setter
-    def deadline_passed(self, value):
+    def _set_deadline_passed(self, value):
         self._passed_key = self._deadline_key() if value else None
+
+    deadline_passed = property(_get_deadline_passed, _set_deadline_passed)
 
     def _deadline_key(self):
         try:
