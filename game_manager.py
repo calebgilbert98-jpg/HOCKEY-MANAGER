@@ -14339,9 +14339,10 @@ NHL League Office""",
         self._notify_event_day(today, year, league)
 
     def _notify_event_day(self, today, year, league) -> None:
-        """Mail the user on draft day, deadline day and when free agency
-        opens, plus the April expiring-contract reminder. Each goes out
-        once a year; the sent list is saved with the league."""
+        """Mail every human club (the user and any multiplayer clients) on
+        draft day, deadline day and when free agency opens, plus the April
+        expiring-contract reminder. Each goes out once a year; the sent
+        list is saved with the league."""
         from event_day_hubs import EVENT_MAIL, is_draft_day
         _md = (today.month, today.day)
         due = []
@@ -14355,27 +14356,43 @@ NHL League Office""",
         if (4, 1) <= _md <= (6, 14):
             due.append("ufa_reminder")
         sent = [tuple(p) for p in (league.event_day_prompted or [])]
+        # Every human club gets the mail, multiplayer clients included.
+        # The reminder is per club (its own players, sent once it has
+        # any); the host's key stays ("ufa_reminder", year) for old saves.
+        from game_manager_mp import other_human_clubs
+        from game_classes import EmailMessage
+        clubs = [self.user_team] + other_human_clubs(league, self.user_team)
         for event in due:
-            if (event, year) in sent:
+            if event != "ufa_reminder" and (event, year) in sent:
                 continue
-            if event == "ufa_reminder":
-                from rfa_system import pending_ufa_reminder
-                mail = pending_ufa_reminder(self.user_team)
-                if mail is None:
-                    continue
-                mail += ("contracts", "Open Contracts")
-            else:
-                mail = EVENT_MAIL[event]
-            from game_classes import EmailMessage
-            subject, body, screen, button = mail
-            self.send_email_to_user(EmailMessage(
-                sender="League Office", sender_type="League",
-                subject=subject, content=body, date_sent=today,
-                category="Contracts" if event == "ufa_reminder"
-                else "League",
-                is_important=True, action_type="open_screen",
-                action_data={"screen": screen, "label": button}))
-            sent.append((event, year))
+            for club in clubs:
+                key = event
+                if event == "ufa_reminder":
+                    if club is not self.user_team:
+                        key += ":" + str(getattr(club, "team_name", ""))
+                    if (key, year) in sent:
+                        continue
+                    from rfa_system import pending_ufa_reminder
+                    mail = pending_ufa_reminder(club)
+                    if mail is None:
+                        continue
+                    mail += ("contracts", "Open Contracts")
+                else:
+                    mail = EVENT_MAIL[event]
+                subject, body, screen, button = mail
+                msg = EmailMessage(
+                    sender="League Office", sender_type="League",
+                    subject=subject, content=body, date_sent=today,
+                    category="Contracts" if event == "ufa_reminder"
+                    else "League",
+                    is_important=True, action_type="open_screen",
+                    action_data={"screen": screen, "label": button})
+                if club is self.user_team:
+                    self.send_email_to_user(msg)
+                else:
+                    self.send_email_to_team(club, msg)
+                if (key, year) not in sent:
+                    sent.append((key, year))
         league.event_day_prompted = [list(p) for p in sent]
 
     def _league_sim_detail(self, league_key):
