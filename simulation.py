@@ -4436,6 +4436,11 @@ class GameSim:
         # where a speed gap shows most.
         return random.random() < self.BREAKAWAY_SHARE * edge ** 6
 
+    def composite_familiarity(self, player):
+        """How well he plays the slot he dressed in tonight."""
+        team = self._get_player_team(player)
+        return self._familiarity_factor(player, team) if team else 1.0
+
     def _composite_strength(self, team, other):
         if self._is_team_on_power_play(team):
             men_down = (len(self._manpower_penalties(other))

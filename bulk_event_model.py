@@ -650,6 +650,9 @@ def simulate_bulk_game(home_team, away_team, home_expectation,
     marks = {}  # side that just won a draw, a turnover or a rebound
     scenario_counts = {}    # scenario -> shots it decided
     _ctx = _ce.EventContext(home_team, away_team, rivalries, is_playoff)
+    for s in sides:
+        for p in s.skaters + ([s.goalie] if s.goalie else []):
+            _ctx.slot_factor[p.id] = s.factor(p)
 
     def _circumstance(t, ot=False):
         _ctx.home_score, _ctx.away_score = sides[0].goals, sides[1].goals
