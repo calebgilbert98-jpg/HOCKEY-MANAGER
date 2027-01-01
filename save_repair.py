@@ -558,7 +558,9 @@ def _repair_team(r: _Repairer, team: Any, league: Any) -> Dict[str, int]:
             r.warn("over_spc_limit", team_name,
                    f"{counts['spc']} standard contracts (limit "
                    f"{SPC_LIMIT}; advisory, nobody released by repair)")
-        if counts["active"] > ACTIVE_ROSTER_MAX:
+        from roster_limits import camp_rosters_open
+        if counts["active"] > ACTIVE_ROSTER_MAX and not camp_rosters_open(
+                getattr(league, "current_date", None)):
             r.warn("over_active_roster", team_name,
                    f"{counts['active']} active contracts (max "
                    f"{ACTIVE_ROSTER_MAX}; demotion is a GM decision)")

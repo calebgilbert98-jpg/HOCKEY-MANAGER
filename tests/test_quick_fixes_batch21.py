@@ -260,3 +260,21 @@ def test_names_match_as_whole_words():
     from native_ui.widgets.name_actions import _own_words
     assert _own_words("Al Roe", "C · Al Roe (BOS)")
     assert not _own_words("Al Roe", "Cal Roeder")
+
+
+def test_camp_rosters_load_without_a_warning():
+    import save_repair as sr
+    got = []
+    r = NS(fix=lambda *a, **k: None, remove_from=lambda *a, **k: None,
+           warn=lambda code, *a: got.append(code))
+    team = NS(team_name="A", league_name="National Hockey League",
+              roster=[], ahl_roster=[], prospects=[])
+    keep = sr.contract_counts
+    sr.contract_counts = lambda t: {"spc": 40, "active": 28}
+    try:
+        sr._repair_team(r, team, NS(current_date=date(2026, 9, 10)))
+        assert "over_active_roster" not in got
+        sr._repair_team(r, team, NS(current_date=date(2026, 11, 10)))
+        assert "over_active_roster" in got
+    finally:
+        sr.contract_counts = keep

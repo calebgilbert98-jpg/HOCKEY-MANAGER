@@ -4432,7 +4432,7 @@ NHL League Office""",
             import league_digest as _ld
             _ld.deliver_digest(self)
         except Exception:
-            _log.debug("suppressed exception", exc_info=True)
+            _log.warning("the day's round-up failed", exc_info=True)
         try:
             from invariant_checker import check_league as _chk
             _m = getattr(getattr(self, 'current_date', None), 'month', 10)

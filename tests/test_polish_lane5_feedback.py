@@ -114,7 +114,8 @@ def test_crash_dialog_buttons_and_copy(tmp_path, monkeypatch):
         path, open_folder_fn=lambda d: opened.append(d) or True)
     assert set(btns) == {"export", "open", "copy", "close"}
     assert "nothing is sent" in box.text()
-    assert "not changed by this crash" in box.text()
+    # A crash can happen in the middle of a save: say what to do then.
+    assert "may not open" in box.text() and "autosave" in box.text()
     btns["copy"].click()
     from PySide6.QtWidgets import QApplication
     assert QApplication.clipboard().text() == path

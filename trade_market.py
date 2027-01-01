@@ -2751,8 +2751,7 @@ def _resolve_trade_requests(app, league, market, today, ramp):
     """Daily check on open trade_request listings. Never raises."""
     try:
         import trade_storylines as tsl
-        rng = random.Random(f"trade-requests|"
-                            f"{getattr(league, 'career_id', '')}|{today}")
+        rng = random    # the career's own stream: seeded, and saved
         deadline_gone = _deadline_passed(app, league, today)
         for listing in _active_listings(market):
             try:
