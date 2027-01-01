@@ -80,7 +80,7 @@ def test_pp_volume_lever_calibrated():
 
 
 def test_anchor_compensates_ev_not_pp():
-    assert sb.GAMESIM_LEVEL_ANCHOR == 1.04
+    assert sb.GAMESIM_LEVEL_ANCHOR == 1.00
     # Shared PP quality knobs unchanged: AdvGS (sqrt contest) and
     # bulk composition must not move with this lane.
     assert sb.PP_CONTEST_MULT == 0.26

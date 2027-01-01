@@ -309,9 +309,11 @@ SCORING_TARGET_GPG = 3.02
 # and, once form stopped sitting at its floor (mesh_system._expected_points):
 #   gate .309 anchor .98   300 games  GPG 2.82  SOG 28.7  SV .902  PP 21%
 #   gate .309 anchor 1.04  140 games  GPG 3.01  SOG 28.3  SV .894  PP 22%
+# Three whole seasons at 1.04 (qa_season_soak.py, seeds 31 to 33, 3,900
+# games) ran 3.08, 3.13 and 3.20, so 1.04 -> 1.00.
 # Measure with careers, never with copies of clubs played over and over.
 # Before that: 2026-12-30 hot-conversion confirm+tune: candE (BG 1.12/PP gate 0.613/OZ 0.279/anchor 0.97) season-form pooled 1536g (seeds 101/202+303/404 x384) GPG 3.128/SOG 30.2/PPO 2.88/PP 22.6%/PPG 0.650/SV .8998/OT 22.6 -- hot vs bulk 2.977/21.7/.902, NHL target 3.02; fresh seeds alone 3.184 (matches 3yr soak 3.16-3.27, so soak heat was this path). PP conv/SOG 12.4% ~NHL, heat is broad conversion -> anchor lever, PP gate untouched. Paired pooled: 0.945 -> 3.053/21.9/.9028 (still hot), 0.93 -> GPG 2.993/SOG 30.1/PPO 2.91/PP 22.0/PPG 0.639/SV .9044/OT 24.0 (OT rises as scoring falls, residual). Prior: 0.85->0.925 PP/SOG lane; 2026-12-29 0.97->3.78 at old PP volume. GameSim-only consumer, bulk/spatial/AdvGS untouched
-GAMESIM_LEVEL_ANCHOR = 1.04
+GAMESIM_LEVEL_ANCHOR = 1.00
 # 1.06 -> 1.10 (2026-12-24 OT-parity recal, see quick_sim knobs)
 ADVGS_LEVEL_ANCHOR = 1.29  # 2026-12-29 sweep n=128/cell: 1.06->2.38, 1.20->2.63, 1.35->3.24 GPG
 
