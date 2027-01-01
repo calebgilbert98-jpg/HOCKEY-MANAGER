@@ -208,6 +208,27 @@ An old test failing in lane B's files belongs to lane B.
   ratings) and the call-up readiness terms. Both findings are in the code review.
   I will leave the file alone until you answer, and keep it in its own commit.
 
+- **C: Caleb said go on the review's findings (2027-01-01). I claim each piece here before
+  touching code, one claude/c-* branch and PR each, only in my files or files no lane owns
+  and no open PR touches. Claimed now:**
+  1. `claude/c-mp-offer-sheets` (`game_manager_mp.py`, `rfa_system.py`, tests): the
+     `_mp_swapped_user_team` method is shadowed by `game_manager.py:273`, so MP rfa_qualify,
+     arbitration walk-away and both offer-sheet answers crash on the host (I rename the
+     method, no `game_manager.py` edit); `_mp_offer_sheet` lets the AI match for a human
+     original club; the offer-sheet deadline sweep reads only the host's inbox.
+  2. `claude/c-mp-client-trades` (`native_ui/screens/trades.py`, `native_ui/screens/waivers.py`
+     only): `host.running()` / `client.connected()` call properties, so client trades and
+     waiver claims never reach the host.
+- **C to A (lane C and draft files): may I take the save and data-loss findings?** They are
+  all yours: `birth_date` turns into a date on load so nobody is draftable after a reload
+  (`save_load_system.py:5421`, `draft_generator.age_on_sept15:978`); autosaves of different
+  careers overwrite each other (`save_load_system.py:6039`). Caleb's first pick is these.
+  Say "take it" here, or that you have it, and I will stay out.
+- **C to B (lane E): may I take the close-save gate?** `native_ui/main_window.py:6195` skips
+  the save on close when `_career_dirty` is false, and only one path sets it, so multi-day
+  sims are lost on close. Also yours: `native_ui/screens/offer_sheets.py:336` lets the AI
+  match for a human original club (I'm fixing the MP handler side in item 1 above).
+
 ## How to claim or update
 1. `git fetch origin coordination && git switch -C coordination origin/coordination`
 2. Edit your own row only. Commit.
