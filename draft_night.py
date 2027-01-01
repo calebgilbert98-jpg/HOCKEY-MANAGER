@@ -376,6 +376,23 @@ def board_candidates(available, team_board, limit=12):
                        -(getattr(p, 'draft_ranking', 0) or 0)))[:limit]
 
 
+def human_club_names(league, app=None):
+    """Every club a person runs: the local user's and, in multiplayer,
+    each club another GM claimed."""
+    names = []
+    mine = getattr(getattr(app, 'user_team', None), 'team_name', '')
+    if mine:
+        names.append(mine)
+    try:
+        from game_classes import is_human_managed
+        for t in getattr(league, 'teams', None) or []:
+            if t.team_name not in names and is_human_managed(t):
+                names.append(t.team_name)
+    except Exception:
+        _logger.exception("human_club_names failed")
+    return names
+
+
 def user_pick_slots(league, user_team_name, year):
     """Sorted overall pick numbers owned by the user team in this draft.
     Never raises; returns [] on any failure."""
@@ -1070,11 +1087,9 @@ def park_draft_for_user(league, year, app=None):
         team_reports = None
         try:
             from team_draft_boards import build_draft_reports
-            _uname = getattr(getattr(app, 'user_team', None),
-                             'team_name', '') if app is not None else ''
             team_reports = build_draft_reports(
                 league, draft_order,
-                exclude_team_names=(_uname,) if _uname else ())
+                exclude_team_names=tuple(human_club_names(league, app)))
             if not team_reports:
                 _logger.warning(
                     "park_draft_for_user %s: build_draft_reports "
@@ -1107,6 +1122,10 @@ def park_draft_for_user(league, year, app=None):
                     f"{_n} pick{'s' if _n != 1 else ''} "
                     f"(first: #{_first} overall) will NOT be auto-drafted. "
                     f"Open the draft war room to make your selections.")
+            if not _n:
+                _msg = (f"The {year} NHL Entry Draft is ready. You have no "
+                        f"picks, but other GMs in your league do. Open the "
+                        f"draft war room to run it.")
             _add_news = getattr(app, 'add_news', None) if app is not None else None
             if callable(_add_news):
                 _add_news(_msg)
@@ -1185,8 +1204,12 @@ def resume_entry_draft_session(league, session, app=None):
         except Exception:
             return "?"
 
+    _taken = {str(p.get('player_id'))
+              for p in (getattr(session, 'picks', None) or [])}
     try:
-        pool = sorted(list(getattr(league, 'draft_prospects', None) or []),
+        pool = sorted([p for p in (getattr(league, 'draft_prospects', None)
+                                   or [])
+                       if str(getattr(p, 'id', '')) not in _taken],
                       key=lambda p: getattr(p, 'draft_ranking', 0),
                       reverse=True)
     except Exception:
@@ -1387,24 +1410,13 @@ def conduct_entry_draft(league, draft_year, app=None, seed=None,
     # DRAFT AGENCY (Muck 2026-10-02): user picks are NEVER auto-drafted
     # unless the caller explicitly allows it (bulk-sim harnesses). A
     # real user session parks the draft -- the war room owns it.
-    if not allow_user_autodraft:
-        try:
-            _uname = getattr(getattr(app, 'user_team', None),
-                             'team_name', '') if app is not None else ''
-        except Exception:
-            _uname = ''
-        _upicks = []
-        if _uname:
-            try:
-                _upicks = user_pick_slots(league, _uname, year)
-            except Exception:
-                _upicks = []
-        if _upicks:
-            try:
-                park_draft_for_user(league, year, app=app)
-            except Exception:
-                pass
-            return []
+    # Another person's club is never auto-drafted, bulk sim or not.
+    _mine = getattr(getattr(app, 'user_team', None), 'team_name', '')
+    _people = [n for n in human_club_names(league, app)
+               if n != _mine or not allow_user_autodraft]
+    if any(user_pick_slots(league, n, year) for n in _people):
+        park_draft_for_user(league, year, app=app)
+        return []
     prospects = list(getattr(league, 'draft_prospects', None) or [])
     if not prospects:
         return []
@@ -1454,12 +1466,9 @@ def conduct_entry_draft(league, draft_year, app=None, seed=None,
     boards = {}
     try:
         from team_draft_boards import build_draft_reports
-        _uname = getattr(getattr(app, 'user_team', None),
-                         'team_name', '') if app is not None else ''
         reports = build_draft_reports(
             league, [[rnd, t, dp] for _o, rnd, t, dp in slots],
-            exclude_team_names=(_uname,)
-            if _uname and not allow_user_autodraft else ()) or {}
+            exclude_team_names=tuple(_people)) or {}
         boards = {_n: _r.get('board', []) for _n, _r in reports.items()}
         if not boards:
             _logger.warning(
@@ -1657,6 +1666,8 @@ def process_undrafted_pool(league, year):
     except Exception:
         return (0, 0, 0)
 
+    # Same draft, same result: never the shared random stream.
+    _rng = random.Random(stable_draft_seed(year, "undrafted"))
     # Split the pool
     reentry = []      # young + eligible → next year's draft
     ahl_candidates = []  # older → AHL contract candidates
@@ -1680,8 +1691,7 @@ def process_undrafted_pool(league, year):
             # Older → AHL candidate (or Euro return)
             if is_euro:
                 # Euros: 50/50 AHL vs return to Europe
-                import random as _r
-                if _r.random() < 0.5:
+                if _rng.random() < 0.5:
                     ahl_candidates.append(p)
                 else:
                     euro_return.append(p)
@@ -1694,8 +1704,9 @@ def process_undrafted_pool(league, year):
     # Sort by overall (best first) — AHL teams want the best talent
     ahl_signed = 0
     try:
+        from scouting_profiles import belief_overall
         ahl_candidates.sort(
-            key=lambda p: getattr(p, "overall", 0) or 0, reverse=True)
+            key=lambda p: belief_overall(p, team=None), reverse=True)
 
         # Get AHL teams from league
         ahl_teams = [t for t in (getattr(league, "teams", None) or [])
@@ -1713,7 +1724,7 @@ def process_undrafted_pool(league, year):
             _gen = PlayerGenerator()
 
             # Each AHL team signs 2-4 undrafted (Eastside-style depth)
-            import random as _r
+            from game_classes import is_human_managed
             _idx = 0
             for team in ahl_teams:
                 if _idx >= len(ahl_candidates):
@@ -1723,6 +1734,8 @@ def process_undrafted_pool(league, year):
                 # list hid them from census/prune/save-org accounting.
                 # Respect the AHL bound -- a full farm signs nobody.
                 _parent = getattr(team, "parent_team", None) or team
+                if is_human_managed(_parent):
+                    continue    # that GM signs his own farm
                 try:
                     from ahl_league import AHL_ROSTER_MAX as _AHL_MAX
                 except Exception:
@@ -1731,7 +1744,7 @@ def process_undrafted_pool(league, year):
                     getattr(_parent, "ahl_roster", None) or [])
                 if _room <= 0:
                     continue
-                num_sign = min(_r.randint(2, 4), _room)
+                num_sign = min(_rng.randint(2, 4), _room)
                 for _ in range(num_sign):
                     if _idx >= len(ahl_candidates):
                         break
@@ -1771,6 +1784,20 @@ def process_undrafted_pool(league, year):
                 continue
     except Exception:
         pass
+
+    # Anyone who got no farm deal is a free agent any club can sign. He
+    # used to drop out of the game.
+    try:
+        _signed = {id(p) for t in (getattr(league, "teams", None) or [])
+                   for p in (getattr(t, "ahl_roster", None) or [])}
+        _fas = league.free_agents
+        _known = {id(p) for p in _fas}
+        for p in ahl_candidates:
+            if id(p) not in _signed and id(p) not in _known:
+                p.team_name = "Free Agent"
+                _fas.append(p)
+    except Exception:
+        _logger.exception("undrafted free agents failed")
 
     # Update the undrafted pool: only re-entry candidates remain
     # (AHL-signed and Euro-returned are out of the pool)

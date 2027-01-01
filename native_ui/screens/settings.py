@@ -871,12 +871,6 @@ class SettingsScreen(BaseScreen):
         detail = dict(getattr(gm, "sim_detail", None) or {})
         detail[league] = value
         gm.sim_detail = detail
-        # Mark career dirty so close-save persists the change even if
-        # the player quits without advancing a day.
-        try:
-            self.main_window._career_dirty = True
-        except Exception:
-            pass
         self._save_state.setText(
             f"Saved ✓ {league} detail: {value} (next sim day)")
         self._clear_timer.start(3000)

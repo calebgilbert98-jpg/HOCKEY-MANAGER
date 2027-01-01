@@ -19,7 +19,7 @@ save/load exactly like ``league.draft_grades_history`` does:
     'picks': [
         {'overall_pick': int, 'round': int, 'team_name': str,
          'player_name': str, 'overall_rating': int | None,
-         'age': int | None, 'potential': int | None,
+         'age': int | None, 'potential': str | None (grade),
          'position': str,            # 'C' | 'W' | 'D' | 'G'
          'value_ratio': float | None # drafted value vs slot expectation
         }, ...
@@ -110,7 +110,9 @@ def _pos_group(pos_value: str) -> str:
 
 
 def _overall_rating(player) -> Optional[int]:
-    r = _safe(lambda: player.overall_rating())
+    """What the league believes, never the hidden true rating."""
+    from scouting_profiles import belief_overall
+    r = _safe(lambda: round(belief_overall(player, team=None)))
     try:
         return int(r) if r is not None else None
     except (TypeError, ValueError):
@@ -125,12 +127,9 @@ def _age_on_draft(player, year: int) -> Optional[int]:
         return None
 
 
-def _potential(player) -> Optional[int]:
-    p = _safe(lambda: getattr(player, "potential", None))
-    try:
-        return int(p) if p is not None else None
-    except (TypeError, ValueError):
-        return None
+def _potential(player) -> Optional[str]:
+    """The published grade, never the hidden ceiling number."""
+    return str(_safe(lambda: player.potential_grade) or "") or None
 
 
 def _value_ratio(player, overall_pick: int) -> Optional[float]:
@@ -219,7 +218,7 @@ def _post_inbox(league, subject: str, body: str) -> None:
             sender_type="League",
             subject=subject,
             content=body,
-            date_sent=_date.today(),
+            date_sent=getattr(league, "current_date", None) or _date.today(),
             is_important=True,
             category="League",
             priority=3,
@@ -247,7 +246,7 @@ def _inbox_body_fantasy(recap: Dict, user_team: str) -> str:
     if picks:
         p1 = picks[0]
         lines.append(f"\n#1 overall: {p1['player_name']} "
-                     f"({p1['overall_rating']} OVR) -> {p1['team_name']}.")
+                     f"({p1['overall_rating']} OVR est.) -> {p1['team_name']}.")
     if user_team and user_team in grades:
         g, r = grades[user_team]
         mine = [p for p in picks if p["team_name"] == user_team]
@@ -257,7 +256,7 @@ def _inbox_body_fantasy(recap: Dict, user_team: str) -> str:
             best = max(valued, key=lambda p: p["value_ratio"])
             lines.append(f"Best value: {best['player_name']} "
                          f"(#{best['overall_pick']}, {best['overall_rating']} "
-                         f"OVR, {best['position']}).")
+                         f"OVR est., {best['position']}).")
     lines.append("\nTap VIEW DRAFT RECAP above to browse every round.")
     return "\n".join(lines)
 
@@ -270,7 +269,7 @@ def _inbox_body_entry(recap: Dict, user_team: str) -> str:
     if picks:
         p1 = picks[0]
         lines.append(f"\n#1 overall: {p1['player_name']} "
-                     f"({p1['overall_rating']} OVR, {p1['position']}, "
+                     f"({p1['overall_rating']} OVR est., {p1['position']}, "
                      f"age {p1['age']}) -> {p1['team_name']}.")
     if user_team and user_team in grades:
         g, r = grades[user_team]
@@ -281,7 +280,7 @@ def _inbox_body_entry(recap: Dict, user_team: str) -> str:
             best = max(valued, key=lambda p: p["value_ratio"])
             lines.append(f"Best value: {best['player_name']} "
                          f"(#{best['overall_pick']}, R{best['round']}, "
-                         f"{best['overall_rating']} OVR).")
+                         f"{best['overall_rating']} OVR est.).")
     lines.append("\nTap VIEW DRAFT RECAP above to browse every round.")
     return "\n".join(lines)
 

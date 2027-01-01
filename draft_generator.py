@@ -700,6 +700,7 @@ DEVELOPMENT_PROFILES = {
     "C+": {"peak_age": 28, "development_speed": 0.9, "ceiling_modifier": 1.0},
     "C": {"peak_age": 28, "development_speed": 0.8, "ceiling_modifier": 0.95},
     "C-": {"peak_age": 29, "development_speed": 0.7, "ceiling_modifier": 0.9},
+    "D+": {"peak_age": 29, "development_speed": 0.65, "ceiling_modifier": 0.875},
     "D": {"peak_age": 30, "development_speed": 0.6, "ceiling_modifier": 0.85},
     "F": {"peak_age": 31, "development_speed": 0.5, "ceiling_modifier": 0.8}
 }
@@ -994,8 +995,15 @@ def age_on_sept15(birthdate, draft_year) -> Optional[int]:
 
 
 def _default_draft_year() -> int:
-    """Next June draft derived from today's date: if month >= 7 the upcoming
-    draft is next year's, otherwise it's this year's."""
+    """The career's next June draft. Falls back to the PC clock only
+    when no league exists (month >= 7: next year's draft)."""
+    try:
+        from game_classes import current_season_year
+        live = current_season_year()
+        if live:
+            return int(live) + 1
+    except Exception:
+        pass
     today = date.today()
     return today.year + 1 if today.month >= 7 else today.year
 
@@ -1506,7 +1514,9 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
     # Goalies keep a floor of 18 (real drafts take ~20-25 of 224); the 0.10
     # share lands ~22 typically, the floor guards the low tail.
     position_counts = {pos: 0 for pos in PlayerPosition}
-    min_per_position = {pos: 20 for pos in PlayerPosition}
+    # LD and RD are the real defence positions; the generic D is not one.
+    min_per_position = {pos: 20 for pos in PlayerPosition
+                        if pos is not PlayerPosition.DEFENSE}
     min_per_position[PlayerPosition.GOALIE] = 18
 
     # Re-entries go first and count toward the total and position floors.
@@ -1608,13 +1618,13 @@ def generate_draft_class(num_prospects: int = 224, quality: str = "Normal",
         _used_names.add(_key)
 
     # Generate enough prospects to meet the requested total
-    _SKATER_POSITIONS = [p for p in PlayerPosition
+    _SKATER_POSITIONS = [p for p in min_per_position
                          if p != PlayerPosition.GOALIE]
     while len(prospects) < num_prospects:
         # Determine if we need to force a specific position
         forced_position = None
         for pos, count in position_counts.items():
-            if count < min_per_position[pos]:
+            if count < min_per_position.get(pos, 0):
                 forced_position = pos
                 break
         # Soft cap: real drafts take ~20-25 goalies of 224. Once 25 are in,

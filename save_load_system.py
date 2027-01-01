@@ -1289,6 +1289,8 @@ class GameSaveManager:
                  getattr(league, 'undrafted_pool', None)),
                 ('draft_reentries',
                  getattr(league, 'draft_reentries', None)),
+                ('prospect_world_pool',
+                 getattr(league, 'prospect_world_pool', None)),
                 ('free_agent_staff',
                  getattr(league, 'free_agent_staff', None)),
                 ('overseas_staff',
@@ -1325,14 +1327,33 @@ class GameSaveManager:
                 _lg_h = getattr(_gm_h, 'league', None)
                 _seen_ids = set()
                 _healed = 0
-                def _dedupe(lst):
+                # A player listed by two clubs stays with the club his
+                # own record names, not whichever club is listed first.
+                _claims = {}
+                for _t in (getattr(_lg_h, 'teams', None) or []):
+                    for _b in ('roster', 'ahl_roster', 'prospects'):
+                        for _p in (getattr(_t, _b, None) or []):
+                            _claims.setdefault(
+                                getattr(_p, 'id', None), []).append(
+                                    (_t.team_name,
+                                     getattr(_p, 'team_name', None)))
+                _home = {}
+                for _pid, _c in _claims.items():
+                    if len(_c) > 1:
+                        for _tn, _own in _c:
+                            if _tn == _own:
+                                _home[_pid] = _tn
+                                break
+                def _dedupe(lst, club=None):
                     nonlocal _healed
                     if not isinstance(lst, list):
                         return
                     _keep = []
                     for _p in lst:
                         _pid = getattr(_p, 'id', None)
-                        if _pid is not None and _pid in _seen_ids:
+                        if _pid is not None and (
+                                _pid in _seen_ids
+                                or _home.get(_pid, club) != club):
                             _healed += 1
                             continue
                         if _pid is not None:
@@ -1341,14 +1362,18 @@ class GameSaveManager:
                     lst[:] = _keep
                 for _t in (getattr(_lg_h, 'teams', None) or []):
                     for _b in ('roster', 'ahl_roster', 'prospects'):
-                        _dedupe(getattr(_t, _b, None))
+                        _dedupe(getattr(_t, _b, None), _t.team_name)
+                _home.clear()
                 _dedupe(getattr(_lg_h, 'free_agents', None))
                 _dedupe(getattr(_lg_h, 'draft_prospects', None))
                 _dedupe(getattr(_lg_h, 'undrafted_pool', None))
                 _dedupe(getattr(_lg_h, 'draft_reentries', None))
+                _healed += self._separate_world_pool(_lg_h)
                 if _healed:
-                    print(f"save self-heal: removed {_healed} duplicate "
-                          f"pool membership(s) before serializing")
+                    _hmsg = (f"save self-heal: repaired {_healed} duplicate "
+                             f"pool membership(s) before serializing")
+                    print(_hmsg)
+                    logger.warning(_hmsg)
             except Exception:
                 pass
             # News funnel: ~20 call sites append directly to the GUI's
@@ -1415,6 +1440,13 @@ class GameSaveManager:
                 # on save. Stored as pickle-free dicts; player/scout re-linked by id
                 # on load because the league rebuilds Player/Staff objects.
                 'scouting_reports': self._serialize_scouting_reports(),
+                # Which scout is watching which player, by id. Was never
+                # saved: every load sent the scouts home.
+                'scouting_assignments': [
+                    [getattr(_p, 'id', None), getattr(_s, 'id', None)]
+                    for _p, _s in (getattr(
+                        self.game_manager, 'scouting_assignments', None)
+                        or {}).items()],
                 # Media storylines (Bucket 1): were never persisted — every
                 # save/load wiped narrative state. Now serialized; old saves
                 # default to empty list.
@@ -1834,6 +1866,15 @@ class GameSaveManager:
         league_data = {
             'league_name': getattr(league, 'league_name', 'NHL'),
             'season_year': league.season_year,
+            # Names this career's autosave and Continue files, so two
+            # careers never overwrite each other.
+            'career_id': self._career_id(league),
+            # Expired staff waiting for the re-sign or let-go decision.
+            'staff_renewal_offers': [
+                [getattr(o.get('team'), 'team_name', ''),
+                 getattr(o.get('staff'), 'id', None)]
+                for o in (getattr(league, 'staff_renewal_offers', None) or [])
+                if isinstance(o, dict)],
             'teams': [],  # teams is a list, not dict
             'standings': _copy.deepcopy(getattr(league, 'standings', {}) or {}),
             # Waiver priority state: spent-priority demotion list,
@@ -2370,6 +2411,18 @@ class GameSaveManager:
                     getattr(team, '_season_goals_prompt_year', 0) or 0),
                 '_season_goals_auto_year': int(
                     getattr(team, '_season_goals_auto_year', 0) or 0),
+                # Fired-staff dead money still on the staff budget (a
+                # save and reload used to erase it), the season-review
+                # archive, and the turnover the chemistry model reads.
+                'staff_severance': _plain_copy(
+                    list(getattr(team, 'staff_severance', None) or [])),
+                'season_reviews': _plain_copy(
+                    dict(getattr(team, 'season_reviews', None) or {})),
+                'prev_roster_names': list(
+                    getattr(team, 'prev_roster_names', None) or []),
+                'roster_churn': float(
+                    0.2 if getattr(team, 'roster_churn', None) is None
+                    else team.roster_churn),
                 # Voluntary letter-change stamp (captaincy_change
                 # cooldown). Without it, save/load resets the cooldown
                 # and letters can be re-swapped for free. ISO date
@@ -2676,6 +2729,133 @@ class GameSaveManager:
         except Exception:
             return []
 
+    @staticmethod
+    def _career_id(league) -> str:
+        cid = str(getattr(league, 'career_id', '') or '')
+        if not cid and league is not None:
+            import uuid
+            cid = uuid.uuid4().hex[:8]
+            league.career_id = cid
+        return cid
+
+    def career_file_name(self, prefix: str, suffix: str = "") -> str:
+        """A save name only the current career uses."""
+        league = getattr(self.game_manager, 'league', None)
+        return (f"{prefix}_{self._career_id(league)}"
+                f"{'_' + suffix if suffix else ''}.hm")
+
+    def unused_file_name(self, stem: str) -> str:
+        """stem.hm, or stem_2.hm and so on when that file exists."""
+        name, n = f"{stem}.hm", 1
+        while os.path.exists(os.path.join(self.save_directory, name)):
+            n += 1
+            name = f"{stem}_{n}.hm"
+        return name
+
+    def _players_by_id(self) -> Dict[Any, Any]:
+        """Every live player in the restored world. Clubs win an id clash."""
+        gm = self.game_manager
+        league = getattr(gm, 'league', None)
+        rows = [getattr(league, name, None) for name in (
+            'prospect_world_pool', 'draft_reentries', 'undrafted_pool',
+            'draft_prospects', 'free_agents')]
+        rows.append(getattr(gm, 'free_agents', None))
+        for team in getattr(league, 'teams', None) or []:
+            rows += [team.prospects, team.ahl_roster, team.roster]
+        return {getattr(p, 'id', None): p
+                for pool in rows for p in (pool or [])}
+
+    def _separate_world_pool(self, league) -> int:
+        """Junior world players never share an id with anyone else. The
+        same kid listed twice leaves the world pool; a different player
+        who was given a used id gets a fresh one. Returns repairs made."""
+        pool = getattr(league, 'prospect_world_pool', None)
+        if not isinstance(pool, list) or not pool:
+            return 0
+        import game_classes as _gc
+
+        def who(p):
+            return (getattr(p, 'first_name', ''), getattr(p, 'last_name', ''),
+                    str(getattr(p, 'birth_date', '')))
+        rows = [getattr(league, n, None) for n in (
+            'free_agents', 'draft_prospects', 'undrafted_pool',
+            'draft_reentries')]
+        rows.append(getattr(self.game_manager, 'free_agents', None))
+        for team in getattr(league, 'teams', None) or []:
+            rows += [team.roster, team.ahl_roster, team.prospects]
+        seen = {getattr(p, 'id', None): p for r in rows for p in (r or [])}
+        keep, fixed = [], 0
+        for p in pool:
+            other = seen.get(p.id)
+            if other is not None:
+                fixed += 1
+                if other is p or who(other) == who(p):
+                    continue
+                p.id = next(_gc.player_id_counter)
+            seen[p.id] = p
+            keep.append(p)
+        pool[:] = keep
+        return fixed
+
+    def _relink_references(self, save_data: Dict[str, Any]) -> None:
+        """Point saved references at the restored players and staff. Runs
+        once every pool is back."""
+        gm = self.game_manager
+        league = getattr(gm, 'league', None)
+        user_team = getattr(gm, 'user_team', None)
+        self._reseed_player_id_counter()
+        self._separate_world_pool(league)
+        players = self._players_by_id()
+        teams = list(getattr(league, 'teams', None) or [])
+        staff = {getattr(s, 'id', None): s for t in teams
+                 for s in (getattr(t, 'staff', None) or [])}
+        for name in ('free_agent_staff', 'overseas_staff'):
+            for s in getattr(league, name, None) or []:
+                staff.setdefault(getattr(s, 'id', None), s)
+        try:
+            self._restore_scouting_reports(
+                save_data.get('scouting_reports') or {})
+            gm.scouting_assignments = {
+                players[pid]: staff[sid]
+                for pid, sid in (save_data.get('scouting_assignments') or [])
+                if pid in players and sid in staff
+                and staff[sid] in (getattr(user_team, 'staff', None) or [])}
+        except Exception as e:
+            self._note_restore_warning(
+                f"scouting work could not be restored: {e}")
+        by_name = {t.team_name: t for t in teams}
+        offers = [{'team': by_name.get(tn), 'staff': staff.get(sid)}
+                  for tn, sid in ((save_data.get('league') or {}).get(
+                      'staff_renewal_offers') or [])]
+        league.staff_renewal_offers = [
+            o for o in offers if o['team'] is not None
+            and o['staff'] in (getattr(o['team'], 'staff', None) or [])]
+        # Trade blocks and coach lists are saved as copies of the objects.
+        # Swap each copy for the real one, or the block and the roster
+        # hold two different versions of the same man.
+        try:
+            for t in teams:
+                block = getattr(t, 'trade_block', None)
+                if isinstance(block, list):
+                    block[:] = [
+                        players.get(getattr(p, 'id', None), p)
+                        if hasattr(p, 'contract') else p for p in block
+                        if not hasattr(p, 'contract')
+                        or getattr(p, 'id', None) in players]
+                coaches = getattr(t, 'coaching_staff', None)
+                if isinstance(coaches, list):
+                    coaches[:] = [staff.get(getattr(c, 'id', None), c)
+                                  for c in coaches]
+            import dressing_room as _dr
+            for entry in getattr(_dr, 'COACH_CAROUSEL', None) or []:
+                for key, val in list(entry.items()):
+                    sid = getattr(val, 'id', None)
+                    if sid is not None and sid in staff:
+                        entry[key] = staff[sid]
+        except Exception as e:
+            self._note_restore_warning(
+                f"trade block or coach list could not be relinked: {e}")
+
     def _restore_scouting_reports(self, data: Any) -> None:
         """Rebuild user_team.scouting_reports from plain dicts.
 
@@ -2688,17 +2868,7 @@ class GameSaveManager:
             if user_team is None:
                 return
             # Index every player the restored league knows about.
-            players: Dict[Any, Any] = {}
-            league = getattr(self.game_manager, 'league', None)
-            if league is not None:
-                for team in getattr(league, 'teams', []) or []:
-                    for attr in ('roster', 'ahl_roster', 'prospects'):
-                        for p in getattr(team, attr, None) or []:
-                            players[getattr(p, 'id', None)] = p
-                for p in getattr(league, 'draft_prospects', None) or []:
-                    players[getattr(p, 'id', None)] = p
-            for p in getattr(self.game_manager, 'free_agents', None) or []:
-                players[getattr(p, 'id', None)] = p
+            players = self._players_by_id()
             staff_by_id = {getattr(s, 'id', None): s
                            for s in getattr(user_team, 'staff', None) or []}
             restored: Dict[Any, Any] = {}
@@ -2853,14 +3023,17 @@ class GameSaveManager:
                 except (AttributeError, TypeError, IndexError) as e:
                     # Log skipped games instead of silently dropping them;
                     # a schedule round-trip must not lose games.
+                    logger.error("Skipping unschedulable game during save: "
+                                 "%r (%s)", game, e)
                     print(f"WARNING: Skipping unschedulable game during save: {game!r} ({e})")
                     continue
             
             return schedule_data
             
         except Exception as e:
-            print(f"Error serializing schedule: {e}")
-            return []
+            # Never write a career with an empty schedule as a good save.
+            raise SaveSerializationError(
+                f'schedule failed to serialize: {e}') from e
     
     def _serialize_free_agents(self) -> list:
         """Serialize free agents; raise on any failure.
@@ -3454,6 +3627,12 @@ class GameSaveManager:
     def _restore_game_state(self, save_data: Dict[str, Any]) -> bool:
         """Restore the complete game state from save data"""
         self._restore_warnings = []
+        for _gm_c in {id(g): g for g in (
+                self.game_manager,
+                getattr(self.game_manager, 'game_manager', None))}.values():
+            _reset = getattr(_gm_c, 'reset_career_caches', None)
+            if callable(_reset):
+                _reset()
         # Career RNG (rng_state.py): seed load-time repair/backfill
         # draws deterministically (saved seed, or one derived from the
         # save's own content for pre-rng saves), then -- at the end of
@@ -3727,7 +3906,7 @@ class GameSaveManager:
                     # Reports live on user_team (all live writes go there); the
                     # serialized form stores ids, re-linked against the restored
                     # league. Never restore onto game_manager (dead dict).
-                    self._restore_scouting_reports(save_data[key])
+                    continue  # needs every player pool: see _relink_references
                 elif key == 'media_storylines':
                     # Storylines live on media_system; restored as MediaStoryline
                     # objects. Old saves lack the key -> empty list.
@@ -3847,6 +4026,8 @@ class GameSaveManager:
                 self._reconcile_fantasy_free_agents()
             except Exception as _e:
                 print(f"fantasy FA reconcile failed (non-fatal): {_e}")
+
+            self._relink_references(save_data)
 
             # One-time migration: saves written before the 1-100 scale audit
             # store player attributes on the legacy ~50 scale. Detect by
@@ -4045,6 +4226,7 @@ class GameSaveManager:
                 _scan(getattr(league, 'draft_prospects', None))
                 _scan(getattr(league, 'undrafted_pool', None))
                 _scan(getattr(league, 'draft_reentries', None))
+                _scan(getattr(league, 'prospect_world_pool', None))
                 _scan(getattr(league, 'free_agents', None))
             _scan(getattr(gm, 'free_agents', None))
             _dbm = getattr(gm, 'database_manager', None)
@@ -4092,6 +4274,9 @@ class GameSaveManager:
             league = self.game_manager.league
             league.league_name = league_data.get('league_name', 'NHL')
             league.season_year = league_data.get('season_year', 2024)
+            # Old saves have no id: clear the previous career's, and the
+            # first use makes a new one.
+            league.career_id = str(league_data.get('career_id') or '')
             # BUG-018: re-anchor the draft-pick value/expiry clock to the
             # save's upcoming draft (season_year+1 -- the save's season
             # draft was already held). The anchor is process-global, set
@@ -4466,16 +4651,6 @@ class GameSaveManager:
                 from salary_cap_system import SalaryCapSystem
                 league.salary_cap_system = SalaryCapSystem.from_dict(
                     league_data.get('salary_cap_system') or {})
-                # Sync team caps to the restored league cap
-                _restored_cap = league.salary_cap_system.current_cap
-                for _t in league.teams:
-                    # Old saves: NHL clubs carry the stale $104M
-                    # default; the restored league cap is canonical.
-                    if str(getattr(_t, 'league_name', '') or '') == \
-                            'National Hockey League':
-                        _t.salary_cap = _restored_cap
-                    elif not getattr(_t, 'salary_cap', 0):
-                        _t.salary_cap = _restored_cap
             except Exception:
                 pass
             
@@ -4508,6 +4683,14 @@ class GameSaveManager:
                 # future IDs must not collide with them.
                 self._reseed_player_id_counter()
                 return False
+
+            # Old saves never stored a club's cap: those clubs get the
+            # restored league cap, not the built-in default.
+            _league_cap = getattr(getattr(league, 'salary_cap_system', None),
+                                  'current_cap', 0)
+            for _t, _row in zip(league.teams, teams_data):
+                if _league_cap and not _row.get('salary_cap'):
+                    _t.salary_cap = _league_cap
 
             # Draft-pick uniqueness: one pick per (year, round,
             # original team) exists in the world, held by exactly one
@@ -4907,6 +5090,9 @@ class GameSaveManager:
 
     def _restore_playoff_bracket(self, league, data):
         """Rebuild the live playoff bracket from plain dicts."""
+        # The League object is reused: without this a regular-season save
+        # kept the bracket of the career loaded before it.
+        league.playoff_bracket = None
         if not data:
             return
         try:
@@ -5329,6 +5515,20 @@ class GameSaveManager:
                 team.ahl_record = dict(_ar) if isinstance(_ar, dict) else None
             except Exception:
                 pass
+
+            # Fired-staff dead money, season-review archive and roster
+            # turnover. Absent in old saves -> the Team defaults.
+            team.staff_severance = [
+                dict(e) for e in (team_data.get('staff_severance') or [])
+                if isinstance(e, dict)]
+            team.season_reviews = {
+                (int(k) if str(k).lstrip('-').isdigit() else k): v
+                for k, v in (team_data.get('season_reviews') or {}).items()}
+            team.prev_roster_names = [
+                str(n) for n in (team_data.get('prev_roster_names') or [])]
+            if 'roster_churn' in team_data:
+                team.roster_churn = _clamp_num(
+                    team_data.get('roster_churn'), 0.0, 1.0, 0.2)
 
             # Restore inbox. Absent in old saves -> fresh empty inbox.
             try:
@@ -5972,6 +6172,7 @@ class GameSaveManager:
             self.autosave_frequency = freq if 0 <= freq <= 365 else 7
             self.last_autosave_game_date = self._as_game_date(
                 data.get("last_game_date"))
+            self._autosave_career = data.get("career")
             return True
         except Exception as e:
             print(f"Autosave settings unreadable ({path}): {e}; "
@@ -6002,6 +6203,7 @@ class GameSaveManager:
                     "enabled": bool(self.autosave_enabled),
                     "frequency_days": int(self.autosave_frequency),
                     "last_game_date": last.isoformat() if last else None,
+                    "career": getattr(self, '_autosave_career', None),
                 }, _f, indent=1)
             os.replace(tmp, path)
             self._autosave_settings_dir = self.save_directory
@@ -6043,10 +6245,16 @@ class GameSaveManager:
             freq = int(self.autosave_frequency or 0)
             if freq <= 0:
                 return None
+            _cid = self._career_id(
+                getattr(self.game_manager, 'league', None))
+            if getattr(self, '_autosave_career', None) != _cid:
+                # Another career's last autosave says nothing about this one.
+                self._autosave_career = _cid
+                self.last_autosave_game_date = None
             last = self._as_game_date(self.last_autosave_game_date)
             if last is not None and 0 <= (cur - last).days < freq:
                 return None
-            filename = f"autosave_{cur.isoformat()}.hm"
+            filename = self.career_file_name("autosave", cur.isoformat())
             if not self.save_game(filename):
                 print(f"Autosave FAILED for game date {cur} "
                       "(will retry on next day advance)")
@@ -6061,18 +6269,29 @@ class GameSaveManager:
             return None
 
     def _prune_autosaves(self):
+        # This career's own autosaves only: another career's are its
+        # safety net, not clutter.
+        self.prune_career_files(
+            self.save_directory,
+            self.career_file_name("autosave")[:-3] + "_",
+            self.AUTOSAVE_KEEP)
+
+    def prune_career_files(self, folder, prefix, keep):
+        """Keep the newest `keep` saves named prefix*.hm in folder."""
         try:
-            import glob as _glob
-            files = _glob.glob(os.path.join(self.save_directory,
-                                            "autosave_*.hm"))
-            files.sort(key=lambda f: os.path.getmtime(f), reverse=True)
-            for stale in files[self.AUTOSAVE_KEEP:]:
+            files = [os.path.join(folder, f) for f in os.listdir(folder)
+                     if f.startswith(prefix) and f.endswith(".hm")]
+            files.sort(key=os.path.getmtime, reverse=True)
+            for stale in files[keep:]:
                 try:
                     os.remove(stale)
+                    side = save_metadata_sidecar_path(stale)
+                    if os.path.exists(side):
+                        os.remove(side)
                 except OSError as e:
-                    print(f"Autosave prune could not remove {stale}: {e}")
+                    print(f"Could not remove old save {stale}: {e}")
         except Exception as e:
-            print(f"Autosave prune failed: {e}")
+            print(f"Save prune failed: {e}")
 
     def autosave(self):
         """LEGACY real-time autosave (Tk app only). Native build uses

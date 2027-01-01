@@ -23,7 +23,7 @@ from datetime import date, timedelta, datetime
 
 from game_classes import (
     League, Player, PlayerPosition, Staff, StaffRole,
-    ScoutingReport, to_100_scale, position_label,
+    ScoutingReport, to_100_scale, position_label, START_SEASON_YEAR,
 )
 from game_classes import debug_print
 from game_manager_mp import MultiplayerMixin, _player_needs_waivers  # noqa: F401  (re-export)
@@ -54,7 +54,7 @@ except ImportError:
 
 SALARY_CAP = 104_000_000  # 2026-27 NHL cap (modern day)
 
-START_DATE = date(datetime.now().year, 9, 1)  # start of preseason
+START_DATE = date(START_SEASON_YEAR, 9, 1)  # start of preseason
 
 
 # --- Blocker app registry (for headless/UI-agnostic blocker flows) ---
@@ -347,6 +347,31 @@ class GameManager(MultiplayerMixin, CaptaincyMixin, InboxMixin):
         try:
             _GSM = importlib.import_module("save_load_system").GameSaveManager
             self.save_manager = _GSM(self)
+        except Exception:
+            _log.debug("suppressed exception", exc_info=True)
+
+    def reset_career_caches(self):
+        """Forget day-loop state that belongs to one career. The manager
+        is reused when another save is loaded: cached games pointed at the
+        old league's clubs, and a later season's markers tripped the
+        short-schedule halt."""
+        self._abort_day_sim = False
+        self._continue_after_bundle = False
+        self._captaincy_checked_phase = None
+        self._renewals_resolved_year = None
+        self._season_last_game_date = None
+        self._season_end_handled_year = None
+        self._end_of_season_flag = False
+        self._game_day_resolution = None
+        self._schedule_cache = {}
+        self._strength_cache = {}
+        self._milestone_watches = {}
+        self._milestone_watch_teams = set()
+        self._draft_beats_posted = set()
+        try:
+            from trade_deadline_manager import get_deadline_manager
+            if hasattr(get_deadline_manager, '_instance'):
+                del get_deadline_manager._instance
         except Exception:
             _log.debug("suppressed exception", exc_info=True)
 
@@ -1341,6 +1366,8 @@ NHL League Office""",
     def setup_new_game(self):
         """Initializes a new game world with teams, players, and staff using the comprehensive database system."""
         print("Setting up a new game with comprehensive player database...")
+        self.reset_career_caches()
+        self.league.career_id = ""  # a new career gets its own save names
         
         # Initialize the comprehensive database system
         if initialize_game_database is None:

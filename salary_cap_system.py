@@ -1323,7 +1323,8 @@ AHL_CHL_FIRST_ROUND_ONLY = True
 
 
 def _season_year_or_current(season_year=None) -> int:
-    """Normalize a season_year; None infers from today's date."""
+    """Normalize a season_year; None means the career's current season
+    (the PC clock only when no league exists)."""
     if type(season_year) is int:
         # Pass8 laneC perf: int(int) is identity; bool (type is not
         # int) and other numerics keep the conversion path below.
@@ -1333,6 +1334,13 @@ def _season_year_or_current(season_year=None) -> int:
             return int(season_year)
         except (TypeError, ValueError):
             pass
+    try:
+        from game_classes import current_season_year
+        _live = current_season_year()
+        if _live:
+            return int(_live)
+    except Exception:
+        pass
     from datetime import date as _date
     _today = _date.today()
     # The NHL season turns over in September.

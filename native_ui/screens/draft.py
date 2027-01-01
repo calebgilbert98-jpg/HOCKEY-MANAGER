@@ -1045,6 +1045,9 @@ def do_draft_pick(game, pid):
         cur = int(getattr(session, "current_pick", 0) or 0)
         overall = cur + 1
         tname = getattr(team, "team_name", "")
+        gm = _resolve_gm(game)
+        if getattr(gm, "mp_client", None) is not None:
+            return _send_client_pick(gm, tname, pid)
         # The on-clock pick must belong to the user.
         owner = None
         for s in (getattr(session, "slots", None) or []):
@@ -1065,34 +1068,125 @@ def do_draft_pick(game, pid):
                 break
         if prospect is None:
             return False, "Prospect is no longer available."
-        if not session.record_pick(overall, tname, pid):
-            return False, "That pick was already made."
-        session.current_pick = overall
-        try:
-            getattr(league, "draft_prospects").remove(prospect)
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-        try:
-            plist = getattr(team, "prospects", None)
-            if plist is None:
-                team.prospects = []
-                plist = team.prospects
-            plist.append(prospect)
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-        try:
-            league.stamp_draft_rights(prospect, tname,
-                                      int(getattr(session, "year", 0) or 0))
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-        try:
-            prospect.draft_reentry_from = ""
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-        return True, f"{tname} select {getattr(prospect, 'full_name', '?')} " \
-                     f"#{overall} overall."
+        return _commit_pick(league, session, team, overall, prospect)
     except Exception as e:
         return False, f"Draft failed: {e}"
+
+
+def _commit_pick(league, session, team, overall, prospect):
+    """Make one pick: journal it, then move the prospect to the club."""
+    tname = getattr(team, "team_name", "")
+    if not session.record_pick(overall, tname,
+                               str(getattr(prospect, "id", ""))):
+        return False, "That pick was already made."
+    session.current_pick = overall
+    pool = getattr(league, "draft_prospects", None) or []
+    pool[:] = [q for q in pool if q is not prospect]
+    team.add_player(prospect, "prospects")
+    # Without the rights stamp he is invisible to planning and signing.
+    try:
+        league.stamp_draft_rights(prospect, tname,
+                                  int(getattr(session, "year", 0) or 0))
+    except Exception:
+        _logger.exception("stamp_draft_rights failed for %s", tname)
+    prospect.draft_reentry_from = ""
+    return True, f"{tname} select {getattr(prospect, 'full_name', '?')} " \
+                 f"#{overall} overall."
+
+
+# --- multiplayer: another GM is on the clock ------------------------------
+
+REMOTE_PICK_SECONDS = 60
+
+
+def _send_client_pick(gm, tname, pid):
+    """A multiplayer client answers the host's clock; the host makes the
+    pick. Nothing changes on this machine until the next sync."""
+    guard = getattr(gm, "_mp_draft_answer", None) or {}
+    if not guard.get("clock_id") or guard.get("answered"):
+        return False, "The host hasn't put you on the clock yet."
+    gm._mp_answer_draft_clock(guard["clock_id"], "draft_pick",
+                              "_mp_draft_answer", tname, str(pid))
+    return True, "Pick sent to the host."
+
+
+def remote_gm_on_clock(game):
+    """(team, overall, round) when the pick belongs to a club run by
+    another person, else None."""
+    league, session = _league(game), _session(game)
+    if league is None or session is None or session.is_complete():
+        return None
+    overall = int(getattr(session, "current_pick", 0) or 0) + 1
+    slot = next((s for s in (getattr(session, "slots", None) or [])
+                 if int(s.get("overall", 0) or 0) == overall), None)
+    if slot is None:
+        return None
+    team = next((t for t in league.teams
+                 if t.team_name == slot.get("owner")), None)
+    if team is None or team is _user_team(game) or not _ddt._is_human(team):
+        return None
+    return team, overall, int(slot.get("round", 0) or 0)
+
+
+def remote_pick_tick(game, now=None):
+    """Host side of a remote GM's pick. Puts their club on a 60-second
+    clock, makes the pick they send, and lets their board pick when the
+    time runs out. An offline GM's pick waits for the host to decide.
+
+    Returns None (nobody remote is up), "waiting", "offline" or "picked".
+    """
+    import time
+    import uuid
+    gm = _resolve_gm(game)
+    up = remote_gm_on_clock(game)
+    if up is None or getattr(gm, "mp_client", None) is not None:
+        gm._mp_draft_clock = None
+        return None
+    team, overall, rnd = up
+    host = getattr(gm, "mp_host", None)
+    now = time.time() if now is None else now
+    clock = getattr(gm, "_mp_draft_clock", None)
+    if clock and clock.get("overall") == overall \
+            and clock.get("team_id") == team.team_name:
+        if clock.get("pick_id"):
+            league, session = _league(game), _session(game)
+            prospect = next((p for p in league.draft_prospects
+                             if str(p.id) == clock["pick_id"]), None)
+            gm._mp_draft_clock = None
+            if prospect is None:
+                return "waiting"        # a new clock starts next tick
+            _commit_pick(league, session, team, overall, prospect)
+            _sync_draft(gm)
+            return "picked"
+        if now < clock["deadline"]:
+            return "waiting"
+        gm._mp_draft_clock = None
+        do_sim_pick(game, for_remote_gm=True)
+        _sync_draft(gm)
+        return "picked"
+    gm._mp_draft_clock = None
+    peer = gm._mp_peer_session_for_team(team.team_name) if host else None
+    if not peer:
+        return "offline"
+    rows = [{"id": str(p.id), "name": p.full_name, "pos": _prospect_pos(p),
+             "ranking": i} for i, p in enumerate(
+                 _ranked_available(_league(game).draft_prospects), 1)]
+    clock_id = uuid.uuid4().hex[:10]
+    if not host.send_draft_clock(peer, clock_id, team.team_name, overall,
+                                 rnd, rows, []):
+        return "offline"
+    gm._mp_draft_clock = {
+        "clock_id": clock_id, "team_id": team.team_name, "overall": overall,
+        "round_num": rnd, "deadline": now + REMOTE_PICK_SECONDS,
+        "pick_id": None, "done": False}
+    return "waiting"
+
+
+def _sync_draft(gm):
+    try:
+        gm.mp_host.broadcast_state_async("Draft pick")
+    except Exception:
+        _logger.exception("draft sync to clients failed")
 
 
 def _ranked_available(avail):
@@ -1107,7 +1201,7 @@ def _ranked_available(avail):
     return sorted(avail, key=_key, reverse=True)
 
 
-def do_sim_pick(game):
+def do_sim_pick(game, for_remote_gm=False):
     """AI auto-picks for the current slot (port of the draft_sim_pick op).
 
     Fresh-audit lane B: this sorted ``draft_ranking`` ASCENDING and
@@ -1119,6 +1213,9 @@ def do_sim_pick(game):
     board when one exists (else ai_select_prospect's documented
     consensus fallback), franchise priority, and the dynamic-need
     ``drafted`` list from picks already made.
+
+    A club run by another person is refused unless the host asked for it
+    or that person's clock ran out (``for_remote_gm``).
     """
     try:
         league = _league(game)
@@ -1167,6 +1264,11 @@ def do_sim_pick(game):
                 break
         if oteam is None:
             return False, "Owning team not found."
+        if getattr(_resolve_gm(game), "mp_client", None) is not None:
+            return False, "The host runs the draft."
+        if not for_remote_gm and oteam is not _user_team(game) \
+                and _ddt._is_human(oteam):
+            return False, f"Waiting for {owner}'s GM to pick."
         pick = None
         rnd = None
         avail_sorted = _ranked_available(avail)
@@ -1256,39 +1358,10 @@ def do_sim_pick(game):
             pick = avail_sorted[0] if avail_sorted else None
         if pick is None:
             return False, "No prospects available."
-        pid = str(getattr(pick, "id", ""))
-        session.record_pick(overall, owner, pid)
-        if rnd is not None:
+        ok, msg = _commit_pick(league, session, oteam, overall, pick)
+        if ok and rnd is not None:
             session.rng_state = rnd.getstate()
-        session.current_pick = overall
-        try:
-            getattr(league, "draft_prospects").remove(pick)
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-        try:
-            plist = getattr(oteam, "prospects", None)
-            if plist is None:
-                oteam.prospects = []
-                plist = oteam.prospects
-            plist.append(pick)
-        except Exception:
-            _logger.exception("do_sim_pick: adding pick to prospects "
-                              "failed for %s", owner)
-        # Mirror the user-pick/conductor path: stamp draft rights and
-        # clear re-entry, or the prospect is invisible to the planner
-        # and signing logic that key off rights_team.
-        try:
-            league.stamp_draft_rights(
-                pick, owner, int(getattr(session, "year", 0) or 0))
-        except Exception:
-            _logger.exception("do_sim_pick: stamp_draft_rights failed "
-                              "for %s", owner)
-        try:
-            pick.draft_reentry_from = ""
-        except Exception:
-            _logger.debug("suppressed exception", exc_info=True)
-        return True, f"{owner} select " \
-                     f"{getattr(pick, 'full_name', '?')} #{overall}."
+        return ok, msg
     except Exception as e:
         return False, f"Sim pick failed: {e}"
 
@@ -1650,12 +1723,14 @@ def trade_pick_info(game):
 
     rnd = cur_row.get("round", 0)
     partners = []
+    # The AI must not answer for another person's club.
+    people = {t.team_name for t in league.teams if _ddt._is_human(t)}
     for b in board:
         try:
             if b.get("made") or b.get("overall", 0) <= (cur or 0):
                 continue
             pname = b.get("owner", "")
-            if not pname or pname == user_name:
+            if not pname or pname == user_name or pname in people:
                 continue
             val = 0
             try:
@@ -1739,6 +1814,10 @@ def do_trade_pick_propose(game, partner, partner_overall, info=None):
                 if partner_team is None:
                     result = {"ok": False,
                               "error": "Partner team not found."}
+                elif _ddt._is_human(partner_team):
+                    result = {"ok": False, "error":
+                              f"{partner} are run by another GM. Send "
+                              "them an offer from the Trade Center."}
                 else:
                     my_dp = (info or {}).get("my_dp")
                     tgt_dp = None
@@ -1791,6 +1870,10 @@ def do_trade_pick_propose(game, partner, partner_overall, info=None):
                                 dp.current_team = nm
                             except Exception:
                                 _logger.debug("suppressed exception", exc_info=True)
+                        # Move the pick objects too, or the order still
+                        # reads the old owners from the clubs' lists.
+                        _ddt._sync_pick_lists(
+                            user_team, partner_team, [my_dp], [tgt_dp])
                         gm = _resolve_gm(game)
                         summary = (f"{user_name} acquires pick "
                                    f"#{partner_overall} from {partner} "
@@ -2745,6 +2828,10 @@ class DraftScreen(BaseScreen):
         self._call_timer = QTimer(self)
         self._call_timer.setInterval(5000)
         self._call_timer.timeout.connect(self._call_poll)
+        # Multiplayer: another GM's clock while their club is up.
+        self._remote_timer = QTimer(self)
+        self._remote_timer.setInterval(1000)
+        self._remote_timer.timeout.connect(self._remote_tick)
         self._parked_call = None
 
         # Available-tab state
@@ -2871,8 +2958,12 @@ class DraftScreen(BaseScreen):
         fn = getattr(self.main_window, "show_screen", None)
         if callable(fn):
             try:
-                fn("player_profile")
-                return
+                league = _league(self.game)
+                player = next((q for q in league.draft_prospects
+                               if str(q.id) == str(pid)), None)
+                if player is not None:
+                    self.main_window.show_player(player)
+                    return
             except Exception:
                 _logger.debug("suppressed exception", exc_info=True)
         rep = scout_report(self.game, pid)
@@ -2885,6 +2976,7 @@ class DraftScreen(BaseScreen):
         self.refresh()
         if not self._call_timer.isActive():
             self._call_timer.start()
+        self._remote_timer.start()
 
     def hideEvent(self, event):
         super().hideEvent(event)
@@ -2894,6 +2986,7 @@ class DraftScreen(BaseScreen):
         self._pace_timer.stop()
         self._sim_timer.stop()
         self._call_timer.stop()
+        self._remote_timer.stop()
 
     def _cached_available(self):
         """available_prospects() was re-serialized 3-4x per refresh
@@ -3861,8 +3954,29 @@ class DraftScreen(BaseScreen):
             return
         self.refresh()
 
+    def _remote_tick(self):
+        if getattr(_resolve_gm(self.game), "mp_host", None) is None:
+            return
+        status = remote_pick_tick(self.game)
+        if status == "picked":
+            self.refresh()
+        elif status:
+            self._clock_time.setText(
+                "their GM is offline" if status == "offline"
+                else "waiting for their GM")
+
     def _on_sim_pick(self):
-        ok, msg = do_sim_pick(self.game)
+        up = remote_gm_on_clock(self.game)
+        if up is not None or self._on_clock_user:
+            whose = (f"{up[0].team_name} are run by another GM"
+                     if up is not None else "This is your pick")
+            if not modal.confirm(
+                    self, "Sim Pick",
+                    f"{whose}. Let the computer make it?"):
+                return
+        ok, msg = do_sim_pick(self.game, for_remote_gm=up is not None)
+        if ok and up is not None:
+            _sync_draft(_resolve_gm(self.game))
         if not ok:
             modal.warning(self, "Sim Pick", msg)
         self.refresh()

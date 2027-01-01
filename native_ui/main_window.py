@@ -6066,10 +6066,6 @@ class MainWindow(QMainWindow):
         # the save/MP state. See native_ui/onboarding_overlay.py.
         self._onboarding_overlay = None
         self._onboarding_deferred = False
-        # Lane J: close-save only when the career changed since the
-        # last save (full save encode measured ~31s under load --
-        # closing an untouched career must not hang on it).
-        self._career_dirty = False
         self._nav_pos = 0
         self._nav_suppress = False
 
@@ -6119,10 +6115,6 @@ class MainWindow(QMainWindow):
         # _refresh_after_continue AFTER the progress modal closes --
         # never exec'd as a second stacked modal over it.
         self._pending_daily_results = False
-        # Lane J: close-save only when the career changed since the
-        # last save (a full save encode measured ~31s under load --
-        # closing an untouched career must not hang on it).
-        self._career_dirty = False
 
         # Apply theme at the user's interface scale (a11y lane 4:
         # theme_qss existed but the unscaled sheet was always used).
@@ -6193,13 +6185,12 @@ class MainWindow(QMainWindow):
             team = self._user_team()
             sm = getattr(game, "save_manager", None)
             if team is not None and sm is not None:
-                fname = "Continue_%s.hm" % team.team_name.replace(" ", "_")
-                cont_path = os.path.join(
-                    getattr(sm, "save_directory", "saves"), fname)
-                if not getattr(self, "_career_dirty", False) \
-                        and os.path.exists(cont_path):
-                    pass  # untouched since last save: close instantly
-                elif sm.save_game(fname):
+                fname = sm.career_file_name(
+                    "Continue_" + team.team_name.replace(" ", "_"))
+                # Always save. Trades, signings, lines and most other
+                # screens never raised the old "changed" flag, so closing
+                # with X could throw them away.
+                if sm.save_game(fname):
                     print(f"[native] Continue save written: {fname}")
                 else:
                     _close_save_err = (
@@ -7005,7 +6996,6 @@ class MainWindow(QMainWindow):
             return False
         try:
             if sm.save_game():
-                self._career_dirty = False
                 return True
             _modal.warning(
                 self, "Save failed",
@@ -7196,7 +7186,6 @@ class MainWindow(QMainWindow):
         whatever screen was actually showing stayed stale after
         Continue. Unwrap, refresh it, and refresh the hub too.
         """
-        self._career_dirty = True  # lane J close-save gate
         self.invalidate_name_index()
         try:
             current = self.stack.currentWidget() \

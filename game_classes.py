@@ -18,6 +18,11 @@ import os as _os
 DEBUG_ENABLED = _os.environ.get("PUCK_DYNASTY_DEBUG", "").lower() in ("1", "true", "yes")
 
 
+# First season of a new career. Player, contract and cap data are 2026-27,
+# so the start year must not follow the PC clock into the next year.
+START_SEASON_YEAR = 2026
+
+
 def debug_print(*args, **kwargs):
     """Print only when PUCK_DYNASTY_DEBUG=1 is set. Use for all DEBUG output."""
     if DEBUG_ENABLED:
@@ -4660,6 +4665,12 @@ def set_pick_value_anchor_year(year):
         pass
 
 
+def current_season_year():
+    """Season year of the career being played (2026 == 2026-27), or None
+    before a league exists. Follows the game, never the PC clock."""
+    return _PICK_VALUE_ANCHOR_YEAR - 1 if _PICK_VALUE_ANCHOR_YEAR else None
+
+
 def _pick_value_anchor():
     if _PICK_VALUE_ANCHOR_YEAR:
         return _PICK_VALUE_ANCHOR_YEAR
@@ -5570,7 +5581,7 @@ def _clear_career_caches() -> None:
 class League:
     """Represents the entire league, structured like the NHL."""
     league_name: str
-    season_year: int = field(default_factory=lambda: datetime.now().year)
+    season_year: int = START_SEASON_YEAR
     teams: List[Team] = field(default_factory=list)
     free_agents: List[Player] = field(default_factory=list)  # Kept for compatibility, but may be overridden
     free_agent_staff: List[Staff] = field(default_factory=list)

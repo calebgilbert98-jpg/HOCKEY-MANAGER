@@ -193,10 +193,10 @@ def deliver_prospect_stories(app: Any, storylines: Dict[Any, Dict[str, Any]]):
             msg = EmailMessage(
                 id=str(uuid.uuid4()),
                 subject=story["title"],
-                body=story["body"],
+                content=story["body"],
                 sender="Draft Central",
-                date=getattr(app, "current_date", date.today()).isoformat(),
-                category="draft",
+                date_sent=getattr(app, "current_date", date.today()),
+                category="Draft",
             )
             # involved: no specific team (league-wide)
             deliver(app, msg, involved=())
@@ -251,10 +251,10 @@ def draft_pick_drama(app: Any, pick_number: int, prospect: Any,
             msg = EmailMessage(
                 id=str(uuid.uuid4()),
                 subject=subject,
-                body=body,
+                content=body,
                 sender="Draft Central",
-                date=getattr(app, "current_date", date.today()).isoformat(),
-                category="draft",
+                date_sent=getattr(app, "current_date", date.today()),
+                category="Draft",
                 is_milestone=(pick_number <= 3),
             )
             deliver(app, msg, involved=(team_name,))

@@ -1257,7 +1257,9 @@ def prune_long_run(league, ahl_max=AHL_ROSTER_MAX, fa_max=FA_POOL_MAX,
                     # to dress the farm re-signs abstractly instead of
                     # walking the club below 18+3.
                     floor = 3 if _is_goalie(p) else 18
-                    if ufa and _counts[_is_goalie(p)] > floor:
+                    # In-season an expired farm deal is a person's own call.
+                    if ufa and (rollover or not _human(team)) \
+                            and _counts[_is_goalie(p)] > floor:
                         _counts[_is_goalie(p)] -= 1
                         _release(league, p, stats, "expired_released")
                     else:
@@ -1295,14 +1297,16 @@ def prune_long_run(league, ahl_max=AHL_ROSTER_MAX, fa_max=FA_POOL_MAX,
                                    or 0)
                         _rights = bool(getattr(_p, "rights_team", ""))
                         if ((_rights and _exp and _sy >= _exp)
-                                or _age >= 27
-                                or (not _rights and _age >= 24
-                                    and _expired(_p))):
+                                or (not _human(team) and (
+                                    _age >= 27
+                                    or (not _rights and _age >= 24
+                                        and _expired(_p))))):
                             _release(league, _p, stats,
                                      "prospects_released")
                         else:
                             _keep_pro.append(_p)
-                    if len(_keep_pro) > PROSPECTS_MAX:
+                    if len(_keep_pro) > PROSPECTS_MAX \
+                            and not _human(team):
                         _ranked = sorted(_keep_pro, key=_value,
                                          reverse=True)
                         _chosen = {id(_p) for _p in

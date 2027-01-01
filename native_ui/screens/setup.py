@@ -2143,7 +2143,8 @@ class SetupScreen(BaseScreen):
                 sm = getattr(self.game, "save_manager", None)
                 if sm is not None and getattr(self.game, "user_team", None):
                     _tname = self.game.user_team.team_name.replace(" ", "_")
-                    _save_off_ui_thread(sm, f"{_tname}_career.hm")
+                    _save_off_ui_thread(
+                        sm, sm.unused_file_name(f"{_tname}_career"))
             except Exception as e:
                 # Was print-only: the career opened unsaved and
                 # vanished on next launch with no explanation.
@@ -2472,9 +2473,9 @@ class SetupScreen(BaseScreen):
                 sm = getattr(self.game, "save_manager", None)
                 if sm is not None and getattr(self.game, "user_team", None):
                     _tname = self.game.user_team.team_name.replace(" ", "_")
-                    if _save_off_ui_thread(sm, f"{_tname}_career.hm"):
-                        print(f"[setup] initial career save: "
-                              f"{_tname}_career.hm")
+                    _fname = sm.unused_file_name(f"{_tname}_career")
+                    if _save_off_ui_thread(sm, _fname):
+                        print(f"[setup] initial career save: {_fname}")
                     else:
                         self._initial_save_err = clean_engine_message(
                             getattr(sm, "_last_save_error", ""),

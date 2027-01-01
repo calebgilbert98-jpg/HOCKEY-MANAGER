@@ -933,7 +933,7 @@ def _pos_group(player: Any) -> str:
            or "").upper()
     if pos == "G":
         return "G"
-    if pos == "D":
+    if pos in ("D", "LD", "RD"):
         return "D"
     return "F"
 

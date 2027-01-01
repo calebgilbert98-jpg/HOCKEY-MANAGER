@@ -589,8 +589,8 @@ class SaveScreen(BaseScreen):
                     if auto.get("last") else " · none yet")
                 if auto.get("enabled") else "Off"))
         self._auto_note.setText(
-            "Writes autosave_<game-date>.hm when the date advances "
-            "(newest 3 kept). Paused during bulk sim; catches up on "
+            "Writes an autosave when the date advances "
+            "(newest 3 of this career kept). Paused during bulk sim; catches up on "
             "the next normal advance.")
 
     # ------------------------------------------------------------------

@@ -180,6 +180,9 @@ class DraftRecapScreen(BaseScreen):
         age = p.get("age")
         pot = p.get("potential")
         ovr = p.get("overall_rating")
+        if isinstance(pot, int):
+            # Recaps from older saves stored the hidden true numbers.
+            pot = ovr = None
         return [
             f"#{p.get('overall_pick')}",
             str(p.get("round") or ""),
@@ -230,13 +233,7 @@ class DraftRecapScreen(BaseScreen):
         return table
 
     def _user_team_name(self):
-        league = _league(self.game)
-        try:
-            for t in (getattr(league, "teams", None) or []):
-                if bool(getattr(t, "is_user_team", False)):
-                    return str(getattr(t, "team_name", "") or "")
-        except Exception:
-            pass
+        # On a multiplayer client the flagged club is the host's.
         gm = _gm(self.game)
         return str(safe_call(lambda: getattr(
             getattr(gm, "user_team", None), "team_name", ""), "",

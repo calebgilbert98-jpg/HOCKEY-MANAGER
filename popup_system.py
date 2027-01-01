@@ -900,9 +900,27 @@ def _resolve_manager(parent):
     return mgr
 
 
+class _NoDialogs:
+    """No popup host and no Tk (the shipped game has none): say it in the
+    log and answer no, instead of crashing the caller."""
+
+    def __getattr__(self, name):
+        def call(title=None, message=None, **kw):
+            import logging
+            logging.getLogger("puck_dynasty.popup").warning(
+                "%s: %s", title, message)
+            print(f"{title}: {message}")
+            return True if name.startswith("show") else (
+                "no" if name == "askquestion" else None)
+        return call
+
+
 def _fallback(kind):
-    import tkinter.messagebox as _mb
-    return _mb
+    try:
+        import tkinter.messagebox as _mb
+        return _mb
+    except Exception:
+        return _NoDialogs()
 
 
 class _MessageBoxFacade:

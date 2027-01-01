@@ -302,6 +302,9 @@ def run_threaded(parent, title, worker, on_done=None,
 # Fallback save
 # ---------------------------------------------------------------------------
 
+FALLBACK_KEEP = 5
+
+
 def create_fallback_save(game, context: str):
     """Save a fallback snapshot before a heavy sim. Returns the filename
     or None. Never raises -- a failed fallback save must not block the sim.
@@ -318,9 +321,18 @@ def create_fallback_save(game, context: str):
         fallback_dir = os.path.join(save_dir, "fallback")
         os.makedirs(fallback_dir, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        filename = os.path.join("fallback", f"fallback_{context}_{stamp}.hm")
+        named = getattr(mgr, "career_file_name", None)
+        prefix = f"fallback_{context}"
+        filename = os.path.join(
+            "fallback", named(prefix, stamp) if named
+            else f"{prefix}_{stamp}.hm")
         ok = mgr.save_game(filename, compress=True)
         if ok:
+            # One of these is written on every Continue: keep the newest
+            # few of this career's, never touch another career's.
+            if named:
+                mgr.prune_career_files(
+                    fallback_dir, named(prefix)[:-3] + "_", FALLBACK_KEEP)
             print(f"[sim-progress] Fallback save created: {filename}")
             return filename
     except Exception as e:
