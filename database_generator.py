@@ -539,6 +539,8 @@ LEAGUE_STRUCTURES = {
 # rarity normalization, no promotion backstop). Tuned so a fresh league
 # lands ~6-12 at 90+ (qa_generation_distribution.py).
 _R3_GENERATIONAL_SHARE = 0.60
+# Chance a new league opens with a generational skater already in it.
+LEAGUE_GENERATIONAL_CHANCE = 0.75
 
 # R3 (2026-10-13): EVERY attribute that feeds Player.overall_rating()
 # (game_classes.py) must scale with quality_modifier, by position group.
@@ -978,6 +980,8 @@ class DatabaseGenerator:
             if getattr(self, '_headless_sim', False):
                 raise
 
+        self._crown_league_stars(main_league)
+
         # Prior-season production (Lane C 2026-12-29): seed last
         # season's line for the whole generated pool AFTER rarity
         # normalization (final overalls) and BEFORE perceived pricing,
@@ -1021,6 +1025,47 @@ class DatabaseGenerator:
             debug_print(f"identity seeding FAILED: {_e_identity}")
 
         return main_league
+
+    @classmethod
+    def _crown_league_stars(cls, league) -> None:
+        """Give the top of a new league some height.
+
+        Fresh leagues topped out at 90-92 with nobody at 95+. The best
+        three now read 92-94, and most leagues open with one generational
+        skater in his prime at 95-96 (Caleb, 2026-12-31). Only players
+        already at the top move, so the 90+ and 85+ counts stay as tuned.
+        """
+        import random as _random
+        import zlib
+        from game_classes import PlayerPosition
+        import potential_bands
+        pool = sorted(
+            (p for t in league.teams for p in (t.roster or [])
+             if t.league_name == "National Hockey League"
+             and 21 <= p.age <= 31 and p.overall_rating() >= 88),
+            key=lambda p: -p.overall_rating())
+        # Own stream: nothing else in the generated league shifts.
+        rng = _random.Random(zlib.crc32(
+            "|".join(p.full_name for p in pool).encode()))
+        skaters = [p for p in pool if p.age <= 28
+                   and p.primary_position != PlayerPosition.GOALIE]
+        if skaters and rng.random() < LEAGUE_GENERATIONAL_CHANCE:
+            star = skaters[0]
+            pool.remove(star)
+            target = rng.randint(95, 96)
+            cls._scale_player_to_overall(star, target)
+            # That helper stops every attribute at 96, a point or so short.
+            while int(star.overall_rating()) < target:
+                for attr in star._ovr_attributes():
+                    setattr(star, attr, min(99, getattr(star, attr) + 1))
+            star.generational = True
+            star.potential_grade = star.true_potential_grade = "A+"
+            star.potential = star.peak_rating = rng.randint(97, 99)
+            potential_bands.seed_band(star, force=True)
+        for star, target in zip(pool, (94, 93, 92)):
+            if star.overall_rating() < target:
+                cls._scale_player_to_overall(star, target)
+                potential_bands.seed_band(star, force=True)
 
     @staticmethod
     def _scale_player_to_overall(player, target: int) -> None:

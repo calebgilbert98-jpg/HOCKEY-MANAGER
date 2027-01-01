@@ -895,9 +895,8 @@ class FreeAgencyFrenzy(EventDayHubView):
                 ovr = p.overall_rating()
                 age = getattr(p, 'age', '?')
                 try:
-                    from attribute_composites import talent_tier as _tt2
-                    _ftier = _tt2(
-                        ovr, getattr(p, "primary_position", None))
+                    from attribute_composites import talent_tier_at as _tt2
+                    _ftier = _tt2(p, ovr)
                 except Exception:
                     _ftier = "?"
                 lines.append(f"{i}. {name}  ({pos}, {age})  {_ftier}")

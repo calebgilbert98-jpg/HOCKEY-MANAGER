@@ -695,14 +695,14 @@ class PlayerProfileScreen(BaseScreen):
         add_pill(f"Age {safe_call(lambda: getattr(p, 'age', '?'), '?', context='player_profile/_build_header')}")
         tier = None
         try:
-            from attribute_composites import talent_tier, \
+            from attribute_composites import talent_tier_at, \
                 talent_tier_color
             # Tier from the user club's scout belief, not true OVR.
             from scouting_profiles import belief_overall_fail_closed
             tier = safe_call(
-                lambda: talent_tier(belief_overall_fail_closed(
-                    p, team=self._user_team()),
-                    getattr(p, "primary_position", None)),
+                lambda: talent_tier_at(
+                    p, belief_overall_fail_closed(
+                        p, team=self._user_team())),
                 context='player_profile/_build_header')
             if tier:
                 add_pill(tier, talent_tier_color(tier))
@@ -867,10 +867,9 @@ class PlayerProfileScreen(BaseScreen):
                              "", context='player_profile/hero') or "")
         tier = ""
         try:
-            from attribute_composites import talent_tier
+            from attribute_composites import talent_tier_at
             if ovr:
-                tier = talent_tier(
-                    ovr, getattr(p, "primary_position", None))
+                tier = talent_tier_at(p, ovr)
         except Exception:
             tier = ""
         role = arch or tier

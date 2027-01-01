@@ -1804,7 +1804,7 @@ def _chance_matchup_tilt(shooter, defenders, goalie,
         # Tier-based (Muck 2026-10-01): the goalie read is coarse.
         _govr = _chance_attr(goalie, "overall", 88.0)
         try:
-            from attribute_composites import tier_proxy_overall as _tpo_gm
+            from attribute_composites import match_gauge_overall as _tpo_gm
             _govr = float(_tpo_gm(float(goalie.overall_rating())))
         except Exception:
             try:

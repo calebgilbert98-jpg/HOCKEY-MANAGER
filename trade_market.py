@@ -134,10 +134,10 @@ def _belief_tier(player, team=None):
     """Talent tier of the perceiver's belief overall (league book when
     team is None -- public narrative, never sealed truth)."""
     try:
-        from attribute_composites import talent_tier
+        from attribute_composites import talent_tier_at
         from scouting_profiles import belief_overall_fail_closed
-        return talent_tier(belief_overall_fail_closed(player, team=team),
-                           getattr(player, "primary_position", None))
+        return talent_tier_at(
+            player, belief_overall_fail_closed(player, team=team))
     except Exception:
         _logger_tm.exception("belief tier lookup failed for %s",
                              getattr(player, "full_name", "?"))

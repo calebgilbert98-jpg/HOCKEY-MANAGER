@@ -683,8 +683,8 @@ COMPOSITE_KEYS = tuple(_COMPOSITES.keys())
 #: floor, index, rep, colour, forward / defence / goalie label.
 _GOLD, _GREEN, _WHITE, _GREY = "#e8b34b", "#22c55e", "#f1f5f9", "#94a3b8"
 _TIER_TABLE = (
-    (92, 0, 94, _GOLD, "Generational", "Generational", "Generational"),
-    (88, 0, 89, _GOLD, "Superstar", "Superstar", "Superstar"),
+    (95, 0, 96, _GOLD, "Generational", "Generational", "Generational"),
+    (88, 0, 90, _GOLD, "Superstar", "Superstar", "Superstar"),
     (84, 1, 86, _GOLD, "Elite", "Elite", "Elite"),
     (80, 2, 82, _GREEN, "NHL 1st line", "NHL top pair", "NHL No. 1"),
     (76, 3, 78, _GREEN, "NHL top 6", "NHL top 4", "NHL starter"),
@@ -711,10 +711,19 @@ def _tier_row(overall):
     return next((r for r in _TIER_TABLE if ovr >= r[0]), _TIER_TABLE[-1])
 
 
-def talent_tier(overall, position=None) -> str:
+#: A player flagged generational keeps the name from here up; anyone else
+#: is a Superstar until 95.
+GENERATIONAL_LABEL_FLOOR = 92
+
+
+def talent_tier(overall, position=None, generational=False) -> str:
     """Tier label for a rating. ``position`` (enum, "LD", "G", ...) picks
     the defence or goalie wording; without it the forward wording is used.
+    ``generational`` is the public flag from the draft or a new league.
     """
+    if generational and _tier_row(overall)[0] < 95 \
+            and int(overall) >= GENERATIONAL_LABEL_FLOOR:
+        return _TIER_TABLE[0][4]
     text = str(getattr(position, "value", position) or "").upper()
     if text in ("D", "LD", "RD") or "DEFEN" in text:
         column = 5
@@ -732,8 +741,13 @@ def talent_tier_color(tier: str) -> str:
 
 def talent_tier_for_player(player) -> str:
     """Tier label for a player object (calls player.overall_rating())."""
-    return talent_tier(player.overall_rating(),
-                       getattr(player, "primary_position", None))
+    return talent_tier_at(player, player.overall_rating())
+
+
+def talent_tier_at(player, overall) -> str:
+    """Tier label for a player at a rating someone believes he has."""
+    return talent_tier(overall, getattr(player, "primary_position", None),
+                       bool(getattr(player, "generational", False)))
 
 
 def tier_index(tier: str) -> int:
@@ -783,6 +797,15 @@ def tier_proxy_overall(overall) -> int:
     return _tier_row(overall)[2]
 
 
+def match_gauge_overall(overall) -> int:
+    """Coarse overall for the match engine (chemistry, matchups, goalie
+    edge). Scoring was tuned with everyone below 76 read as 66, so games
+    keep that reading and the labels can change freely.
+    """
+    ovr = int(overall)
+    return 66 if ovr < 76 else 91 if ovr >= 88 else tier_proxy_overall(ovr)
+
+
 def ai_perceived_tier(player, perceiver_team=None) -> str:
     """The talent tier an AI GM perceives for a player (fog-of-war parity).
 
@@ -793,8 +816,8 @@ def ai_perceived_tier(player, perceiver_team=None) -> str:
     become a sealed-value leak. The AI never peeks at a true numeric
     overall the human can't see.
     """
-    return talent_tier(_perceived_overall(player, perceiver_team),
-                       getattr(player, "primary_position", None))
+    return talent_tier_at(player,
+                          _perceived_overall(player, perceiver_team))
 
 
 def _perceived_overall(player, perceiver_team):
