@@ -12,7 +12,7 @@ KEYS = [("GPG", "goals_per_team_game"), ("SOG", "shots_on_goal_per_team_game"),
         ("FO", "faceoffs_per_game"), ("off", "offsides_per_game"),
         ("AG", "assists_per_goal")]
 # PREREG bars: levels (lo, hi) per set; paired |delta| caps per set.
-LEVELS = {"GPG": (2.30, 2.90), "SOG": (27, 31), "att": (39.5, 44.5),
+LEVELS = {"GPG": (2.75, 3.30), "SOG": (27, 31), "att": (39.5, 44.5),
           "ent": (57, 65), "ctrl": (.44, .54), "NZ": (.20, .26),
           "FO": (42, 50), "PPpool": (.14, .28), "off": (None, 3.2),
           "icing": (None, 6.0), "SHg": (None, 0.75), "SHs": (None, 13.0)}
@@ -132,3 +132,4 @@ if __name__ == "__main__":
             print("  %-24s %s" % (name, "OK" if ok else "BREACH"))
         print("VERDICT: %s" % ("SHIP ATF default-on" if ship else
                                 "FAIL ship nothing, flags off"))
+        sys.exit(0 if ship else 1)

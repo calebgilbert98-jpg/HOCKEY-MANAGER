@@ -155,11 +155,11 @@ def test_hash_refusal_is_plain():
         assert plain_failure(exc) == str(exc)
 
 
-def test_launch_reports_done_then_failed():
-    tmp = tempfile.mkdtemp()
+def test_launch_reports_done_then_failed(tmp_path, monkeypatch):
+    tmp = str(tmp_path)
     real_install_dir = updater.install_dir
     updater.install_dir = lambda: tmp
-    os.environ.pop("PD_NO_UPDATE_CHECK", None)
+    monkeypatch.delenv("PD_NO_UPDATE_CHECK", raising=False)
     try:
         updater.write_update_marker(tmp, "done", "0.26.79")
         schedule_update_check(_app, delay_ms=0)

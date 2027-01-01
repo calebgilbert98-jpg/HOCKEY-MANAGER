@@ -25,9 +25,6 @@ EXPECTED_KEYS = {
     "pinned_players", "prospect_watch", "milestone_watch",
     "trophy_case", "headlines",
 }
-BOSTON_SAVE = os.path.expanduser(
-    "~/workspace/HOCKEY-MANAGER-native-ui/saves/"
-    "Boston_Bruins_career.hm")
 
 
 def _stats(**kw):
@@ -354,8 +351,7 @@ def test_inseason_widgets():
     trade = out["trade_watch"]
     assert "Trade offer" in trade["rows"][0]["left"]
     assert any("Buffalo Sabres" in r["right"] for r in trade["rows"])
-    assert not any("Ottawa" in _all_text(trade) for _ in [0]) \
-        or "Declined" not in _all_text(trade)
+    assert "Ottawa" not in _all_text(trade)
     assert "deadline" in trade["note"].lower()
 
     picks = out["draft_picks"]
@@ -488,27 +484,26 @@ _REAL = {}
 
 
 def _real_career():
-    if "game" not in _REAL:
-        os.chdir(REPO)
-        from game_manager import GameManager
+    """A seeded new career, as the wizard starts one."""
+    import contextlib
+    import io
+    import random
+    from game_manager import GameManager
+    with contextlib.redirect_stdout(io.StringIO()):
+        random.seed(20)
         gm = GameManager()
-        assert gm.save_manager.load_game(BOSTON_SAVE, quiet=True), \
-            "Boston save failed to load"
-        _REAL["game"] = gm
-        _REAL["gm"] = getattr(gm, "game_manager", None) or gm
-        _REAL["team"] = _REAL["gm"].user_team
-    return _REAL["game"], _REAL["gm"], _REAL["team"]
+        gm.apply_startup_settings({
+            "database_size": "Default", "fantasy_draft": False,
+            "fog_of_war": True, "user_league": "NHL", "gm_name": "Hub"})
+        gm.set_user_team("Boston Bruins")
+        gm.setup_new_game()
+    return gm, gm, gm.user_team
 
 
 def test_real_boston_career_smoke():
-    if not os.path.exists(BOSTON_SAVE):
-        try:
-            import pytest
-            pytest.skip("Boston save not present")
-        except ImportError:
-            print("SKIP real Boston career: save not present")
-            return
     game, gm, team = _real_career()
+    team.roster[3].is_injured = True
+    team.roster[3].games_remaining_injured = 6
     print("real career: %s on %s" % (team.team_name, gm.current_date))
     for key, fn in WIDGET_BUILDERS.items():
         opts = {}
@@ -521,7 +516,7 @@ def test_real_boston_career_smoke():
         print("  %-18s %d rows  %s" % (key, len(res["rows"]), sample))
         text = _all_text(res)
         assert "OVR" not in text and "potential" not in text.lower(), key
-    # Known preseason truths of this save (2026-09-15, 0 GP).
+    # What a new career has on its first day (2026-09-15, 0 GP).
     assert WIDGET_BUILDERS["draft_picks"](game, gm, team)["rows"]
     dates = WIDGET_BUILDERS["key_dates"](game, gm, team, limit=10)
     assert any("Trade Deadline" in r["left"] for r in dates["rows"])

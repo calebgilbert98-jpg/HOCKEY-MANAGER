@@ -190,7 +190,11 @@ def fetch_latest_manifest(opener=urllib.request.urlopen, timeout=15):
     manifest.setdefault("size", payload.get("size"))
     digest = (payload.get("digest") or "").removeprefix("sha256:")
     if digest:
-        manifest.setdefault("sha256", digest)
+        # GitHub works this one out itself from the file it serves.
+        if manifest.get("sha256", digest).lower() != digest.lower():
+            raise ValueError("The download couldn't be verified, so "
+                             "nothing was changed.")
+        manifest["sha256"] = digest
     return manifest
 
 

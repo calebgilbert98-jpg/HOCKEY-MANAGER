@@ -17,6 +17,23 @@ import trade_reaction as tr
 TODAY = "2026-11-20"
 
 
+@pytest.fixture(autouse=True)
+def _put_back(world):
+    """One league for the file, as it was before each test."""
+    league = world.league
+    keep = {t: {k: dict(v) if isinstance(v, dict) else
+                list(v) if isinstance(v, list) else v
+                for k, v in vars(t).items()} for t in league.teams}
+    people = {p: dict(vars(p)) for t in league.teams for p in t.roster}
+    own = {k: dict(v) if isinstance(v, dict) else
+           list(v) if isinstance(v, list) else v
+           for k, v in vars(league).items()}
+    yield
+    for thing, was in [*keep.items(), *people.items(), (league, own)]:
+        vars(thing).clear()
+        vars(thing).update(was)
+
+
 @pytest.fixture(scope="module")
 def world():
     random.seed(5)

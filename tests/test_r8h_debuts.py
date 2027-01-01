@@ -231,7 +231,8 @@ check("dressed (TOI>0) debut fires", len(stories) == 1)
 p = mkplayer("Junk Gp", "1")
 home = mkteam("Blades", [p])
 away = mkteam("Wolves", [mkplayer("Veteran Foe", 300)])
-res = mkresult(home, away, 3, 2, home, {"l1": mkline(p)})
+res = mkresult(home, away, 3, 2, home, {"l1": mkline(p)},
+               toi={p.id: 900})
 check("junk str nhl_games_played stays silent",
       run_bucket(mkapp(home, away, res, GAME_DAY), DAY) == [])
 p.nhl_games_played = True
@@ -249,7 +250,8 @@ p = types.SimpleNamespace(id=12345, nhl_games_played=1,
                                                     prior_nhl_gp=[]))
 home = mkteam("Blades", [p])
 away = mkteam("Wolves", [mkplayer("Veteran Foe", 300)])
-res = mkresult(home, away, 3, 2, home, {"l1": mkline(p)})
+res = mkresult(home, away, 3, 2, home, {"l1": mkline(p)},
+               toi={p.id: 900})
 check("nameless player stays silent",
       run_bucket(mkapp(home, away, res, GAME_DAY), DAY) == [])
 
@@ -259,7 +261,8 @@ real = mkplayer("Real Bloke", 300, season_gp=60, season_goals=20,
 ghost = mkplayer("Ghost Skater", 1, season_gp=1)
 home = mkteam("Blades", [real])
 away = mkteam("Wolves", [mkplayer("Veteran Foe", 300)])
-res = mkresult(home, away, 3, 2, home, {"l1": mkline(ghost)})
+res = mkresult(home, away, 3, 2, home, {"l1": mkline(ghost)},
+               toi={ghost.id: 900})
 check("phantom (not on either roster) stays silent",
       run_bucket(mkapp(home, away, res, GAME_DAY), DAY) == [])
 

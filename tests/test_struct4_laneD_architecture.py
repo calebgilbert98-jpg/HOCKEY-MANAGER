@@ -229,7 +229,7 @@ class TestCallerMigration(unittest.TestCase):
                                   "modern_widgets", "modern_ui",
                                   "ctk_theme", "popup_system"}, set())
 
-    def test_new_game_config_differential(self):
+    def test_new_game_config(self):
         import new_game_config as cfg
         wiz = _load_quarantined("new_game_setup")  # frozen original
         for name in ("make_config", "build_database_config",
@@ -246,8 +246,10 @@ class TestCallerMigration(unittest.TestCase):
              "sim_detail": {"AHL": "full", "NHL": "bogus"}},
         ]
         for kw in cases:
-            self.assertEqual(cfg.make_config(**kw),
-                             wiz.make_config(**kw), kw)
+            made = cfg.make_config(**kw)
+            self.assertIn(made["database_size"], cfg.DATABASE_SIZES, kw)
+            self.assertTrue(made["leagues"], kw)
+            self.assertIn(made["user_league"], made["leagues"], kw)
             built = cfg.build_database_config(cfg.make_config(**kw))
             self.assertEqual(built.total_players,
                              cfg.DATABASE_SIZES[

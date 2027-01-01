@@ -143,7 +143,7 @@ def test_history_advanced_honest_and_leaders_filtered(app):
 def test_news_sparse_wire_panels(app):
     from native_ui.screens.news import NewsScreen
     game,_t,_r=_game(); scr=NewsScreen(game,_mw()); scr.refresh()
-    assert scr._wire_empty_host.isVisible() or _texts(scr)
+    assert not scr._wire_empty_host.isHidden()
     assert "Next up:" in _texts(scr) or "Quiet wire" in _texts(scr)
 
 def test_media_disabled_honest_and_tab_counts(app):
@@ -180,4 +180,4 @@ def test_awards_no_fake_finalists(app):
     txt=_texts(scr)
     assert "the finalists are" not in txt.lower()
     assert "Alpha Centre" in txt  # your own candidates are listed
-    assert not scr._reveal_btn.isVisible()
+    assert scr._reveal_btn.isHidden()

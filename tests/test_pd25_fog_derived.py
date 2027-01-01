@@ -353,10 +353,9 @@ class TestAdversarialGeneratedCareer(unittest.TestCase):
                     band = node.get("potential_band")
                     if isinstance(band, dict):
                         self.assertEqual(band["history"], [])
-                        self.assertNotEqual(
-                            band.get("seeded_from"), "A+"
-                            if node["potential_grade"] == "F"
-                            else None)
+                        if node["potential_grade"] == "F":
+                            self.assertNotEqual(
+                                band.get("seeded_from"), "A+")
                     beliefs = node.get("scout_belief_grades") or {}
                     self.assertTrue(
                         set(beliefs) <= {viewer}, beliefs)

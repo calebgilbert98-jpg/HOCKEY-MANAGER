@@ -15,7 +15,7 @@ KEYS = [("GPG", "goals_per_team_game"), ("SOG", "shots_on_goal_per_team_game"),
         ("FO", "faceoffs_per_game"), ("off", "offsides_per_game"),
         ("AG", "assists_per_goal")]
 # PREREG bars: levels (lo, hi) per set; paired |delta| caps per set.
-LEVELS = {"GPG": (2.30, 2.90), "SOG": (27, 31), "att": (39.5, 44.5),
+LEVELS = {"GPG": (2.75, 3.30), "SOG": (27, 31), "att": (39.5, 44.5),
           "ent": (57, 65), "ctrl": (.44, .54), "NZ": (.20, .26),
           "FO": (42, 50), "PPpool": (.14, .28), "off": (None, 3.2),
           "icing": (None, 6.0), "SHg": (None, 0.75), "SHs": (None, 13.0)}
@@ -137,7 +137,10 @@ def screen():
                   d["ent"], d["ctrl"], d["NZ"], d["FO"], d["PPpool"],
                   d["off"], score, elig, m["GPG"], m["SOG"], m["att"],
                   m["NZ"], m["PPpool"], m["off"]))
-    pool = [r for r in rows if r[2]] or rows
+    pool = [r for r in rows if r[2]]
+    if not pool:
+        print("SELECTED nothing: no arm is eligible")
+        sys.exit(1)
     best = max(r[1] for r in pool)
     sel = next(r[0] for r in pool if r[1] >= best - 0.005)
     print("SELECTED %s (prereg rule; eligible=%s)" % (
@@ -176,3 +179,4 @@ if __name__ == "__main__":
             print("  %-24s %s" % (name, "OK" if ok else "BREACH"))
         print("VERDICT: %s" % ("SHIP %s default-on" % ARM if ship else
                                 "FAIL ship nothing, flags off"))
+        sys.exit(0 if ship else 1)

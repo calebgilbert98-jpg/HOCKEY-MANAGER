@@ -114,8 +114,8 @@ def test_monthly_engine_uses_authority():
         eng.process_monthly_development(p)
     led = da.ledger_summary(p)
     assert led["pos"] <= da.texture_budget(19)
-    if led["pos"]:
-        assert "monthly" in led["by_source"]
+    assert led["pos"] > 0, "a 19-year-old A grade grew nothing in a year"
+    assert "monthly" in led["by_source"]
 
 
 # --- staff market ----------------------------------------------------------

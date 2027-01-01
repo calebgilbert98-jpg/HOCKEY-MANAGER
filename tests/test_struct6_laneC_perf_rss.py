@@ -71,7 +71,7 @@ def test_ensure_band_no_identity_churn_and_reseed():
     assert pb.ensure_band(p3)["v"] == pb.BAND_VERSION
 
 
-def test_practice_mult_matches_breakdown():
+def test_practice_total_is_the_product_of_its_parts():
     import coach_practice as cp
     team = SimpleNamespace(tactic_even_strength="Offensive",
                            tactic_power_play="Very Offensive",
@@ -87,6 +87,10 @@ def test_practice_mult_matches_breakdown():
         aff, _ = cp.archetype_affinity(player, drill)
         sysfit, _l, _t = cp.system_practice_fit(team, drill)
         assert aff == bd["affinity"] and sysfit == bd["system"]
+        product = (bd["coach_mult"] * bd["affinity"] * bd["attitude"]
+                   * bd["fit"] * bd["system"] * bd["style_fit"])
+        want = min(1.75, max(0.45, product))
+        assert abs(bd["total_mult"] - want) < 0.005
 
 
 def test_dev_ctx_cache_rng_and_result_identical():

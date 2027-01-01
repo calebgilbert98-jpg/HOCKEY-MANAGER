@@ -92,7 +92,8 @@ def run_one(args):
     shots_tot = sim.shots["home"] + sim.shots["away"]
     saves_tot = sim.saves["home"] + sim.saves["away"]
     goals_tot = sim.home_score + sim.away_score  # incl SO +1
-    reg_goals = goals_tot  # SO adds 1; noted, small
+    # A shootout win counts one goal nobody scored in play.
+    reg_goals = goals_tot - (1 if getattr(sim, "_so_winner", None) else 0)
     ent = sim.entries["home"] + sim.entries["away"]
     cent = sim.controlled_entries["home"] + sim.controlled_entries["away"]
     return {

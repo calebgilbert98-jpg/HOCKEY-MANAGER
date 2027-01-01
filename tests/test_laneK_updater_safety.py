@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import pytest
 import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -18,6 +20,13 @@ from native_ui import updater
 import user_paths
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+@pytest.fixture(autouse=True)
+def _put_back(tmp_path, monkeypatch):
+    """Each test's own user data and temp folder, gone again afterwards."""
+    monkeypatch.setenv("PD_USER_DATA", str(tmp_path / "user"))
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
 
 def _mk(root, version):
@@ -239,7 +248,7 @@ def test_helper_copies_full_install_not_exe_only():
         captured["cwd"] = kw.get("cwd")
 
     updater.subprocess.Popen = fake_popen
-    old_frozen = getattr(sys, "frozen", False)
+    had_frozen = hasattr(sys, "frozen")
     old_exe = sys.executable
     try:
         sys.frozen = True
@@ -247,7 +256,8 @@ def test_helper_copies_full_install_not_exe_only():
         updater.launch_helper(os.path.join(tmp, "stage"), install)
     finally:
         updater.subprocess.Popen = real_popen
-        sys.frozen = old_frozen
+        if not had_frozen:
+            del sys.frozen
         sys.executable = old_exe
     helper_dir = captured["cwd"]
     # One-folder build needs _internal beside the exe to start.

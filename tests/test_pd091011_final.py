@@ -145,9 +145,8 @@ def test_pd10_meeting_dialogue_matrix():
             result = getattr(H, fn)(team, coach, *extra, rng)
             text = str(result[0])
             assert text.strip(), (label, fn, extra)
-            assert "False" not in text and "_" not in text.split(".")[0] \
-                or "win_cup" not in text, (label, fn, text)
-            assert "win_cup" not in text and "chaos_pressure" not in text
+            assert "False" not in text, (label, fn, text)
+            assert "_" not in text, (label, fn, text)
     # Coach opinion actually moves with personality: an authoritarian
     # resents losing the lineup card more than a collaborator does.
     auth = H._lines_reaction(team, coaches["authoritarian"], "gm", rng)

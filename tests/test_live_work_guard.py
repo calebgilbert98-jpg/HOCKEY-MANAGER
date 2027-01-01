@@ -61,7 +61,7 @@ PROTECTED = [
      "offer sheet panels under an empty target list"),
     ("native_ui/screens/media_center.py", "_jour_bottom_lay",
      "journalist faces panel"),
-    ("native_ui/screens/standings.py", "proj",
+    ("native_ui/screens/standings.py", "by_points = sorted(rows, key=lambda r: (-r.get(\"proj\"",
      "preseason projected standings"),
     ("multiplayer/net_host.py", '"ready": bool(',
      "ready state in the multiplayer lobby"),

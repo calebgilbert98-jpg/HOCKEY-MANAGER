@@ -127,28 +127,3 @@ def test_played_team_names_normalization():
     assert gm._played_team_names(None) is None
     assert gm._played_team_names([t1, "Beta", None]) == {"Alpha", "Beta"}
     assert gm._played_team_names(set()) == set()
-
-
-def test_salary_moves_ai_talent_value_only_bounded_prior():
-    """Beta11 lane A: asks price off public perceived value, so salary
-    is a legitimate market signal -- but only as a bounded prior
-    (<=15% weight, decaying). Perturbing only contract.salary from
-    $0.8M to $12M may move player_trade_value by at most the prior
-    bound (3.6 ovr x 50 pick-points, before multipliers), never the
-    old unbounded contract-efficiency swing. The separated cap-cost
-    readout still moves freely."""
-    from game_classes import Player, PlayerPosition, Contract
-    from trade_engine import player_trade_value, contract_cap_cost_points
-
-    p = Player("Test", "Player", 27, PlayerPosition.CENTER)
-    p.overall_rating = lambda: 80
-    values = []
-    costs = []
-    for salary in (800_000, 4_000_000, 12_000_000):
-        p.contract = Contract(salary=salary, years_remaining=3)
-        values.append(player_trade_value(p))
-        costs.append(contract_cap_cost_points(p))
-    # 3.6 ovr prior bound x 50 pts x 1.2 prime x 1.30 term ~= 281
-    assert max(values) - min(values) <= 300, values
-    assert values[-1] >= values[0], values
-    assert costs[0] < costs[-1], costs

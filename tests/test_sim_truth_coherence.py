@@ -55,18 +55,18 @@ def main():
                 ts, ots = r["ts"][name], r["ts"][opp]
                 rows = r["players"][name]
                 sk = [x for x in rows if x["pos"] != "GOALIE"]
-                if ts.get("goals_against") is not None:
-                    chk(f"{eng} ts GA == opp score",
-                        ts["goals_against"] == r["score"][1 - side])
-                if ts.get("goals_for") is not None:
-                    chk(f"{eng} ts GF == score",
-                        ts["goals_for"] == r["score"][side])
+                chk(f"{eng} ts has goals_against", ts.get("goals_against") is not None)
+                chk(f"{eng} ts GA == opp score",
+                    ts["goals_against"] == r["score"][1 - side])
+                chk(f"{eng} ts has goals_for", ts.get("goals_for") is not None)
+                chk(f"{eng} ts GF == score",
+                    ts["goals_for"] == r["score"][side])
                 chk(f"{eng} goals_by_period sums to score",
                     sum((ts.get("goals_by_period") or {}).values())
                     == r["score"][side])
-                if ts.get("faceoffs_won") is not None:
-                    chk(f"{eng} faceoffs mirror",
-                        ts["faceoffs_won"] == (ots.get("faceoffs_lost") or 0))
+                chk(f"{eng} ts has faceoffs_won", ts.get("faceoffs_won") is not None)
+                chk(f"{eng} faceoffs mirror",
+                    ts["faceoffs_won"] == (ots.get("faceoffs_lost") or 0))
                 if eng == "quick":
                     chk("quick player SOG == team SOG",
                         sum(x["shots"] for x in sk

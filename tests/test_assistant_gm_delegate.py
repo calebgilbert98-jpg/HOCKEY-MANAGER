@@ -89,6 +89,17 @@ class FakeGame:
         self.applied.append(("arbitration", walk))
 
 
+def test_fake_game_matches_the_real_one():
+    import inspect
+    from game_manager import GameManager
+    for name, fake in vars(FakeGame).items():
+        if name.startswith("apply_"):
+            real = getattr(GameManager, name)
+            want = list(inspect.signature(fake).parameters)
+            have = list(inspect.signature(real).parameters)
+            assert len(have) >= len(want), name
+
+
 def _captains_blocker(game):
     def _auto():
         r = game.user_team.roster

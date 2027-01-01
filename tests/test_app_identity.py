@@ -23,8 +23,6 @@ def test_packaging_wiring():
 
 def test_runtime_identity():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    sys.path.insert(0, os.path.expanduser(
-        "~/workspace/puck-struct10-scratch/pylibs"))
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
     from native_ui.app_icon import apply_app_identity, icon_path

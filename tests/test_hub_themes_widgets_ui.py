@@ -1,7 +1,7 @@
 """Hub Phase 1 colours + Phase 2 widgets UI integration.
 
 Real Toronto career, real MainWindow/HubPage, Qt offscreen.
-Run: ~/workspace/.pdvenv/bin/python tests/test_hub_themes_widgets_ui.py
+Run: python tests/test_hub_themes_widgets_ui.py
 """
 import os
 import shutil
@@ -32,10 +32,7 @@ from native_ui.main_window import (  # noqa: E402
     HUB_DEFAULT_VISIBLE, HUB_EXTRA_PANELS, HubPage, MainWindow)
 
 _game = GameManager()
-try:
-    _game.set_user_team("Toronto Maple Leafs")
-except Exception:
-    _game.user_team = _game.league.teams[0]
+_game.set_user_team("Toronto Maple Leafs")
 _game.setup_new_game()
 _win = MainWindow(game=_game)
 _win.resize(1600, 1000)
@@ -177,7 +174,7 @@ def test_extra_widgets_add_fill_and_span():
     _hub._hub_resize_widget("panels", "cap_expiring", 1)
     _hub.refresh(_game); _app.processEvents()
     narrow = _hub.panel_cap_expiring._body.count()
-    assert wide >= narrow
+    assert wide > narrow
 
 
 def test_rival_pinned_config():

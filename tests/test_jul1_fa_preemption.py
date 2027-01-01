@@ -192,6 +192,28 @@ def test_rollover_defers_floor_and_signs_nobody():
     assert rl.can_dress_lineup(ai)
 
 
+def test_a_persons_club_is_left_alone():
+    """Same rollover, same dates: nobody signs or moves men for a person."""
+    from ai_team_management import AITeamManager
+    mine = short_team("Human Club")
+    mine.is_human_managed = mine.is_user_team = True
+    mine.ahl_roster = [P(PP.CENTER, 76, 900_000, name="Farm Recall")]
+    ai = short_team()
+    before = list(mine.roster), list(mine.ahl_roster)
+    lg = league([mine, ai], fa_pool())
+    mgr = AITeamManager.__new__(AITeamManager)
+    mgr.team_strategies = {}
+    mgr._league_ref = lg
+    mgr._cap_system = None
+    mgr._player_ask = lambda p, overall=None, league=None: 6_000_000
+    mgr.rollover_roster_fill([mine, ai], lg.free_agents,
+                             date(2027, 7, 1), league=lg)
+    for day in (2, 15):
+        mgr.daily_compliance([mine, ai], lg.free_agents,
+                             date(2027, 7, day))
+    assert (mine.roster, mine.ahl_roster) == before
+
+
 def test_floor_signing_refuses_live_consideration_bid():
     from ai_team_management import AITeamManager
     ros = skaters(12, 6, salary=3_000_000) + [P(PP.GOALIE, 84),

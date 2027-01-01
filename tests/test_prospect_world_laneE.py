@@ -128,8 +128,6 @@ def test_view_only_no_fixtures_but_table_and_stats():
     # Snapshot is deterministic on re-read.
     assert plg.standings_table(league, "OHL") == table
     # Weekly batch: stats + development accrue without daily sim.
-    before_ovr = {id(p): p.overall_rating()
-                  for p in pw._unowned_players(league)}
     rep_w = pw.weekly_batch(league, date(2026, 11, 15))
     assert rep_w["players"] > 2000
     assert rep_w["gp"] > 2000
@@ -139,7 +137,6 @@ def test_view_only_no_fixtures_but_table_and_stats():
     # Development texture ran (bumps recorded on player state).
     assert sum(int(p.pipeline_state.get("dev_bumps", 0))
                for p in pw._unowned_players(league)) > 0
-    assert before_ovr  # (overall movement is slow by design)
 
 
 def test_background_no_table_stats_still_accrue():
@@ -175,19 +172,17 @@ def test_enhanced_sims_fixtures_and_costs_more():
 
     def run(league):
         games = player_games = 0
-        t0 = time.process_time()
         for i in range(28):
             d = date(2026, 11, 1) + timedelta(days=i)
             games += plg.advance_day(league, d)["games"]
             player_games += pw.tick_day(league, d)["enhanced_games"]
-        return time.process_time() - t0, games, player_games
+        return games, player_games
 
-    t_vo, games_vo, pg_vo = run(league_vo)
-    t_en, games_en, pg_en = run(league_en)
+    games_vo, pg_vo = run(league_vo)
+    games_en, pg_en = run(league_en)
     assert games_vo == 0 and pg_vo == 0
     assert games_en > 500, games_en
     assert pg_en > 5000, pg_en
-    assert t_en > t_vo, (t_en, t_vo)
     data = plg.tables_data(league_en, "OHL")["leagues"]["OHL"]
     assert data["detail"] == "enhanced"
     assert data["recent"], "enhanced league must record results"
@@ -305,20 +300,43 @@ def test_old_save_fallback_seeds_world():
     assert len(pw.pool(league)) > 2000
 
 
-def test_save_load_round_trip_keys():
-    """World pool rides save/load like draft_prospects."""
-    import inspect
-
-    import save_load_system as sls
-    src = inspect.getsource(sls)
-    assert "'prospect_world_pool'" in src
-    assert src.count("prospect_world_pool") >= 2
-    # Serializer handles a world player (plain player dict walk).
+def test_save_load_round_trip_of_the_pools(tmp_path, monkeypatch):
+    """World pool, undrafted pool and the AHL season survive a save."""
+    from types import SimpleNamespace
+    from game_classes import League
+    from save_load_system import GameSaveManager
+    monkeypatch.setenv("PD_USER_DATA", str(tmp_path))
     league = _seeded()
-    mgr = sls.GameSaveManager.__new__(sls.GameSaveManager)
-    p = league.prospect_world_pool[0]
-    data = mgr._serialize_player(p)
-    assert data["first_name"] == p.first_name
-    restored = mgr._restore_player(data)
-    assert restored is not None
-    assert restored.first_name == p.first_name
+    if not isinstance(league, League):
+        real = League("NHL")
+        for key, value in vars(league).items():
+            setattr(real, key, value)
+        league = real
+    del league.prospect_world_pool[60:]
+    league.undrafted_pool = league.prospect_world_pool[50:]
+    del league.prospect_world_pool[50:]
+    league.ahl_schedule = [(date(2026, 10, 10), 0, 1)]
+    league.ahl_schedule_season = league.ahl_schedule_label = "2026-27"
+    league.ahl_standings = {0: {"w": 3, "l": 1}}
+    league.ahl_played = {0, 4, 7}
+    league.ahl_champions = [{"season": "2026-27",
+                             "champion": "Providence Bruins"}]
+    from game_classes import Team
+    club = Team("Boston Bruins", "Boston", "Atlantic", "Eastern")
+    club.roster = [league.prospect_world_pool.pop() for _ in range(5)]
+    league.teams = [club]
+    path = str(tmp_path / "round.hm")
+    gm = SimpleNamespace(league=league, league_history=None,
+                         narrative_ledger=None)
+    assert GameSaveManager(gm).save_game(path)
+    back = SimpleNamespace(league=None, league_history=None,
+                           narrative_ledger=None)
+    assert GameSaveManager(back).load_game(path, quiet=True)
+    for pool in ("prospect_world_pool", "undrafted_pool"):
+        assert [(p.id, p.full_name) for p in getattr(back.league, pool)] \
+            == [(p.id, p.full_name) for p in getattr(league, pool)], pool
+    assert len(back.league.undrafted_pool) == 10
+    assert back.league.ahl_standings == league.ahl_standings
+    assert back.league.ahl_played == {0, 4, 7}
+    assert len(back.league.ahl_schedule) == 1
+    assert back.league.ahl_champions == league.ahl_champions

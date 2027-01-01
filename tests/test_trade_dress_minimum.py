@@ -138,6 +138,12 @@ def test_post_trade_recall_skips_human_team():
     te._post_trade_ai_recall(t, None)
     assert not rl.can_dress_lineup(t), "human team must be left for the user"
     assert len(t.ahl_roster) == 4, "farm untouched for human team"
+    # A club another person runs in a multiplayer league, too.
+    t = _drain_ai_team()
+    t.is_user_team = False
+    t.is_human_managed = True
+    te._post_trade_ai_recall(t, None)
+    assert len(t.ahl_roster) == 4, "farm untouched for a claimed club"
 
 
 def test_chained_deals_cannot_recount_backfill():

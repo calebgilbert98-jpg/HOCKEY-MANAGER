@@ -17,6 +17,8 @@ Deterministic: all randomness seeded; synthetic players/teams.
 """
 import math
 import random
+
+import pytest
 import sys
 import os
 
@@ -30,6 +32,12 @@ import trade_market as tm
 import salary_cap_system as scs
 
 random.seed(20261014)
+
+
+@pytest.fixture(autouse=True)
+def _same_players():
+    """Each test rolls the same players, whichever ran before it."""
+    random.seed(20261014)
 
 _PID = [1000]
 

@@ -71,8 +71,7 @@ def test_fa_pool_prune_in_season_bound():
     assert dropped == 100
     assert len(lg.free_agents) == 1200
     names = {p.full_name for p in lg.free_agents}
-    assert all(f"Young{i}" in names or True for i in range(10))
-    assert sum(1 for n in names if n.startswith("T Young")) == 10
+    assert all(f"T Young{i}" in names for i in range(10)), names
     # Idempotent under the cap.
     assert ahl.prune_fa_pool(lg, fa_max=1200) == 0
 

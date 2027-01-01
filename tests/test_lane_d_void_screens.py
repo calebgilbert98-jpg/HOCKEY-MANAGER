@@ -132,8 +132,7 @@ def test_draft_recap_empty_is_honest_and_filled(app):
     scr.resize(1600, 950); scr.show(); scr.refresh()
     text = _texts(scr)
     assert "No draft recaps yet" in text
-    assert "What the recap will show" in text.upper() or \
-        "WHAT THE RECAP WILL SHOW" in text
+    assert "WHAT THE RECAP WILL SHOW" in text.upper()
     assert "64 prospects" in text
 
 

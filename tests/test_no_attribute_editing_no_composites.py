@@ -159,15 +159,6 @@ def test_save_fingerprint_binds_attributes():
     assert sl.validate_save_data(v2)[0] is True
 
 
-if __name__ == "__main__":
-    fns = [v for k, v in sorted(globals().items())
-           if k.startswith("test_")]
-    for fn in fns:
-        fn()
-        print("PASS", fn.__name__)
-    print(f"{len(fns)}/{len(fns)} pass")
-
-
 def test_speech_and_backing_once_per_day():
     import reputation_system as rs
     team = NS(roster=[], dynamics_log=[])
@@ -245,3 +236,12 @@ def test_press_morale_scales_not_flat_five():
     # PD-30: presser handlers extracted to game_manager_inbox verbatim.
     src = _src("game_manager_inbox.py")
     assert "_delta = max(-3, min(3, total_morale))" in src
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items())
+           if k.startswith("test_")]
+    for fn in fns:
+        fn()
+        print("PASS", fn.__name__)
+    print(f"{len(fns)}/{len(fns)} pass")

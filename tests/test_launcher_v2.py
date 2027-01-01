@@ -157,10 +157,15 @@ def test_download_network_failure_keeps_partial(tmp_path):
     def opener(req, timeout=0):
         raise OSError("connection dropped")
 
+    # What an earlier try fetched is still there to resume from.
+    part = dest + ".part"
+    with open(part, "wb") as fh:
+        fh.write(b"half a file")
     with pytest.raises(OSError):
         launcher_core.download_payload(
             "https://example.invalid/x.zip", dest, opener=opener)
-    # No partial existed yet; failure before first byte is clean.
+    with open(part, "rb") as fh:
+        assert fh.read() == b"half a file"
     assert not os.path.exists(dest)
 
 
@@ -191,14 +196,14 @@ def test_fetch_latest_manifest_first_install():
 
     def opener(req, timeout=0):
         url = req if isinstance(req, str) else req.full_url
-        body = ({"version": "0.26.93", "sha256": "b" * 64}
+        body = ({"version": "0.26.93", "sha256": "a" * 64}
                 if url.endswith("update.json") else release)
         return io.BytesIO(json.dumps(body).encode())
 
     m = launcher_core.fetch_latest_manifest(opener=opener)
     assert m["version"] == "0.26.93"
     assert m["payload_url"] == "https://x/payload.zip"
-    assert m["sha256"] == "b" * 64  # manifest wins over asset digest
+    assert m["sha256"] == "a" * 64
     assert m["size"] == 61000000
 
 

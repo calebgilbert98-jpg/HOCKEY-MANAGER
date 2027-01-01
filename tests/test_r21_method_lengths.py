@@ -48,17 +48,31 @@ BASELINE_OVER_200 = {
 
 
 def _func_lengths(path):
-    tree = ast.parse((REPO / path).read_text())
-    return {
-        n.name: n.end_lineno - n.lineno + 1
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    }
+    """{qualified name: lines}; the longest where a name is used twice."""
+    out = {}
+
+    def walk(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                walk(child, prefix + child.name + ".")
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = prefix + child.name
+                lines = child.end_lineno - child.lineno + 1
+                out[name] = max(lines, out.get(name, 0))
+                walk(child, name + ".")
+            else:
+                walk(child, prefix)
+    walk(ast.parse((REPO / path).read_text()), "")
+    return out
 
 
 def test_completed_methods_stay_under_200_lines():
     for fname, names in COMPLETED.items():
-        lengths = _func_lengths(fname)
+        main = {"game_manager.py": "GameManager.",
+                "simulation.py": "GameSim."}[fname]
+        lengths = {k.removeprefix(main): v
+                   for k, v in _func_lengths(fname).items()
+                   if k.startswith(main)}
         for name in names:
             assert name in lengths, "%s missing from %s" % (name, fname)
             assert lengths[name] <= 200, (

@@ -6,7 +6,7 @@ top15 81.0 -> 72.7, strength .785 -> .596) while goalies are
 retained (defensive_reduction .322 -> .220); absolute anchors
 penalised dilution twice, GPG/tm fell 2.12 -> 1.85, SV .939.
 Recentering adds back league-mean drift vs fresh references and
-must: be ~0 for a fresh league, ~+0.95 for seed404-2031, preserve
+must: be ~0 for a fresh league, ~+0.83 for seed404-2031, preserve
 team-vs-league spreads, and degrade to 0 without a league/context.
 """
 import os
@@ -32,7 +32,7 @@ def test_fresh_league_correction_is_zero():
 def test_diluted_league_correction_restores_expectation():
     corr = sb.lightweight_league_correction(SEED404_2031)
     # Slope 2.5 -> 2.2 (2026-12-29 parity) scales the correction.
-    assert 0.75 < corr < 0.95, corr
+    assert abs(corr - 0.83) < 0.05, corr
     assert 1.03 < sb.lightweight_fatigue_recenter(SEED404_2031) < 1.05
 
 

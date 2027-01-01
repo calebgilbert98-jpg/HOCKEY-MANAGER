@@ -48,17 +48,13 @@ def test_default_hidden_everywhere():
 
 def test_toggle_persists_and_gates():
     from native_ui.screens import settings as st
-    try:
-        from native_ui.screens.player_profile import composites_visible
-    except Exception:
-        composites_visible = None
+    from native_ui.screens.player_profile import composites_visible
     # Legacy per-career opt-ins never show composites by themselves.
-    if composites_visible is not None:
-        for game in (None, NS(), NS(show_composite_ratings=True),
-                     NS(startup_settings={
-                         "show_composite_ratings": True}),
-                     NS(game_manager=NS(show_composite_ratings=True))):
-            assert composites_visible(game) is False
+    for game in (None, NS(), NS(show_composite_ratings=True),
+                 NS(startup_settings={
+                     "show_composite_ratings": True}),
+                 NS(game_manager=NS(show_composite_ratings=True))):
+        assert composites_visible(game) is False
     ok, msg = st.set_setting("ui_preferences",
                              "show_composite_ratings", True)
     assert ok, msg
@@ -66,17 +62,15 @@ def test_toggle_persists_and_gates():
     with open(os.path.join(_TMP, "settings.json")) as f:
         raw = json.load(f)
     assert raw["ui_preferences"]["show_composite_ratings"] is True
-    if composites_visible is not None:
-        assert composites_visible() is True
-        # Even a legacy career flag False does not override the pref.
-        assert composites_visible(
-            NS(show_composite_ratings=False)) is True
+    assert composites_visible() is True
+    # Even a legacy career flag False does not override the pref.
+    assert composites_visible(
+        NS(show_composite_ratings=False)) is True
     ok, msg = st.set_setting("ui_preferences",
                              "show_composite_ratings", False)
     assert ok, msg
     assert st.get_show_composite_ratings() is False
-    if composites_visible is not None:
-        assert composites_visible() is False
+    assert composites_visible() is False
     # Reset to defaults returns to hidden.
     st.set_setting("ui_preferences", "show_composite_ratings", True)
     ok, failures = st.reset_to_defaults()

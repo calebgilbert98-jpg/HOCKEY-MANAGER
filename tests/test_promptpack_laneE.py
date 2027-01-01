@@ -50,11 +50,12 @@ def test_tiny_healthy_farm_sample_still_unscored():
 def test_late_callup_with_ahl_season_not_press_box_scored():
     p = _prospect()
     p.stats.games_played = 3
-    if getattr(p, "ahl_stats", None) is not None:
-        p.ahl_stats.games_played = 60
-        assert pb.annual_update(
-            p, {"source": "nhl", "season_year": 2027},
-            rng=random.Random(1), authority=True) is None
+    from game_classes import PlayerStats
+    p.ahl_stats = p.ahl_stats or PlayerStats()
+    p.ahl_stats.games_played = 60
+    assert pb.annual_update(
+        p, {"source": "nhl", "season_year": 2027},
+        rng=random.Random(1), authority=True) is None
 
 
 def test_nhl_usage_prices_into_env_factor():

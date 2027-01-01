@@ -225,7 +225,8 @@ class TestFingerprintV4(unittest.TestCase):
         ok, errors, _w = sl.validate_save_data(sd)
         self.assertFalse(ok)
         self.assertTrue(any("integrity" in e for e in errors))
-        # Same data stamped v3 (pre-fix save) still verifies.
+        # Same data stamped v3 still verifies, on purpose: saves from
+        # before the picks were covered have to go on loading.
         sd["integrity"] = sl._pool_fingerprint_v3(sd)
         self.assertTrue(sl.validate_save_data(sd)[0])
 

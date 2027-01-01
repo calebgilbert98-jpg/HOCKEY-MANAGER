@@ -7,10 +7,12 @@ scout deepening + amateur defaults, interval center offset,
 league-memory surfacing counter + wiring, CSV/player-editor
 missing documentation.
 """
+import itertools
 import os
 import random
 from types import SimpleNamespace
 
+_ids = itertools.count(1)
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -79,7 +81,7 @@ def _team(name, league_name, n_signed):
     players = []
     for i in range(n_signed):
         players.append(SimpleNamespace(
-            id=hash((name, i)) % 10_000_000, full_name=f"{name} P{i}",
+            id=next(_ids), full_name=f"{name} P{i}",
             jersey_number=(i % 98) + 1, captaincy=None, age=25,
             contract=SimpleNamespace(years_remaining=2, salary=1_000_000),
             season_history=[]))
@@ -321,7 +323,11 @@ def test_revolutionary_fleecing_actually_records_and_surfaces():
 
 def test_memory_wiring_points_present():
     playoff = _read("playoff_system.py")
-    assert "record_playoff_series_memory" in playoff
+    import ast
+    called = {getattr(n.func, "attr", getattr(n.func, "id", ""))
+              for n in ast.walk(ast.parse(playoff))
+              if isinstance(n, ast.Call)}
+    assert "record_playoff_series_memory" in called
     assert "_league_memory_recorded" in playoff
     trade = _read("trade_engine.py")
     assert "memory_callback_lines" in trade

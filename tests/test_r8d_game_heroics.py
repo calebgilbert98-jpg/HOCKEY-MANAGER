@@ -14,6 +14,7 @@ outside the season window, and on false premises (a 2-goal game is not a
 hat trick; a 1-goal-against game is not a shutout; a shootout winner is
 not an OT winner).
 """
+import re
 import sys
 import os
 import types
@@ -105,7 +106,7 @@ def test_hat_trick_fires():
                     3: line(d["s2"], g=1), 4: line(d["g2"], saves=22)})
     sts = stories(mkapp([res]))
     assert len(sts) >= 1, names(sts)
-    assert any("Sid Crosby" in s and "3" in s for s in sts), names(sts)
+    assert any("Sid Crosby" in s and re.search(r"hat trick|3 goals|three", s, re.I) for s in sts), names(sts)
 
 
 def test_hat_trick_names_true_team_and_score():
@@ -262,7 +263,7 @@ def test_four_point_night_fires():
     res = mkresult(d["home"], d["away"], 6, 3,
                    {1: line(d["s1"], g=1, a=3), 2: line(d["g1"], saves=18)})
     sts = stories(mkapp([res]))
-    assert any("Sid Crosby" in s and "4" in s for s in sts), names(sts)
+    assert any("Sid Crosby" in s and re.search(r"4-point|four-point|4 points", s, re.I) for s in sts), names(sts)
 
 
 def test_five_point_night_fires():
@@ -270,7 +271,7 @@ def test_five_point_night_fires():
     res = mkresult(d["home"], d["away"], 7, 3,
                    {1: line(d["s1"], g=2, a=3), 2: line(d["g1"], saves=18)})
     sts = stories(mkapp([res]))
-    assert any("Sid Crosby" in s and "5" in s for s in sts), names(sts)
+    assert any("Sid Crosby" in s and re.search(r"5-point|five-point|5 points", s, re.I) for s in sts), names(sts)
 
 
 def test_five_point_with_hat_trick_names_it():

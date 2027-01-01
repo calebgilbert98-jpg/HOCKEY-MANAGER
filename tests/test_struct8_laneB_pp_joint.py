@@ -51,7 +51,7 @@ def test_retain_shift_mass_and_direction():
         base = pm.retain_probability(result, retain_shift=0.0)
         up = pm.retain_probability(result, retain_shift=0.20)
         down = pm.retain_probability(result, retain_shift=-0.20)
-        assert up > base > down or (result == "block" and down == 0.0)
+        assert up > base > down, result
         # Whistle mass untouched, total conserved.
         p0 = dict(pm._BASE_OVER_GLASS[result])
         for s in (-0.2, 0.2, 0.9, -0.9):
@@ -113,11 +113,12 @@ def test_all_after_shot_sites_wired():
     src = open(os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
         "simulation.py")).read()
-    calls = [ln for ln in src.splitlines() if "after_shot(" in ln
-             and "def " not in ln]
-    assert len(calls) == 5, calls
-    # Each call block (call line + next 4 lines) names the shift.
-    lines = src.splitlines()
-    for i, ln in enumerate(lines):
-        if "after_shot(" in ln and "def " not in ln:
-            assert "retain_shift" in "\n".join(lines[i:i + 5]), ln
+    import ast
+    calls = [n for n in ast.walk(ast.parse(src))
+             if isinstance(n, ast.Call)
+             and getattr(n.func, "attr", getattr(n.func, "id", ""))
+             .endswith("after_shot")]
+    assert len(calls) >= 5, calls
+    for call in calls:
+        assert any(k.arg == "retain_shift" for k in call.keywords), \
+            call.lineno

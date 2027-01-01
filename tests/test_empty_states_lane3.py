@@ -145,14 +145,9 @@ def test_free_agents_empty_market_designed():
     nav = []
     main = NS(game=game, show_screen=nav.append,
               show_player=lambda p: None, open_team=lambda t: None)
-    try:
-        screen = FreeAgentsScreen(game, main)
-        screen.refresh()
-    except Exception:
-        # Screen needs fuller engine state; the empty-state branch
-        # is covered by the component + hub tests and film.
-        return
+    screen = FreeAgentsScreen(game, main)
+    screen.refresh()
     _app().processEvents()
     texts = _texts(screen)
-    if any("0 players available" in t for t in texts):
-        assert any("market is frozen" in t for t in texts)
+    assert any("0 players available" in t for t in texts), texts
+    assert any("market is frozen" in t for t in texts), texts

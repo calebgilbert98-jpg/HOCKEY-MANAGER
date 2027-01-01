@@ -83,7 +83,7 @@ def test_stage_payload_rejects_backslash_traversal(tmp_path):
         updater.stage_payload(payload, updater.sha256(payload))
 
 
-def test_manifest_cannot_redirect_download():
+def _two_source_release(manifest_sha):
     release = {
         "tag_name": "native-v0.26.93", "body": "notes",
         "html_url": "https://github.com/x/y/releases/tag/native-v0.26.93",
@@ -97,17 +97,38 @@ def test_manifest_cannot_redirect_download():
 
     def opener(req, timeout=0):
         url = req if isinstance(req, str) else req.full_url
-        body = ({"version": "9.9.9", "sha256": "b" * 64,
+        body = ({"version": "9.9.9", "sha256": manifest_sha,
                  "payload_url": "https://evil.example/p.zip",
                  "payload_name": "../../evil.zip"}
                 if url.endswith("update.json") else release)
         return io.BytesIO(json.dumps(body).encode())
+    return opener
 
-    m = launcher_core.fetch_latest_manifest(opener=opener)
+
+def test_launcher_refuses_two_different_hashes():
+    with pytest.raises(ValueError):
+        launcher_core.fetch_latest_manifest(
+            opener=_two_source_release("b" * 64))
+
+
+def test_updater_refuses_two_different_hashes():
+    with pytest.raises(ValueError):
+        updater.check_for_update("0.26.90", opener=_two_source_release("b" * 64))
+
+
+def test_updater_asks_for_the_latest_full_release():
+    # GitHub leaves drafts and prereleases out of this address; a list
+    # of every release would not.
+    assert updater.API.endswith("/releases/latest")
+
+
+def test_manifest_cannot_redirect_download():
+    m = launcher_core.fetch_latest_manifest(
+        opener=_two_source_release("a" * 64))
     assert m["version"] == "0.26.93"          # tag wins
     assert m["payload_url"] == "https://x/payload.zip"  # asset wins
     assert m["payload_name"] == "PuckDynasty-v0.26.93-update.zip"
-    assert m["sha256"] == "b" * 64            # hash still from manifest
+    assert m["sha256"] == "a" * 64
 
 
 def test_download_https_only(tmp_path):

@@ -318,10 +318,6 @@ class TestMpOfferSheet(unittest.TestCase):
             self.assertEqual(exe.call_count, 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def staff(sid):
     return NS(id=sid, first_name="A", last_name="B", contract_years=0,
               role=NS(value="Trainer"), salary=100000, assignment="nhl")
@@ -660,3 +656,7 @@ class TestMpAnswerAiOffer(unittest.TestCase):
             {"negotiation_id": neg.id, "decision": "decline"}, a, None)
         self.assertFalse(ok)
         self.assertEqual(neg.status, "awaiting_user")
+
+
+if __name__ == "__main__":
+    unittest.main()

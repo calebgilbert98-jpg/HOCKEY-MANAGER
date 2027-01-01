@@ -212,7 +212,8 @@ class TestLoadIntoNewGame(unittest.TestCase):
         up.apply_pack_to_game(game, pack, pack["teams"][3]["name"],
                               "Save GM")
         name = "qa_universe_pack_roundtrip.hm"
-        path = os.path.join(ROOT, "saves", name)
+        import user_paths
+        path = os.path.join(user_paths.saves_dir(), name)
         try:
             self.assertTrue(game.save_manager.save_game(name))
             game2 = GameManager()

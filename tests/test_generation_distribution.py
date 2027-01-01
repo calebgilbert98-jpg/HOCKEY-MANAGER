@@ -50,8 +50,9 @@ def test_draft_class_true_cap_distribution():
         assert sum(p.overall_rating() > 70 for p in cls) <= 6
     # True-cap means incl. gem bumps (measured post-rebalance in
     # REPORT4.md ledger): cap85 ~16/class, cap80 ~50/class.
-    assert statistics.mean(cap85) <= 24.0, cap85
-    assert statistics.mean(cap80) <= 65.0, cap80
+    # Far fewer would empty the league of stars over the years.
+    assert 11.0 <= statistics.mean(cap85) <= 24.0, cap85
+    assert 38.0 <= statistics.mean(cap80) <= 65.0, cap80
 
 
 def test_euro_free_agent_trickle_stays_thin():

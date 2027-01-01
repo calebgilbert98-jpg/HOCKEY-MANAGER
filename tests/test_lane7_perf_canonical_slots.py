@@ -108,9 +108,9 @@ def test_single_slot_equals_full_map_randomized():
 
 def test_malformed_lineups_never_raise():
     for lu in (None, {}, [], "x", 0,
-               {"Forwards": "junk", "PP1": 42, "Defense": {0: ["a"]}}):
-        assert canonical_lineup_slots(lu) == {} or lu
-        assert canonical_slot_player(lu, "LW1") is None or lu
+               {"Forwards": "junk", "PP1": 42, "Defense": {0: "a"}}):
+        assert not any(canonical_lineup_slots(lu).values()), lu
+        assert canonical_slot_player(lu, "LW1") is None, lu
     assert canonical_slot_player({"F1_LW": "a"}, "NOPE") is None
     assert canonical_slot_player({"F1_LW": "a"}, None) is None
 

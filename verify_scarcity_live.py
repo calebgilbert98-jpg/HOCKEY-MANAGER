@@ -217,6 +217,7 @@ def report():
         if not c_rows:
             print(f"  {scen}: no center signings logged "
                   f"({len(rows)} total signings)")
+            by_scen[scen] = (0.0, 0.0)
             continue
         prem = [((r[3] / (r[3] / r[4])) - 1) * 100 for r in c_rows if r[4] > 1]
         disc = [((r[3] / (r[3] / r[4])) - 1) * 100 for r in c_rows if r[4] < 1]

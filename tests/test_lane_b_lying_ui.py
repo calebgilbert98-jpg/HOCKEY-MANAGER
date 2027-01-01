@@ -146,9 +146,8 @@ def test_injured_dressed_flag_and_warning(app):
         getattr(slot, "_inj", None), "text", lambda: "")()
     assert "INJ" in slot_text
     slot.set_player(players[0])
-    slot_text = slot._meta2.text() + getattr(
-        getattr(slot, "_inj", None), "text", lambda: "")()
-    assert "INJ" not in slot_text or not slot._inj.isVisible()
+    assert "INJ" not in slot._meta2.text()
+    assert slot._inj.isHidden() or "INJ" not in slot._inj.text()
 
     players.append(make_player("p20", "C", ovr=75))  # healthy cover
     team = make_team(players)

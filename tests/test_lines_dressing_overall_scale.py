@@ -2,28 +2,14 @@
 
 Fixture from footage: healthy 93 (fraction 0.93) vs int 82 -- the 93
 must dress first. Injured players dress only when no healthy body
-remains. Qt stubbed when PySide6 absent (headless VM).
+remains.
 """
 import os
 import sys
-import types
 
-try:
-    import PySide6  # noqa: F401
-except ImportError:
-    class _FakeMeta(type):
-        def __getattr__(cls, name):
-            return 0
+import pytest
 
-    class _FakeMod(types.ModuleType):
-        def __getattr__(self, name):
-            cls = _FakeMeta(name, (), {"__init__": lambda s, *a, **k: None})
-            setattr(self, name, cls)
-            return cls
-
-    for _n in ("PySide6", "PySide6.QtWidgets", "PySide6.QtCore",
-               "PySide6.QtGui"):
-        sys.modules[_n] = _FakeMod(_n)
+pytest.importorskip("PySide6")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 

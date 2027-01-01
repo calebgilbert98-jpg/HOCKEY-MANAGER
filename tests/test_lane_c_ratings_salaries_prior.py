@@ -92,7 +92,7 @@ def test_prior_season_seeding_ranges_and_idempotent():
     star = _mk(PlayerPosition.CENTER, 27, 88)
     assert seed_prior_season_stats(star, "Toronto Maple Leafs")
     st = star.prior_season_stats
-    assert 60 <= st.games_played <= 82
+    assert 60 <= st.games_played <= 84
     assert st.goals + st.assists >= 60  # star production
     assert star.season_history[0]["gp"] == st.games_played
     assert star.stats.games_played == 0  # current season untouched

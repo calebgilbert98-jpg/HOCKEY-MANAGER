@@ -51,7 +51,12 @@ def test_overall_rating_key_equivalence_and_invalidation():
         p.skating = 99
         p.goaltending = 99
         p.shooting = 99
-        assert p.overall_rating() != r1 or pos is PlayerPosition.GOALIE
+        changed = p.overall_rating()
+        assert changed != r1, pos
+        # ... and give what a player who never had a memo gives.
+        fresh = _mk_player(pos)
+        fresh.skating = fresh.goaltending = fresh.shooting = 99
+        assert changed == fresh.overall_rating(), pos
     # Generic (non-enum) position still computes via generic key.
     p = _mk_player("C")
     assert isinstance(p.overall_rating(), int)

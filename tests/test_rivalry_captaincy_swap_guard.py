@@ -22,6 +22,8 @@ import os
 import random
 import sys
 import types
+
+import pytest
 from datetime import date, timedelta
 
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,7 +34,14 @@ import reputation_system as rs
 
 DAY = date(2027, 1, 15)
 _clock = {"today": DAY}
-rs.register_date_provider(lambda: _clock["today"])
+
+
+@pytest.fixture(autouse=True)
+def _own_clock():
+    before = rs._now_provider
+    rs.register_date_provider(lambda: _clock["today"])
+    yield
+    rs.register_date_provider(before)
 
 
 def set_day(d):
@@ -259,10 +268,9 @@ def test_stamp_survives_team_serialization():
     saver = object.__new__(sls.GameSaveManager)
     data = saver._serialize_team(team)
     assert data["_captaincy_last_change"] == DAY.isoformat()
-    restored = saver._restore_team({
-        "team_name": "Mine", "city": "X", "division": "",
-        "conference": "", "roster": [], "ahl_roster": [],
-        "prospects": [], "_captaincy_last_change": DAY.isoformat()})
+    # What was written is what is read; the stub players are not.
+    data.update(roster=[], ahl_roster=[], prospects=[])
+    restored = saver._restore_team(data)
     assert restored._captaincy_last_change == DAY.isoformat()
     # Rivalry stamps ride the record dicts, which save/load copies
     # wholesale (league.rivalries) -- no extra serialization needed.
@@ -276,6 +284,7 @@ def test_stamp_survives_team_serialization():
 
 
 if __name__ == "__main__":
+    rs.register_date_provider(lambda: _clock["today"])
     tests = [(n, f) for n, f in sorted(globals().items())
              if n.startswith("test_") and callable(f)]
     failed = 0

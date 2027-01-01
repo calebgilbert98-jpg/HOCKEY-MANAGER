@@ -417,16 +417,19 @@ def _nested_plan_for(slot):
 
 def _nested_from_plan(lineup, plan):
     """_nested_slot via a static plan; same reads, same
-    exception-to-None contract as the regex path."""
+    exception-to-None contract as the regex path. A word where a line
+    belongs is no line: its letters are not players."""
     try:
         kind = plan[0]
         if kind == "F":
             rows = lineup.get("Forwards") or lineup.get("forwards") or []
-            return rows[plan[1]][plan[2]]
+            row = rows[plan[1]]
+            return None if row.__class__ is str else row[plan[2]]
         if kind == "D":
             rows = (lineup.get("Defense") or lineup.get("Defence")
                     or lineup.get("defense") or [])
-            return rows[plan[1]][plan[2]]
+            row = rows[plan[1]]
+            return None if row.__class__ is str else row[plan[2]]
         if kind == "G":
             rows = lineup.get("Goalies") or lineup.get("goalies") or []
             return rows[plan[1]]

@@ -1,6 +1,7 @@
 """Tour-2 lane 1: records widths, AHL affiliates/preseason, NHL
 Leaders preseason, team roster fill, media journalists."""
 import os
+import random
 import sys
 from types import SimpleNamespace
 
@@ -148,8 +149,13 @@ def window(app):
     if REPO not in sys.path:
         sys.path.insert(0, REPO)
     from game_manager import GameManager
+    random.seed(20)
     gm = GameManager()
-    assert gm.save_manager.load_game("saves/Boston_Bruins_career.hm")
+    gm.apply_startup_settings({
+        "database_size": "Default", "fantasy_draft": False,
+        "fog_of_war": True, "user_league": "NHL", "gm_name": "Tour"})
+    gm.set_user_team("Boston Bruins")
+    gm.setup_new_game()
     from native_ui.main_window import MainWindow
     w = MainWindow(game=gm)
     w.resize(1600, 950)
@@ -239,5 +245,5 @@ def test_boston_save_lane1_screens(app, window):
     styles = [jt.item(r, 2).text() for r in range(jt.rowCount())]
     rels = [jt.item(r, 4).text() for r in range(jt.rowCount())]
     assert all(s and s != "—" for s in styles)
-    assert not all(r == "Hostile" for r in rels)
+    assert len(set(rels)) > 1, rels
     _assert_fills(jt)

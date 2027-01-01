@@ -6,6 +6,10 @@ slider (settings+setup), shop GUI engine path, presser Auto, xG box
 score, staff detail (read-only), grayed menus, banner/labels.
 Run: QT_QPA_PLATFORM=offscreen python qa_beta_closure/qa_beta_closure.py
 """
+import os as _os
+import tempfile as _tempfile
+# Settings and saves of this run, never the real ones.
+_os.environ["PD_USER_DATA"] = _tempfile.mkdtemp(prefix="pd-qa-")
 import os, sys, tempfile, time
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("PUCK_DYNASTY_NO_MODAL", "1")

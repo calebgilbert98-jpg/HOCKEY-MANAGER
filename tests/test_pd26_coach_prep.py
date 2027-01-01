@@ -30,11 +30,15 @@ def _fingerprint(sim):
 def test_flag_defaults_off_and_nothing_imports_it():
     assert pd26.PD26_ENABLED is False
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    for name in os.listdir(root):
-        if name.endswith(".py") and name != "coach_pd26.py":
-            with open(os.path.join(root, name), encoding="utf-8",
-                      errors="ignore") as fh:
-                assert "coach_pd26" not in fh.read(), name
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (
+            "tests", "archive", "node_modules", "build", "dist")
+            and not d.startswith((".", "qa_", "__", "pyi_"))]
+        for name in files:
+            if name.endswith(".py") and name != "coach_pd26.py":
+                with open(os.path.join(folder, name), encoding="utf-8",
+                          errors="ignore") as fh:
+                    assert "coach_pd26" not in fh.read(), name
 
 
 def test_flag_off_is_bit_identical():

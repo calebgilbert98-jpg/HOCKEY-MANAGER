@@ -143,12 +143,12 @@ def test_post_draft_restores_tiles_with_strength_bars():
     assert hub._nav_tiles["practice"].toolTip() == "Open Practice"
 
     # Strength shown again, with a colour bar in the sub.
-    from native_ui.theme import TOKENS
+    from native_ui.palette import rating_color
     rec = hub._strip["record"]
     assert float(rec._val.text()) > 80
     assert "\u2588" in rec._sub.text()
     assert "best Wing 91" in rec._sub.text()
-    assert TOKENS["good"] in rec._sub.styleSheet()  # ~89.5 avg tier
+    assert rating_color(89) in rec._sub.styleSheet()  # ~89.5 avg tier
     for key in ("points", "gf", "ga"):
         assert "\u2588" in hub._strip[key]._sub.text(), key
         assert hub._strip[key]._val.text() != "\u2014", key
@@ -163,7 +163,7 @@ def test_post_draft_restores_tiles_with_strength_bars():
 
 def test_strength_bar_scale_and_tiers():
     from native_ui.main_window import HubPage
-    from native_ui.theme import TOKENS
+    from native_ui.palette import rating_color
     low, low_c = HubPage._strength_bar(68)
     mid, mid_c = HubPage._strength_bar(81)
     high, high_c = HubPage._strength_bar(92)
@@ -171,4 +171,4 @@ def test_strength_bar_scale_and_tiers():
     assert low.count("\u2588") < mid.count("\u2588") \
         < high.count("\u2588")
     assert (low_c, mid_c, high_c) == (
-        TOKENS["danger"], TOKENS["accent"], TOKENS["good"])
+        rating_color(68), rating_color(81), rating_color(92))

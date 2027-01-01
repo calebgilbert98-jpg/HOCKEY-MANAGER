@@ -57,6 +57,7 @@ def test_the_prospect_world_produces_them():
                                 and cls[0].primary_position != P.GOALIE
                                 else 0)
         seen += len(flagged)
+    assert seen > 0, "no generational prospect in any class"
     assert 0 < dg.GENERATIONAL_CHANCE < 1
 
 

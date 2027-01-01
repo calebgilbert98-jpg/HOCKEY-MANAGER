@@ -4305,8 +4305,8 @@ class HubPage(QWidget):
     def _strength_bar(value):
         """10-cell text bar + tier colour for a 0-100 strength.
 
-        Scale anchors: 68 -> 3 filled (danger), 81 -> 6 (accent),
-        92 -> 9 (good); empty cells are light shade so the bar
+        Scale anchors: 68 -> 3 filled, 81 -> 6, 92 -> 9, in the same
+        colours as every other rating bar (palette.rating_color); empty cells are light shade so the bar
         length is constant and comparable across strip cells."""
         try:
             v = float(value or 0)
@@ -4314,9 +4314,8 @@ class HubPage(QWidget):
             v = 0.0
         filled = max(0, min(10, int(round((v - 55.0) / 4.2))))
         bar = "\u2588" * filled + "\u2591" * (10 - filled)
-        colour = (TOKENS["danger"] if v < 75 else
-                  TOKENS["accent"] if v < 88 else TOKENS["good"])
-        return bar, colour
+        from native_ui.palette import rating_color
+        return bar, rating_color(v)
 
     def _refresh_strip_preseason(self, game, gm, team, team_name):
         """0 GP strip: roster strength, unit ratings, prospects,

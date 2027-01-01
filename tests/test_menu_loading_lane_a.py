@@ -287,10 +287,20 @@ def test_menu_shortcut_keys_wired_and_menu_scoped():
     _app()
     from game_manager import GameManager
     from native_ui.main_window import MainWindow
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
     win = MainWindow(game=GameManager())
+    keys = {"hub": Qt.Key_C, "setup": Qt.Key_N, "save": Qt.Key_L,
+            "settings": Qt.Key_S, "multiplayer": Qt.Key_M}
+
+    def press(screen):
+        QTest.keyClick(win, keys[screen])
+        _app().processEvents()
+
     try:
         win.resize(1400, 860)
         win.show()
+        win.activateWindow()
         _app().processEvents()
         assert win._current_screen == "main_menu"
         # Pre-career topbar on the real window: trio hidden.
@@ -298,16 +308,16 @@ def test_menu_shortcut_keys_wired_and_menu_scoped():
         assert win.topbar.save_btn.isHidden()
         assert win.topbar.game_btn.isHidden()
         # C with no career: no-op (Continue button is hidden too).
-        win._shortcut_menu_key("hub")
+        press("hub")
         assert win._current_screen == "main_menu"
         # N -> setup; still pre-career, trio stays hidden there.
-        win._shortcut_menu_key("setup")
+        press("setup")
         assert win._current_screen == "setup"
         assert win.topbar.save_btn.isHidden()
         assert win.topbar.game_btn.isHidden()
         assert win.topbar.inbox_btn.isHidden()
         # Off-menu, menu letters refuse (S must not open Settings).
-        win._shortcut_menu_key("settings")
+        press("settings")
         assert win._current_screen == "setup"
         # Club chip route on the real window preselects the club.
         win.open_setup_with_team("New York Islanders")
@@ -316,7 +326,7 @@ def test_menu_shortcut_keys_wired_and_menu_scoped():
         # Back to menu, L/S/M land where their labels promise.
         for screen in ("save", "settings", "multiplayer"):
             win.show_screen("main_menu")
-            win._shortcut_menu_key(screen)
+            press(screen)
             assert win._current_screen == screen, screen
             assert win.topbar.game_btn.isHidden()  # still pre-career
     finally:

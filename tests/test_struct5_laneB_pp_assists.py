@@ -136,7 +136,7 @@ def test_ledger_keeps_six_touches():
     for a in order:
         if a is not sim._last_touch:
             sim._gain(a, kind="pass")
-    assert len(sim._assist_chain) >= 3  # not truncated to 2
+    assert len(sim._assist_chain) == 6
 
 
 def test_pp_setup_and_support_weight_directions():

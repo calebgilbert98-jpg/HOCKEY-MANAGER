@@ -35,7 +35,8 @@ def test_game_manager_except_pass_zero():
     # Exact, so it can only be moved on purpose: 518 since v0.26.102,
     # 516 since PD-63 removed the weekly development code nothing ran.
     # 505 once ten that hid real errors were replaced (0.26.114).
-    assert total == 505
+    # It may only go down: lower the number when it does.
+    assert total <= 505
 
 
 # -- scout reliability: outcome from the real career ledger ------------

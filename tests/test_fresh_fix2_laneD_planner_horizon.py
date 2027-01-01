@@ -70,16 +70,16 @@ def test_horizon_1_3_5_summary_and_cliff():
     assert plan.open_spots_plus5["F"] >= plan.open_spots_plus1["F"]
 
 
-def test_horizon_label_swap_fog_only():
+def test_horizon_plan_never_reads_sealed_ceilings():
+    """A club knows its own players' ratings exactly, never their true
+    ceilings: only the first may move its plan."""
     t = team(roster())
     before = asp.build_plan(t, season_year=2027,
                             cap_ceiling=100_000_000)
     for p in t.roster:  # flip every sealed field
         p.true_potential_grade = "A+"
-        p.true_overall = 99
         p.potential_cap = 99
         p.peak_rating = 99
-        p.skating = 99
     after = asp.build_plan(t, season_year=2027,
                            cap_ceiling=100_000_000)
     assert before.horizon_summary == after.horizon_summary
@@ -87,6 +87,10 @@ def test_horizon_label_swap_fog_only():
     assert before.need_plus5 == after.need_plus5
     assert before.committed_cap_pct == after.committed_cap_pct
     assert before.hoarding_components == after.hoarding_components
+    for p in t.roster:
+        p.overall_rating = lambda: 60
+    worse = asp.build_plan(t, season_year=2027, cap_ceiling=100_000_000)
+    assert worse.horizon_summary != before.horizon_summary
 
 
 def test_hoarding_components_audit():

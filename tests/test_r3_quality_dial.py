@@ -132,6 +132,7 @@ def test_overall_weights_sum_to_one():
     import game_classes
     src = open(game_classes.__file__).read()
     tree = ast.parse(src)
+    summed = 0
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name == "overall_rating":
             # Find each `rating = (...)` BinOp assignment and sum the
@@ -158,7 +159,10 @@ def test_overall_weights_sum_to_one():
                         total = sum(coefs)
                         assert abs(total - 1.0) < 1e-9, (
                             f"overall weights sum to {total}, not 1.0")
+                        summed += 1
             break
+    # Goalies, defencemen and forwards at least.
+    assert summed >= 3, summed
 
 
 def test_max_quality_rolls_are_stars():

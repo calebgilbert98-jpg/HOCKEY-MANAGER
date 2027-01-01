@@ -3,7 +3,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from tests.test_hub_lane_b import _game, _hub
 
-def test_edit_move_resize_persist_reset():
+def test_edit_move_resize_persist_reset(tmp_path):
+    # The hub's layout store, in this test's own folder.
+    from PySide6.QtCore import QSettings
+    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope,
+                      str(tmp_path))
     hub, _ = _hub(_game())
     hub._hub_reset_layout()
     hub._set_hub_edit(True)

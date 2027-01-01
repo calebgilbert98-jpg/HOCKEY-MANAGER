@@ -23,6 +23,8 @@ import sys
 import os
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import trade_engine
@@ -58,11 +60,7 @@ def check(label, cond, detail=""):
     return cond
 
 
-def main():
-    ok = True
-    team = SimpleNamespace(team_name="Test Club")
-
-    print("== AC1: breakdown total == engine value (exact) ==")
+def _cases():
     cases = []
     # Age sweep: every band boundary and interior point.
     for age in (18, 20, 21, 22, 23, 24, 25, 27, 29, 30, 32, 33, 34, 35, 38):
@@ -87,8 +85,23 @@ def main():
     cases.append(("heater", dict(age=27, grades=[70, 72, 68, 71])))
     # Floor: terrible player must clamp at 10 in both.
     cases.append(("floor", dict(age=35, ovr=63, salary=12_000_000, risk=100)))
+    return cases
 
-    for label, kwargs in cases:
+
+@pytest.mark.parametrize("label,kwargs", _cases(), ids=lambda v: v if isinstance(v, str) else "")
+def test_breakdown_total_is_the_engine_value(label, kwargs):
+    p = make_player(**kwargs)
+    team = SimpleNamespace(team_name="Test Club")
+    total, _parts = player_trade_value_breakdown(p, team)
+    assert total == player_trade_value(p, team)
+
+
+def main():
+    ok = True
+    team = SimpleNamespace(team_name="Test Club")
+
+    print("== AC1: breakdown total == engine value (exact) ==")
+    for label, kwargs in _cases():
         p = make_player(**kwargs)
         engine_val = player_trade_value(p, team)
         total, comps = player_trade_value_breakdown(p, team)
@@ -121,7 +134,7 @@ def main():
         trade_engine._rfa_system.rfa_rights_at_impasse = orig
 
     print("== AC2: component deltas sum to total (within truncation) ==")
-    for label, kwargs in cases:
+    for label, kwargs in _cases():
         p = make_player(**kwargs)
         total, comps = player_trade_value_breakdown(p, team)
         base_delta = comps[0]['delta'] if comps else 0
@@ -196,6 +209,31 @@ def main():
 def test_main_returns_zero():
     """The script's own main() returns 0 iff all its internal checks pass."""
     assert main() == 0
+
+
+def test_salary_moves_ai_talent_value_only_bounded_prior():
+    """Beta11 lane A: asks price off public perceived value, so salary
+    is a legitimate market signal -- but only as a bounded prior
+    (<=15% weight, decaying). Perturbing only contract.salary from
+    $0.8M to $12M may move player_trade_value by at most the prior
+    bound (3.6 ovr x 50 pick-points, before multipliers), never the
+    old unbounded contract-efficiency swing. The separated cap-cost
+    readout still moves freely."""
+    from game_classes import Player, PlayerPosition, Contract
+    from trade_engine import player_trade_value, contract_cap_cost_points
+
+    p = Player("Test", "Player", 27, PlayerPosition.CENTER)
+    p.overall_rating = lambda: 80
+    values = []
+    costs = []
+    for salary in (800_000, 4_000_000, 12_000_000):
+        p.contract = Contract(salary=salary, years_remaining=3)
+        values.append(player_trade_value(p))
+        costs.append(contract_cap_cost_points(p))
+    # 3.6 ovr prior bound x 50 pts x 1.2 prime x 1.30 term ~= 281
+    assert max(values) - min(values) <= 300, values
+    assert values[-1] >= values[0], values
+    assert costs[0] < costs[-1], costs
 
 
 if __name__ == "__main__":

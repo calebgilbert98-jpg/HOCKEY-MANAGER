@@ -78,6 +78,7 @@ def test_spc_limit():
     ok, why = signing_fits(t, mk(), 1_000_000, 1)
     assert ok is False and why == "contract_limit"
     # Re-signing an already-counted contract at 50 still fits.
+    assert signing_fits(t, roster[1], 1_000_000, 1)[0] is True
     own = roster[0]
     own.contract.years_remaining = 0
     t.roster[0] = mk(800_000, 1)

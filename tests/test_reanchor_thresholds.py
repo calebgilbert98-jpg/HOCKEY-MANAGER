@@ -59,6 +59,22 @@ def test_every_screen_uses_the_shared_scale():
         assert te.tier_label(p) == talent_tier(77, pos)
 
 
+def test_screens_ask_the_shared_scale():
+    """No screen keeps its own table of tier names."""
+    import re
+    folder = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "native_ui", "screens")
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith(".py"):
+            continue
+        with open(os.path.join(folder, name), encoding="utf-8") as fh:
+            src = fh.read()
+        for body in re.findall(
+                r"def _?tier_label\(.*?(?=\n(?:def |    def |class )|\Z)",
+                src, re.S):
+            assert "talent_tier" in body, name
+
+
 def test_projected_pick_shows_its_slot_not_a_rating():
     import trade_engine as te
     from game_classes import DraftPick

@@ -20,6 +20,14 @@ def crash_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture(autouse=True)
+def _hooks_back(monkeypatch):
+    """What install_crash_hooks() puts in place goes with the test."""
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(sys, "unraisablehook", sys.unraisablehook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+
+
 def _boom():
     raise RuntimeError(f"boom in {os.path.expanduser('~')}/secret.hm")
 

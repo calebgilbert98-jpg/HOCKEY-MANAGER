@@ -285,7 +285,8 @@ def test_trade_report_ignores_unknown_teams():
     app.trade_history = [mkdeal("2027-02-25 15:30:00", "Aces",
                                 "Springfield Isotopes")]
     stories = fire_all(app, DEADLINE, 1)
-    assert not any("DEADLINE DEAL" in s for s in stories), stories
+    assert not any("DEADLINE DEAL" in s or "at the deadline" in s
+                   for s in stories), stories
     assert not any("Isotopes" in s for s in stories), stories
 
 
@@ -294,7 +295,8 @@ def test_trade_report_ignores_bad_date():
     app = mkapp(pool())
     app.trade_history = [mkdeal("sometime last week", "Aces", "Dogs")]
     stories = fire_all(app, DEADLINE, 1)
-    assert not any("DEADLINE DEAL" in s for s in stories), stories
+    assert not any("DEADLINE DEAL" in s or "at the deadline" in s
+                   for s in stories), stories
 
 
 def test_trade_report_ignores_stale_date():
@@ -302,7 +304,8 @@ def test_trade_report_ignores_stale_date():
     app = mkapp(pool())
     app.trade_history = [mkdeal("2027-01-10", "Aces", "Dogs")]
     stories = fire_all(app, DEADLINE, 1)
-    assert not any("DEADLINE DEAL" in s for s in stories), stories
+    assert not any("DEADLINE DEAL" in s or "at the deadline" in s
+                   for s in stories), stories
 
 
 def test_trade_report_falls_back_to_asset_lists():

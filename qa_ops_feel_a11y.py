@@ -5,6 +5,10 @@ hooks, keyboard-only Space, settings round-trip, version/docs.
 Run: QT_QPA_PLATFORM=offscreen python3 qa_ops_feel_a11y.py
 settings.json is backed up byte-for-byte and restored.
 """
+import os as _os
+import tempfile as _tempfile
+# Settings and saves of this run, never the real ones.
+_os.environ["PD_USER_DATA"] = _tempfile.mkdtemp(prefix="pd-qa-")
 import ast
 import os
 import re
@@ -104,7 +108,8 @@ for key in ("good", "bad", "warn", "info"):
           ratio >= 3.0, f"{ratio:.2f}")
 
 # ---------- settings round-trip (backup/restore) ----------
-settings_path = os.path.join(ROOT, "settings.json")
+import user_paths
+settings_path = user_paths.settings_path()
 backup = open(settings_path, "rb").read() \
     if os.path.exists(settings_path) else None
 try:
@@ -143,6 +148,8 @@ try:
 finally:
     if backup is not None:
         open(settings_path, "wb").write(backup)
+    elif os.path.exists(settings_path):
+        os.remove(settings_path)
     from native_ui import palette as pal
     pal._cache["mtime"] = None
 

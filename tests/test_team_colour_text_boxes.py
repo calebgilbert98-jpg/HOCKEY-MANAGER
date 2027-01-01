@@ -6,6 +6,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 def _read(p): return (ROOT / p).read_text()
 
+def _fills(source, *names):
+    """Backgrounds painted with a club colour, however it is spaced."""
+    import re
+    return re.findall(r"background(?:-color)?\s*:\s*\{\s*(?:%s)\[['\"]primary['\"]\]"
+                      % "|".join(names), source)
+
 def test_identity_band_neutral():
     s = _read("native_ui/screens/base.py")
     assert "stop:0 {c['deep']}" not in s
@@ -13,13 +19,13 @@ def test_identity_band_neutral():
 
 def test_roster_band_neutral():
     s = _read("native_ui/screens/roster.py")
-    assert 'c.get("deep")' not in s.split("class RosterScreen")[0].split("_IdentityBand")[1]
+    band = s[s.index("class _IdentityBand"):s.index("class RosterScreen")]
+    assert 'c.get("deep")' not in band
     assert 'tc.get("soft")' not in s
 
 def test_lines_header_neutral():
     s = _read("native_ui/screens/lines.py")
-    assert "background: {tc['primary']}" not in s
-    assert "background:{tc['primary']}" not in s
+    assert not _fills(s, "tc", "c")
 
 def test_hub_hero_neutral():
     s = _read("native_ui/main_window.py")
@@ -28,7 +34,7 @@ def test_hub_hero_neutral():
 
 def test_team_chip_outline():
     s = _read("native_ui/team_colors.py")
-    assert "background:{c['primary']}" not in s
+    assert not _fills(s, "tc", "c")
 
 def test_chip_text_readable_for_every_club():
     """Dark-primary clubs (VAN navy in watch rail film 2026-12-30)

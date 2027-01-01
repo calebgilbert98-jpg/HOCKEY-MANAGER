@@ -227,18 +227,21 @@ def test_sealed_reads_isolated_to_production():
     sealed = {"true_potential_grade", "true_overall", "overall_rating",
               "hidden_potential", "potential_cap", "peak_rating"}
     offenders = []
+    allowed = {sub for f in ast.walk(tree)
+               if isinstance(f, ast.FunctionDef)
+               and f.name == "_produce_cross_check_grade"
+               for sub in ast.walk(f)}
+    assert allowed
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef):
-            if node.name == "_produce_cross_check_grade":
-                continue
-            for sub in ast.walk(node):
-                name = getattr(sub, "attr", None) or \
-                    getattr(sub, "id", None)
-                if name in sealed:
-                    offenders.append((node.name, name))
-                if isinstance(sub, ast.Constant) and \
-                        sub.value in sealed:
-                    offenders.append((node.name, sub.value))
+        # Everything in the file, not only what sits inside a function.
+        if node in allowed:
+            continue
+        name = getattr(node, "attr", None) or getattr(node, "id", None)
+        if name in sealed:
+            offenders.append((node.lineno, name))
+        if isinstance(node, ast.Constant) and \
+                isinstance(node.value, str) and node.value in sealed:
+            offenders.append((node.lineno, node.value))
     assert offenders == []
 
 

@@ -120,7 +120,7 @@ p.contract.years_remaining = 99
 stories = run_bucket(mkapp([mkteam("Blades", [p])]), DAY)
 check("99-fallback contract stays silent", stories == [])
 badteam = mkplayer("Star Twelve", 90, 5)
-bt = types.SimpleNamespace(team_name="Unknown Team", players=[badteam])
+bt = types.SimpleNamespace(team_name="Unknown Team", roster=[badteam])
 check("Unknown Team stays silent",
       run_bucket(mkapp([bt]), DAY) == [])
 check("missing season_year + unreadable date stays silent (fail closed)",

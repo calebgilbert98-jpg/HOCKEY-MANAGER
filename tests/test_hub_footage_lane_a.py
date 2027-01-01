@@ -256,9 +256,9 @@ def test_breadcrumb_location():
     assert bar.breadcrumb.text() == "HOCKEY MANAGER"
     assert bar._breadcrumb_text == "CLUB › CAPTAINS"
     bar.set_main_menu_mode(True)
-    assert not bar.save_btn.isVisible()
-    assert not bar.game_btn.isVisible()
-    assert not bar.inbox_btn.isVisible()
+    assert bar.save_btn.isHidden()
+    assert bar.game_btn.isHidden()
+    assert bar.inbox_btn.isHidden()
 
 
 # -- hub cycle 1: enum leak / inbox count agreement / pill truncation --
