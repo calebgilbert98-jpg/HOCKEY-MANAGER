@@ -152,6 +152,10 @@ def _team_goalie_totals(team):
     gp = max(1, max([safe_call(lambda: int(p.stats.games_played or 0), 0, context="team_analytics/get_games_played")
                      for p in goalies] or [0]))
     sv_pct = (sv / sa * 100.0) if sa else None
+    if int(getattr(team, "games_played", 0) or 0) > 0:
+        # The club's record, not whoever is on the roster today.
+        gp = int(team.games_played)
+        ga = int(getattr(team, "goals_against", 0) or 0)
     gaa = ga / gp
     return {"sa": sa, "sv": sv, "ga": ga, "gp": gp,
             "sv_pct": sv_pct, "gaa": gaa, "goalies": goalies}
@@ -168,6 +172,9 @@ def _skater_totals(team):
     shots = sum(safe_call(lambda: int(p.stats.shots or 0), 0, context="team_analytics/get_shots") for p in skaters)
     pim = sum(safe_call(lambda: int(p.stats.penalties_in_minutes or 0), 0, context="team_analytics/get_pim")
               for p in roster)
+    if int(getattr(team, "games_played", 0) or 0) > 0:
+        tgp_raw = tgp = int(team.games_played)
+        gf = int(getattr(team, "goals_for", 0) or 0)
     return {"skaters": skaters, "tgp": tgp, "tgp_raw": tgp_raw, "gf": gf,
             "shots": shots, "pim": pim}
 

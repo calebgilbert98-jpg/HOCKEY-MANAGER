@@ -810,6 +810,10 @@ class SeasonMeetingScreen(BaseScreen):
         """GM picks -> coach reacts -> next beat."""
         if stage != self.draft.get("stage"):
             return  # stale click
+        from mp_routes import HOST_ONLY_TEXT, is_mp_client
+        if is_mp_client(self.game):
+            self._set_prompt(HOST_ONLY_TEXT)
+            return
 
         try:
             _expectation_reaction = importlib.import_module("native_ui.screens.season_meeting_helpers")._expectation_reaction

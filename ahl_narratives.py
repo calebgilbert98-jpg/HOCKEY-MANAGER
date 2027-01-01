@@ -173,7 +173,7 @@ def cinderella_narrative(league):
         for ri, rnd in enumerate(bracket.get("rounds", [])):
             for si, s in enumerate(rnd):
                 try:
-                    key = (ri, si)
+                    key = (getattr(league, "season_year", 0), ri, si)
                     if key in seen:
                         continue
                     w = int(s["winner"])

@@ -245,7 +245,8 @@ def resolve_assets(app, asset_dicts: List[dict]) -> Tuple[List, List[str]]:
         p = players.get(ad.get("id"))
         if p is None:
             cands = players_by_name.get(ad.get("name", ""), [])
-            p = cands[0] if cands else None
+            # Only when the name can mean one man.
+            p = cands[0] if len(cands) == 1 else None
         if p is not None:
             objs.append(p)
         else:

@@ -1,4 +1,4 @@
-# Puck Dynasty — Quickstart (native beta)
+# Puck Dynasty — Quickstart (late-alpha playtest build)
 
 ## Run it
 **Got the Setup download?** Run `Puck-Dynasty-Setup-v<version>.exe`
@@ -79,5 +79,5 @@ press **Try Again**. To go back yourself, run
 
 ## If it crashes
 A report lands in `logs/crash_<timestamp>_<pid>.txt` (version, platform,
-traceback — no save data). Attach it to your beta report.
+traceback — no save data). Attach it to your report.
 See `CRASH_REPORTING.md` and `BETA_CHECKLIST.md`.

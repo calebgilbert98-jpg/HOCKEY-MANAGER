@@ -1124,15 +1124,20 @@ class EntityContextMenu(QMenu):
         from PySide6.QtWidgets import QMessageBox
         reply = modal.question(
             main_window, "Release Staff",
-            "Release this staff member?",
+            "Release this staff member?\n"
+            "Severance is owed on the rest of the contract.",
             QMessageBox.Yes | QMessageBox.No)
         if reply == QMessageBox.Yes:
             try:
                 game = getattr(main_window, "game", None)
-                if game and hasattr(game, "release_staff"):
-                    game.release_staff(staff)
-                else:
-                    print(f"[ctx] no release_staff on game")
+                from mp_routes import _mp_route
+                if _mp_route(getattr(game, "game_manager", None) or game,
+                             "fire_staff",
+                             {"staff_id": str(getattr(staff, "id", ""))}):
+                    return
+                if not game.release_staff(staff):
+                    modal.warning(main_window, "Release Staff",
+                                  "He could not be released.")
             except Exception as e:
                 print(f"[ctx] release failed: {e}")
 

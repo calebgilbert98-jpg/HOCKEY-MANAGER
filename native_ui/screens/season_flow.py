@@ -1236,8 +1236,8 @@ class SeasonFlowScreen(BaseScreen):
                         elif not cancelled:
                             modal.information(
                                 self, "Advanced",
-                                f"Advanced {days} day"
-                                f"{'s' if days != 1 else ''}.")
+                                f"Advanced {done} day"
+                                f"{'s' if done != 1 else ''}.")
                         else:
                             # FIX-2 (root cause): report the ACTUAL days the
                             # worker completed, never the requested count.

@@ -1276,6 +1276,9 @@ class StaffScreen(BaseScreen):
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if confirm != QMessageBox.Yes:
             return
+        if self._mp_send_or_warn("Release Staff", "fire_staff",
+                         {"staff_id": str(getattr(staff, "id", ""))}):
+            return
         try:
             team = self._user_team()
             if team is None:
@@ -1287,16 +1290,13 @@ class StaffScreen(BaseScreen):
                 modal.warning(self, "Release Staff",
                                     f"{name} is no longer on the staff.")
                 return
-            # Severance + trust shock (game_classes:4373), firing is never free
-            try:
-                from game_classes import process_staff_severance
-                entry = process_staff_severance(team, staff)
-                if entry:
-                    print(f"[staff] release: severance "
-                          f"${int(entry.get('amount', 0)):,} for {name}")
-            except Exception:
-                pass
-            team.staff.remove(staff)
+            # The one release path: severance, trust shock, back to the
+            # free-agent pool, analytics department re-rated.
+            gm = getattr(self.game, "game_manager", None) or self.game
+            if not gm.release_staff(staff):
+                modal.warning(self, "Release Staff",
+                              f"{name} could not be released.")
+                return
             try:
                 add_news = getattr(self.main_window, "add_news", None) \
                     or getattr(self.game, "add_news", None)
@@ -1320,6 +1320,8 @@ class StaffScreen(BaseScreen):
             return []
 
     def _show_reassign(self, staff):
+        if self._mp_host_only("Reassign"):
+            return
         roles = self._staff_roles()
         if not roles:
             modal.warning(self, "Reassign",
@@ -1752,6 +1754,8 @@ class StaffScreen(BaseScreen):
                 self, "Negotiate Contract",
                 f"{_staff_name(staff)} is no longer on the staff.")
             return
+        if self._mp_host_only("Negotiate Contract"):
+            return
         _start_chain_session(self.game, [staff])
         step = self._fresh_step(staff)
         _touch_chain(self.game, step=dict(step))
@@ -1857,7 +1861,10 @@ class StaffScreen(BaseScreen):
                     if callable(send):
                         send(EmailMessage(
                             sender="System", sender_type="System",
-                            date_sent=date.today(), category="Contracts",
+                            date_sent=(getattr(
+                    getattr(self.game, "game_manager", None) or self.game,
+                    "current_date", None) or date.today()),
+                category="Contracts",
                             priority=2,
                             subject="Staff Negotiation Results",
                             content=content))
@@ -1894,7 +1901,10 @@ class StaffScreen(BaseScreen):
                 return
             msg = EmailMessage(
                 sender="System", sender_type="System",
-                date_sent=date.today(), category="Contracts",
+                date_sent=(getattr(
+                    getattr(self.game, "game_manager", None) or self.game,
+                    "current_date", None) or date.today()),
+                category="Contracts",
                 priority=3, subject="Staff negotiations parked",
                 content=(f"Contract negotiations paused -- {detail}.\n"
                          "Resume any time from the Staff screen."))
@@ -2034,6 +2044,8 @@ class StaffScreen(BaseScreen):
 
     def _declare_rival_staff(self, staff):
         """Declare a personal rivalry with a staff member. Never raises."""
+        if self._mp_host_only("Declare Rival"):
+            return
         try:
             gm = _chain_owner(self.game)
             league = safe_call(lambda: getattr(gm, "league", None), None,

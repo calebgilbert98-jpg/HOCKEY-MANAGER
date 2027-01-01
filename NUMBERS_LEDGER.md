@@ -1726,3 +1726,7 @@ GameSim candE on PP/SOG patch: BACKGROUND_PENALTY_MULT .85->1.12,
 GAMESIM_LEVEL_ANCHOR .925->.97, OZ gate .285->.279, PP gate
 .60->.613. Projected on 768g base: GPG 2.97 SOG 29.6 PPO 2.84
 PP 20.1 PPG .571 SV .9026 OT 22.5. Confirm 768g run owed.
+
+Closed 2027-01-01: the shipped level anchor is `GAMESIM_LEVEL_ANCHOR =
+0.93`, not the 0.97 projected above. Current tuning and its reasons are
+kept in the comments of `scoring_balance.py`.

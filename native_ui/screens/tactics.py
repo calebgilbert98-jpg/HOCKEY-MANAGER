@@ -883,6 +883,9 @@ class TacticsScreen(BaseScreen):
             lambda: _tx.get_tactics_control(team), "coach",
             context="tactics/get_control")
         if control == "gm":
+            if self._mp_send_or_warn("Tactics", "set_tactics", {
+                    "tactics": {"modules": {cat: skey}}}):
+                return True
             _tx.set_team_system(team, cat, skey)
             self._pending.pop(cat, None)
             return True
@@ -953,6 +956,8 @@ class TacticsScreen(BaseScreen):
         control = safe_call(
             lambda: _tx.get_tactics_control(team), "coach",
             context="tactics/get_control")
+        if self._mp_host_only("Tactics"):
+            return False
         if control == "gm":
             try:
                 setattr(team, attr, value)
@@ -1133,6 +1138,9 @@ class TacticsScreen(BaseScreen):
                                 "coach", context="tactics/get_control")
             if control == "gm":
                 # The GM owns the whiteboard: install immediately.
+                if self._mp_send_or_warn("Tactics", "set_tactics", {
+                        "tactics": {"modules": dict(modules)}}):
+                    return
                 _tx.apply_identity_preset(self._team, preset)
                 self._pending.clear()
             else:
@@ -1566,6 +1574,8 @@ class TacticsScreen(BaseScreen):
             self.refresh()
 
         def _suggest():
+            if self._mp_host_only("Tactics"):
+                return
             # T7: fail closed with an actionable warning, not a shrug.
             if _rs is None:
                 self._warn_rs_unavailable("suggestion")
@@ -1622,6 +1632,8 @@ class TacticsScreen(BaseScreen):
             self.refresh()
 
         def _enforce():
+            if self._mp_host_only("Tactics"):
+                return
             # ONE-TIME overrule (mainline parity): rs.enforce_tactics applies
             # the staged changes for the next game and dings trust/morale --
             # it NEVER flips whiteboard control. The permanent flip is the
@@ -1726,6 +1738,10 @@ class TacticsScreen(BaseScreen):
                              if current.get(c) != k}
             if safe_call(lambda: _tx.get_tactics_control(team), "coach",
                          context="tactics/get_control") == "gm":
+                if self._pending and self._mp_send_or_warn("Tactics", "set_tactics", {
+                        "tactics": {"modules": dict(self._pending)}}):
+                    self._pending.clear()
+                    return
                 try:
                     for cat, key in list(self._pending.items()):
                         _tx.set_team_system(team, cat, key)
@@ -1804,6 +1820,8 @@ class TacticsScreen(BaseScreen):
         service is unavailable: no raw control flip.
         Returns True if the takeover ran, False on cancel/unavailable.
         """
+        if self._mp_host_only("Tactics"):
+            return False
         team = self._team
         # T4: _rs is None -> block with an actionable warning, never a
         # consequence-free raw flip that pretends the full path ran.
@@ -1847,6 +1865,8 @@ class TacticsScreen(BaseScreen):
         return True
 
     def _hand_back_whiteboard(self):
+        if self._mp_host_only("Tactics"):
+            return
         team = self._team
         # Personality-safe handback: trust repair, morale shift and room
         # event fire inside (mainline parity). hand_back_tactics flips
@@ -2054,6 +2074,8 @@ class TacticsScreen(BaseScreen):
             p.setChecked(p is pill)
 
     def _on_save_practice(self):
+        if self._mp_host_only("Practice plan"):
+            return
         team = self._team
         try:
             dr = getattr(team, "dressing_room", None)

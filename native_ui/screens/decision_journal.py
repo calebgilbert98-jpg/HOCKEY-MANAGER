@@ -222,13 +222,16 @@ class DecisionJournalScreen(BaseScreen):
             table.setSortingEnabled(True)
             return
         by_id, _by_name = self._index
+        # The entries are saved with the league: keep grades out of them.
+        shown = []
         for r, e in enumerate(rows):
             audit = safe_call(
                 lambda e=e: dj.audit_entry(e, league, _gm(self.game),
                                            user_team=user,
                                            _index=self._index),
                 {}, context="decision_journal/audit_row") or {}
-            e["_grade"] = audit.get("grade", "—")
+            grade = audit.get("grade", "—")
+            shown.append(grade)
             date = e.get("date") or (f"{e.get('season')} season"
                                      if e.get("season") else "—")
             from native_ui.team_colors import abbr as _abbr
@@ -241,7 +244,7 @@ class DecisionJournalScreen(BaseScreen):
                      QTableWidgetItem(_KIND_LABEL.get(e.get("kind"), "?")),
                      QTableWidgetItem(e.get("title", "")),
                      QTableWidgetItem(clubs),
-                     QTableWidgetItem(e["_grade"])]
+                     QTableWidgetItem(grade)]
             cells[3].setToolTip(clubs_full)
             # Name-action payload: first resolvable player in the deal.
             for a in e.get("assets") or []:
@@ -249,7 +252,7 @@ class DecisionJournalScreen(BaseScreen):
                 if hit:
                     cells[2].setData(Qt.UserRole, hit[0])
                     break
-            tone = _GRADE_TONE.get(e["_grade"])
+            tone = _GRADE_TONE.get(grade)
             if tone:
                 from PySide6.QtGui import QColor
                 cells[4].setForeground(QColor(TOKENS[tone]))
@@ -260,7 +263,7 @@ class DecisionJournalScreen(BaseScreen):
         tiles_host = getattr(self, f"_{key}_tiles", None)
         if tiles_host is not None:
             clear_layout(tiles_host)
-            grades = [e.get("_grade", "") for e in rows]
+            grades = shown
             good = sum(1 for g in grades if g in
                        ("WIN", "STEAL", "GOOD VALUE", "VALUE",
                         "ON TRACK", "AGREED"))

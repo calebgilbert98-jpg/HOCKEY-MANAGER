@@ -2528,6 +2528,10 @@ class TradesScreen(BaseScreen):
                                     f"Could not open the inbox: {e}")
 
     def _neg_answer(self, neg_id, accept):
+        if self._mp_send_or_warn("Negotiation", "answer_ai_offer", {
+                "negotiation_id": str(neg_id),
+                "decision": "accept" if accept else "decline"}):
+            return
         try:
             import trade_negotiation as tn
         except Exception:
@@ -2552,6 +2556,8 @@ class TradesScreen(BaseScreen):
         self._load_my_assets()
 
     def _neg_counter(self, neg_id):
+        if self._mp_host_only("Counter-offer"):
+            return
         has_assets = bool(self._give_pids or self._give_picks
                           or self._want_pids or self._want_picks)
         if not has_assets:

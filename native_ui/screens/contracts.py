@@ -720,6 +720,19 @@ def submit_offer(game, player, kind, years, aav, extras=None):
         note="",
     )
     negs[pid_s] = st
+    from mp_routes import _mp_route, is_mp_client
+    if is_mp_client(game):
+        # The host prices and answers the offer; nothing is staged here.
+        params = {"player_id": pid_s, "salary": int(aav), "years": int(years)}
+        if kind == "extend" and extras:
+            params["clause"] = extras.get("clause", "none")
+            params["clause_teams"] = int(extras.get("clause_list_size", 10)
+                                         or 10)
+        st["note"] = "Sent to the host."
+        _mp_route(getattr(game, "game_manager", None) or game,
+                  "extend_contract" if kind == "extend"
+                  else "sign_free_agent", params)
+        return st
     # Same staging as the desktop extension flow (web bridge parity).
     # The engine reads offer terms from the player object, so the caller
     # MUST stage them first — but snapshot everything first: if the deal
@@ -2226,7 +2239,8 @@ class ContractsScreen(BaseScreen):
         try:
             from game_classes import EmailMessage
             game.send_email_to_user(EmailMessage(
-                sender="System", sender_type="System", date_sent=date.today(),
+                sender="System", sender_type="System",
+                date_sent=getattr(game, "current_date", None) or date.today(),
                 category="Contracts", priority=2,
                 subject="Auto-Negotiation Results",
                 content="Automatic extension negotiations complete:\n" +

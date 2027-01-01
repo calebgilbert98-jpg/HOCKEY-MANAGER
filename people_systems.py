@@ -703,7 +703,7 @@ def travelling_reputation(staff: Any) -> float:
                     + int(r.get("otl", 0) or 0)
                     for r in record if isinstance(r, dict))
         if games >= 82:
-            rep = max(rep, min(95.0, 35.0 + (wins / games) * 70.0))
+            rep = max(rep, min(95.0, 50.0 + (wins / games - 0.5) * 150.0))
     except Exception:
         pass
     controversy = _num(staff, "controversy", 0)

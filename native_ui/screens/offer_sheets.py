@@ -283,6 +283,12 @@ def _present(game, player, aav, years):
     win_ok, win_msg = _window_check(game)
     if not win_ok:
         return False, (win_msg or "Offer-sheet window closed.")
+    from mp_routes import _mp_route, is_mp_client
+    if is_mp_client(game):
+        _mp_route(getattr(game, "game_manager", None) or game, "offer_sheet", {
+            "player_id": str(getattr(player, "id", "")),
+            "aav": int(aav), "years": int(years)})
+        return True, f"Offer sheet for {pname} sent to the host."
     # 2. Compensation + own picks.
     try:
         label, picks = rfa.offer_sheet_compensation(aav)
@@ -317,7 +323,8 @@ def _present(game, player, aav, years):
             player, user, aav, years, original_team,
             league=league, app=game, rng=rng)
     except Exception:
-        willing, reasons = True, []
+        # No answer is not a yes.
+        willing, reasons = False, ["His agent could not be reached."]
     if not willing:
         why = f" {reasons[0]}" if reasons else ""
         try:

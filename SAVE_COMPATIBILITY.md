@@ -1,11 +1,11 @@
-# Save compatibility promise (beta)
+# Save compatibility promise (playtest builds)
 
 What we promise testers, and what we do not:
 
 ## The promise
 
-1. **A save made by a beta build loads in that build and in later
-   beta builds of the same 0.26.x line**, unless a changelog entry
+1. **A save made by a playtest build loads in that build and in later
+   playtest builds of the same 0.26.x line**, unless a changelog entry
    explicitly says otherwise *before* you download the new build.
    If we ever have to break saves, the changelog and
    KNOWN_ISSUES.md will say so in the release that breaks them —

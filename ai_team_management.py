@@ -2893,19 +2893,18 @@ class AITeamManager:
                 return False  # illegal/duplicate terms: no signing
             if _mode == "immediate":
                 _contract.signing_bonus = 0  # no stale bonus rides along
-            # An ELC extension is a second contract, not an ELC: the
-            # slide machinery must not touch it again.
-            try:
+                # An ELC extension is a second contract, not an ELC: the
+                # slide machinery must not touch it again. A pending one
+                # leaves the entry-level year he is still playing alone.
                 _contract.entry_level = False
                 p.elc_slides_used = 0
                 p.elc_seasons_completed = 0
-            except Exception:
-                pass
             # Trade protection for established veterans on long deals --
             # the user can offer clauses in extensions; the AI does too.
             try:
                 import trade_engine as _te
-                if years >= 4 and _te.clause_eligible(p):
+                if _mode == "immediate" and years >= 4 \
+                        and _te.clause_eligible(p):
                     _te.apply_clause_to_contract(
                         _contract, "ntc", 10, player=p)
             except Exception:
@@ -3286,6 +3285,10 @@ class AITeamManager:
             on success, 0 on failure (pool/roster untouched on failure --
             the caller decides what to do)."""
             try:
+                _old_deal = (pl.salary, pl.contract_years)
+                _c0 = getattr(pl, "contract", None)
+                _old_c = (_c0.salary, _c0.signing_bonus,
+                          _c0.years_remaining) if _c0 is not None else None
                 pl.salary = sal
                 pl.contract_years = 1
                 try:
@@ -3300,11 +3303,13 @@ class AITeamManager:
                     _contract.years_remaining = 1
                 _remove_identity(fa_pool, pl)
                 if team.add_player(pl, "roster") is False:
-                    # Roster gate refused (full): put him back in the pool.
-                    try:
-                        fa_pool.append(pl)
-                    except Exception:
-                        pass
+                    # Roster gate refused (full): put him back in the pool,
+                    # without the deal he never got.
+                    pl.salary, pl.contract_years = _old_deal
+                    if _old_c is not None:
+                        (_c0.salary, _c0.signing_bonus,
+                         _c0.years_remaining) = _old_c
+                    fa_pool.append(pl)
                     return 0
                 try:
                     from reputation_system import on_player_transfer as _opt
@@ -4190,11 +4195,11 @@ class AITeamManager:
                     sit = None
                 try:
                     resp = te.ai_consider_trade(
-                        team, [best], list(assets), user_team=best_owner,
+                        best_owner, list(assets), [best], user_team=team,
                         patience=1.0, situational=sit)
                 except TypeError:
                     resp = te.ai_consider_trade(
-                        team, [best], list(assets), user_team=best_owner,
+                        best_owner, list(assets), [best], user_team=team,
                         patience=1.0)
             except Exception:
                 return

@@ -334,7 +334,7 @@ def grade_tilt_ctx(attacking_unit, defending_unit):
 # volume + better looks, never a synthetic "decide it in OT" roll.
 # ---------------------------------------------------------------------------
 
-OT_TILT_BASE = 1.50
+OT_TILT_BASE = 1.40   # what the grade roll's old 1.40 clamp let through
 OT_TILT_MIN = 0.90
 OT_TILT_MAX = 1.75
 OT_TILT_EDGE_SCALE = 0.008
@@ -343,7 +343,7 @@ OT_TILT_EDGE_SCALE = 0.008
 def ot_open_ice_tilt(attacking_unit, defending_unit):
     """Grade-A tilt for 3v3 overtime. Open ice rewards wheels and IQ:
     the attack's skating/chance-creation vs the defense's ability to
-    stay with them. Bounded [0.90, 1.40]. Never raises."""
+    stay with them. Bounded [OT_TILT_MIN, OT_TILT_MAX]. Never raises."""
     try:
         if not SIX_ON_FIVE_MODEL_ENABLED:
             return 1.0

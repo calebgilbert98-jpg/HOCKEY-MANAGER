@@ -843,6 +843,22 @@ class CalendarScreen(BaseScreen):
         self._add_event(events, date(season_year, 12, 25).isoformat(),
                         "xmas", "Christmas Day")
 
+    def _regular_season_span(self, season_year):
+        """First and last regular-season NHL dates on the real schedule."""
+        days = []
+        for e in (getattr(_league(self.game), "schedule", None) or []):
+            if not isinstance(e, dict) or e.get("preseason") \
+                    or e.get("playoff") or not e.get("home_team") \
+                    or e.get("league", "NHL") != "NHL":
+                continue
+            d = e.get("date")
+            d = d.date() if hasattr(d, "hour") else d
+            if isinstance(d, date):
+                days.append(d)
+        if not days:
+            return date(season_year, 10, 8), date(season_year + 1, 4, 25)
+        return min(days), max(days)
+
     def _add_important_dates(self, events):
         """Fixed league dates (port of mainline's _add_important_dates).
 
@@ -854,13 +870,13 @@ class CalendarScreen(BaseScreen):
         exactly one draft marker, same date and badge as mainline.
         """
         season_year = self._season_year()
+        first, last = self._regular_season_span(season_year)
         important = [
-            (date(season_year, 10, 8), "important", "Season Opener"),
+            (first, "important", "Season Opener"),
             (date(season_year + 1, 1, 1), "important", "New Year's Day"),
             (date(season_year + 1, 2, 14), "important", "Valentine's Day"),
-            (date(season_year + 1, 4, 25), "important",
-             "Regular Season End"),
-            (date(season_year + 1, 4, 26), "important", "Playoffs Begin"),
+            (last, "important", "Regular Season End"),
+            (last + timedelta(days=1), "important", "Playoffs Begin"),
             (date(season_year + 1, 7, 1), "freeagency", "Free Agency"),
         ]
         for event_date, kind, label in important:

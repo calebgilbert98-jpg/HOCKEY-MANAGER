@@ -1,5 +1,9 @@
 # State of the Game — Puck Dynasty
 
+> Historical (October 2026). It describes the old Tk game and an 82-game
+> season; most of its blockers are fixed. See `KNOWN_ISSUES.md` and
+> `CHANGELOG.md` for the current state.
+
 **Built from scratch 2026-10-02 ~19:35 EDT.** Eight read-only system audits against Muck's 7 core design parameters. No sugar-coating.
 
 ---

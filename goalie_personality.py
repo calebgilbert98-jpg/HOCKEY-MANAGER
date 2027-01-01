@@ -185,7 +185,8 @@ def _has_trait(player, trait_id):
 
 def assign_goalie_temperament(goalie, rng=None):
     """Assign a temperament from attributes. Called at player generation."""
-    rng = rng or random
+    # His own stream: looking at a goalie must not move the game's dice.
+    rng = rng or random.Random(f"temperament-{getattr(goalie, 'id', '')}")
     stored = getattr(goalie, "goalie_temperament", "") or ""
     if stored in TEMPERAMENTS:
         return stored

@@ -375,6 +375,8 @@ class DevelopmentScreen(BaseScreen):
         entries = []
         for norm, (pid, prog) in programs.items():
             player = self._find_player(pid)
+            if player is None:
+                continue    # another club's program
             entries.append({
                 "pid": norm,
                 "player": player,
@@ -429,6 +431,8 @@ class DevelopmentScreen(BaseScreen):
             self._programs_list.addWidget(card)
 
     def _cancel_program(self, pid):
+        if self._mp_host_only("Training Program"):
+            return
         removed = False
         gm, _team = self._gm_team()
         try:
@@ -556,6 +560,10 @@ class DevelopmentScreen(BaseScreen):
         if intensity_label not in INTENSITY_LABEL_TO_ENUM:
             modal.warning(self, "Assign Program",
                                 f"Unknown intensity: {intensity_label}")
+            return
+        if self._mp_send_or_warn("Assign Program", "set_practice", {
+                "focus": focus, "intensity": intensity_label,
+                "player_ids": [str(getattr(player, "id", ""))]}):
             return
         ptype = FOCUS_TO_PRACTICE_TYPE[focus]
         pint = INTENSITY_LABEL_TO_ENUM[intensity_label]
@@ -831,6 +839,11 @@ class DevelopmentScreen(BaseScreen):
         if not can:
             modal.warning(self, "Cannot Practice", str(why))
             return
+        if self._mp_send_or_warn("Practice", "practice_session", {
+                "player_id": str(getattr(player, "id", "")),
+                "practice_type": drill.value, "intensity": pint.value,
+                "duration": 60, "trainer_quality": 10}):
+            return
         try:
             gm, team = self._gm_team()
             coach_team = self._player_team(team, player)
@@ -875,6 +888,11 @@ class DevelopmentScreen(BaseScreen):
             return
         total = max(1, min(84, self._prac_per_week.value()
                            * self._prac_weeks.value()))
+        if self._mp_send_or_warn("Practice", "start_practice_plan", {
+                "player_id": str(getattr(player, "id", "")),
+                "practice_type": drill.value, "intensity": pint.value,
+                "total_sessions": total}):
+            return
         try:
             result = eng.schedule_practice(player, drill, pint, total)
         except Exception as e:
@@ -893,7 +911,7 @@ class DevelopmentScreen(BaseScreen):
     def _practice_stop(self):
         eng = self._engine()
         player = self._prac_player.currentData()
-        if player is None or eng is None:
+        if player is None or eng is None or self._mp_host_only("Practice"):
             return
         try:
             eng.stop_practice_schedule(player)
@@ -909,6 +927,8 @@ class DevelopmentScreen(BaseScreen):
         """Headline button: weakness-targeted drills + fatigue-aware
         intensity for the whole roster via the real auto_resolve entry
         point -- the same call PracticeCenterScreen uses."""
+        if self._mp_host_only("Coach Runs Practice"):
+            return
         gm, team = self._gm_team()
         if team is None:
             modal.warning(self, "Coach Runs Practice",
@@ -1036,6 +1056,8 @@ class DevelopmentScreen(BaseScreen):
         """Web parity: assign_position_training op -- one real session
         toward the target position, persisted on
         player.position_familiarity."""
+        if self._mp_host_only("Positional Training"):
+            return
         player = self._pos_player.currentData()
         if player is None:
             modal.warning(self, "Positional Training",

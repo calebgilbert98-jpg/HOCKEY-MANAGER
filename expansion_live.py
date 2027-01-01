@@ -205,42 +205,33 @@ def _ordered(teams):
 def _eulerian_orientation(edges, n):
     """Orient an undirected multigraph so in/out-degree differ by <=1
     per vertex (exactly equal when every degree is even). ``edges`` is
-    a list of (i, j) index pairs; returns [(home_i, away_i), ...]."""
+    a list of (i, j) index pairs; returns [(home_i, away_i), ...].
+
+    Clubs with an odd number of games are joined to one extra point, so
+    every degree is even and each connected part is a closed tour. Going
+    round the tour gives every club as many exits as entries; dropping
+    the extra games leaves a difference of at most one."""
+    degree = [0] * n
+    for i, j in edges:
+        degree[i] += 1
+        degree[j] += 1
+    work = list(edges) + [(v, n) for v in range(n) if degree[v] % 2]
     adjacency = defaultdict(list)
-    for idx, (i, j) in enumerate(edges):
+    for idx, (i, j) in enumerate(work):
         adjacency[i].append((j, idx))
         adjacency[j].append((i, idx))
-    used = [False] * len(edges)
-    oriented = [None] * len(edges)
-
-    def walk(start):
-        # Iterative Hierholzer; orient each traversed edge forward.
-        stack = [(start, None)]
-        circuit = []
-        while stack:
-            node, via = stack[-1]
-            nxt = None
-            while adjacency[node]:
-                nbr, eidx = adjacency[node].pop()
-                if not used[eidx]:
-                    used[eidx] = True
-                    nxt = (nbr, eidx)
-                    break
-            if nxt is None:
-                circuit.append(stack.pop())
-            else:
-                stack.append(nxt)
-        circuit.reverse()
-        for (node, _), (nxt_node, eidx) in zip(circuit, circuit[1:]):
-            oriented[eidx] = (node, nxt_node)
-
-    for v in range(n):
-        if adjacency[v]:
-            walk(v)
-    for idx, (i, j) in enumerate(edges):
-        if oriented[idx] is None:  # disconnected leftover (shouldn't happen)
-            oriented[idx] = (i, j)
-    return oriented
+    used = [False] * len(work)
+    oriented = [None] * len(work)
+    for start in range(n):
+        node = start
+        while adjacency[node]:
+            nxt, idx = adjacency[node].pop()
+            if used[idx]:
+                continue
+            used[idx] = True
+            oriented[idx] = (node, nxt)
+            node = nxt
+    return oriented[:len(edges)]
 
 
 def build_matchups(teams, games_per_team=DEFAULT_GAMES_PER_TEAM, seed=0):

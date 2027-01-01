@@ -1,6 +1,6 @@
-# Puck Dynasty — beta tester packet
+# Puck Dynasty — playtest packet
 
-Thanks for testing. This is a beta: expect rough edges, tell us
+Thanks for testing. This is a late-alpha playtest build, not a beta: expect rough edges, tell us
 about them, and keep a backup of your save (SAVE_COMPATIBILITY.md).
 
 ## Install & first career (target: under 5 minutes)
@@ -74,7 +74,7 @@ Read KNOWN_ISSUES.md before reporting — if it's listed there, a
 
 No telemetry: nothing leaves your machine unless you send it.
 Only load saves from people you trust. Builds are shared privately
-during beta — please don't redistribute or post publicly yet.
+during the playtest — please don't redistribute or post publicly yet.
 
 ## Human blind first look (pass9 prep, 2026-12-28) — HISTORICAL
 

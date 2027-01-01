@@ -76,7 +76,10 @@ def _is_ahl_shell(team):
     try:
         if getattr(team, "league_name", "") in _AHL_LEAGUE_NAMES:
             return True
-        return int(getattr(team, "league_level", 1) or 1) == 2
+        # Other second tiers (Allsvenskan, Mestis, DEL2...) are level 2
+        # too; only a farm club has an NHL parent.
+        return (int(getattr(team, "league_level", 1) or 1) == 2
+                and getattr(team, "parent_team", None) is not None)
     except Exception:
         return False
 

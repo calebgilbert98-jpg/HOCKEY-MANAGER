@@ -92,3 +92,14 @@ def _mp_route(app, action, params, on_sent=None):
         return True
     except Exception:
         return False
+
+
+def is_mp_client(app) -> bool:
+    """True on a friend's computer: the host holds the real league."""
+    gm = getattr(app, "game_manager", None) or app
+    client = getattr(gm, "mp_client", None) or getattr(app, "mp_client", None)
+    return client is not None and getattr(gm, "mp_host", None) is None
+
+
+HOST_ONLY_TEXT = ("In multiplayer this has to be done on the host's computer. "
+                  "A change made only here would disappear at the next sync.")

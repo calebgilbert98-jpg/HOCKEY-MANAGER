@@ -1,4 +1,4 @@
-# Crash reporting (native beta)
+# Crash reporting (late-alpha playtest build)
 
 No telemetry — nothing leaves your machine.
 
@@ -8,7 +8,7 @@ the game writes `crash_<timestamp>_<pid>.txt` to the logs folder
 `logs/` in a source checkout) and shows a dialog with an
 **Export report bundle** button. The bundle zip contains the recent
 crash reports, a redacted app-log tail, and a manifest — attach that
-one file to your beta report.
+one file to your report.
 
 A report contains: game/Python version, platform, traceback, the
 last screens you visited (names only), career date + your club name,

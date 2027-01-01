@@ -2028,14 +2028,16 @@ def roll_chance_grade(location: str = "slot", contest: float = 0.5,
         # 6v5 scramble (workstream B, 2026-09-30): the pulled-goalie
         # segment's net-front chaos tilts grade-A EARNING -- who gets the
         # look -- never finishing. Generation side only; the protected
-        # finishing mults/clamps below are untouched. Bounds [0.85, 1.50]
-        # keep the scramble from swamping the talent gradient.
-        _tilt *= max(0.85, min(1.50, float(_gc.get("six_on_five_tilt", 1.0)
-                                          or 1.0)))
+        # finishing mults/clamps below are untouched. The bounds are the
+        # model's own, so a better unit's extra tilt is not cut off.
+        import six_on_five as _s65
+        _tilt *= max(_s65.SCRAMBLE_TILT_MIN, min(
+            _s65.SCRAMBLE_TILT_MAX,
+            float(_gc.get("six_on_five_tilt", 1.0) or 1.0)))
         # 3v3 OT (workstream B, 2026-09-30): open ice tilts grade-A earning
         # by the on-ice unit's skill -- generation side, same rule.
-        _tilt *= max(0.90, min(1.40, float(_gc.get("ot_3v3_tilt", 1.0)
-                                          or 1.0)))
+        _tilt *= max(_s65.OT_TILT_MIN, min(
+            _s65.OT_TILT_MAX, float(_gc.get("ot_3v3_tilt", 1.0) or 1.0)))
         _tilt = max(0.25, min(3.20, _tilt))
 
         _pA = _pA * _tilt

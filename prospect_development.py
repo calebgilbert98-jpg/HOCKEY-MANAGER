@@ -454,7 +454,10 @@ def evaluate_prospect_season(player: Any, rng: Any = random) -> Optional[str]:
                 _gp = float(season.get("gp", 0) or 0)
                 if _gp > 0:
                     _pm_rate = float(season.get("plus_minus", 0) or 0) / _gp
-                    if _pm_rate >= 0.25:
+                    # He also has to move the puck a little: plus/minus
+                    # here is modeled from his own defensive attributes,
+                    # so on its own it is not a season's evidence.
+                    if _pm_rate >= 0.25 and nhle >= bu_ppg:
                         breakout = True
                     elif _pm_rate >= 0.10:
                         bust = False

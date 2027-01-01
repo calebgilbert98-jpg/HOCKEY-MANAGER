@@ -69,7 +69,7 @@ page. To verify a download yourself, each release publishes
 launcher also checks that hash itself and refuses — installs
 nothing from — any download that doesn't match.
 
-**Source zip (testers/developers).** The beta source zip has
+**Source zip (testers/developers).** The playtest source zip has
 no `.exe` or installer inside it — don't hunt for one.
 
 1. **Prerequisites:** Python 3.11+ (tick "Add python.exe to PATH"
@@ -114,7 +114,7 @@ never touches your saved careers or settings.
 
 ## Status
 
-Actively developed native beta. Players are generated/fictional
+Actively developed late-alpha playtest build. Players are generated/fictional
 (real data only in cap/dead-cap/NTC tables; the NTC table only applies
 to imported real rosters). Mod support: commissioner options and **Game > CSV Roster
 Import** (validate/preview/import teams.csv+players.csv, write a

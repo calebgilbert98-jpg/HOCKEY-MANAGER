@@ -1217,9 +1217,11 @@ def monthly_trade_request_check(app) -> int:
     game_date = getattr(app, "current_date", None) or date.today()
 
     fired = 0
+    # Every club gets its monthly upkeep; the order is shuffled so the same
+    # clubs are not always asked first while requests are still open.
+    teams = list(teams)
+    random.shuffle(teams)
     for team in teams:
-        if fired >= TRADE_REQUEST_MONTHLY_CAP:
-            break
         if getattr(team, "league_name", "National Hockey League") != \
                 "National Hockey League":
             continue

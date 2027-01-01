@@ -265,8 +265,9 @@ def _puck_is_safe(sim: Any, team: Any) -> bool:
         # Attacking in the OZ: safe to change (that's when OZ shifts extend)
         if possession is team:
             return True
-        # Defending in our DZ: not safe
-        return zone != Zone.DEFENSIVE_ZONE
+        # The zone is named from the attacking side, so the other club's
+        # OFFENSIVE_ZONE is our own end: not safe.
+        return zone != Zone.OFFENSIVE_ZONE
     except Exception:
         return True
 

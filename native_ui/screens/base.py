@@ -1698,12 +1698,19 @@ def _proj_label(team):
     return f"proj {v:.1f} OVR" if v > 0 else "no roster data"
 
 
+def _ranked_clubs(game):
+    """NHL clubs only: farm shells have no roster of their own."""
+    teams = list(getattr(_league(game), "teams", []) or [])
+    return [t for t in teams
+            if int(getattr(t, "league_level", 1) or 1) == 1] or teams
+
+
 def _projected_rows(game, division_only=False, n=8):
     """Projected order by roster strength (labelled projected, never
     presented as standings). Own club marked."""
     from native_ui.team_colors import abbr
     team = user_team(game)
-    teams = list(getattr(_league(game), "teams", []) or [])
+    teams = _ranked_clubs(game)
     if division_only and team is not None:
         div = getattr(team, "division", "")
         pool = [t for t in teams if div and getattr(t, "division", "") == div]
@@ -1807,7 +1814,7 @@ def _rival_rows(game, n=7):
     if team is None:
         return [("No club loaded", "")]
     div = getattr(team, "division", "")
-    rivals = [t for t in list(getattr(_league(game), "teams", []) or [])
+    rivals = [t for t in _ranked_clubs(game)
               if t is not team and (not div
                                     or getattr(t, "division", "") == div)]
     rivals.sort(key=_team_strength, reverse=True)
@@ -1825,7 +1832,7 @@ def _lottery_rows(game, n=16):
     renumbered backwards."""
     from native_ui.team_colors import abbr
     team = user_team(game)
-    teams = list(getattr(_league(game), "teams", []) or [])
+    teams = _ranked_clubs(game)
     ranked = sorted(teams, key=_team_strength)
     rows = []
     for i, t in enumerate(ranked[:n], 1):
@@ -2263,6 +2270,27 @@ class BaseScreen(QWidget):
             t = team or user_team(self.game)
             params["team_id"] = getattr(t, "team_name", "") or ""
         client.send_action(action, params)
+        return True
+
+    def _mp_send_or_warn(self, title, action, params):
+        """`_mp_route` for a button: says it was sent, or why not.
+        True when this computer must not change anything itself."""
+        from native_ui.dialogs import modal
+        try:
+            if not self._mp_route(action, params):
+                return False
+            modal.information(self, title, "Sent to the host.")
+        except Exception as e:
+            modal.warning(self, title, f"Couldn't reach the host: {e}")
+        return True
+
+    def _mp_host_only(self, title):
+        """True (after saying so) when only the host can do this."""
+        from mp_routes import HOST_ONLY_TEXT, is_mp_client
+        from native_ui.dialogs import modal
+        if not is_mp_client(self.game):
+            return False
+        modal.information(self, title, HOST_ONLY_TEXT)
         return True
 
     def navigate_to(self, screen_name):

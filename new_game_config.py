@@ -312,7 +312,7 @@ def fast_forward_to_start_date(game, start_date, progress=None):
                                   for b in (blockers or [])]
         except Exception:
             report["blockers"] = ["unknown"]
-    else:
+    elif report["reached"]:
         try:
             game.add_news(
                 f"Season fast-forwarded to {target:%B %d, %Y} -- your "

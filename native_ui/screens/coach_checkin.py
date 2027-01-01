@@ -787,8 +787,10 @@ class CoachCheckinScreen(BaseScreen):
 
             delta, tone, note = fn(team, coach, framing)
             try:
+                from mp_routes import is_mp_client
                 cur = float(getattr(coach, "gm_trust", 70) or 70)
-                coach.gm_trust = max(0.0, min(100.0, cur + delta))
+                if not is_mp_client(self.game):
+                    coach.gm_trust = max(0.0, min(100.0, cur + delta))
             except Exception:
                 pass
             trust = round(float(getattr(coach, "gm_trust", 70) or 70), 1)
@@ -854,6 +856,11 @@ class CoachCheckinScreen(BaseScreen):
                     fields["rookie_framing"] = f
                 elif b == "tactics":
                     fields["tactics_framing"] = f
+            if self._mp_route("coach_checkin", {"fields": fields}):
+                team.checkin_draft = None
+                self._show_result(True, "Check-in sent to the host, who "
+                                        "records it in the season mandate.")
+                return
             entry = m.complete_checkin(team, fields, apply_trust=True,
                                        per_beat_applied=True)
             if entry is None:

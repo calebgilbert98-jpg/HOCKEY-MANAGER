@@ -211,6 +211,14 @@ class PlayerEditorScreen(BaseScreen):
     def _start_imported(self):
         if self._imported is None:
             return
+        gm = getattr(self.game, "game_manager", None) or self.game
+        if getattr(gm, "mp_client", None) is not None \
+                or getattr(gm, "mp_host", None) is not None:
+            modal.information(
+                self, "Start imported career",
+                "Leave the multiplayer game first: this replaces the "
+                "whole league.")
+            return
         team = self.import_team.currentData()
         answer = modal.question(
             self, "Start imported career",

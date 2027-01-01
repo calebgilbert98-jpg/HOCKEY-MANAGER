@@ -484,7 +484,10 @@ def _detect_trade_rumor(app, arc, game_date):
     deadline = _trade_deadline(app)
     if deadline is not None:
         try:
-            past = game_date > deadline
+            # A rumour from after the deadline was never tested by it.
+            opened = _arc_opened_date(arc)
+            past = game_date > deadline and (
+                opened is None or opened <= deadline)
         except Exception:
             past = False
         if past:

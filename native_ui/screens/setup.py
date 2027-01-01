@@ -9,7 +9,6 @@ import os
 import random
 import re
 import shutil
-import socket
 import sys
 import time
 
@@ -17,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit,
     QComboBox, QTabWidget, QListWidget, QListWidgetItem, QMessageBox,
     QCheckBox, QScrollArea, QFileDialog, QGridLayout,
-    QGroupBox, QApplication, QProgressBar, QFrame, QButtonGroup,
+    QApplication, QProgressBar, QFrame, QButtonGroup,
     QSizePolicy,
 )
 import importlib  # R18: deferred Tk-module imports use importlib.import_module
@@ -662,7 +661,6 @@ _SIM_DETAILS = [(v, _detail_picker_label(v)) for v, _l, _d, _s
 _SIM_DEFAULTS = {"NHL": "full", "AHL": "quick",
                  "ECHL": "quick", "KHL": "quick"}
 
-_MP_DEFAULT_PORT = 27107
 
 
 class SetupScreen(BaseScreen):
@@ -748,13 +746,6 @@ class SetupScreen(BaseScreen):
         # Full-window progress overlay for new-career / load (lane J)
         self._progress = CareerProgressOverlay(self)
         self._progress.setGeometry(self.rect())
-
-        # Multiplayer state
-        self._mp_host = None
-        self._mp_client = None
-        self._mp_pending_host = None  # {name, port} staged by Host button
-        self._mp_timer = QTimer(self)
-        self._mp_timer.timeout.connect(self._mp_poll)
 
     def _on_setup_tab_changed(self, index):
         on_universe = self._tabs.tabText(index) == "Universe Packs"
@@ -1685,7 +1676,6 @@ class SetupScreen(BaseScreen):
                 hook()
         except Exception as e:
             print(f"[setup/load] on_game_loaded hook failed: {e}")
-        self._stop_mp()
         self.main_window.refresh()
         self.main_window.show_screen("hub")
 
@@ -1774,344 +1764,25 @@ class SetupScreen(BaseScreen):
         sub.setWordWrap(True)
         lay.addWidget(sub)
 
-        cols = QHBoxLayout()
-        cols.setSpacing(16)
-
-        # Host panel
-        host_box = QGroupBox("Host a Game")
-        # Group boxes inherit the shared theme style.
-        hl = QVBoxLayout(host_box)
-        hl.addWidget(self._field_label("Display name"))
-        self._mp_host_name = QLineEdit()
-        self._mp_host_name.setMaxLength(30)
-        self._mp_host_name.setPlaceholderText("Your name")
-        hl.addWidget(self._mp_host_name)
-        hl.addWidget(self._field_label("Port"))
-        self._mp_host_port = QLineEdit(str(_MP_DEFAULT_PORT))
-        self._mp_host_port.setMaxLength(5)
-        hl.addWidget(self._mp_host_port)
-        hint = QLabel("Friends join using your Radmin VPN IP address.")
-        style_text(hint, "faint", 12)
-        hint.setWordWrap(True)
-        hl.addWidget(hint)
-        host_btn = QPushButton("Host Game →")
-        host_btn.setObjectName("primary-btn")
-        host_btn.setCursor(Qt.PointingHandCursor)
-        host_btn.clicked.connect(self._mp_host_clicked)
-        hl.addWidget(host_btn)
-        self._mp_host_status = QLabel("")
-        style_text(self._mp_host_status, "muted_blue", 12)
-        self._mp_host_status.setWordWrap(True)
-        hl.addWidget(self._mp_host_status)
-        self._mp_lobby_box = QWidget()
-        ll = QVBoxLayout(self._mp_lobby_box)
-        ll.setContentsMargins(0, 0, 0, 0)
-        lobby_head = QLabel("Lobby — connected GMs")
-        style_text(lobby_head, "accent_pale", 13, 700)
-        ll.addWidget(lobby_head)
-        self._mp_lobby_list = QListWidget()
-        self._mp_lobby_list.setMaximumHeight(120)
-        ll.addWidget(self._mp_lobby_list)
-        start_mp_btn = QPushButton("Start Multiplayer Game →")
-        start_mp_btn.setObjectName("primary-btn")
-        start_mp_btn.setCursor(Qt.PointingHandCursor)
-        start_mp_btn.clicked.connect(self._mp_start_hosted_game)
-        ll.addWidget(start_mp_btn)
-        self._mp_lobby_box.setVisible(False)
-        hl.addWidget(self._mp_lobby_box)
-        hl.addStretch(1)
-        cols.addWidget(host_box, 1)
-
-        # Join panel
-        join_box = QGroupBox("Join a Game")
-        jl = QVBoxLayout(join_box)
-        jl.addWidget(self._field_label("Host IP address"))
-        self._mp_join_ip = QLineEdit()
-        self._mp_join_ip.setPlaceholderText("e.g. 26.123.45.67")
-        jl.addWidget(self._mp_join_ip)
-        jl.addWidget(self._field_label("Port"))
-        self._mp_join_port = QLineEdit(str(_MP_DEFAULT_PORT))
-        self._mp_join_port.setMaxLength(5)
-        jl.addWidget(self._mp_join_port)
-        jl.addWidget(self._field_label("Your name"))
-        self._mp_join_name = QLineEdit()
-        self._mp_join_name.setMaxLength(30)
-        self._mp_join_name.setPlaceholderText("Your name")
-        jl.addWidget(self._mp_join_name)
-        join_btn = QPushButton("Join Game →")
-        join_btn.setObjectName("primary-btn")
-        join_btn.setCursor(Qt.PointingHandCursor)
-        join_btn.clicked.connect(self._mp_join_clicked)
-        jl.addWidget(join_btn)
-        self._mp_join_status = QLabel("")
-        style_text(self._mp_join_status, "muted_blue", 12)
-        self._mp_join_status.setWordWrap(True)
-        jl.addWidget(self._mp_join_status)
-        self._mp_claim_box = QWidget()
-        cl = QVBoxLayout(self._mp_claim_box)
-        cl.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(QLabel("Claim your team"))
-        self._mp_team_list = QListWidget()
-        self._mp_team_list.setMaximumHeight(160)
-        self._mp_team_list.itemDoubleClicked.connect(
-            lambda item: self._mp_claim_team(item))
-        cl.addWidget(self._mp_team_list)
-        claim_btn = QPushButton("Claim Selected Team")
-        claim_btn.setCursor(Qt.PointingHandCursor)
-        claim_btn.clicked.connect(
-            lambda: self._mp_claim_team(self._mp_team_list.currentItem()))
-        cl.addWidget(claim_btn)
-        spec_btn = QPushButton("Join as spectator instead")
-        spec_btn.setCursor(Qt.PointingHandCursor)
-        spec_btn.clicked.connect(self._mp_spectate)
-        cl.addWidget(spec_btn)
-        self._mp_claim_box.setVisible(False)
-        jl.addWidget(self._mp_claim_box)
-        jl.addStretch(1)
-        cols.addWidget(join_box, 1)
-
-        lay.addLayout(cols, 1)
+        for title, text in (
+                ("Host", "Start or load your career first, then open "
+                         "Multiplayer and press Host. It shows the address "
+                         "and the pairing code your friends need."),
+                ("Join", "Open Multiplayer and enter the host's address and "
+                         "pairing code, then claim a club.")):
+            lay.addWidget(self._field_label(title))
+            body = QLabel(text)
+            style_text(body, "text", 14)
+            body.setWordWrap(True)
+            lay.addWidget(body)
+        open_btn = QPushButton("Open Multiplayer →")
+        open_btn.setObjectName("primary-btn")
+        open_btn.setCursor(Qt.PointingHandCursor)
+        open_btn.clicked.connect(
+            lambda: self.main_window.show_screen("multiplayer"))
+        lay.addWidget(open_btn, 0, Qt.AlignLeft)
+        lay.addStretch(1)
         return self._scroll_wrap(page)
-
-    # -- multiplayer logic ------------------------------------------------
-    def _local_ips(self):
-        ips = []
-        try:
-            for info in socket.getaddrinfo(socket.gethostname(), None):
-                ip = info[4][0]
-                if ":" not in ip and not ip.startswith("127.") and ip not in ips:
-                    ips.append(ip)
-        except Exception:
-            pass
-        return ips or ["127.0.0.1"]
-
-    def _mp_host_clicked(self):
-        name = self._mp_host_name.text().strip() or "Host"
-        try:
-            port = int(self._mp_host_port.text().strip() or _MP_DEFAULT_PORT)
-        except ValueError:
-            self._mp_host_status.setText("Port must be a number.")
-            return
-        self._mp_pending_host = {"name": name, "port": port}
-        ips = ", ".join(self._local_ips())
-        self._mp_host_status.setText(
-            f"Hosting on {ips}:{port}\nShare your Radmin VPN IP with friends.")
-        self._mp_lobby_box.setVisible(True)
-        self._mp_lobby_list.clear()
-        self._mp_lobby_list.addItem("Waiting for players…")
-
-    def _mp_start_hosted_game(self):
-        """Create the career, wire the MultiplayerHost, start the league."""
-        if not self._mp_pending_host:
-            return
-        cfg = self._mp_pending_host
-        # 1) run the normal new-career flow
-        if not self._do_new_career():
-            return
-        # 2) wire the host on the fresh game
-        try:
-            from multiplayer.net_host import MultiplayerHost
-            from .save import _save_manager
-            sm = _save_manager(self.game)
-            if sm is None:
-                raise RuntimeError("save system unavailable")
-
-            def _state_provider():
-                blob = sm.state_provider_blob()
-                return blob, str(getattr(self.game, "current_date", "")), "host-sync"
-
-            def _get_teams():
-                try:
-                    return [{"id": t.team_name, "name": t.team_name}
-                            for t in self.game.league.teams]
-                except Exception:
-                    return []
-
-            self._stop_mp()
-            self._mp_host = MultiplayerHost(
-                _state_provider, host_name=cfg["name"],
-                port=cfg["port"], get_teams=_get_teams)
-            self._mp_host.start()
-            try:
-                self._mp_host.start_game()
-            except Exception:
-                pass
-            self._mp_timer.start(2000)
-            self._mp_poll()
-            modal.information(
-                self, "Multiplayer",
-                f"League started — welcome, Commissioner.\n"
-                f"Hosting on {', '.join(self._local_ips())}:{cfg['port']}")
-        except OSError as e:
-            modal.warning(self, "Multiplayer", log_and_friendly(
-                e, f"Couldn't host on port {cfg['port']}",
-                "setup/mp-host"))
-            return
-        except Exception as e:
-            modal.warning(self, "Multiplayer", log_and_friendly(
-                e, "Couldn't start hosting", "setup/mp-host"))
-            return
-        self.main_window.refresh()
-        self.main_window.show_screen("hub")
-
-    def _mp_join_clicked(self):
-        ip = self._mp_join_ip.text().strip()
-        name = self._mp_join_name.text().strip() or "Player"
-        try:
-            port = int(self._mp_join_port.text().strip() or _MP_DEFAULT_PORT)
-        except ValueError:
-            self._mp_join_status.setText("Port must be a number.")
-            return
-        if not ip:
-            self._mp_join_status.setText("Enter the host IP address.")
-            return
-        try:
-            from multiplayer.net_client import MultiplayerClient
-            self._stop_mp()
-            self._mp_client = MultiplayerClient(name)
-            self._mp_client.connect(ip, port)
-        except Exception as e:
-            self._mp_join_status.setText(log_and_friendly(
-                e, "Couldn't join that game", "setup/mp-join"))
-            self._mp_client = None
-            return
-        self._mp_join_status.setText("Connected — waiting for lobby…")
-        self._mp_claim_box.setVisible(True)
-        self._mp_timer.start(1500)
-
-    def _mp_claim_team(self, item):
-        if item is None or self._mp_client is None:
-            return
-        team_id = item.data(Qt.UserRole)
-        if not team_id:
-            return
-        try:
-            self._mp_client.claim_team(team_id)
-            self._mp_join_status.setText(
-                "Team claimed! Waiting for host to start…")
-        except Exception as e:
-            self._mp_join_status.setText(log_and_friendly(
-                e, "Couldn't claim that team", "setup/mp-claim"))
-
-    def _mp_spectate(self):
-        self._mp_join_status.setText(
-            "Spectating — waiting for host to start…")
-
-    def _mp_poll(self):
-        # Host lobby
-        if self._mp_host is not None:
-            try:
-                members = self._mp_host.get_lobby() or []
-                self._mp_lobby_list.clear()
-                if members:
-                    for m in members:
-                        nm = m.get("name", "?")
-                        tm = m.get("team")
-                        self._mp_lobby_list.addItem(
-                            f"{nm}" + (f" — {tm}" if tm else " (no team)"))
-                else:
-                    self._mp_lobby_list.addItem("Waiting for players…")
-            except Exception:
-                pass
-        # Client events
-        if self._mp_client is not None:
-            try:
-                for etype, data in self._mp_client.poll_events():
-                    self._mp_on_client_event(etype, data or {})
-            except Exception:
-                pass
-
-    def _mp_on_client_event(self, etype, data):
-        if etype == "welcome":
-            teams = data.get("teams") or []
-            taken = data.get("teams_taken") or {}
-            self._mp_team_list.clear()
-            for t in teams:
-                tid = t.get("id") if isinstance(t, dict) else str(t)
-                nm = t.get("name") if isinstance(t, dict) else str(t)
-                holder = taken.get(tid)
-                item = QListWidgetItem(
-                    f"{nm}" + (f" — taken by {holder}" if holder else ""))
-                item.setData(Qt.UserRole, tid)
-                if holder:
-                    item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
-                self._mp_team_list.addItem(item)
-            self._mp_join_status.setText("Choose your team (double-click).")
-        elif etype == "team_claimed":
-            if data.get("manager_name") == (self._mp_client.name if self._mp_client else ""):
-                self._mp_join_status.setText(
-                    "Team claimed! Waiting for host to start…")
-        elif etype in ("game_started", "state_sync"):
-            self._mp_apply_snapshot(data.get("save_bytes"))
-        elif etype == "error":
-            self._mp_join_status.setText(
-                f"Error: {data.get('message', 'unknown')}")
-        elif etype == "disconnected":
-            self._mp_join_status.setText(
-                f"Disconnected: {data.get('reason', 'host closed')}")
-            self._stop_mp()
-
-    def _mp_apply_snapshot(self, save_bytes):
-        if not save_bytes:
-            self._mp_join_status.setText("Waiting for host sync…")
-            return
-        self._mp_join_status.setText("Host started — downloading game state…")
-        QApplication.processEvents()
-        try:
-            from save_load_system import decode_save_bytes
-            data = decode_save_bytes(bytes(save_bytes))
-        except Exception as e:
-            self._mp_join_status.setText(log_and_friendly(
-                e, "Couldn't sync with the host", "setup/mp-sync"))
-            return
-        try:
-            from .save import _save_manager
-            sm = _save_manager(self.game)
-            if sm is None:
-                raise RuntimeError("save system unavailable")
-            ok = bool(sm._restore_game_state(data))
-            if not ok:
-                raise RuntimeError("could not apply the host's update")
-            # point at the claimed club (or spectate)
-            team_id = getattr(self._mp_client, "team_id", None)
-            gm = self.game
-            if team_id:
-                for t in getattr(getattr(gm, "league", None), "teams", []) or []:
-                    if str(getattr(t, "team_name", "")) == str(team_id):
-                        gm.user_team = t
-                        break
-            try:
-                hook = getattr(gm, "on_game_loaded", None)
-                if callable(hook):
-                    hook()
-            except Exception:
-                pass
-        except Exception as e:
-            self._mp_join_status.setText(log_and_friendly(
-                e, "Couldn't join that game", "setup/mp-join"))
-            return
-        self._mp_join_status.setText("Synced — entering the league…")
-        self._stop_mp()
-        self.main_window.refresh()
-        self.main_window.show_screen("hub")
-
-    def _stop_mp(self):
-        try:
-            self._mp_timer.stop()
-        except Exception:
-            pass
-        if self._mp_host is not None:
-            try:
-                self._mp_host.stop()
-            except Exception:
-                pass
-            self._mp_host = None
-        if self._mp_client is not None:
-            try:
-                self._mp_client.disconnect()
-            except Exception:
-                pass
-            self._mp_client = None
 
     # -- config collection (HTML collectConfig parity) ----------------------
     # -- TAB: Universe Packs (Item 3) --------------------------------------

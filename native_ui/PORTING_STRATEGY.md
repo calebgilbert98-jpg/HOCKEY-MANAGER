@@ -1,5 +1,8 @@
 # Puck Dynasty Native UI — Screen Porting Strategy
 
+> Historical. The port is finished; the `web_ui/` templates it points to are
+> in the archive.
+
 ## Architecture
 
 ```

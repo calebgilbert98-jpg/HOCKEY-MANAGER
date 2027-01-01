@@ -544,6 +544,11 @@ def update_job_security(sec: GMJobSecurity, identity: GMIdentity,
     # only when confidence has truly cratered -- never silently, and
     # never for a GM who's merely bad: bad GMs get leash.
     # Rebuild boards are patient by definition; tenured winners are safe.
+    if sec.owner_warning and gp < sec.warning_start_gp:
+        # A new season started: last spring's ultimatum is over.
+        sec.owner_warning = False
+        sec.warning_wins_needed = 0
+        sec.warning_games_left = 0
     if sec.owner_warning:
         _gp_since = gp - sec.warning_start_gp
         _wins_since = w - sec.warning_start_wins

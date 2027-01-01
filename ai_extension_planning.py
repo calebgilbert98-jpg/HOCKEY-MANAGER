@@ -571,6 +571,7 @@ def plan(team, identity=None, strategy=None,
     # window (post-decrement, pre-July-1). ==2: can't extend yet (window
     # closed) but the money must still be there next summer.
     reserved = 0
+    resigned = 0
     for (p, s, piece) in scored:
         if not piece:
             continue
@@ -581,8 +582,12 @@ def plan(team, identity=None, strategy=None,
             if ask_fn else 0
         if proj <= 0:
             continue
-        delta = max(0, proj - _current_salary(p))
+        # A deal that ends now drops off the books below, so the whole new
+        # salary is next year's cost; with a year left only the raise is.
+        delta = (proj if yr <= 1
+                 else max(0, proj - _current_salary(p)))
         reserved += delta
+        resigned += yr <= 1
         if yr == 2:
             ep.reasoning.append(
                 f"reserved ${delta:,} raise for "
@@ -596,7 +601,7 @@ def plan(team, identity=None, strategy=None,
                        if _years_remaining(p) <= 1)
     signed_beyond = sum(1 for (p, s, piece) in scored
                         if _years_remaining(p) >= 2)
-    fill_need = max(0, 20 - signed_beyond)
+    fill_need = max(0, 20 - signed_beyond - resigned)
     committed_next = max(0, current_charge - expiring_now)
     need_next = committed_next + reserved + fill_need * league_min
     ep.discretionary = int(cap_ceiling - need_next)

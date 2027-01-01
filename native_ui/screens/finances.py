@@ -200,6 +200,12 @@ def _floor_for(team):
         return int(getattr(team, "salary_floor", 0) or 78_000_000)
 
 
+def _cap_charge(team):
+    """What the cap counts: salaries plus buried, retained and dead money."""
+    from salary_cap_system import total_cap_charge
+    return int(total_cap_charge(team))
+
+
 def _cap_breakdown(team, current_date=None):
     """Cap breakdown dict. Real salary_cap_system.cap_breakdown first,
     sum-of-salaries fallback (same chain as the web endpoint)."""
@@ -889,7 +895,7 @@ class FinancesScreen(BaseScreen):
         team = self._team
         self._clear_layout(self._cap_pos_l)
         posd = _position_breakdown(team)
-        payroll = sum(d["total"] for d in posd.values())
+        payroll = _cap_charge(team)
         cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
                                 or 104_000_000), 104_000_000, context="finances/get_salary_cap")
         floor = _floor_for(team)
@@ -1154,7 +1160,7 @@ class FinancesScreen(BaseScreen):
             return
         roster = safe_call(lambda: list(getattr(team, "roster", None) or []),
                        [], context="finances/load_roster") or []
-        payroll = sum(_contract_salary(p) for p in roster)
+        payroll = _cap_charge(team)
         cap = safe_call(lambda: int(getattr(team, "salary_cap", 104_000_000)
                                 or 104_000_000), 104_000_000, context="finances/get_salary_cap")
         space = cap - payroll

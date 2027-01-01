@@ -713,6 +713,8 @@ class SaveScreen(BaseScreen):
             self._do_load(self._rows[row])
 
     def _do_load(self, s):
+        if self._mp_host_only("Load game"):
+            return
         sm = self._sm
         if sm is None:
             self._note("Save system unavailable.")

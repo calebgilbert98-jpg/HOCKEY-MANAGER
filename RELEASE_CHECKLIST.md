@@ -87,19 +87,13 @@ blocks the "it's live" message to Caleb.
 
 ## Lane K release gating (2026-12-30)
 
-CI now publishes **prereleases only**, tagged at the exact built
-SHA, and only after the test job passes. The in-game updater reads
-`releases/latest` (excludes prereleases), so a push reaches no
-tester. Promotion is a human decision:
-
-```bash
-gh release edit native-vX.Y.Z --prerelease=false --latest
-```
-
-Announce on Discord only after promotion (Actions -> Build Puck
-Dynasty Native -> Run workflow -> announce=true). Note:
-`validate_release.py` check 1 above predates gating -- a CI build
-being a prerelease is now correct, not an incident.
+Superseded. Every push to `native-ui` builds and publishes a **full**
+release (`prerelease: false`), because the in-game updater only reads
+`releases/latest`, which leaves prereleases out. The release guard, the
+smoke tests and the full test suite must pass before the Windows build
+starts, and the same version number is never published twice from
+different commits. So the human decision is the merge into `native-ui`:
+Caleb or Chris says yes, then the release owner pushes.
 
 ### Windows delivery proof (clean machine, published prerelease)
 

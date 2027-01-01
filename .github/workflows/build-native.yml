@@ -54,11 +54,6 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
-      - name: Legacy quarantine guard
-        # A push from an old copy of the project brings retired files back
-        # and undoes finished work. Stop here, before anything is built.
-        run: python packaging/check_legacy_root.py
-
       - name: Read version
         id: version
         shell: bash
@@ -68,6 +63,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+
+      - name: Legacy quarantine guard
+        # A push from an old copy of the project brings retired files back
+        # and undoes finished work. Stop here, before anything is built.
+        run: python packaging/check_legacy_root.py
 
       - name: Check Python 3.11 syntax compatibility
         # Guards against the v0.26.38-v0.26.41 mystery: modules using
@@ -142,7 +142,9 @@ jobs:
           Compress-Archive -Path PuckDynasty -DestinationPath "PuckDynasty-Native-v${{ steps.version.outputs.APP_VERSION }}-Windows.zip"
 
       - name: Build update payload + manifest
-        run: python packaging/make_update_manifest.py ${{ steps.version.outputs.APP_VERSION }}
+        env:
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
+        run: python packaging/make_update_manifest.py "$env:APP_VERSION"
 
       - name: Build launcher Setup bootstrap (no Inno wizard)
         # Battle.net-style launcher is the installer face (Caleb
@@ -161,11 +163,13 @@ jobs:
         # Catches the v0.26.25-28 missing-modules bug BEFORE any release is cut.
         # If this step fails, the workflow stops: no upload, no release, no Discord post.
         shell: bash
+        env:
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
         run: |
           python - << 'PYEOF'
           import os, sys, zipfile, shutil
 
-          version = "${{ steps.version.outputs.APP_VERSION }}"
+          version = os.environ["APP_VERSION"]
           zip_path = f"dist/PuckDynasty-Native-v{version}-Windows.zip"
           tmp_dir = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "bundle_check")
 
@@ -292,6 +296,24 @@ jobs:
           print("Bundle validation passed.")
           PYEOF
 
+      - name: Start the built game (--selftest)
+        # Runs the packaged exe: new career, three days, save, reload, main
+        # window. Report only until it has passed on a few releases.
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $p = Start-Process dist\PuckDynasty\PuckDynasty.exe -ArgumentList "--selftest" -PassThru
+          $null = $p.Handle   # without this ExitCode stays empty
+          $p | Wait-Process -Timeout 780
+          $log = Join-Path $env:LOCALAPPDATA "PuckDynasty\logs\selftest.log"
+          if (Test-Path $log) { Get-Content $log }
+          if ($p.ExitCode -ne 0) { Write-Host "::warning::selftest exit code $($p.ExitCode)"; exit 1 }
+
+      - name: Write the release notes
+        run: python packaging/release_notes.py
+
       - name: Upload artifact
         if: success()
         uses: actions/upload-artifact@v4
@@ -305,9 +327,7 @@ jobs:
         with:
           tag_name: native-v${{ steps.version.outputs.APP_VERSION }}
           name: Puck Dynasty Native v${{ steps.version.outputs.APP_VERSION }}
-          body: |
-            Native Qt build (Steam target). No browser, no extensions.
-            Direct Python calls -- no HTTP overhead.
+          body_path: dist/release_notes.md
           files: |
             dist/Puck-Dynasty-Setup-v${{ steps.version.outputs.APP_VERSION }}.exe
             dist/PuckDynasty-v${{ steps.version.outputs.APP_VERSION }}-update.zip
@@ -330,6 +350,7 @@ jobs:
         shell: bash
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
         run: |
           python - << 'PYEOF'
           import json
@@ -343,7 +364,7 @@ jobs:
               print("::warning::DISCORD_BOT_TOKEN secret not set -- skipping Discord post")
               raise SystemExit(0)
 
-          version = "${{ steps.version.outputs.APP_VERSION }}"
+          version = os.environ["APP_VERSION"]
 
           # Quickmuck #dev-updates forum threads.
           THREADS = {
@@ -472,7 +493,7 @@ jobs:
     # determinism, trade-eval totality, cap-math identities) -- green on
     # every push to native-ui. The determinism test boots the real engine
     # twice (Small DB + fantasy draft, ~11 min per boot), hence the
-    # generous timeout; the job runs in parallel with the native build.
+    # generous timeout; the native build waits for this job.
     needs: release-guard
     runs-on: windows-latest
     timeout-minutes: 45

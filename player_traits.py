@@ -334,9 +334,13 @@ def get_sim_bonus(player, effect_key: str,
 # Shootout attempt resolution -- ONE decision, two fidelities.
 # Both engines (GameSim and AdvancedGameSim) resolve every shootout attempt
 # through this function so shootout conversion is a single shared number.
-# League-average conversion is ~35-40% (NHL-like); elite shooters convert
+# League-average conversion is about 32% (NHL-like); elite shooters convert
 # more, elite goalies stop more. Never 0% or 100%.
 # ---------------------------------------------------------------------------
+
+SHOOTOUT_BASE = 0.32      # when finishing and goalie-save are equal
+SHOOTOUT_GAP = 0.006     # per composite point between them
+
 
 def resolve_shootout_attempt(shooter, goalie, edge: float = 0.0) -> bool:
     """True if the shooter scores. Pure probability -- no logging.
@@ -346,19 +350,19 @@ def resolve_shootout_attempt(shooter, goalie, edge: float = 0.0) -> bool:
     no extra RNG is drawn and the comparison is untouched.
     """
     import random as _rng
+    from attribute_composites import raw_composite
     _bonus = get_sim_bonus
-    shot_roll = ((getattr(shooter, "shooting", 50)
-                  + getattr(shooter, "deking", 50)) / 4
-                 + _rng.randint(1, 20))
-    # Traits: clutch shooters elevate, danglers deke better.
-    shot_roll *= _bonus(shooter, "shootout_mult")
-    shot_roll *= _bonus(shooter, "deke_success_mult")
-    save_roll = (getattr(goalie, "goaltending", 50) * 0.45
-                 + _rng.randint(1, 20))
-    # Traits: wall goalies stop more, big-game goalies elevate in shootouts.
-    save_roll *= _bonus(goalie, "save_chance_mult")
-    save_roll *= _bonus(goalie, "shootout_mult")
-    _base = shot_roll > save_roll
+    # The same finishing and goalie-save composites as every other shot.
+    gap = (raw_composite(shooter, "finishing")
+           - raw_composite(goalie, "goalie_save"))
+    p_goal = SHOOTOUT_BASE + gap * SHOOTOUT_GAP
+    # Traits: clutch shooters elevate, danglers deke better; wall goalies
+    # and big-game goalies stop more.
+    p_goal *= _bonus(shooter, "shootout_mult")
+    p_goal *= _bonus(shooter, "deke_success_mult")
+    p_goal /= _bonus(goalie, "save_chance_mult")
+    p_goal /= _bonus(goalie, "shootout_mult")
+    _base = _rng.random() < max(0.12, min(0.60, p_goal))
     if edge:
         # Probabilistic nudge: with probability |edge| the edge decides the
         # attempt outright; otherwise the normal resolution stands.

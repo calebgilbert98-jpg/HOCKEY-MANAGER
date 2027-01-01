@@ -712,6 +712,16 @@ def _hire_staff(game, sid, salary, years, assignment="nhl"):
                 return result
         except Exception:
             pass
+        from mp_routes import _mp_route, is_mp_client
+        if is_mp_client(game):
+            role = getattr(getattr(target, "role", None), "value", "")
+            _mp_route(gm, "hire_staff", {
+                "staff_id": str(sid), "role": str(role),
+                "salary": int(salary), "years": int(years),
+                "assignment": assignment})
+            result.update(ok=True, accepted=False,
+                          text="Offer sent to the host.")
+            return result
         chance = _staff_offer_chance(game, target, salary)
         import random as _random
         # One answer per person, club and day: asking again with the same

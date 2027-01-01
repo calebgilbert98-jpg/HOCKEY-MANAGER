@@ -397,6 +397,8 @@ class UniversePackWizard(QWidget):
             from PySide6.QtWidgets import QApplication
             QApplication.processEvents()
             self.gate = up.test_sim_pack(self.pack)
+        except Exception as exc:
+            self.gate = {"ok": False, "errors": [f"The test sim stopped: {exc}"]}
         finally:
             self._gate_btn.setText("Run test sim")
         gate = self.gate
@@ -410,6 +412,7 @@ class UniversePackWizard(QWidget):
             self._report.appendPlainText(
                 "✗ Test-sim gate FAILED:\n"
                 + "\n".join(f"  • {e}" for e in gate["errors"]))
+            self._gate_btn.setEnabled(True)
         self._refresh_state()
 
     def _start(self):

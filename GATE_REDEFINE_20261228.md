@@ -1,4 +1,8 @@
 # Beta gate redefined — Caleb authorized 2026-12-28
+
+> Superseded by `BETA_RELEASE_GATE.md` (ledger v1, 2026-12-30), which brought
+> the human gates G25, G28 and G29 back. Kept as the record of this decision.
+
 Caleb: "Get rid of the human requirements. Make the gate pass just good enough without human intervention"
 
 ## Old gate (superseded blockers)

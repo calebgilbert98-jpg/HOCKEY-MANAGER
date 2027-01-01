@@ -414,6 +414,14 @@ def _fines_payload(game):
                 })
             except Exception:
                 continue
+        # This season only: the ledger is never emptied.
+        today = safe_call(lambda: getattr(
+            getattr(game, "game_manager", None) or game, "current_date",
+            None), None, context='news/fines_today')
+        if today is not None:
+            start = date(today.year if today.month >= 7
+                         else today.year - 1, 7, 1).isoformat()
+            fines = [f for f in fines if not f["date"] or f["date"] >= start]
         fines.sort(key=lambda x: x["date"], reverse=True)
         return fines, sum(f["amount"] for f in fines)
     except Exception:
@@ -658,8 +666,15 @@ class NewsScreen(BaseScreen):
         self._wire_search_box.setPlaceholderText("Search stories…")
         self._wire_search_box.setClearButtonEnabled(True)
         self._wire_search_box.setMaximumWidth(280)
+        # Wait for a pause in typing before rebuilding the list.
+        self._wire_search_timer = QTimer(self)
+        self._wire_search_timer.setSingleShot(True)
+        self._wire_search_timer.setInterval(180)
+        self._wire_search_timer.timeout.connect(
+            lambda: self._on_wire_search_changed(
+                self._wire_search_box.text()))
         self._wire_search_box.textChanged.connect(
-            self._on_wire_search_changed)
+            lambda _text: self._wire_search_timer.start())
         toolbar.addWidget(self._wire_search_box)
         self._wire_refresh_btn = QPushButton("⟳ Refresh")
         self._wire_refresh_btn.clicked.connect(self._on_wire_refresh)
@@ -783,13 +798,14 @@ class NewsScreen(BaseScreen):
             self._wire_empty_host.hide()
             self._wire_layout.setStretchFactor(self._wire_splitter, 1)
             self._wire_layout.setStretchFactor(self._wire_empty_host, 0)
+        index_of = {id(w): i for i, w in enumerate(self._wire_items)}
         for it in items:
             cat = it.get("category", "League")
             color = _cat_color(cat)
             head = str(it.get("story", "") or "").split("\n")[0][:110]
             item = QListWidgetItem()
             # store the wire-item index on the item itself
-            item.setData(Qt.UserRole, self._wire_items.index(it))
+            item.setData(Qt.UserRole, index_of[id(it)])
             row = QFrame()
             row.setFrameShape(QFrame.NoFrame)
             h = QHBoxLayout(row)

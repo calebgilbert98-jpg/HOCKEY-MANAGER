@@ -11,8 +11,8 @@ RESTRICTIONS:
 - You may not remove or alter any copyright notices
 
 DISCLAIMER:
-This is beta software provided for testing and feedback purposes. The software may contain bugs, incomplete features, or other issues.
+This is late-alpha playtest software provided for testing and feedback purposes. The software may contain bugs, incomplete features, or other issues.
 
 By installing this software, you agree to the terms of this license.
 
-© 2025 Hockey Manager Studios. All rights reserved.
+Copyright (c) 2026 Puck Dynasty contributors. All rights reserved.
