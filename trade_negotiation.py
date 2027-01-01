@@ -993,6 +993,25 @@ def _resolve_one(app, neg: TradeNegotiation, te, today: date):
     if partner is None or user_team is None:
         neg.status = "expired"
         return
+    # A multiplayer client may have claimed the partner club between the
+    # offer and the AI's reply (or the save loaded with it claimed). A
+    # person runs it now: the AI must not accept, counter or execute.
+    try:
+        from game_classes import is_human_managed
+        _partner_human = bool(is_human_managed(partner))
+    except Exception:
+        _partner_human = False
+    if _partner_human:
+        _clear_waivers(app, neg)
+        neg.status = "expired"
+        _deliver(app,
+                 subject=f"Talks with {neg.partner_team_name} are off",
+                 content=(f"{neg.partner_team_name} now has a GM of their "
+                          "own, so this offer won't get an AI answer. "
+                          "Send it to them from the Trades screen."),
+                 sender="Assistant GM")
+        _mark_action_done(app, neg)
+        return
     user_objs, missing_u = resolve_assets(app, neg.user_assets)
     partner_objs, missing_p = resolve_assets(app, neg.partner_assets)
     if missing_u or missing_p or not user_objs or not partner_objs:
